@@ -1,0 +1,132 @@
+# 模块规格：CNV 画布服务与 Yjs provider
+
+- 负责人：E3-codex
+- 评审人：B0（接口与契约）、E1（数据库）
+- 状态：草稿
+- 里程碑：M1
+- 相关：ADR-0003、ADR-0004、[B4 画布引擎](../engineering/B4-canvas-engine.md)、[数据归属 §4](../09-data-placement.md#4-画布数据怎么存重点)、[S1](../spikes/S1-canvas-client.md)
+
+## 1. 职责与边界
+
+CNV 在 Host 中持有并写入每张画布的权威 Y.Doc，负责创建、读取、ops、校验、按 origin 撤销与重做、变化记录、fingerprint、更新日志和快照。Renderer 镜像与 Agent 工具均通过本服务修改内容。
+
+CNV 不负责节点 UI、媒体文件内容、生成任务状态机、Session 生命周期、项目归属或 PlanGraph 生成。生成任务与节点运行态分别由 TSK、FLW 维护。
+
+## 2. 包与角色
+
+| 包 | 角色 | ctx 键 |
+|---|---|---|
+| `@hua/canvas` | Service Definition、CanvasOp、错误码、节点与快照类型 | `ctx.canvas` |
+| `@hua/canvas-yjs` | provider、房间、唯一写函数、SQLite 持久化、校验、UndoManager、变化流 | `ctx.canvasYjs`（内部） |
+| `@hua/canvas-sync` | Remote Controller 与双向 Yjs Remote stream | `ctx.canvasSync`（内部） |
+
+依赖方向为 `canvas-yjs → canvas + db`、`canvas-sync → canvas + canvas-yjs + remotes`。Agent 工具与 Client 只依赖 `@hua/canvas` 定义。
+
+## 3. 服务接口
+
+```ts
+interface CanvasService {
+  create(input: { title: string; projectId?: ProjectId }): CanvasMeta
+  list(filter: CanvasFilter): CanvasMeta[]
+  read(id: CanvasId, query?: CanvasQuery): CanvasSnapshot
+  apply(id: CanvasId, ops: CanvasOp[], origin: CanvasOrigin): ApplyResult
+  undo(id: CanvasId, scope: UndoScope): void
+  redo(id: CanvasId, scope: UndoScope): void
+  fingerprint(id: CanvasId): number
+  describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): CanvasChange[]
+}
+
+interface CanvasSyncService {
+  snapshot(id: CanvasId, stateVector?: Uint8Array): { seq: number; update: Uint8Array }
+}
+
+interface CanvasSyncRemote {
+  snapshot(id: CanvasId, stateVector?: string): { seq: number; update: Uint8Array }
+  open(id: CanvasId, afterSeq: number, signal?: AbortSignal): RemoteStream<{ seq: number; update: string }, { appliedSeq: number }>
+}
+
+interface CanvasClientRemote {
+  apply(id: CanvasId, ops: CanvasOp[]): ApplyResult
+  undo(id: CanvasId): void
+  redo(id: CanvasId): void
+}
+```
+
+全部写操作在 Host 验证完整输入后进入单一事务，并由 `writeNode`、`writeEdge` 写入 Y.Doc。任何一个 op 非法时整批拒绝。Remote Controller 从已认证连接解析 `clientId`，为 `apply`、`undo`、`redo` 传入 `{ author: 'person', clientId }`。Remote 参数不接受调用方指定的来源、客户端身份或撤销范围。只有 Host 内的工具和流程调用方可以通过 `ctx.canvas` 传入 `agent`、`plan` origin。
+
+首次打开和重连调用 unary `canvasSync.snapshot`。Host 在同一房间读临界区从已持久化状态取得 `seq` 与 Yjs 差量。省略 state vector 时返回全量。Typert 的 `Uint8Array` codec 适用于 unary 返回值，state vector 作为入参需由通道层编码为 base64。现行 HTTP unary 路径没有应用层响应大小上限，M1 返回单个二进制附件。SQLite 与进程内接口使用原始字节。
+
+Client 应用快照后以 `afterSeq = seq` 开流。Host 在房间中原子登记订阅并取得持久化水位，按序重放水位前的缺失更新，再发送之后的已提交更新。下行帧携带 seq 和 base64 update，Client 应用后用 `appliedSeq` 确认，Host 收到相应确认后再发送下一笔。已应用的 seq 可丢弃。日志已压缩、单笔编码超过可用帧预算、确认超时或 seq 不连续时，结束该流并用镜像的 state vector 重新取 unary 快照。确认超时通过 Host Config 配置，帧预算按实际 transport 配置解析。
+
+M1 支持 `image_generation`、`text`、`local_upload` 节点及 add/update/remove/connect/disconnect/move/replaceTextRange ops。分组、接续和 PlanGraph 在后续阶段实现。
+
+`replaceTextRange` 携带节点、字段、确认镜像的 `baseSeq`、UTF-16 半开区间 `[from, to)` 与插入文本。Host 按 seq 使用字段增量将区间映射到当前 `Y.Text`，再原位删除和插入。区间之前的编辑平移坐标，区间之后的编辑保留原坐标。与待替换区间相交的编辑、在同一点竞争的插入、字段被删除或替换、缺少用于映射的历史，均返回 `HUA_CANVAS_TEXT_CONFLICT`。初始和映射后的区间均须有效且不得切开代理对。字段增量按实际已提交事务记录，包含撤销和重做。历史保留量由 Host Config 配置。
+
+## 4. 数据
+
+| 实体 | 存储 | 内容 |
+|---|---|---|
+| `canvases` | hua.db | 标题、项目、可空的主会话 `session_id`、创建与更新时间、软删除时间 |
+| `canvas_updates` | hua.db | 画布 ID、递增 seq、Yjs update BLOB、origin JSON、时间 |
+| `canvas_snapshots` | hua.db | Y.Doc state、state vector、覆盖的最后 seq、时间 |
+| `canvas_view_state` | hua.db | 每视图 viewport、缩放、折叠状态，不参与撤销 |
+| 节点、边、布局、版本引用、选中版本 | `canvas_updates` / `canvas_snapshots` | Yjs 二进制，不放媒体字节 |
+| 节点运行态、flow 状态 | FLW 表 | 不进入 Y.Doc 与用户撤销历史 |
+
+Y.Doc 使用嵌套 `Y.Map` 保存节点，节点位置和尺寸独立存储。提示词与文本用 `Y.Text`。所有节点写入经唯一的 Host `writeNode`。Yjs 格式必须可通过日志与快照重建，具体字段以 B0 contracts 评审结果为准。
+
+压缩将有效 state 写入新快照，只删除已被快照覆盖的更新。启动时加载最新有效快照并重放后续更新，再执行 `validateCanvas`。检测到无效更新时以最后有效状态恢复并记录日志，不静默修复节点。
+
+## 5. 事件
+
+| 事件 | 时机 | 载荷 | 消费者 |
+|---|---|---|---|
+| `hua/canvas/changed` | 持久化一笔内容事务后 | canvasId、seq、origin、changes | facts、远端镜像 |
+| `hua/canvas/run-state` | SQLite 中运行态变化后 | run 与 node state 投影 | UI、工具卡片 |
+
+运行态事件由 FLW 定义与发布。CNV 更新事件不携带提示词全文或媒体内容。
+
+## 6. 给模型的工具
+
+CNV 不注册工具。E4 的 `canvas_read`、`canvas_add_nodes`、`canvas_update_node` 使用本 Service Definition。Agent 一次工具调用的多个 op 使用同一个 `{ author: 'agent', sessionId, callId }` origin。
+
+## 7. 给人的 UI
+
+CNV 不渲染 UI。画布 Client 以 Host 下发的 state update 更新 Y.Doc 镜像，查询加载、op 错误及连接状态由 UI-CANVAS 显示。
+
+## 8. 失败与恢复
+
+稳定错误包括 `HUA_CANVAS_NOT_FOUND`、`HUA_CANVAS_OP_INVALID`、`HUA_CANVAS_GRAPH_INVALID`、`HUA_CANVAS_SYNC_INVALID` 与 `HUA_CANVAS_STORAGE_FAILED`。批次校验在修改前完成。持久化失败不得对调用方报告成功，房间需从最后持久化序号恢复或停止接受写入。
+
+Host 重启后从 snapshot + update log 重建。M1 的 UndoManager 历史在内存中保存，重启后两栈为空，UI 正常禁用撤销和重做。person UndoManager 按认证连接身份追踪用户事务，`captureTimeout` 由 Host Config 配置，窗口内的连续文本输入可合并。Ctrl+Z 只回退用户自己的操作；卡片上显式撤销某次 Agent 工具调用使用独立的授权命令。
+
+## 9. 性能预算
+
+- 500 节点 `read(summary)` < 50ms。
+- 10 op 的 `apply` < 20ms。
+- 1000 节点恢复和打开画布 < 1s。
+- 更新日志压缩不得阻塞同步请求；内存变化缓冲可由持久化 seq 重建。
+
+## 10. 测试计划
+
+- CanvasOp schema 与图约束的全批原子拒绝。
+- `writeNode` 写入和旧 JSON 节点迁移、Y.Text 原位更新、损坏节点检测。
+- 按 origin 撤销与重做，agent 与 person 更新交错；重启后撤销栈为空。
+- SQLite 日志重放、压缩后恢复、进程重启与存储失败。
+- Unary 二进制全量与差量、快照期间提交、流重放到实时更新的切换、日志压缩或超大更新后重取快照、取消与权限拒绝。
+- 非重叠文本编辑映射、重叠冲突与历史不足；Remote 拒绝调用方声明来源或撤销范围。
+- UI 和 Agent 同时调用同一服务方法的集成测试。
+- 500/1000 节点读写、恢复、流量和内存基准。
+
+## 11. 拆分与估时
+
+| 子任务 | 估时 | 依赖 |
+|---|---:|---|
+| Canvas 定义与 provider | 4 人日 | F7a、F7b、S1 |
+| ops、校验、undo、变化流 | 3 人日 | provider |
+| Remote Controller 与同步 | 2 人日 | provider、F2、S1 |
+
+## 12. 未决问题
+
+- contracts 对节点身份字段、mediaSlots 和 mediaView 的最终定义。
+- CNV-3 用 Hua profile 验证二进制快照在实际载体中的内存占用、1000 节点总打开耗时与断线重连。

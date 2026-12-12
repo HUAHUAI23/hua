@@ -62,9 +62,9 @@ harness Client（React + slots + ctx.remote + session 事件流）
 
 ### 5.1 布局与「画布 ↔ 会话」的绑定
 
-- 打开一个画布时，主区域显示画布，侧栏显示与它绑定的会话（`canvases.session_id`；一个画布可以有多个会话，侧栏提供切换）。
+- M1 一张画布绑定一个主会话，`canvases.session_id` 可为空。打开画布只恢复已有会话，首次发送消息时才创建。M2 新增关联表支持多个会话及切换。
 - 侧栏可以收起、调整宽度、停靠为浮动面板；画布可以切换为全屏。
-- 具体使用 `ctx.slots.inject('main', …)` 注册面板，还是替换 `ui-layout`，由 S1 决定。
+- 使用 `ctx.slots.inject('main', …)` 注册 keyed main，在 Hua main 内并排组合画布与公开的 Conversation 渲染入口，通过 SessionProvider 绑定主会话。公共入口不足时可最小扩展 ui-conversation/ui-layout 并补测试。画布视图下隐藏文件、终端等会话工具标签页，切回对话视图使用，M2 再评估。
 
 ### 5.2 节点注册表
 
@@ -83,7 +83,7 @@ interface NodeUiDefinition {
 
 ### 5.3 状态管理
 
-- **画布**：Y.Doc 镜像是唯一的数据来源；React Flow 的 nodes 与 edges 从 Y.Doc 派生（按节点粒度订阅，避免整图重渲染）；用户操作通过 `writeNode` 写回镜像，origin 为 `person`。
+- **画布**：Host 同步下发的 Y.Doc 镜像是唯一读取来源；React Flow 的 nodes 与 edges 从镜像派生（按节点粒度订阅，避免整图重渲染）；用户操作经 Remote canvas 服务提交，由 Host 校验并以 `person` origin 写入权威 Y.Doc，再同步回镜像。
 - **其他数据**：TanStack Query 5，以 `ctx.remote` 作为 queryFn，领域事件触发失效（与 mina 现有代码一致）。
 - **运行态**：订阅 `hua/canvas/run-state` 事件，不轮询。
 
@@ -100,7 +100,7 @@ interface NodeUiDefinition {
 
 ### 5.5 性能
 
-- 节点组件 `memo`，按节点 id 订阅 Y.Map；拖动时只更新 `nodeFrames`；
+- 节点组件 `memo`，按节点 id 订阅 Y.Map；拖动预览只更新临时 UI，结束时提交一批 move ops，由 Host 更新 `nodeFrames`；
 - 画布上只加载缩略图（`urlFor(id, 'thumb')`），点开查看器时才加载原图或视频；
 - 画廊与长列表使用虚拟滚动（harness `ui-react` 已提供 TanStack Virtual）；
 - 预算：1000 个节点时平移和缩放保持 50fps 以上；打开画布 < 1s。

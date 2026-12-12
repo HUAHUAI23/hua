@@ -1,1 +1,10 @@
 # 模块规格（由模块负责人按 ../templates/module-spec.md 撰写，文件名为 <ID>.md）
+
+## M1 · E3 画布
+
+| ID | 模块 | 状态 |
+|---|---|---|
+| [CNV](CNV.md) | Host 画布服务与 Yjs provider | 草稿 |
+| [UI-LAYOUT](UI-LAYOUT.md) | 画布为主的应用布局 | 草稿 |
+| [UI-CANVAS-1](UI-CANVAS-1.md) | 画布外壳与同步 | 草稿 |
+| [UI-CANVAS-2](UI-CANVAS-2.md) | 生图、文本与上传节点 | 草稿 |
