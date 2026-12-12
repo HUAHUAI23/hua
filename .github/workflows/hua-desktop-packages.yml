@@ -1,0 +1,76 @@
+name: Hua unsigned desktop packages
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - apps/desktop/**
+      - apps/desktop-host/**
+      - apps/desktop-publisher/**
+      - package.json
+      - pnpm-lock.yaml
+      - packages/bundle/**
+      - native/system/**
+      - scripts/primary-runtime/**
+      - hua/brand/**
+      - hua/profiles/**
+      - hua/bundle/**
+      - hua/scripts/engineer-env.sh
+      - .github/workflows/hua-desktop-packages.yml
+  workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hua-desktop-packages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Unsigned ${{ matrix.target }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: mac-arm64
+            runner: macos-latest
+            script: package:desktop:mac:arm64:unsigned
+            extension: dmg
+          - target: mac-x64
+            runner: macos-15-intel
+            script: package:desktop:mac:x64:unsigned
+            extension: dmg
+          - target: win-x64
+            runner: windows-latest
+            script: package:desktop:win:x64:unsigned
+            extension: exe
+    env:
+      DSH_GATE_CONCURRENCY: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Build and smoke test package
+        shell: bash
+        env:
+          PACKAGE_SCRIPT: ${{ matrix.script }}
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run "$PACKAGE_SCRIPT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hua-unsigned-${{ matrix.target }}
+          path: apps/desktop/.desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/*.${{ matrix.extension }}
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error

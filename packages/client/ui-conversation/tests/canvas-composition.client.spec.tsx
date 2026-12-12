@@ -53,8 +53,8 @@ it('binds the public Conversation factory to the keyed canvas panel Session', as
     const [panel, select] = useState('conversation')
     return (
       <>
-        <button onClick={() => select(canvasPanel)}>Canvas</button>
-        <button onClick={() => select('conversation')}>Conversation</button>
+        <button onClick={() => { select(canvasPanel) }}>Canvas</button>
+        <button onClick={() => { select('conversation') }}>Conversation</button>
         <SessionProvider session={main}>
           {renderSlot('hua.spike.session-probe', {})}
           {renderSlot('main', {}, { entryKey: panel })}
@@ -73,8 +73,8 @@ it('binds the public Conversation factory to the keyed canvas panel Session', as
     const [hasSession, setHasSession] = useState(true)
     return (
       <div data-canvas-fixture="">
-        <button onClick={() => setHasSession(false)}>Show unbound canvas</button>
-        <button onClick={() => setHasSession(true)}>Restore canvas Session</button>
+        <button onClick={() => { setHasSession(false) }}>Show unbound canvas</button>
+        <button onClick={() => { setHasSession(true) }}>Restore canvas Session</button>
         <SessionProvider
           session={hasSession ? primary : undefined}
           empty={() => renderSlot('hua.spike.canvas-conversation', {})}

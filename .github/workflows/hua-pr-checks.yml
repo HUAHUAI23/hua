@@ -1,7 +1,7 @@
 name: hua-pr-checks
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   issue_comment:
     types: [created, edited]
 
@@ -11,6 +11,56 @@ permissions:
   statuses: write
 
 jobs:
+  ci:
+    if: github.event_name == 'pull_request' && github.event.action != 'edited'
+    concurrency:
+      group: ci-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DSH_GATE_CONCURRENCY: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Build and check TypeScript
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:check
+      - name: Lint
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run lint
+      - name: Test
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test --maxWorkers 2 --exclude scripts/ci-workflow.spec.ts
+      - name: Replay sessions
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test:snapshot --maxWorkers 2
+      - name: Hua verification scripts
+        shell: bash
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && {
+            shopt -s nullglob
+            for check in hua/scripts/verify-*.{ts,mjs}; do
+              pnpm exec tsx "$check"
+            done
+          }
+      - name: Prepare Electron sandbox and display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64
+          sudo chown root:root apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
+      - name: Smoke test Electron
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh
+
   commit-check:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

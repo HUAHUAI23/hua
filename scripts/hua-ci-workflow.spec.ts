@@ -1,0 +1,90 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import * as yaml from 'js-yaml'
+import { describe, expect, it } from 'vitest'
+
+const root = resolve(import.meta.dirname, '..')
+type RecordValue = Record<string, unknown>
+
+function record(value: unknown, subject: string): RecordValue {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TypeError(subject + ' must be a mapping')
+  }
+  return value as RecordValue
+}
+
+function workflow(path: string): RecordValue {
+  return record(yaml.load(readFileSync(resolve(root, path), 'utf8')), path)
+}
+
+function jobs(workflowValue: RecordValue): RecordValue {
+  return record(workflowValue.jobs, 'workflow jobs')
+}
+
+function job(workflowValue: RecordValue, name: string): RecordValue {
+  return record(jobs(workflowValue)[name], 'workflow job ' + name)
+}
+
+function steps(workflowValue: RecordValue, name: string): RecordValue[] {
+  const value = job(workflowValue, name).steps
+  if (!Array.isArray(value)) throw new TypeError('workflow job ' + name + ' steps must be a sequence')
+  return value.map(step => record(step, 'workflow job ' + name + ' step'))
+}
+
+describe('Hua CI workflows', () => {
+  it('runs repository checks and an Electron startup smoke on every Linux pull request', () => {
+    const ci = workflow('.github/workflows/hua-pr-checks.yml')
+    const triggers = record(ci.on, 'Hua CI triggers')
+    expect(triggers).toHaveProperty('pull_request')
+    expect(job(ci, 'ci')['runs-on']).toBe('ubuntu-latest')
+    expect(job(ci, 'ci').concurrency).toEqual({
+      group: 'ci-${{ github.event.pull_request.number || github.ref }}',
+      'cancel-in-progress': true,
+    })
+
+    const commands = steps(ci, 'ci').map(step => step.run).filter((run): run is string => typeof run === 'string')
+    const commandText = commands.join(' ')
+    for (const script of ['build:artifacts', 'build:check', 'run lint', 'run test', 'test:snapshot']) {
+      expect(commandText).toContain(script)
+    }
+    expect(commandText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
+    expect(commandText).toContain('xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh')
+  })
+
+  it('builds each unsigned platform package on dispatch, nightly, and desktop changes', () => {
+    const packages = workflow('.github/workflows/hua-desktop-packages.yml')
+    const triggers = record(packages.on, 'desktop package triggers')
+    expect(triggers).toHaveProperty('workflow_dispatch')
+    expect(triggers).toHaveProperty('schedule')
+    const pullRequest = record(triggers.pull_request, 'desktop package pull request trigger')
+    expect(pullRequest.paths).toEqual(expect.arrayContaining([
+      'apps/desktop/**', 'apps/desktop-host/**', 'package.json', 'pnpm-lock.yaml',
+    ]))
+
+    const strategy = record(job(packages, 'package').strategy, 'package strategy')
+    const matrix = record(strategy.matrix, 'package matrix')
+    const targets = matrix.include
+    if (!Array.isArray(targets)) throw new TypeError('package matrix must include target rows')
+    expect(targets).toEqual(expect.arrayContaining([
+      expect.objectContaining({ target: 'mac-arm64', script: 'package:desktop:mac:arm64:unsigned' }),
+      expect.objectContaining({ target: 'mac-x64', script: 'package:desktop:mac:x64:unsigned' }),
+      expect.objectContaining({ target: 'win-x64', script: 'package:desktop:win:x64:unsigned' }),
+    ]))
+
+    const packageSteps = steps(packages, 'package')
+    const run = packageSteps.find(step => step.name === 'Build and smoke test package')?.run
+    const upload = packageSteps.find(step => step.uses === 'actions/upload-artifact@v4')
+    expect(run).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
+    expect(run).toContain('pnpm run "$PACKAGE_SCRIPT"')
+    expect(upload).toMatchObject({ with: { 'retention-days': 14, 'if-no-files-found': 'error' } })
+  })
+
+  it('checks both Electron and Desktop Host readiness and tears down the launcher', () => {
+    const smoke = readFileSync(resolve(root, 'hua/scripts/ci-smoke-desktop.sh'), 'utf8')
+    expect(smoke).toContain('start:desktop')
+    expect(smoke).toContain('dsh web:')
+    expect(smoke).toContain("target.url === 'dsh-app://app/'")
+    expect(smoke).toContain('Electron or Desktop Host did not start')
+    expect(smoke).toContain('kill -TERM -- "-$launcher"')
+  })
+})

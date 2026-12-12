@@ -109,7 +109,8 @@ it('prepares the Linux development runtime before launching Electron without rel
   expect(calls.at(-1)?.[0]).toBe('fixture-electron')
   const runtime = await import('../scripts/prepare-primary-runtime.ts')
   expect(runtime.prepareDevelopmentPrimaryRuntime).toHaveBeenCalledWith('linux-x64')
-  expect(calls.at(-1)?.[2]).toMatchObject({ env: expect.not.objectContaining({ HUA_DESKTOP_PROFILE_DIR: expect.any(String) }) })
+  const launchOptions = calls.at(-1)?.[2] as { readonly env?: NodeJS.ProcessEnv } | undefined
+  expect(launchOptions?.env?.HUA_DESKTOP_PROFILE_DIR).toBeUndefined()
   expect(startMockLlmServer).not.toHaveBeenCalled()
 })
 
