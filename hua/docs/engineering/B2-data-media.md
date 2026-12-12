@@ -57,11 +57,11 @@
 
 ### 5.1 数据库
 
-- **驱动**：`node:sqlite`（harness 的 `storage-sqlite` 已在用，不需要原生模块）；S3 决定使用 drizzle 还是 kysely 作为查询层。
+- **驱动**：`node:sqlite`（harness 的 `storage-sqlite` 已在用，不需要原生模块）；查询层为 Kysely，只用于编译 SQL（`DummyDriver` + SQLite 编译器），执行与事务由 `@hua/db` 同步完成，模块代码不接触 Promise 执行接口（[S3](../spikes/S3-sqlite.md)）。
 - **连接**：一个写连接（所有写操作串行，`BEGIN IMMEDIATE`），一个或多个只读连接；开启 WAL，`synchronous = NORMAL`，`foreign_keys = ON`。
 - **迁移**：每个模块注册 `(module, version, up)`，按模块和版本单调执行；记录在 `_migrations` 表中；只能前进，不支持回退。迁移前与每天一次自动 `VACUUM INTO` 备份到 `backups/`（保留最近 7 份）；启动时 `PRAGMA quick_check`，失败时引导用户从备份恢复。没有订阅云空间的用户，本地备份是唯一的保护（[09 §7](../09-data-placement.md)）。
 - **可备份表的约定**（M1 起强制，ADR-0012）：`deleted_at` 墓碑、`rev`、`origin_device_id`；业务代码通过 `db.writeSyncable(table, row)` 写入，辅助函数在同一事务内自动写 `cloud_outbox(entity_type, entity_id, rev, op, created_at)`。CI 检查：登记为可备份的表不允许绕过辅助函数直接 `INSERT/UPDATE/DELETE`。
-- **约定**：主键使用 UUIDv7（TEXT）；时间使用 ISO 字符串或毫秒整数（统一选一种，S3 决定）；业务表都有 `created_at`、`updated_at`，需要软删除的表加 `deleted_at`。
+- **约定**：主键使用 UUIDv7（TEXT）；时间统一为 UTC Unix 毫秒整数（SQLite INTEGER，TypeScript `number`，Remote 与 JSON 同一单位；S3 决定）；业务表都有 `created_at`、`updated_at`，需要软删除的表加 `deleted_at`。
 - **长操作不占事务**：网络请求和 ffmpeg 处理都在事务之外进行，结束后再用短事务写入结果。
 
 ### 5.2 项目实体与资产作用域

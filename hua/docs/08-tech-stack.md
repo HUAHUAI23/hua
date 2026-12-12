@@ -129,7 +129,7 @@
 
 | # | 问题 | 倾向 | 验证 | 负责 |
 |---|---|---|---|---|
-| C1 | 本地 SQLite 的查询层 | `node:sqlite` + **drizzle**（与 mina、云端同一种写法，schema 定义可以复用经验）；drizzle 不支持 `node:sqlite` 时改用 kysely | S3 | B2 |
+| C1 | 本地 SQLite 的查询层 | ✅ 已定（S3）：`node:sqlite` + **Kysely 0.29.9**，Kysely 只编译 SQL，由 `@hua/db` 用 `DatabaseSync` 同步执行（drizzle 0.45.4 没有 `node-sqlite` 驱动，`sqlite-proxy` 的事务只能是 Promise）；见 [spikes/S3](spikes/S3-sqlite.md) | S3 | B2 |
 | C2 | Yjs 同步通道 | 优先走 harness connection；不行就单独开 WebSocket 路由 | S1 | B4 + B5 |
 | C3 | 画布为主的布局 | 先尝试 `ctx.slots.inject('main')`；不行就替换 `ui-layout` | S1 | B5 |
 | C4 | ffmpeg 分发 | 随包分发 LGPL 构建，或者首次使用时下载 | S4 | B1 |
