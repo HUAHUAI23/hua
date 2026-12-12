@@ -50,7 +50,7 @@ source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 pnpm 
 
 上面的命令逐条加载角色环境，适用于每次执行都会新开 shell 的 AI 编程会话。共用开发机限制构建并发为 2、测试 worker 为 4。
 
-Linux 无显示器时使用 `source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 xvfb-run -a pnpm run dev:desktop`。日常复用已构建产物可执行 `source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm run start:desktop`。`dev:desktop` 会先构建，首次需要下载 Electron 与桌面运行时。
+Linux 无显示器时使用 `source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 xvfb-run -a pnpm run dev:desktop`。Linux 主机限制非特权 user namespace 时，Chromium 依赖 SUID 沙箱助手。若 Electron 报助手配置错误，由管理员将本机可信 Electron 安装中的 `chrome-sandbox` 设为 `root:root`、权限 `4755`。日常复用已构建产物可执行 `source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm run start:desktop`。`dev:desktop` 会先构建，首次需要下载 Electron 与桌面运行时。
 
 开发阶段使用 mock。`HUA_MODEL_MODE=mock` 是 Hua 插件的装配约定，当前 harness 基线尚未提供 Hua mock profile，基线设置该变量本身不会生成模型响应。真实对话验收由产品负责人在灰度阶段完成。
 
@@ -58,4 +58,4 @@ Linux 无显示器时使用 `source hua/scripts/engineer-env.sh E1 >/dev/null &&
 
 ## 平台验收
 
-每个 PR 在 Linux 上运行检查与 xvfb 下的 Electron 冒烟测试。macOS、Windows 使用 GitHub 托管 runner，在手动触发、每晚定时和桌面打包相关 PR 上执行打包与冒烟，具体触发范围见 [15 开发环境](15-dev-environment.md)。产品负责人安装夜间未签名产物，进行人工交互与视觉验收。
+F6 工作流接入后，每个 PR 会在 Linux runner 上运行检查和 xvfb 下的 Electron 冒烟测试。macOS、Windows 使用 GitHub 托管 runner，在手动触发、每晚定时和桌面打包相关 PR 上执行打包与冒烟，具体触发范围见 [15 开发环境](15-dev-environment.md)。产品负责人安装夜间未签名产物，进行人工交互与视觉验收。

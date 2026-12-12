@@ -4,12 +4,12 @@
 
 | 平台 | 安装 | 构建 | 测试 | 桌面启动 |
 | --- | --- | --- | --- | --- |
-| Linux x64 | `pnpm install --frozen-lockfile` 通过，4.39 秒 | `build:artifacts` 八项通过。两次完整 `build` 被中断，完整结果待验证 | 全量执行被中断，期间已有失败，见下文 | `xvfb-run -a pnpm run dev:desktop` 用时 138.43 秒，退出码 1。构建产物和欢迎页生成后报 `unsupported target linux-x64` |
+| Linux x64 | `pnpm install --frozen-lockfile` 通过，4.39 秒 | F2 合入后的 `dev:desktop` 中，`build:artifacts` 八项通过，106.88 秒；Desktop 与欢迎页构建通过 | F1b 三个聚焦测试文件 23 项通过；M0 全量测试仍有 F1 报告的未复现失败 | `xvfb-run -a pnpm run dev:desktop` 在 202.32 秒时打开可见窗口；Linux primary runtime 与 Office 文档冒烟通过，Host inspector 端口 3129 启动 |
 | macOS | 待执行 | 待执行 | 待执行 | 由 GitHub 托管 runner 验证 |
 | Windows x64 | 待执行 | 待执行 | 待执行 | 由 GitHub 托管 runner 验证 |
 
-Linux 桌面重试中，原生模块、Host Typert、Host 编译、Host 打包、桌面打包、Client 编译、Client 打包、Web 构建依次记录为通过，用时分别为 1.90、34.63、2.74、24.98、7.93、2.03、29.76、11.99 秒。桌面入口在第一个窗口打开前退出，尚未验证交互和对话。
+F1 初始 Linux 桌面尝试在第一个窗口打开前报 `unsupported target linux-x64`。F1b 加入仅供开发启动使用的 Linux x64 目标后，Electron 使用启用的 Chromium 沙箱启动并显示窗口。当前 checkout 的 Electron `chrome-sandbox` 需要属主 `root:root`、权限 `4755`；本机通过设置该安装文件属性恢复沙箱启动。
 
 全量测试中，`scripts/ci-workflow.spec.ts` 记录 94 项中 83 项失败。该套件检查的多份 harness 官方 workflow 文件未进入硬分叉快照。桌面 rollout、SQLite、超时等其他失败仍需逐项复现，当前没有完整测试统计。按 [开发指南](dev-setup.md) 在同一条命令内加载角色环境，并在共用机器限制构建和测试并发后复测。
 
-macOS 和 Windows 的执行时机见 [开发环境 §1.4](15-dev-environment.md)。产品负责人安装夜间包进行人工视觉验收，开发阶段使用 mock。Linux 的桌面冒烟需要先解决开发启动目标检查，三平台的桌面启动和对话验收均待补充。
+F1b 本地启动没有加载有效的模型 profile，因此未执行对话验收。F3 增加 Hua profile 和 mock 后复测对话。F6 接入 PR 级 Linux 冒烟与 macOS、Windows 托管 runner；产品负责人安装夜间包进行人工视觉验收。

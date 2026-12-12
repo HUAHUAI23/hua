@@ -25,7 +25,7 @@ vi.mock('node:fs', async importOriginal => ({
 vi.mock('node:module', () => ({ createRequire: () => () => 'fixture-electron' }))
 vi.mock('../scripts/development-app.ts', () => ({ prepareDevelopmentApp: vi.fn(() => 'fixture-macos-launcher') }))
 vi.mock('../scripts/development-project.ts', () => ({ prepareDevelopmentProject: vi.fn() }))
-vi.mock('../scripts/prepare-primary-runtime.ts', () => ({ preparePrimaryRuntime: vi.fn(async () => {}) }))
+vi.mock('../scripts/prepare-primary-runtime.ts', () => ({ prepareDevelopmentPrimaryRuntime: vi.fn(async () => '/fixture/runtime') }))
 vi.mock('../scripts/native-package-builds.mjs', () => ({
   buildNativePackage: vi.fn(), nativeBuildEnvironment: vi.fn(), nativePackageBuildAt: vi.fn(),
 }))
@@ -57,6 +57,30 @@ async function develop(platform: 'darwin' | 'win32', skipBuild = false) {
   }
 }
 
+async function developLinux() {
+  const host = process
+  const argv = host.argv
+  host.argv = ['node', 'dev.ts']
+  vi.stubGlobal('process', {
+    ...host, platform: 'linux', arch: 'x64', exitCode: undefined,
+    env: { ...process.env, npm_execpath: 'fixture-pnpm.cjs' },
+  })
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    vi.resetModules()
+    await import('../scripts/dev.ts')
+    expect(error).not.toHaveBeenCalled()
+    expect(process.exitCode).toBeUndefined()
+    return vi.mocked(spawn).mock.calls
+  } finally {
+    vi.unstubAllGlobals()
+    host.argv = argv
+    log.mockRestore()
+    error.mockRestore()
+  }
+}
+
 it.each(['darwin', 'win32'] as const)('builds the native addons before launching the %s development runtime', async (platform) => {
   const { calls } = await develop(platform)
   expect(calls.slice(0, -1).map(call => call[1])).toEqual([
@@ -80,4 +104,15 @@ it.each(['darwin', 'win32'] as const)('reports a native build failure and still 
   expect(warnings).toHaveLength(1)
   expect(warnings[0]![0]).toContain('build:native exited with 1')
   expect(calls.at(-1)![0]).toBe(platform === 'darwin' ? 'fixture-macos-launcher' : 'fixture-electron')
+})
+
+it('prepares the Linux development runtime before launching Electron without release packaging', async () => {
+  const calls = await developLinux()
+  expect(calls.slice(0, -1).map(call => call[1])).toEqual([
+    ['fixture-pnpm.cjs', 'run', 'build:artifacts'],
+    ['fixture-pnpm.cjs', 'run', 'build'],
+  ])
+  expect(calls.at(-1)?.[0]).toBe('fixture-electron')
+  const runtime = await import('../scripts/prepare-primary-runtime.ts')
+  expect(runtime.prepareDevelopmentPrimaryRuntime).toHaveBeenCalledWith('linux-x64')
 })
