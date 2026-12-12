@@ -23,6 +23,7 @@
 | [12-github-conventions](12-github-conventions.md) | **GitHub 协作规范**：共用账号下的工程师 ID、签名提交、任务 ID、分支、提交信息、PR、审查、完成事项登记 | 全员（入职必读） |
 | [13-team-and-handover](13-team-and-handover.md) | **团队安排与交接**：B0 + 4 人分工、B0 的工作方式、知识放在哪里、更换 B0 / 工程师 / 整个团队的接手流程 | 全员；接手者第一份读 |
 | [14-onboarding-prompts](14-onboarding-prompts.md) | **入职与接手提示词**：发给 E1–E4 的提示词、下一任 B0 的接手提示词、团队转移时离任方的清单 | 产品负责人 |
+| [15-dev-environment](15-dev-environment.md) | **开发环境与协同**：现在需要哪些条件（不需要 PG/Redis）、M4 起的云资源、共用开发机的隔离规则、密钥交付方式、B0 与工程师的协同流程 | 全员；产品负责人看 §1、§3 |
 | [adr/](adr/) | 架构决策记录 0001–0014 | 全员 |
 | [templates/](templates/) | 模块规格、ADR、STATUS、交接说明；`github/`：提交模板、PR 模板、工程师登记、签名、审查规则、CI 检查与周报脚本 | 全员 |
 | `modules/` | 各模块规格（由模块负责人撰写） | — |

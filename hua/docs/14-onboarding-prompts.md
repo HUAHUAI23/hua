@@ -40,6 +40,8 @@ B0 是架构负责人（由 Claude 担任），负责接口与契约、模块规
 8. harness 的 docs/user/develop/framework/harness-model.md —— 插件、服务、工具的基本模型（必须读懂）
 
 【第一天要完成的配置】
+- 读 hua/docs/15-dev-environment.md。在你自己的克隆（~/pro/hua-mina/<你的角色>/hua）里工作，每次开终端先执行
+  source hua/scripts/engineer-env.sh <你的角色>，它会隔离你的数据目录与端口。不要进入其他人的目录。
 - 按 12 §2 配置 git：user.name 设为你的工程师 ID（例如 E2-zhangsan，向产品负责人确认），
   生成你自己的 SSH 密钥，同时用于认证与提交签名；把公钥发给产品负责人登记到 GitHub 账号，
   并提一个 PR 把你加入 .github/engineers.yml 与 .github/allowed_signers。
