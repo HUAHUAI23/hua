@@ -18,3 +18,4 @@
 | 2026-12-12 | 共用开发机上每人用 `hua/scripts/engineer-env.sh <角色>` 隔离 `DSH_HOME`、`HUA_HOME` 与端口段（B0 30xx、E1 31xx … E4 34xx） | 四人共用同一系统用户，避免数据互相覆盖、端口冲突 | B0 |
 | 2026-12-12 | mina 参考代码直接存放在 `reference/mina/`（2026-12-11 确定版本），不使用子模块，不关联 mina 的 GitHub | 产品负责人要求不操作 mina 仓库；工程师克隆一个仓库即可阅读 | 产品负责人 |
 | 2026-12-12 | 根目录 `AGENTS.md` 顶部增加 hua 说明；流程规则以 `hua/AGENTS.md` 为准 | AI 编程助手会自动读取根目录的 `CLAUDE.md`（指向 `AGENTS.md`），避免套用 harness 的流程规则 | B0 |
+| 2026-12-12 | 私有仓库无法开启 main 分支保护（需 GitHub Pro）。在升级前：只有 B0 合并，合并前必须核对 `ci`、`commit-check`、`review-gate` 三项检查通过；F6 的完成标准相应调整。升级后由 B0 开启保护规则 | 接口返回 403，要求升级 Pro；流程约束先代替分支保护 | B0（是否升级由产品负责人决定） |

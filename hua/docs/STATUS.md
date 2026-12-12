@@ -35,6 +35,9 @@
 - S1（PR #17）已合并：四份画布规格定稿；CNV-1 的 PR 要把 `fingerprint` 改为 `string`（与 FCT-1 一致）。
 - FCT-1（PR #34）已合并；S4 运行时约定（PR #37）已合并。
 - F7b `@hua/db`（PR #38）已 `/changes`：插件停用后数据库打不开（已用测试复现）；需改成 `ctx.huaDb` 服务、模块自己注册迁移、`writeSyncable` 在事务内执行、HarnessError 加 HUA_DB_* 错误码、回滚检查、定时每日备份、测试用临时库。
+- 2026-12-12 17:30 巡检：已合并 #24（GEN/TSK 规格）、#39（F3 hua profile + mock BYOK，Linux 对话验收通过；#7 只剩 macOS/Windows）、#47（UI-LAYOUT 组合测试）、#49（PRE-1）。F3 留给 F4：用目录名判断 profile 要改为显式参数，跳过欢迎页的分支要删除。
+- E4 的规格 #40 TOOL-CNV、#44 TOOL-GEN 已 `/changes`：错误码统一为 `HUA_*`；已答复未决项（`exec.callId`、image ContentBlock 经由 attachment 进入 tool result）。#46 UI-CARDS-1 已 `/changes`：撤销某次 Agent 调用要用 CNV 的独立授权命令，并显示「不可撤销」的状态。
+- #41（F6）已答复：分支保护暂用流程约束代替，见 DECISIONS。
 - S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
 - S5（PR #29、#32）已合并：任务通知以 gen_tasks 加投递收据为准，幂等键写在消息 source 中；已写入 DECISIONS 与 08 C7，TSK 需补 `status_version` 与 `gen_task_deliveries`（已在 #24 评论）。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
