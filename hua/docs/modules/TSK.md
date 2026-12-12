@@ -58,7 +58,9 @@ gen_tasks(
   connection_id TEXT,
   submission_token TEXT,
   provider_task_id TEXT,
+  provider_result_json TEXT,
   status TEXT NOT NULL,
+  status_version INTEGER NOT NULL DEFAULT 1 CHECK (status_version > 0),
   attempt INTEGER NOT NULL,
   error_code TEXT,
   error_detail TEXT,
@@ -79,33 +81,63 @@ gen_task_resources(
   ordinal INTEGER NOT NULL,
   PRIMARY KEY(task_id, role, slot, ordinal)
 )
+
+gen_task_deliveries(
+  task_id TEXT NOT NULL,
+  status_version INTEGER NOT NULL,
+  session_id TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending', 'delivering', 'delivered', 'unknown')),
+  lease_owner TEXT,
+  lease_until INTEGER,
+  delivered_at INTEGER,
+  PRIMARY KEY(task_id, status_version)
+)
 ```
 
 `config_json` 只保存通过 GEN 校验的配置，不保存密钥。`connection_id` 在第一次接受提交的连接上固定，poll 和 cancel 不重新选择连接。结果资源写入 `gen_task_resources` 后再发出 settled 事件。
+
+`provider_result_json` 保存可恢复的下载来源：URL 列表、URL 的 `expires_at`、每项期望的 MIME 与可选字节数。厂商返回同步 base64 数据时，先写入 B2 临时文件，再在同一事务保存临时文件引用与下载元数据，base64 正文不能写入 SQLite。成功写入 `gen_task_resources` 后清除结果地址与临时文件引用。
 
 ## 5. 事件
 
 | 事件 | 时机 | 载荷 | 消费者 |
 |---|---|---|---|
-| `hua/task/updated` | 每次成功状态迁移 | task id、旧状态、新状态、attempt | UI、任务列表 |
-| `hua/task/settled` | succeeded、failed、cancelled 或 unknown | task 摘要、origin、结果媒体 id、错误码 | B4、B6、用量 |
+| `hua/task/updated` | 每次成功状态迁移 | task id、旧状态、新状态、attempt、status_version | UI、任务列表 |
+| `hua/task/settled` | succeeded、failed、cancelled 或 unknown 状态提交后 | task 摘要、origin、结果媒体 id、错误码、status_version | B4、B6、用量 |
 | `hua/task/recovered` | 启动重新纳入调度 | task id、恢复状态 | 诊断 |
 
-事件只包含任务摘要和媒体 id，不包含密钥、完整提示词或厂商原始响应。`settled` 必须在事务提交后发出，避免消费者看到未提交的资源。
+事件只包含任务摘要和媒体 id，不包含密钥、完整提示词或厂商原始响应。`settled` 必须在事务提交后发出，避免消费者看到未提交的资源。任务表与投递收据是通知的持久事实来源，`settled` 和 harness jobs 事件只负责即时唤醒。
 
 ## 6. 状态与提交回执
 
-```text
-queued -> submitting -> running -> downloading -> succeeded
-   |          |             |             |
-   +----------+-------------+-------------+--> failed
-              +----------------------------- -> cancelled
-submitting -> unknown
-```
+| 旧状态 | 触发 | 新状态 | 条件与同事务操作 |
+|---|---|---|---|
+| `queued` | 调度器取得提交权 | `submitting` | 条件更新 `WHERE status = 'queued'`，写入新的 `submission_token`、attempt 与连接绑定 |
+| `queued` | 用户取消 | `cancelled` | 条件更新当前状态；提交请求尚未开始 |
+| `submitting` | 异步 caller 接受请求 | `running` | 响应中的 provider task id 与当前 submission token 在事务内匹配 |
+| `submitting` | 同步 caller 返回结果 | `downloading` | 在事务内以当前 submission token 匹配，保存 provider result 地址或临时文件引用 |
+| `submitting` | 请求结果不确定且无法按 token 对账 | `unknown` | 保留 submission token 和连接绑定，不自动重新提交 |
+| `submitting` | caller 返回永久错误 | `failed` | 条件更新当前状态并记录 GEN 的 `HUA_GEN_*` 错误 |
+| `submitting` | 用户取消且请求尚未发出 | `cancelled` | 只有提交调用尚未开始时本地取消安全；请求已发出时先完成对账 |
+| `running` | caller 报告任务完成 | `downloading` | 在同一事务持久化 provider result 地址、过期时间和预期媒体信息 |
+| `running` | caller 返回永久错误 | `failed` | 条件更新当前状态并保留 GEN 的 `HUA_GEN_*` 错误码 |
+| `running` | 达到 deadline | `failed` | 条件更新当前状态并记录 `HUA_TASK_DEADLINE_EXCEEDED` |
+| `running` | 用户取消 | `cancelled` | 调用 caller cancel（若支持），然后停止本地轮询；厂商仍可能计费 |
+| `downloading` | 所有结果导入 B2 并登记资源 | `succeeded` | 事务内写入资源和终态；同一事务增加 `status_version` 并创建投递收据 |
+| `downloading` | 下载重试耗尽或结果地址过期 | `failed` | 记录稳定任务错误；不得重新调用生成接口 |
+| `downloading` | 用户取消 | `cancelled` | 停止下载并清理未提交的临时文件 |
+| `failed` | 用户显式 retry | `queued` | 增加 attempt；重试会创建新的外部生成调用并可能再次收费 |
+| `unknown` | 用户显式 `retry({ confirmUnknown: true })` | `queued` | 用户确认可能重复收费后创建新的 submission token |
+
+`succeeded`、`failed`、`cancelled` 没有出边。`unknown` 不是任务终态，而是外部提交结果需要人确认的状态。它触发 `settled` 通知是为了报告“结果未决”，B6 收到后不得将它当作失败或完成，且不得据此自动重提。
+
+每次迁移都在同一事务中令 `status_version = status_version + 1`，并用旧状态条件更新。`hua/task/updated` 携带提交后的版本。迁移到 `succeeded`、`failed`、`cancelled` 或 `unknown` 时，在同一事务插入主键为 `(task_id, status_version)` 的 `gen_task_deliveries` 行，初始 `state = 'pending'`。投递前通过条件更新领取租约（`pending` → `delivering`），flush 确认后置为 `delivered`。flush 未确认表示投递结果未知，必须置为 `unknown`；Host 下次启动时先扫描 Session 日志中的通知键，已存在则置为 `delivered`，否则重投。Host 启动后和 `ctx.genTasks` 订阅建立后都扫描 `state != 'delivered'` 的收据，并把发往同一 Session 的通知合并为一条消息。
+
+通知幂等键不进入消息正文。B6 在 harness `MessageSourceMap` 上声明 `'hua-task-notice': { kind: 'hua-task-notice'; notices: readonly { taskId: GenTaskId; statusVersion: number }[] }`。该 `source` 随消息持久化但不进入模型输入，去重时扫描 Session 日志并按 `source.kind` 匹配。未知 `source.kind` 保持可读且不影响其他消息；B6 增加未知 kind 的读取兼容测试。消息正文只包含模型需要的结果、状态和产物位置。Agent 唤醒使用 B6 的 `resolveAgent()`，在线时由 `inject` 投递给运行中的 Agent，空闲时用 `followup` 唤醒；`session-auto-resume` 保持可选。
 
 提交前在 `BEGIN IMMEDIATE` 事务中使用条件更新把任务从 `queued` 变为 `submitting`，写入随机 `submission_token`、attempt 和连接绑定。事务提交后才发 HTTP 请求。厂商支持幂等 token 时把 token 作为请求字段。
 
-收到响应后，在一个写事务中以 `WHERE id = ? AND status = 'submitting' AND submission_token = ?` 写入 `provider_task_id` 并迁移到 `running`。响应已经成功但本地更新影响 0 行时，重新读取任务，禁止覆盖其他执行者的结果。
+收到异步响应后，在一个写事务中以 `WHERE id = ? AND status = 'submitting' AND submission_token = ?` 写入 `provider_task_id` 并迁移到 `running`。同步响应不进入 `running`，而是在相同条件下持久化结果资料并直接迁移到 `downloading`。响应已经成功但本地更新影响 0 行时，重新读取任务，禁止覆盖其他执行者的结果。
 
 请求抛出网络错误或进程在两步之间退出时，重启对 `submitting` 任务执行厂商 token 查询。厂商支持查询时继续现有任务；不支持时迁移到 `unknown`，不自动再次提交。用户显式 `retry({ confirmUnknown: true })` 才能生成新的 submissionToken。
 
@@ -115,14 +147,15 @@ submitting -> unknown
 
 | 场景 | 稳定错误码 | 恢复 |
 |---|---|---|
-| 参数或连接配置错误 | `HUA_GEN_INVALID_CONFIG`、`HUA_GEN_CONNECTION_MISSING` | 任务进入 failed，用户修正后显式 retry |
-| 提交结果不确定 | `HUA_GEN_SUBMISSION_UNKNOWN` | 停止自动提交，等待对账或用户确认 |
-| 轮询超时 | `HUA_GEN_DEADLINE_EXCEEDED` | 取消轮询并 failed，保留 provider id |
-| 下载中断 | `HUA_GEN_DOWNLOAD_FAILED` | 在 downloading 重试下载，不重新生成 |
-| 用户取消 | `HUA_GEN_CANCELLED` | 调用 caller cancel，随后迁移 cancelled |
+| 参数或连接配置错误 | `HUA_GEN_INVALID_CONFIG`、`HUA_GEN_CONNECTION_MISSING` | GEN 原样保留错误码，任务进入 failed，用户修正后显式 retry |
+| 提交结果不确定 | `HUA_TASK_SUBMISSION_UNKNOWN` | 停止自动提交，等待对账或用户确认 |
+| 轮询超时 | `HUA_TASK_DEADLINE_EXCEEDED` | 取消轮询并 failed，保留 provider id |
+| 下载中断 | `HUA_TASK_DOWNLOAD_FAILED` | 在 downloading 重试下载，不重新生成 |
+| 持久化结果地址过期 | `HUA_TASK_RESULT_EXPIRED` | 停止下载并 failed；用户可显式 retry，retry 会重新生成并可能再次收费 |
+| 用户取消 | `HUA_TASK_CANCELLED` | 调用 caller cancel，随后迁移 cancelled |
 | Host 重启 | 无 | queued、submitting、running、downloading 由启动对账重新调度 |
 
-轮询采用 2、4、8 秒指数退避，最大 30 秒，且服从 caller 的建议间隔。每个任务有 `deadline_at`。下载使用 B2 的临时文件和 sha256 校验，入库成功后才把任务迁移到 succeeded。
+轮询和并发由 `@hua/gen-tasks` 的 `Config` 提供，默认 `globalConcurrency = 4`、`perConnectionConcurrency = 2`、`pollBackoffMs = [2000, 4000, 8000, 16000, 30000]`、`defaultDeadlineMs = 900000`、`downloadRetryLimit = 3`。轮询服从 caller 的更长建议间隔，且每个任务有 `deadline_at`。下载使用 B2 的临时文件和 sha256 校验，入库成功后才把任务迁移到 succeeded。下载重试复用持久化的 provider result。URL 过期后不能从它继续下载，只能报 `HUA_TASK_RESULT_EXPIRED`，用户显式 retry 才会重新生成。
 
 ## 8. 给模型的工具
 
@@ -146,6 +179,7 @@ TSK 不直接注册工具。E4 的 `generate_image` 和 `generate_video` 调用 
 - 使用录制回放 fixture 测试 OpenAI Images 的同步结果、HTTP 错误、过期 URL 和下载重试。
 - 重启测试从真实 SQLite 恢复 submitting、running、downloading，验证连接绑定保持不变。
 - `ctx.jobs` 契约测试覆盖 Agent 在线、Session 恢复和 Agent 不在线时的 settled 事件。
+- 投递收据测试覆盖终态迁移时原子插入、租约竞争、过期租约恢复、重复通知幂等和投递结果未知后的恢复。
 
 ## 12. 拆分与估时
 
