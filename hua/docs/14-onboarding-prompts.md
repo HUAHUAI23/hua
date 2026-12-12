@@ -46,11 +46,17 @@ B0 是架构负责人（由 Claude 担任），负责接口与契约、模块规
 【第一天要完成的配置】
 - 读 hua/docs/15-dev-environment.md。在你自己的克隆（~/pro/hua-mina/<你的角色>/hua）里工作，每次开终端先执行
   source hua/scripts/engineer-env.sh <你的角色>，它会隔离你的数据目录与端口。不要进入其他人的目录。
-- 按 12 §2 配置 git：user.name 设为你的工程师 ID（例如 E2-zhangsan，向产品负责人确认），
-  生成你自己的 SSH 密钥，同时用于认证与提交签名；把公钥发给产品负责人登记到 GitHub 账号，
-  并提一个 PR 把你加入 .github/engineers.yml（把 E?-xxx 改成你的工程师 ID，填写姓名与公钥）与 .github/allowed_signers。
-  开 PR 需要 gh 命令行工具；如果还不能用，先在群里告诉产品负责人。
-- 安装 Node ^24.22.3 与 pnpm 11.28.5（hua/docs/dev-setup.md 写好之前，以 package.json 为准）。
+- 配置 git（只在你自己的克隆里配置，不要改全局配置）：
+  git config user.name <你的工程师 ID>（产品负责人发给你，例如 E2-zhangsan）
+  git config user.email HUAHUAI23@users.noreply.github.com
+- 生成你自己的签名密钥：ssh-keygen -t ed25519 -f ~/.ssh/hua_<角色小写> -C <你的工程师 ID>（例如 ~/.ssh/hua_e2），然后
+  git config gpg.format ssh && git config user.signingkey ~/.ssh/hua_<角色小写>.pub && git config commit.gpgsign true
+  git config commit.template .github/commit-template.txt
+  推送用服务器上已配置好的 GitHub 凭据，这把密钥只用于提交签名。
+- 你的第一个 PR：把自己加入 .github/engineers.yml（把 E?-xxx 改成你的工程师 ID，填写姓名与公钥）与 .github/allowed_signers。
+  这个 PR 合并之前，提交检查会提示「签名公钥不在 allowed_signers 中」，这是预期的。开 PR 用 gh 命令行工具。
+- Node 与 pnpm 是全机共用的：由 E1 统一升级到 Node ^24.22.3、pnpm 11.28.5，其他人不要自行安装或切换版本。
+- 本机上的服务器资源有限：同一时间最多两人跑全量构建，平时用增量构建与聚焦测试。
 
 【工作规矩】
 - 每个任务对应一个 GitHub Issue，任务 ID 来自 hua/docs/07-backlog.md；分支 <角色小写>/<任务ID>-<简述>。
@@ -58,7 +64,7 @@ B0 是架构负责人（由 Claude 担任），负责接口与契约、模块规
 - PR 用模板，squash 合并；审查用评论 /approve <工程师ID>，不能自己批准自己。
 - 写代码前先写模块规格（hua/docs/templates/module-spec.md），B0 一个工作日内评审；
   对外接口先合入「接口 PR」（Service Definition + fake + 契约测试），再写实现。
-- 每天 10:00 前在群里写三行：昨天完成、今天计划、阻塞。
+- 每天 10:00 前写三行进展：昨天完成、今天计划、阻塞。写在群里；如果你是 AI 编程会话，写成你当前 Issue 下的评论。
 - 群聊或会议里的结论，24 小时内写进文档（DECISIONS.md、模块规格或块文档），否则视为没有发生。
 - 有问题找 B0：在 Issue 或 PR 里写清楚并加标签 b0，B0 每个工作日会处理一次。
 
