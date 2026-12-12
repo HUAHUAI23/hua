@@ -22,9 +22,11 @@ Linux 的 `ffplay` 单文件为 27,346,168 字节。正式资源可只选 ffmpeg
 
 ## 许可证与签名
 
-FFmpeg 默认 LGPL 2.1+，具体许可证取决于构建选项。本候选启用 `--enable-version3`，附带 LGPLv3 文本，未启用 `--enable-gpl`、`--enable-nonfree`，禁用了 libx264、libx265。发布材料需保存实际源码、依赖许可、构建配置、对应版本和修改记录，并满足相应许可证的源码提供及替换要求。名称中的 `lgpl` 需要结合完整构建与依赖清单审核。专利适用范围也需要在发布地区确认。[FFmpeg 官方许可说明](https://ffmpeg.org/legal.html)
+FFmpeg 默认 LGPL 2.1+，具体许可证取决于构建选项。启用 `--enable-gpl` 并链接 GPL 组件会使该 FFmpeg 构建适用 GPL，启用 `--enable-nonfree` 的构建不可再分发。本候选启用 `--enable-version3`，附带 LGPLv3 文本，未启用 `--enable-gpl`、`--enable-nonfree`，禁用了 libx264、libx265。发布材料需保存实际源码、依赖许可、构建配置、对应版本和修改记录，并满足相应许可证的源码提供及替换要求。名称中的 `lgpl` 需要结合完整构建与依赖清单审核。专利适用范围也需要在发布地区确认。[FFmpeg 官方许可说明](https://ffmpeg.org/legal.html)
 
 打包入口为 [electron-builder-config.mjs](../../../apps/desktop/scripts/electron-builder-config.mjs)，已有 `extraResources`、macOS hardened runtime、公证和 Windows 签名流程。E1 接入时需将新增 Mach-O、动态库与 Windows PE 纳入对应签名流程，检查签名顺序、库路径和完整资源树。macOS 需验证 `codesign --verify --deep --strict`、Gatekeeper 与公证，Windows 需验证签名与安装后启动。当前只完成入口审阅，三平台发布签名结果待实测。
+
+建议安装包的 `resources/ffmpeg/<平台>/licenses/` 随二进制保存 FFmpeg 与依赖许可文本，包含实际构建所用源码归档、configure 参数、依赖版本和修改记录的源码材料作为同版本 Release 附件提供。应用关于页显示 FFmpeg 版本、适用 LGPL 版本与版权声明，并链接对应源码材料。E1 负责打包资源与关于页入口，B0 在发布时核对材料。
 
 ## Linux 性能实测
 
@@ -59,18 +61,19 @@ source hua/scripts/engineer-env.sh E4 >/dev/null && {
 ## 后续交付
 
 B0 评审分发方案与许可版本，E1 在 `ctx.ffmpeg` 实现和三平台打包中验证资源路径、执行权限、动态库、签名、公证、离线冷启动与卸载，B2 在 `mediaDerive` 中验证超时取消、并发限制、缓存与黑白尾帧选取。正式发布记录需包含各架构固定版本、哈希、源码与许可证材料及安装体积。
+
 ## 三个平台的获取、打包与定位
 
 FFmpeg 官方发布源码，不发布可直接用于 Hua 桌面包的三平台二进制组合。建议 E1 从固定源码提交分别在 Linux、macOS、Windows runner 构建 LGPL shared 变体，记录源码归档 SHA-256、configure 参数、编译器和依赖版本。Linux/Windows 的 BtbN LGPL 构建可作候选输入，但当前验证的 BtbN 版本没有 macOS 产物，且是每日构建；发布不能依赖 `latest` 或未锁定的构建。首次使用时下载仍需维护同一套平台构建清单、哈希与签名，因此不会省去平台构建和更新验证。
 
 | 目标 | 获取方式 | 包内路径建议 | Host 定位 |
 |---|---|---|---|
-| Linux x64 | 固定源码在 Linux runner 构建；当前 BtbN x64 LGPL shared 构建作为性能候选 | `resources/ffmpeg/linux-x64/bin/ffmpeg`、`ffprobe`，动态库置于同目录 `lib/` | `process.resourcesPath/ffmpeg/linux-x64/bin/` |
-| macOS arm64 / x64 | 固定源码分别在 macOS runner 原生构建；暂未找到同来源的 macOS 预编译候选 | `resources/ffmpeg/darwin-arm64/bin/`、`darwin-x64/bin/` | 按 `process.arch` 选择目录，再从 `process.resourcesPath` 解析 |
-| Windows x64 | 固定源码在 Windows runner 构建；当前 BtbN x64 LGPL shared 构建作为候选 | `resources/ffmpeg/win32-x64/bin/ffmpeg.exe`、`ffprobe.exe`，DLL 置于同目录 | `process.resourcesPath/ffmpeg/win32-x64/bin/` |
+| Linux x64 | 固定源码在 Linux runner 构建；当前 BtbN x64 LGPL shared 构建作为性能候选 | `resources/ffmpeg/linux-x64/bin/ffmpeg`、`ffprobe`，动态库置于 `resources/ffmpeg/linux-x64/lib/` | 主进程提供的资源根目录下 `ffmpeg/linux-x64/bin/` |
+| macOS arm64 / x64 | 固定源码分别在 macOS runner 原生构建；暂未找到同来源的 macOS 预编译候选 | `resources/ffmpeg/darwin-arm64/bin/`、`darwin-x64/bin/` | 主进程提供资源根目录，Host 按 `process.arch` 选择目录 |
+| Windows x64 | 固定源码在 Windows runner 构建；当前 BtbN x64 LGPL shared 构建作为候选 | `resources/ffmpeg/win32-x64/bin/ffmpeg.exe`、`ffprobe.exe`，DLL 置于同目录 | 主进程提供的资源根目录下 `ffmpeg/win32-x64/bin/` |
 
-`electron-builder` 的 `extraResources` 会把资源置于安装包的 `resources/`，而不是 `app.asar`。开发环境可由 B1 的 `ctx.ffmpeg` 配置明确接收构建资源根路径；打包环境由 Host 使用 Electron `process.resourcesPath`，按 `process.platform`、`process.arch` 解析可执行文件绝对路径。Child process 以绝对路径启动，设置受控 `PATH` 或等效动态库搜索路径，并把候选二进制版本、哈希和功能能力作为启动检查结果。此处是待实现方案，当前没有 Hua `ctx.ffmpeg` 服务或 Electron 应用可用于验证。
+`electron-builder` 的 `extraResources` 会把资源置于安装包的 `resources/`，而不是 `app.asar`。桌面 Host 由 `DesktopHostProcess` 以 Electron Node 模式启动。建议主进程把 `process.resourcesPath` 派生的绝对资源路径显式传给 Host，并配置到 B1 的 `ctx.ffmpeg` 服务，具体参数需由 E1、B0 评审。Host 按 `process.platform`、`process.arch` 解析可执行文件绝对路径，Child process 以绝对路径启动，设置受控 `PATH` 或等效动态库搜索路径，并把候选二进制版本、哈希和功能能力作为启动检查结果。此处是待实现方案，当前没有 Hua `ctx.ffmpeg` 服务或 Electron 应用可用于验证。
 
-Linux 需随包提供所需 `.so` 并确认目标发行版 glibc 下限；macOS 需提供 `.dylib`、正确的 `@rpath`、arm64/x64 签名与公证；Windows 需提供依赖 DLL 并签名 EXE/DLL。每个平台在 GitHub Actions 的托管 runner 上构建并运行 smoke test。macOS 与 Windows job 只通过 `workflow_dispatch` 和每晚任务运行，日常 PR 保留 Linux 检查。打包改动进入 `apps/desktop` 的 PR 时由 E1 在 PR 验证。该 spike 没有添加 workflow 或执行托管 runner。
+Linux 需随包提供所需 `.so` 并确认目标发行版 glibc 下限；macOS 需提供 `.dylib`、正确的 `@rpath`、arm64/x64 签名与公证；Windows 需提供依赖 DLL 并签名 EXE/DLL。macOS 与 Windows 的托管 runner 验证由 E1 在 F6 中实现，仅手动触发，记录资源路径、签名、公证与离线启动结果。B0 已在 Issue #14 确认这些项目可标为「待 F6 验证」，不阻塞 S4 合并。
 
 建议使用 shared build，便于满足 LGPL 对使用者重新链接或替换 LGPL 库的要求。若改用 static build，分发方须额外提供可重链接目标文件和对应源码材料。仅复制两个主程序而遗漏动态库、许可证或对应源码材料不能作为完整分发方案。
