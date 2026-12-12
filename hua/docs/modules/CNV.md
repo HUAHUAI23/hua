@@ -37,25 +37,36 @@ interface CanvasService {
 }
 
 interface CanvasSyncService {
-  syncSince(id: CanvasId, stateVector: Uint8Array): AsyncIterable<Uint8Array>
+  snapshot(id: CanvasId, stateVector?: Uint8Array): { seq: number; update: Uint8Array }
 }
 
 interface CanvasSyncRemote {
-  open(id: CanvasId, clientId: CanvasClientId, signal?: AbortSignal): RemoteStream<{ update: string }, { stateVector: string }>
+  snapshot(id: CanvasId, stateVector?: string): { seq: number; update: Uint8Array }
+  open(id: CanvasId, afterSeq: number, signal?: AbortSignal): RemoteStream<{ seq: number; update: string }, { appliedSeq: number }>
+}
+
+interface CanvasClientRemote {
+  apply(id: CanvasId, ops: CanvasOp[]): ApplyResult
+  undo(id: CanvasId): void
+  redo(id: CanvasId): void
 }
 ```
 
-全部写操作在 Host 验证完整输入后进入单一事务，并由 `writeNode`、`writeEdge` 写入 Y.Doc。任何一个 op 非法时整批拒绝。普通 `apply` 由 UI、工具、流程节点结果回写共同调用，均需明确 origin。
+全部写操作在 Host 验证完整输入后进入单一事务，并由 `writeNode`、`writeEdge` 写入 Y.Doc。任何一个 op 非法时整批拒绝。Remote Controller 从已认证连接解析 `clientId`，为 `apply`、`undo`、`redo` 传入 `{ author: 'person', clientId }`。Remote 参数不接受调用方指定的来源、客户端身份或撤销范围。只有 Host 内的工具和流程调用方可以通过 `ctx.canvas` 传入 `agent`、`plan` origin。
 
-`CanvasSyncService` 由 Host provider 实现，state vector 与已持久化更新使用 `Uint8Array`。`CanvasSyncRemote` 是 `@hua/canvas-sync` 面向 Client 的 wire adapter，帧中使用 base64 字符串以符合 Remote stream 的 JSON 限制。Host adapter 解码上行 state vector 后调用 service，再编码下行更新；Client adapter 在应用 Host 更新前解码。SQLite 保存原始 Yjs BLOB。Remote stream 丢失后以 state vector 重新同步。
+首次打开和重连调用 unary `canvasSync.snapshot`。Host 在同一房间读临界区从已持久化状态取得 `seq` 与 Yjs 差量。省略 state vector 时返回全量。Typert 的 `Uint8Array` codec 适用于 unary 返回值，state vector 作为入参需由通道层编码为 base64。现行 HTTP unary 路径没有应用层响应大小上限，M1 返回单个二进制附件。SQLite 与进程内接口使用原始字节。
 
-M1 支持 `image_generation`、`text`、`local_upload` 节点及 add/update/remove/connect/disconnect/move ops。分组、接续和 PlanGraph 在后续阶段实现。
+Client 应用快照后以 `afterSeq = seq` 开流。Host 在房间中原子登记订阅并取得持久化水位，按序重放水位前的缺失更新，再发送之后的已提交更新。下行帧携带 seq 和 base64 update，Client 应用后用 `appliedSeq` 确认，Host 收到相应确认后再发送下一笔。已应用的 seq 可丢弃。日志已压缩、单笔编码超过可用帧预算、确认超时或 seq 不连续时，结束该流并用镜像的 state vector 重新取 unary 快照。确认超时通过 Host Config 配置，帧预算按实际 transport 配置解析。
+
+M1 支持 `image_generation`、`text`、`local_upload` 节点及 add/update/remove/connect/disconnect/move/replaceTextRange ops。分组、接续和 PlanGraph 在后续阶段实现。
+
+`replaceTextRange` 携带节点、字段、确认镜像的 `baseSeq`、UTF-16 半开区间 `[from, to)` 与插入文本。Host 按 seq 使用字段增量将区间映射到当前 `Y.Text`，再原位删除和插入。区间之前的编辑平移坐标，区间之后的编辑保留原坐标。与待替换区间相交的编辑、在同一点竞争的插入、字段被删除或替换、缺少用于映射的历史，均返回 `HUA_CANVAS_TEXT_CONFLICT`。初始和映射后的区间均须有效且不得切开代理对。字段增量按实际已提交事务记录，包含撤销和重做。历史保留量由 Host Config 配置。
 
 ## 4. 数据
 
 | 实体 | 存储 | 内容 |
 |---|---|---|
-| `canvases` | hua.db | 标题、项目与 Session 关联、创建与更新时间、软删除时间 |
+| `canvases` | hua.db | 标题、项目、可空的主会话 `session_id`、创建与更新时间、软删除时间 |
 | `canvas_updates` | hua.db | 画布 ID、递增 seq、Yjs update BLOB、origin JSON、时间 |
 | `canvas_snapshots` | hua.db | Y.Doc state、state vector、覆盖的最后 seq、时间 |
 | `canvas_view_state` | hua.db | 每视图 viewport、缩放、折叠状态，不参与撤销 |
@@ -87,7 +98,7 @@ CNV 不渲染 UI。画布 Client 以 Host 下发的 state update 更新 Y.Doc �
 
 稳定错误包括 `HUA_CANVAS_NOT_FOUND`、`HUA_CANVAS_OP_INVALID`、`HUA_CANVAS_GRAPH_INVALID`、`HUA_CANVAS_SYNC_INVALID` 与 `HUA_CANVAS_STORAGE_FAILED`。批次校验在修改前完成。持久化失败不得对调用方报告成功，房间需从最后持久化序号恢复或停止接受写入。
 
-Host 重启后从 snapshot + update log 重建。Client Remote stream 断开后丢弃该流句柄，重连时发 state vector。撤销只回退指定来源在其 UndoManager 中追踪的更新，person undo 不纳入 agent 或 plan origin。
+Host 重启后从 snapshot + update log 重建。M1 的 UndoManager 历史在内存中保存，重启后两栈为空，UI 正常禁用撤销和重做。person UndoManager 按认证连接身份追踪用户事务，`captureTimeout` 由 Host Config 配置，窗口内的连续文本输入可合并。Ctrl+Z 只回退用户自己的操作；卡片上显式撤销某次 Agent 工具调用使用独立的授权命令。
 
 ## 9. 性能预算
 
@@ -100,9 +111,10 @@ Host 重启后从 snapshot + update log 重建。Client Remote stream 断开后�
 
 - CanvasOp schema 与图约束的全批原子拒绝。
 - `writeNode` 写入和旧 JSON 节点迁移、Y.Text 原位更新、损坏节点检测。
-- 按 origin 撤销与重做，agent 与 person 更新交错。
+- 按 origin 撤销与重做，agent 与 person 更新交错；重启后撤销栈为空。
 - SQLite 日志重放、压缩后恢复、进程重启与存储失败。
-- Remote stream 双向 Yjs sync，并发操作后的多镜像收敛、base64 编码往返、断线 state vector 恢复、取消与权限拒绝。
+- Unary 二进制全量与差量、快照期间提交、流重放到实时更新的切换、日志压缩或超大更新后重取快照、取消与权限拒绝。
+- 非重叠文本编辑映射、重叠冲突与历史不足；Remote 拒绝调用方声明来源或撤销范围。
 - UI 和 Agent 同时调用同一服务方法的集成测试。
 - 500/1000 节点读写、恢复、流量和内存基准。
 
@@ -117,5 +129,4 @@ Host 重启后从 snapshot + update log 重建。Client Remote stream 断开后�
 ## 12. 未决问题
 
 - contracts 对节点身份字段、mediaSlots 和 mediaView 的最终定义。
-- Remote stream 默认上行缓冲 256 KiB、下行缓冲 1 MiB。需测量 JSON 与 base64 开销并确定大快照分块策略。
-- B0 评审 S1 通道选择与错误码。
+- CNV-3 用 Hua profile 验证二进制快照在实际载体中的内存占用、1000 节点总打开耗时与断线重连。

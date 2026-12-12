@@ -22,15 +22,15 @@
 
 ```ts
 interface CanvasNodeActions {
-  apply(canvasId: CanvasId, ops: CanvasOp[], origin: CanvasOrigin): Promise<RemoteResult<ApplyResult>>
-  runNode(canvasId: CanvasId, nodeId: NodeId, origin: CanvasOrigin): Promise<RemoteResult<FlowRun>>
+  apply(canvasId: CanvasId, ops: CanvasOp[]): Promise<RemoteResult<ApplyResult>>
+  runNode(canvasId: CanvasId, nodeId: NodeId): Promise<RemoteResult<FlowRun>>
   importLocalFile(canvasId: CanvasId, nodeId: NodeId, file: File): Promise<RemoteResult<MediaObjectRef>>
 }
 ```
 
 `runNode` 由 M2 `ctx.flows` 提供，M1 生图节点先呈现任务关联入口和 `ctx.genTasks` 可用的运行动作。实际生成必须采用现有 `genTasks.create(origin = canvas_node)` 路径，并由任务完成消费者通过 CNV 写回版本。
 
-生图节点读取 ModelSpec 的参数 schema 动态生成 basic/advanced 表单。文本节点用 `Y.Text` 支持原地替换。上传节点通过 MED 导入文件并只把 media object ID 写入画布。
+Host Remote Controller 根据认证连接为 apply 和 runNode 设置 person origin。生图节点读取 ModelSpec 的参数 schema 动态生成 basic/advanced 表单。文本节点与提示词按 UI-CANVAS-1 `4 保存本地草稿并防抖提交带 baseSeq 的区间替换，由 Host 原位修改 `Y.Text`。聚焦时合并不重叠的 Agent 修改，重叠时保留草稿并暂停自动提交。上传节点通过 MED 导入文件并只把 media object ID 写入画布。
 
 ## 4. 数据
 
@@ -59,7 +59,7 @@ interface CanvasNodeActions {
 
 ## 8. 失败与恢复
 
-字段校验失败保留草稿并标出错误；Host 拒绝更新后以权威镜像恢复。媒体导入失败保留节点并显示可重试状态，不遗留无主媒体引用。任务失败保留最近成功版本，并展示新任务错误。Host 重启后 UI 从持久化画布与任务状态重新投影。
+字段校验失败保留草稿并标出错误；文本冲突时保留草稿及当前 Host 内容，按 UI-CANVAS-1 §4 重新编辑。媒体导入失败保留节点并显示可重试状态，不遗留无主媒体引用。任务失败保留最近成功版本，并展示新任务错误。Host 重启后 UI 从持久化画布与任务状态重新投影。
 
 ## 9. 性能预算
 
@@ -86,5 +86,5 @@ interface CanvasNodeActions {
 
 ## 12. 未决问题
 
-- 画布内直接编辑 Y.Text 的本地输入缓冲与 Host 确认机制，由 CNV sync 方案评审后确定。
+- 验证提示词与正文共用区间编辑逻辑，覆盖 IME、Agent 并发编辑、冲突后重新编辑与撤销合并。
 - M1 图片节点是否在 UI-CANVAS-2 直接内嵌查看器或复用 `@hua/ui-media` overlay，由界面原型确定。

@@ -104,7 +104,7 @@ interface Origin { author: 'person' | 'agent' | 'plan'; sessionId?: string; call
 
 - `apply` = **校验所有 op → 在一个 Y 事务中执行**；有一个 op 不合法，整批都不执行，并返回错误码与原因（Agent 需要拿到可理解的错误）。
 - 新节点的位置：Agent 不需要关心坐标；没有给出 `frame` 时，由 B4 的自动布局放在相关节点附近（简单规则即可，例如沿下游方向排列、避开重叠）。
-- **撤销**：每个房间按 origin 维护 UndoManager；Agent 一次工具调用的全部修改合并为一个撤销单元；人可以单独撤销 Agent 的修改。
+- **撤销**：每个房间按 origin 维护 UndoManager；Agent 一次工具调用的全部修改合并为一个撤销单元。用户 Ctrl+Z 只撤销自己的修改，卡片命令可显式撤销某次 Agent 调用。M1 历史保存在内存中，Host 重启后清空，界面正常禁用空栈按钮。
 
 ### 5.4 变化流与 fingerprint（供 B6 的事实注入使用）
 
@@ -135,9 +135,9 @@ flow_node_states(run_id, node_id, status, gen_task_id, error_code, error_detail,
 
 ### 5.7 同步通道
 
-- Renderer 连接时上发 state vector，Host 下发所缺的增量及后续更新。断线重连时用 state vector 补齐差量。
-- Renderer 通过画布 ops 提交用户修改。Host 校验后以 `origin.author = person` 写入权威 Y.Doc，再向各 Renderer 镜像广播。
-- [S1](../spikes/S1-canvas-client.md) 建议复用 harness connection 的双向 Remote stream，消息中的 Yjs 字节采用 base64 编码。
+- Renderer 首次打开与重连时调用 unary snapshot，返回二进制 Yjs 差量与持久化 seq，再从该 seq 通过 Remote stream 重放并接收后续更新。wire 入参 state vector 使用 base64，进程内接口与 unary update 返回值使用 Uint8Array。
+- Renderer 通过画布 ops 提交用户修改，Remote Controller 从认证连接决定 person origin。Host 校验、写入并持久化后向镜像广播，Client 不能自行声明 agent/plan 来源。
+- [S1](../spikes/S1-canvas-client.md) 采用 harness connection；stream 中的增量使用 base64。缺失日志或超大单笔更新时重新取 unary 差量，时序与文本区间编辑规则见 [CNV `3](../modules/CNV.md#3-服务接口)。
 
 ## 6. 对外接口
 

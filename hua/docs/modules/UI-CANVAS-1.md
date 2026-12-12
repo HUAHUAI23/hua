@@ -28,14 +28,13 @@ Client 消费的 Host 接口：
 ```ts
 interface CanvasClientRemote {
   read(id: CanvasId, query?: CanvasQuery): Promise<RemoteResult<CanvasSnapshot>>
-  apply(id: CanvasId, ops: CanvasOp[], origin: CanvasOrigin): Promise<RemoteResult<ApplyResult>>
-  undo(id: CanvasId, scope: UndoScope): Promise<RemoteResult<void>>
-  redo(id: CanvasId, scope: UndoScope): Promise<RemoteResult<void>>
-  open(id: CanvasId, clientId: CanvasClientId, signal?: AbortSignal): RemoteStream<{ update: string }, { stateVector: string }>
+  apply(id: CanvasId, ops: CanvasOp[]): Promise<RemoteResult<ApplyResult>>
+  undo(id: CanvasId): Promise<RemoteResult<void>>
+  redo(id: CanvasId): Promise<RemoteResult<void>>
 }
 ```
 
-同步流上行发送 base64 state vector，下行接收并应用 Host 的 base64 update。创建节点、改字段、连接等离散操作调用同一个 `canvas.apply()` 服务，与 Agent 工具共用路径。交互过程不能直接持久化改动到独立 React store。
+初次打开和重连调用 `ctx.remote.canvasSync.snapshot`，取得二进制差量与 seq，再从该 seq 开流，按序应用并确认后续 base64 更新。重放、超大更新与压缩处理遵守 CNV `3。Remote Controller 从认证连接确定 person origin。创建节点、改字段、连接等动作都经 Host 的 `canvas.apply()` 服务，与 Agent 工具共用写入路径。
 
 节点组件注册表使用 `{ type, render, inspector?, defaultSize, handles }`。新增节点组件通过受控注册点加入，不修改图数据层。
 
@@ -43,7 +42,11 @@ interface CanvasClientRemote {
 
 Y.Doc 镜像是画布内容的只读投影，生命周期从打开画布开始，到切换画布或插件释放时销毁。React Flow nodes/edges 从 Y.Doc 以节点粒度派生，避免全图重渲染。Viewport 与窗口布局状态持久化在 `canvas_view_state`，不进入 Y.Doc undo 历史。选中与拖拽状态是临时 UI 状态。
 
-用户输入和拖动预览留在临时 UI 状态。Host 持久化后广播更新，由镜像刷新节点。M1 拖动位置以合并后的 move ops 提交，降低高频写量。
+拖动期间只更新 React Flow 临时位置，结束时为所有移动节点提交一批 move ops。可选中途提交由 Client Config 的 `dragIntermediateSubmit` 和 `dragSubmitThrottleMs` 控制，默认关闭。结束时始终提交最终位置。同一节点并发移动按 Host 提交顺序确定位置。
+
+文本和提示词输入框持有确认基线、seq 与本地草稿，按 Client Config 的 `textSubmitDebounceMs` 防抖提交区间替换。IME composition 结束后才提交。每个字段最多一笔在途请求，后续输入继续保留在草稿中。收到 Host 确认和对应镜像 seq 后，才据此生成下一笔区间操作。Host Config 的 `personUndoCaptureTimeoutMs` 控制连续输入的撤销合并窗口，拖动以手势为撤销单元。
+
+输入框聚焦时仍接收 Agent 对该字段的更新。与本地编辑区间不重叠的更新映射到草稿和选区。重叠编辑或无法映射时保留本地草稿，显示当前 Host 内容及重新编辑入口，暂停该字段的自动提交。用户选择重新编辑后，以最新 Host 内容建立新基线。Host 按 CNV 的 baseSeq 规则校验在途修改。
 
 ## 5. 事件
 
@@ -68,7 +71,7 @@ Client 不自行广播权威变化事件。
 
 ## 8. 失败与恢复
 
-Host 拒绝 op 时不将本地预览作为成功结果，显示本地化错误，重新读取 Host 快照。Remote stream 载体断开时释放旧句柄，保留最近 Host 确认镜像，打开新流后执行 state vector 同步。切换 canvasId 时旧流、事件订阅、observer 与 Y.Doc 全部清理。
+Host 拒绝 op 时保留文本草稿并显示本地化错误，位置预览回到确认位置。Remote stream 断开时释放旧句柄，保留确认镜像，通过 unary 差量与 seq 恢复。Host 重启后撤销和重做栈为空，按钮正常禁用，无错误提示。切换 canvasId 时旧流、事件订阅、observer 与 Y.Doc 全部清理。
 
 ## 9. 性能预算
 
@@ -96,5 +99,4 @@ Host 拒绝 op 时不将本地预览作为成功结果，显示本地化错误�
 
 ## 12. 未决问题
 
-- Host Remote 需要基于已认证的来源区分带 `person` 与 agent origin 的权威事务。
-- 高频 move ops 的节流窗口和保存确认交互，以性能原型和拖动体验评审确定。
+- 用性能原型验证文本防抖、可选拖动节流与 Host 撤销合并窗口的默认值。

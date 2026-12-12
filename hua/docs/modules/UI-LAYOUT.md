@@ -16,7 +16,7 @@ UI-LAYOUT 提供画布为主的 Hua Client 页面组合。main 显示当前画�
 |---|---|---|
 | `@hua/ui-layout` | Client 插件，导航与画布/会话组合 | `ctx.layout`、`ctx.slots`、`ctx.remote`、`ctx.uiWorkspace` |
 
-插件注册 keyed `main` 面板，通过 `ctx.layout.selectPanel()` 选择画布或首页。对话面板沿用 harness `ui-conversation`，会话切换调用 `ctx.uiWorkspace.openSession()`。
+插件注册 keyed `main` 面板，通过 `ctx.layout.selectPanel()` 选择画布或首页。画布 main 内部并排组合画布和 harness `ui-conversation`，通过 SessionProvider 绑定画布主会话。
 
 ## 3. 服务接口
 
@@ -24,12 +24,12 @@ UI-LAYOUT 不新增 Host Service Definition。Client 导航使用 harness 的 `c
 
 | 操作 | 行为 |
 |---|---|
-| `openCanvas(canvasId)` | 加载画布元信息，选择对应 keyed main panel，恢复其关联 Session |
+| `openCanvas(canvasId)` | 加载元信息，选择画布 keyed main panel，恢复已有主会话或显示未发消息的输入区 |
 | `openHome()` | 选择首页 main panel |
 | `openConversation()` | `ctx.layout.selectPanel(null)` |
-| `selectSession(canvasId, sessionId)` | 校验 Session 属于可见 workspace 后调用 `ctx.uiWorkspace.openSession(sessionId)`，更新画布关联 |
+| 首次发送消息 | Host 为当前画布创建主会话并写入 `canvases.session_id`，再调用 harness 消息入口；并发请求复用同一主会话 |
 
-画布与 Session 的关联最终由 CNV 的 `canvases.session_id` 或经过 B0 确认的多会话关联表维护。导航参数不放进 Session 历史。
+M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建；失败重试需复用已绑定会话，防止重复创建。M2 通过新增关联表支持多个会话与会话切换。导航参数不放进 Session 历史。
 
 ## 4. 数据
 
@@ -51,12 +51,12 @@ UI-LAYOUT 不新增 Host Service Definition。Client 导航使用 harness 的 `c
 
 - 左侧 harness sidebar 保留导航入口。
 - 中央 main keyed slot 显示首页或画布。
-- 右栏使用 harness 会话能力，并提供关联会话切换。渲染入口待组合原型验证。
-- 对话可收起，右栏可拖动宽度与全屏，画布支持全屏。
+- 画布 main 内右侧复用 Conversation 公共渲染入口，在 SessionProvider 中绑定主会话。未创建会话时使用公开的空会话输入能力。
+- 对话可收起、拖动宽度、停靠为浮动面板与全屏，画布支持全屏。折叠按钮和全屏退出入口支持键盘操作。
 - 加载中显示单一 spinner；画布列表空时提供新建入口；失败显示 Retry 并保留当前画布。
 - 文案使用 Hua locale 字典的 zh/en，英文 sentence case。
 
-基线的 ui-sidebar-right 在 activePanelId 非空时隐藏默认右栏。M1 评审建议由 Hua 的 main 内容组合画布与关联会话，沿用 harness 的 Session API。Conversation 组件可用入口及键盘导航由 F2 后的组合原型验证。
+此布局已由 B0 在 Issue #1 定案。复用 slot 或公开入口，避免复制 ui-conversation 私有组件。若现有入口无法复用，在 ui-conversation 或 ui-layout 增加最小公共渲染入口，并补对应测试。基线 ui-sidebar-right 承载文件、终端、浏览器等工具标签页，画布 main 激活时这些标签页保持隐藏，用户切回对话视图后使用。M2 再评估画布中显示工具标签页。
 
 ## 8. 失败与恢复
 
@@ -72,8 +72,9 @@ UI-LAYOUT 不新增 Host Service Definition。Client 导航使用 harness 的 `c
 
 - 插件 slot 注册、画布/home/conversation 导航及插件卸载 disposer。
 - keyed panel 不存在、Remote 失败、Host 重连与 Session 恢复失败。
-- 画布切换保留当前 Session 状态，关联 Session 切换不清空画布镜像。
-- Playwright 覆盖新建画布、打开画布、切换会话、收起右栏、返回对话。
+- 打开无主会话的画布不创建 Session，首次消息与并发重试只绑定一个主会话。
+- 画布切换恢复对应主会话，插件卸载清理 SessionProvider 与订阅。
+- Playwright 覆盖新建画布、首条消息、画布间切换、收起右栏、返回对话。
 
 ## 11. 拆分与估时
 
@@ -83,7 +84,7 @@ UI-LAYOUT 不新增 Host Service Definition。Client 导航使用 harness 的 `c
 | 画布与会话右栏组合 | 1 人日 | CNV-1、harness UI |
 | 视图偏好与端到端验证 | 1 人日 | F2、E2E 环境 |
 
-## 12. 未决问题
+## 12. 待验证项
 
-- 一张画布多个 Session 的归属数据模型以及默认 Session 创建规则，由 B0 与 harness Session owner 评审。
-- `ui-conversation` 的当前右栏组合是否可在不复制其私有组件的情况下按画布场景复用，可先在基线验证，实际 Hua Client 包接线依赖 F2。
+- 验证主会话懒创建与首次消息失败重试，确认 SessionProvider 随画布正确切换。
+- F2 已合入，在 Hua Client 中验证公共 Conversation 入口的并排组合、焦点与快捷键、收起/宽度/全屏，以及明暗主题。
