@@ -1,8 +1,13 @@
 import { spawn } from 'node:child_process'
-import { afterEach, expect, it, vi } from 'vitest'
+import { join, resolve } from 'node:path'
+import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { prepareDevelopmentApp } from '../scripts/development-app.ts'
 
-const state = vi.hoisted(() => ({ nativeStatus: 0 }))
+const state = vi.hoisted(() => ({ nativeStatus: 0, closeMock: vi.fn(async () => {}) }))
+vi.mock('@deepseek-ai/dsh-llm-mock-server', () => ({
+  startMockLlmServer: vi.fn(async () => ({ baseURL: 'http://127.0.0.1:40123', close: state.closeMock })),
+}))
 
 vi.mock('node:child_process', async (importOriginal) => {
   const { EventEmitter } = await import('node:events')
@@ -30,9 +35,22 @@ vi.mock('../scripts/native-package-builds.mjs', () => ({
   buildNativePackage: vi.fn(), nativeBuildEnvironment: vi.fn(), nativePackageBuildAt: vi.fn(),
 }))
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); state.nativeStatus = 0 })
+beforeEach(() => {
+  vi.stubEnv('HUA_HOME', undefined)
+  vi.stubEnv('HUA_DESKTOP_PROFILE_DIR', undefined)
+  vi.stubEnv('HUA_MODEL_MODE', undefined)
+  vi.stubEnv('HUA_PORT_BASE', undefined)
+  vi.stubEnv('HUA_MOCK_LLM_PORT', undefined)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+  state.nativeStatus = 0
+})
 
-async function develop(platform: 'darwin' | 'win32', skipBuild = false) {
+async function develop(platform: 'darwin' | 'win32' | 'linux', skipBuild = false) {
   const host = process
   const argv = host.argv
   // Node's parseArgs reads the native process object, not the stubbed global.
@@ -54,30 +72,6 @@ async function develop(platform: 'darwin' | 'win32', skipBuild = false) {
     vi.unstubAllGlobals()
     host.argv = argv
     log.mockRestore(); warning.mockRestore(); error.mockRestore()
-  }
-}
-
-async function developLinux() {
-  const host = process
-  const argv = host.argv
-  host.argv = ['node', 'dev.ts']
-  vi.stubGlobal('process', {
-    ...host, platform: 'linux', arch: 'x64', exitCode: undefined,
-    env: { ...process.env, npm_execpath: 'fixture-pnpm.cjs' },
-  })
-  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-  try {
-    vi.resetModules()
-    await import('../scripts/dev.ts')
-    expect(error).not.toHaveBeenCalled()
-    expect(process.exitCode).toBeUndefined()
-    return vi.mocked(spawn).mock.calls
-  } finally {
-    vi.unstubAllGlobals()
-    host.argv = argv
-    log.mockRestore()
-    error.mockRestore()
   }
 }
 
@@ -107,7 +101,7 @@ it.each(['darwin', 'win32'] as const)('reports a native build failure and still 
 })
 
 it('prepares the Linux development runtime before launching Electron without release packaging', async () => {
-  const calls = await developLinux()
+  const { calls } = await develop('linux')
   expect(calls.slice(0, -1).map(call => call[1])).toEqual([
     ['fixture-pnpm.cjs', 'run', 'build:artifacts'],
     ['fixture-pnpm.cjs', 'run', 'build'],
@@ -115,4 +109,24 @@ it('prepares the Linux development runtime before launching Electron without rel
   expect(calls.at(-1)?.[0]).toBe('fixture-electron')
   const runtime = await import('../scripts/prepare-primary-runtime.ts')
   expect(runtime.prepareDevelopmentPrimaryRuntime).toHaveBeenCalledWith('linux-x64')
+  expect(calls.at(-1)?.[2]).toMatchObject({ env: expect.not.objectContaining({ HUA_DESKTOP_PROFILE_DIR: expect.any(String) }) })
+  expect(startMockLlmServer).not.toHaveBeenCalled()
+})
+
+it('passes the Hua profile and mock overlay to Electron and closes the mock after exit', async () => {
+  const home = resolve('fixture-hua-home')
+  vi.stubEnv('HUA_HOME', home)
+  vi.stubEnv('HUA_MODEL_MODE', 'mock')
+  vi.stubEnv('HUA_PORT_BASE', '3100')
+
+  const { calls } = await develop('linux', true)
+
+  expect(startMockLlmServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ host: '127.0.0.1', port: 3140 }))
+  expect(calls.at(-1)?.[2]).toMatchObject({ env: {
+    HUA_DESKTOP_PROFILE_DIR: join(home, 'profiles', 'hua'),
+    HUA_DESKTOP_MODEL_PATCH: resolve('hua', 'profiles', 'hua', 'mock.patch.yml'),
+    HUA_MOCK_LLM_URL: 'http://127.0.0.1:40123',
+  } })
+  expect(state.closeMock).toHaveBeenCalledOnce()
+  expect(state.closeMock.mock.invocationCallOrder[0]!).toBeGreaterThan(vi.mocked(spawn).mock.invocationCallOrder[0]!)
 })

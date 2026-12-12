@@ -820,6 +820,9 @@ importers:
       '@deepseek-ai/dsh-webhook-github':
         specifier: workspace:*
         version: link:../../packages/experimental/webhook-github
+      '@hua/hua-base':
+        specifier: workspace:*
+        version: link:../../hua/bundle/hua-base
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
@@ -905,6 +908,9 @@ importers:
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:*
         version: link:../../packages/host/webserver
+      '@deepseek-ai/dsh-llm-mock-server':
+        specifier: workspace:*
+        version: link:../../packages/test-support/llm-mock-server
       '@deepseek-ai/dsh-official-bundles':
         specifier: workspace:*
         version: link:../../packages/util/official-bundles
@@ -1442,6 +1448,15 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+
+  hua/bundle/hua-base:
+    dependencies:
+      '@hua/hello':
+        specifier: workspace:*
+        version: link:../../packages/foundation/hello
+      '@hua/ui-hello':
+        specifier: workspace:*
+        version: link:../../packages/client/ui-hello
 
   hua/packages/client/ui-hello: {}
 

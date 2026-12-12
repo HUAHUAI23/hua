@@ -178,7 +178,29 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('opens the Hua development workspace without reading account onboarding state', async () => {
+  vi.resetModules()
+  vi.clearAllMocks()
+  vi.useFakeTimers()
+  vi.stubEnv('HUA_DESKTOP_PROFILE_DIR', '/development/profiles/hua')
+  vi.stubEnv('DSH_DESKTOP_PRIMARY_RUNTIME_DIR', '/runtime/primary-runtime')
+  vi.stubEnv('DSH_DESKTOP_HOST_INSPECT_PORT', undefined)
+  vi.stubEnv('DSH_DESKTOP_OPEN_DEVTOOLS', '0')
+  vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
+  vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', undefined)
+  vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
+
+  await import('../src/main.ts')
+  await vi.waitFor(() => { expect(state.showWorkspace).toHaveBeenCalledOnce() })
+
+  expect(state.startHost).toHaveBeenCalledOnce()
+  expect(state.beforeRead).not.toHaveBeenCalled()
+  expect(state.beforeWelcome).not.toHaveBeenCalled()
+  expect(state.accountState).not.toHaveBeenCalled()
+})
+
 it.each([false, true])('starts welcome onboarding without carrying update focus into login or skip (Windows update=%s)', async (updated) => {
+  vi.stubEnv('HUA_DESKTOP_PROFILE_DIR', undefined)
   vi.resetModules()
   vi.clearAllMocks()
   state.preference = 'zh'

@@ -13,7 +13,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   DESKTOP_HOST_PACKAGE,
   desktopCorePackageOverrides,
@@ -29,6 +29,7 @@ const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
 const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
+const HUA_PROFILE = PROFILE_TEMPLATES.hua as ProfileTemplate
 const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, DESKTOP_HOST_PACKAGE]
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
 function writeJson(path: string, value: unknown): void {
@@ -74,7 +75,8 @@ export class DesktopProjectManager {
    * @returns Backup path after the locked profile write, or undefined if the patch was absent.
    */
   async disableAllPlugins(): Promise<string | undefined> {
-    return this.withLock(() => sanitizeProfile('dsh', this.paths.profile, DESKTOP_BUNDLES))
+    const bundles = basename(this.paths.profile) === 'hua' ? HUA_PROFILE.bundles : DESKTOP_BUNDLES
+    return this.withLock(() => sanitizeProfile('dsh', this.paths.profile, bundles))
   }
 
   /**
@@ -172,6 +174,10 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
 
 /** Initialize the desktop profile and retain its private bundle in existing compositions. */
 export function createPluginProfile(projectDir: string): void {
+  if (basename(projectDir) === 'hua') {
+    initProfile(projectDir, HUA_PROFILE.bundles)
+    return
+  }
   initProfile(projectDir, DESKTOP_BUNDLES)
   const manifest = readProfileManifest('dsh', projectDir)
   const bundles = manifest.dsh?.profile?.bundles ?? []

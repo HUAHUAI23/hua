@@ -42,12 +42,36 @@ describe('shipped MCP resource composition', () => {
     }
   })
 
+  it('disables DeepSeek-specific providers and analytics in the Hua profile', () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-profile-hua-'))
+    try {
+      const profile = loadProfile('dsh', 'hua', installAnchor, home)
+      const warnings: string[] = []
+      const rows = composeEntries([
+        ...profile.layers.map(layer => layer.patches),
+        profile.patches,
+      ], message => warnings.push(message))
+      const disabledIds = [
+        'deepseek-account', 'deepseek-auth', 'llm-deepseek-account',
+        'session-telemetry-otel', 'product-analytics', 'desktop-product-telemetry',
+      ]
+
+      expect(rows.some(row => row.id === 'remote-config')).toBe(false)
+      expect(disabledIds.map(id => rows.find(row => row.id === id)?.disabled)).toEqual(disabledIds.map(() => true))
+      expect(rows.filter(row => row.name === '@hua/hello' || row.name === '@hua/ui-hello'))
+        .toHaveLength(2)
+      expect(warnings).toEqual([])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it.each(Object.keys(PROFILE_TEMPLATES))('%s mounts the server manager only with the Web and SDK applications', (name) => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-profile-mcp-'))
     try {
       const profile = loadProfile('dsh', name, installAnchor, home)
       const rows = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches])
-      expect(rows.filter(row => row.name === '@deepseek-ai/dsh-mcp-manager')).toEqual(name === 'web' || name === 'sdk'
+      expect(rows.filter(row => row.name === '@deepseek-ai/dsh-mcp-manager')).toEqual(name === 'web' || name === 'sdk' || name === 'hua'
         ? [{ id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager', inject: ['credentials'] }]
         : [])
     } finally {

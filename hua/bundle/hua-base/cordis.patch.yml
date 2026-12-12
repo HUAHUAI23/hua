@@ -1,0 +1,26 @@
+- id: deepseek-account
+  disabled: true
+
+- id: deepseek-auth
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+# The legacy desktop-host bundle alone supplies remote-config; Hua omits that bundle.
+
+- id: session-telemetry-otel
+  disabled: true
+
+- id: product-analytics
+  disabled: true
+
+- id: desktop-product-telemetry
+  disabled: true
+
+- insert:
+    - id: hua-hello
+      name: '@hua/hello'
+
+    - id: hua-ui-hello
+      name: '@hua/ui-hello'

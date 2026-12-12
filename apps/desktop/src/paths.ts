@@ -10,13 +10,12 @@ export interface DesktopPaths {
 }
 
 /**
- * Resolve every Electron-owned path without changing the shared data roots.
+ * Resolve the Electron-owned profile while retaining the shared installation home.
  * @param dshHome - Harness home shared with npm-installed dsh.
+ * @param profileDirectory - Absolute development profile override.
  * @returns immutable desktop path set.
  */
-export function resolveDesktopPaths(dshHome: string = resolveDshHome()): DesktopPaths {
-  return {
-    profile: join(dshHome, 'profiles', 'desktop'),
-    lock: join(dshHome, 'profiles', 'desktop', 'lock'),
-  }
+export function resolveDesktopPaths(dshHome: string = resolveDshHome(), profileDirectory?: string): DesktopPaths {
+  const profile = profileDirectory ?? join(dshHome, 'profiles', 'desktop')
+  return { profile, lock: join(profile, 'lock') }
 }
