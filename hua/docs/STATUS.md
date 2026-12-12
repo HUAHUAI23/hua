@@ -33,6 +33,7 @@
 - PR #18（F2 工作区接入）已于 12-12 合并（35ab9594），关键路径解除：F1b（#16）、F3、F6、F7a（B0）、F7d（E4）、S1 集成验证、S2 可以开始；E2 的 F7b 仍等 S3 结论。F2 审查留给 F3 的两条小问题见 PR #18 评论。
 - S1（PR #17）：spike 结论通过，四份规格要改 6 项（Client 不能自己声明 origin、文本与拖动的提交方式、首次同步走 unary 方法、撤销历史在重启后是否保留、M1 一画布一主会话、布局），已 `/changes`。布局在 #1 中已定：Hua main 面板内组合「画布 + Conversation」。
 - F3（#28）：范围已定，mock 对话验收用 `llm-pi-ai` 指向本地 `dsh-llm-mock-server`，开发入口改用 hua profile，欢迎页只做最小处理（新欢迎页属于 F4）；03 §F3 完成标准已改。
+- FCT-1（PR #34）已 `/changes`：读取失败时不能拒绝 Step（会丢掉用户消息），水位改用 seq，写明画布绑定，同步修改 B6 §5.3。
 - S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
 - S5（PR #29、#32）已合并：任务通知以 gen_tasks 加投递收据为准，幂等键写在消息 source 中；已写入 DECISIONS 与 08 C7，TSK 需补 `status_version` 与 `gen_task_deliveries`（已在 #24 评论）。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
