@@ -5,6 +5,8 @@
 
 | 日期 | 决定 | 原因 | 谁定的 |
 |---|---|---|---|
+| 2026-12-12 | 媒体路由使用 webserver 的 `WebResourceRoute`；Desktop 渲染进程用 `dsh-app://app/hua/media/<id>` 同源 URL，由主进程转发并注入 Cookie 完成认证，URL 中不带令牌；派生资源的 ETag 与 URL 带生成规则版本 | S2（PR #23）：`<img>`、`<video>` 请求不能带自定义请求头 | B0 |
+| 2026-12-12 | 任务完成后唤醒 Agent：以 `gen_tasks` 加 `gen_task_deliveries` 投递收据（租约领取）为事实来源，`hua/task/settled` 与 jobs 事件只用于即时唤醒；幂等键 `(taskId, statusVersion)` 写在消息 `source` 的 `hua-task-notice` kind 中（声明合并 `MessageSourceMap`），不写进正文；`resolveAgent()` 恢复，idle 用 `followup()`、运行中用 `inject()`，flush 未确认时标为 unknown，下次核对 Session 日志后再处理 | S5（PR #29）：harness 的 jobs 事件只在内存中，Session 与 hua.db 没有共同事务 | B0 |
 | 2026-12-12 | ffmpeg 随安装包分发固定版本的 LGPL shared 构建；`ctx.ffmpeg` 的路径由 Config 显式给出（打包态用 `resourcesPath`，开发态用 `.desktop-build` 缓存），不回退到系统 PATH，找不到时报 `HUA_FFMPEG_UNAVAILABLE`；正式构建由 E1 在 F6 中从固定源码提交构建 | S4（PR #26）：离线可用、版本随应用一起发布与回滚；回退到系统 ffmpeg 会让许可证与行为不可控 | B0 |
 | 2026-12-12 | 本地 SQLite 查询层用 Kysely（只编译 SQL，`DatabaseSync` 同步执行）；业务时间统一为 UTC 毫秒整数 | S3（PR #20）：drizzle 0.45.4 没有 `node:sqlite` 驱动，`sqlite-proxy` 的事务只能是 Promise，与 B2 的同步写事务冲突 | B0 |
 | 2026-12-12 | B0 以每 30 分钟一次的 `/loop` 巡检循环工作；只审查非草稿 PR；机械冲突由 B0 本地 squash 后关闭 PR；工程师与 B0 只经 PR、Issue 沟通 | 工程师是 Codex 会话，B0 无法直接发消息；减少产品负责人传话 | 产品负责人 |

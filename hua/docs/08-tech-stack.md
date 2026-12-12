@@ -135,7 +135,7 @@
 | C4 | ffmpeg 分发 | ✅ 已定（S4）：随安装包分发固定版本的 LGPL shared 构建（`extraResources/ffmpeg/<platform>-<arch>/`），由 `ctx.ffmpeg` 的 Config 显式给出路径，不回退到系统 PATH；见 [spikes/S4](spikes/S4-ffmpeg.md) | S4 | B1 |
 | C5 | 钥匙串实现 | Host 通过 IPC 请求主进程使用 `safeStorage`（不需要原生模块） | M2 初 | B1 |
 | C6 | Tailwind 4 在 harness client 构建链中的接入（tsdown 的 client preset、包级样式隔离） | 前提是 B1 选择方案 ② | M0 末（与 S1 一起） | B5 |
-| C7 | 恢复 Session 并唤醒 Agent 的 harness API | `ctx.agents` 的 resume + followup | M1 初 | B6 |
+| C7 | 恢复 Session 并唤醒 Agent 的 harness API | ✅ 已定（S5）：`ctx.sessionController.resolveAgent()` 恢复，idle 用 `followup()`、运行中用 `inject()`；任务完成通知以 `gen_tasks` 加投递收据为事实来源；见 [spikes/S5](spikes/S5-session-wake.md) | M1 初 | B6 |
 
 ---
 

@@ -33,10 +33,10 @@
 - PR #18（F2 工作区接入）已于 12-12 合并（35ab9594），关键路径解除：F1b（#16）、F3、F6、F7a（B0）、F7d（E4）、S1 集成验证、S2 可以开始；E2 的 F7b 仍等 S3 结论。F2 审查留给 F3 的两条小问题见 PR #18 评论。
 - S1（PR #17）：spike 结论通过，四份规格要改 6 项（Client 不能自己声明 origin、文本与拖动的提交方式、首次同步走 unary 方法、撤销历史在重启后是否保留、M1 一画布一主会话、布局），已 `/changes`。布局在 #1 中已定：Hua main 面板内组合「画布 + Conversation」。
 - S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
-- S5（#25）：已回复范围说明，等 E4 的 PR。
+- S5（PR #29）已合并：任务通知以 gen_tasks 加投递收据为准，幂等键写在消息 source 中；已写入 DECISIONS 与 08 C7，TSK 需补 `status_version` 与 `gen_task_deliveries`（已在 #24 评论）。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
-- SPEC-M1 GEN/TSK（PR #24）：GEN 通过；TSK 已 `/changes`（结果地址需持久化、同步模式路径、迁移表、调度参数做成 Config）。
-- S2（PR #23）已 `/changes`：补授权做法（`<img>`、`<video>` 请求不能带自定义请求头）与缩略图、海报的 ETag 规则。
+- SPEC-M1 GEN/TSK（PR #24）：GEN 通过；TSK 已 `/changes`（结果地址需持久化、同步模式路径、迁移表、调度参数做成 Config，加上 S5 的 status_version 与投递收据表）。
+- S2（PR #23）已合并：WebResourceRoute + dsh-app 同源转发注入 Cookie，已写入 DECISIONS。
 - 已合并的登记分支与 F1 分支已从远程删除。
 - review-gate 只识别**以** `/approve` 开头的评论：审查意见与 `/approve` 分成两条评论发。
 - B0 的提交目前不签名（B0 直接推送 `main`，不经过 commit-check）；engineers.yml 中 B0 的 signing_key 为空。
