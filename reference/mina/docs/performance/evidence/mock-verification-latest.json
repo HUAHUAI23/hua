@@ -1,0 +1,53 @@
+{
+  "observedAt": "2026-09-27T07:43:19.112299+00:00",
+  "baseCommit": "6a5e31f9df0adeb089b304070b7e5d1aca514f8b",
+  "scope": "User-requested representative offline mock/integration verification; not full application capacity testing.",
+  "command": "python3 scripts/test-offline.py apps/api/src/test/offline-isolation.test.ts apps/api/src/modules/tasks/tasks.execution.integration.test.ts apps/api/src/modules/chat/chat-stream.test.ts apps/api/src/app/realtime-backpressure.integration.test.ts apps/api/src/modules/screenwriting/script-attachment-storage.integration.test.ts",
+  "exitCode": 0,
+  "passed": 31,
+  "failed": 0,
+  "assertions": 184,
+  "filesReported": 5,
+  "duration": "8.68s",
+  "suiteFiles": [
+    "apps/api/src/test/offline-isolation.test.ts",
+    "apps/api/src/app/realtime-backpressure.integration.test.ts",
+    "apps/api/src/modules/chat/chat-stream.test.ts",
+    "apps/api/src/modules/tasks/tasks.execution.integration.test.ts",
+    "apps/api/src/modules/screenwriting/script-attachment-storage.integration.test.ts"
+  ],
+  "log": "temp/performance-audit/mock-verification-latest.log",
+  "logSha256": "fe4ac201e2fd18cf5db8dcaa97db39c3d7595641e1cff9bf244bcd16f1d9fe22",
+  "sourceSha256": {
+    "apps/api/src/test/offline-isolation.test.ts": "1787752cc2862e070dd625350e2c35d27f3882c5fe68356ab893495a5fd6abc5",
+    "apps/api/src/app/realtime-backpressure.integration.test.ts": "d2fd672999942848d0b68dd31460f56312740730f03c93ef871b147fcd345a3a",
+    "apps/api/src/modules/chat/chat-stream.test.ts": "9fe470d1a2bb323a2d6c2030b984db5d05fadd6f11b7ad0cdaa01cc020b61994",
+    "apps/api/src/modules/tasks/tasks.execution.integration.test.ts": "f11abf8395c1a973ee887f7307995e362dd07f6547b35271cb931e26a393ba60",
+    "apps/api/src/modules/screenwriting/script-attachment-storage.integration.test.ts": "58b0ed5e4cd1b81d103ab5f10c28a0c4d2023b224523faaf29e1f8dc4a4f3114",
+    "scripts/test-offline.py": "f12b9b8c85cf21590380b42fc7295344e0f82e4fc7f5cb066fa1343d2b77113f",
+    "apps/api/src/modules/tasks/tasks.drizzle-repository.ts": "3f059dd46866883fec0cc2cb85d0a92f4503ea95981766af2c6f9d779e806152",
+    "apps/api/src/modules/tasks/lifecycle.ts": "02aed6bc9c8ff2c25c00963e53a39e23c427f08a0c27dd7d2cbb3898988be906",
+    "apps/api/src/modules/chat/live-chat-stream.ts": "e0222e665a3b9109401c823ccb4b9a5d9c799a4364e3270dba15aa871a2f2759",
+    "apps/api/src/lib/http/realtime-socket-budget.ts": "fb30ad11c03d99d6c2b9f096039a62d5366ef9f1f5a6b0f60059fa43d07d5205",
+    "apps/api/src/db/upgrade-script-attachment-texts.ts": "f46db08b39a915c013f709fc0f5fa366eee319cf990f80723b4ddc5175d8061c"
+  },
+  "safety": {
+    "realAiCalls": 0,
+    "credentials": "Environment cleared, .env files masked",
+    "network": "Only loopback in separate network namespace; external egress blocked",
+    "database": "Disposable local PostgreSQL with synthetic data",
+    "businessDatabaseChanges": false
+  },
+  "coverage": [
+    "Task ownership, cancellation fencing, late receipts and atomic settlement/refund races",
+    "Chat delta reconstruction, bounded packets, phase replacement and subscriber isolation",
+    "Real loopback TCP/WebSocket slow reader and bounded inbound callbacks",
+    "Script attachment body migration, owner isolation, corruption rejection and real CLI restoration",
+    "Network and environment isolation checks"
+  ],
+  "limitations": [
+    "Not 1000 simultaneous authenticated users or model streams.",
+    "No production-provider latency, quotas, quality or billing measurements.",
+    "No full-canvas rendering or long-duration endurance benchmark."
+  ]
+}

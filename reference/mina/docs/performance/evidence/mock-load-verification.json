@@ -1,0 +1,468 @@
+{
+  "verifiedAt": "2026-09-27T08:22:53.781233+00:00",
+  "baseCommit": "6a5e31f9df0adeb089b304070b7e5d1aca514f8b",
+  "realAiCalls": 0,
+  "isolation": "Disposable PostgreSQL, cleared environment, masked .env files, network namespace with loopback only.",
+  "mainAndDiagnostic": {
+    "caseCount": 16,
+    "requestCount": 7920
+  },
+  "productionSourcesUnchangedDuringThisLoadTask": {
+    "apps/api/src/modules/chat/chat.service.ts": {
+      "sha256": "7103bd614b781fce76a3f8deed53d9878ba55968b70c9cd551d30e55d9538f90",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/modules/chat/chat.drizzle-repository.ts": {
+      "sha256": "ad8b2d0a25d57949d7e4446bd7c1f20de3e1fb96cb1f3dbf431e77aad1ea6469",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/modules/chat/live-chat-stream.ts": {
+      "sha256": "e0222e665a3b9109401c823ccb4b9a5d9c799a4364e3270dba15aa871a2f2759",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/modules/tasks/tasks.service.ts": {
+      "sha256": "4270a41d1baab195c69aedbeefb9c01077e1c13a3e2322693a3ff37a2cd60d10",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/modules/tasks/tasks.drizzle-repository.ts": {
+      "sha256": "3f059dd46866883fec0cc2cb85d0a92f4503ea95981766af2c6f9d779e806152",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/modules/tasks/lifecycle.ts": {
+      "sha256": "02aed6bc9c8ff2c25c00963e53a39e23c427f08a0c27dd7d2cbb3898988be906",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/lib/ai/drizzle-provider-queue.ts": {
+      "sha256": "0552c54b7fa59c39d5a1737c2381794b5e988973e2a48c5abc884798610703f1",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/app/server-lifecycle.ts": {
+      "sha256": "a7f98b7e9c1efa19af690b9c0e031c3254c1654a1432bedfbb988e89f73523f2",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/lib/http/realtime-socket-budget.ts": {
+      "sha256": "fb30ad11c03d99d6c2b9f096039a62d5366ef9f1f5a6b0f60059fa43d07d5205",
+      "matchesBeforeLoad": true
+    },
+    "apps/api/src/db/schema.ts": {
+      "sha256": "fb47b0f7a6fcca4d7c651dad5f5873a47d11080c74ff8d0c1220e80b87757623",
+      "matchesBeforeLoad": true
+    }
+  },
+  "runs": [
+    {
+      "mode": "full",
+      "command": "python3 scripts/test-offline.py --script scripts/performance/mock-load.ts",
+      "result": "docs/performance/evidence/mock-load-full.json",
+      "resultSha256": "5e695b5bdc067903300780d334b4ca34e907ff81d6570a463adbf5fe2d27da40",
+      "log": "temp/performance-audit/mock-load-full.log",
+      "logSha256": "3365dfe7fa35a6b2d507116d8be1fc3092a82e2abd60d65a589e28aad8262c63",
+      "caseCount": 13,
+      "requestCount": 5900,
+      "completed": true,
+      "serverExitCode": 0,
+      "cases": [
+        {
+          "id": "chat-byok-50",
+          "requested": 50,
+          "statuses": {
+            "sent": 50
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "chat-byok-100",
+          "requested": 100,
+          "statuses": {
+            "sent": 100
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "chat-byok-250",
+          "requested": 250,
+          "statuses": {
+            "sent": 250
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "chat-byok-500",
+          "requested": 500,
+          "statuses": {
+            "sent": 500
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "chat-byok-1000",
+          "requested": 1000,
+          "statuses": {
+            "sent": 863,
+            "failed": 137
+          },
+          "errors": {
+            "AI_PROVIDER_UNAVAILABLE": 137
+          },
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "chat-platform-50",
+          "requested": 50,
+          "statuses": {
+            "sent": 50
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "chat-platform-250",
+          "requested": 250,
+          "statuses": {
+            "failed": 182,
+            "sent": 68
+          },
+          "errors": {
+            "AI_PROVIDER_RATE_LIMITED": 182
+          },
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "chat-platform-1000",
+          "requested": 1000,
+          "statuses": {
+            "failed": 916,
+            "sent": 84
+          },
+          "errors": {
+            "AI_PROVIDER_RATE_LIMITED": 916
+          },
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "tasks-default-100",
+          "requested": 100,
+          "statuses": {
+            "succeeded": 100
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "tasks-default-500",
+          "requested": 500,
+          "statuses": {
+            "succeeded": 500
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "tasks-default-1000",
+          "requested": 1000,
+          "statuses": {
+            "succeeded": 1000
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "tasks-tuned-1000",
+          "requested": 1000,
+          "statuses": {
+            "succeeded": 1000
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "tasks-faults-100",
+          "requested": 100,
+          "statuses": {
+            "cancelled": 10,
+            "succeeded": 80,
+            "failed": 10
+          },
+          "errors": {
+            "MOCK_PROVIDER_FAILURE": 10
+          },
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        }
+      ]
+    },
+    {
+      "mode": "diagnostic",
+      "command": "python3 scripts/test-offline.py --script scripts/performance/mock-load.ts --diagnostic",
+      "result": "docs/performance/evidence/mock-load-diagnostic.json",
+      "resultSha256": "fdc6d2692ca8a6eea4657fdc924751df304c8c814411c83202a4f547dcff46a9",
+      "log": "temp/performance-audit/mock-load-diagnostic.log",
+      "logSha256": "b855cb9a5df17d60d59dd5f04a28fa1407e2dabc5815aa57733ad62679e972bd",
+      "caseCount": 3,
+      "requestCount": 2020,
+      "completed": true,
+      "serverExitCode": 0,
+      "cases": [
+        {
+          "id": "chat-barrier-recheck-1000",
+          "requested": 1000,
+          "statuses": {
+            "sent": 851,
+            "failed": 149
+          },
+          "errors": {
+            "AI_PROVIDER_UNAVAILABLE": 149
+          },
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "chat-natural-1000",
+          "requested": 1000,
+          "statuses": {
+            "sent": 1000
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "tasks-production-cron-20",
+          "requested": 20,
+          "statuses": {
+            "succeeded": 20
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        }
+      ]
+    },
+    {
+      "mode": "smoke",
+      "command": "python3 scripts/test-offline.py --script scripts/performance/mock-load.ts --smoke",
+      "result": "docs/performance/evidence/mock-load-smoke.json",
+      "resultSha256": "9f5550d3dd5fbce44389e66b0b2f50f789151d1dd837dd100b7aaf7b752e5756",
+      "log": "temp/performance-audit/mock-load-smoke-final.log",
+      "logSha256": "595f91fb40516770fbd18d8c07eda1c1880efa3508550279e768c9ab16f11d21",
+      "caseCount": 3,
+      "requestCount": 40,
+      "completed": true,
+      "serverExitCode": 0,
+      "cases": [
+        {
+          "id": "smoke-chat",
+          "requested": 10,
+          "statuses": {
+            "sent": 10
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "smoke-shared",
+          "requested": 10,
+          "statuses": {
+            "sent": 10
+          },
+          "errors": {},
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        },
+        {
+          "id": "smoke-task",
+          "requested": 20,
+          "statuses": {
+            "cancelled": 2,
+            "succeeded": 16,
+            "failed": 2
+          },
+          "errors": {
+            "MOCK_PROVIDER_FAILURE": 2
+          },
+          "checks": {
+            "allHttpAccepted": true,
+            "durableStatusCountsMatch": true,
+            "noConnectionFailures": true,
+            "noStreamOrTenantMismatches": true,
+            "historyAccountAndStatusChecksPassed": true,
+            "noUnresolvedOrResidualWork": true,
+            "noDuplicateExecutions": true,
+            "connectionsReleased": true
+          }
+        }
+      ]
+    }
+  ],
+  "capacityAcceptancePassed": false,
+  "notes": [
+    "No production configuration or business database was modified by this load task.",
+    "Completed means scenarios terminated, not every generation succeeded or capacity was accepted.",
+    "Full and diagnostic verify live final body against received deltas, history account/status, and aggregate durable terminal states.",
+    "Final smoke additionally verifies durable body equality and explicit graceful shutdown/schema cleanup.",
+    "Original full/diagnostic cleanupCompleted was based on child exit status; those child versions could mask cleanup exceptions. The outer offline launcher still discards the temporary database/namespace. Final smoke no longer masks errors.",
+    "Diagnostic profiles repository wall-clock duration, not pure SQL execution or connection-pool wait separately.",
+    "No production auth, actual AI SDK/network, real media processing, paid balance reservation, or long-duration endurance is covered."
+  ]
+}

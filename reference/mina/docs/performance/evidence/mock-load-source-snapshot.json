@@ -1,0 +1,19 @@
+{
+  "baseCommit": "6a5e31f9df0adeb089b304070b7e5d1aca514f8b",
+  "sourceSha256": {
+    "scripts/performance/mock-load.ts": "6c02bcf5804f638361e6c8735f0d972aa4baf21cf0d1d6a95480b7e45b913db7",
+    "scripts/performance/mock-load/server.ts": "2620841abe3d5f2c341766e3bf36a7a449f2c855d37c654954be9951e32bd5dc",
+    "scripts/performance/mock-load/metrics.ts": "ab232a3f2b8d4d7ec55a6d02cd0952f1e2bee35d795686a06792ae41acf48383",
+    "scripts/test-offline.py": "f12b9b8c85cf21590380b42fc7295344e0f82e4fc7f5cb066fa1343d2b77113f",
+    "apps/api/src/modules/chat/chat.service.ts": "7103bd614b781fce76a3f8deed53d9878ba55968b70c9cd551d30e55d9538f90",
+    "apps/api/src/modules/chat/chat.drizzle-repository.ts": "ad8b2d0a25d57949d7e4446bd7c1f20de3e1fb96cb1f3dbf431e77aad1ea6469",
+    "apps/api/src/modules/chat/live-chat-stream.ts": "e0222e665a3b9109401c823ccb4b9a5d9c799a4364e3270dba15aa871a2f2759",
+    "apps/api/src/modules/tasks/tasks.service.ts": "4270a41d1baab195c69aedbeefb9c01077e1c13a3e2322693a3ff37a2cd60d10",
+    "apps/api/src/modules/tasks/tasks.drizzle-repository.ts": "3f059dd46866883fec0cc2cb85d0a92f4503ea95981766af2c6f9d779e806152",
+    "apps/api/src/modules/tasks/lifecycle.ts": "02aed6bc9c8ff2c25c00963e53a39e23c427f08a0c27dd7d2cbb3898988be906",
+    "apps/api/src/lib/ai/drizzle-provider-queue.ts": "0552c54b7fa59c39d5a1737c2381794b5e988973e2a48c5abc884798610703f1",
+    "apps/api/src/app/server-lifecycle.ts": "a7f98b7e9c1efa19af690b9c0e031c3254c1654a1432bedfbb988e89f73523f2",
+    "apps/api/src/lib/http/realtime-socket-budget.ts": "fb30ad11c03d99d6c2b9f096039a62d5366ef9f1f5a6b0f60059fa43d07d5205",
+    "apps/api/src/db/schema.ts": "fb47b0f7a6fcca4d7c651dad5f5873a47d11080c74ff8d0c1220e80b87757623"
+  }
+}

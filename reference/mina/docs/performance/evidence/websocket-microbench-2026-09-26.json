@@ -1,0 +1,68 @@
+{
+  "observedAt": "2026-09-26T08:20:08.917Z",
+  "bun": "1.3.11",
+  "scope": "1000 local loopback sockets, synthetic streams, same-process clients; excludes auth, DB, AI, proxy, TLS and browsers",
+  "ticks": 40,
+  "intervalMs": 50,
+  "connections": {
+    "opened": 1000,
+    "elapsedMs": 1240.936472,
+    "processMemory": {
+      "rss": 74416128,
+      "heapTotal": 7925760,
+      "heapUsed": 5377252,
+      "external": 744372,
+      "arrayBuffers": 0
+    }
+  },
+  "phases": [
+    {
+      "mode": "current-full-prefix",
+      "expectedMessages": 40000,
+      "received": 40000,
+      "serializedBytes": 86484295,
+      "receivedBytes": 86484295,
+      "unexpectedClose": 0,
+      "elapsedMs": 4628.539404,
+      "dispatchGapP95Ms": 126.66439900000023,
+      "localDeliveryP50Ms": 40.52678700000024,
+      "localDeliveryP95Ms": 61.2832699999999,
+      "localDeliveryP99Ms": 68.75111199999992,
+      "processCpuMicros": {
+        "user": 1820837,
+        "system": 1998437
+      },
+      "processMemory": {
+        "rss": 98639872,
+        "heapTotal": 8990720,
+        "heapUsed": 7199120,
+        "external": 1017696,
+        "arrayBuffers": 0
+      }
+    },
+    {
+      "mode": "delta-only-prototype",
+      "expectedMessages": 40000,
+      "received": 40000,
+      "serializedBytes": 12324299,
+      "receivedBytes": 12324299,
+      "unexpectedClose": 0,
+      "elapsedMs": 3958.2085159999997,
+      "dispatchGapP95Ms": 112.84397899999931,
+      "localDeliveryP50Ms": 35.84070299999985,
+      "localDeliveryP95Ms": 46.30452800000057,
+      "localDeliveryP99Ms": 54.908660000000054,
+      "processCpuMicros": {
+        "user": 1567299,
+        "system": 1919267
+      },
+      "processMemory": {
+        "rss": 86192128,
+        "heapTotal": 9004032,
+        "heapUsed": 7004772,
+        "external": 835892,
+        "arrayBuffers": 0
+      }
+    }
+  ]
+}

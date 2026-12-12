@@ -1,0 +1,1162 @@
+[
+  {
+    "symbol": "users",
+    "table": "users",
+    "runtime_files": [
+      "apps/api/src/client.ts",
+      "apps/api/src/config/env.ts",
+      "apps/api/src/app/dependencies.ts",
+      "apps/api/src/app/api-router.ts",
+      "apps/api/src/modules/collaboration/collaboration.drizzle-repository.ts",
+      "apps/api/src/modules/collaboration/collaboration.repository.ts",
+      "apps/api/src/modules/accounts/accounts.service.ts",
+      "apps/api/src/modules/accounts/accounts.drizzle-repository.ts",
+      "apps/api/src/modules/accounts/account-management.routes.ts",
+      "apps/api/src/modules/admin/admin-tasks.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-users.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-users.service.ts",
+      "apps/api/src/modules/admin/admin-impersonation.service.ts",
+      "apps/api/src/modules/admin/admin.routes.ts",
+      "apps/api/src/modules/admin/admin-auth.routes.ts",
+      "apps/api/src/modules/security/security.drizzle-repository.ts",
+      "apps/api/src/modules/security/auth-policy.drizzle-repository.ts",
+      "apps/api/src/lib/storage/s3-object-storage.ts",
+      "apps/api/src/lib/storage/storage-key.ts"
+    ]
+  },
+  {
+    "symbol": "authSettings",
+    "table": "auth_settings",
+    "runtime_files": [
+      "apps/api/src/modules/security/auth-policy.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "authRateLimits",
+    "table": "auth_rate_limits",
+    "runtime_files": [
+      "apps/api/src/modules/security/auth-policy.drizzle-repository.ts",
+      "apps/api/src/modules/accounts/sms/sms.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "smsChallenges",
+    "table": "sms_challenges",
+    "runtime_files": [
+      "apps/api/src/modules/accounts/sms/sms.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "userPasswordCredentials",
+    "table": "user_password_credentials",
+    "runtime_files": [
+      "apps/api/src/modules/accounts/accounts.drizzle-repository.ts",
+      "apps/api/src/modules/security/auth-policy.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "oauthAccounts",
+    "table": "oauth_accounts",
+    "runtime_files": []
+  },
+  {
+    "symbol": "oauthClients",
+    "table": "oauth_clients",
+    "runtime_files": []
+  },
+  {
+    "symbol": "oauthAuthorizationCodes",
+    "table": "oauth_authorization_codes",
+    "runtime_files": []
+  },
+  {
+    "symbol": "oauthRefreshTokens",
+    "table": "oauth_refresh_tokens",
+    "runtime_files": []
+  },
+  {
+    "symbol": "oauthConsents",
+    "table": "oauth_consents",
+    "runtime_files": []
+  },
+  {
+    "symbol": "sessions",
+    "table": "sessions",
+    "runtime_files": [
+      "apps/api/src/modules/accounts/accounts.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-users.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-users.service.ts",
+      "apps/api/src/modules/security/auth-policy.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "adminImpersonationGrants",
+    "table": "admin_impersonation_grants",
+    "runtime_files": [
+      "apps/api/src/modules/admin/admin-impersonation.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "accounts",
+    "table": "accounts",
+    "runtime_files": [
+      "apps/api/src/client.ts",
+      "apps/api/src/app/dependencies.ts",
+      "apps/api/src/app/api-router.ts",
+      "apps/api/src/modules/storage/account-storage.routes.ts",
+      "apps/api/src/modules/chat/chat.routes.ts",
+      "apps/api/src/modules/projects/projects.routes.ts",
+      "apps/api/src/modules/tasks/tasks.routes.ts",
+      "apps/api/src/modules/collaboration/collaboration.routes.ts",
+      "apps/api/src/modules/collaboration/collaboration.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/playbooks.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.routes.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts",
+      "apps/api/src/modules/ai-credentials/ai-credentials.routes.ts",
+      "apps/api/src/modules/ai-credentials/platform-settings.drizzle-repository.ts",
+      "apps/api/src/modules/ai-credentials/platform-settings.service.ts",
+      "apps/api/src/modules/ai-credentials/credential-errors.ts",
+      "apps/api/src/modules/ai-credentials/platform-settings.routes.ts",
+      "apps/api/src/modules/ai-credentials/ai-credentials.service.ts",
+      "apps/api/src/modules/accounts/accounts.service.ts",
+      "apps/api/src/modules/accounts/accounts.routes.ts",
+      "apps/api/src/modules/accounts/auth-cookie.ts",
+      "apps/api/src/modules/accounts/auth-context.ts",
+      "apps/api/src/modules/accounts/accounts.drizzle-repository.ts",
+      "apps/api/src/modules/accounts/auth-middleware.ts",
+      "apps/api/src/modules/accounts/account-management.service.ts",
+      "apps/api/src/modules/accounts/accounts.repository.ts",
+      "apps/api/src/modules/accounts/account-management.routes.ts",
+      "apps/api/src/modules/workflows/workflows.routes.ts",
+      "apps/api/src/modules/workflows/workflow-preview-hydrator.ts",
+      "apps/api/src/modules/workflows/workflow-runs.routes.ts",
+      "apps/api/src/modules/workflows/workflow-events.routes.ts",
+      "apps/api/src/modules/workflows/workflow-collaboration.routes.ts",
+      "apps/api/src/modules/story-assets/story-assets.routes.ts",
+      "apps/api/src/modules/agent/agent.routes.ts",
+      "apps/api/src/modules/media/media.routes.ts",
+      "apps/api/src/modules/media/media-object.service.ts",
+      "apps/api/src/modules/admin/admin-pricing.service.ts",
+      "apps/api/src/modules/admin/admin-pricing.routes.ts",
+      "apps/api/src/modules/admin/admin-tasks.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-users.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-users.repository.ts",
+      "apps/api/src/modules/admin/admin-users.service.ts",
+      "apps/api/src/modules/admin/admin-tasks.service.ts",
+      "apps/api/src/modules/admin/admin-impersonation.service.ts",
+      "apps/api/src/modules/admin/platform-packs.service.ts",
+      "apps/api/src/modules/admin/admin-storage.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin.routes.ts",
+      "apps/api/src/modules/admin/admin-auth.routes.ts",
+      "apps/api/src/modules/billing/billing.drizzle-settlement.ts",
+      "apps/api/src/modules/billing/billing.routes.ts",
+      "apps/api/src/modules/billing/billing.drizzle-repository.ts",
+      "apps/api/src/modules/billing/billing.service.ts",
+      "apps/api/src/modules/security/security.repository.ts",
+      "apps/api/src/modules/security/operation-guard.ts",
+      "apps/api/src/modules/security/security.drizzle-repository.ts",
+      "apps/api/src/modules/security/auth-policy.service.ts",
+      "apps/api/src/modules/series/studio.routes.ts",
+      "apps/api/src/modules/series/series.routes.ts",
+      "apps/api/src/modules/system-settings/system-settings.routes.ts",
+      "apps/api/src/modules/system-settings/system-settings.service.ts",
+      "apps/api/src/modules/assets/asset-library.routes.ts",
+      "apps/api/src/modules/accounts/sms/sms.service.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-preview.repository.ts",
+      "apps/api/src/modules/agent/repositories/drizzle-prompt-modules.repository.ts"
+    ]
+  },
+  {
+    "symbol": "aiProviderCredentials",
+    "table": "ai_provider_credentials",
+    "runtime_files": [
+      "apps/api/src/modules/ai-credentials/ai-credentials.drizzle-repository.ts",
+      "apps/api/src/modules/ai-credentials/platform-settings.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "aiProviderCredentialVersions",
+    "table": "ai_provider_credential_versions",
+    "runtime_files": [
+      "apps/api/src/modules/ai-credentials/ai-credentials.drizzle-repository.ts",
+      "apps/api/src/modules/ai-credentials/platform-settings.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "accountAiCapabilitySettings",
+    "table": "account_ai_capability_settings",
+    "runtime_files": [
+      "apps/api/src/modules/ai-credentials/ai-credentials.drizzle-repository.ts",
+      "apps/api/src/modules/ai-credentials/platform-settings.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "platformSettings",
+    "table": "platform_settings",
+    "runtime_files": [
+      "apps/api/src/modules/ai-credentials/platform-settings.drizzle-repository.ts",
+      "apps/api/src/modules/ai-credentials/credential-resolver.ts",
+      "apps/api/src/modules/ai-credentials/ai-credentials.service.ts"
+    ]
+  },
+  {
+    "symbol": "platformDefaultPacks",
+    "table": "platform_default_packs",
+    "runtime_files": [
+      "apps/api/src/modules/admin/platform-packs.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "aiCredentialAuditEvents",
+    "table": "ai_credential_audit_events",
+    "runtime_files": [
+      "apps/api/src/modules/ai-credentials/ai-credentials.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "authEvents",
+    "table": "auth_events",
+    "runtime_files": [
+      "apps/api/src/modules/accounts/accounts.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-users.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-users.service.ts",
+      "apps/api/src/modules/security/security.drizzle-repository.ts",
+      "apps/api/src/modules/security/auth-policy.drizzle-repository.ts",
+      "apps/api/src/modules/system-settings/system-settings.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "registrationIpBlocks",
+    "table": "registration_ip_blocks",
+    "runtime_files": [
+      "apps/api/src/modules/security/security.drizzle-repository.ts",
+      "apps/api/src/modules/security/auth-policy.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "billingHolds",
+    "table": "billing_holds",
+    "runtime_files": [
+      "apps/api/src/modules/tasks/tasks.drizzle-repository.ts",
+      "apps/api/src/modules/billing/billing.drizzle-settlement.ts",
+      "apps/api/src/modules/billing/billing.drizzle-types.ts",
+      "apps/api/src/modules/billing/billing.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "billingTopUps",
+    "table": "billing_top_ups",
+    "runtime_files": []
+  },
+  {
+    "symbol": "billingTransactions",
+    "table": "billing_transactions",
+    "runtime_files": [
+      "apps/api/src/modules/admin/admin-tasks.drizzle-repository.ts",
+      "apps/api/src/modules/billing/billing.drizzle-settlement.ts",
+      "apps/api/src/modules/billing/billing.drizzle-types.ts",
+      "apps/api/src/modules/billing/billing.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "pricingRules",
+    "table": "pricing_rules",
+    "runtime_files": [
+      "apps/api/src/modules/pricing/pricing.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-pricing.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "tasks",
+    "table": "tasks",
+    "runtime_files": [
+      "apps/api/src/index.ts",
+      "apps/api/src/client.ts",
+      "apps/api/src/app/openapi.ts",
+      "apps/api/src/app/system-settings-defaults.ts",
+      "apps/api/src/app/dependencies.ts",
+      "apps/api/src/app/api-router.ts",
+      "apps/api/src/app/background-scheduler.ts",
+      "apps/api/src/modules/chat/ai-chat-provider.ts",
+      "apps/api/src/modules/tasks/pricing.ts",
+      "apps/api/src/modules/tasks/execution-binding.ts",
+      "apps/api/src/modules/tasks/tasks.routes.ts",
+      "apps/api/src/modules/tasks/lifecycle.ts",
+      "apps/api/src/modules/tasks/resources.ts",
+      "apps/api/src/modules/tasks/tasks.repository.ts",
+      "apps/api/src/modules/tasks/tasks.service.ts",
+      "apps/api/src/modules/tasks/task-status-publisher.ts",
+      "apps/api/src/modules/tasks/task-events.ts",
+      "apps/api/src/modules/tasks/tasks.drizzle-repository.ts",
+      "apps/api/src/modules/tasks/retry.ts",
+      "apps/api/src/modules/collaboration/resource-access.ts",
+      "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts",
+      "apps/api/src/modules/pricing/pricing.repository.ts",
+      "apps/api/src/modules/ai-credentials/platform-settings.drizzle-repository.ts",
+      "apps/api/src/modules/ai-credentials/ai-credentials.service.ts",
+      "apps/api/src/modules/workflows/workflow-run-event-publisher.ts",
+      "apps/api/src/modules/workflows/workflows.routes.ts",
+      "apps/api/src/modules/workflows/media-selection.ts",
+      "apps/api/src/modules/workflows/node-form-context-resolver.ts",
+      "apps/api/src/modules/workflows/run-executor.ts",
+      "apps/api/src/modules/workflows/node-executor.ts",
+      "apps/api/src/modules/workflows/task-config.ts",
+      "apps/api/src/modules/workflows/workflows.service.ts",
+      "apps/api/src/modules/workflows/workflow-runs.service.ts",
+      "apps/api/src/modules/media/media-type.ts",
+      "apps/api/src/modules/admin/admin-pricing.service.ts",
+      "apps/api/src/modules/admin/admin-tasks.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-tasks.service.ts",
+      "apps/api/src/modules/admin/priceable-models.ts",
+      "apps/api/src/modules/admin/admin.routes.ts",
+      "apps/api/src/modules/admin/admin-tasks.repository.ts",
+      "apps/api/src/modules/billing/billing.service.ts",
+      "apps/api/src/modules/assets/asset-library.routes.ts",
+      "apps/api/src/modules/assets/asset-library.service.ts",
+      "apps/api/src/modules/assets/asset-library.repository.ts",
+      "apps/api/src/modules/tasks/providers/provider.ts",
+      "apps/api/src/modules/tasks/providers/media-resolving-task-provider.ts",
+      "apps/api/src/modules/tasks/providers/provider-media-url-resolver.ts",
+      "apps/api/src/modules/tasks/models/model-spec-base.ts",
+      "apps/api/src/modules/tasks/models/model-key.ts",
+      "apps/api/src/modules/tasks/models/provider-router.ts",
+      "apps/api/src/modules/tasks/models/model-spec.ts",
+      "apps/api/src/modules/tasks/models/model-catalog.service.ts",
+      "apps/api/src/modules/tasks/models/model-registry.ts",
+      "apps/api/src/modules/tasks/config/media-envelope.ts",
+      "apps/api/src/modules/tasks/config/task-config.ts",
+      "apps/api/src/modules/tasks/config/task-config-assembler.ts",
+      "apps/api/src/modules/tasks/output/video-frame-generator.ts",
+      "apps/api/src/modules/tasks/output/task-output-finalizer.ts",
+      "apps/api/src/modules/tasks/output/output-post-processor.ts",
+      "apps/api/src/modules/tasks/providers/dev/utils.ts",
+      "apps/api/src/modules/tasks/providers/volcengine/video/seedance.mapper.ts",
+      "apps/api/src/modules/tasks/providers/volcengine/image/seedream.mapper.ts",
+      "apps/api/src/modules/tasks/providers/volcengine/image/seedream-pro.mapper.ts",
+      "apps/api/src/modules/tasks/providers/volcengine/common/client.ts",
+      "apps/api/src/modules/tasks/providers/google/video/veo.mapper.ts",
+      "apps/api/src/modules/tasks/providers/google/image/gemini.mapper.ts",
+      "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.ts",
+      "apps/api/src/modules/workflows/collaboration/workflow-yjs-document.ts",
+      "apps/api/src/modules/workflows/media/node-media-slots.ts",
+      "apps/api/src/modules/workflows/media/workflow-media-resolver.ts",
+      "apps/api/src/modules/workflows/media/media-input-builder.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-node-task.repository.ts",
+      "apps/api/src/modules/workflows/repositories/workflow-node-task.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-preview.repository.ts",
+      "apps/api/src/modules/workflows/repositories/workflow-run-node-state.repository.ts",
+      "apps/api/src/modules/agent/services/generation-profile.service.ts",
+      "apps/api/src/modules/agent/core/chain-module.ts",
+      "apps/api/src/modules/agent/compiler/compiler-types.ts",
+      "apps/api/src/modules/agent/compiler/capability.ts",
+      "apps/api/src/modules/agent/compiler/plan-graph-builder.ts",
+      "apps/api/src/modules/agent/chains/production/node-form-revise/visual-context.ts",
+      "apps/api/src/modules/agent/chains/production/node-form-revise/validation.ts"
+    ]
+  },
+  {
+    "symbol": "taskResources",
+    "table": "task_resources",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts",
+      "apps/api/src/modules/tasks/tasks.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-tasks.drizzle-repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-preview.repository.ts"
+    ]
+  },
+  {
+    "symbol": "mediaObjects",
+    "table": "media_objects",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts",
+      "apps/api/src/modules/chat/chat.service.ts",
+      "apps/api/src/modules/workflows/node-form-context-resolver.ts",
+      "apps/api/src/modules/media/media-object.drizzle-repository.ts",
+      "apps/api/src/modules/admin/admin-tasks.service.ts",
+      "apps/api/src/modules/series/episode-export.service.ts",
+      "apps/api/src/modules/assets/asset-library.drizzle-repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-preview.repository.ts"
+    ]
+  },
+  {
+    "symbol": "canvasMediaReferences",
+    "table": "canvas_media_references",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "storageSettings",
+    "table": "storage_settings",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "storageCleanupRuns",
+    "table": "storage_cleanup_runs",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "taskEvents",
+    "table": "task_events",
+    "runtime_files": [
+      "apps/api/src/modules/tasks/task-events.ts"
+    ]
+  },
+  {
+    "symbol": "workflows",
+    "table": "workflows",
+    "runtime_files": [
+      "apps/api/src/client.ts",
+      "apps/api/src/app/openapi.ts",
+      "apps/api/src/app/dependencies.ts",
+      "apps/api/src/app/api-router.ts",
+      "apps/api/src/app/background-scheduler.ts",
+      "apps/api/src/modules/projects/projects.routes.ts",
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/projects/projects.service.ts",
+      "apps/api/src/modules/projects/project-mappers.ts",
+      "apps/api/src/modules/projects/projects.drizzle-repository.ts",
+      "apps/api/src/modules/projects/projects.repository.ts",
+      "apps/api/src/modules/collaboration/collaboration.drizzle-repository.ts",
+      "apps/api/src/modules/collaboration/collaboration-access-event-publisher.ts",
+      "apps/api/src/modules/workflows/workflow-run-event-publisher.ts",
+      "apps/api/src/modules/workflows/workflows.routes.ts",
+      "apps/api/src/modules/workflows/workflow-preview-hydrator.ts",
+      "apps/api/src/modules/workflows/run-state.ts",
+      "apps/api/src/modules/workflows/workflow-runs.routes.ts",
+      "apps/api/src/modules/workflows/run-executor.ts",
+      "apps/api/src/modules/workflows/workflow-event-bus.ts",
+      "apps/api/src/modules/workflows/workflows.service.ts",
+      "apps/api/src/modules/workflows/workflow-list-visibility.ts",
+      "apps/api/src/modules/workflows/workflow-events.ts",
+      "apps/api/src/modules/workflows/asset-scope-fanout.ts",
+      "apps/api/src/modules/workflows/workflow-collaboration.routes.ts",
+      "apps/api/src/modules/workflows/workflow-runs.service.ts",
+      "apps/api/src/modules/story-assets/story-assets.routes.ts",
+      "apps/api/src/modules/story-assets/story-assets.service.ts",
+      "apps/api/src/modules/story-assets/story-asset-workflow-event-publisher.ts",
+      "apps/api/src/modules/agent/style-profile-workflow-event-publisher.ts",
+      "apps/api/src/modules/billing/billing.service.ts",
+      "apps/api/src/modules/series/storyboard-canvas-persistence.ts",
+      "apps/api/src/modules/series/story-documents.service.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts",
+      "apps/api/src/modules/series/episodes.service.ts",
+      "apps/api/src/modules/series/series.routes.ts",
+      "apps/api/src/modules/workflows/collaboration/workflow-yjs-room.service.ts",
+      "apps/api/src/modules/workflows/media/workflow-media-resolver.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-definition.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-preview.repository.ts",
+      "apps/api/src/modules/workflows/repositories/workflow-mappers.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run.repository.ts",
+      "apps/api/src/modules/workflows/repositories/workflow-definition.repository.ts",
+      "apps/api/src/modules/workflows/repositories/workflow-run.repository.ts",
+      "apps/api/src/modules/workflows/repositories/workflow-run-node-state.repository.ts",
+      "apps/api/src/modules/workflows/repositories/workflow-types.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run-node-state.repository.ts",
+      "apps/api/src/modules/agent/services/style-profile.service.ts"
+    ]
+  },
+  {
+    "symbol": "projects",
+    "table": "projects",
+    "runtime_files": [
+      "apps/api/src/client.ts",
+      "apps/api/src/app/dependencies.ts",
+      "apps/api/src/app/api-router.ts",
+      "apps/api/src/modules/projects/projects.routes.ts",
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/projects/projects.service.ts",
+      "apps/api/src/modules/projects/project-mappers.ts",
+      "apps/api/src/modules/projects/projects.drizzle-repository.ts",
+      "apps/api/src/modules/projects/projects.repository.ts",
+      "apps/api/src/modules/collaboration/collaboration.drizzle-repository.ts",
+      "apps/api/src/modules/workflows/asset-scope-fanout.ts",
+      "apps/api/src/modules/story-assets/story-assets.routes.ts",
+      "apps/api/src/modules/story-assets/story-assets.service.ts",
+      "apps/api/src/modules/story-assets/story-asset-workflow-event-publisher.ts",
+      "apps/api/src/modules/agent/style-profile-workflow-event-publisher.ts",
+      "apps/api/src/modules/series/script-batches.service.ts",
+      "apps/api/src/modules/series/story-documents.service.ts",
+      "apps/api/src/modules/series/episodes.service.ts",
+      "apps/api/src/modules/series/studio.routes.ts",
+      "apps/api/src/modules/series/series.repository.ts",
+      "apps/api/src/modules/series/series.routes.ts",
+      "apps/api/src/modules/assets/asset-library.routes.ts",
+      "apps/api/src/modules/assets/asset-library.service.ts",
+      "apps/api/src/modules/agent/services/style-profile.service.ts",
+      "apps/api/src/modules/agent/services/generation-profile.service.ts",
+      "apps/api/src/modules/agent/core/chain-module.ts",
+      "apps/api/src/modules/agent/chains/writing/screenplay/source-normalization.ts"
+    ]
+  },
+  {
+    "symbol": "assetLibraryFolders",
+    "table": "asset_library_folders",
+    "runtime_files": [
+      "apps/api/src/modules/assets/asset-library.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "assetTags",
+    "table": "asset_tags",
+    "runtime_files": [
+      "apps/api/src/modules/assets/asset-library.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "assetLibraryItems",
+    "table": "asset_library_items",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts",
+      "apps/api/src/modules/assets/asset-library.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "assetLibraryItemTags",
+    "table": "asset_library_item_tags",
+    "runtime_files": [
+      "apps/api/src/modules/assets/asset-library.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "storyAssets",
+    "table": "story_assets",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/story-assets/story-asset-mappers.ts",
+      "apps/api/src/modules/story-assets/story-assets.service.ts",
+      "apps/api/src/modules/story-assets/story-assets.drizzle-repository.ts",
+      "apps/api/src/modules/series/episode-assets.service.ts",
+      "apps/api/src/modules/agent/services/compile-preflight.service.ts",
+      "apps/api/src/modules/agent/core/chain-module.ts",
+      "apps/api/src/modules/agent/compiler/compile-shot.ts",
+      "apps/api/src/modules/agent/compiler/compiler-types.ts",
+      "apps/api/src/modules/agent/compiler/reference-resolver.ts",
+      "apps/api/src/modules/agent/core/context/chain-context.ts",
+      "apps/api/src/modules/agent/chains/shared/storyboard-routing.ts",
+      "apps/api/src/modules/agent/chains/writing/storyboard/chain.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-plan/chain.ts",
+      "apps/api/src/modules/agent/chains/writing/novel/chain.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-breakdown/chain.ts",
+      "apps/api/src/modules/agent/chains/writing/screenplay/chain.ts",
+      "apps/api/src/modules/agent/chains/production/storyboard-to-video/chain.ts",
+      "apps/api/src/modules/agent/chains/production/single-shot/chain.ts",
+      "apps/api/src/modules/agent/chains/production/node-form-revise/chain.ts",
+      "apps/api/src/modules/agent/chains/style/bind/chain.ts",
+      "apps/api/src/modules/agent/chains/conversation/general/chain.ts",
+      "apps/api/src/modules/agent/chains/assets/extract/chain.ts",
+      "apps/api/src/modules/agent/chains/assets/curation/chain.ts"
+    ]
+  },
+  {
+    "symbol": "storyAssetVariants",
+    "table": "story_asset_variants",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/story-assets/story-asset-mappers.ts",
+      "apps/api/src/modules/story-assets/story-assets.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "storyAssetImages",
+    "table": "story_asset_images",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts",
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/story-assets/story-asset-mappers.ts",
+      "apps/api/src/modules/story-assets/story-assets.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "storyAssetVoices",
+    "table": "story_asset_voices",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts",
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/story-assets/story-asset-mappers.ts",
+      "apps/api/src/modules/story-assets/story-assets.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "generationProfiles",
+    "table": "generation_profiles",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/agent/services/generation-profile.service.ts",
+      "apps/api/src/modules/agent/repositories/drizzle-generation-profiles.repository.ts"
+    ]
+  },
+  {
+    "symbol": "styleProfiles",
+    "table": "style_profiles",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/agent/services/style-profile.service.ts",
+      "apps/api/src/modules/agent/repositories/drizzle-style-profiles.repository.ts"
+    ]
+  },
+  {
+    "symbol": "styleProfileRevisions",
+    "table": "style_profile_revisions",
+    "runtime_files": [
+      "apps/api/src/modules/agent/repositories/drizzle-style-profiles.repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptBatches",
+    "table": "script_batches",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/series/story-documents.service.ts",
+      "apps/api/src/modules/series/series-mappers.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "studioOperations",
+    "table": "studio_operations",
+    "runtime_files": [
+      "apps/api/src/modules/chat/chat.drizzle-repository.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "episodes",
+    "table": "episodes",
+    "runtime_files": [
+      "apps/api/src/client.ts",
+      "apps/api/src/app/dependencies.ts",
+      "apps/api/src/app/api-router.ts",
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/projects/projects.service.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/stage-invalidation.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.routes.ts",
+      "apps/api/src/modules/screenwriting/reopen-preview.ts",
+      "apps/api/src/modules/screenwriting/rollback-plan.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/explicit-context.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.repository.ts",
+      "apps/api/src/modules/workflows/workflow-list-visibility.ts",
+      "apps/api/src/modules/series/storyboard-canvas-persistence.ts",
+      "apps/api/src/modules/series/script-batches.service.ts",
+      "apps/api/src/modules/series/series-mappers.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts",
+      "apps/api/src/modules/series/studio-numbering.ts",
+      "apps/api/src/modules/series/script-split-plan.ts",
+      "apps/api/src/modules/series/episodes.service.ts",
+      "apps/api/src/modules/series/studio-operations.service.ts",
+      "apps/api/src/modules/series/studio-workbench.service.ts",
+      "apps/api/src/modules/series/series.repository.ts",
+      "apps/api/src/modules/series/series.routes.ts",
+      "apps/api/src/modules/screenwriting/services/script-stages.service.ts",
+      "apps/api/src/modules/screenwriting/services/scripts.service.ts",
+      "apps/api/src/modules/screenwriting/method-pack/free-creation-modules.ts",
+      "apps/api/src/modules/screenwriting/method-pack/module-metadata.ts",
+      "apps/api/src/modules/screenwriting/method-pack/free-creation.ts",
+      "apps/api/src/modules/screenwriting/engine/prompting/protocols.ts",
+      "apps/api/src/modules/agent/services/compile-preflight.service.ts",
+      "apps/api/src/modules/agent/core/chain-module.ts",
+      "apps/api/src/modules/agent/chains/prompt-pack/generated.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-plan/split-draft.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-plan/chain.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-breakdown/anchor-split.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-breakdown/episode-digest.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-breakdown/schema.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-breakdown/breakdown-rules.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-breakdown/prompt.ts",
+      "apps/api/src/modules/agent/chains/writing/episode-breakdown/chain.ts",
+      "apps/api/src/modules/agent/chains/writing/screenplay/source-boundaries.ts",
+      "apps/api/src/modules/agent/chains/writing/screenplay/source-normalization.ts",
+      "apps/api/src/modules/agent/chains/writing/screenplay/output-envelope.ts",
+      "apps/api/src/modules/agent/chains/writing/screenplay/source-metadata.ts",
+      "apps/api/src/lib/ai/output-language.ts"
+    ]
+  },
+  {
+    "symbol": "storyDocuments",
+    "table": "story_documents",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/series/series-mappers.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts",
+      "apps/api/src/modules/series/episodes.service.ts",
+      "apps/api/src/modules/agent/services/compile-preflight.service.ts"
+    ]
+  },
+  {
+    "symbol": "storyDocumentRevisions",
+    "table": "story_document_revisions",
+    "runtime_files": [
+      "apps/api/src/modules/series/series-mappers.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "storyDocumentProposals",
+    "table": "story_document_proposals",
+    "runtime_files": [
+      "apps/api/src/modules/series/series-mappers.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "episodeAssets",
+    "table": "episode_assets",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/story-assets/story-assets.drizzle-repository.ts",
+      "apps/api/src/modules/series/series-mappers.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts",
+      "apps/api/src/modules/agent/services/compile-preflight.service.ts"
+    ]
+  },
+  {
+    "symbol": "agentPromptPackages",
+    "table": "agent_prompt_packages",
+    "runtime_files": [
+      "apps/api/src/modules/agent/repositories/drizzle-prompt-modules.repository.ts"
+    ]
+  },
+  {
+    "symbol": "agentPromptModules",
+    "table": "agent_prompt_modules",
+    "runtime_files": [
+      "apps/api/src/modules/agent/repositories/drizzle-prompt-modules.repository.ts"
+    ]
+  },
+  {
+    "symbol": "agentContextSettings",
+    "table": "agent_context_settings",
+    "runtime_files": [
+      "apps/api/src/modules/agent/services/context-settings.service.ts",
+      "apps/api/src/modules/agent/repositories/drizzle-context-settings.repository.ts"
+    ]
+  },
+  {
+    "symbol": "projectWorkflows",
+    "table": "project_workflows",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/projects/projects.drizzle-repository.ts",
+      "apps/api/src/modules/collaboration/collaboration.drizzle-repository.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "projectCollaborators",
+    "table": "project_collaborators",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/collaboration/collaboration.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowCollaborators",
+    "table": "workflow_collaborators",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/collaboration/collaboration.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "collaborationInvites",
+    "table": "collaboration_invites",
+    "runtime_files": [
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts",
+      "apps/api/src/modules/collaboration/collaboration.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "chatThreads",
+    "table": "chat_threads",
+    "runtime_files": [
+      "apps/api/src/modules/chat/chat-mappers.ts",
+      "apps/api/src/modules/chat/chat.drizzle-repository.ts",
+      "apps/api/src/modules/projects/production-lifecycle.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "chatMessages",
+    "table": "chat_messages",
+    "runtime_files": [
+      "apps/api/src/modules/chat/chat-mappers.ts",
+      "apps/api/src/modules/chat/chat.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "chatMessageParts",
+    "table": "chat_message_parts",
+    "runtime_files": [
+      "apps/api/src/modules/chat/chat-mappers.ts",
+      "apps/api/src/modules/chat/chat.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "chatMessageAttachments",
+    "table": "chat_message_attachments",
+    "runtime_files": [
+      "apps/api/src/modules/storage/storage.drizzle-repository.ts",
+      "apps/api/src/modules/chat/chat.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "chatAssistantRuns",
+    "table": "chat_assistant_runs",
+    "runtime_files": [
+      "apps/api/src/modules/chat/chat-mappers.ts",
+      "apps/api/src/modules/chat/chat.drizzle-repository.ts",
+      "apps/api/src/modules/series/series.drizzle-repository.ts",
+      "apps/api/src/modules/agent/repositories/drizzle-llm-calls.repository.ts"
+    ]
+  },
+  {
+    "symbol": "chatRunSteps",
+    "table": "chat_run_steps",
+    "runtime_files": [
+      "apps/api/src/modules/chat/chat-mappers.ts",
+      "apps/api/src/modules/chat/chat.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "agentPlans",
+    "table": "agent_plans",
+    "runtime_files": [
+      "apps/api/src/modules/agent/repositories/drizzle-agent-plans.repository.ts"
+    ]
+  },
+  {
+    "symbol": "agentPlanItems",
+    "table": "agent_plan_items",
+    "runtime_files": [
+      "apps/api/src/modules/agent/repositories/drizzle-agent-plans.repository.ts"
+    ]
+  },
+  {
+    "symbol": "modelProviderLeases",
+    "table": "model_provider_leases",
+    "runtime_files": [
+      "apps/api/src/lib/ai/drizzle-provider-queue.ts"
+    ]
+  },
+  {
+    "symbol": "agentLlmCalls",
+    "table": "agent_llm_calls",
+    "runtime_files": [
+      "apps/api/src/modules/agent/repositories/drizzle-llm-calls.repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowRuns",
+    "table": "workflow_runs",
+    "runtime_files": [
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-node-task.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-preview.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run-node-state.repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowRunNodes",
+    "table": "workflow_run_nodes",
+    "runtime_files": [
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run-node-state.repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowRunEdges",
+    "table": "workflow_run_edges",
+    "runtime_files": [
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run.repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowRunNodeStates",
+    "table": "workflow_run_node_states",
+    "runtime_files": [
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run-node-state.repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowRunNodeDependencies",
+    "table": "workflow_run_node_dependencies",
+    "runtime_files": [
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run-dependency.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-run-node-state.repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowRunNodeTasks",
+    "table": "workflow_run_node_tasks",
+    "runtime_files": [
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-node-task.repository.ts",
+      "apps/api/src/modules/workflows/repositories/drizzle-workflow-preview.repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowRunEvents",
+    "table": "workflow_run_events",
+    "runtime_files": [
+      "apps/api/src/modules/workflows/workflow-events.ts"
+    ]
+  },
+  {
+    "symbol": "workflowYjsUpdates",
+    "table": "workflow_yjs_updates",
+    "runtime_files": [
+      "apps/api/src/modules/series/storyboard-canvas-persistence.ts",
+      "apps/api/src/modules/workflows/collaboration/drizzle-workflow-yjs.repository.ts"
+    ]
+  },
+  {
+    "symbol": "workflowYjsSnapshots",
+    "table": "workflow_yjs_snapshots",
+    "runtime_files": [
+      "apps/api/src/modules/series/storyboard-canvas-persistence.ts",
+      "apps/api/src/modules/workflows/collaboration/drizzle-workflow-yjs.repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptPlaybooks",
+    "table": "script_playbooks",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/playbooks.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptPlaybookStages",
+    "table": "script_playbook_stages",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/playbooks.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptConfigurationRequests",
+    "table": "script_configuration_requests",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast-automation.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast.service.ts"
+    ]
+  },
+  {
+    "symbol": "scriptPlaybookModules",
+    "table": "script_playbook_modules",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/playbooks.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scripts",
+    "table": "scripts",
+    "runtime_files": [
+      "apps/api/src/app/dependencies.ts",
+      "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/playbooks.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/document-write-lock.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.routes.ts",
+      "apps/api/src/modules/series/script-batches.service.ts",
+      "apps/api/src/modules/series/studio-operations.service.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast-automation.ts",
+      "apps/api/src/modules/screenwriting/services/script-llm-trace.service.ts",
+      "apps/api/src/modules/screenwriting/services/script-playbooks.service.ts",
+      "apps/api/src/modules/screenwriting/services/script-stages.service.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast.service.ts",
+      "apps/api/src/modules/screenwriting/method-pack/free-creation.ts",
+      "apps/api/src/modules/agent/chains/shared/screenplay-reading.ts",
+      "apps/api/src/modules/agent/chains/writing/screenplay/source-normalization.ts",
+      "apps/api/src/lib/ai/output-language.ts"
+    ]
+  },
+  {
+    "symbol": "scriptEpisodes",
+    "table": "script_episodes",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/screenwriting.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/rollback-plan.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptCastEntries",
+    "table": "script_cast_entries",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/services/script-cast-automation.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast.service.ts"
+    ]
+  },
+  {
+    "symbol": "scriptDocuments",
+    "table": "script_documents",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/screenwriting.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/rollback-plan.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-ledger.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-committer.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast-automation.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast.service.ts",
+      "apps/api/src/modules/screenwriting/validation/document-contracts.drizzle.ts"
+    ]
+  },
+  {
+    "symbol": "scriptDocumentVersions",
+    "table": "script_document_versions",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/screenwriting.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/rollback-plan.ts"
+    ]
+  },
+  {
+    "symbol": "scriptSessions",
+    "table": "script_sessions",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptStageRuns",
+    "table": "script_stage_runs",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/candidate-materializer.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/rollback-plan.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-ledger.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-committer.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast-automation.ts"
+    ]
+  },
+  {
+    "symbol": "scriptStepRuns",
+    "table": "script_step_runs",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/rollback-plan.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-ledger.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-committer.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast-automation.ts"
+    ]
+  },
+  {
+    "symbol": "scriptValidationConfigs",
+    "table": "script_generation_configs",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptGenerationRounds",
+    "table": "script_generation_rounds",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptValidationRuns",
+    "table": "script_delivery_checks",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptCheckpoints",
+    "table": "script_checkpoints",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-ledger.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptRollbackPreviews",
+    "table": "script_rollback_previews",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptDocumentProposals",
+    "table": "script_document_proposals",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/screenwriting.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/rollback-plan.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-committer.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast-automation.ts"
+    ]
+  },
+  {
+    "symbol": "scriptStepRunOutputs",
+    "table": "script_step_run_outputs",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/checkpoint-recovery.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast-automation.ts"
+    ]
+  },
+  {
+    "symbol": "scriptSessionMessages",
+    "table": "script_session_messages",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptRunEvents",
+    "table": "script_run_events",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts"
+    ]
+  },
+  {
+    "symbol": "scriptLlmCalls",
+    "table": "script_llm_calls",
+    "runtime_files": [
+      "apps/api/src/modules/screenwriting/services/script-llm-trace.service.ts"
+    ]
+  },
+  {
+    "symbol": "systemSettings",
+    "table": "system_settings",
+    "runtime_files": [
+      "apps/api/src/modules/chat/ai-chat-provider.ts",
+      "apps/api/src/modules/system-settings/system-settings.drizzle-repository.ts",
+      "apps/api/src/modules/tasks/models/provider-router.ts",
+      "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.ts"
+    ]
+  },
+  {
+    "symbol": "systemModelOptions",
+    "table": "system_model_options",
+    "runtime_files": [
+      "apps/api/src/modules/system-settings/system-settings.drizzle-repository.ts"
+    ]
+  }
+]

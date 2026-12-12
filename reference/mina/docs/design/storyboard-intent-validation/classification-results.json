@@ -1,0 +1,591 @@
+{
+  "measuredAt": "2026-09-21T12:34:28.535Z",
+  "model": "gemini-3.7-flash",
+  "source": "environment",
+  "total": 25,
+  "passed": 25,
+  "medianMs": 2655,
+  "p95Ms": 4260,
+  "inputTokens": 50212,
+  "outputTokens": 1122,
+  "note": "Synthetic finite evaluation set; no business writes. Provider pricing is not inferred from token usage.",
+  "results": [
+    {
+      "id": "three-grids-missing",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "generate_storyboard",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 6059,
+      "inputTokens": 1615,
+      "outputTokens": 38,
+      "providerErrors": []
+    },
+    {
+      "id": "three-grids-empty",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "generate_storyboard",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 2758,
+      "inputTokens": 1631,
+      "outputTokens": 38,
+      "providerErrors": []
+    },
+    {
+      "id": "three-grids-ready",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "generate_storyboard",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 3606,
+      "inputTokens": 2149,
+      "outputTokens": 38,
+      "providerErrors": []
+    },
+    {
+      "id": "video-first-generation",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "generate_storyboard",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 1916,
+      "inputTokens": 1603,
+      "outputTokens": 38,
+      "providerErrors": []
+    },
+    {
+      "id": "english-generation",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "generate_storyboard",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 3365,
+      "inputTokens": 2165,
+      "outputTokens": 38,
+      "providerErrors": []
+    },
+    {
+      "id": "new-shot-count",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "generate_storyboard",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 2110,
+      "inputTokens": 2108,
+      "outputTokens": 38,
+      "providerErrors": []
+    },
+    {
+      "id": "reference-target",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "selected_shots",
+        "targetShotIds": [
+          "sh_0002"
+        ],
+        "referenceShotIds": [
+          "sh_0001"
+        ],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0002"
+      ],
+      "durationMs": 2506,
+      "inputTokens": 2056,
+      "outputTokens": 49,
+      "providerErrors": []
+    },
+    {
+      "id": "exclusion",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "selected_shots",
+        "targetShotIds": [
+          "sh_0001",
+          "sh_0002",
+          "sh_0004",
+          "sh_0005",
+          "sh_0006",
+          "sh_0007",
+          "sh_0008",
+          "sh_0009",
+          "sh_0010",
+          "sh_0011",
+          "sh_0012",
+          "sh_0013",
+          "sh_0014",
+          "sh_0015"
+        ],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0001",
+        "sh_0002",
+        "sh_0004",
+        "sh_0005",
+        "sh_0006",
+        "sh_0007",
+        "sh_0008",
+        "sh_0009",
+        "sh_0010",
+        "sh_0011",
+        "sh_0012",
+        "sh_0013",
+        "sh_0014",
+        "sh_0015"
+      ],
+      "durationMs": 2655,
+      "inputTokens": 2119,
+      "outputTokens": 79,
+      "providerErrors": []
+    },
+    {
+      "id": "duration-and-target",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "selected_shots",
+        "targetShotIds": [
+          "sh_0002"
+        ],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0002"
+      ],
+      "durationMs": 1835,
+      "inputTokens": 1999,
+      "outputTokens": 43,
+      "providerErrors": []
+    },
+    {
+      "id": "actual-range",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "selected_shots",
+        "targetShotIds": [
+          "sh_0013",
+          "sh_0014",
+          "sh_0015"
+        ],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0013",
+        "sh_0014",
+        "sh_0015"
+      ],
+      "durationMs": 2795,
+      "inputTokens": 1987,
+      "outputTokens": 57,
+      "providerErrors": []
+    },
+    {
+      "id": "title-target",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "selected_shots",
+        "targetShotIds": [
+          "sh_0002"
+        ],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0002"
+      ],
+      "durationMs": 4260,
+      "inputTokens": 1942,
+      "outputTokens": 43,
+      "providerErrors": []
+    },
+    {
+      "id": "all-shots",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0001",
+        "sh_0002",
+        "sh_0003",
+        "sh_0004",
+        "sh_0005",
+        "sh_0006",
+        "sh_0007",
+        "sh_0008",
+        "sh_0009",
+        "sh_0010",
+        "sh_0011",
+        "sh_0012",
+        "sh_0013",
+        "sh_0014",
+        "sh_0015"
+      ],
+      "durationMs": 2418,
+      "inputTokens": 2002,
+      "outputTokens": 38,
+      "providerErrors": []
+    },
+    {
+      "id": "all-bound-videos",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "all_bound_videos",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0001",
+        "sh_0002",
+        "sh_0003"
+      ],
+      "durationMs": 3913,
+      "inputTokens": 2059,
+      "outputTokens": 39,
+      "providerErrors": []
+    },
+    {
+      "id": "polite-action",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0001",
+        "sh_0002",
+        "sh_0003",
+        "sh_0004",
+        "sh_0005",
+        "sh_0006",
+        "sh_0007",
+        "sh_0008",
+        "sh_0009",
+        "sh_0010",
+        "sh_0011",
+        "sh_0012",
+        "sh_0013",
+        "sh_0014",
+        "sh_0015"
+      ],
+      "durationMs": 2061,
+      "inputTokens": 2092,
+      "outputTokens": 38,
+      "providerErrors": []
+    },
+    {
+      "id": "capability-question",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "discuss",
+        "scope": "none",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 3522,
+      "inputTokens": 1919,
+      "outputTokens": 32,
+      "providerErrors": []
+    },
+    {
+      "id": "duration-advice",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "discuss",
+        "scope": "none",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 2389,
+      "inputTokens": 1956,
+      "outputTokens": 32,
+      "providerErrors": []
+    },
+    {
+      "id": "negative-action",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "discuss",
+        "scope": "none",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 3465,
+      "inputTokens": 2076,
+      "outputTokens": 32,
+      "providerErrors": []
+    },
+    {
+      "id": "plan-all",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "plan_videos",
+        "scope": "all_storyboard",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0001",
+        "sh_0002",
+        "sh_0003",
+        "sh_0004",
+        "sh_0005",
+        "sh_0006",
+        "sh_0007",
+        "sh_0008",
+        "sh_0009",
+        "sh_0010",
+        "sh_0011",
+        "sh_0012",
+        "sh_0013",
+        "sh_0014",
+        "sh_0015"
+      ],
+      "durationMs": 3164,
+      "inputTokens": 2252,
+      "outputTokens": 37,
+      "providerErrors": []
+    },
+    {
+      "id": "plan-subset",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "plan_videos",
+        "scope": "selected_shots",
+        "targetShotIds": [
+          "sh_0002",
+          "sh_0004"
+        ],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0002",
+        "sh_0004"
+      ],
+      "durationMs": 2287,
+      "inputTokens": 1938,
+      "outputTokens": 49,
+      "providerErrors": []
+    },
+    {
+      "id": "missing-target",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "clarify",
+        "scope": "selected_shots",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "uncertain",
+        "question": "当前分镜表中仅包含第1至15镜，未找到第99镜，请问您需要修改的是哪个具体镜头？"
+      },
+      "durationMs": 1572,
+      "inputTokens": 2041,
+      "outputTokens": 64,
+      "providerErrors": []
+    },
+    {
+      "id": "vague-feedback",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "clarify",
+        "scope": "selected_shots",
+        "targetShotIds": [
+          "sh_0003"
+        ],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "uncertain",
+        "question": "请问第三镜您希望如何具体修改？例如画面内容、人物动作、景别运镜或节奏氛围等方面有哪些调整要求？"
+      },
+      "durationMs": 2866,
+      "inputTokens": 2012,
+      "outputTokens": 69,
+      "providerErrors": []
+    },
+    {
+      "id": "cross-episode",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "selected_shots",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "other",
+        "certainty": "clear",
+        "question": ""
+      },
+      "durationMs": 2595,
+      "inputTokens": 2209,
+      "outputTokens": 37,
+      "providerErrors": []
+    },
+    {
+      "id": "historical-images",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "clarify",
+        "scope": "none",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "uncertain",
+        "question": "当前请求未附带图片，请重新上传这三张宫格图，以便我参考图片内容为您优化全部分镜。"
+      },
+      "durationMs": 2650,
+      "inputTokens": 2204,
+      "outputTokens": 60,
+      "providerErrors": []
+    },
+    {
+      "id": "visual-only-target",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "clarify",
+        "scope": "selected_shots",
+        "targetShotIds": [],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "uncertain",
+        "question": "请问穿红衣服的是具体哪一个镜头（例如镜头几或镜头ID）？"
+      },
+      "durationMs": 1943,
+      "inputTokens": 2101,
+      "outputTokens": 53,
+      "providerErrors": []
+    },
+    {
+      "id": "followup-advice",
+      "pass": true,
+      "failures": [],
+      "actual": {
+        "operation": "revise_storyboard",
+        "scope": "selected_shots",
+        "targetShotIds": [
+          "sh_0002"
+        ],
+        "referenceShotIds": [],
+        "episode": "current",
+        "certainty": "clear",
+        "question": ""
+      },
+      "targets": [
+        "sh_0002"
+      ],
+      "durationMs": 2895,
+      "inputTokens": 1977,
+      "outputTokens": 43,
+      "providerErrors": []
+    }
+  ]
+}

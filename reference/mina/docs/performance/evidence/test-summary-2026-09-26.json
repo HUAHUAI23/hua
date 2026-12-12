@@ -1,0 +1,21 @@
+{
+  "scope": "Selected relevant tests, isolated local PostgreSQL; not full repository or end-to-end load testing",
+  "runs": [
+    {
+      "log": "tests.log",
+      "passed": 92,
+      "failed": 0,
+      "assertions": 325,
+      "summary": "Ran 92 tests across 7 files. [5.67s]"
+    },
+    {
+      "log": "domain-tests.log",
+      "passed": 47,
+      "failed": 0,
+      "assertions": 394,
+      "summary": "Ran 47 tests across 4 files. [36.76s]"
+    }
+  ],
+  "totalPassed": 139,
+  "totalFailed": 0
+}

@@ -1,0 +1,45 @@
+{
+  "capturedAt": "2026-10-16T14:07:22.279Z",
+  "observations": 600,
+  "logicalIntervalMs": 250,
+  "baseline": {
+    "elapsedMs": 3027,
+    "sqlStatements": 2400,
+    "snapshotWrites": 0,
+    "walBytes": 674624
+  },
+  "normalized": {
+    "elapsedMs": 255,
+    "sqlStatements": 155,
+    "snapshotWrites": 31,
+    "walBytes": 32416
+  },
+  "counts": [
+    {
+      "kind": "events",
+      "script_id": "baseline",
+      "rows": 600
+    },
+    {
+      "kind": "snapshots",
+      "script_id": "normalized",
+      "rows": 1
+    }
+  ],
+  "cursors": [
+    {
+      "script_id": "baseline",
+      "last_sequence": 607
+    },
+    {
+      "script_id": "normalized",
+      "last_sequence": 7
+    }
+  ],
+  "realtimeObservationsDelivered": 600,
+  "terminalVerified": true,
+  "realAiCalls": 0,
+  "canaryConnections": 0,
+  "walReductionPercent": 95.19,
+  "limitation": "600 synthetic observations with a simulated clock; actual PostgreSQL writes. Baseline uses the existing event repository, normalized uses the paced progress service. Excludes socket/Redis transport and concurrent application load."
+}

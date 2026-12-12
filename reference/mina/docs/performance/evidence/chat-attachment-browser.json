@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "unopenedReads": 0,
+  "loads": 6,
+  "completeTextCharacters": 80000,
+  "closeAbortsPendingRequest": true,
+  "unmountAbortsPendingRequest": true,
+  "lateResponseIgnored": true,
+  "manualRetryPassed": true,
+  "httpBodyReads": 6,
+  "realAiCalls": 0,
+  "externalNetwork": "blocked by offline launcher",
+  "limitation": "Production attachment component and API client against local synthetic HTTP. Authorization and PostgreSQL are covered separately; this is not a full application capacity test.",
+  "cleanupCompleted": true
+}

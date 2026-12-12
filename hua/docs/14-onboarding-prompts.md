@@ -19,8 +19,9 @@ hua 是一个 PC 桌面端的 AI 创作工具：以开源的 DeepSeek Harness（
 
 【代码仓库】
 - 产品仓库 github.com/HUAHUAI23/hua（私有）：harness 硬分叉基线 + hua/（我们的代码与文档）+ cloud/。所有开发都在这里。
-- 参考仓库 github.com/HUAHUAI23/mina（私有，只读）：mina 源码，移植时对照，不在里面开发。
-- 本地把两个仓库并排克隆到同一个工作区目录：<工作区>/hua 与 <工作区>/mina。
+- 参考代码都在本仓库的 reference/ 下，只读：reference/mina/ 是 mina 源码（2026-12-11 确定的参考基线）；
+  执行 bash hua/scripts/setup-reference.sh 生成 reference/dsh-base/（harness 改动前的原版）。
+  不需要访问 mina 或 harness 的其他仓库。
 - 我们以 harness 0.2.3-alpha.4 为起点硬分叉，不同步官方仓库；基线标签 base/dsh-0.2.3-alpha.4。
 
 【团队】

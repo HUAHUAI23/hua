@@ -1,0 +1,287 @@
+{
+  "format": "mina.script-method-source.v1",
+  "locale": "zh-Hans",
+  "version": "2026-09-05",
+  "modules": {
+    "M01": {
+      "path": "01梗概/M1-M10/M01_受众心理画像分类器.txt",
+      "bytes": 7453,
+      "sha256": "a568ff686aa332cea592d7a286a381cbea64d425c202ffcb5fce408c26426a56",
+      "sourceCompleteness": "full"
+    },
+    "M02": {
+      "path": "01梗概/M1-M10/M02_匮乏与共鸣双通道模型.txt",
+      "bytes": 7509,
+      "sha256": "63d59e630d4d37cbb1f05ddcf7ece9e54c8b915211fd224cdf5b1c3ac43c5017",
+      "sourceCompleteness": "full"
+    },
+    "M03": {
+      "path": "01梗概/M1-M10/M03_共情入口与身份验证器.txt",
+      "bytes": 7055,
+      "sha256": "49c277ccc4ad714fa1a226abe5785715fab8971a7308a0262be7003d9880a5c7",
+      "sourceCompleteness": "full"
+    },
+    "M04": {
+      "path": "01梗概/M1-M10/M04_10大故事原型适配库.txt",
+      "bytes": 10540,
+      "sha256": "16ca89fe819df32a3c910690d6f44655860aff135d755721b499a2023d9013c8",
+      "sourceCompleteness": "full"
+    },
+    "M05": {
+      "path": "01梗概/M1-M10/M05_原型3要素强制核查器.txt",
+      "bytes": 8595,
+      "sha256": "ee86a780bdae23796dfee4641f39041827fe439cdec3e1d581869e151b6ed652",
+      "sourceCompleteness": "full"
+    },
+    "M06": {
+      "path": "01梗概/M1-M10/M06_故事三大驱动选择器.txt",
+      "bytes": 8444,
+      "sha256": "cf07e149f46ad72549a6464d0156a4236c20d42872d32f60c821af0909cd0339",
+      "sourceCompleteness": "full"
+    },
+    "M07": {
+      "path": "01梗概/M1-M10/M07_主角4维穿衣法构建器.txt",
+      "bytes": 8376,
+      "sha256": "4e692218af4971e38b03b0ce636a92845017c306e839c29250d40432bac4d638",
+      "sourceCompleteness": "full"
+    },
+    "M08": {
+      "path": "01梗概/M1-M10/M08_宏观信息差“牌局”设计器.txt",
+      "bytes": 8302,
+      "sha256": "20488627e3b7d738d3a2aabc9ffec8d0ccace1afb3982c6ee5c91289b8d71864",
+      "sourceCompleteness": "full"
+    },
+    "M09": {
+      "path": "01梗概/M1-M10/M09_梗概4步检测诊断器.txt",
+      "bytes": 7211,
+      "sha256": "088f30827f9da1cbfa920af4b6cfa78092f3badfbfe48a37de2a74d65358acd1",
+      "sourceCompleteness": "full"
+    },
+    "M10": {
+      "path": "01梗概/M1-M10/M10_梗概脱水红线审查器.txt",
+      "bytes": 6116,
+      "sha256": "c35746f0ba69025d6006cca00fd2876582b351952cf404ecd6b63df40e2ab3a2",
+      "sourceCompleteness": "full"
+    },
+    "M11": {
+      "path": "02大纲/M11-20/M11_双指针与主线拉扯计算器.txt",
+      "bytes": 15344,
+      "sha256": "e680bad94b577382b2f7449242ab914561121844aec00b60d57fb98ca9938d2f",
+      "sourceCompleteness": "full"
+    },
+    "M12": {
+      "path": "02大纲/M11-20/M12_10序列骨架功能排布器.txt",
+      "bytes": 13812,
+      "sha256": "ba2cf3ed30f5ce361196c8a16cc7cdbc8eb42b64983092f5114ce5905b759ab8",
+      "sourceCompleteness": "full"
+    },
+    "M13": {
+      "path": "02大纲/M11-20/M13_主角8要素倒推咬合引擎.txt",
+      "bytes": 15407,
+      "sha256": "3ddb7b8bb186e339a6f7cba9d259476546b725f624dd435c70aff10661c3949d",
+      "sourceCompleteness": "full"
+    },
+    "M14": {
+      "path": "02大纲/M11-20/M14_价值观弧光与觉醒节点定位器.txt",
+      "bytes": 16140,
+      "sha256": "d3d48e6c9a7beaa1d9424e1987f642ef3bdbd88f863fb13aed11b1ee566ed12b",
+      "sourceCompleteness": "full"
+    },
+    "M15": {
+      "path": "02大纲/M11-20/M15_双指针“至暗归零”检测器.txt",
+      "bytes": 15898,
+      "sha256": "de311cbcc26ab634a748cc665db405c88cd9ea4bd04cfe354f8f0bee116440c5",
+      "sourceCompleteness": "full"
+    },
+    "M16": {
+      "path": "02大纲/M11-20/M16_有戏长无戏短密度规划器.txt",
+      "bytes": 18896,
+      "sha256": "ca07ad9984b12f24a9147df2902cd51134a8760a0b6c4855f15d18085f47c8ed",
+      "sourceCompleteness": "full"
+    },
+    "M17": {
+      "path": "02大纲/M11-20/M17_镜像反派与对抗矩阵构建器.txt",
+      "bytes": 16093,
+      "sha256": "15c179f69472485cd095770947309a064b12e6cd0c6da8b9c2e8070ea4423834",
+      "sourceCompleteness": "full"
+    },
+    "M18": {
+      "path": "02大纲/M11-20/M18_三维目标分解引擎.txt",
+      "bytes": 15335,
+      "sha256": "c6517ac48a19acd96bf47ed45a838e86e42e17d103b4e1b40ad32d5aa02a73ed",
+      "sourceCompleteness": "full"
+    },
+    "M19": {
+      "path": "02大纲/M11-20/M19_大中小事件分类封装器.txt",
+      "bytes": 15499,
+      "sha256": "0930469f421978827753833cc474202e4e585ed994bd5f597ec0364be1f1022e",
+      "sourceCompleteness": "full"
+    },
+    "M20": {
+      "path": "02大纲/M11-20/M20_大纲结构诊断与重排器.txt",
+      "bytes": 19286,
+      "sha256": "3156b5550c328f46ea3bd57508a618fdf0c46b561e787da09fe6ed8d426ed87d",
+      "sourceCompleteness": "full"
+    },
+    "M21": {
+      "path": "03细纲/M21-29/M21_宏观切集与商业里程碑规划器.txt",
+      "bytes": 10941,
+      "sha256": "945c159b5eba4f6fbdd884690d3c457c25945896d882bfd8cae8f61892ddc527",
+      "sourceCompleteness": "full"
+    },
+    "M22": {
+      "path": "03细纲/M21-29/M22_QDN神经动力学情绪定量编码器.txt",
+      "bytes": 9454,
+      "sha256": "31caeebd29b41976b0582e28842f07922e34c9d6eab1d46522b86f36887dbc57",
+      "sourceCompleteness": "full"
+    },
+    "M23": {
+      "path": "03细纲/M21-29/M23_微观比例预警与爽感配比器.txt",
+      "bytes": 7445,
+      "sha256": "40a6de0f31f6fc6902c3275ac35b204f8f52f21fd58158049a16761431d08726",
+      "sourceCompleteness": "full"
+    },
+    "M24": {
+      "path": "03细纲/M21-29/M24_集内期待四循环套用器.txt",
+      "bytes": 6726,
+      "sha256": "20b9360c5848c6098b10dd275c98d3077e001b01f33f427fddfb07b853fe6418",
+      "sourceCompleteness": "full"
+    },
+    "M25": {
+      "path": "03细纲/M21-29/M25_吹气球临界点定位器.txt",
+      "bytes": 8390,
+      "sha256": "ec9b24bf95779b16af1b4fa14592c1e4f259d208a45190a1fbd9b31f79a6c1d3",
+      "sourceCompleteness": "full"
+    },
+    "M26": {
+      "path": "03细纲/M21-29/M26_四大阻断武器库.txt",
+      "bytes": 10519,
+      "sha256": "04a2a1379e94faf75908d16ec416701e62758a9bda8bfcb2c922004c9089f1e4",
+      "sourceCompleteness": "full"
+    },
+    "M27": {
+      "path": "03细纲/M21-29/M27_微观台词博弈意图标注器.txt",
+      "bytes": 10612,
+      "sha256": "75ba92d43f6a0b4a6ca4f9acd7b43fd3c5898190e44378794994eb810cdb688f",
+      "sourceCompleteness": "full"
+    },
+    "M28": {
+      "path": "03细纲/M21-29/M28_微观情绪动作与移图标注器.txt",
+      "bytes": 11236,
+      "sha256": "a7f997cb286889877720933615bbc6c718759f832836fb556c794ac488b488eb",
+      "sourceCompleteness": "full"
+    },
+    "M29": {
+      "path": "03细纲/M21-29/M29_标准分集细纲模板封装器.txt",
+      "bytes": 15257,
+      "sha256": "4e09aedc7e1ea8b35b89bbf55294a5d3427d0450e793c762ad8222af4d43b677",
+      "sourceCompleteness": "full"
+    },
+    "M30": {
+      "path": "04正文/M30-41/M30_细纲看点与意图参数读取器.txt",
+      "bytes": 25839,
+      "sha256": "8fae37306442c5ac0bc5b1846a7d6c39d97f1087b1c856b06f552e428cfce9d5",
+      "sourceCompleteness": "full"
+    },
+    "M31": {
+      "path": "04正文/M30-41/M31_人物动态线条与语言指纹设定器.txt",
+      "bytes": 19319,
+      "sha256": "983048f53693e7bb7ca6e951289cc8e7917d409afb489b330ad8b0a2915bc355",
+      "sourceCompleteness": "full"
+    },
+    "M32": {
+      "path": "04正文/M30-41/M32 画面三法视觉化引擎.txt",
+      "bytes": 16961,
+      "sha256": "d8e658a2963e947e246faa8b452efb082b1a28c92927ffc1f9792b2711f73d72",
+      "sourceCompleteness": "full"
+    },
+    "M33": {
+      "path": "04正文/M30-41/M33 视听去小说腔过滤器.txt",
+      "bytes": 14232,
+      "sha256": "6facc8f1a03fddfd00c538d13c979b96be2c6a73d28e7ae679b118dc8d10acf0",
+      "sourceCompleteness": "full"
+    },
+    "M34": {
+      "path": "04正文/M30-41/M34 爽感四阶段字数黄金配比器.txt",
+      "bytes": 18921,
+      "sha256": "4598fb2325ae6c14d843feb9c4cdc916ff395d29307cfba5a56806983ac9178e",
+      "sourceCompleteness": "full"
+    },
+    "M35": {
+      "path": "04正文/M30-41/M35 台词四层滤网精修器.txt",
+      "bytes": 18518,
+      "sha256": "7cf46adad62872c77df0eedce23e3140fe9732792d206bca3d8a0b3f81a04465",
+      "sourceCompleteness": "full"
+    },
+    "M36": {
+      "path": "04正文/M30-41/M36 动作二分法过滤与抓手器.txt",
+      "bytes": 17723,
+      "sha256": "dcf4492dc5358e762e396d604b54a1921edc5dba449825ab0e3e6295ef30550d",
+      "sourceCompleteness": "full"
+    },
+    "M37": {
+      "path": "04正文/M30-41/M37 台词与动作表里博弈引擎.txt",
+      "bytes": 15829,
+      "sha256": "2088295949df7f8f131853450240816d32cbfecaa1a2e94b523e4460fd8ea014",
+      "sourceCompleteness": "full"
+    },
+    "M38": {
+      "path": "04正文/M30-41/M38 场景过渡技巧优化器.txt",
+      "bytes": 16765,
+      "sha256": "9c52fb276856d209bca130f6b6c42033ebdc1b9bcbebc07b44fafcc45458b9fa",
+      "sourceCompleteness": "full"
+    },
+    "M39": {
+      "path": "04正文/M30-41/M39 快速叙事剪辑器.txt",
+      "bytes": 14791,
+      "sha256": "b513ec684ccce3c005a1c5f656bd09d845819e41f0f3293ff70f22e47cae921e",
+      "sourceCompleteness": "full"
+    },
+    "M40": {
+      "path": "04正文/M30-41/M40 情绪回落阻断与卡点校验器.txt",
+      "bytes": 17119,
+      "sha256": "8e44100fb794f7426186c6517ecadd94ae0959c82807c1a7ef408103b68cd2d0",
+      "sourceCompleteness": "full"
+    },
+    "M41": {
+      "path": "04正文/M30-41/M41 定稿剧本格式化输出器.txt",
+      "bytes": 16226,
+      "sha256": "1ca68339cf448abdd70d4c5933370dfcb51fd4d4b571d92257f8f5f1b52aafbc",
+      "sourceCompleteness": "full"
+    }
+  },
+  "stages": {
+    "1": {
+      "path": "01梗概/Stage 1 Agent（故事梗概孵化与审计管理器）.txt",
+      "bytes": 11656,
+      "sha256": "45f5f04eceb268483079f46535b5b863e4f607a29186593cb0621b75ac40043a",
+      "sourceCompleteness": "full"
+    },
+    "2": {
+      "path": "02大纲/Stage 2 Agent（大纲工程与目标分解管理器）.txt",
+      "bytes": 11547,
+      "sha256": "7c8cbf643ac48099fcad1072000f460db13fa6c941b699f138c7bc5fbb709b45",
+      "sourceCompleteness": "full"
+    },
+    "3": {
+      "path": "03细纲/Stage 3 Agent（细纲切分与微观博弈管理器）.txt",
+      "bytes": 9068,
+      "sha256": "0520039025916ee2c3793a3e2bf711c3c8e72ba8d325591c051bd344233591c1",
+      "sourceCompleteness": "full"
+    },
+    "4": {
+      "path": "04正文/Stage 4 Agent（正文视听与表里精修管理器）.txt",
+      "bytes": 10124,
+      "sha256": "2fe9b337029e0fdd0b0a7e0fcb92ff778c77b26bf8ab9fdc9df40edf7e639833",
+      "sourceCompleteness": "full"
+    }
+  },
+  "extras": [
+    {
+      "path": "目录.txt",
+      "bytes": 3336,
+      "sha256": "b1254d057676e737112717d600f9915ba7c14f9af666240d51aec3582584da86",
+      "sourceCompleteness": "full"
+    }
+  ]
+}

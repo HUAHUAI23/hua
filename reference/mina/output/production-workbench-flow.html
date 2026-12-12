@@ -1,0 +1,166 @@
+<aside style="padding:16px;font:14px/1.6 system-ui;background:#fff7e6;color:#37352f">此为早期四阶段原型，已由三阶段实现替代。请查看 <a href="studio-workbench-desktop.png">当前剧本分集界面</a>、<a href="studio-style-desktop.png">当前风格界面</a> 和 <a href="production-workbench-plan.md">最终交互方案</a>。</aside>
+<div id="mina-production-flow" aria-label="制片工作台交互方案">
+  <style>
+    #mina-production-flow{--mp-bg:light-dark(#ffffff,#20201e);--mp-rail:light-dark(#fbfbfa,#242422);--mp-ink:light-dark(#37352f,#eeede9);--mp-muted:light-dark(#6f6d66,#aba9a2);--mp-line:light-dark(#e9e9e7,#383834);--mp-active:light-dark(#f1f1ef,#33332f);--mp-blue:light-dark(#286bc0,#8dbaff);--mp-good:light-dark(#55782f,#a9c885);--mp-warn:light-dark(#986425,#dfb074);--mp-soft:light-dark(#f7f6f3,#2b2b27);color:var(--mp-ink);background:var(--mp-bg);font:14px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;border:1px solid var(--mp-line);border-radius:10px;overflow:clip;box-sizing:border-box}
+    #mina-production-flow *{box-sizing:border-box}
+    #mina-production-flow button,#mina-production-flow input,#mina-production-flow textarea{font:inherit}
+    #mina-production-flow button{color:inherit;cursor:pointer;background:none;border:0}
+    #mina-production-flow button:hover{background:var(--mp-active)}
+    #mina-production-flow button:disabled{cursor:not-allowed;color:var(--mp-muted);opacity:.65}
+    #mina-production-flow .mp-chrome{display:flex;align-items:center;gap:12px;padding:13px 22px;border-bottom:1px solid var(--mp-line);font-size:13px}
+    #mina-production-flow .mp-chrome strong{font-weight:600}
+    #mina-production-flow .mp-muted{color:var(--mp-muted)}
+    #mina-production-flow .mp-spacer{flex:1}
+    #mina-production-flow .mp-nav{display:flex;flex-wrap:wrap;gap:8px;padding:16px 24px;border-bottom:1px solid var(--mp-line)}
+    #mina-production-flow .mp-step{display:flex;align-items:center;gap:8px;min-height:36px;padding:5px 12px;border-radius:6px;font-size:13px}
+    #mina-production-flow .mp-step[aria-current="step"]{background:var(--mp-active);font-weight:600}
+    #mina-production-flow .mp-stepnum{width:20px;height:20px;display:inline-grid;place-items:center;font-size:12px;color:var(--mp-muted);border:1px solid var(--mp-line);border-radius:50%}
+    #mina-production-flow .mp-step[aria-current="step"] .mp-stepnum{background:var(--mp-ink);color:var(--mp-bg);border-color:var(--mp-ink)}
+    #mina-production-flow .mp-step.mp-done .mp-stepnum{border-color:transparent;color:var(--mp-good)}
+    #mina-production-flow .mp-pagetitle{padding:24px 28px 20px;display:flex;align-items:flex-start;gap:16px}
+    #mina-production-flow h2{margin:0 0 5px;font-size:20px;font-weight:600;line-height:1.45}
+    #mina-production-flow h3{margin:0;font-size:15px;font-weight:600}
+    #mina-production-flow p{margin:0}
+    #mina-production-flow .mp-caption{font-size:12px;color:var(--mp-muted)}
+    #mina-production-flow .mp-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:6px 12px;border-radius:6px;white-space:normal;text-align:center;font-size:13px}
+    #mina-production-flow .mp-btn.mp-outline{border:1px solid var(--mp-line);background:var(--mp-bg)}
+    #mina-production-flow .mp-btn.mp-primary{background:var(--mp-ink);color:var(--mp-bg);font-weight:500}
+    #mina-production-flow .mp-btn.mp-primary:hover{opacity:.87}
+    #mina-production-flow .mp-link{color:var(--mp-blue);font-size:13px;padding:5px 0;text-align:left}
+    #mina-production-flow .mp-layout{display:grid;grid-template-columns:245px minmax(0,1fr);border-top:1px solid var(--mp-line)}
+    #mina-production-flow .mp-sidebar{padding:18px 12px;background:var(--mp-rail)}
+    #mina-production-flow .mp-listhead{display:flex;gap:8px;align-items:center;padding:0 10px 14px;font-size:12px;color:var(--mp-muted)}
+    #mina-production-flow .mp-batch{width:100%;display:block;text-align:left;padding:14px 12px;border-radius:6px;margin-bottom:5px}
+    #mina-production-flow .mp-batch[aria-pressed="true"]{background:var(--mp-active)}
+    #mina-production-flow .mp-batchname{display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:13px;font-weight:500}
+    #mina-production-flow .mp-batch .mp-caption{padding-left:22px}
+    #mina-production-flow .mp-status{margin-top:9px;padding-left:22px;display:flex;align-items:center;gap:5px;font-size:12px;color:var(--mp-blue)}
+    #mina-production-flow .mp-status.mp-complete{color:var(--mp-good)}
+    #mina-production-flow .mp-status.mp-failed{color:var(--mp-warn)}
+    #mina-production-flow .mp-dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+    #mina-production-flow .mp-sidefoot{border-top:1px solid var(--mp-line);margin:16px 10px 0;padding-top:13px}
+    #mina-production-flow .mp-main{padding:24px 28px 28px;min-width:0}
+    #mina-production-flow .mp-dochead{display:flex;justify-content:space-between;align-items:flex-start;gap:15px;margin-bottom:20px}
+    #mina-production-flow .mp-actions{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+    #mina-production-flow .mp-notice{display:flex;align-items:flex-start;gap:10px;background:var(--mp-soft);padding:12px 14px;border-radius:6px;margin-bottom:20px;font-size:13px}
+    #mina-production-flow .mp-notice i{color:var(--mp-good);margin-top:3px;flex:none}
+    #mina-production-flow .mp-episode{display:grid;grid-template-columns:46px minmax(0,1fr) auto;gap:10px;padding:16px 0;border-bottom:1px solid var(--mp-line);align-items:start}
+    #mina-production-flow .mp-number{font-size:12px;color:var(--mp-muted);padding-top:2px;font-variant-numeric:tabular-nums}
+    #mina-production-flow .mp-epname{font-size:14px;font-weight:500}
+    #mina-production-flow .mp-epstate{font-size:12px;color:var(--mp-muted)}
+    #mina-production-flow .mp-bottom{display:flex;align-items:center;gap:8px;padding-top:15px;font-size:12px;color:var(--mp-muted)}
+    #mina-production-flow .mp-detail{padding-top:20px}
+    #mina-production-flow summary{cursor:pointer;color:var(--mp-muted);font-size:12px}
+    #mina-production-flow details p{font-size:13px;color:var(--mp-muted);padding:10px 0}
+    #mina-production-flow .mp-style{padding:4px 28px 28px;max-width:760px;margin:auto}
+    #mina-production-flow .mp-field{display:grid;gap:7px;margin:18px 0;font-size:13px}
+    #mina-production-flow .mp-input{border:1px solid var(--mp-line);background:var(--mp-soft);color:var(--mp-ink);border-radius:6px;padding:10px 12px;width:100%;resize:vertical}
+    #mina-production-flow .mp-colors{display:flex;gap:8px;margin:14px 0 20px}
+    #mina-production-flow .mp-color{height:28px;width:48px;border-radius:4px}
+    #mina-production-flow .mp-library{padding:0 28px 28px}
+    #mina-production-flow .mp-library .mp-episode{grid-template-columns:52px minmax(0,1fr) auto}
+    #mina-production-flow .mp-empty{padding:34px 0;text-align:center;color:var(--mp-muted)}
+    #mina-production-flow .mp-assistant{background:var(--mp-soft);padding:16px;border-radius:6px;margin-top:18px}
+    #mina-production-flow .mp-assistant textarea{font-size:14px;margin-top:10px}
+    #mina-production-flow .mp-smallnav{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;padding:10px 0 18px}
+    #mina-production-flow .mp-smallnav span:first-child{color:var(--mp-blue)}
+    #mina-production-flow[data-density="compact"] .mp-batch{padding:9px 12px}
+    #mina-production-flow[data-density="compact"] .mp-episode{padding:11px 0}
+    #mina-production-flow [hidden]{display:none!important}
+    @media(max-width:680px){#mina-production-flow .mp-layout{grid-template-columns:1fr}#mina-production-flow .mp-sidebar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:12px;gap:4px}#mina-production-flow .mp-listhead,#mina-production-flow .mp-sidefoot{grid-column:1/-1}#mina-production-flow .mp-batch{padding:10px 7px;margin:0}#mina-production-flow .mp-batch .mp-caption,#mina-production-flow .mp-status{padding-left:0}#mina-production-flow .mp-batchname i{display:none}#mina-production-flow .mp-pagetitle,#mina-production-flow .mp-main{padding:20px}#mina-production-flow .mp-dochead{flex-direction:column}#mina-production-flow .mp-actions{align-items:flex-start;width:100%}#mina-production-flow .mp-actions .mp-primary{width:100%}#mina-production-flow .mp-nav{padding:12px;gap:3px}#mina-production-flow .mp-step{padding:5px 6px;font-size:12px}#mina-production-flow .mp-chrome{padding:12px 16px}#mina-production-flow .mp-pagetitle{flex-wrap:wrap}#mina-production-flow .mp-episode{grid-template-columns:40px minmax(0,1fr)}#mina-production-flow .mp-epstate{grid-column:2}#mina-production-flow .mp-library .mp-episode{grid-template-columns:40px minmax(0,1fr)}#mina-production-flow .mp-library .mp-episode button{grid-column:2;justify-self:start}#mina-production-flow .mp-style,#mina-production-flow .mp-library{padding-left:20px;padding-right:20px}}
+    @media(pointer:coarse){#mina-production-flow button{min-height:44px}#mina-production-flow input,#mina-production-flow textarea{font-size:16px}}
+  </style>
+  <div class="mp-chrome"><i data-lucide="clapperboard" aria-hidden="true"></i><strong>制片工作台</strong><span class="mp-muted">/</span><span>古装短剧项目</span><span class="mp-spacer"></span><span class="mp-caption">交互方案</span></div>
+  <nav class="mp-nav" aria-label="制作流程"></nav>
+  <div class="mp-content"></div>
+  <div class="mp-live" role="status" aria-live="polite" style="padding:0 28px 16px;font-size:12px;color:var(--mp-muted)"></div>
+  <script>
+    (function(){
+      var root=document.getElementById('mina-production-flow');
+      var batches=[{n:1,start:1,count:12,chars:'10,149',names:['世子归来','一纸婚约','初入王府']},{n:2,start:13,count:18,chars:'15,344',names:['异世醒来','将计就计','夜探柳府']},{n:3,start:31,count:7,chars:'8,620',names:['风雨将至','暗处的来客','最后的约定']}];
+      var state={stage:2,selected:1,done:[],style:false,failed:false,assistant:false,opened:null};
+      var design={scenario:'normalized',density:'comfortable',guidance:true};
+      var lastScenario=design.scenario;
+      var nav=root.querySelector('.mp-nav'),content=root.querySelector('.mp-content'),live=root.querySelector('.mp-live');
+      function total(){return batches.filter(function(b){return state.done.indexOf(b.n)>=0}).reduce(function(v,b){return v+b.count},0)}
+      function pending(){return batches.filter(function(b){return state.done.indexOf(b.n)<0})}
+      function icon(name){return '<i data-lucide="'+name+'" aria-hidden="true"></i>'}
+      function button(text,action,kind){return '<button type="button" class="mp-btn '+(kind||'mp-outline')+'" data-action="'+action+'">'+text+'</button>'}
+      function done(n){return state.done.indexOf(n)>=0}
+      function batchRows(){return batches.map(function(b){var complete=done(b.n),failed=state.failed&&b.n===1;return '<button type="button" class="mp-batch" data-batch="'+b.n+'" aria-pressed="'+(state.selected===b.n)+'"><span class="mp-batchname">'+icon('file-text')+'第 '+b.n+' 批剧本</span><span class="mp-caption">第 '+b.start+'–'+(b.start+b.count-1)+' 集 · '+b.count+' 集</span><span class="mp-status '+(failed?'mp-failed':complete?'mp-complete':'')+'"><span class="mp-dot"></span>'+(failed?'规范未完成':complete?'已分集':'已规范 · 待分集')+'</span></button>'}).join('')}
+      function sidebar(){return '<aside class="mp-sidebar" aria-label="剧本批次"><div class="mp-listhead"><span>全部批次</span><span class="mp-spacer"></span><span>'+state.done.length+' / 3 已分集</span></div>'+batchRows()+'<div class="mp-sidefoot"><span class="mp-caption">按故事顺序排列，可任选一批处理。</span></div></aside>'}
+      function title(name,sub,extra){return '<div class="mp-pagetitle"><div class="mp-spacer"><h2>'+name+'</h2>'+(design.guidance?'<p class="mp-caption">'+sub+'</p>':'')+'</div>'+(extra||'')+'</div>'}
+      function episodeRows(b,complete){return b.names.map(function(name,i){return '<div class="mp-episode"><span class="mp-number">E'+String(b.start+i).padStart(2,'0')+'</span><div><div class="mp-epname">'+name+'</div><div class="mp-caption">'+(['王府内，人物关系与冲突逐步展开。','对话与行动顺序沿用规范化剧本。','本集正文完整保留，可进入单集继续创作。'][i])+'</div></div><span class="mp-epstate">'+(complete?'已创建':'待创建')+'</span></div>'}).join('')}
+      function navHtml(){var names=['规范剧本','分集','绑定风格','剧集制作'];return names.map(function(name,i){var n=i+1,complete=n===1&&!state.failed||n===2&&state.done.length===3||n===3&&state.style;var blocked=n===2&&state.failed||n===3&&total()===0||n===4&&(!state.style||total()===0);return '<button type="button" class="mp-step '+(complete?'mp-done':'')+'" data-stage="'+n+'"'+(state.stage===n?' aria-current="step"':'')+(blocked?' disabled title="'+(n===2?'先完成剧本规范化':n===3?'先创建至少一批剧集':'先完成分集和风格绑定')+'"':'')+'><span class="mp-stepnum">'+(complete?'✓':n)+'</span>'+name+'</button>'}).join('')}
+      function render(){
+        root.dataset.density=design.density;nav.innerHTML=navHtml();
+        var b=batches.find(function(x){return x.n===state.selected}),p=pending(),complete=done(b.n),html='';
+        if(state.stage===1){
+          html=title(state.failed?'本批规范化未完成':'剧本已规范，接下来分集',state.failed?'原稿已保存，可以重试这一批。':'已整理 3 批剧本，共识别 37 集。分集后，每集都会拥有独立的制作空间。');
+          html+='<div class="mp-layout">'+sidebar()+'<main class="mp-main"><div class="mp-dochead"><div><h3>第 '+b.n+' 批剧本</h3><div class="mp-caption">'+b.chars+' 字 · 原稿已保存</div></div>'+button(state.failed?'重试本批':'下一步：分集 →',state.failed?'retry':'to-split','mp-primary')+'</div>';
+          html+='<div class="mp-notice">'+icon(state.failed?'circle-alert':'check')+'<div>'+(state.failed?'等待模型响应超时。本批尚未完成，后续批次暂未开始。':'已核对集号与分集边界，保留原有台词和故事内容。')+'</div></div>';
+          html+=episodeRows(b,false)+'<details class="mp-detail"><summary>处理记录</summary><p>'+(state.failed?'原稿保存成功。模型请求未完成，本次任务已停止。':'原稿已保存 → 识别分集边界 → 核对原文 → 保存规范化剧本。')+'</p></details></main></div>';
+        }else if(state.stage===2){
+          html=title(p.length?'将剧本分为独立剧集':'分集完成，准备统一项目风格',p.length?'选择一批查看分集范围，也可以一次处理全部待分集批次。':'3 批剧本已创建 37 集。绑定项目风格后，即可逐集制作。',p.length?button('分集全部待处理 · '+p.length+' 批','all','mp-outline'):'');
+          html+='<div class="mp-layout">'+sidebar()+'<main class="mp-main"><div class="mp-dochead"><div><h3>第 '+b.n+' 批 · 第 '+b.start+'–'+(b.start+b.count-1)+' 集</h3><div class="mp-caption">'+(complete?'独立剧集已创建':'分集预览')+' · 共 '+b.count+' 集</div></div><div class="mp-actions">';
+          if(!complete)html+=button('分集第 '+b.n+' 批 · '+b.count+' 集','split','mp-primary');
+          else if(p.length)html+=button('查看下一批：第 '+p[0].n+' 批 →','next','mp-primary');
+          else html+=button(state.style?'进入剧集制作 →':'下一步：绑定风格 →',state.style?'to-library':'to-style','mp-primary');
+          if(total()>0&&p.length)html+='<button type="button" class="mp-link" data-action="'+(state.style?'to-library':'to-style')+'">先制作已分集的 '+total()+' 集 →</button>';
+          html+='</div></div>';
+          html+='<div class="mp-notice">'+icon(complete?'check':'list-video')+'<div>'+(complete?'本批 '+b.count+' 集已创建。'+(p.length?'还有 '+p.length+' 批待分集。':'所有批次均已完成分集。'):'将创建第 '+b.start+'–'+(b.start+b.count-1)+' 集，保持现有边界与原文。')+'</div></div>';
+          html+=episodeRows(b,complete)+'<div class="mp-bottom"><span>另有 '+(b.count-3)+' 集，均已包含在本批次中</span><span class="mp-spacer"></span><button type="button" class="mp-link" data-action="assistant">'+icon('sparkles')+' AI 助手</button></div>';
+          if(state.assistant)html+='<div class="mp-assistant"><h3>关于第 '+b.n+' 批剧本</h3><p class="mp-caption">'+(complete?'已分集的正文可进入相应剧集修改。':'可在规范剧本步骤中修改正文，再刷新分集预览。')+'</p>'+button(complete?'查看单集制作入口':'返回规范剧本',complete?(state.style?'to-library':'to-style'):'to-normalize','mp-outline')+'</div>';
+          html+='<details class="mp-detail"><summary>处理记录</summary><p>'+(complete?'本批分集已完成，独立剧集与对应剧本均已保存。':'本批规范化已完成。等待创建独立剧集。')+'</p></details></main></div>';
+        }else if(state.stage===3){
+          html=title('绑定项目风格','已有 '+total()+' 集可制作。统一人物、场景和镜头的视觉方向，后续批次沿用此风格。');
+          html+='<main class="mp-style"><div class="mp-notice">'+icon('check')+'<div>分集已完成'+(p.length?' '+state.done.length+' 批；其余 '+p.length+' 批可稍后处理。':'。接下来为剧集确定统一的画面风格。')+'</div></div><label class="mp-field">风格方向<input class="mp-input" value="东方古装 · 写实电影感" aria-label="风格方向"></label><label class="mp-field">画面描述<textarea class="mp-input" rows="3" aria-label="画面描述">自然光影与克制的电影构图，服装和布景保留古装质感。以墨色、米白和低饱和青绿为主，避免过度磨皮。</textarea></label><div class="mp-caption">参考色彩</div><div class="mp-colors" aria-label="墨色、米白、青绿、木棕"><span class="mp-color" style="background:#393d37"></span><span class="mp-color" style="background:#dad2bc"></span><span class="mp-color" style="background:#818b76"></span><span class="mp-color" style="background:#97816b"></span></div>'+button('保存风格，进入 '+total()+' 集制作 →','save-style','mp-primary')+'</main>';
+        }else{
+          html=title(state.opened?'第 '+state.opened+' 集制作':'开始逐集制作',state.opened?'剧本、资产、分镜与视频都围绕当前这一集展开。':'已创建 '+total()+' 集 · 项目风格已绑定',button(p.length?'处理剩余 '+p.length+' 批':'查看剧本批次','to-split','mp-outline'));
+          html+='<main class="mp-library">';
+          if(state.opened){html+='<div class="mp-smallnav"><span>剧本</span><span>资产</span><span>分镜</span><span>视频</span></div><div class="mp-notice">'+icon('file-text')+'<div>第 '+state.opened+' 集的独立剧本已就绪。</div></div><h3>王府 · 日 · 内</h3><p style="margin-top:14px;line-height:2">窗外天光落进厅堂。人物在门口停步，彼此的目光交汇。<br>接下来可以检查本集剧本，再提取人物与场景资产。</p><div style="margin-top:24px">'+button('返回剧集列表','library-back','mp-outline')+'</div>';
+          }else{html+=batches.filter(function(x){return done(x.n)}).map(function(x){return x.names.map(function(name,i){var num=x.start+i;return '<div class="mp-episode"><span class="mp-number">E'+String(num).padStart(2,'0')+'</span><div><div class="mp-epname">'+name+'</div><div class="mp-caption">第 '+x.n+' 批 · 剧本就绪</div></div>'+button('进入制作 →','episode-'+num,'mp-outline')+'</div>'}).join('')}).join('');html+='<div class="mp-bottom">示例展示各批前 3 集，其余剧集沿用相同入口。</div>'}
+          html+='</main>';
+        }
+        content.innerHTML=html;
+        if(globalThis.lucide)globalThis.lucide.createIcons({attrs:{width:16,height:16,'stroke-width':1.6}});
+      }
+      root.addEventListener('click',function(e){
+        var el=e.target.closest('button');if(!el||el.disabled)return;
+        if(el.dataset.stage){state.stage=Number(el.dataset.stage);state.opened=null;live.textContent='';render();return}
+        if(el.dataset.batch){state.selected=Number(el.dataset.batch);state.assistant=false;live.textContent='正在查看第 '+state.selected+' 批。';render();return}
+        var a=el.dataset.action;if(!a)return;
+        if(a==='split'){if(!done(state.selected))state.done.push(state.selected);live.textContent='第 '+state.selected+' 批分集完成。当前仍在查看这一批。'}
+        if(a==='all'){state.done=[1,2,3];live.textContent='全部 3 批已分集，共创建 37 集。'}
+        if(a==='next'){state.selected=pending()[0].n;live.textContent='已切换到第 '+state.selected+' 批，确认预览后可开始分集。'}
+        if(a==='to-style'){state.stage=3;live.textContent=''}
+        if(a==='to-library'){state.stage=4;state.opened=null;live.textContent=''}
+        if(a==='to-split'){state.stage=2;state.opened=null;live.textContent=''}
+        if(a==='to-normalize'){state.stage=1;live.textContent=''}
+        if(a==='save-style'){state.style=true;state.stage=4;live.textContent='项目风格已保存，可进入任意已创建剧集。'}
+        if(a==='retry'){state.failed=false;live.textContent='本批规范化已完成，可以继续分集。'}
+        if(a==='assistant')state.assistant=!state.assistant;
+        if(a==='library-back')state.opened=null;
+        if(a.indexOf('episode-')===0)state.opened=Number(a.slice(8));
+        render();
+      });
+      function applyDesign(){
+        if(design.scenario!==lastScenario){
+          lastScenario=design.scenario;state={stage:2,selected:1,done:[],style:false,failed:false,assistant:false,opened:null};
+          if(design.scenario==='second-first'){state.done=[2];state.selected=2}
+          if(design.scenario==='all-complete'){state.done=[2,1,3];state.selected=2}
+          if(design.scenario==='timeout'){state.failed=true;state.stage=1}
+          live.textContent='';
+        }
+        render();
+      }
+      render();
+      if(globalThis.Tweak){
+        var tweak=new globalThis.Tweak({container:root,onChange:applyDesign});
+        tweak.addSelect(design,'scenario',{label:'流程状态',options:[{label:'规范完成，准备分集',value:'normalized'},{label:'先完成第二批',value:'second-first'},{label:'全部批次已分集',value:'all-complete'},{label:'规范处理超时',value:'timeout'}]});
+        tweak.addSelect(design,'density',{label:'信息密度',options:[{label:'舒适',value:'comfortable'},{label:'紧凑',value:'compact'}]});
+        tweak.addToggle(design,'guidance',{label:'显示步骤说明'});
+      }
+    })();
+  </script>
+</div>

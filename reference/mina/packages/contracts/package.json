@@ -1,0 +1,337 @@
+{
+  "name": "@mina/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./modules/production/edit-protocol": {
+      "types": "./src/modules/production/edit-protocol.ts",
+      "default": "./src/modules/production/edit-protocol.ts"
+    },
+    "./modules/production/editing-facts": {
+      "types": "./src/modules/production/editing-facts.ts",
+      "default": "./src/modules/production/editing-facts.ts"
+    },
+    "./modules/knowledge": {
+      "types": "./src/modules/knowledge/index.ts",
+      "default": "./src/modules/knowledge/index.ts"
+    },
+    "./modules/media/document-text": {
+      "types": "./src/modules/media/document-text.ts",
+      "default": "./src/modules/media/document-text.ts"
+    },
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./modules/accounts": {
+      "types": "./src/modules/accounts/account.schemas.ts",
+      "default": "./src/modules/accounts/account.schemas.ts"
+    },
+    "./modules/admin": {
+      "types": "./src/modules/admin/index.ts",
+      "default": "./src/modules/admin/index.ts"
+    },
+    "./modules/ai-credentials": {
+      "types": "./src/modules/ai-credentials/credential.schemas.ts",
+      "default": "./src/modules/ai-credentials/credential.schemas.ts"
+    },
+    "./modules/ai-credentials/platform": {
+      "types": "./src/modules/ai-credentials/platform.schemas.ts",
+      "default": "./src/modules/ai-credentials/platform.schemas.ts"
+    },
+    "./modules/agent/chain": {
+      "types": "./src/modules/agent/chain.schemas.ts",
+      "default": "./src/modules/agent/chain.schemas.ts"
+    },
+    "./modules/agent/compile-preflight": {
+      "types": "./src/modules/agent/compile-preflight.schemas.ts",
+      "default": "./src/modules/agent/compile-preflight.schemas.ts"
+    },
+    "./modules/agent/context-settings": {
+      "types": "./src/modules/agent/context-settings.schemas.ts",
+      "default": "./src/modules/agent/context-settings.schemas.ts"
+    },
+    "./modules/agent/generation-profile": {
+      "types": "./src/modules/agent/generation-profile.schemas.ts",
+      "default": "./src/modules/agent/generation-profile.schemas.ts"
+    },
+    "./modules/agent/llm-trace": {
+      "types": "./src/modules/agent/llm-trace.schemas.ts",
+      "default": "./src/modules/agent/llm-trace.schemas.ts"
+    },
+    "./modules/agent/plan-graph": {
+      "types": "./src/modules/agent/plan-graph.schemas.ts",
+      "default": "./src/modules/agent/plan-graph.schemas.ts"
+    },
+    "./modules/agent/prompt-module": {
+      "types": "./src/modules/agent/prompt-module.schemas.ts",
+      "default": "./src/modules/agent/prompt-module.schemas.ts"
+    },
+    "./modules/agent/prompt-package": {
+      "types": "./src/modules/agent/prompt-package.schemas.ts",
+      "default": "./src/modules/agent/prompt-package.schemas.ts"
+    },
+    "./modules/agent/reference": {
+      "types": "./src/modules/agent/reference.schemas.ts",
+      "default": "./src/modules/agent/reference.schemas.ts"
+    },
+    "./modules/agent/style-profile": {
+      "types": "./src/modules/agent/style-profile.schemas.ts",
+      "default": "./src/modules/agent/style-profile.schemas.ts"
+    },
+    "./modules/style-library": {
+      "types": "./src/modules/style-library/index.ts",
+      "default": "./src/modules/style-library/index.ts"
+    },
+    "./modules/market": {
+      "types": "./src/modules/market/index.ts",
+      "default": "./src/modules/market/index.ts"
+    },
+    "./modules/assets": {
+      "types": "./src/modules/assets/asset-library.schemas.ts",
+      "default": "./src/modules/assets/asset-library.schemas.ts"
+    },
+    "./modules/growth": {
+      "types": "./src/modules/growth/growth.schemas.ts",
+      "default": "./src/modules/growth/growth.schemas.ts"
+    },
+    "./modules/product-help": {
+      "types": "./src/modules/product-help/help.schemas.ts",
+      "default": "./src/modules/product-help/help.schemas.ts"
+    },
+    "./modules/community": {
+      "types": "./src/modules/community/community.schemas.ts",
+      "default": "./src/modules/community/community.schemas.ts"
+    },
+    "./modules/workspace-promotions": {
+      "types": "./src/modules/workspace-promotions/index.ts",
+      "default": "./src/modules/workspace-promotions/index.ts"
+    },
+    "./modules/billing": {
+      "types": "./src/modules/billing/billing.schemas.ts",
+      "default": "./src/modules/billing/billing.schemas.ts"
+    },
+    "./modules/canvas": {
+      "types": "./src/modules/canvas/canvas.schemas.ts",
+      "default": "./src/modules/canvas/canvas.schemas.ts"
+    },
+    "./modules/canvas/plan-projection": {
+      "types": "./src/modules/canvas/plan-projection.ts",
+      "default": "./src/modules/canvas/plan-projection.ts"
+    },
+    "./modules/canvas/node-form-revise": {
+      "types": "./src/modules/canvas/node-form-revise.schemas.ts",
+      "default": "./src/modules/canvas/node-form-revise.schemas.ts"
+    },
+    "./modules/canvas/shot-bindings": {
+      "types": "./src/modules/canvas/shot-bindings.ts",
+      "default": "./src/modules/canvas/shot-bindings.ts"
+    },
+    "./modules/canvas/group-conversion": {
+      "types": "./src/modules/canvas/group-conversion.ts",
+      "default": "./src/modules/canvas/group-conversion.ts"
+    },
+    "./modules/chat": {
+      "types": "./src/modules/chat/chat.schemas.ts",
+      "default": "./src/modules/chat/chat.schemas.ts"
+    },
+    "./modules/collaboration": {
+      "types": "./src/modules/collaboration/collaboration.schemas.ts",
+      "default": "./src/modules/collaboration/collaboration.schemas.ts"
+    },
+    "./modules/diff/text": {
+      "types": "./src/modules/diff/text-diff.ts",
+      "default": "./src/modules/diff/text-diff.ts"
+    },
+    "./modules/diff/document": {
+      "types": "./src/modules/diff/document-diff.ts",
+      "default": "./src/modules/diff/document-diff.ts"
+    },
+    "./modules/diff/splice": {
+      "types": "./src/modules/diff/document-splice.ts",
+      "default": "./src/modules/diff/document-splice.ts"
+    },
+    "./modules/media": {
+      "types": "./src/modules/media/media.schemas.ts",
+      "default": "./src/modules/media/media.schemas.ts"
+    },
+    "./modules/media/media-object": {
+      "types": "./src/modules/media/media-object.schemas.ts",
+      "default": "./src/modules/media/media-object.schemas.ts"
+    },
+    "./modules/pricing": {
+      "types": "./src/modules/pricing/pricing.schemas.ts",
+      "default": "./src/modules/pricing/pricing.schemas.ts"
+    },
+    "./modules/projects": {
+      "types": "./src/modules/projects/project.schemas.ts",
+      "default": "./src/modules/projects/project.schemas.ts"
+    },
+    "./modules/series/script-source": {
+      "types": "./src/modules/series/script-source.ts",
+      "default": "./src/modules/series/script-source.ts"
+    },
+    "./modules/series/episode": {
+      "types": "./src/modules/series/episode.schemas.ts",
+      "default": "./src/modules/series/episode.schemas.ts"
+    },
+    "./modules/series/episode-asset": {
+      "types": "./src/modules/series/episode-asset.schemas.ts",
+      "default": "./src/modules/series/episode-asset.schemas.ts"
+    },
+    "./modules/series/script-batch": {
+      "types": "./src/modules/series/script-batch.schemas.ts",
+      "default": "./src/modules/series/script-batch.schemas.ts"
+    },
+    "./modules/series/story-document": {
+      "types": "./src/modules/series/story-document.schemas.ts",
+      "default": "./src/modules/series/story-document.schemas.ts"
+    },
+    "./modules/series/document-diff": {
+      "types": "./src/modules/series/document-diff.ts",
+      "default": "./src/modules/series/document-diff.ts"
+    },
+    "./modules/screenwriting": {
+      "types": "./src/modules/screenwriting/index.ts",
+      "default": "./src/modules/screenwriting/index.ts"
+    },
+    "./modules/series/storyboard-edit": {
+      "types": "./src/modules/series/storyboard-edit.ts",
+      "default": "./src/modules/series/storyboard-edit.ts"
+    },
+    "./modules/series/storyboard-video-sync": {
+      "types": "./src/modules/series/storyboard-video-sync.ts",
+      "default": "./src/modules/series/storyboard-video-sync.ts"
+    },
+    "./modules/series/shot-continuity-facts": {
+      "types": "./src/modules/series/shot-continuity-facts.ts",
+      "default": "./src/modules/series/shot-continuity-facts.ts"
+    },
+    "./modules/series/shot-compile-inputs": {
+      "types": "./src/modules/series/shot-compile-inputs.ts",
+      "default": "./src/modules/series/shot-compile-inputs.ts"
+    },
+    "./modules/series/storyboard-protocol": {
+      "types": "./src/modules/series/storyboard-protocol.ts",
+      "default": "./src/modules/series/storyboard-protocol.ts"
+    },
+    "./modules/story-assets": {
+      "types": "./src/modules/story-assets/story-asset.schemas.ts",
+      "default": "./src/modules/story-assets/story-asset.schemas.ts"
+    },
+    "./modules/storage": {
+      "types": "./src/modules/storage/storage.schemas.ts",
+      "default": "./src/modules/storage/storage.schemas.ts"
+    },
+    "./modules/tasks": {
+      "types": "./src/modules/tasks/task.schemas.ts",
+      "default": "./src/modules/tasks/task.schemas.ts"
+    },
+    "./modules/tasks/model-catalog": {
+      "types": "./src/modules/tasks/model-catalog.schemas.ts",
+      "default": "./src/modules/tasks/model-catalog.schemas.ts"
+    },
+    "./modules/tasks/frame-options": {
+      "types": "./src/modules/tasks/frame-options.schemas.ts",
+      "default": "./src/modules/tasks/frame-options.schemas.ts"
+    },
+    "./modules/tasks/image-model-params": {
+      "types": "./src/modules/tasks/image-model-params.schemas.ts",
+      "default": "./src/modules/tasks/image-model-params.schemas.ts"
+    },
+    "./modules/tasks/model-display-names": {
+      "types": "./src/modules/tasks/model-display-names.ts",
+      "default": "./src/modules/tasks/model-display-names.ts"
+    },
+    "./modules/tasks/video-model-params": {
+      "types": "./src/modules/tasks/video-model-params.schemas.ts",
+      "default": "./src/modules/tasks/video-model-params.schemas.ts"
+    },
+    "./modules/workflows": {
+      "types": "./src/modules/workflows/workflow.schemas.ts",
+      "default": "./src/modules/workflows/workflow.schemas.ts"
+    },
+    "./modules/workflows/events": {
+      "types": "./src/modules/workflows/workflow-event.schemas.ts",
+      "default": "./src/modules/workflows/workflow-event.schemas.ts"
+    },
+    "./schemas/api-error": {
+      "types": "./src/schemas/api-error.schemas.ts",
+      "default": "./src/schemas/api-error.schemas.ts"
+    },
+    "./modules/series/studio": {
+      "types": "./src/modules/series/studio.schemas.ts",
+      "default": "./src/modules/series/studio.schemas.ts"
+    },
+    "./schemas/model-call": {
+      "types": "./src/schemas/model-call.ts",
+      "default": "./src/schemas/model-call.ts"
+    },
+    "./schemas/ai-routing": {
+      "types": "./src/schemas/ai-routing.ts",
+      "default": "./src/schemas/ai-routing.ts"
+    },
+    "./schemas/ai-upstreams": {
+      "types": "./src/schemas/ai-upstreams.ts",
+      "default": "./src/schemas/ai-upstreams.ts"
+    },
+    "./schemas/provider-endpoints": {
+      "types": "./src/schemas/provider-endpoints.ts",
+      "default": "./src/schemas/provider-endpoints.ts"
+    },
+    "./modules/media-review": {
+      "types": "./src/modules/media-review/media-review.schemas.ts",
+      "default": "./src/modules/media-review/media-review.schemas.ts"
+    },
+    "./modules/payments": {
+      "types": "./src/modules/payments/payment.schemas.ts",
+      "default": "./src/modules/payments/payment.schemas.ts"
+    },
+    "./modules/language-models": {
+      "types": "./src/modules/language-models/language-models.schemas.ts",
+      "default": "./src/modules/language-models/language-models.schemas.ts"
+    },
+    "./schemas/mogu-referral": {
+      "types": "./src/schemas/mogu-referral.ts",
+      "default": "./src/schemas/mogu-referral.ts"
+    },
+    "./modules/agent-kernel": {
+      "types": "./src/modules/agent-kernel/index.ts",
+      "default": "./src/modules/agent-kernel/index.ts"
+    },
+    "./modules/free-chat": {
+      "types": "./src/modules/free-chat/index.ts",
+      "default": "./src/modules/free-chat/index.ts"
+    },
+    "./modules/media/composition": {
+      "types": "./src/modules/media/composition.schemas.ts",
+      "default": "./src/modules/media/composition.schemas.ts"
+    },
+    "./modules/media/video-input": {
+      "types": "./src/modules/media/video-input.ts",
+      "default": "./src/modules/media/video-input.ts"
+    },
+    "./modules/media/viewing-detail": {
+      "types": "./src/modules/media/viewing-detail.ts",
+      "default": "./src/modules/media/viewing-detail.ts"
+    },
+    "./modules/reference-video": {
+      "types": "./src/modules/reference-video/index.ts",
+      "default": "./src/modules/reference-video/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "bun test tests",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "diff": "^9.0.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@mina/typescript-config": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

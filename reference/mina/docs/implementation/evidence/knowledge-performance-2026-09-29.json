@@ -1,0 +1,20 @@
+{
+  "date": "2026-09-29T04:11:37.618Z",
+  "projections": 10000,
+  "embeddingDimensions": 768,
+  "distinctEmbeddings": 10000,
+  "source": "10,000 distinct synthetic projections and vectors; no external supplier or relevance claim",
+  "samples": 30,
+  "p50Ms": 434.2316260000007,
+  "p95Ms": 499.44238699999914,
+  "maxMs": 509.28753999999753,
+  "queryEmbeddingCalls": 1,
+  "model": "Intel(R) Xeon(R) CPU E5-2696 v2 @ 2.50GHz",
+  "logicalCpus": 16,
+  "memoryBytes": 27303866368,
+  "versions": {
+    "postgres": "16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)",
+    "vector": "0.6.0"
+  },
+  "includes": "routing, exact vector search, graph selection, serialization and snapshot persistence; query embedding and immutable catalog warmed"
+}

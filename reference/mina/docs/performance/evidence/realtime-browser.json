@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36",
+  "burstEvents": 250,
+  "burstInvalidations": 2,
+  "reconnectInvalidations": 2,
+  "openAfterUnmount": 0,
+  "replayCursor": 250,
+  "switchedWithoutOldEvents": true,
+  "realAiCalls": 0,
+  "externalNetwork": "blocked by offline launcher",
+  "limitation": "Production React hooks against local synthetic event sockets; not full production authentication, rendering performance or capacity.",
+  "cleanupCompleted": true
+}

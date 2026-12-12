@@ -1,0 +1,33 @@
+{
+  "observedAt": "2026-09-27T08:56:30.205Z",
+  "mode": "regression",
+  "realAiCalls": 0,
+  "productionWrites": 0,
+  "budgetBoundary": {
+    "configuredTokens": 300000,
+    "tokensUsed": 359269,
+    "modelHttpCalls": 0,
+    "originalReason": "SCRIPT_GENERATION_BUDGET_EXHAUSTED",
+    "observedError": "SCRIPT_GENERATION_BUDGET_EXHAUSTED",
+    "recordedErrorCode": "SCRIPT_GENERATION_BUDGET_EXHAUSTED",
+    "recordedPhase": "preflight",
+    "injectedLegacyPreflightError": true,
+    "passed": true
+  },
+  "retryReuse": {
+    "beforeRetryRoundStatus": "paused",
+    "afterRetryRoundStatus": "completed",
+    "sameTargetInputHash": true,
+    "newTargetStatus": "complete",
+    "reused": true,
+    "passed": true
+  },
+  "sourceSha256": {
+    "scripts/performance/episode-five-repro.ts": "6cac568cb69ec8cd5d861a43b8173043c3bfd8e9dc5252eb64ae9679cde03994",
+    "apps/api/src/modules/screenwriting/engine/step-runner.ts": "501e17c93417ab17a2336e72f5311e25c4e117a6cbb5b84eb40e4488a924d464",
+    "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.ts": "38e2f4a3ac557c1872ffa90b70df2af399647acd33567b3ccd8b8d45d0651e2c",
+    "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts": "a3096717626cf513b35eaa210468fdb94de85f4b1085dfb83dbd9c8f19f06c49",
+    "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts": "b2f61f6109b8403054e7c5fd81a78e3c310e8923eb5c760872f081255683f35e"
+  },
+  "completed": true
+}

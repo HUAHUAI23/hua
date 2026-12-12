@@ -1,0 +1,18 @@
+{
+  "passed": true,
+  "preparedPreviewReads": 0,
+  "unopenedReads": 0,
+  "loads": 7,
+  "completeTextCharacters": 80000,
+  "originalMessageIndexUsed": true,
+  "draftTextBudgetPassed": true,
+  "closeAbortsPendingRequest": true,
+  "unmountAbortsPendingRequest": true,
+  "lateResponseIgnored": true,
+  "manualRetryPassed": true,
+  "httpBodyReads": 7,
+  "realAiCalls": 0,
+  "externalNetwork": "blocked by offline launcher",
+  "limitation": "Production script attachment component, draft hook and API client against local synthetic HTTP. Authorization and PostgreSQL are covered separately; this is not a full application capacity test.",
+  "cleanupCompleted": true
+}

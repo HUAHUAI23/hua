@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="MINA connects script normalization, visual direction, episodes, assets, storyboards, and video production in one continuous process, with creative context carried throughout."
+    />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Mina</title>
+    <script>
+      // Mirrors apps/web/src/app/theme.ts: apply the stored theme before the first paint.
+      try {
+        var theme = localStorage.getItem('mina.theme')
+        var dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.classList.add(dark ? 'dark' : 'light')
+        document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#191918' : '#ffffff')
+      } catch (error) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

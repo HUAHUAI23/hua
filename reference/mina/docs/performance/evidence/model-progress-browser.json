@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "waiting": true,
+  "reasoning": true,
+  "text": true,
+  "staleTransportCannotClaimActivity": true,
+  "chatCancelUpdatesCache": true,
+  "scriptCancelRefreshesRun": true,
+  "unknownOutcomeDisclosed": true,
+  "progressTimersAfterUnmount": 0,
+  "chatCancels": 1,
+  "scriptCancels": 1,
+  "realAiCalls": 0,
+  "externalNetwork": "blocked by offline launcher"
+}

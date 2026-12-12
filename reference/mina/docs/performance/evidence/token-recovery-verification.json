@@ -1,0 +1,98 @@
+{
+  "observedAt": "2026-09-27T08:58:29.848454+00:00",
+  "realAiCalls": 0,
+  "productionWrites": 0,
+  "isolation": "scripts/test-offline.py: network/PID namespaces, cleared environment, masked env files, disposable local PostgreSQL",
+  "testRuns": [
+    {
+      "log": "temp/performance-audit/token-recovery-final-tests.log",
+      "pass": 165,
+      "fail": 0,
+      "assertions": 1188,
+      "files": 11,
+      "logSha256": "60db1f1962e4b812cca17bb802184f0974cbf18bf3fa6697943ca211f46783e8"
+    },
+    {
+      "log": "temp/performance-audit/token-recovery-fallback-tests.log",
+      "pass": 26,
+      "fail": 0,
+      "assertions": 143,
+      "files": 1,
+      "logSha256": "5cfd57e1f18b62928639cd12cc3f658c60d68f36b99d149d1f214745ed1727f7"
+    },
+    {
+      "log": "temp/performance-audit/token-recovery-structured-tests.log",
+      "pass": 26,
+      "fail": 0,
+      "assertions": 115,
+      "files": 1,
+      "logSha256": "6c7eec33f5014b2fd411240a10c9d3a20ef9bee463979e7b83e38b794b718c6c"
+    }
+  ],
+  "uniqueTests": 191,
+  "testCountNote": "165 regression tests plus 26 distinct structured-format tests; the 26 gateway tests were rerun after strengthening the fallback guard and are not counted twice.",
+  "checks": {
+    "contractsBuild": "passed",
+    "apiTypecheck": "passed",
+    "webTypecheck": "passed",
+    "diffCheck": "passed"
+  },
+  "observations": {
+    "SCRIPT_FIFTH_EPISODE_RECOVERY": {
+      "calls": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        5
+      ],
+      "completedDraftsReused": 4,
+      "retrySyntheticTokens": 90000,
+      "firstRoundSyntheticTokens": 360000,
+      "realAiCalls": 0,
+      "productionWrites": 0
+    },
+    "SCRIPT_LARGE_BATCH": {
+      "episodes": 5,
+      "syntheticTokens": 450000,
+      "formerCap": 300000,
+      "completed": 5,
+      "realAiCalls": 0
+    },
+    "SCRIPT_REFERENCE_COMPACTION": {
+      "originalJsonBytes": 544937,
+      "compactJsonBytes": 408703,
+      "originalReferences": 4,
+      "retainedReferences": 3,
+      "note": "Exact duplicate synthetic reference only; no tokenizer or semantic compression."
+    }
+  },
+  "sourceSha256": {
+    "apps/api/src/modules/screenwriting/engine/step-runner.ts": "501e17c93417ab17a2336e72f5311e25c4e117a6cbb5b84eb40e4488a924d464",
+    "apps/api/src/modules/screenwriting/engine/step-runner.test.ts": "3587c586fd9fb98ca8598fc480e5ce046b6f25afd5413691cc90f43b8e3a6d4a",
+    "apps/api/src/modules/screenwriting/validation-runtime.repository.ts": "2d972717f6041c44ecf70eeacc06e896cc2ededb7875f9b2b8602659d23122d2",
+    "apps/api/src/modules/screenwriting/validation/defaults.ts": "3e3bda8458b4c2a8b344ad1259cc1b33b20ae44ebdc927259d789b4cb9db66ae",
+    "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts": "b2f61f6109b8403054e7c5fd81a78e3c310e8923eb5c760872f081255683f35e",
+    "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.integration.test.ts": "9e83fe170580f7747e77218c0b64e2a433a3e0e018d28aba13358e43f1feb31b",
+    "apps/api/src/test/doubles/screenwriting/fake-validation-runtime.repository.ts": "ea2452f5daff4d8d0ecd5d76e388ca4760e588148f5dc135616c39440dc3ce6d",
+    "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.ts": "38e2f4a3ac557c1872ffa90b70df2af399647acd33567b3ccd8b8d45d0651e2c",
+    "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.test.ts": "6b2518859758762a199e51bd1e6c4b4f7f7c9c56d0d7bdcf137025cf8c8408e3",
+    "apps/api/src/modules/screenwriting/capability/reference-compaction.ts": "477fb89397b6957457af30ebebd300ba777b187ce24848f5980ed1c8294613d5",
+    "apps/api/src/modules/screenwriting/capability/reference-compaction.test.ts": "f524e539eabb9945ab8b0733a6a70b8ac42b7bde55a2c9ea274dedaa1a445a53",
+    "apps/api/src/modules/screenwriting/services/script-llm-trace.service.ts": "c475e584d00a17c5a516ea9165f1c0f52e93f3c8a777d91bacd2ca9f06d9bd49",
+    "apps/api/src/lib/ai/model-errors.ts": "a8fd55435cdd891d371f04b3d695ad8ad468873859104c9d601595cc8f2feda8",
+    "apps/api/src/lib/ai/model-errors.test.ts": "b135d6a4b7f02f115ab04ab48ae447e7d393a0f156355e795a5bec4031e2f589",
+    "apps/web/src/features/screenwriting/domain/step-retry.ts": "a3499d8d89191df2f142d490b25b33e53e61447788c8ec3ede223e145dc1d6ed",
+    "apps/web/src/features/screenwriting/domain/step-retry.spec.ts": "4684ea99785836a29756920771865b717cbff1ae569b31aae1aa3906290535ba",
+    "packages/contracts/src/modules/screenwriting/check.schemas.ts": "a25cf71190b1b1ad815b716377fe9cc772234507ff8928321dc47e8d41292156",
+    "packages/contracts/src/schemas/model-call.ts": "b9fa5b5c0588017af96258ad1a901a7a3b938a6cf94b7eea056f5acc9be66b92",
+    "scripts/performance/episode-five-repro.ts": "6cac568cb69ec8cd5d861a43b8173043c3bfd8e9dc5252eb64ae9679cde03994"
+  },
+  "limits": [
+    "Synthetic token usage is not real provider billing or a throughput measurement.",
+    "Episode-five retry success is mocked; an unchanged oversized request may still be rejected by a real provider.",
+    "No production deployment or real-provider generation was performed.",
+    "Full-batch references remain; exact deduplication does not imply semantic compression."
+  ]
+}

@@ -1,0 +1,64 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { KnowledgeCandidateDecisionSchema, type KnowledgeBase, type KnowledgeDocumentDetail, type KnowledgeDocumentVersion, type KnowledgeEntityDetail, type KnowledgeImportCandidate, type KnowledgeImportDetail, type KnowledgePage } from '@mina/contracts/modules/knowledge'
+import { Button } from '@mina/ui/components/button'
+import { Input } from '@mina/ui/components/input'
+import { useMessages } from '../../../../app/i18n-provider'
+import type { KnowledgeSourceSearch } from '../pages/KnowledgeSourcesPage'
+import { candidateTitle } from './KnowledgeCandidatePicker'
+import { KnowledgeCandidateInspector } from './KnowledgeCandidateInspector'
+import { KnowledgeEntryFromSource } from './KnowledgeEntryFromSource'
+import { KnowledgeExtractionCatalog } from './KnowledgeExtractionCatalog'
+import { KnowledgeError, KnowledgeField, knowledgeLabel, KnowledgeOption, KnowledgeSelect } from './KnowledgeShared'
+
+/** Highlight only literal quotations from this exact immutable passage. */
+function Passage({ quote, evidence }: { quote: string; evidence: string[] }) {
+  const ranges = evidence.flatMap(text => { const start = text ? quote.indexOf(text) : -1; return start < 0 ? [] : [{ start, end: start + text.length }] }).sort((a, b) => a.start - b.start)
+  const merged: { start: number; end: number }[] = []
+  for (const range of ranges) { const last = merged.at(-1); if (last && range.start <= last.end) last.end = Math.max(last.end, range.end); else merged.push({ ...range }) }
+  let end = 0
+  const pieces = merged.flatMap(range => { const plain = quote.slice(end, range.start); end = range.end; return [plain, <mark key={range.start} className="bg-accent text-accent-foreground">{quote.slice(range.start, range.end)}</mark>] })
+  return <blockquote className="m-0 max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm">{pieces}{quote.slice(end)}</blockquote>
+}
+
+export function KnowledgeCurationWorkspace({ search, navigate, record, source, document, bases, candidates, candidate, loading, error, retry }: {
+  search: KnowledgeSourceSearch; navigate(value: KnowledgeSourceSearch): void; record: KnowledgeImportDetail; source: KnowledgeDocumentVersion; document: KnowledgeDocumentDetail; bases: KnowledgeBase[];
+  candidates: KnowledgePage<KnowledgeImportCandidate> | undefined; candidate: KnowledgeImportCandidate | undefined; loading: boolean; error: unknown; retry(): void;
+}) {
+  const m = useMessages(), routeNavigate = useNavigate(), editor = useRef<HTMLElement>(null), [created, setCreated] = useState<KnowledgeEntityDetail>()
+  const span = source.spans.find(item => item.id === search.span) ?? source.spans.find(item => candidate?.sourceSpanIds.includes(item.id)) ?? source.spans[0]
+  const manual = source.spans.find(item => item.id === search.createEntryFromSpan)
+  const canCreate = !document.archivedAt && bases.some(base => base.id === document.baseId && !base.archivedAt)
+  useEffect(() => { if (candidate) { editor.current?.focus({ preventScroll: true }); editor.current?.scrollIntoView({ block: 'nearest' }) } }, [candidate?.id])
+  const close = () => navigate({ ...search, candidate: undefined, createEntryFromSpan: undefined })
+  // The form calls this only after saving, confirming discard, or closing an
+  // untouched draft. Do not prompt a second time for the same local close.
+  const closeManual = () => { void routeNavigate({ to: '/admin/knowledge/imports', search: { ...search, candidate: undefined, createEntryFromSpan: undefined }, ignoreBlocker: true }) }
+  const openCandidate = (item: KnowledgeImportCandidate) => navigate({ ...search, candidate: item.id, createEntryFromSpan: undefined, span: source.spans.find(span => item.sourceSpanIds.includes(span.id))?.id })
+  return <section aria-label={m.knowledge_curation_workspace()} className="grid min-w-0 gap-4">
+    <header className="grid min-w-0 gap-2"><h2 className="m-0 break-words text-base font-semibold">{source.title} · {m.knowledge_version_label({ version: source.version })} · {m.knowledge_candidate_batch({ batch: record.batch })}</h2><p className="m-0 text-sm text-muted-foreground">{m.knowledge_curation_workspace_hint()}</p><p role="status" className="m-0 text-sm">{m.knowledge_candidate_counts({ total: record.candidateCount, accepted: record.acceptedCount, rejected: record.rejectedCount })} · {knowledgeLabel(m, record.jobState)}</p><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => navigate({ ...search, workspace: undefined, sourceSpanId: undefined, createEntryFromSpan: undefined })}>{m.knowledge_curation_list()}</Button><Button variant="outline" onClick={() => navigate({ ...search, view: 'jobs', job: record.jobId, page: 1 })}>{m.knowledge_job_details()}</Button></div><KnowledgeExtractionCatalog catalog={record.catalog} /></header>
+    <KnowledgeError error={error} retry={retry} />
+    {created ? <p role="status" className="m-0 break-words text-sm">{m.knowledge_entry_from_source_saved({ title: created.title })} <Link className="underline" to="/admin/knowledge/entries" search={{ page: 1, pageSize: 25, q: '', sort: 'updated_desc', archive: 'all', entry: created.id, version: created.headVersionId }}>{m.knowledge_candidate_open_draft()}</Link></p> : null}
+    <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,4fr)]">
+      <section aria-label={m.knowledge_curation_source()} className="grid min-w-0 gap-3 rounded-md border p-3 xl:sticky xl:top-4">
+        <h3 className="m-0 text-sm font-medium">{m.knowledge_curation_source()}</h3><p className="m-0 break-words text-xs">{source.sourceMetadata.author} · {source.sourceMetadata.source}</p>
+        {source.sourceMetadata.missingSections.length ? <p className="m-0 break-words text-sm">{m.knowledge_missing_sections()}: {source.sourceMetadata.missingSections.join('; ')}</p> : null}
+        <nav aria-label={m.knowledge_curation_outline()} className="grid max-h-48 gap-1 overflow-auto">{source.spans.map(item => <button key={item.id} type="button" aria-current={span?.id === item.id ? 'location' : undefined} className={`rounded-md border p-2 text-left text-xs ${candidate?.sourceSpanIds.includes(item.id) ? 'border-primary' : ''} ${span?.id === item.id ? 'bg-accent text-accent-foreground' : ''}`} onClick={() => navigate({ ...search, span: item.id, sourceSpanId: item.id, candidate: undefined, createEntryFromSpan: undefined, page: 1 })}><span className="block">{m.knowledge_evidence_range({ start: item.charStart, end: item.charEnd })}</span><span className="block break-words">{item.headingPath.join(' / ') || Array.from(item.quote).slice(0, 100).join('')}</span>{candidate?.sourceSpanIds.includes(item.id) ? <span className="block font-medium">{m.knowledge_curation_referenced()}</span> : null}</button>)}</nav>
+        {span ? <article aria-label={m.knowledge_selected_source_passage()} className="grid min-w-0 gap-2 rounded-md border bg-muted p-3"><h4 className="m-0 break-words text-sm font-medium">{span.headingPath.join(' / ') || source.title}</h4><p className="m-0 text-xs">{m.knowledge_evidence_range({ start: span.charStart, end: span.charEnd })}</p>{span.parentContext ? <details className="min-w-0 text-sm"><summary className="cursor-pointer">{m.knowledge_parent_context()}</summary><p className="text-xs text-muted-foreground">{m.knowledge_parent_context_hint()}</p>{span.parentContext.excerpts.map((part, i) => <div key={part.charStart}>{i ? <p aria-hidden="true">…</p> : null}<p className="text-xs">{m.knowledge_evidence_range({ start: part.charStart, end: part.charEnd })}</p><blockquote className="m-0 whitespace-pre-wrap break-words text-xs">{part.text}</blockquote></div>)}<details><summary className="cursor-pointer">{m.knowledge_parent_full()}</summary><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{Array.from(source.text).slice(span.parentContext.charStart, span.parentContext.charEnd).join('')}</pre></details></details> : null}<Passage quote={span.quote} evidence={candidate?.proposal?.evidence.filter(item => item.spanId === span.id).map(item => item.quote) ?? []} /><Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={!canCreate || Boolean(manual)} onClick={() => { setCreated(undefined); navigate({ ...search, candidate: undefined, createEntryFromSpan: span.id, span: span.id }) }}>{m.knowledge_create_from_passage()}</Button></article> : null}
+        <details className="min-w-0 text-sm"><summary className="cursor-pointer">{m.knowledge_full_text()}</summary><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{source.text}</pre></details>
+      </section>
+      <section aria-label={m.knowledge_curation_candidates()} className="grid min-w-0 gap-3 rounded-md border p-3">
+        <h3 className="m-0 text-sm font-medium">{m.knowledge_curation_candidates()}</h3>
+        {search.sourceSpanId ? <><p className="m-0 text-xs">{m.knowledge_curation_filtered()}</p><Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={() => navigate({ ...search, sourceSpanId: undefined, page: 1 })}>{m.knowledge_curation_show_all()}</Button></> : null}
+        <KnowledgeField label={m.knowledge_search_candidates()}><Input value={search.candidateQ ?? ''} onChange={event => navigate({ ...search, candidateQ: event.target.value, page: 1 })} /></KnowledgeField>
+        <KnowledgeField label={m.knowledge_candidate_kind()}><KnowledgeSelect value={search.candidateKind ?? ''} onValueChange={picked => navigate({ ...search, candidateKind: picked as 'entity' | 'relation' || undefined, page: 1 })}><KnowledgeOption value="">{m.knowledge_all()}</KnowledgeOption><KnowledgeOption value="entity">{m.knowledge_entries()}</KnowledgeOption><KnowledgeOption value="relation">{m.knowledge_relations()}</KnowledgeOption></KnowledgeSelect></KnowledgeField>
+        <KnowledgeField label={m.knowledge_candidate_decision()}><KnowledgeSelect value={search.candidateDecision ?? ''} onValueChange={picked => navigate({ ...search, candidateDecision: picked ? KnowledgeCandidateDecisionSchema.parse(picked) : undefined, page: 1 })}><KnowledgeOption value="">{m.knowledge_all()}</KnowledgeOption>{KnowledgeCandidateDecisionSchema.options.map(decision => <KnowledgeOption key={decision} value={decision}>{decision === 'accepted' ? m.knowledge_candidate_accepted() : knowledgeLabel(m, decision)}</KnowledgeOption>)}</KnowledgeSelect></KnowledgeField>
+        {loading ? <p role="status">{m.knowledge_loading()}</p> : candidates?.items.length ? <ul className="m-0 grid list-none gap-2 p-0">{candidates.items.map(item => <li key={item.id} className="grid min-w-0 gap-1 rounded-md border p-2"><button type="button" aria-current={item.id === search.candidate ? 'true' : undefined} className="break-words text-left text-sm font-medium hover:underline" onClick={() => openCandidate(item)}>{candidateTitle(item)}</button><span className="break-words text-xs text-muted-foreground">{item.kind === 'entity' ? m.knowledge_entries() : m.knowledge_relations()} · {item.supersededByRestructureId ? m.knowledge_restructure_replaced_short() : item.reference ? m.knowledge_classification_reference_short() : item.decision === 'accepted' ? m.knowledge_candidate_accepted() : knowledgeLabel(m, item.decision)}</span>{item.issues.length ? <span className="text-xs text-destructive">{m.knowledge_candidate_issue_count({ count: item.issues.length })}</span> : null}</li>)}</ul> : <p>{m.knowledge_candidates_empty()}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><Button variant="outline" disabled={search.page <= 1 || loading} onClick={() => navigate({ ...search, page: search.page - 1 })}>{m.knowledge_previous()}</Button><span>{search.page} / {Math.max(1, Math.ceil((candidates?.total ?? 0) / 25))}</span><Button variant="outline" disabled={search.page * 25 >= (candidates?.total ?? 0) || loading} onClick={() => navigate({ ...search, page: search.page + 1 })}>{m.knowledge_next()}</Button></div>
+      </section>
+      <section ref={editor} tabIndex={-1} aria-label={m.knowledge_curation_editor()} className="grid min-w-0 gap-3 rounded-md border p-3">
+        {manual ? <KnowledgeEntryFromSource showPassage={false} key={`${source.id}:${manual.id}`} selection={{ source, spanId: manual.id, baseId: document.baseId }} bases={bases.filter(base => !base.archivedAt)} onClose={closeManual} onDiscardNavigation={() => {}} onSaved={entry => { setCreated(entry); closeManual() }} /> : candidate ? <KnowledgeCandidateInspector key={candidate.id} candidate={candidate} source={source} baseId={document.baseId} bases={bases} onClose={close} /> : <p className="m-0 text-sm text-muted-foreground">{m.knowledge_curation_select_candidate()}</p>}
+      </section>
+    </div>
+  </section>
+}

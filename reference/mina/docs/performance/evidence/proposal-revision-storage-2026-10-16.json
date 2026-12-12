@@ -1,0 +1,25 @@
+{
+  "capturedAt": "2026-10-16T13:56:14.135Z",
+  "edits": 24,
+  "charactersPerBody": 32768,
+  "baseline": {
+    "elapsedMs": 1348,
+    "walBytes": 23335024
+  },
+  "normalized": {
+    "elapsedMs": 488,
+    "walBytes": 1707152
+  },
+  "walReductionPercent": 92.68,
+  "hotRow": {
+    "body_bytes": 0,
+    "legacy_history_bytes": 5,
+    "revision": 25
+  },
+  "detailsBytes": 1641264,
+  "historyBytes": 2272,
+  "exactBodyAndHistoryVerified": true,
+  "canaryConnections": 0,
+  "realAiCalls": 0,
+  "limitation": "Synthetic high-entropy bodies on isolated PostgreSQL. Baseline returns updated JSON; normalized uses the actual repository with ownership locks and full detail responses. No concurrent load or production capacity claim."
+}

@@ -1,0 +1,1602 @@
+{
+  "observedAt": "2026-09-26T08:15:14.036Z",
+  "scope": "development database; read-only aggregates; not a capacity test",
+  "settings": [
+    {
+      "name": "idle_in_transaction_session_timeout",
+      "setting": "3600000",
+      "unit": "ms"
+    },
+    {
+      "name": "max_connections",
+      "setting": "2000",
+      "unit": null
+    },
+    {
+      "name": "server_version",
+      "setting": "16.4 (Ubuntu 16.4-1.pgdg22.04+1)",
+      "unit": null
+    },
+    {
+      "name": "shared_buffers",
+      "setting": "131072",
+      "unit": "8kB"
+    },
+    {
+      "name": "work_mem",
+      "setting": "4096",
+      "unit": "kB"
+    }
+  ],
+  "tables": [
+    {
+      "schemaname": "public",
+      "relname": "script_execution_archives",
+      "n_live_tup": "24768",
+      "n_dead_tup": "0",
+      "seq_scan": "1",
+      "idx_scan": "0",
+      "total_bytes": "466165760",
+      "last_autovacuum": "2026-09-23T12:45:21.088Z",
+      "last_autoanalyze": "2026-09-23T12:45:21.363Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_document_proposals",
+      "n_live_tup": "1292",
+      "n_dead_tup": "17",
+      "seq_scan": "1128",
+      "idx_scan": "221489",
+      "total_bytes": "110829568",
+      "last_autovacuum": "2026-09-26T06:09:16.020Z",
+      "last_autoanalyze": "2026-09-25T19:28:23.597Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_llm_calls",
+      "n_live_tup": "1422",
+      "n_dead_tup": "0",
+      "seq_scan": "2",
+      "idx_scan": "4776",
+      "total_bytes": "102883328",
+      "last_autovacuum": "2026-09-25T17:47:33.069Z",
+      "last_autoanalyze": "2026-09-25T18:29:58.386Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "storage_cleanup_runs",
+      "n_live_tup": "182842",
+      "n_dead_tup": "8685",
+      "seq_scan": "0",
+      "idx_scan": "532719",
+      "total_bytes": "73146368",
+      "last_autovacuum": "2026-09-25T20:12:03.674Z",
+      "last_autoanalyze": "2026-09-26T01:21:44.310Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_delivery_checks",
+      "n_live_tup": "628",
+      "n_dead_tup": "0",
+      "seq_scan": "117",
+      "idx_scan": "12283",
+      "total_bytes": "23404544",
+      "last_autovacuum": "2026-09-23T12:45:21.779Z",
+      "last_autoanalyze": "2026-09-25T19:48:24.122Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_generation_rounds",
+      "n_live_tup": "425",
+      "n_dead_tup": "41",
+      "seq_scan": "1911",
+      "idx_scan": "184864",
+      "total_bytes": "19365888",
+      "last_autovacuum": "2026-09-26T07:47:36.296Z",
+      "last_autoanalyze": "2026-09-26T08:13:07.412Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "agent_llm_calls",
+      "n_live_tup": "531",
+      "n_dead_tup": "4",
+      "seq_scan": "1",
+      "idx_scan": "1116",
+      "total_bytes": "18464768",
+      "last_autovacuum": "2026-09-24T12:17:04.894Z",
+      "last_autoanalyze": "2026-09-24T12:09:34.453Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_document_versions",
+      "n_live_tup": "2476",
+      "n_dead_tup": "2",
+      "seq_scan": "1",
+      "idx_scan": "32289",
+      "total_bytes": "16203776",
+      "last_autovacuum": "2026-09-23T12:57:51.699Z",
+      "last_autoanalyze": "2026-09-25T16:31:43.903Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_stage_runs",
+      "n_live_tup": "53",
+      "n_dead_tup": "6",
+      "seq_scan": "228345",
+      "idx_scan": "2113095",
+      "total_bytes": "14983168",
+      "last_autovacuum": "2026-09-23T12:45:21.743Z",
+      "last_autoanalyze": "2026-09-26T07:06:00.322Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_run_nodes",
+      "n_live_tup": "6442",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "155287",
+      "total_bytes": "14647296",
+      "last_autovacuum": "2026-09-18T11:39:01.635Z",
+      "last_autoanalyze": "2026-09-24T11:51:18.598Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_run_events",
+      "n_live_tup": "5196",
+      "n_dead_tup": "0",
+      "seq_scan": "38",
+      "idx_scan": "14597",
+      "total_bytes": "7077888",
+      "last_autovacuum": "2026-09-25T18:45:17.733Z",
+      "last_autoanalyze": "2026-09-25T19:29:08.624Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_documents",
+      "n_live_tup": "1111",
+      "n_dead_tup": "67",
+      "seq_scan": "5228",
+      "idx_scan": "436865",
+      "total_bytes": "6103040",
+      "last_autovacuum": "2026-09-25T16:48:59.571Z",
+      "last_autoanalyze": "2026-09-26T07:25:35.026Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "billing_transactions",
+      "n_live_tup": "953",
+      "n_dead_tup": "0",
+      "seq_scan": "8",
+      "idx_scan": "879",
+      "total_bytes": "5439488",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T06:40:11.433Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_checkpoints",
+      "n_live_tup": "322",
+      "n_dead_tup": "0",
+      "seq_scan": "109",
+      "idx_scan": "23666",
+      "total_bytes": "4153344",
+      "last_autovacuum": "2026-09-23T12:45:21.421Z",
+      "last_autoanalyze": "2026-09-26T04:03:49.118Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "story_documents",
+      "n_live_tup": "297",
+      "n_dead_tup": "3",
+      "seq_scan": "0",
+      "idx_scan": "50394",
+      "total_bytes": "4096000",
+      "last_autovacuum": "2026-09-24T12:30:20.782Z",
+      "last_autoanalyze": "2026-09-24T10:51:45.859Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_session_messages",
+      "n_live_tup": "870",
+      "n_dead_tup": "0",
+      "seq_scan": "960",
+      "idx_scan": "28282",
+      "total_bytes": "3072000",
+      "last_autovacuum": "2026-09-23T12:45:21.705Z",
+      "last_autoanalyze": "2026-09-26T05:59:00.431Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "tasks",
+      "n_live_tup": "257",
+      "n_dead_tup": "24",
+      "seq_scan": "123",
+      "idx_scan": "576309",
+      "total_bytes": "2621440",
+      "last_autovacuum": "2026-09-24T12:36:36.124Z",
+      "last_autoanalyze": "2026-09-24T12:37:21.146Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "story_document_revisions",
+      "n_live_tup": "104",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "306",
+      "total_bytes": "2547712",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T12:31:20.780Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "chat_message_parts",
+      "n_live_tup": "644",
+      "n_dead_tup": "5",
+      "seq_scan": "288",
+      "idx_scan": "4092",
+      "total_bytes": "2383872",
+      "last_autovacuum": "2026-09-24T12:15:04.770Z",
+      "last_autoanalyze": "2026-09-24T11:42:48.314Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "task_events",
+      "n_live_tup": "4532",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "2342912",
+      "last_autovacuum": "2026-09-21T13:39:53.153Z",
+      "last_autoanalyze": "2026-09-24T12:34:35.983Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "chat_assistant_runs",
+      "n_live_tup": "204",
+      "n_dead_tup": "34",
+      "seq_scan": "0",
+      "idx_scan": "382637",
+      "total_bytes": "2252800",
+      "last_autovacuum": "2026-09-24T12:09:49.530Z",
+      "last_autoanalyze": "2026-09-24T12:17:04.909Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_configuration_requests",
+      "n_live_tup": "760",
+      "n_dead_tup": "55",
+      "seq_scan": "26383",
+      "idx_scan": "13264366",
+      "total_bytes": "2154496",
+      "last_autovacuum": "2026-09-25T15:39:34.222Z",
+      "last_autoanalyze": "2026-09-26T06:54:59.742Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "chat_run_steps",
+      "n_live_tup": "877",
+      "n_dead_tup": "69",
+      "seq_scan": "63",
+      "idx_scan": "18256",
+      "total_bytes": "1769472",
+      "last_autovacuum": "2026-09-24T11:46:48.365Z",
+      "last_autoanalyze": "2026-09-24T12:10:04.555Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_run_events",
+      "n_live_tup": "1289",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "1769472",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T11:55:33.645Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "media_objects",
+      "n_live_tup": "735",
+      "n_dead_tup": "1",
+      "seq_scan": "501",
+      "idx_scan": "368475",
+      "total_bytes": "1630208",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T11:21:31.989Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_playbook_modules",
+      "n_live_tup": "123",
+      "n_dead_tup": "41",
+      "seq_scan": "3647",
+      "idx_scan": "70",
+      "total_bytes": "1622016",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "story_document_proposals",
+      "n_live_tup": "44",
+      "n_dead_tup": "44",
+      "seq_scan": "0",
+      "idx_scan": "96",
+      "total_bytes": "1449984",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "task_resources",
+      "n_live_tup": "986",
+      "n_dead_tup": "1",
+      "seq_scan": "0",
+      "idx_scan": "6513",
+      "total_bytes": "1392640",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T12:17:50.019Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "studio_operations",
+      "n_live_tup": "10",
+      "n_dead_tup": "31",
+      "seq_scan": "0",
+      "idx_scan": "719828",
+      "total_bytes": "1130496",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_step_runs",
+      "n_live_tup": "416",
+      "n_dead_tup": "52",
+      "seq_scan": "182897",
+      "idx_scan": "2618637",
+      "total_bytes": "1089536",
+      "last_autovacuum": "2026-09-26T07:19:04.636Z",
+      "last_autoanalyze": "2026-09-26T08:09:22.388Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_cast_entries",
+      "n_live_tup": "544",
+      "n_dead_tup": "71",
+      "seq_scan": "1",
+      "idx_scan": "9364",
+      "total_bytes": "1040384",
+      "last_autovacuum": "2026-09-25T17:55:51.920Z",
+      "last_autoanalyze": "2026-09-26T04:04:19.241Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "agent_plan_items",
+      "n_live_tup": "227",
+      "n_dead_tup": "0",
+      "seq_scan": "1",
+      "idx_scan": "301",
+      "total_bytes": "991232",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-21T03:11:42.258Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_run_edges",
+      "n_live_tup": "854",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "153227",
+      "total_bytes": "974848",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T11:19:31.983Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "agent_plans",
+      "n_live_tup": "30",
+      "n_dead_tup": "0",
+      "seq_scan": "501",
+      "idx_scan": "33",
+      "total_bytes": "942080",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_yjs_snapshots",
+      "n_live_tup": "251",
+      "n_dead_tup": "54",
+      "seq_scan": "0",
+      "idx_scan": "10719",
+      "total_bytes": "843776",
+      "last_autovacuum": "2026-09-24T12:17:50.030Z",
+      "last_autoanalyze": "2026-09-25T11:00:12.155Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_step_run_outputs",
+      "n_live_tup": "573",
+      "n_dead_tup": "26",
+      "seq_scan": "77",
+      "idx_scan": "27548",
+      "total_bytes": "802816",
+      "last_autovacuum": "2026-09-26T03:34:58.758Z",
+      "last_autoanalyze": "2026-09-26T05:08:45.824Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "ai_credential_audit_events",
+      "n_live_tup": "437",
+      "n_dead_tup": "16",
+      "seq_scan": "0",
+      "idx_scan": "385",
+      "total_bytes": "671744",
+      "last_autovacuum": "2026-09-25T16:26:43.521Z",
+      "last_autoanalyze": "2026-09-26T03:07:07.747Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "platform_default_packs",
+      "n_live_tup": "2",
+      "n_dead_tup": "2",
+      "seq_scan": "42897",
+      "idx_scan": "0",
+      "total_bytes": "647168",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_run_node_states",
+      "n_live_tup": "270",
+      "n_dead_tup": "59",
+      "seq_scan": "0",
+      "idx_scan": "311180",
+      "total_bytes": "548864",
+      "last_autovacuum": "2026-09-24T11:19:31.933Z",
+      "last_autoanalyze": "2026-09-24T12:30:20.792Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "episodes",
+      "n_live_tup": "236",
+      "n_dead_tup": "7",
+      "seq_scan": "0",
+      "idx_scan": "26227",
+      "total_bytes": "548864",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "scripts",
+      "n_live_tup": "99",
+      "n_dead_tup": "34",
+      "seq_scan": "7405",
+      "idx_scan": "1297040",
+      "total_bytes": "540672",
+      "last_autovacuum": "2026-09-26T06:32:24.125Z",
+      "last_autoanalyze": "2026-09-26T08:13:52.517Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "story_asset_variants",
+      "n_live_tup": "107",
+      "n_dead_tup": "40",
+      "seq_scan": "2953",
+      "idx_scan": "9193",
+      "total_bytes": "524288",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T11:06:16.758Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_batches",
+      "n_live_tup": "28",
+      "n_dead_tup": "40",
+      "seq_scan": "0",
+      "idx_scan": "4191",
+      "total_bytes": "499712",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_episodes",
+      "n_live_tup": "739",
+      "n_dead_tup": "30",
+      "seq_scan": "4456",
+      "idx_scan": "50931",
+      "total_bytes": "491520",
+      "last_autovacuum": "2026-09-17T14:47:05.432Z",
+      "last_autoanalyze": "2026-09-25T14:30:37.993Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "chat_messages",
+      "n_live_tup": "408",
+      "n_dead_tup": "10",
+      "seq_scan": "1",
+      "idx_scan": "10346",
+      "total_bytes": "475136",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-21T13:13:14.592Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "chat_threads",
+      "n_live_tup": "99",
+      "n_dead_tup": "33",
+      "seq_scan": "1959",
+      "idx_scan": "9878",
+      "total_bytes": "466944",
+      "last_autovacuum": "2026-09-24T11:29:32.112Z",
+      "last_autoanalyze": "2026-09-24T11:46:33.345Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_run_node_tasks",
+      "n_live_tup": "257",
+      "n_dead_tup": "0",
+      "seq_scan": "248",
+      "idx_scan": "58180",
+      "total_bytes": "442368",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T12:17:50.026Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_runs",
+      "n_live_tup": "254",
+      "n_dead_tup": "18",
+      "seq_scan": "738",
+      "idx_scan": "406135",
+      "total_bytes": "425984",
+      "last_autovacuum": "2026-09-24T12:37:06.125Z",
+      "last_autoanalyze": "2026-09-24T12:37:21.150Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflows",
+      "n_live_tup": "251",
+      "n_dead_tup": "29",
+      "seq_scan": "0",
+      "idx_scan": "163151",
+      "total_bytes": "393216",
+      "last_autovacuum": "2026-09-24T12:59:11.506Z",
+      "last_autoanalyze": "2026-09-25T11:01:57.161Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "canvas_media_references",
+      "n_live_tup": "412",
+      "n_dead_tup": "57",
+      "seq_scan": "72",
+      "idx_scan": "136",
+      "total_bytes": "368640",
+      "last_autovacuum": "2026-09-26T07:18:04.528Z",
+      "last_autoanalyze": "2026-09-26T07:20:34.651Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "story_asset_images",
+      "n_live_tup": "133",
+      "n_dead_tup": "52",
+      "seq_scan": "3395",
+      "idx_scan": "3631",
+      "total_bytes": "327680",
+      "last_autovacuum": "2026-09-18T10:52:24.231Z",
+      "last_autoanalyze": "2026-09-24T11:53:18.603Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "asset_tags",
+      "n_live_tup": "306",
+      "n_dead_tup": "1",
+      "seq_scan": "7",
+      "idx_scan": "1067",
+      "total_bytes": "327680",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-26T02:02:16.093Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "project_workflows",
+      "n_live_tup": "11",
+      "n_dead_tup": "7",
+      "seq_scan": "168",
+      "idx_scan": "93832",
+      "total_bytes": "319488",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "auth_events",
+      "n_live_tup": "222",
+      "n_dead_tup": "0",
+      "seq_scan": "2",
+      "idx_scan": "113",
+      "total_bytes": "286720",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-23T13:50:20.966Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "ai_provider_credential_versions",
+      "n_live_tup": "131",
+      "n_dead_tup": "24",
+      "seq_scan": "136",
+      "idx_scan": "39028",
+      "total_bytes": "278528",
+      "last_autovacuum": "2026-09-25T14:35:08.126Z",
+      "last_autoanalyze": "2026-09-26T07:47:36.283Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_rollback_previews",
+      "n_live_tup": "8",
+      "n_dead_tup": "11",
+      "seq_scan": "129",
+      "idx_scan": "1",
+      "total_bytes": "237568",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "story_assets",
+      "n_live_tup": "87",
+      "n_dead_tup": "1",
+      "seq_scan": "2526",
+      "idx_scan": "5375",
+      "total_bytes": "229376",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-21T11:34:51.131Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_playbook_stages",
+      "n_live_tup": "14",
+      "n_dead_tup": "8",
+      "seq_scan": "5",
+      "idx_scan": "3651",
+      "total_bytes": "229376",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "sessions",
+      "n_live_tup": "116",
+      "n_dead_tup": "10",
+      "seq_scan": "3437",
+      "idx_scan": "427969",
+      "total_bytes": "204800",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-22T12:12:21.449Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "users",
+      "n_live_tup": "51",
+      "n_dead_tup": "7",
+      "seq_scan": "1864",
+      "idx_scan": "614763",
+      "total_bytes": "196608",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-19T08:41:29.544Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "auth_rate_limits",
+      "n_live_tup": "35",
+      "n_dead_tup": "38",
+      "seq_scan": "50",
+      "idx_scan": "2254",
+      "total_bytes": "188416",
+      "last_autovacuum": "2026-09-26T03:40:59.098Z",
+      "last_autoanalyze": "2026-09-26T04:46:14.537Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "billing_holds",
+      "n_live_tup": "56",
+      "n_dead_tup": "15",
+      "seq_scan": "0",
+      "idx_scan": "27",
+      "total_bytes": "163840",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "asset_library_items",
+      "n_live_tup": "2",
+      "n_dead_tup": "0",
+      "seq_scan": "716",
+      "idx_scan": "0",
+      "total_bytes": "163840",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_generation_configs",
+      "n_live_tup": "47",
+      "n_dead_tup": "0",
+      "seq_scan": "5976",
+      "idx_scan": "59519",
+      "total_bytes": "147456",
+      "last_autovacuum": "2026-09-23T12:45:21.786Z",
+      "last_autoanalyze": "2026-09-23T12:45:21.787Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_yjs_updates",
+      "n_live_tup": "5",
+      "n_dead_tup": "10",
+      "seq_scan": "3604",
+      "idx_scan": "7620",
+      "total_bytes": "139264",
+      "last_autovacuum": "2026-09-24T14:43:54.822Z",
+      "last_autoanalyze": "2026-09-25T02:33:48.973Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "ai_provider_credentials",
+      "n_live_tup": "68",
+      "n_dead_tup": "36",
+      "seq_scan": "1012",
+      "idx_scan": "24468",
+      "total_bytes": "131072",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-20T14:20:42.145Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_playbooks",
+      "n_live_tup": "53",
+      "n_dead_tup": "44",
+      "seq_scan": "66",
+      "idx_scan": "96661",
+      "total_bytes": "122880",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-25T02:08:03.348Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "style_profiles",
+      "n_live_tup": "4",
+      "n_dead_tup": "5",
+      "seq_scan": "4025",
+      "idx_scan": "3",
+      "total_bytes": "114688",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "episode_assets",
+      "n_live_tup": "101",
+      "n_dead_tup": "17",
+      "seq_scan": "13238",
+      "idx_scan": "2857",
+      "total_bytes": "114688",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T11:46:48.367Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "pricing_rules",
+      "n_live_tup": "29",
+      "n_dead_tup": "9",
+      "seq_scan": "356",
+      "idx_scan": "363",
+      "total_bytes": "106496",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "style_profile_revisions",
+      "n_live_tup": "8",
+      "n_dead_tup": "0",
+      "seq_scan": "14",
+      "idx_scan": "0",
+      "total_bytes": "98304",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_validation_configs",
+      "n_live_tup": "1",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "98304",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_sessions",
+      "n_live_tup": "53",
+      "n_dead_tup": "7",
+      "seq_scan": "1460",
+      "idx_scan": "4613",
+      "total_bytes": "98304",
+      "last_autovacuum": "2026-09-23T12:45:21.710Z",
+      "last_autoanalyze": "2026-09-26T08:12:37.403Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "model_provider_leases",
+      "n_live_tup": "1",
+      "n_dead_tup": "35",
+      "seq_scan": "22321",
+      "idx_scan": "2807",
+      "total_bytes": "98304",
+      "last_autovacuum": "2026-09-26T08:09:22.393Z",
+      "last_autoanalyze": "2026-09-26T08:13:07.413Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "accounts",
+      "n_live_tup": "51",
+      "n_dead_tup": "12",
+      "seq_scan": "473236",
+      "idx_scan": "214590",
+      "total_bytes": "98304",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-23T13:04:37.113Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "chat_message_attachments",
+      "n_live_tup": "59",
+      "n_dead_tup": "0",
+      "seq_scan": "311",
+      "idx_scan": "8",
+      "total_bytes": "98304",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T12:07:49.315Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "projects",
+      "n_live_tup": "22",
+      "n_dead_tup": "36",
+      "seq_scan": "76730",
+      "idx_scan": "40",
+      "total_bytes": "81920",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "sms_challenges",
+      "n_live_tup": "0",
+      "n_dead_tup": "26",
+      "seq_scan": "440",
+      "idx_scan": "132",
+      "total_bytes": "81920",
+      "last_autovacuum": "2026-09-25T04:12:07.524Z",
+      "last_autoanalyze": "2026-09-26T02:40:43.941Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "admin_impersonation_grants",
+      "n_live_tup": "13",
+      "n_dead_tup": "5",
+      "seq_scan": "42",
+      "idx_scan": "33",
+      "total_bytes": "81920",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_run_node_dependencies",
+      "n_live_tup": "18",
+      "n_dead_tup": "0",
+      "seq_scan": "153453",
+      "idx_scan": "0",
+      "total_bytes": "65536",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "agent_prompt_packages",
+      "n_live_tup": "3",
+      "n_dead_tup": "0",
+      "seq_scan": "242",
+      "idx_scan": "0",
+      "total_bytes": "65536",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "generation_profiles",
+      "n_live_tup": "6",
+      "n_dead_tup": "3",
+      "seq_scan": "425",
+      "idx_scan": "21",
+      "total_bytes": "57344",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "billing_top_ups",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "57344",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "story_asset_voices",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "4363",
+      "idx_scan": "0",
+      "total_bytes": "49152",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "asset_library_item_tags",
+      "n_live_tup": "2",
+      "n_dead_tup": "0",
+      "seq_scan": "276",
+      "idx_scan": "0",
+      "total_bytes": "49152",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "agent_context_settings",
+      "n_live_tup": "5",
+      "n_dead_tup": "0",
+      "seq_scan": "311",
+      "idx_scan": "11",
+      "total_bytes": "49152",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_review_jobs",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "49152",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "oauth_refresh_tokens",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "40960",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_step_artifacts",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "40960",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "oauth_authorization_codes",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "40960",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_validation_rules",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_validation_runs",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "system_settings",
+      "n_live_tup": "1",
+      "n_dead_tup": "0",
+      "seq_scan": "1316",
+      "idx_scan": "1",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "account_ai_capability_settings",
+      "n_live_tup": "35",
+      "n_dead_tup": "2",
+      "seq_scan": "4913",
+      "idx_scan": "95",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": "2026-09-24T02:36:51.726Z"
+    },
+    {
+      "schemaname": "public",
+      "relname": "asset_library_folders",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "117",
+      "idx_scan": "0",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "collaboration_invites",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "3",
+      "idx_scan": "0",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_check_feedback",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "oauth_clients",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "oauth_accounts",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "auth_settings",
+      "n_live_tup": "1",
+      "n_dead_tup": "4",
+      "seq_scan": "1164",
+      "idx_scan": "78",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "oauth_consents",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "user_password_credentials",
+      "n_live_tup": "10",
+      "n_dead_tup": "1",
+      "seq_scan": "119",
+      "idx_scan": "5",
+      "total_bytes": "32768",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "workflow_collaborators",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "28583",
+      "idx_scan": "2",
+      "total_bytes": "24576",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_validation_resolutions",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "24576",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "project_collaborators",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "55071",
+      "idx_scan": "3",
+      "total_bytes": "24576",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "registration_ip_blocks",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "90",
+      "idx_scan": "0",
+      "total_bytes": "24576",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_continuity",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "24576",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "agent_prompt_modules",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "179",
+      "idx_scan": "0",
+      "total_bytes": "24576",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "storage_settings",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "358827",
+      "idx_scan": "2",
+      "total_bytes": "16384",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "platform_settings",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "2201",
+      "idx_scan": "1",
+      "total_bytes": "16384",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "script_validation_rule_revisions",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "0",
+      "idx_scan": "0",
+      "total_bytes": "16384",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    },
+    {
+      "schemaname": "public",
+      "relname": "system_model_options",
+      "n_live_tup": "0",
+      "n_dead_tup": "0",
+      "seq_scan": "25",
+      "idx_scan": "0",
+      "total_bytes": "16384",
+      "last_autovacuum": null,
+      "last_autoanalyze": null
+    }
+  ],
+  "rls": [
+    {
+      "public_tables": 112,
+      "rls_enabled": 0
+    }
+  ],
+  "candidateCounts": [
+    {
+      "table": "oauth_accounts",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "oauth_clients",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "oauth_authorization_codes",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "oauth_refresh_tokens",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "oauth_consents",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "billing_top_ups",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "script_execution_archives",
+      "present": true,
+      "rows": 24768
+    },
+    {
+      "table": "script_validation_configs",
+      "present": true,
+      "rows": 1
+    },
+    {
+      "table": "script_review_jobs",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "script_step_artifacts",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "script_validation_rules",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "script_validation_runs",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "script_check_feedback",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "script_validation_resolutions",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "script_continuity",
+      "present": true,
+      "rows": 0
+    },
+    {
+      "table": "script_validation_rule_revisions",
+      "present": true,
+      "rows": 0
+    }
+  ],
+  "candidateForeignKeys": [
+    {
+      "referencing_table": "billing_top_ups",
+      "referenced_table": "accounts",
+      "constraint_name": "billing_top_ups_account_id_accounts_id_fkey"
+    },
+    {
+      "referencing_table": "oauth_accounts",
+      "referenced_table": "users",
+      "constraint_name": "oauth_accounts_user_id_users_id_fkey"
+    },
+    {
+      "referencing_table": "oauth_authorization_codes",
+      "referenced_table": "oauth_clients",
+      "constraint_name": "oauth_authorization_codes_client_id_oauth_clients_id_fkey"
+    },
+    {
+      "referencing_table": "oauth_authorization_codes",
+      "referenced_table": "users",
+      "constraint_name": "oauth_authorization_codes_user_id_users_id_fkey"
+    },
+    {
+      "referencing_table": "oauth_clients",
+      "referenced_table": "accounts",
+      "constraint_name": "oauth_clients_account_id_accounts_id_fkey"
+    },
+    {
+      "referencing_table": "oauth_consents",
+      "referenced_table": "oauth_clients",
+      "constraint_name": "oauth_consents_client_id_oauth_clients_id_fkey"
+    },
+    {
+      "referencing_table": "oauth_consents",
+      "referenced_table": "users",
+      "constraint_name": "oauth_consents_user_id_users_id_fkey"
+    },
+    {
+      "referencing_table": "oauth_refresh_tokens",
+      "referenced_table": "oauth_clients",
+      "constraint_name": "oauth_refresh_tokens_client_id_oauth_clients_id_fkey"
+    },
+    {
+      "referencing_table": "oauth_refresh_tokens",
+      "referenced_table": "users",
+      "constraint_name": "oauth_refresh_tokens_user_id_users_id_fkey"
+    },
+    {
+      "referencing_table": "script_validation_resolutions",
+      "referenced_table": "script_validation_runs",
+      "constraint_name": "script_validation_resolutions_FF62Fzt3zKuQ_fkey"
+    },
+    {
+      "referencing_table": "script_validation_rule_revisions",
+      "referenced_table": "script_validation_rules",
+      "constraint_name": "script_validation_revision_owner_fk"
+    },
+    {
+      "referencing_table": "script_validation_runs",
+      "referenced_table": "script_validation_configs",
+      "constraint_name": "script_validation_runs_Tvld8Dt3Hbe1_fkey"
+    }
+  ],
+  "roundSizes": [
+    {
+      "rows": 425,
+      "average_logical_bytes": 50667,
+      "max_logical_bytes": 290308,
+      "average_stored_value_bytes": 33390
+    }
+  ],
+  "proposalSizes": [
+    {
+      "rows": 1555,
+      "average_revision_bytes": 66573,
+      "max_revision_bytes": 42212872,
+      "max_revision_count": 193
+    }
+  ],
+  "cleanup": [
+    {
+      "rows": 182843,
+      "zero_work_rows": 182843,
+      "oldest": "2026-09-16T08:05:13.310Z",
+      "newest": "2026-09-26T08:15:15.038Z"
+    }
+  ],
+  "generationHistoryPlan": {
+    "scopeRows": 36,
+    "plan": [
+      {
+        "QUERY PLAN": [
+          {
+            "Plan": {
+              "Node Type": "Limit",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 28.93,
+              "Total Cost": 28.94,
+              "Plan Rows": 5,
+              "Plan Width": 353,
+              "Actual Startup Time": 2.663,
+              "Actual Total Time": 2.668,
+              "Actual Rows": 30,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 229,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "I/O Read Time": 0,
+              "I/O Write Time": 0,
+              "Temp I/O Read Time": 0,
+              "Temp I/O Write Time": 0,
+              "Plans": [
+                {
+                  "Node Type": "Sort",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Startup Cost": 28.93,
+                  "Total Cost": 28.94,
+                  "Plan Rows": 5,
+                  "Plan Width": 353,
+                  "Actual Startup Time": 2.662,
+                  "Actual Total Time": 2.664,
+                  "Actual Rows": 30,
+                  "Actual Loops": 1,
+                  "Sort Key": [
+                    "((record ->> 'createdAt'::text)) DESC"
+                  ],
+                  "Sort Method": "quicksort",
+                  "Sort Space Used": 43,
+                  "Sort Space Type": "Memory",
+                  "Shared Hit Blocks": 229,
+                  "Shared Read Blocks": 0,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0,
+                  "I/O Read Time": 0,
+                  "I/O Write Time": 0,
+                  "Temp I/O Read Time": 0,
+                  "Temp I/O Write Time": 0,
+                  "Plans": [
+                    {
+                      "Node Type": "Bitmap Heap Scan",
+                      "Parent Relationship": "Outer",
+                      "Parallel Aware": false,
+                      "Async Capable": false,
+                      "Relation Name": "script_generation_rounds",
+                      "Alias": "script_generation_rounds",
+                      "Startup Cost": 4,
+                      "Total Cost": 28.87,
+                      "Plan Rows": 5,
+                      "Plan Width": 353,
+                      "Actual Startup Time": 0.1,
+                      "Actual Total Time": 2.578,
+                      "Actual Rows": 36,
+                      "Actual Loops": 1,
+                      "Recheck Cond": "(account_id = '<account>'::text)",
+                      "Rows Removed by Index Recheck": 0,
+                      "Filter": "(stage_run_id = '<stage>'::text)",
+                      "Rows Removed by Filter": 21,
+                      "Exact Heap Blocks": 8,
+                      "Lossy Heap Blocks": 0,
+                      "Shared Hit Blocks": 226,
+                      "Shared Read Blocks": 0,
+                      "Shared Dirtied Blocks": 0,
+                      "Shared Written Blocks": 0,
+                      "Local Hit Blocks": 0,
+                      "Local Read Blocks": 0,
+                      "Local Dirtied Blocks": 0,
+                      "Local Written Blocks": 0,
+                      "Temp Read Blocks": 0,
+                      "Temp Written Blocks": 0,
+                      "I/O Read Time": 0,
+                      "I/O Write Time": 0,
+                      "Temp I/O Read Time": 0,
+                      "Temp I/O Write Time": 0,
+                      "Plans": [
+                        {
+                          "Node Type": "Bitmap Index Scan",
+                          "Parent Relationship": "Outer",
+                          "Parallel Aware": false,
+                          "Async Capable": false,
+                          "Index Name": "script_generation_rounds_request_uidx",
+                          "Startup Cost": 0,
+                          "Total Cost": 4,
+                          "Plan Rows": 57,
+                          "Plan Width": 0,
+                          "Actual Startup Time": 0.033,
+                          "Actual Total Time": 0.033,
+                          "Actual Rows": 57,
+                          "Actual Loops": 1,
+                          "Index Cond": "(account_id = '<account>'::text)",
+                          "Shared Hit Blocks": 3,
+                          "Shared Read Blocks": 0,
+                          "Shared Dirtied Blocks": 0,
+                          "Shared Written Blocks": 0,
+                          "Local Hit Blocks": 0,
+                          "Local Read Blocks": 0,
+                          "Local Dirtied Blocks": 0,
+                          "Local Written Blocks": 0,
+                          "Temp Read Blocks": 0,
+                          "Temp Written Blocks": 0,
+                          "I/O Read Time": 0,
+                          "I/O Write Time": 0,
+                          "Temp I/O Read Time": 0,
+                          "Temp I/O Write Time": 0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "Planning": {
+              "Shared Hit Blocks": 18,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "I/O Read Time": 0,
+              "I/O Write Time": 0,
+              "Temp I/O Read Time": 0,
+              "Temp I/O Write Time": 0
+            },
+            "Planning Time": 0.208,
+            "Triggers": [],
+            "Execution Time": 2.741
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "passed": true,
+  "runningPolls": 3,
+  "completeTextCharacters": 80000,
+  "terminalStopsPolling": true,
+  "completionInvalidations": 4,
+  "scopeChangeAbortsRequest": true,
+  "lateResponseIgnored": true,
+  "requestDeadlineMs": 10000,
+  "deadlineRecoveryPassed": true,
+  "authStopsPolling": true,
+  "unmountAbortsRequest": true,
+  "reads": {
+    "story": 4,
+    "old-story": 1,
+    "new-story": 1,
+    "timeout-story": 2,
+    "denied": 1,
+    "unmount-story": 1
+  },
+  "httpReads": {
+    "story": 4,
+    "old-story": 1,
+    "new-story": 1,
+    "timeout-story": 2,
+    "denied": 1,
+    "unmount-story": 1
+  },
+  "responseBytes": {
+    "story": [
+      304,
+      304,
+      304,
+      201541
+    ],
+    "new-story": [
+      312
+    ],
+    "old-story": [
+      312
+    ],
+    "timeout-story": [
+      320,
+      320
+    ],
+    "unmount-story": [
+      320
+    ]
+  },
+  "realAiCalls": 0,
+  "externalNetwork": "blocked by offline launcher",
+  "limitation": "Production checks hook, Query cache and API client against local synthetic HTTP. Authorization and PostgreSQL are covered separately; this is not a full application capacity test.",
+  "cleanupCompleted": true
+}

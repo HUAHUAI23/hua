@@ -1,0 +1,111 @@
+import { z } from 'zod'
+import * as K from '@mina/contracts/modules/knowledge'
+import { apiClient } from '../../../../lib/api-client'
+import { ApiClientError, readBlob, readJson } from '../../../../lib/http'
+
+const client = apiClient.api.admin.knowledge
+const ok = z.object({ ok: z.boolean() })
+async function result<T>(response: Promise<Response>, schema: { parse(value: unknown): T }): Promise<T> {
+  try { return await readJson(await response, schema) }
+  catch (error) {
+    if (error instanceof ApiClientError && [401, 403].includes(error.status)) window.dispatchEvent(new Event('knowledge:access-denied'))
+    throw error
+  }
+}
+const queryStrings = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined && item !== '').map(([key, item]) => [key, String(item)]))
+export const knowledgeApi = {
+  health: (signal: AbortSignal) => result(client.health.$get({}, { init: { signal } }), K.KnowledgeHealthSchema),
+  releases: (page: number, signal: AbortSignal) => result(client.releases.$get({ query: { page: String(page) } }, { init: { signal } }), K.knowledgePageSchema(K.KnowledgeReleaseSummarySchema)),
+  release: (id: string, signal: AbortSignal) => result(client.releases[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeReleaseDetailSchema),
+  createRelease: (json: K.CreateKnowledgeRelease) => result(client.releases.$post({ json }), K.KnowledgeReleaseDetailSchema),
+  buildRelease: (id: string, json: K.KnowledgeBuildRequest) => result(client.releases[':id'].builds.$post({ param: { id }, json }), K.KnowledgeReleaseDetailSchema),
+  activateRelease: (id: string, json: z.input<typeof K.ActivateKnowledgeReleaseSchema>, rollback = false) => result(rollback ? client.releases[':id'].rollback.$post({ param: { id }, json }) : client.releases[':id'].activate.$post({ param: { id }, json }), K.KnowledgeActivePointerSchema),
+  revokeRelease: (id: string, json: K.KnowledgeReleaseRevoke) => result(client.releases[':id'].revoke.$post({ param: { id }, json }), K.KnowledgeReleaseDetailSchema),
+  releaseProposal: (signal: AbortSignal) => result(client['release-proposal'].$get({}, { init: { signal } }), K.KnowledgeReleaseProposalSchema),
+  activeRelease: (signal: AbortSignal) => result(client['active-release'].$get({}, { init: { signal } }), K.KnowledgeActivePointerSchema),
+  runtimeSettings: (signal: AbortSignal) => result(client['runtime-settings'].$get({}, { init: { signal } }), K.KnowledgeRuntimeStateSchema),
+  saveRuntimeSettings: (json: K.KnowledgeRuntimeUpdate) => result(client['runtime-settings'].$patch({ json }), K.KnowledgeRuntimeStateSchema),
+  runLab: (json: K.KnowledgeLabRequest) => result(client.lab.$post({ json }), K.KnowledgeLabResultSchema),
+  labResult: (id: string, signal: AbortSignal) => result(client.lab[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeLabResultSchema),
+  evaluationCases: (page: number, signal: AbortSignal) => result(client['evaluation-cases'].$get({ query: { page: String(page) } }, { init: { signal } }), K.knowledgePageSchema(K.KnowledgeEvaluationCaseSchema)),
+  saveEvaluationCase: (id: string | null, json: K.KnowledgeSaveEvaluationCase) => result(id ? client['evaluation-cases'][':id'].versions.$post({ param: { id }, json }) : client['evaluation-cases'].$post({ json }), K.KnowledgeEvaluationCaseSchema),
+  evaluations: (page: number, signal: AbortSignal) => result(client.evaluations.$get({ query: { page: String(page) } }, { init: { signal } }), K.knowledgePageSchema(K.KnowledgeEvaluationRunSchema)),
+  evaluate: (json: K.KnowledgeEvaluateRequest) => result(client.evaluations.$post({ json }), K.KnowledgeEvaluationRunSchema),
+
+  entityMergePreview: (json: K.KnowledgeEntityMergeRequest, signal: AbortSignal) => result(client.entities['merge-preview'].$post({ json }, { init: { signal } }), K.KnowledgeEntityMergePreviewSchema),
+  mergeEntities: (json: K.KnowledgeApplyEntityMerge) => result(client.entities.merge.$post({ json }), K.KnowledgeEntityMergeResultSchema),
+  extractionPreview: (query: Pick<K.KnowledgeStartExtraction, 'documentVersionId' | 'profileVersionId' | 'concepts'>, signal: AbortSignal) => result(client.imports.preview.$post({ json: query }, { init: { signal } }), K.KnowledgeExtractionPreviewSchema),
+  startExtraction: (json: z.input<typeof K.KnowledgeStartExtractionSchema>) => result(client.imports.$post({ json }), K.KnowledgeImportDetailSchema),
+  imports: (query: Record<string, unknown>, signal: AbortSignal) => result(client.imports.$get({ query: queryStrings(query) }, { init: { signal } }), K.KnowledgeImportListSchema),
+  import: (id: string, signal: AbortSignal) => result(client.imports[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeImportDetailSchema),
+  candidates: (id: string, query: Record<string, unknown>, signal: AbortSignal) => result(client.imports[':id'].candidates.$get({ param: { id }, query: queryStrings(query) }, { init: { signal } }), K.KnowledgeCandidateListSchema),
+  batchCandidates: (id: string, json: z.input<typeof K.KnowledgeBatchCandidatesSchema>) => result(client.imports[':id'].candidates.batch.$post({ param: { id }, json }), K.KnowledgeBatchCandidateResultsSchema),
+  candidate: (id: string, candidateId: string, signal: AbortSignal) => result(client.imports[':id'].candidates[':candidateId'].$get({ param: { id, candidateId } }, { init: { signal } }), K.KnowledgeImportCandidateSchema),
+  editCandidate: (id: string, candidateId: string, json: z.input<typeof K.KnowledgeEditCandidateSchema>) => result(client.imports[':id'].candidates[':candidateId'].$patch({ param: { id, candidateId }, json }), K.KnowledgeImportCandidateSchema),
+  decideCandidate: (id: string, candidateId: string, json: z.input<typeof K.KnowledgeDecideCandidateSchema>) => result(client.imports[':id'].candidates[':candidateId'].decision.$post({ param: { id, candidateId }, json }), K.KnowledgeImportCandidateSchema),
+  acceptCandidate: (id: string, candidateId: string, json: z.input<typeof K.KnowledgeAcceptCandidateSchema>) => result(client.imports[':id'].candidates[':candidateId'].accept.$post({ param: { id, candidateId }, json }), K.KnowledgeImportCandidateSchema),
+  candidateMatches: (id: string, candidateId: string, signal: AbortSignal) => result(client.imports[':id'].candidates[':candidateId'].matches.$get({ param: { id, candidateId }, query: {} }, { init: { signal } }), K.KnowledgeCandidateMatchesSchema),
+  restructurePreview: (id: string, json: K.KnowledgeRestructureRequest, signal: AbortSignal) => result(client.imports[':id'].restructures.preview.$post({ param: { id }, json }, { init: { signal } }), K.KnowledgeRestructurePreviewSchema),
+  restructureCandidates: (id: string, json: z.input<typeof K.KnowledgeApplyRestructureSchema>) => result(client.imports[':id'].restructures.$post({ param: { id }, json }), K.KnowledgeRestructureResultSchema),
+  candidateRestructure: (id: string, operationId: string, signal: AbortSignal) => result(client.imports[':id'].restructures[':operationId'].$get({ param: { id, operationId } }, { init: { signal } }), K.KnowledgeRestructureResultSchema),
+  candidateUpdatePreview: (id: string, candidateId: string, json: K.KnowledgeCandidateUpdateRequest, signal: AbortSignal) => result(client.imports[':id'].candidates[':candidateId']['update-preview'].$post({ param: { id, candidateId }, json }, { init: { signal } }), K.KnowledgeCandidateUpdatePreviewSchema),
+  updateCandidateExisting: (id: string, candidateId: string, json: K.KnowledgeApplyCandidateUpdate) => result(client.imports[':id'].candidates[':candidateId']['update-existing'].$post({ param: { id, candidateId }, json }), K.KnowledgeImportCandidateSchema),
+  retrievalModelSettings: (signal: AbortSignal) => result(client['retrieval-model-settings'].$get({}, { init: { signal } }), K.KnowledgeRetrievalModelSettingsSchema),
+  saveRetrievalModelSettings: (json: K.UpdateKnowledgeRetrievalModelSettings) => result(client['retrieval-model-settings'].$patch({ json }), K.KnowledgeRetrievalModelSettingsSchema),
+  modelProfiles: (signal: AbortSignal) => result(client['model-profiles'].$get({}, { init: { signal } }), z.object({ items: z.array(K.KnowledgeModelProfileSchema) })),
+  modelProfile: (id: string, signal: AbortSignal) => result(client['model-profiles'][':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeModelProfileDetailSchema),
+  createModelProfile: (json: z.input<typeof K.CreateKnowledgeModelProfileSchema>) => result(client['model-profiles'].$post({ json }), K.KnowledgeModelProfileDetailSchema),
+  saveModelProfile: (id: string, json: z.input<typeof K.UpdateKnowledgeModelProfileSchema>) => result(client['model-profiles'][':id'].versions.$post({ param: { id }, json }), K.KnowledgeModelProfileDetailSchema),
+  revokeModelCredential: (id: string, json: z.input<typeof K.RevokeKnowledgeModelCredentialSchema>) => result(client['model-profiles'][':id'].revoke.$post({ param: { id }, json }), ok),
+  usage: (query: Record<string, unknown>, signal: AbortSignal) => result(client.usage.$get({ query: queryStrings(query) }, { init: { signal } }), K.KnowledgeUsageListSchema),
+  usageSummary: (signal: AbortSignal) => result(client.usage.summary.$get({}, { init: { signal } }), K.KnowledgeUsageSummarySchema),
+  usageCall: (id: string, signal: AbortSignal) => result(client.usage[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeUsageCallSchema),
+  reconcileCost: (id: string, json: z.input<typeof K.KnowledgeReconcileCostSchema>) => result(client.usage[':id'].reconcile.$post({ param: { id }, json }), K.KnowledgeUsageCallSchema),
+  upload: (metadata: z.input<typeof K.KnowledgeUploadMetadataSchema>, file: File) => result(client.uploads.$post({ form: { file, metadata: JSON.stringify(metadata) } }), K.KnowledgeJobDetailSchema),
+  uploadPreview: (file: File, page: number, signal: AbortSignal) => result(client.uploads.preview.$post({ form: { file }, query: { page: String(page) } }, { init: { signal } }), K.KnowledgeUploadPreviewSchema),
+  jobs: (query: Record<string, unknown>, signal: AbortSignal) => result(client.jobs.$get({ query: queryStrings(query) }, { init: { signal } }), K.KnowledgeJobListSchema),
+  job: (id: string, signal: AbortSignal) => result(client.jobs[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeJobDetailSchema),
+  cancelJob: (id: string) => result(client.jobs[':id'].cancel.$post({ param: { id } }), K.KnowledgeJobDetailSchema),
+  retryPreview: (id: string, signal: AbortSignal) => result(client.jobs[':id']['retry-preview'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeRetryPreviewSchema),
+  retryJob: (id: string, json: z.input<typeof K.KnowledgeRetryJobSchema>) => result(client.jobs[':id'].retry.$post({ param: { id }, json }), K.KnowledgeJobDetailSchema),
+  graph: (query: z.input<typeof K.KnowledgeGraphQuerySchema>, signal: AbortSignal) => result(client.graph.$get({ query: queryStrings(query) }, { init: { signal } }), K.KnowledgeGraphResultSchema),
+  relations: (query: Record<string, unknown>, signal: AbortSignal) => result(client.relations.$get({ query: queryStrings(query) }, { init: { signal } }), K.knowledgePageSchema(K.KnowledgeRelationSummarySchema)),
+  relation: (id: string, signal: AbortSignal) => result(client.relations[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeRelationDetailSchema),
+  relationVersion: (id: string, versionId: string, signal: AbortSignal) => result(client.relations[':id'].versions[':versionId'].$get({ param: { id, versionId } }, { init: { signal } }), K.KnowledgeRelationVersionSchema),
+  validateRelation: (json: z.input<typeof K.KnowledgeValidateRelationSchema>, signal?: AbortSignal) => result(client.relations.validate.$post({ json }, { init: signal ? { signal } : {} }), K.KnowledgeRelationValidationSchema),
+  createRelation: (json: z.input<typeof K.CreateKnowledgeRelationSchema>) => result(client.relations.$post({ json }), K.KnowledgeRelationDetailSchema),
+  saveRelation: (id: string, json: z.input<typeof K.CreateKnowledgeRelationVersionSchema>) => result(client.relations[':id'].versions.$post({ param: { id }, json }), K.KnowledgeRelationDetailSchema),
+  rebaseRelation: (relationId: string) => result(client.relations['rebase-preview'].$post({ json: { relationId } }), K.KnowledgeRebasePreviewSchema),
+  relationImpact: (id: string, signal: AbortSignal) => result(client.relations[':id'].impact.$get({ param: { id } }, { init: { signal } }), K.KnowledgeRelationImpactSchema),
+  archiveRelation: (id: string, json: z.input<typeof K.KnowledgeRelationArchiveSchema>) => result(client.relations[':id'].archive.$post({ param: { id }, json }), ok),
+  graphViews: (signal: AbortSignal) => result(client['graph-views'].$get({}, { init: { signal } }), z.object({ items: z.array(K.KnowledgeGraphViewSchema) })),
+  createGraphView: (json: z.input<typeof K.KnowledgeGraphViewContentSchema>) => result(client['graph-views'].$post({ json }), K.KnowledgeGraphViewSchema),
+  saveGraphView: (id: string, json: z.input<typeof K.UpdateKnowledgeGraphViewSchema>) => result(client['graph-views'][':id'].$patch({ param: { id }, json }), K.KnowledgeGraphViewSchema),
+  deleteGraphView: (id: string, expectedRevision: number) => result(client['graph-views'][':id'].$delete({ param: { id }, query: { expectedRevision: String(expectedRevision) } }), ok),
+  overview: (signal: AbortSignal) => result(client.overview.$get({}, { init: { signal } }), K.KnowledgeOverviewSchema),
+  bases: (query: Record<string, unknown>, signal: AbortSignal) => result(client.bases.$get({ query: queryStrings(query) }, { init: { signal } }), K.KnowledgeBaseListSchema),
+  base: (id: string, signal: AbortSignal) => result(client.bases[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeBaseDetailSchema),
+  createBase: (json: z.input<typeof K.CreateKnowledgeBaseSchema>) => result(client.bases.$post({ json }), K.KnowledgeBaseDetailSchema),
+  updateBase: (id: string, json: z.input<typeof K.UpdateKnowledgeBaseSchema>) => result(client.bases[':id'].$patch({ param: { id }, json }), K.KnowledgeBaseDetailSchema),
+  baseImpact: (id: string, signal: AbortSignal) => result(client.bases[':id'].impact.$get({ param: { id } }, { init: { signal } }), K.KnowledgeImpactSchema),
+  archiveBase: (id: string, json: z.input<typeof K.ConfirmKnowledgeArchiveSchema>) => result(client.bases[':id'].archive.$post({ param: { id }, json }), ok),
+  entities: (query: Record<string, unknown>, signal: AbortSignal) => result(client.entities.$get({ query: queryStrings(query) }, { init: { signal } }), K.KnowledgeEntityListSchema),
+  entity: (id: string, signal: AbortSignal) => result(client.entities[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeEntityDetailSchema),
+  entityVersion: (id: string, versionId: string, signal: AbortSignal) => result(client.entities[':id'].versions[':versionId'].$get({ param: { id, versionId } }, { init: { signal } }), K.KnowledgeEntityVersionSchema),
+  createEntity: (json: z.input<typeof K.CreateKnowledgeEntitySchema>) => result(client.entities.$post({ json }), K.KnowledgeEntityDetailSchema),
+  saveEntity: (id: string, json: z.input<typeof K.CreateKnowledgeEntityVersionSchema>) => result(client.entities[':id'].versions.$post({ param: { id }, json }), K.KnowledgeEntityDetailSchema),
+  entityImpact: (id: string, signal: AbortSignal) => result(client.entities[':id'].impact.$get({ param: { id } }, { init: { signal } }), K.KnowledgeImpactSchema),
+  archiveEntity: (id: string, json: z.input<typeof K.ConfirmKnowledgeArchiveSchema>) => result(client.entities[':id'].archive.$post({ param: { id }, json }), ok),
+  submitReview: (id: string, json: z.input<typeof K.KnowledgeSubmitReviewSchema>) => result(client.entities[':id']['submit-review'].$post({ param: { id }, json }), ok),
+  review: (json: z.input<typeof K.KnowledgeReviewSchema>) => result(client.reviews.$post({ json }), ok),
+  batchReview: (json: z.input<typeof K.KnowledgeBatchReviewSchema>) => result(client.reviews.batch.$post({ json }), z.object({ results: z.array(z.object({ target: K.KnowledgeReviewSchema.shape.target, ok: z.boolean(), code: z.string().optional(), message: z.string().optional() })) })),
+  documents: (query: Record<string, unknown>, signal: AbortSignal) => result(client.documents.$get({ query: queryStrings(query) }, { init: { signal } }), K.KnowledgeDocumentListSchema),
+  documentDetail: (id: string, signal: AbortSignal) => result(client.documents[':id'].$get({ param: { id } }, { init: { signal } }), K.KnowledgeDocumentDetailSchema),
+  document: (id: string, versionId: string, signal: AbortSignal) => result(client.documents[':id'].versions[':versionId'].$get({ param: { id, versionId } }, { init: { signal } }), K.KnowledgeDocumentVersionSchema),
+  createDocument: (json: z.input<typeof K.CreateKnowledgeDocumentSchema>) => result(client.documents.$post({ json }), K.KnowledgeDocumentVersionSchema),
+  saveDocument: (id: string, json: z.input<typeof K.CreateKnowledgeDocumentVersionSchema>) => result(client.documents[':id'].versions.$post({ param: { id }, json }), K.KnowledgeDocumentVersionSchema),
+  download: async (id: string, versionId: string) => {
+    try { const response = await client.documents[':id'].versions[':versionId'].download.$get({ param: { id, versionId } }); const extension = /\.(pdf|docx?|txt|md)"?$/i.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'txt'; return { blob: await readBlob(response), extension } }
+    catch (error) { if (error instanceof ApiClientError && [401, 403].includes(error.status)) window.dispatchEvent(new Event('knowledge:access-denied')); throw error }
+  },
+}

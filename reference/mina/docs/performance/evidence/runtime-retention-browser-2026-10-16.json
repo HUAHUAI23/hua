@@ -1,0 +1,80 @@
+{
+  "passed": true,
+  "measurements": [
+    {
+      "locale": "zh-Hans",
+      "theme": "light",
+      "fontSize": "14px",
+      "fontWeight": "600",
+      "color": "rgb(55, 53, 47)",
+      "iconWidth": "16px",
+      "strokeWidth": "1.75px",
+      "diagnosticNotice": {
+        "fontSize": "12px",
+        "iconWidth": "16px"
+      },
+      "mobileOverflow": false,
+      "customDays": 45,
+      "permanentMode": true,
+      "staleDraftProtected": true,
+      "cleanupSwitches": 10
+    },
+    {
+      "locale": "zh-Hans",
+      "theme": "dark",
+      "fontSize": "14px",
+      "fontWeight": "600",
+      "color": "rgb(245, 244, 241)",
+      "iconWidth": "16px",
+      "strokeWidth": "1.75px",
+      "diagnosticNotice": {
+        "fontSize": "12px",
+        "iconWidth": "16px"
+      },
+      "mobileOverflow": false,
+      "customDays": 45,
+      "permanentMode": true,
+      "staleDraftProtected": true,
+      "cleanupSwitches": 10
+    },
+    {
+      "locale": "en",
+      "theme": "light",
+      "fontSize": "14px",
+      "fontWeight": "600",
+      "color": "rgb(55, 53, 47)",
+      "iconWidth": "16px",
+      "strokeWidth": "1.75px",
+      "diagnosticNotice": {
+        "fontSize": "12px",
+        "iconWidth": "16px"
+      },
+      "mobileOverflow": false,
+      "customDays": 45,
+      "permanentMode": true,
+      "staleDraftProtected": true,
+      "cleanupSwitches": 10
+    },
+    {
+      "locale": "en",
+      "theme": "dark",
+      "fontSize": "14px",
+      "fontWeight": "600",
+      "color": "rgb(245, 244, 241)",
+      "iconWidth": "16px",
+      "strokeWidth": "1.75px",
+      "diagnosticNotice": {
+        "fontSize": "12px",
+        "iconWidth": "16px"
+      },
+      "mobileOverflow": false,
+      "customDays": 45,
+      "permanentMode": true,
+      "staleDraftProtected": true,
+      "cleanupSwitches": 10
+    }
+  ],
+  "databaseConnections": 0,
+  "realAiCalls": 0,
+  "externalNetwork": "blocked by offline launcher"
+}

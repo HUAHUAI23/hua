@@ -1,0 +1,31 @@
+{
+  "observedAt": "2026-09-27T08:32:42.051Z",
+  "realAiCalls": 0,
+  "productionWrites": 0,
+  "budgetBoundary": {
+    "configuredTokens": 300000,
+    "tokensUsed": 359269,
+    "modelHttpCalls": 0,
+    "originalReason": "SCRIPT_GENERATION_BUDGET_EXHAUSTED",
+    "observedError": "The user-configured AI provider request failed.",
+    "recordedErrorCode": "Error",
+    "recordedPhase": "transport",
+    "reproduced": true
+  },
+  "retryReuse": {
+    "beforeRetryRoundStatus": "paused",
+    "afterRetryRoundStatus": "completed",
+    "sameTargetInputHash": true,
+    "newTargetStatus": "running",
+    "reused": false,
+    "reproduced": true
+  },
+  "sourceSha256": {
+    "scripts/performance/episode-five-repro.ts": "a1e6ac9b85918636d65aac4d827f589edeeef3d962f696827aab6231967d0d11",
+    "apps/api/src/modules/screenwriting/engine/step-runner.ts": "4c6dbaa56bc2d37a74cc8e78dab4d3e94421f68f62ed4b7fede6bca8dcb725a0",
+    "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.ts": "9fe9345e8720dbb3375d0964e1e81b2f264f30120fe15ae62b5c1caaf0ee94d2",
+    "apps/api/src/modules/screenwriting/stage-operations.drizzle-repository.ts": "a3096717626cf513b35eaa210468fdb94de85f4b1085dfb83dbd9c8f19f06c49",
+    "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts": "cc1725ac9b24f08f457dc12435defee46ec694dc86bf29da78afd6feea720c3b"
+  },
+  "completed": true
+}

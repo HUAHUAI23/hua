@@ -1,0 +1,779 @@
+{
+  "observedAt": "2026-09-27T08:12:12.321Z",
+  "mode": "diagnostic",
+  "realAiCalls": 0,
+  "scope": "Single application process, separate load-generator process, real chat/task services and PostgreSQL, real loopback HTTP/WS with production socket budget. Synthetic identity and provider responses.",
+  "exclusions": [
+    "Production login/JWT/permission middleware and credential decryption",
+    "External AI and provider network latency",
+    "LLM agent tool execution and full prompt assembly",
+    "Production pricing storage and paid balance reservation",
+    "Object storage, image/video bytes, decoding and ffmpeg",
+    "TLS/reverse proxy/WAN and browser canvas rendering",
+    "Long-duration endurance"
+  ],
+  "isolation": "Offline launcher: no external network, .env files masked, environment cleared, disposable PostgreSQL only",
+  "cases": [
+    {
+      "settings": {
+        "config": {
+          "id": "chat-barrier-recheck-1000",
+          "kind": "chat",
+          "count": 1000,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25,
+        "scheduler": {
+          "kind": "accelerated",
+          "intervalMs": 100
+        }
+      },
+      "requested": 1000,
+      "acceptedHttp": 1000,
+      "httpErrors": {},
+      "connectMs": 300.5187940000005,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 1000,
+          "p50": 9101,
+          "p95": 27107,
+          "p99": 27644,
+          "max": 27750
+        },
+        "statuses": {
+          "sent": 851,
+          "failed": 149
+        },
+        "errors": {
+          "AI_PROVIDER_UNAVAILABLE": 149
+        },
+        "receivedEvents": 85096,
+        "receivedBytes": 98248485,
+        "finalFromSubmitMs": {
+          "count": 1000,
+          "p50": 71177,
+          "p95": 77819,
+          "p99": 77891,
+          "max": 77909
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 1000,
+          "p50": 37188,
+          "p95": 37230,
+          "p99": 37234,
+          "max": 37236
+        },
+        "firstDeltaAfterBarrierReleaseMs": {
+          "count": 1000,
+          "p50": 241,
+          "p95": 306,
+          "p99": 311,
+          "max": 313
+        },
+        "deliveryMs": {
+          "count": 85096,
+          "p50": 1,
+          "p95": 3,
+          "p99": 4,
+          "max": 22
+        },
+        "historyMs": {
+          "count": 1000,
+          "p50": 100.06696500000544,
+          "p95": 124.61489399999846,
+          "p99": 520.1590180000057,
+          "max": 543.0558349999919
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 77973,
+        "successfulCompletionsPerSecond": 10.914034345222063,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-barrier-recheck-1000",
+          "kind": "chat",
+          "count": 1000,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "elapsedMs": 83772.058473,
+        "poolMax": 10,
+        "sqlStatements": 79964,
+        "calls": 1000,
+        "peakActive": 1000,
+        "active": 0,
+        "rejected": 0,
+        "peakValidActive": 1000,
+        "providerFailures": {
+          "lease_signal:AI_PROVIDER_UNAVAILABLE:1": 149
+        },
+        "failureSamples": [
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45904.603511
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45905.529627
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45905.805082000006
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45906.038662000006
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45906.259265
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45906.765869
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45907.038597000006
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45907.273080000006
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45907.516306000005
+          },
+          {
+            "phase": "lease_signal",
+            "code": "AI_PROVIDER_UNAVAILABLE",
+            "details": {
+              "phase": "queue",
+              "leaseLost": 1
+            },
+            "runAborted": false,
+            "elapsedMs": 45907.721732000005
+          }
+        ],
+        "repositoryMs": {
+          "createMessageWithAssistantRun": {
+            "count": 1000,
+            "p50": 2466.2428200000004,
+            "p95": 4021.2088430000003,
+            "p99": 4602.591621,
+            "max": 4714.467461
+          },
+          "claimNextAssistantRun": {
+            "count": 2000,
+            "p50": 4034.8202639999945,
+            "p95": 6896.092738000007,
+            "p99": 7259.0170510000025,
+            "max": 7368.384332000001
+          },
+          "listAssistantContext": {
+            "count": 1000,
+            "p50": 9280.682817,
+            "p95": 14800.66011,
+            "p99": 15050.912494,
+            "max": 15068.974849999999
+          },
+          "heartbeatAssistantRun": {
+            "count": 4435,
+            "p50": 4267.614364000001,
+            "p95": 12529.927978,
+            "p99": 13503.042409000001,
+            "max": 14029.432755000002
+          },
+          "recordRunStep": {
+            "count": 2030,
+            "p50": 7722.080786999999,
+            "p95": 14116.695244000002,
+            "p99": 14446.628707000003,
+            "max": 14516.093974000003
+          },
+          "saveGeneratedAssistantResponse": {
+            "count": 851,
+            "p50": 7284.861480000007,
+            "p95": 7532.030214999992,
+            "p99": 7541.268810000001,
+            "max": 7549.812343000005
+          },
+          "completeAssistantRun": {
+            "count": 149,
+            "p50": 1547.7551879999955,
+            "p95": 1583.914208000002,
+            "p99": 1759.601278000002,
+            "max": 1928.6057350000046
+          },
+          "completeAssistantMessage": {
+            "count": 851,
+            "p50": 4783.814272000003,
+            "p95": 7659.588035000008,
+            "p99": 7875.616142999992,
+            "max": 7968.2913960000005
+          }
+        },
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 1000,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 1000,
+          "p50": 2092,
+          "p95": 4135,
+          "p99": 4176,
+          "max": 4208
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 1000,
+          "p50": 5717.2891469999995,
+          "p95": 11951.035476000001,
+          "p99": 12139.044098000002,
+          "max": 12174.288119
+        },
+        "eventLoopTimerLagMs": {
+          "count": 739,
+          "p50": 2.400706000000355,
+          "p95": 25.80126599999494,
+          "p99": 219.9320829999997,
+          "max": 617.9473330000037
+        },
+        "cpuUserMs": 79407.639,
+        "cpuSystemMs": 23644.472,
+        "cpuOneCorePercent": 123.0148964683899,
+        "baselineRss": 378683392,
+        "peakRss": 590168064,
+        "peakHeap": 307823850,
+        "currentMemory": {
+          "rss": 537133056,
+          "heapTotal": 231114752,
+          "heapUsed": 148739350,
+          "external": 39110487,
+          "arrayBuffers": 13953418
+        },
+        "releaseAt": 1790496774445,
+        "eventsEmitted": 85096,
+        "eventBytes": 98248485,
+        "realtime": {
+          "connections": 1000,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 98248485
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 851,
+            "failed": 149
+          },
+          "walBytes": 17459824,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 98248485
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "chat-natural-1000",
+          "kind": "chat",
+          "count": 1000,
+          "source": "user",
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25,
+        "scheduler": {
+          "kind": "accelerated",
+          "intervalMs": 100
+        }
+      },
+      "requested": 1000,
+      "acceptedHttp": 1000,
+      "httpErrors": {},
+      "connectMs": 258.42395500000566,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 1000,
+          "p50": 7594,
+          "p95": 25448,
+          "p99": 26213,
+          "max": 26356
+        },
+        "statuses": {
+          "sent": 1000
+        },
+        "errors": {},
+        "receivedEvents": 86000,
+        "receivedBytes": 99734610,
+        "finalFromSubmitMs": {
+          "count": 1000,
+          "p50": 62412,
+          "p95": 74727,
+          "p99": 75123,
+          "max": 75262
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 1000,
+          "p50": 36404,
+          "p95": 63968,
+          "p99": 64658,
+          "max": 64832
+        },
+        "deliveryMs": {
+          "count": 86000,
+          "p50": 1,
+          "p95": 2,
+          "p99": 3,
+          "max": 21
+        },
+        "historyMs": {
+          "count": 1000,
+          "p50": 94.77198200000566,
+          "p95": 115.60421300001326,
+          "p99": 598.3846110000159,
+          "max": 621.6402899999812
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 75389,
+        "successfulCompletionsPerSecond": 13.264534613803075,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-natural-1000",
+          "kind": "chat",
+          "count": 1000,
+          "source": "user",
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "elapsedMs": 80930.478393,
+        "poolMax": 10,
+        "sqlStatements": 78266,
+        "calls": 1000,
+        "peakActive": 130,
+        "active": 0,
+        "rejected": 0,
+        "peakValidActive": 130,
+        "providerFailures": {},
+        "failureSamples": [],
+        "repositoryMs": {
+          "createMessageWithAssistantRun": {
+            "count": 1000,
+            "p50": 1921.8875560000015,
+            "p95": 6191.012254999994,
+            "p99": 6238.761896000011,
+            "max": 6264.9747449999995
+          },
+          "claimNextAssistantRun": {
+            "count": 2000,
+            "p50": 2778.519250000012,
+            "p95": 6571.474483999977,
+            "p99": 6987.981083999999,
+            "max": 7085.371882000007
+          },
+          "listAssistantContext": {
+            "count": 1000,
+            "p50": 16059.718366000001,
+            "p95": 20967.90097300001,
+            "p99": 21097.191781,
+            "max": 21122.78854699999
+          },
+          "heartbeatAssistantRun": {
+            "count": 4265,
+            "p50": 4681.357480999999,
+            "p95": 6720.194117000006,
+            "p99": 6949.892901000014,
+            "max": 7029.645910000021
+          },
+          "recordRunStep": {
+            "count": 2000,
+            "p50": 4551.040145999985,
+            "p95": 6235.132459999993,
+            "p99": 6981.945699999982,
+            "max": 7061.632115999993
+          },
+          "saveGeneratedAssistantResponse": {
+            "count": 1000,
+            "p50": 3935.15437199999,
+            "p95": 5747.431995999999,
+            "p99": 6176.429852000001,
+            "max": 6342.689346999978
+          },
+          "completeAssistantMessage": {
+            "count": 1000,
+            "p50": 3091.2254679999896,
+            "p95": 5612.649844999978,
+            "p99": 6096.713974000013,
+            "max": 6197.819137000013
+          }
+        },
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 1000,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 1000,
+          "p50": 4960,
+          "p95": 6600,
+          "p99": 6953,
+          "max": 7025
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 1000,
+          "p50": 4694.513241000008,
+          "p95": 12898.319308999999,
+          "p99": 13226.418239999999,
+          "max": 13272.958904
+        },
+        "eventLoopTimerLagMs": {
+          "count": 782,
+          "p50": 2.6086839999916265,
+          "p95": 9.300090000004275,
+          "p99": 13.315853000007337,
+          "max": 24.144525000010617
+        },
+        "cpuUserMs": 77103.065,
+        "cpuSystemMs": 24456.174,
+        "cpuOneCorePercent": 125.4894830929163,
+        "baselineRss": 533970944,
+        "peakRss": 562876416,
+        "peakHeap": 216090840,
+        "currentMemory": {
+          "rss": 537276416,
+          "heapTotal": 218377216,
+          "heapUsed": 83231892,
+          "external": 13241025,
+          "arrayBuffers": 1311921
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 86000,
+        "eventBytes": 99734610,
+        "realtime": {
+          "connections": 1000,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 197983095
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 1000
+          },
+          "walBytes": 16364712,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 197983095
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "tasks-production-cron-20",
+          "kind": "task",
+          "count": 20,
+          "source": "system",
+          "taskDelayMs": 100,
+          "productionScheduler": true
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25,
+        "scheduler": {
+          "kind": "production-cron",
+          "pattern": "*/5 * * * * *"
+        }
+      },
+      "requested": 20,
+      "acceptedHttp": 20,
+      "httpErrors": {},
+      "connectMs": 8.01293500000611,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 20,
+          "p50": 181,
+          "p95": 185,
+          "p99": 186,
+          "max": 186
+        },
+        "statuses": {
+          "succeeded": 20
+        },
+        "errors": {},
+        "receivedEvents": 20,
+        "receivedBytes": 19160,
+        "finalFromSubmitMs": {
+          "count": 20,
+          "p50": 11470,
+          "p95": 21497,
+          "p99": 21498,
+          "max": 21498
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "deliveryMs": {
+          "count": 20,
+          "p50": 0,
+          "p95": 2,
+          "p99": 2,
+          "max": 2
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 21536,
+        "successfulCompletionsPerSecond": 0.9286775631500743,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "tasks-production-cron-20",
+          "kind": "task",
+          "count": 20,
+          "source": "system",
+          "taskDelayMs": 100,
+          "productionScheduler": true
+        },
+        "elapsedMs": 21546.692490000016,
+        "poolMax": 10,
+        "sqlStatements": 757,
+        "calls": 20,
+        "peakActive": 4,
+        "active": 0,
+        "rejected": 0,
+        "peakValidActive": 0,
+        "providerFailures": {},
+        "failureSamples": [],
+        "repositoryMs": {},
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 20,
+        "terminalTasks": 20,
+        "statusCounts": {
+          "succeeded": 20
+        },
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "taskQueueWaitMs": {
+          "count": 20,
+          "p50": 11229,
+          "p95": 21225,
+          "p99": 21227,
+          "max": 21227
+        },
+        "serverHttpMs": {
+          "count": 20,
+          "p50": 161.71759700000985,
+          "p95": 172.68609400000423,
+          "p99": 175.37544999999227,
+          "max": 175.37544999999227
+        },
+        "eventLoopTimerLagMs": {
+          "count": 213,
+          "p50": 0.4006459999945946,
+          "p95": 5.802643000002718,
+          "p99": 6.865814999997383,
+          "max": 7.694994999998016
+        },
+        "cpuUserMs": 1486.123,
+        "cpuSystemMs": 684.063,
+        "cpuOneCorePercent": 10.07201453776351,
+        "baselineRss": 531042304,
+        "peakRss": 531402752,
+        "peakHeap": 92484304,
+        "currentMemory": {
+          "rss": 364003328,
+          "heapTotal": 92312576,
+          "heapUsed": 92556250,
+          "external": 16056008,
+          "arrayBuffers": 3000308
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 20,
+        "eventBytes": 19160,
+        "realtime": {
+          "connections": 20,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 198002255
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 20
+          },
+          "walBytes": 610568,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 198002255
+        }
+      }
+    }
+  ],
+  "server": {
+    "url": "http://127.0.0.1:46205/",
+    "pid": 38,
+    "bun": "1.3.11"
+  },
+  "sourceSha256": {
+    "scripts/performance/mock-load.ts": "e08cb08285ee889a9eb387ac5a65197b3c68c8e95dd3255c161e4b994a7d46ad",
+    "scripts/performance/mock-load/server.ts": "e602a9490335344356c4b501cc714cdae75c7db373243790b7c546b7978b6965",
+    "scripts/performance/mock-load/metrics.ts": "ab232a3f2b8d4d7ec55a6d02cd0952f1e2bee35d795686a06792ae41acf48383",
+    "scripts/test-offline.py": "f12b9b8c85cf21590380b42fc7295344e0f82e4fc7f5cb066fa1343d2b77113f"
+  },
+  "host": {
+    "platform": "linux",
+    "release": "6.8.0-142-generic",
+    "cpuModel": "Intel(R) Xeon(R) CPU E5-2696 v2 @ 2.50GHz",
+    "logicalCpus": 16,
+    "totalMemoryBytes": 27303866368,
+    "cpuQuota": "unavailable",
+    "memoryLimit": "unavailable",
+    "note": "Server, database and generator share this host; CPU metrics are application process only, not database CPU."
+  },
+  "completed": true,
+  "serverExitCode": 0,
+  "cleanupCompleted": true
+}

@@ -1,0 +1,237 @@
+{
+  "scope": "Read-only follow-up: base64 field paths and script event phases; no database writes or media contents exported",
+  "base64": {
+    "observed_at": "2026-10-16T10:00:41.435611+00:00",
+    "elapsed_seconds": 1.196,
+    "safety": "Serial connection; BEGIN READ ONLY; ROLLBACK; 12s statement timeout; counts by JSON field path only; no media bodies or private URLs returned",
+    "sql": "WITH flags AS MATERIALIZED (\nSELECT t.kind,t.provider,t.model,t.status,\ncoalesce(jsonb_path_exists(r.result, '$.output.resources[*] ? (@.url like_regex \"^data:[^;]+;base64,\")'),false) raw_resource_b64,\ncoalesce(jsonb_path_exists(r.result, '$.output.variables.imageUrls[*] ? (@ like_regex \"^data:[^;]+;base64,\")'),false) raw_variable_b64,\ncoalesce(jsonb_path_exists(r.finalized_output, '$.resources[*] ? (@.url like_regex \"^data:[^;]+;base64,\")'),false) final_resource_b64,\ncoalesce(jsonb_path_exists(r.finalized_output, '$.variables.imageUrls[*] ? (@ like_regex \"^data:[^;]+;base64,\")'),false) final_variable_b64,\ncoalesce(jsonb_path_exists(r.processed_output, '$.resources[*] ? (@.url like_regex \"^data:[^;]+;base64,\")'),false) processed_resource_b64,\ncoalesce(jsonb_path_exists(r.processed_output, '$.variables.imageUrls[*] ? (@ like_regex \"^data:[^;]+;base64,\")'),false) processed_variable_b64,\ncoalesce(jsonb_path_exists(t.output, '$.resources[*] ? (@.url like_regex \"^data:[^;]+;base64,\")'),false) task_resource_b64,\ncoalesce(jsonb_path_exists(t.output, '$.variables.imageUrls[*] ? (@ like_regex \"^data:[^;]+;base64,\")'),false) task_variable_b64\nFROM task_provider_receipts r JOIN tasks t ON t.id=r.task_id\n)\nSELECT kind,provider,model,status,count(*) receipt_rows,\ncount(*) filter(where raw_resource_b64) raw_resource_b64_rows,\ncount(*) filter(where raw_variable_b64) raw_variable_b64_rows,\ncount(*) filter(where final_resource_b64) finalized_resource_b64_rows,\ncount(*) filter(where final_variable_b64) finalized_variable_b64_rows,\ncount(*) filter(where processed_resource_b64) processed_resource_b64_rows,\ncount(*) filter(where processed_variable_b64) processed_variable_b64_rows,\ncount(*) filter(where task_resource_b64) task_resource_b64_rows,\ncount(*) filter(where task_variable_b64) task_variable_b64_rows\nFROM flags GROUP BY 1,2,3,4 HAVING bool_or(raw_resource_b64 OR raw_variable_b64 OR final_resource_b64 OR final_variable_b64 OR processed_resource_b64 OR processed_variable_b64 OR task_resource_b64 OR task_variable_b64)\nORDER BY receipt_rows DESC",
+    "rows": [
+      {
+        "kind": "image_generation",
+        "provider": "openai",
+        "model": "gpt-image-2",
+        "status": "succeeded",
+        "receipt_rows": 33,
+        "raw_resource_b64_rows": 19,
+        "raw_variable_b64_rows": 19,
+        "finalized_resource_b64_rows": 0,
+        "finalized_variable_b64_rows": 19,
+        "processed_resource_b64_rows": 0,
+        "processed_variable_b64_rows": 19,
+        "task_resource_b64_rows": 0,
+        "task_variable_b64_rows": 19
+      },
+      {
+        "kind": "image_generation",
+        "provider": "openai",
+        "model": "gpt-image-2.5-sunburst",
+        "status": "succeeded",
+        "receipt_rows": 16,
+        "raw_resource_b64_rows": 4,
+        "raw_variable_b64_rows": 4,
+        "finalized_resource_b64_rows": 0,
+        "finalized_variable_b64_rows": 4,
+        "processed_resource_b64_rows": 0,
+        "processed_variable_b64_rows": 4,
+        "task_resource_b64_rows": 0,
+        "task_variable_b64_rows": 4
+      }
+    ]
+  },
+  "event_phases": {
+    "observed_at": "2026-10-16T10:01:08.453550+00:00",
+    "sql": "select (created_at at time zone 'UTC')::date AS day,payload->>'phase' phase,count(*) rows from script_run_events where created_at>='2026-10-13 00:00:00+00' and created_at<'2026-10-16 00:00:00+00' and type='step.delta' group by 1,2 order by 1,rows desc",
+    "rows": [
+      {
+        "day": "2026-10-13",
+        "phase": "target_started",
+        "rows": 811
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "target_completed",
+        "rows": 762
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "generating",
+        "rows": 537
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "validating",
+        "rows": 463
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "reply_started",
+        "rows": 463
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "reply_completed",
+        "rows": 455
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "target_failed",
+        "rows": 99
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "cast_started",
+        "rows": 76
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "cast_completed",
+        "rows": 41
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "cast_obsolete",
+        "rows": 25
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "cast_failed",
+        "rows": 12
+      },
+      {
+        "day": "2026-10-13",
+        "phase": "reply_failed",
+        "rows": 8
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "model_progress",
+        "rows": 7905
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "target_started",
+        "rows": 1044
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "target_completed",
+        "rows": 1023
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "generating",
+        "rows": 523
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "reply_started",
+        "rows": 453
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "validating",
+        "rows": 453
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "reply_completed",
+        "rows": 441
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "target_failed",
+        "rows": 99
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "cast_started",
+        "rows": 77
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "cast_completed",
+        "rows": 57
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "cast_obsolete",
+        "rows": 13
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "reply_failed",
+        "rows": 10
+      },
+      {
+        "day": "2026-10-14",
+        "phase": "cast_failed",
+        "rows": 6
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "model_progress",
+        "rows": 34495
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "target_started",
+        "rows": 777
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "generating",
+        "rows": 684
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "target_completed",
+        "rows": 644
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "validating",
+        "rows": 548
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "reply_started",
+        "rows": 548
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "reply_completed",
+        "rows": 518
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "target_failed",
+        "rows": 140
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "cast_started",
+        "rows": 101
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "cast_completed",
+        "rows": 48
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "cast_obsolete",
+        "rows": 40
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "reply_failed",
+        "rows": 28
+      },
+      {
+        "day": "2026-10-15",
+        "phase": "cast_failed",
+        "rows": 13
+      }
+    ]
+  }
+}

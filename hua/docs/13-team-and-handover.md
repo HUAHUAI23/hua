@@ -61,7 +61,7 @@ B0 由 Claude 担任，**需要被唤起才能工作**，并且不在两次会�
 | 谁做了什么 | 提交 trailer + 每周周报（[12 §8](12-github-conventions.md#8-完成事项怎么登记怎么查)） | 自动生成 |
 | 要做什么 | GitHub Issues + Projects 看板 | 各自维护 |
 | 有哪些账号、证书、云资源，归谁 | `hua/docs/ACCESS.md`（**只列清单与负责人，不写密钥**；密钥在密码管理器中，由产品负责人掌握） | B0 + 产品负责人 |
-| mina 的原始实现 | 参考仓库 `HUAHUAI23/mina`（只读，标签 `snapshot/2026-12-12`） | 不修改 |
+| mina 的原始实现 | 本仓库 `reference/mina/`（2026-12-11 确定的参考基线） | 只读 |
 | 我们相对 harness 改了什么 | `git diff base/dsh-0.2.3-alpha.4 main`；核心层的改动见 ADR | 自动 |
 | AI 编程助手的入口 | 仓库根目录 `AGENTS.md` 与 `CLAUDE.md`（指向上面这些文档） | B0 |
 

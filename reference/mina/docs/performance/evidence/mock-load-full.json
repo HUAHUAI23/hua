@@ -1,0 +1,2217 @@
+{
+  "observedAt": "2026-09-27T08:02:56.348Z",
+  "mode": "full",
+  "realAiCalls": 0,
+  "scope": "Single application process, separate load-generator process, real chat/task services and PostgreSQL, real loopback HTTP/WS with production socket budget. Synthetic identity and provider responses.",
+  "exclusions": [
+    "Production login/JWT/permission middleware and credential decryption",
+    "External AI and provider network latency",
+    "LLM agent tool execution and full prompt assembly",
+    "Production pricing storage and paid balance reservation",
+    "Object storage, image/video bytes, decoding and ffmpeg",
+    "TLS/reverse proxy/WAN and browser canvas rendering",
+    "Long-duration endurance"
+  ],
+  "isolation": "Offline launcher: no external network, .env files masked, environment cleared, disposable PostgreSQL only",
+  "cases": [
+    {
+      "settings": {
+        "config": {
+          "id": "chat-byok-50",
+          "kind": "chat",
+          "count": 50,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 50,
+      "acceptedHttp": 50,
+      "httpErrors": {},
+      "connectMs": 45.146236000000044,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 50,
+          "p50": 513,
+          "p95": 744,
+          "p99": 770,
+          "max": 770
+        },
+        "statuses": {
+          "sent": 50
+        },
+        "errors": {},
+        "receivedEvents": 4300,
+        "receivedBytes": 4960410,
+        "finalFromSubmitMs": {
+          "count": 50,
+          "p50": 4859,
+          "p95": 5060,
+          "p99": 5089,
+          "max": 5089
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 50,
+          "p50": 1710,
+          "p95": 1724,
+          "p99": 1724,
+          "max": 1724
+        },
+        "firstDeltaAfterBarrierReleaseMs": {
+          "count": 50,
+          "p50": 61,
+          "p95": 75,
+          "p99": 76,
+          "max": 76
+        },
+        "deliveryMs": {
+          "count": 4300,
+          "p50": 1,
+          "p95": 3,
+          "p99": 4,
+          "max": 9
+        },
+        "historyMs": {
+          "count": 50,
+          "p50": 150.74701999999888,
+          "p95": 222.33793499999956,
+          "p99": 224.70080299999972,
+          "max": 224.70080299999972
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 5191,
+        "successfulCompletionsPerSecond": 9.632055480639568,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-byok-50",
+          "kind": "chat",
+          "count": 50,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "elapsedMs": 5658.404275999999,
+        "poolMax": 10,
+        "sqlStatements": 4201,
+        "calls": 50,
+        "peakActive": 50,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 50,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 50,
+          "p50": 159,
+          "p95": 224,
+          "p99": 226,
+          "max": 226
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 50,
+          "p50": 484.86690199999975,
+          "p95": 699.3129020000001,
+          "p99": 722.4283720000003,
+          "max": 722.4283720000003
+        },
+        "eventLoopTimerLagMs": {
+          "count": 54,
+          "p50": 2.2016660000008414,
+          "p95": 7.740069999999832,
+          "p99": 21.17591799999991,
+          "max": 21.17591799999991
+        },
+        "cpuUserMs": 5063.801,
+        "cpuSystemMs": 1585.928,
+        "cpuOneCorePercent": 117.51951037158449,
+        "baselineRss": 328200192,
+        "peakRss": 369270784,
+        "peakHeap": 132358863,
+        "currentMemory": {
+          "rss": 369127424,
+          "heapTotal": 114345984,
+          "heapUsed": 134003696,
+          "external": 37918706,
+          "arrayBuffers": 11512621
+        },
+        "releaseAt": 1790496181574,
+        "eventsEmitted": 4300,
+        "eventBytes": 4960410,
+        "realtime": {
+          "connections": 50,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 4960410
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 50
+          },
+          "walBytes": 823456,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 4960410
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "chat-byok-100",
+          "kind": "chat",
+          "count": 100,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 100,
+      "acceptedHttp": 100,
+      "httpErrors": {},
+      "connectMs": 58.53273300000001,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 100,
+          "p50": 791,
+          "p95": 1223,
+          "p99": 1257,
+          "max": 1262
+        },
+        "statuses": {
+          "sent": 100
+        },
+        "errors": {},
+        "receivedEvents": 8600,
+        "receivedBytes": 9931710,
+        "finalFromSubmitMs": {
+          "count": 100,
+          "p50": 7706,
+          "p95": 8125,
+          "p99": 8179,
+          "max": 8187
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 100,
+          "p50": 3172,
+          "p95": 3184,
+          "p99": 3184,
+          "max": 3184
+        },
+        "firstDeltaAfterBarrierReleaseMs": {
+          "count": 100,
+          "p50": 61,
+          "p95": 77,
+          "p99": 77,
+          "max": 77
+        },
+        "deliveryMs": {
+          "count": 8600,
+          "p50": 1,
+          "p95": 3,
+          "p99": 4,
+          "max": 8
+        },
+        "historyMs": {
+          "count": 100,
+          "p50": 136.12220800000068,
+          "p95": 467.99255300000004,
+          "p99": 485.71825199999876,
+          "max": 486.0272879999975
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 8263,
+        "successfulCompletionsPerSecond": 12.10214207914801,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-byok-100",
+          "kind": "chat",
+          "count": 100,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "elapsedMs": 9316.295915000002,
+        "poolMax": 10,
+        "sqlStatements": 8401,
+        "calls": 100,
+        "peakActive": 100,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 100,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 100,
+          "p50": 323,
+          "p95": 494,
+          "p99": 503,
+          "max": 510
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 100,
+          "p50": 758.0635510000011,
+          "p95": 1164.8882080000003,
+          "p99": 1196.1992030000001,
+          "max": 1206.4837630000002
+        },
+        "eventLoopTimerLagMs": {
+          "count": 90,
+          "p50": 1.8040099999998347,
+          "p95": 9.105902999999671,
+          "p99": 58.49582299999929,
+          "max": 58.49582299999929
+        },
+        "cpuUserMs": 8869.482,
+        "cpuSystemMs": 2719.16,
+        "cpuOneCorePercent": 124.39108961042481,
+        "baselineRss": 373108736,
+        "peakRss": 465383424,
+        "peakHeap": 242750725,
+        "currentMemory": {
+          "rss": 465383424,
+          "heapTotal": 179643392,
+          "heapUsed": 242750725,
+          "external": 83019789,
+          "arrayBuffers": 34345403
+        },
+        "releaseAt": 1790496188934,
+        "eventsEmitted": 8600,
+        "eventBytes": 9931710,
+        "realtime": {
+          "connections": 100,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 14892120
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 100
+          },
+          "walBytes": 1808424,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 14892120
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "chat-byok-250",
+          "kind": "chat",
+          "count": 250,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 250,
+      "acceptedHttp": 250,
+      "httpErrors": {},
+      "connectMs": 98.6376049999999,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 250,
+          "p50": 2228,
+          "p95": 3594,
+          "p99": 3727,
+          "max": 3749
+        },
+        "statuses": {
+          "sent": 250
+        },
+        "errors": {},
+        "receivedEvents": 21500,
+        "receivedBytes": 24838860,
+        "finalFromSubmitMs": {
+          "count": 250,
+          "p50": 16716,
+          "p95": 17581,
+          "p99": 17640,
+          "max": 17644
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 250,
+          "p50": 8960,
+          "p95": 8970,
+          "p99": 8971,
+          "max": 8971
+        },
+        "firstDeltaAfterBarrierReleaseMs": {
+          "count": 250,
+          "p50": 82,
+          "p95": 98,
+          "p99": 99,
+          "max": 99
+        },
+        "deliveryMs": {
+          "count": 21500,
+          "p50": 1,
+          "p95": 3,
+          "p99": 4,
+          "max": 8
+        },
+        "historyMs": {
+          "count": 250,
+          "p50": 106.56250499999442,
+          "p95": 861.7988470000055,
+          "p99": 882.8309070000032,
+          "max": 887.2034189999977
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 17682,
+        "successfulCompletionsPerSecond": 14.138672095916752,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-byok-250",
+          "kind": "chat",
+          "count": 250,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "elapsedMs": 19891.701973,
+        "poolMax": 10,
+        "sqlStatements": 19231,
+        "calls": 250,
+        "peakActive": 250,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 250,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 250,
+          "p50": 613,
+          "p95": 969,
+          "p99": 980,
+          "max": 997
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 250,
+          "p50": 2143.1704850000024,
+          "p95": 3449.9485969999987,
+          "p99": 3580.1757849999995,
+          "max": 3603.432002999998
+        },
+        "eventLoopTimerLagMs": {
+          "count": 187,
+          "p50": 2.586531000000832,
+          "p95": 21.521953999999823,
+          "p99": 85.4723840000006,
+          "max": 134.58188500000324
+        },
+        "cpuUserMs": 18172.901,
+        "cpuSystemMs": 5587.988,
+        "cpuOneCorePercent": 119.45126179877339,
+        "baselineRss": 467513344,
+        "peakRss": 576802816,
+        "peakHeap": 307553376,
+        "currentMemory": {
+          "rss": 516583424,
+          "heapTotal": 218638336,
+          "heapUsed": 190719203,
+          "external": 62895579,
+          "arrayBuffers": 35102726
+        },
+        "releaseAt": 1790496204616,
+        "eventsEmitted": 21500,
+        "eventBytes": 24838860,
+        "realtime": {
+          "connections": 250,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 39730980
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 250
+          },
+          "walBytes": 3924024,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 39730980
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "chat-byok-500",
+          "kind": "chat",
+          "count": 500,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 500,
+      "acceptedHttp": 500,
+      "httpErrors": {},
+      "connectMs": 119.72879400000238,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 500,
+          "p50": 2865,
+          "p95": 6953,
+          "p99": 7151,
+          "max": 7220
+        },
+        "statuses": {
+          "sent": 500
+        },
+        "errors": {},
+        "receivedEvents": 43000,
+        "receivedBytes": 49684110,
+        "finalFromSubmitMs": {
+          "count": 500,
+          "p50": 28242,
+          "p95": 29970,
+          "p99": 30122,
+          "max": 30134
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 500,
+          "p50": 13674,
+          "p95": 13691,
+          "p99": 13692,
+          "max": 13693
+        },
+        "firstDeltaAfterBarrierReleaseMs": {
+          "count": 500,
+          "p50": 99,
+          "p95": 126,
+          "p99": 128,
+          "max": 128
+        },
+        "deliveryMs": {
+          "count": 43000,
+          "p50": 1,
+          "p95": 3,
+          "p99": 4,
+          "max": 10
+        },
+        "historyMs": {
+          "count": 500,
+          "p50": 95.97480299999006,
+          "p95": 121.4448160000029,
+          "p99": 1806.6280289999995,
+          "max": 1818.9027849999984
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 30236,
+        "successfulCompletionsPerSecond": 16.53657891255457,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-byok-500",
+          "kind": "chat",
+          "count": 500,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "elapsedMs": 34472.915395,
+        "poolMax": 10,
+        "sqlStatements": 38171,
+        "calls": 500,
+        "peakActive": 500,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 500,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 500,
+          "p50": 853,
+          "p95": 1392,
+          "p99": 1439,
+          "max": 1472
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 500,
+          "p50": 2749.624990000004,
+          "p95": 4463.612721000005,
+          "p99": 4481.030774999999,
+          "max": 4495.971815000004
+        },
+        "eventLoopTimerLagMs": {
+          "count": 316,
+          "p50": 1.8468269999939366,
+          "p95": 57.853094999998575,
+          "p99": 81.6374450000003,
+          "max": 285.4222250000021
+        },
+        "cpuUserMs": 30843.864,
+        "cpuSystemMs": 9931.591,
+        "cpuOneCorePercent": 118.282583682824,
+        "baselineRss": 509800448,
+        "peakRss": 537927680,
+        "peakHeap": 193276236,
+        "currentMemory": {
+          "rss": 445632512,
+          "heapTotal": 166723584,
+          "heapUsed": 132141739,
+          "external": 32332429,
+          "arrayBuffers": 11907076
+        },
+        "releaseAt": 1790496230033,
+        "eventsEmitted": 43000,
+        "eventBytes": 49684110,
+        "realtime": {
+          "connections": 500,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 89415090
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 500
+          },
+          "walBytes": 8144504,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 89415090
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "chat-byok-1000",
+          "kind": "chat",
+          "count": 1000,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 1000,
+      "acceptedHttp": 1000,
+      "httpErrors": {},
+      "connectMs": 246.193374999988,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 1000,
+          "p50": 7464,
+          "p95": 19640,
+          "p99": 20138,
+          "max": 20270
+        },
+        "statuses": {
+          "sent": 863,
+          "failed": 137
+        },
+        "errors": {
+          "AI_PROVIDER_UNAVAILABLE": 137
+        },
+        "receivedEvents": 85308,
+        "receivedBytes": 97600320,
+        "finalFromSubmitMs": {
+          "count": 1000,
+          "p50": 62978,
+          "p95": 69630,
+          "p99": 69712,
+          "max": 69729
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 1000,
+          "p50": 29267,
+          "p95": 29299,
+          "p99": 29302,
+          "max": 29303
+        },
+        "firstDeltaAfterBarrierReleaseMs": {
+          "count": 1000,
+          "p50": 195,
+          "p95": 250,
+          "p99": 254,
+          "max": 254
+        },
+        "deliveryMs": {
+          "count": 85308,
+          "p50": 1,
+          "p95": 3,
+          "p99": 5,
+          "max": 13
+        },
+        "historyMs": {
+          "count": 1000,
+          "p50": 94.56786499998998,
+          "p95": 112.41236600000411,
+          "p99": 120.55700099997921,
+          "max": 130.59726800001226
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 69775,
+        "successfulCompletionsPerSecond": 12.368326764600502,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-byok-1000",
+          "kind": "chat",
+          "count": 1000,
+          "source": "user",
+          "barrier": true,
+          "chunks": 40,
+          "intervalMs": 50
+        },
+        "elapsedMs": 74783.603931,
+        "poolMax": 10,
+        "sqlStatements": 79542,
+        "calls": 1000,
+        "peakActive": 1000,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 1000,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 1000,
+          "p50": 1690,
+          "p95": 2217,
+          "p99": 2277,
+          "max": 3043
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 1000,
+          "p50": 4705.945220999987,
+          "p95": 7313.257369999992,
+          "p99": 7338.534307000009,
+          "max": 7354.294576
+        },
+        "eventLoopTimerLagMs": {
+          "count": 656,
+          "p50": 1.8631400000012945,
+          "p95": 97.12944699999935,
+          "p99": 222.81000500000664,
+          "max": 1098.4914219999919
+        },
+        "cpuUserMs": 67623.497,
+        "cpuSystemMs": 21827.349,
+        "cpuOneCorePercent": 119.61291151805536,
+        "baselineRss": 444993536,
+        "peakRss": 573501440,
+        "peakHeap": 226671124,
+        "currentMemory": {
+          "rss": 551014400,
+          "heapTotal": 243276800,
+          "heapUsed": 110665464,
+          "external": 24987710,
+          "arrayBuffers": 7031319
+        },
+        "releaseAt": 1790496281675,
+        "eventsEmitted": 85308,
+        "eventBytes": 97600320,
+        "realtime": {
+          "connections": 1000,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 187015410
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 863,
+            "failed": 137
+          },
+          "walBytes": 17197312,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 187015410
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "chat-platform-50",
+          "kind": "chat",
+          "count": 50,
+          "source": "system",
+          "chunks": 20,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 50,
+      "acceptedHttp": 50,
+      "httpErrors": {},
+      "connectMs": 19.29057599999942,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 50,
+          "p50": 352,
+          "p95": 533,
+          "p99": 570,
+          "max": 570
+        },
+        "statuses": {
+          "sent": 50
+        },
+        "errors": {},
+        "receivedEvents": 2300,
+        "receivedBytes": 2516210,
+        "finalFromSubmitMs": {
+          "count": 50,
+          "p50": 8772,
+          "p95": 16398,
+          "p99": 16916,
+          "max": 16916
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 50,
+          "p50": 7735,
+          "p95": 15325,
+          "p99": 15864,
+          "max": 15864
+        },
+        "deliveryMs": {
+          "count": 2300,
+          "p50": 1,
+          "p95": 2,
+          "p99": 3,
+          "max": 7
+        },
+        "historyMs": {
+          "count": 50,
+          "p50": 92.87824399999226,
+          "p95": 115.78137000001152,
+          "p99": 132.3191489999881,
+          "max": 132.3191489999881
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 16928,
+        "successfulCompletionsPerSecond": 2.9536862003780717,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-platform-50",
+          "kind": "chat",
+          "count": 50,
+          "source": "system",
+          "chunks": 20,
+          "intervalMs": 50
+        },
+        "elapsedMs": 17201.65816599998,
+        "poolMax": 10,
+        "sqlStatements": 8416,
+        "calls": 50,
+        "peakActive": 4,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 50,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 50,
+          "p50": 6629,
+          "p95": 14134,
+          "p99": 14578,
+          "max": 14578
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 50,
+          "p50": 326.8551929999958,
+          "p95": 502.9744490000012,
+          "p99": 537.4183799999882,
+          "max": 537.4183799999882
+        },
+        "eventLoopTimerLagMs": {
+          "count": 169,
+          "p50": 1.0198720000043977,
+          "p95": 5.484992999990936,
+          "p99": 6.788656000018818,
+          "max": 7.984152999997605
+        },
+        "cpuUserMs": 8869.153,
+        "cpuSystemMs": 4303.839,
+        "cpuOneCorePercent": 76.5797801169956,
+        "baselineRss": 551129088,
+        "peakRss": 551129088,
+        "peakHeap": 137488221,
+        "currentMemory": {
+          "rss": 381337600,
+          "heapTotal": 110429184,
+          "heapUsed": 97387084,
+          "external": 21865516,
+          "arrayBuffers": 8429183
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 2300,
+        "eventBytes": 2516210,
+        "realtime": {
+          "connections": 50,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 189531620
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 50
+          },
+          "walBytes": 813552,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 189531620
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "chat-platform-250",
+          "kind": "chat",
+          "count": 250,
+          "source": "system",
+          "chunks": 20,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 250,
+      "acceptedHttp": 250,
+      "httpErrors": {},
+      "connectMs": 69.31365899997763,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 250,
+          "p50": 1571,
+          "p95": 2440,
+          "p99": 2519,
+          "max": 2551
+        },
+        "statuses": {
+          "failed": 182,
+          "sent": 68
+        },
+        "errors": {
+          "AI_PROVIDER_RATE_LIMITED": 182
+        },
+        "receivedEvents": 4038,
+        "receivedBytes": 3893890,
+        "finalFromSubmitMs": {
+          "count": 250,
+          "p50": 10521,
+          "p95": 26572,
+          "p99": 29307,
+          "max": 30297
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 68,
+          "p50": 18500,
+          "p95": 28233,
+          "p99": 29245,
+          "max": 29245
+        },
+        "deliveryMs": {
+          "count": 4038,
+          "p50": 1,
+          "p95": 2,
+          "p99": 3,
+          "max": 5
+        },
+        "historyMs": {
+          "count": 250,
+          "p50": 89.01133000000846,
+          "p95": 108.47339099997771,
+          "p99": 119.12538700000732,
+          "max": 120.71728099999018
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 30301,
+        "successfulCompletionsPerSecond": 2.2441503580739908,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-platform-250",
+          "kind": "chat",
+          "count": 250,
+          "source": "system",
+          "chunks": 20,
+          "intervalMs": 50
+        },
+        "elapsedMs": 31507.147529999987,
+        "poolMax": 10,
+        "sqlStatements": 25521,
+        "calls": 68,
+        "peakActive": 4,
+        "active": 0,
+        "rejected": 182,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 250,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 68,
+          "p50": 13439,
+          "p95": 23125,
+          "p99": 24133,
+          "max": 24133
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 250,
+          "p50": 1504.294624000002,
+          "p95": 2332.8516539999982,
+          "p99": 2404.061805000005,
+          "max": 2439.4669730000023
+        },
+        "eventLoopTimerLagMs": {
+          "count": 309,
+          "p50": 0.8801929999899585,
+          "p95": 6.139408999995794,
+          "p99": 8.168578999990132,
+          "max": 24.563675000012154
+        },
+        "cpuUserMs": 20841.782,
+        "cpuSystemMs": 8273.142,
+        "cpuOneCorePercent": 92.40736240015953,
+        "baselineRss": 381644800,
+        "peakRss": 429162496,
+        "peakHeap": 165068027,
+        "currentMemory": {
+          "rss": 358248448,
+          "heapTotal": 93010944,
+          "heapUsed": 100153097,
+          "external": 18948806,
+          "arrayBuffers": 5763902
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 4038,
+        "eventBytes": 3893890,
+        "realtime": {
+          "connections": 250,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 193425510
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 68,
+            "failed": 182
+          },
+          "walBytes": 3398608,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 193425510
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "chat-platform-1000",
+          "kind": "chat",
+          "count": 1000,
+          "source": "system",
+          "chunks": 20,
+          "intervalMs": 50
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 1000,
+      "acceptedHttp": 1000,
+      "httpErrors": {},
+      "connectMs": 236.50364399998216,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 1000,
+          "p50": 7080,
+          "p95": 19728,
+          "p99": 20343,
+          "max": 20468
+        },
+        "statuses": {
+          "failed": 916,
+          "sent": 84
+        },
+        "errors": {
+          "AI_PROVIDER_RATE_LIMITED": 916
+        },
+        "receivedEvents": 8444,
+        "receivedBytes": 6602706,
+        "finalFromSubmitMs": {
+          "count": 1000,
+          "p50": 45494,
+          "p95": 53720,
+          "p99": 65588,
+          "max": 69376
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 84,
+          "p50": 54870,
+          "p95": 66736,
+          "p99": 68318,
+          "max": 68318
+        },
+        "deliveryMs": {
+          "count": 8444,
+          "p50": 1,
+          "p95": 2,
+          "p99": 3,
+          "max": 12
+        },
+        "historyMs": {
+          "count": 1000,
+          "p50": 89.04863500001375,
+          "p95": 108.75612400000682,
+          "p99": 117.13346399995498,
+          "max": 128.49997300002724
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 69438,
+        "successfulCompletionsPerSecond": 1.2097122612978484,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "chat-platform-1000",
+          "kind": "chat",
+          "count": 1000,
+          "source": "system",
+          "chunks": 20,
+          "intervalMs": 50
+        },
+        "elapsedMs": 74181.65718900002,
+        "poolMax": 10,
+        "sqlStatements": 78691,
+        "calls": 84,
+        "peakActive": 4,
+        "active": 0,
+        "rejected": 916,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 1000,
+        "terminalTasks": 0,
+        "statusCounts": {},
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 84,
+          "p50": 38713,
+          "p95": 48735,
+          "p99": 49863,
+          "max": 49863
+        },
+        "taskQueueWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "serverHttpMs": {
+          "count": 1000,
+          "p50": 4516.167660999985,
+          "p95": 7972.391307999991,
+          "p99": 8085.791267000022,
+          "max": 8126.114886999974
+        },
+        "eventLoopTimerLagMs": {
+          "count": 725,
+          "p50": 1.1305350000038743,
+          "p95": 7.6455040000146255,
+          "p99": 9.894124999991618,
+          "max": 44.0345559999987
+        },
+        "cpuUserMs": 62010.893,
+        "cpuSystemMs": 20751.685,
+        "cpuOneCorePercent": 111.56744286412678,
+        "baselineRss": 387723264,
+        "peakRss": 449949696,
+        "peakHeap": 179446670,
+        "currentMemory": {
+          "rss": 406466560,
+          "heapTotal": 137069568,
+          "heapUsed": 151645451,
+          "external": 28964605,
+          "arrayBuffers": 12570340
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 8444,
+        "eventBytes": 6602706,
+        "realtime": {
+          "connections": 1000,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 200028216
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 84,
+            "failed": 916
+          },
+          "walBytes": 11043024,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 200028216
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "tasks-default-100",
+          "kind": "task",
+          "count": 100,
+          "source": "system",
+          "taskDelayMs": 100
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 100,
+      "acceptedHttp": 100,
+      "httpErrors": {},
+      "connectMs": 37.18329499999527,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 100,
+          "p50": 834,
+          "p95": 853,
+          "p99": 855,
+          "max": 855
+        },
+        "statuses": {
+          "succeeded": 100
+        },
+        "errors": {},
+        "receivedEvents": 100,
+        "receivedBytes": 95180,
+        "finalFromSubmitMs": {
+          "count": 100,
+          "p50": 4757,
+          "p95": 8185,
+          "p99": 8499,
+          "max": 8501
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "deliveryMs": {
+          "count": 100,
+          "p50": 1,
+          "p95": 2,
+          "p99": 2,
+          "max": 2
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 8587,
+        "successfulCompletionsPerSecond": 11.64551065564225,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "tasks-default-100",
+          "kind": "task",
+          "count": 100,
+          "source": "system",
+          "taskDelayMs": 100
+        },
+        "elapsedMs": 8627.724022000039,
+        "poolMax": 10,
+        "sqlStatements": 3507,
+        "calls": 100,
+        "peakActive": 4,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 100,
+        "terminalTasks": 100,
+        "statusCounts": {
+          "succeeded": 100
+        },
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "taskQueueWaitMs": {
+          "count": 100,
+          "p50": 4344,
+          "p95": 7691,
+          "p99": 8002,
+          "max": 8002
+        },
+        "serverHttpMs": {
+          "count": 100,
+          "p50": 775.0296949999756,
+          "p95": 795.760346999974,
+          "p99": 799.6019289999967,
+          "max": 800.0065079999622
+        },
+        "eventLoopTimerLagMs": {
+          "count": 84,
+          "p50": 3.1439720000489615,
+          "p95": 6.3774390000035055,
+          "p99": 10.493973000033293,
+          "max": 10.493973000033293
+        },
+        "cpuUserMs": 5337.533,
+        "cpuSystemMs": 1730.566,
+        "cpuOneCorePercent": 81.92310025189595,
+        "baselineRss": 408129536,
+        "peakRss": 435830784,
+        "peakHeap": 155518271,
+        "currentMemory": {
+          "rss": 421580800,
+          "heapTotal": 149508096,
+          "heapUsed": 108934762,
+          "external": 19920538,
+          "arrayBuffers": 7747598
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 100,
+        "eventBytes": 95180,
+        "realtime": {
+          "connections": 100,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 200123396
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 100
+          },
+          "walBytes": 1614152,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 200123396
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "tasks-default-500",
+          "kind": "task",
+          "count": 500,
+          "source": "system",
+          "taskDelayMs": 100
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 500,
+      "acceptedHttp": 500,
+      "httpErrors": {},
+      "connectMs": 110.95444900001166,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 500,
+          "p50": 2204,
+          "p95": 3734,
+          "p99": 3755,
+          "max": 3759
+        },
+        "statuses": {
+          "succeeded": 500
+        },
+        "errors": {},
+        "receivedEvents": 500,
+        "receivedBytes": 476780,
+        "finalFromSubmitMs": {
+          "count": 500,
+          "p50": 23100,
+          "p95": 40475,
+          "p99": 42028,
+          "max": 42343
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "deliveryMs": {
+          "count": 500,
+          "p50": 1,
+          "p95": 2,
+          "p99": 3,
+          "max": 3
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 42457,
+        "successfulCompletionsPerSecond": 11.776621051887792,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "tasks-default-500",
+          "kind": "task",
+          "count": 500,
+          "source": "system",
+          "taskDelayMs": 100
+        },
+        "elapsedMs": 42574.61553699995,
+        "poolMax": 10,
+        "sqlStatements": 17510,
+        "calls": 500,
+        "peakActive": 4,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 500,
+        "terminalTasks": 500,
+        "statusCounts": {
+          "succeeded": 500
+        },
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "taskQueueWaitMs": {
+          "count": 500,
+          "p50": 21657,
+          "p95": 37737,
+          "p99": 39266,
+          "max": 39572
+        },
+        "serverHttpMs": {
+          "count": 500,
+          "p50": 1807.4958479999914,
+          "p95": 2001.0859940000228,
+          "p99": 2019.0654329999816,
+          "max": 2028.1120709999814
+        },
+        "eventLoopTimerLagMs": {
+          "count": 410,
+          "p50": 4.114517000038177,
+          "p95": 6.31225399998948,
+          "p99": 7.209773999988101,
+          "max": 136.4457800000091
+        },
+        "cpuUserMs": 22985.265,
+        "cpuSystemMs": 7700.213,
+        "cpuOneCorePercent": 72.07458625981587,
+        "baselineRss": 420401152,
+        "peakRss": 429371392,
+        "peakHeap": 147378360,
+        "currentMemory": {
+          "rss": 419803136,
+          "heapTotal": 150719488,
+          "heapUsed": 122376015,
+          "external": 25638416,
+          "arrayBuffers": 12648107
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 500,
+        "eventBytes": 476780,
+        "realtime": {
+          "connections": 500,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 200600176
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 500
+          },
+          "walBytes": 10804536,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 200600176
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "tasks-default-1000",
+          "kind": "task",
+          "count": 1000,
+          "source": "system",
+          "taskDelayMs": 100
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 1000,
+      "acceptedHttp": 1000,
+      "httpErrors": {},
+      "connectMs": 214.78739000001224,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 1000,
+          "p50": 3905,
+          "p95": 7286,
+          "p99": 7306,
+          "max": 7310
+        },
+        "statuses": {
+          "succeeded": 1000
+        },
+        "errors": {},
+        "receivedEvents": 1000,
+        "receivedBytes": 954780,
+        "finalFromSubmitMs": {
+          "count": 1000,
+          "p50": 45649,
+          "p95": 80707,
+          "p99": 83819,
+          "max": 84439
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "deliveryMs": {
+          "count": 1000,
+          "p50": 1,
+          "p95": 2,
+          "p99": 3,
+          "max": 19
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 84523,
+        "successfulCompletionsPerSecond": 11.83109922742922,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "tasks-default-1000",
+          "kind": "task",
+          "count": 1000,
+          "source": "system",
+          "taskDelayMs": 100
+        },
+        "elapsedMs": 84743.96121400001,
+        "poolMax": 10,
+        "sqlStatements": 35029,
+        "calls": 1000,
+        "peakActive": 4,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 1000,
+        "terminalTasks": 1000,
+        "statusCounts": {
+          "succeeded": 1000
+        },
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "taskQueueWaitMs": {
+          "count": 1000,
+          "p50": 43005,
+          "p95": 74354,
+          "p99": 77404,
+          "max": 78020
+        },
+        "serverHttpMs": {
+          "count": 1000,
+          "p50": 1843.5762910000049,
+          "p95": 1963.4847689999733,
+          "p99": 1979.2750229999656,
+          "max": 2000.2629360000137
+        },
+        "eventLoopTimerLagMs": {
+          "count": 818,
+          "p50": 4.064497000013944,
+          "p95": 6.38050100003602,
+          "p99": 8.103900000045542,
+          "max": 89.85044000000926
+        },
+        "cpuUserMs": 44908.02,
+        "cpuSystemMs": 15263.569,
+        "cpuOneCorePercent": 71.00398439960986,
+        "baselineRss": 420044800,
+        "peakRss": 430309376,
+        "peakHeap": 166831867,
+        "currentMemory": {
+          "rss": 426528768,
+          "heapTotal": 158808064,
+          "heapUsed": 96622586,
+          "external": 17785148,
+          "arrayBuffers": 5093176
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 1000,
+        "eventBytes": 954780,
+        "realtime": {
+          "connections": 1000,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 201554956
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 1000
+          },
+          "walBytes": 17729848,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 201554956
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "tasks-tuned-1000",
+          "kind": "task",
+          "count": 1000,
+          "source": "system",
+          "taskDelayMs": 100,
+          "taskConcurrency": 32
+        },
+        "poolMax": 10,
+        "startConcurrency": 32,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 1000,
+      "acceptedHttp": 1000,
+      "httpErrors": {},
+      "connectMs": 203.48312799999258,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 1000,
+          "p50": 4327,
+          "p95": 8304,
+          "p99": 8320,
+          "max": 8324
+        },
+        "statuses": {
+          "succeeded": 1000
+        },
+        "errors": {},
+        "receivedEvents": 1000,
+        "receivedBytes": 952780,
+        "finalFromSubmitMs": {
+          "count": 1000,
+          "p50": 20343,
+          "p95": 32044,
+          "p99": 32981,
+          "max": 33121
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "deliveryMs": {
+          "count": 1000,
+          "p50": 1,
+          "p95": 2,
+          "p99": 3,
+          "max": 4
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 33223,
+        "successfulCompletionsPerSecond": 30.099629774553772,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "tasks-tuned-1000",
+          "kind": "task",
+          "count": 1000,
+          "source": "system",
+          "taskDelayMs": 100,
+          "taskConcurrency": 32
+        },
+        "elapsedMs": 33429.37712000002,
+        "poolMax": 10,
+        "sqlStatements": 34840,
+        "calls": 1000,
+        "peakActive": 22,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 1000,
+        "terminalTasks": 1000,
+        "statusCounts": {
+          "succeeded": 1000
+        },
+        "errorCodes": {},
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "taskQueueWaitMs": {
+          "count": 1000,
+          "p50": 16403,
+          "p95": 24557,
+          "p99": 25513,
+          "max": 25938
+        },
+        "serverHttpMs": {
+          "count": 1000,
+          "p50": 2134.718435000046,
+          "p95": 2290.1141380000045,
+          "p99": 2306.110663999978,
+          "max": 2316.035227000015
+        },
+        "eventLoopTimerLagMs": {
+          "count": 325,
+          "p50": 1.7121470000129193,
+          "p95": 7.657493999984581,
+          "p99": 17.9275009999983,
+          "max": 105.79143500002101
+        },
+        "cpuUserMs": 31166.061,
+        "cpuSystemMs": 8079.631,
+        "cpuOneCorePercent": 117.39881320289457,
+        "baselineRss": 426942464,
+        "peakRss": 439001088,
+        "peakHeap": 175891813,
+        "currentMemory": {
+          "rss": 435589120,
+          "heapTotal": 164696064,
+          "heapUsed": 145683051,
+          "external": 26924017,
+          "arrayBuffers": 13172935
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 1000,
+        "eventBytes": 952780,
+        "realtime": {
+          "connections": 1000,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 202507736
+        },
+        "database": {
+          "statusCounts": {
+            "succeeded": 1000
+          },
+          "walBytes": 17379152,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 202507736
+        }
+      }
+    },
+    {
+      "settings": {
+        "config": {
+          "id": "tasks-faults-100",
+          "kind": "task",
+          "count": 100,
+          "source": "system",
+          "taskDelayMs": 100,
+          "faults": true
+        },
+        "poolMax": 10,
+        "startConcurrency": 4,
+        "pollConcurrency": 8,
+        "taskBatchSize": 25
+      },
+      "requested": 100,
+      "acceptedHttp": 100,
+      "httpErrors": {},
+      "connectMs": 33.195224999974016,
+      "connectionErrors": [],
+      "client": {
+        "submissionAckMs": {
+          "count": 100,
+          "p50": 763,
+          "p95": 867,
+          "p99": 876,
+          "max": 876
+        },
+        "statuses": {
+          "cancelled": 10,
+          "succeeded": 80,
+          "failed": 10
+        },
+        "errors": {
+          "MOCK_PROVIDER_FAILURE": 10
+        },
+        "receivedEvents": 102,
+        "receivedBytes": 95174,
+        "finalFromSubmitMs": {
+          "count": 100,
+          "p50": 3754,
+          "p95": 6992,
+          "p99": 7302,
+          "max": 7310
+        },
+        "firstDeltaFromSubmitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "deliveryMs": {
+          "count": 102,
+          "p50": 1,
+          "p95": 2,
+          "p99": 3,
+          "max": 3
+        },
+        "historyErrors": 0,
+        "unexpectedCloses": 0,
+        "tenantOrTextMismatches": 0,
+        "sequenceErrors": 0,
+        "unresolved": 0,
+        "elapsedLoadMs": 7413,
+        "successfulCompletionsPerSecond": 10.791852151625523,
+        "barrierReached": true
+      },
+      "server": {
+        "config": {
+          "id": "tasks-faults-100",
+          "kind": "task",
+          "count": 100,
+          "source": "system",
+          "taskDelayMs": 100,
+          "faults": true
+        },
+        "elapsedMs": 7447.326636999962,
+        "poolMax": 10,
+        "sqlStatements": 3263,
+        "calls": 92,
+        "peakActive": 4,
+        "active": 0,
+        "rejected": 0,
+        "duplicateAdmittedChatRuns": 0,
+        "repeatedTaskStarts": 0,
+        "attemptInvocations": 92,
+        "terminalTasks": 100,
+        "statusCounts": {
+          "cancelled": 10,
+          "succeeded": 80,
+          "failed": 10
+        },
+        "errorCodes": {
+          "MOCK_PROVIDER_FAILURE": 10
+        },
+        "pendingChatWork": 0,
+        "admissionWaitMs": {
+          "count": 0,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "taskQueueWaitMs": {
+          "count": 92,
+          "p50": 3689,
+          "p95": 6584,
+          "p99": 6884,
+          "max": 6884
+        },
+        "serverHttpMs": {
+          "count": 100,
+          "p50": 717.1688549999963,
+          "p95": 829.759721999988,
+          "p99": 851.6741230000043,
+          "max": 859.8167489999905
+        },
+        "eventLoopTimerLagMs": {
+          "count": 73,
+          "p50": 3.13841199997114,
+          "p95": 6.482452999975067,
+          "p99": 8.26674799999455,
+          "max": 8.26674799999455
+        },
+        "cpuUserMs": 4437.867,
+        "cpuSystemMs": 1488.365,
+        "cpuOneCorePercent": 79.57529310661857,
+        "baselineRss": 435245056,
+        "peakRss": 435429376,
+        "peakHeap": 164186602,
+        "currentMemory": {
+          "rss": 432922624,
+          "heapTotal": 164736000,
+          "heapUsed": 91247651,
+          "external": 17031113,
+          "arrayBuffers": 4183154
+        },
+        "releaseAt": 0,
+        "eventsEmitted": 102,
+        "eventBytes": 95174,
+        "realtime": {
+          "connections": 100,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 202602910
+        },
+        "database": {
+          "statusCounts": {
+            "cancelled": 10,
+            "failed": 10,
+            "succeeded": 80
+          },
+          "walBytes": 1712512,
+          "finalLockWaiters": 0
+        },
+        "afterCloseRealtime": {
+          "connections": 0,
+          "bufferedBytes": 0,
+          "peakBufferedBytes": 0,
+          "incomingMessages": 0,
+          "incomingBytes": 0,
+          "rejected": 0,
+          "sentBytes": 202602910
+        }
+      }
+    }
+  ],
+  "server": {
+    "url": "http://127.0.0.1:37919/",
+    "pid": 38,
+    "bun": "1.3.11"
+  },
+  "host": {
+    "platform": "linux",
+    "release": "6.8.0-142-generic",
+    "cpuModel": "Intel(R) Xeon(R) CPU E5-2696 v2 @ 2.50GHz",
+    "logicalCpus": 16,
+    "totalMemoryBytes": 27303866368,
+    "cpuQuota": "unavailable",
+    "memoryLimit": "unavailable",
+    "note": "Server, database and generator share this host; CPU metrics are application process only, not database CPU."
+  },
+  "completed": true,
+  "serverExitCode": 0,
+  "cleanupCompleted": true
+}

@@ -1,0 +1,35 @@
+import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { z } from 'zod'
+import { KnowledgeListQuerySchema, type KnowledgeBaseDetail } from '@mina/contracts/modules/knowledge'
+import { Button } from '@mina/ui/components/button'
+import { Input } from '@mina/ui/components/input'
+import { useMessages } from '../../../../app/i18n-provider'
+import { knowledgeApi } from '../api/knowledge.client'
+import { useKnowledgeQuery } from '../hooks/use-knowledge'
+import { KnowledgeBaseForm } from '../components/KnowledgeBaseForm'
+import { KnowledgeArchiveDialog } from '../components/KnowledgeArchiveDialog'
+import { KnowledgeError, KnowledgeField, knowledgeLabel, KnowledgeOption, KnowledgeSelect } from '../components/KnowledgeShared'
+import { useDebouncedFilter } from '../../hooks/use-debounced-filter'
+
+export const knowledgeBaseSearchSchema = KnowledgeListQuerySchema.extend({ base: z.string().max(160).optional() })
+export type KnowledgeBaseSearch = z.infer<typeof knowledgeBaseSearchSchema>
+export function KnowledgeBasesPage({ search, navigate }: { search: KnowledgeBaseSearch; navigate(search: KnowledgeBaseSearch): void }) {
+  const m = useMessages(), [creating, setCreating] = useState(false), [editing, setEditing] = useState<KnowledgeBaseDetail>(), [archive, setArchive] = useState(false), [versionId, setVersionId] = useState('')
+  const q = useDebouncedFilter(search.q), { base: _base, ...query } = search
+  const overview = useKnowledgeQuery(['overview'], knowledgeApi.overview)
+  const bases = useKnowledgeQuery(['bases', { ...query, q }], signal => knowledgeApi.bases({ ...query, q }, signal), true, true)
+  const detail = useKnowledgeQuery(['base', search.base], signal => knowledgeApi.base(search.base!, signal), Boolean(search.base))
+  const viewed = detail.data?.versions.find(item => item.id === versionId) ?? detail.data?.versions[0]
+  return <div className="grid gap-4">
+    {overview.data ? <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-md border p-3 text-sm">{m.knowledge_bases()}: {overview.data.baseCount}</div><div className="rounded-md border p-3 text-sm">{m.knowledge_entries()}: {overview.data.entityCount}</div><div className="rounded-md border p-3 text-sm">{m.knowledge_state_pending()}: {overview.data.pendingCount}</div></div> : null}
+    <p className="m-0 text-sm text-muted-foreground">{m.knowledge_review_not_publish()}</p>
+    <div className="flex flex-wrap items-end gap-3"><KnowledgeField label={m.knowledge_search()}><Input value={search.q} onChange={event => navigate({ ...search, q: event.target.value, page: 1 })} /></KnowledgeField><KnowledgeField label={m.knowledge_archive_filter()}><KnowledgeSelect value={search.archive} onValueChange={picked => navigate({ ...search, archive: picked as KnowledgeBaseSearch['archive'], page: 1 })}><KnowledgeOption value="active">{m.knowledge_not_archived()}</KnowledgeOption><KnowledgeOption value="archived">{m.knowledge_archived()}</KnowledgeOption><KnowledgeOption value="all">{m.knowledge_all()}</KnowledgeOption></KnowledgeSelect></KnowledgeField><Button onClick={() => { setCreating(true); setEditing(undefined) }}>{m.knowledge_new_base()}</Button></div>
+    {creating || editing ? <KnowledgeBaseForm key={editing?.id ?? 'new'} {...(editing ? { initial: editing } : {})} onClose={() => { setCreating(false); setEditing(undefined) }} /> : null}
+    <KnowledgeError error={overview.error ?? bases.error ?? detail.error} retry={() => { void overview.refetch(); void bases.refetch(); if (search.base) void detail.refetch() }} />
+    {bases.isLoading ? <p>{m.knowledge_loading()}</p> : !bases.data?.items.length ? <p className="text-sm text-muted-foreground">{m.knowledge_no_bases()}</p> : <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{bases.data.items.map(base => <article key={base.id} className={`grid content-start gap-3 rounded-md border p-4 ${search.base === base.id ? 'ring-1 ring-ring' : ''}`}><button className="text-left text-sm font-semibold hover:underline" onClick={() => { setVersionId(''); navigate({ ...search, base: base.id }) }}>{base.content.name}</button><p className="m-0 line-clamp-3 whitespace-pre-wrap text-sm text-muted-foreground">{base.content.description}</p><p className="m-0 text-xs">{base.content.enabledStages.map(stage => knowledgeLabel(m, stage)).join(' · ')}</p><span className="text-xs">{m.knowledge_total({ count: base.entityCount })} · {m.knowledge_state_pending()} {base.pendingCount}{base.archivedAt ? ` · ${m.knowledge_archived()}` : ''}</span><Link to="/admin/knowledge/entries" search={{ page: 1, pageSize: 25, q: '', sort: 'updated_desc', archive: 'active', base: base.id }} className="text-sm underline">{m.knowledge_browse_entries()}</Link></article>)}</div>}
+    <div className="flex items-center justify-end gap-3 text-sm"><Button variant="outline" disabled={search.page <= 1 || bases.isFetching} onClick={() => navigate({ ...search, page: search.page - 1 })}>{m.knowledge_previous()}</Button><span>{search.page} / {Math.max(1, Math.ceil((bases.data?.total ?? 0) / search.pageSize))}</span><Button variant="outline" disabled={search.page * search.pageSize >= (bases.data?.total ?? 0) || bases.isFetching} onClick={() => navigate({ ...search, page: search.page + 1 })}>{m.knowledge_next()}</Button></div>
+    {detail.data && viewed ? <section className="grid gap-3 rounded-md border p-4"><header className="flex flex-wrap items-center justify-between gap-2"><h2 className="m-0 text-base font-semibold">{detail.data.content.name}</h2><div className="flex gap-2">{!detail.data.archivedAt ? <><Button variant="outline" onClick={() => { setCreating(false); setEditing(detail.data) }}>{m.knowledge_edit()}</Button><Button variant="outline" onClick={() => setArchive(true)}>{m.knowledge_archive()}</Button></> : null}<Button variant="ghost" onClick={() => { const { base: _base, ...rest } = search; navigate(rest) }}>{m.knowledge_close()}</Button></div></header><KnowledgeField label={m.knowledge_history()}><KnowledgeSelect value={viewed.id} onValueChange={picked => setVersionId(picked)}>{detail.data.versions.map(version => <KnowledgeOption key={version.id} value={version.id}>{m.knowledge_version_label({ version: version.version })} · {version.content.name}</KnowledgeOption>)}</KnowledgeSelect></KnowledgeField><p className="m-0 text-sm font-medium">{viewed.content.name}</p><p className="m-0 whitespace-pre-wrap text-sm">{viewed.content.description}</p><p className="m-0 whitespace-pre-wrap text-sm">{viewed.content.routingSummary}</p><p className="m-0 text-xs">{viewed.content.enabledStages.map(stage => knowledgeLabel(m, stage)).join(' · ')}</p>{viewed.id !== detail.data.headVersionId ? <div className="border-t pt-3"><h3 className="text-sm font-semibold">{m.knowledge_current_version()}</h3><p className="whitespace-pre-wrap text-sm">{detail.data.content.name}\n{detail.data.content.description}\n{detail.data.content.routingSummary}</p></div> : null}</section> : null}
+    {archive && detail.data ? <KnowledgeArchiveDialog kind="base" id={detail.data.id} revision={detail.data.revision} onClose={() => setArchive(false)} /> : null}
+  </div>
+}

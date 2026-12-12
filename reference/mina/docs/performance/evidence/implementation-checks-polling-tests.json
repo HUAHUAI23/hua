@@ -1,0 +1,203 @@
+{
+  "baseCommit": "6a5e31f9df0adeb089b304070b7e5d1aca514f8b",
+  "scope": "Lightweight running-stage checks with SQL column projection, conservative action permissions, terminal full-state fallback, frontend jitter/backoff/timeout and cancellation.",
+  "regression": {
+    "command": "python3 scripts/test-offline.py apps/api/src/modules/screenwriting apps/web/src/features/screenwriting apps/api/src/test/offline-isolation.test.ts",
+    "exitCode": 0,
+    "log": "temp/performance-audit/checks-polling-regression-tests.log",
+    "logSha256": "c5a9b2d8c0f5ca6e6e550868eb7b4c20eca7dd5b8c26ecfff265168e2e85aa6b",
+    "passed": 376,
+    "failed": 0,
+    "assertions": 3252,
+    "filesReported": 52,
+    "duration": "57.46s",
+    "suiteFiles": [
+      "apps/api/src/test/offline-isolation.test.ts",
+      "apps/api/src/modules/screenwriting/rollback-plan.test.ts",
+      "apps/api/src/modules/screenwriting/step-isolation.test.ts",
+      "apps/api/src/modules/screenwriting/explicit-context.test.ts",
+      "apps/api/src/modules/screenwriting/process-visibility.test.ts",
+      "apps/api/src/modules/screenwriting/document-reversal.test.ts",
+      "apps/api/src/modules/screenwriting/free-creation.integration.test.ts",
+      "apps/api/src/modules/screenwriting/screenwriting.routes.test.ts",
+      "apps/api/src/modules/screenwriting/script-attachments.test.ts",
+      "apps/api/src/modules/screenwriting/script-attachment-storage.integration.test.ts",
+      "apps/api/src/modules/screenwriting/script-event-stream.test.ts",
+      "apps/api/src/modules/screenwriting/import-boundaries.test.ts",
+      "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.integration.test.ts",
+      "apps/api/src/modules/screenwriting/reopen-preview.test.ts",
+      "apps/api/src/modules/screenwriting/step-isolation.integration.test.ts",
+      "apps/api/src/modules/screenwriting/services/free-creation.service.test.ts",
+      "apps/api/src/modules/screenwriting/services/script-playbooks.service.test.ts",
+      "apps/api/src/modules/screenwriting/services/script-stages.service.test.ts",
+      "apps/api/src/modules/screenwriting/services/scripts.service.test.ts",
+      "apps/api/src/modules/screenwriting/services/script-cast-identity.test.ts",
+      "apps/api/src/modules/screenwriting/services/script-documents.service.test.ts",
+      "apps/api/src/modules/screenwriting/method-pack/compile.test.ts",
+      "apps/api/src/modules/screenwriting/method-pack/source-manifest.test.ts",
+      "apps/api/src/modules/screenwriting/engine/step-runner.test.ts",
+      "apps/api/src/modules/screenwriting/engine/step-reply.test.ts",
+      "apps/api/src/modules/screenwriting/engine/execution-lease.test.ts",
+      "apps/api/src/modules/screenwriting/engine/stage-machine.test.ts",
+      "apps/api/src/modules/screenwriting/validation/system-contracts.test.ts",
+      "apps/api/src/modules/screenwriting/capability/context-assembler.test.ts",
+      "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.test.ts",
+      "apps/api/src/modules/screenwriting/capability/structured-output.test.ts",
+      "apps/api/src/modules/screenwriting/capability/playbook-resolution.test.ts",
+      "apps/web/src/features/screenwriting/domain/step-retry.spec.ts",
+      "apps/web/src/features/screenwriting/domain/checks-polling.spec.ts",
+      "apps/web/src/features/screenwriting/domain/step-authoring.spec.ts",
+      "apps/web/src/features/screenwriting/domain/cast-presentation.spec.ts",
+      "apps/web/src/features/screenwriting/domain/stage-config.spec.ts",
+      "apps/web/src/features/screenwriting/domain/checkpoint-confirmation.spec.ts",
+      "apps/web/src/features/screenwriting/domain/playbook-validation.spec.ts",
+      "apps/web/src/features/screenwriting/domain/cast-fields.spec.ts",
+      "apps/web/src/features/screenwriting/domain/episode-scope.spec.ts",
+      "apps/web/src/features/screenwriting/domain/document-editability.spec.ts",
+      "apps/web/src/features/screenwriting/domain/session-presentation.spec.ts",
+      "apps/web/src/features/screenwriting/api/screenwriting.client.spec.ts",
+      "apps/web/src/features/screenwriting/components/SelectionAssistantCard.spec.tsx",
+      "apps/web/src/features/screenwriting/components/ScriptWorkProcess.spec.ts",
+      "apps/web/src/features/screenwriting/components/PlaybookEditorPage.spec.ts",
+      "apps/web/src/features/screenwriting/components/StageActionBar.spec.tsx",
+      "apps/web/src/features/screenwriting/components/SimpleMarkdownEditor.spec.ts",
+      "apps/web/src/features/screenwriting/components/StepRail.spec.tsx",
+      "apps/web/src/features/screenwriting/components/ScriptListPage.spec.tsx",
+      "apps/web/src/features/screenwriting/components/SessionPanel.spec.ts"
+    ]
+  },
+  "focused": {
+    "command": "python3 scripts/test-offline.py apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.integration.test.ts apps/api/src/modules/screenwriting/screenwriting.routes.test.ts apps/web/src/features/screenwriting/domain",
+    "exitCode": 0,
+    "log": "temp/performance-audit/checks-polling-focused-tests.log",
+    "logSha256": "099728e4ae73482ad7ab427cdfd5f8a1be243bb7431b13d567961a0d57351877",
+    "passed": 90,
+    "failed": 0,
+    "assertions": 529,
+    "filesReported": 13,
+    "duration": "29.58s"
+  },
+  "overlap": "The 90 focused tests are included in the 376 regression tests. No combined total.",
+  "checks": [
+    {
+      "command": "python3 scripts/test-offline.py --script packages/contracts/node_modules/typescript/bin/tsc -b packages/contracts/tsconfig.json",
+      "exitCode": 0,
+      "log": "temp/performance-audit/checks-polling-contracts-types.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 scripts/test-offline.py --typecheck-api",
+      "exitCode": 0,
+      "log": "temp/performance-audit/checks-polling-api-types.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 scripts/test-offline.py --script apps/web/node_modules/typescript/bin/tsc -b apps/web/tsconfig.json",
+      "exitCode": 0,
+      "log": "temp/performance-audit/checks-polling-web-types.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 scripts/test-offline.py --script scripts/performance/script-checks-browser.ts",
+      "exitCode": 0,
+      "log": "temp/performance-audit/checks-polling-browser.log",
+      "logSha256": "05d1d10eb04b4b20de3d6f28513bca8bc16639616da2e4b111237b62af4214e6"
+    }
+  ],
+  "sqlAndResponseObservation": {
+    "charactersPerBody": 80000,
+    "fullJsonBytes": 402496,
+    "progressJsonBytes": 523,
+    "runningSqlStatements": 1,
+    "largeBodyTablesRead": 0,
+    "limitation": "Synthetic uncompressed responses and SQL projection; not a database throughput or 1000-user benchmark."
+  },
+  "browser": {
+    "passed": true,
+    "runningPolls": 3,
+    "completeTextCharacters": 80000,
+    "terminalStopsPolling": true,
+    "completionInvalidations": 4,
+    "scopeChangeAbortsRequest": true,
+    "lateResponseIgnored": true,
+    "requestDeadlineMs": 10000,
+    "deadlineRecoveryPassed": true,
+    "authStopsPolling": true,
+    "unmountAbortsRequest": true,
+    "reads": {
+      "story": 4,
+      "old-story": 1,
+      "new-story": 1,
+      "timeout-story": 2,
+      "denied": 1,
+      "unmount-story": 1
+    },
+    "httpReads": {
+      "story": 4,
+      "old-story": 1,
+      "new-story": 1,
+      "timeout-story": 2,
+      "denied": 1,
+      "unmount-story": 1
+    },
+    "responseBytes": {
+      "story": [
+        304,
+        304,
+        304,
+        201541
+      ],
+      "new-story": [
+        312
+      ],
+      "old-story": [
+        312
+      ],
+      "timeout-story": [
+        320,
+        320
+      ],
+      "unmount-story": [
+        320
+      ]
+    },
+    "realAiCalls": 0,
+    "externalNetwork": "blocked by offline launcher",
+    "limitation": "Production checks hook, Query cache and API client against local synthetic HTTP. Authorization and PostgreSQL are covered separately; this is not a full application capacity test.",
+    "cleanupCompleted": true
+  },
+  "safety": {
+    "realAiCalls": 0,
+    "externalNetwork": "blocked by offline launcher",
+    "credentials": "environment cleared and .env files masked",
+    "database": "disposable local PostgreSQL only",
+    "businessDatabaseMigration": false,
+    "deletedBusinessTables": false
+  },
+  "sourceSha256": {
+    "packages/contracts/src/modules/screenwriting/validation-runtime.schemas.ts": "c7d9c25864945b77620678cfb1ee990439c2d25761708c98a666bab9f057b394",
+    "apps/api/src/modules/screenwriting/runtime.repository.ts": "87cbfaacf2362e66b1cbe0174ed0a392addd3d537316476509777b514368c756",
+    "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts": "ed55cbf32304a5780cf49faad594edc3473b0994a424607cc242ac485022d828",
+    "apps/api/src/test/doubles/screenwriting/fake-screenwriting-runtime.repository.ts": "37a6ddedc68d3957abdcf52e9709ba1c4d3bcad03bdfa5a68695ccf50d78ef08",
+    "apps/api/src/modules/screenwriting/services/script-stages.service.ts": "751f89b45c57f526582a9784e741e83c3e861f7756e89b49587400b7bf1a810f",
+    "apps/api/src/modules/screenwriting/screenwriting.routes.ts": "fa52c8d1a0596e93c369761c3b8510cd7d4b96c6a5c9dc1bbb2322409a51c2d1",
+    "apps/api/src/modules/screenwriting/screenwriting.routes.test.ts": "9efef96f5064abada7fe2665294471b30baa5c09a47b9ac800ef9c0fb3eaa9ea",
+    "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.integration.test.ts": "6776b1a047d083a0c8dbfd0fd8ae33da277b9b17efbac9be6f58d44b6f1fb93b",
+    "apps/web/src/features/screenwriting/api/screenwriting.client.ts": "9c39aa29da9d19b956d2099cf7de6c69210eef00ac6dc2b5702cb64a60f23238",
+    "apps/web/src/features/screenwriting/hooks/use-screenwriting.ts": "50a0d297c1b1b3e5c1d6b161ec74dbd20cd010a91cf8bbe31dab5f04c80317d5",
+    "apps/web/src/features/screenwriting/domain/checks-polling.ts": "abc0c4c1f9d816eb64a498fdff8af68e8787195fae1c3fc0fc0a354999d71499",
+    "apps/web/src/features/screenwriting/domain/checks-polling.spec.ts": "9dba42f2f68894e53127838cfc23577241e74bd423e1b0a4ee5c2c9137af5f45",
+    "apps/web/src/features/screenwriting/domain/checkpoint-confirmation.ts": "9da2b191ee184ffd1ec6a4af3d11f00879b3b6e7d4bf16d4524dd84b86abaf81",
+    "apps/web/src/test/script-checks-browser.fixture.tsx": "fdc5d9a50c460e93d3bcc4c0eb52577e9b19a81d95bb7afbaba4d0dcfd6a1980",
+    "scripts/performance/script-checks-browser.ts": "b3021482e04a02aea8ba52e429e59f830af42188338cca65f0692bc695ded840",
+    "scripts/test-offline.py": "f12b9b8c85cf21590380b42fc7295344e0f82e4fc7f5cb066fa1343d2b77113f"
+  },
+  "verificationNote": "Final request timer cleanup is covered by the final browser run and final web typecheck; the broader regression also passed. Earlier failed browser fixture/typecheck attempts were corrected and are not recorded as passing checks.",
+  "limitations": [
+    "Not a 1000-user, full-application, endurance or production capacity benchmark.",
+    "Generation target bodies and validation input snapshots remain in original JSONB records; write amplification remains.",
+    "Paused/terminal reads still return complete check and draft data.",
+    "Client cancellation does not guarantee cancellation of already dispatched SQL.",
+    "Old clients requesting the default full view retain previous response cost."
+  ]
+}

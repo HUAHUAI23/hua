@@ -1,0 +1,146 @@
+@import "./styles/react-flow-overrides.css";
+@import "./styles/viewport-controls.css";
+
+.mina-wc-canvas-dock.react-flow__panel {
+  bottom: 34px;
+  left: 50%;
+  margin: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  /* Keep node configuration above the viewport controls (z-index: 24). */
+  z-index: 26;
+}
+
+.mina-wc-flow-shell .mina-wc-agent-panel.react-flow__panel.top.right {
+  margin: 0;
+  right: 12px;
+  top: 12px;
+  z-index: 34;
+}
+
+@media (max-width: 720px) {
+  .mina-wc-flow-shell .mina-wc-canvas-dock.react-flow__panel.bottom.center {
+    bottom: 20px;
+    left: 10px;
+    max-width: none;
+    right: 10px;
+    transform: none;
+    width: auto;
+  }
+
+  .mina-wc-flow-shell .mina-wc-agent-panel.react-flow__panel.top.right {
+    right: 12px;
+    top: 12px;
+  }
+
+  .mina-wc-viewport-controls {
+    display: none;
+  }
+
+  .mina-wc-flow-shell .mina-wc-history-rail.react-flow__panel.top.right {
+    left: 10px;
+    right: 10px;
+    top: 82px;
+  }
+
+  .mina-wc-flow-shell .mina-wc-history-rail > section {
+    max-height: min(68dvh, 34rem);
+    width: auto;
+  }
+}
+
+/* Assistant markdown, matching the ShareBrain chat reading scale: 13px / 24px. */
+.mina-wc-agent-markdown {
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  line-height: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.mina-wc-agent-markdown :where(p) {
+  margin: 0;
+}
+
+.mina-wc-agent-markdown :where(a) {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mina-wc-agent-markdown :where(a):hover {
+  color: var(--muted-foreground);
+}
+
+.mina-wc-agent-markdown :where(h1, h2, h3, h4, h5, h6) {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.mina-wc-agent-markdown :where(h1) {
+  font-size: 0.9375rem;
+}
+
+.mina-wc-agent-markdown :where(h2) {
+  font-size: 0.875rem;
+}
+
+.mina-wc-agent-markdown :where(h3, h4, h5, h6) {
+  font-size: 0.8125rem;
+}
+
+.mina-wc-agent-markdown :where(ul, ol) {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.mina-wc-agent-markdown :where(ul) {
+  list-style: disc;
+}
+
+.mina-wc-agent-markdown :where(ol) {
+  list-style: decimal;
+}
+
+.mina-wc-agent-markdown :where(blockquote) {
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+  margin: 0;
+  padding-left: 0.75rem;
+}
+
+.mina-wc-agent-markdown :where(hr) {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0;
+}
+
+.mina-wc-agent-markdown :where(table) {
+  border-collapse: collapse;
+  font-size: 0.75rem;
+  width: 100%;
+}
+
+.mina-wc-agent-markdown :where([data-streamdown="code-block"]) {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-block: 0.25rem;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.mina-wc-agent-markdown :where([data-streamdown="code-block-body"]) {
+  background: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+}
+
+.mina-wc-agent-markdown :where([data-streamdown="inline-code"]) {
+  background: var(--muted);
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  padding: 1px 0.25rem;
+}

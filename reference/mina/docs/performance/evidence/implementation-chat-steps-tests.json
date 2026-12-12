@@ -1,0 +1,161 @@
+{
+  "scope": "Bounded internal step preview transport and batched timeline updates, per-attempt fencing, reconnect history reconciliation and immutable history parsing cache.",
+  "regression": {
+    "command": "python3 scripts/test-offline.py apps/api/src/modules/chat apps/api/src/modules/agent/core/runtime apps/api/src/modules/agent/chains/shared apps/web/src/features/workflow-canvas/agent-chat",
+    "exitCode": 0,
+    "passed": 308,
+    "failed": 0,
+    "assertions": 1212,
+    "filesReported": 44,
+    "duration": "22.84s",
+    "log": "temp/performance-audit/implementation-chat-steps-regression.log",
+    "logSha256": "07ecdedfaea0849b83252dd06df934630c2c7a734b7fd5c58ee1d4c553fec4ec",
+    "suiteFiles": [
+      "apps/api/src/modules/chat/process-visibility.test.ts",
+      "apps/api/src/modules/chat/chat-attachment-reader.test.ts",
+      "apps/api/src/modules/chat/ai-chat-provider.test.ts",
+      "apps/api/src/modules/chat/coalescing-step-writer.test.ts",
+      "apps/api/src/modules/chat/chat-step-events.test.ts",
+      "apps/api/src/modules/chat/chat-crash-recovery.integration.test.ts",
+      "apps/api/src/modules/chat/chat.service.test.ts",
+      "apps/api/src/modules/chat/video-frame-sampling.test.ts",
+      "apps/api/src/modules/chat/chat.routes.test.ts",
+      "apps/api/src/modules/chat/chat-stream.test.ts",
+      "apps/api/src/modules/chat/assistant-run-staleness.test.ts",
+      "apps/api/src/modules/chat/chat.pagination.integration.test.ts",
+      "apps/api/src/modules/chat/chat-thread-title.test.ts",
+      "apps/api/src/modules/chat/chat-error-classifier.test.ts",
+      "apps/api/src/modules/chat/chat-reliability.integration.test.ts",
+      "apps/api/src/modules/agent/core/runtime/llm-stream.test.ts",
+      "apps/api/src/modules/agent/core/runtime/protocol-completion.test.ts",
+      "apps/api/src/modules/agent/core/runtime/model-reliability.test.ts",
+      "apps/api/src/modules/agent/core/runtime/messages.test.ts",
+      "apps/api/src/modules/agent/chains/shared/shot-selection.test.ts",
+      "apps/api/src/modules/agent/chains/shared/streaming-text-executor.test.ts",
+      "apps/api/src/modules/agent/chains/shared/storyboard-routing.test.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/run-timeline-store.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/agent-plan-card-view.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/use-insert-plan.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/agent-output-node.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/plan-graph-to-canvas.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/thread-search.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/agent-chain-label.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-thread-cache.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/agent-markdown-security.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-surface.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-error-message.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-message-cache.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-stream-consumer.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-attachments.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-batch-scope.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/agent-output-policy.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/api/chat-ws.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/AgentDocumentArtifactCard.spec.tsx",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/NodeFormProposalCard.spec.tsx",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/use-agent-chat-composer.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/AgentChainPicker.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/AgentMessageNavigator.spec.ts"
+    ]
+  },
+  "finalFrontend": {
+    "command": "python3 scripts/test-offline.py apps/web/src/features/workflow-canvas/agent-chat",
+    "exitCode": 0,
+    "passed": 124,
+    "failed": 0,
+    "assertions": 427,
+    "filesReported": 22,
+    "duration": "2.00s",
+    "log": "temp/performance-audit/implementation-chat-steps-web-verified.log",
+    "logSha256": "d8dd43fe188d8aef78cfb6ccde13efc2086460d1da19626436a5a2f26664e73a",
+    "suiteFiles": [
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/run-timeline-store.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/agent-plan-card-view.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/use-insert-plan.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/agent-output-node.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/plan-graph-to-canvas.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/thread-search.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/agent-chain-label.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-thread-cache.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/agent-markdown-security.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-surface.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-error-message.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-message-cache.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-stream-consumer.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-attachments.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-batch-scope.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/agent-output-policy.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/api/chat-ws.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/AgentDocumentArtifactCard.spec.tsx",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/NodeFormProposalCard.spec.tsx",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/use-agent-chat-composer.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/AgentChainPicker.spec.ts",
+      "apps/web/src/features/workflow-canvas/agent-chat/components/AgentMessageNavigator.spec.ts"
+    ]
+  },
+  "note": "The final frontend set repeats the frontend portion of regression and adds two recovery/cache tests after hydration refinements; do not sum these counts. Final fixture adjustment models a new immutable REST snapshot, instead of mutating a previously hydrated object. API code was unchanged after its passing typecheck.",
+  "checks": [
+    {
+      "name": "apiTypecheck",
+      "command": "python3 scripts/test-offline.py --typecheck-api",
+      "exitCode": 0,
+      "log": "temp/performance-audit/implementation-chat-steps-api-types.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "webTypecheck",
+      "command": "python3 scripts/test-offline.py --script apps/web/node_modules/typescript/bin/tsc -b apps/web/tsconfig.json",
+      "exitCode": 0,
+      "log": "temp/performance-audit/implementation-chat-steps-web-types-cached.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "contractsBuild",
+      "command": "python3 scripts/test-offline.py --script apps/api/node_modules/typescript/bin/tsc -b packages/contracts/tsconfig.json",
+      "exitCode": 0,
+      "log": "temp/performance-audit/implementation-chat-steps-contracts.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "browser",
+      "command": "python3 scripts/test-offline.py --script scripts/performance/chat-step-browser.ts",
+      "exitCode": 0,
+      "log": "temp/performance-audit/implementation-chat-steps-browser-cached.log",
+      "logSha256": "5de583cce643c66ddc33a381a232e6757ec5b890041fa8509060448c9090be07"
+    }
+  ],
+  "browserEvidence": {
+    "path": "docs/performance/evidence/chat-step-browser.json",
+    "sha256": "81fcfeb4db9fd4210e9ed398d96a4874f29f06391e8cab2fc3540f0f37f1f7f8"
+  },
+  "isolation": {
+    "launcher": "scripts/test-offline.py",
+    "environment": "cleared; .env files masked; automatic loaders disabled",
+    "network": "separate namespace, only loopback",
+    "database": "disposable PostgreSQL, synthetic records",
+    "realChatImageVideoAiCalls": 0
+  },
+  "limitations": [
+    "The LLM runtime already throttled step previews at 80ms. The new 50ms service guard does not imply a routine 10000-to-3 reduction; the burst is adversarial synthetic input.",
+    "The 64-key preview buffer flushes when full; lifecycle events are immediate on the server. It is a memory bound, not an absolute messages-per-second rate limiter.",
+    "Browser tests run production hooks, buffers and timeline store with synthetic HTTP/events; they do not render the full canvas or prove 1000-user capacity.",
+    "Parsing cache relies on immutable React Query snapshots. Full historical windowing and global resource admission remain pending."
+  ],
+  "sourceSnapshot": {
+    "baseCommit": "6a5e31f9df0adeb089b304070b7e5d1aca514f8b",
+    "sha256": {
+      "packages/contracts/src/modules/chat/chat.schemas.ts": "9042cf1de94891c94867003c1fd7b54fb3ae3f40632d4b369979103897ecf2df",
+      "packages/contracts/src/modules/chat/step-event-buffer.ts": "c73406d830d87b8af182be1c564cad402153af096ea3c6fc4fdc8d4fcc37aa24",
+      "apps/api/src/modules/chat/chat.service.ts": "a6187a2aa65ec7f9518ee5c96a9846bf7cd8296486bb41a06a0bd9522e06fc89",
+      "apps/api/src/modules/chat/chat.service.test.ts": "6c43febe83b726a04e3caf536c2158f90c708e37d24adba795a5c2efe854934e",
+      "apps/api/src/modules/chat/chat-step-events.test.ts": "79df7fbbcbf85a89b7bc573e09d28bd89d76755206b5ba0527b65f689f458650",
+      "apps/web/src/features/workflow-canvas/agent-chat/api/use-agent-chat-events.ts": "1452648dc1679470ba0722763befeb96bc04a7f41ab2869baa96835b7d924b4e",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-message-cache.ts": "9e3cb31aa00df052579cccfac64c7a198b4cc74fc11acada1436efd829a1c836",
+      "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-message-cache.spec.ts": "36bb539424cb66735be3dcad288361aacdd9e97ef4e72ca2031abd58470c8906",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/run-timeline-store.ts": "b1125b0802e3f47fcb7de928bfcbf4f64da42c7aab921e5babdacf3e39a1dd23",
+      "apps/web/src/features/workflow-canvas/agent-chat/plan/run-timeline-store.spec.ts": "bdc57fbda5fcad3743344b9f6f3d10fd5cb859019ebd4c975e5bf69c718a370f",
+      "apps/web/src/test/chat-step-browser.fixture.tsx": "8525827a6314e0bd0bf106333afc627f9815ab50b5c54b6d32cdbd9907ac4c26",
+      "scripts/performance/chat-step-browser.ts": "fd7d2bf8b453991025a44f049a4dd112623ecb8ba0ea0639214c5b79900679d8",
+      "scripts/test-offline.py": "f12b9b8c85cf21590380b42fc7295344e0f82e4fc7f5cb066fa1343d2b77113f"
+    }
+  }
+}

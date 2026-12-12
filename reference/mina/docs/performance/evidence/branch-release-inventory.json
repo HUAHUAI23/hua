@@ -1,0 +1,1222 @@
+{
+  "observedAt": "2026-09-27T09:02:03.100548+00:00",
+  "branch": "lokk",
+  "baseCommit": "6a5e31f9df0adeb089b304070b7e5d1aca514f8b",
+  "commitsAheadLocalMain": 0,
+  "productionCommitKnown": false,
+  "scope": "Working-tree changes against local HEAD; snapshot excludes audit artifacts generated after collection. Counts include tests, docs and evidence.",
+  "counts": {
+    "trackedModified": 120,
+    "untracked": 119,
+    "total": 239
+  },
+  "loadTestCoreSourcesStillMatch": {
+    "apps/api/src/modules/chat/chat.service.ts": true,
+    "apps/api/src/modules/chat/chat.drizzle-repository.ts": true,
+    "apps/api/src/modules/chat/live-chat-stream.ts": true,
+    "apps/api/src/modules/tasks/tasks.service.ts": true,
+    "apps/api/src/modules/tasks/tasks.drizzle-repository.ts": true,
+    "apps/api/src/modules/tasks/lifecycle.ts": true,
+    "apps/api/src/lib/ai/drizzle-provider-queue.ts": true,
+    "apps/api/src/app/server-lifecycle.ts": true,
+    "apps/api/src/lib/http/realtime-socket-budget.ts": true,
+    "apps/api/src/db/schema.ts": true
+  },
+  "files": [
+    {
+      "path": ".env.example",
+      "status": "modified",
+      "sha256": "60602290ab7e6ca5b4e04b6a5cc54e659894181899336b7ea33f159583227ab8"
+    },
+    {
+      "path": "apps/api/package.json",
+      "status": "modified",
+      "sha256": "e11a7ffe4c8f3ebf1a9fea3eace4a0f148a8294c318bfd31d343608ca497366c"
+    },
+    {
+      "path": "apps/api/scripts/db/upgrade-attachment-texts.ts",
+      "status": "untracked",
+      "sha256": "a4708e1b9da90fe9ca9a8d68ffc46e5c60fca5854fa03b672e14d3a5a6eca992"
+    },
+    {
+      "path": "apps/api/scripts/db/upgrade-task-execution.ts",
+      "status": "untracked",
+      "sha256": "44ec8b3e5bbd7c5b833c27afa8907f571a6668072f36294b3ed1a6123e1c4f9c"
+    },
+    {
+      "path": "apps/api/scripts/db/upgrade-task-provider-receipts.ts",
+      "status": "untracked",
+      "sha256": "9c5d900803b7da04bdcd9e93a35d6bcfef2b01d9a0e9048e4baeeec07ce57a5b"
+    },
+    {
+      "path": "apps/api/src/app/background-scheduler.test.ts",
+      "status": "modified",
+      "sha256": "24eb0aac4fad911cbefff5c2223531bebdf053c720414dae8f01f28ac224e1a7"
+    },
+    {
+      "path": "apps/api/src/app/background-scheduler.ts",
+      "status": "modified",
+      "sha256": "4e84b678a7cc9c15094bd25a259c2c530375c77177aacdfaa8a3635e5b3d9209"
+    },
+    {
+      "path": "apps/api/src/app/dependencies.ts",
+      "status": "modified",
+      "sha256": "be5b47acaabe32143d84cba6d98e81dc2ec3497787779d1d4cd48430aae6ddbb"
+    },
+    {
+      "path": "apps/api/src/app/hono-context.ts",
+      "status": "modified",
+      "sha256": "87004ac24b0e0490a1070eb80718b3ed0d412b727dca3688266b6770183763d4"
+    },
+    {
+      "path": "apps/api/src/app/realtime-backpressure.integration.test.ts",
+      "status": "untracked",
+      "sha256": "d2fd672999942848d0b68dd31460f56312740730f03c93ef871b147fcd345a3a"
+    },
+    {
+      "path": "apps/api/src/app/server-entrypoints.integration.test.ts",
+      "status": "untracked",
+      "sha256": "d8bef65a82100452ffe26899c7e0d3518671bc3931d7483785c490cfb63da3dc"
+    },
+    {
+      "path": "apps/api/src/app/server-lifecycle.integration.test.ts",
+      "status": "untracked",
+      "sha256": "928d0662f80606888019a5f7721d764d9c6b79ce38b49ff829b62fd93394f0de"
+    },
+    {
+      "path": "apps/api/src/app/server-lifecycle.test.ts",
+      "status": "untracked",
+      "sha256": "689106000bce9c7d8e1da76fca97b0639dbcfa4d003666d0c052edc998c5d4d6"
+    },
+    {
+      "path": "apps/api/src/app/server-lifecycle.ts",
+      "status": "untracked",
+      "sha256": "a7f98b7e9c1efa19af690b9c0e031c3254c1654a1432bedfbb988e89f73523f2"
+    },
+    {
+      "path": "apps/api/src/client.ts",
+      "status": "modified",
+      "sha256": "1a4d74e13dc388085b0760572463b86b35797b0eee5e3c91d6075c379613dfae"
+    },
+    {
+      "path": "apps/api/src/config/env.ts",
+      "status": "modified",
+      "sha256": "4523e396e26c00c2dee08c81c29104ce054c0dc8fd30dac60891fbc1dab1d79b"
+    },
+    {
+      "path": "apps/api/src/config/load-env.ts",
+      "status": "modified",
+      "sha256": "0d8645282e772958d36144b4b965d9a8f1d88a140ee3065faa85fa02bfb5c986"
+    },
+    {
+      "path": "apps/api/src/db/schema.ts",
+      "status": "modified",
+      "sha256": "fb47b0f7a6fcca4d7c651dad5f5873a47d11080c74ff8d0c1220e80b87757623"
+    },
+    {
+      "path": "apps/api/src/db/upgrade-attachment-texts.ts",
+      "status": "untracked",
+      "sha256": "07647566972ca2bfb4f865081d1c8cb65be1efb59b6564009ca6fd4e324791c6"
+    },
+    {
+      "path": "apps/api/src/db/upgrade-script-attachment-texts.ts",
+      "status": "untracked",
+      "sha256": "f46db08b39a915c013f709fc0f5fa366eee319cf990f80723b4ddc5175d8061c"
+    },
+    {
+      "path": "apps/api/src/db/upgrade-task-execution.ts",
+      "status": "untracked",
+      "sha256": "21ab15c0a892fcc1e2a0f38f66142aba1b30358fb843f82252eacc0b59c611f4"
+    },
+    {
+      "path": "apps/api/src/db/upgrade-task-provider-receipts.ts",
+      "status": "untracked",
+      "sha256": "637f01a299dbd9b07c987261d0bb6ac8005fa924442008110ada4d2c58c94ed6"
+    },
+    {
+      "path": "apps/api/src/index.ts",
+      "status": "modified",
+      "sha256": "6d2e8865b099a20b851e24f525e2322c502d06ae3fd8096ef9f372078f815ffd"
+    },
+    {
+      "path": "apps/api/src/lib/ai/model-errors.test.ts",
+      "status": "modified",
+      "sha256": "b135d6a4b7f02f115ab04ab48ae447e7d393a0f156355e795a5bec4031e2f589"
+    },
+    {
+      "path": "apps/api/src/lib/ai/model-errors.ts",
+      "status": "modified",
+      "sha256": "a8fd55435cdd891d371f04b3d695ad8ad468873859104c9d601595cc8f2feda8"
+    },
+    {
+      "path": "apps/api/src/lib/http/abortable-response.test.ts",
+      "status": "untracked",
+      "sha256": "2966f5a7ccef647fbd37f50dd26f1ef1d97ec96fab99a17814cc7e1128e974e7"
+    },
+    {
+      "path": "apps/api/src/lib/http/abortable-response.ts",
+      "status": "untracked",
+      "sha256": "ca16d7f3a96e317c819ea4d15d06058d405711da524977cddb954211b1ebf269"
+    },
+    {
+      "path": "apps/api/src/lib/http/realtime-socket-budget.test.ts",
+      "status": "untracked",
+      "sha256": "8c0dd97f3a6a6427b013d2ebecf05821bbad6594910bedf7f8eed64571dde584"
+    },
+    {
+      "path": "apps/api/src/lib/http/realtime-socket-budget.ts",
+      "status": "untracked",
+      "sha256": "fb30ad11c03d99d6c2b9f096039a62d5366ef9f1f5a6b0f60059fa43d07d5205"
+    },
+    {
+      "path": "apps/api/src/lib/process/pending-work.ts",
+      "status": "untracked",
+      "sha256": "c52569506a11a1db12ea1c180dbea8e163999605066f619dc062d772b0c46df1"
+    },
+    {
+      "path": "apps/api/src/lib/process/run-command.test.ts",
+      "status": "untracked",
+      "sha256": "e0d612411c5ead91d5d6792e564650064209c674ea47e07bc948a4203dee8208"
+    },
+    {
+      "path": "apps/api/src/lib/process/run-command.ts",
+      "status": "untracked",
+      "sha256": "b37694a2ac913ae61b1a1b93d341fda9c50477ace3afaf2af5e0786e53024774"
+    },
+    {
+      "path": "apps/api/src/modules/agent/core/runtime/llm-stream.test.ts",
+      "status": "modified",
+      "sha256": "ec561ef766ec8003e7e3a2287b9787c79b0ac677bcd6c10b8f1e43a3bf0c6b72"
+    },
+    {
+      "path": "apps/api/src/modules/agent/core/runtime/messages.ts",
+      "status": "modified",
+      "sha256": "b80fa49b66275242ac007b924020eddcf3893308001148b1e1e24af771d2b343"
+    },
+    {
+      "path": "apps/api/src/modules/agent/core/runtime/protocol-completion.test.ts",
+      "status": "modified",
+      "sha256": "6a98597884e55b4b3de7aa84e5e3d817db5a9df0ac369949e68b9d528b1a1b91"
+    },
+    {
+      "path": "apps/api/src/modules/chat/assistant-run-recovery.ts",
+      "status": "untracked",
+      "sha256": "b7a05ee3181ac6f373a767355a236a68b0d46369f5abc89edf0d812c2c9be8ec"
+    },
+    {
+      "path": "apps/api/src/modules/chat/assistant-run-staleness.test.ts",
+      "status": "modified",
+      "sha256": "94a15e6b9a99cbe971eb1431209aab3cc2150134e46657571b4efbcaa0fa56f1"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat-attachment-reader.ts",
+      "status": "modified",
+      "sha256": "d03db15316a7f14cd25ba3b973820efa714f580c60fc956c0dbda2b4ae4b5115"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat-crash-recovery.integration.test.ts",
+      "status": "untracked",
+      "sha256": "e92783b4cf86cb2584f86d8976e0e21540a021e6d99258afbc86c566937bd305"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat-document-storage.test.ts",
+      "status": "untracked",
+      "sha256": "902b24aed6f351a450cd072c4beb6cb07d23d75d4140153565ef7d14e2c37206"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat-error-classifier.ts",
+      "status": "modified",
+      "sha256": "9b3195fb61918ccc58ac07bea092c2801eaf91e5bdf8970ab49f4076e392f993"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat-event-bus.ts",
+      "status": "modified",
+      "sha256": "44e62401888272b906eb54e50799b2cb834c47e1ff2e7268b6dd5c9d3aa7344e"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat-reliability.integration.test.ts",
+      "status": "modified",
+      "sha256": "e1f4aec81b39028f0b3e034d35ab6e3e0cc1d705e93b7cab6ed12dbf482ad9dc"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat-step-events.test.ts",
+      "status": "untracked",
+      "sha256": "79df7fbbcbf85a89b7bc573e09d28bd89d76755206b5ba0527b65f689f458650"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat-stream.test.ts",
+      "status": "untracked",
+      "sha256": "9fe470d1a2bb323a2d6c2030b984db5d05fadd6f11b7ad0cdaa01cc020b61994"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat.drizzle-repository.ts",
+      "status": "modified",
+      "sha256": "ad8b2d0a25d57949d7e4446bd7c1f20de3e1fb96cb1f3dbf431e77aad1ea6469"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat.pagination.integration.test.ts",
+      "status": "untracked",
+      "sha256": "236d0afce5cc4a0c3e6b8f6ffd4122c2d2658684c0100440739870b72b503eff"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat.repository.ts",
+      "status": "modified",
+      "sha256": "80cd8d9df8e417f1288cfa995a0b5954ba47fdf0dc3166ece0d4572f4a796659"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat.routes.test.ts",
+      "status": "modified",
+      "sha256": "4c363b668c91eb309633645b81a865043705cf98137a3e8b79d3f64eeddfb141"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat.routes.ts",
+      "status": "modified",
+      "sha256": "1e2fed905342df24493e4715f7b8a5bb6318c303fbf246847cc9359d86b2c159"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat.service.test.ts",
+      "status": "modified",
+      "sha256": "6c43febe83b726a04e3caf536c2158f90c708e37d24adba795a5c2efe854934e"
+    },
+    {
+      "path": "apps/api/src/modules/chat/chat.service.ts",
+      "status": "modified",
+      "sha256": "7103bd614b781fce76a3f8deed53d9878ba55968b70c9cd551d30e55d9538f90"
+    },
+    {
+      "path": "apps/api/src/modules/chat/coalescing-step-writer.test.ts",
+      "status": "untracked",
+      "sha256": "b36a2a6c50e78aa8e5e2785fd15434af2e99a94a2702f670b287589f2afbce49"
+    },
+    {
+      "path": "apps/api/src/modules/chat/coalescing-step-writer.ts",
+      "status": "untracked",
+      "sha256": "43c27ca603d1489e2478d1a1032b2f79f2a93e21760fa7e54b291a2a4d33b4ca"
+    },
+    {
+      "path": "apps/api/src/modules/chat/live-chat-stream.ts",
+      "status": "untracked",
+      "sha256": "e0222e665a3b9109401c823ccb4b9a5d9c799a4364e3270dba15aa871a2f2759"
+    },
+    {
+      "path": "apps/api/src/modules/collaboration/collaboration.routes.test.ts",
+      "status": "modified",
+      "sha256": "526d3c4fa7344955a9741820fbcb847ba6a645ab5fb879ba45f0292234ad8ebd"
+    },
+    {
+      "path": "apps/api/src/modules/media/attachment-text.drizzle-repository.ts",
+      "status": "untracked",
+      "sha256": "99dfa3967df1aa4d07c512adc975e16f508d5f105af28fe83e58710f6e8fc7ff"
+    },
+    {
+      "path": "apps/api/src/modules/media/attachment-text.repository.ts",
+      "status": "untracked",
+      "sha256": "c27728f2b5dc9609522c231dd12e641ff09a43b4017c5081fe6d0db8ceeb1a31"
+    },
+    {
+      "path": "apps/api/src/modules/media/attachment-texts.integration.test.ts",
+      "status": "untracked",
+      "sha256": "5d26f49e66e5cb24e1392f6eef574c29fe9e551ec681b68ee1b4930fda4c5d98"
+    },
+    {
+      "path": "apps/api/src/modules/media/media-object.service.ts",
+      "status": "modified",
+      "sha256": "58131a08b93393fa9d58277e4c650942ac4626158ad358897c9b7d5900b8f2c3"
+    },
+    {
+      "path": "apps/api/src/modules/media/remote-media-fetcher.ts",
+      "status": "modified",
+      "sha256": "0e27d0d699ac6b26c9767bb0b1e8d113698f85c6e07566ea2d374b38d0d3c7e9"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.test.ts",
+      "status": "modified",
+      "sha256": "6b2518859758762a199e51bd1e6c4b4f7f7c9c56d0d7bdcf137025cf8c8408e3"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/capability/ai-sdk-model-gateway.ts",
+      "status": "modified",
+      "sha256": "38e2f4a3ac557c1872ffa90b70df2af399647acd33567b3ccd8b8d45d0651e2c"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/capability/reference-compaction.test.ts",
+      "status": "untracked",
+      "sha256": "f524e539eabb9945ab8b0733a6a70b8ac42b7bde55a2c9ea274dedaa1a445a53"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/capability/reference-compaction.ts",
+      "status": "untracked",
+      "sha256": "477fb89397b6957457af30ebebd300ba777b187ce24848f5980ed1c8294613d5"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/engine/step-runner.test.ts",
+      "status": "modified",
+      "sha256": "3587c586fd9fb98ca8598fc480e5ce046b6f25afd5413691cc90f43b8e3a6d4a"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/engine/step-runner.ts",
+      "status": "modified",
+      "sha256": "501e17c93417ab17a2336e72f5311e25c4e117a6cbb5b84eb40e4488a924d464"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/process-visibility.ts",
+      "status": "modified",
+      "sha256": "bf3d154e6a4fc13e73eb22a7776dda22c227cd267e5906ad4a2893f6e83fcb85"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/runtime.drizzle-repository.ts",
+      "status": "modified",
+      "sha256": "ed55cbf32304a5780cf49faad594edc3473b0994a424607cc242ac485022d828"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/runtime.repository.ts",
+      "status": "modified",
+      "sha256": "87cbfaacf2362e66b1cbe0174ed0a392addd3d537316476509777b514368c756"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/screenwriting.routes.test.ts",
+      "status": "modified",
+      "sha256": "9efef96f5064abada7fe2665294471b30baa5c09a47b9ac800ef9c0fb3eaa9ea"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/screenwriting.routes.ts",
+      "status": "modified",
+      "sha256": "fa52c8d1a0596e93c369761c3b8510cd7d4b96c6a5c9dc1bbb2322409a51c2d1"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/script-attachment-storage.integration.test.ts",
+      "status": "untracked",
+      "sha256": "58b0ed5e4cd1b81d103ab5f10c28a0c4d2023b224523faaf29e1f8dc4a4f3114"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/script-attachment-storage.ts",
+      "status": "untracked",
+      "sha256": "e4a038182866ec6970f7cd50c90ad64b6a695c9e507ca703ce4eb14168dd5180"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/script-attachments.test.ts",
+      "status": "modified",
+      "sha256": "558ee80a17fd040efd55073ce805d340a1e10a539754cf2559efbea86582ae16"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/script-attachments.ts",
+      "status": "modified",
+      "sha256": "ff7494993ad82c58b3697944a9ee259ab20620ca9ab1447965b77421440d2fb5"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/script-event-stream.test.ts",
+      "status": "untracked",
+      "sha256": "8c2d36c76a19a85dfa982a516be7589608b87bee81e74d47a50e2abe678be8dc"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/script-event-stream.ts",
+      "status": "untracked",
+      "sha256": "1bc7bc409729646d90dfbf3a94c0bf257c4cd488c9f56b8f5f58721b73864a1f"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/services/script-cast.service.ts",
+      "status": "modified",
+      "sha256": "e0fb0a1eaf3422af629ae1df4306926f533bec89909ab1738abbbb9656c68497"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/services/script-llm-trace.service.ts",
+      "status": "modified",
+      "sha256": "c475e584d00a17c5a516ea9165f1c0f52e93f3c8a777d91bacd2ca9f06d9bd49"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/services/script-stages.service.test.ts",
+      "status": "modified",
+      "sha256": "e1bb5867d15ea21bbb901a3e797dc8573c8cfcef3895b2959315dd74ca32fb92"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/services/script-stages.service.ts",
+      "status": "modified",
+      "sha256": "751f89b45c57f526582a9784e741e83c3e861f7756e89b49587400b7bf1a810f"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.integration.test.ts",
+      "status": "modified",
+      "sha256": "9e83fe170580f7747e77218c0b64e2a433a3e0e018d28aba13358e43f1feb31b"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/validation-runtime.drizzle-repository.ts",
+      "status": "modified",
+      "sha256": "b2f61f6109b8403054e7c5fd81a78e3c310e8923eb5c760872f081255683f35e"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/validation-runtime.repository.ts",
+      "status": "modified",
+      "sha256": "2d972717f6041c44ecf70eeacc06e896cc2ededb7875f9b2b8602659d23122d2"
+    },
+    {
+      "path": "apps/api/src/modules/screenwriting/validation/defaults.ts",
+      "status": "modified",
+      "sha256": "3e3bda8458b4c2a8b344ad1259cc1b33b20ae44ebdc927259d789b4cb9db66ae"
+    },
+    {
+      "path": "apps/api/src/modules/series/studio-operations.service.ts",
+      "status": "modified",
+      "sha256": "3f99d2ebb1d3a91be89c38c3c92b11407ea3ab422bf31cf897dea27196265e3e"
+    },
+    {
+      "path": "apps/api/src/modules/storage/storage-lifecycle.service.test.ts",
+      "status": "modified",
+      "sha256": "4fded88c27c21d88490b76f7860a16957a1a7ebfb595662281e13d8ee7859ec3"
+    },
+    {
+      "path": "apps/api/src/modules/storage/storage-lifecycle.service.ts",
+      "status": "modified",
+      "sha256": "4c0ff367b7034d26725b8a5184b1df7333c47aff5cbd4fe1acf8eeb0dc193e46"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/execution-binding.ts",
+      "status": "modified",
+      "sha256": "af4847179237c588a30d9f8cbcc3fdbf912e625c15ba9c2153c547185cda277f"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/lifecycle.ts",
+      "status": "modified",
+      "sha256": "02aed6bc9c8ff2c25c00963e53a39e23c427f08a0c27dd7d2cbb3898988be906"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/models/model-spec.ts",
+      "status": "modified",
+      "sha256": "3176c9b83be3d636e4d51a114ff895fe3af0fb02ddc6485181de673dfe775eeb"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/models/provider-router.ts",
+      "status": "modified",
+      "sha256": "a98ae318e36be27821b31f4f67d2bce27b852b778ec1553e6c3f0a38d9b7d2f9"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/output/output-post-processor.ts",
+      "status": "modified",
+      "sha256": "e7fe969ff1a5d02d187ee4cd2e3609ba7831e27c6353d0e343137a3dbfe0426d"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/output/task-output-finalizer.ts",
+      "status": "modified",
+      "sha256": "32902ca017996ca3991496e69c706d0efe76c76779666d2b92d7eef43b041cf9"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/output/video-frame-generator.ts",
+      "status": "modified",
+      "sha256": "0a319111bb3556f18b7bda88156f6c594bdf49785affa614015fbef1e234948e"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/provider-receipt.ts",
+      "status": "untracked",
+      "sha256": "44b69f58f6f44c81f3bc4709d37cd6ad696f5ce29158f25f82603cf4db5147c9"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/google/common/client.ts",
+      "status": "modified",
+      "sha256": "73eee0c63358eb3780a8a823731f00e6e75f42a7b8b237069b4f9847253584f7"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/google/image/gemini.spec.ts",
+      "status": "modified",
+      "sha256": "8ccab5a160096488b571808592252c966a2248f94a249a105d77b25ebd9159bd"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/google/video/veo.spec.ts",
+      "status": "modified",
+      "sha256": "f98c65cac590b0be88e69ce4a23efd27fa71fae0409172533464c8bb7d33d3f4"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/media-resolving-task-provider.ts",
+      "status": "modified",
+      "sha256": "a07af2cc381cdc202a29f6d2a3830c7e4a1ae90c2c457d964807533e41f13540"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/provider-cancellation.integration.test.ts",
+      "status": "untracked",
+      "sha256": "0418badf5106b4c86f97081fdcc48383e67244d0c3d17ad151c3c932fd012e38"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/provider-control.test.ts",
+      "status": "untracked",
+      "sha256": "13371c841453ffcd1f232716b32adba8cefafcaa521816c0836a8d5655af8a29"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/provider.ts",
+      "status": "modified",
+      "sha256": "1e6a6393d51159fc071003de9e8875522dd796fe3a69a04605bc06ed93d7e484"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/volcengine/common/client.ts",
+      "status": "modified",
+      "sha256": "b0d38a737c21bfd46a61d3cea5a501a52a1f6864bb3219a0168417106eb422fb"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/volcengine/image/seedream-pro.spec.ts",
+      "status": "modified",
+      "sha256": "4f6938b0ff803ebc3ed9c8526e63bc898580d4ed69cfbe827c537990a0b92d01"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/volcengine/image/seedream.spec.ts",
+      "status": "modified",
+      "sha256": "78d6abcb5030bdf2b7de6f2d9eea80c7ffd76ad352c871140c5ba20cf9f29942"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/volcengine/video/seedance-25.spec.ts",
+      "status": "modified",
+      "sha256": "9473d2ec23f821da710c648476ecc46923905e0d44630a6e743f4f5ae3717181"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/providers/volcengine/video/seedance.spec.ts",
+      "status": "modified",
+      "sha256": "343f693d70fa461a8434e4a063fabc47aac9b458cf00d4f5baf6793ab364fa6b"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/tasks.drizzle-repository.test.ts",
+      "status": "modified",
+      "sha256": "bef8fbbdccc8f3d7f6324ce92b73e91d261cf800279d2bd28236c8d613d12029"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/tasks.drizzle-repository.ts",
+      "status": "modified",
+      "sha256": "3f059dd46866883fec0cc2cb85d0a92f4503ea95981766af2c6f9d779e806152"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/tasks.execution.integration.test.ts",
+      "status": "untracked",
+      "sha256": "f11abf8395c1a973ee887f7307995e362dd07f6547b35271cb931e26a393ba60"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/tasks.repository.ts",
+      "status": "modified",
+      "sha256": "9f7993ed221afed6166ef77553cf5973d0e6815195c2cdbff131bb308566afd7"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/tasks.service.test.ts",
+      "status": "modified",
+      "sha256": "7e3cddc7ed1ebe1421b67c95bf832083c04099a92df21b8bc7185f70c9919a16"
+    },
+    {
+      "path": "apps/api/src/modules/tasks/tasks.service.ts",
+      "status": "modified",
+      "sha256": "4270a41d1baab195c69aedbeefb9c01077e1c13a3e2322693a3ff37a2cd60d10"
+    },
+    {
+      "path": "apps/api/src/modules/workflows/collaboration/workflow-yjs-room.service.test.ts",
+      "status": "modified",
+      "sha256": "ac03beaeaf804b3f452efcbd5eaa6e1f704485ffbdcc8e7ecb06338aaa2fe8f5"
+    },
+    {
+      "path": "apps/api/src/modules/workflows/collaboration/workflow-yjs-room.service.ts",
+      "status": "modified",
+      "sha256": "47638c538c20755d992524a1164199bd3fc2a75c68f35688ba11d3dc11184183"
+    },
+    {
+      "path": "apps/api/src/modules/workflows/repositories/drizzle-workflow-repositories.integration.test.ts",
+      "status": "modified",
+      "sha256": "08ae232b10f4f5fa9fcd0b55af8cf30267ee44ec449950b09de9e1c6b8e8b70c"
+    },
+    {
+      "path": "apps/api/src/modules/workflows/workflow-collaboration.routes.ts",
+      "status": "modified",
+      "sha256": "9451c52a16915ad2a47e628a80ef6b0f4cb0b53b9c4483d5b1da088fcf33107d"
+    },
+    {
+      "path": "apps/api/src/test/app.ts",
+      "status": "modified",
+      "sha256": "236e7471b8845313edf0f1e168193f0c1738c98c801713f9e4174711826adf24"
+    },
+    {
+      "path": "apps/api/src/test/db/run-attachment-migration.ts",
+      "status": "untracked",
+      "sha256": "dac143216d41519a918d92f0de5bcba7c4cc998cf07b318129d797ac8568753b"
+    },
+    {
+      "path": "apps/api/src/test/doubles/chat/fake-chat.repository.ts",
+      "status": "modified",
+      "sha256": "2cd423e70bcaaad1b2b7da81017b4b3bb895c227855c5f98faed0409c7408ff3"
+    },
+    {
+      "path": "apps/api/src/test/doubles/media/fake-attachment-text.repository.ts",
+      "status": "untracked",
+      "sha256": "076a5576e27804780f6a8a12617317fc5d12a185049c9639512c393f60b8905e"
+    },
+    {
+      "path": "apps/api/src/test/doubles/screenwriting/fake-screenwriting-runtime.repository.ts",
+      "status": "modified",
+      "sha256": "37a6ddedc68d3957abdcf52e9709ba1c4d3bcad03bdfa5a68695ccf50d78ef08"
+    },
+    {
+      "path": "apps/api/src/test/doubles/screenwriting/fake-validation-runtime.repository.ts",
+      "status": "modified",
+      "sha256": "ea2452f5daff4d8d0ecd5d76e388ca4760e588148f5dc135616c39440dc3ce6d"
+    },
+    {
+      "path": "apps/api/src/test/doubles/tasks/fake-task.repository.ts",
+      "status": "modified",
+      "sha256": "c94bda59eb04041769e63b0c133b688ec9e1ee97924e7300d204b8a7e29686d8"
+    },
+    {
+      "path": "apps/api/src/test/fixtures/chat-crash-worker.ts",
+      "status": "untracked",
+      "sha256": "43cdffde9dcbdaa7a1ba131c1f9e936c7a6c5e2ec4531a9c4bb3af810c0e640e"
+    },
+    {
+      "path": "apps/api/src/test/offline-isolation.test.ts",
+      "status": "untracked",
+      "sha256": "1787752cc2862e070dd625350e2c35d27f3882c5fe68356ab893495a5fd6abc5"
+    },
+    {
+      "path": "apps/web/src/components/media/DocumentTextPreview.tsx",
+      "status": "modified",
+      "sha256": "0bc13b9024b0277ec4083e2482449bdbe9f5b6542ef2efa1720db3ac17614083"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/api/screenwriting.client.ts",
+      "status": "modified",
+      "sha256": "9c39aa29da9d19b956d2099cf7de6c69210eef00ac6dc2b5702cb64a60f23238"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/components/ScriptMessageAttachments.tsx",
+      "status": "modified",
+      "sha256": "af50fcab413609ebe3b774a04a73969a335f5a8fb5a71cb4d6ba55f9cf88863f"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/components/ScriptRevisionConversation.tsx",
+      "status": "modified",
+      "sha256": "068392728be5a41c5e80f66592e21d41db815efb63d3f3f2a449b73d6dd02c99"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/components/ScriptWorkbenchPage.tsx",
+      "status": "modified",
+      "sha256": "81347f9e150097900b4fa7afac0a43f7c3b6a24df6f4d5618701410f7014369e"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/components/SessionPanel.tsx",
+      "status": "modified",
+      "sha256": "3cb26ea00d7cbd05b7388fb9531773154e65bcbe56c2e11a84e390db239f33ab"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/domain/checkpoint-confirmation.ts",
+      "status": "modified",
+      "sha256": "9da2b191ee184ffd1ec6a4af3d11f00879b3b6e7d4bf16d4524dd84b86abaf81"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/domain/checks-polling.spec.ts",
+      "status": "untracked",
+      "sha256": "9dba42f2f68894e53127838cfc23577241e74bd423e1b0a4ee5c2c9137af5f45"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/domain/checks-polling.ts",
+      "status": "untracked",
+      "sha256": "abc0c4c1f9d816eb64a498fdff8af68e8787195fae1c3fc0fc0a354999d71499"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/domain/step-retry.spec.ts",
+      "status": "modified",
+      "sha256": "4684ea99785836a29756920771865b717cbff1ae569b31aae1aa3906290535ba"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/domain/step-retry.ts",
+      "status": "modified",
+      "sha256": "a3499d8d89191df2f142d490b25b33e53e61447788c8ec3ede223e145dc1d6ed"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/hooks/use-screenwriting.ts",
+      "status": "modified",
+      "sha256": "50a0d297c1b1b3e5c1d6b161ec74dbd20cd010a91cf8bbe31dab5f04c80317d5"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/hooks/use-script-attachments.ts",
+      "status": "modified",
+      "sha256": "791dc73965ee198702c0da46e490a2d90c44195f05de802255b83c59a39fa2a9"
+    },
+    {
+      "path": "apps/web/src/features/screenwriting/hooks/use-script-events.ts",
+      "status": "modified",
+      "sha256": "bacab941f1e2b78f873cd5e282f1be1ba42c490ea2f269f9bce2f28d1344958e"
+    },
+    {
+      "path": "apps/web/src/features/series-studio/domain/stage-action-error.ts",
+      "status": "modified",
+      "sha256": "16c2a92508795534ad965603185eddfe4dbb1ab6ac9e6736241313418ce2e406"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/api/chat-client.ts",
+      "status": "modified",
+      "sha256": "45793aba693822aee24d094c3e2db3c6146315e4b42157b875802d43a5df548a"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/api/chat-ws.spec.ts",
+      "status": "modified",
+      "sha256": "cd6d38ab9a92e9a0b738037bf3ab731ab94b778418d208b32b42a99f16b574ea"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/api/use-agent-chat-events.ts",
+      "status": "modified",
+      "sha256": "1452648dc1679470ba0722763befeb96bc04a7f41ab2869baa96835b7d924b4e"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/components/AgentMessageBubble.tsx",
+      "status": "modified",
+      "sha256": "f3bebfd4cd326265d055b18f352d52ef88e29f2561944b6209b5aa51610f2403"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/components/AgentMessageCard.tsx",
+      "status": "modified",
+      "sha256": "df003d3500caaa9c8881a5d3d7026220d15cd468b9aaf14ff7b9910bb8c7d78c"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/components/ChatDocumentAttachment.tsx",
+      "status": "untracked",
+      "sha256": "8de5580bd59761aa3d91c9910b70bf7421f72f059a80faa7f7d3c968ce170a3d"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-error-message.spec.ts",
+      "status": "modified",
+      "sha256": "d413c9b15dc069680b7e4ce7894f9f7d262a42450801111cdae4035014823510"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-error-message.ts",
+      "status": "modified",
+      "sha256": "a14ac063f00f5c823450f4f03b4839aa1df59e46f6335abdb4a55cfbf97100f1"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-message-cache.spec.ts",
+      "status": "modified",
+      "sha256": "36bb539424cb66735be3dcad288361aacdd9e97ef4e72ca2031abd58470c8906"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-message-cache.ts",
+      "status": "modified",
+      "sha256": "9e3cb31aa00df052579cccfac64c7a198b4cc74fc11acada1436efd829a1c836"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-stream-consumer.spec.ts",
+      "status": "untracked",
+      "sha256": "3c1876d01796ee9b51609d65d0e07eb3205182d2bc29657e461b6127f6af1219"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/domain/chat-stream-consumer.ts",
+      "status": "untracked",
+      "sha256": "9ed2d80ec89a221e1b5b917af811f38916781b87feaada23499f16292ee01ad1"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/plan/run-timeline-store.spec.ts",
+      "status": "modified",
+      "sha256": "bdc57fbda5fcad3743344b9f6f3d10fd5cb859019ebd4c975e5bf69c718a370f"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/agent-chat/plan/run-timeline-store.ts",
+      "status": "modified",
+      "sha256": "b1125b0802e3f47fcb7de928bfcbf4f64da42c7aab921e5babdacf3e39a1dd23"
+    },
+    {
+      "path": "apps/web/src/features/workflow-canvas/sync/use-workflow-event-stream.ts",
+      "status": "modified",
+      "sha256": "6b76e28320d0577b14afe7d1fec213c96a7d319f64e142deb892346257f8bd78"
+    },
+    {
+      "path": "apps/web/src/lib/realtime-reconnect.spec.ts",
+      "status": "untracked",
+      "sha256": "1084404fae43c57c85c91f669fb902f954faf3f30f7425a57f6f8547c7b9d46b"
+    },
+    {
+      "path": "apps/web/src/lib/realtime-reconnect.ts",
+      "status": "untracked",
+      "sha256": "862a82345b8e93aa88b2557530b2511dea55aad7f89c95df8c6f77723eab02a5"
+    },
+    {
+      "path": "apps/web/src/test/chat-attachment-browser.fixture.tsx",
+      "status": "untracked",
+      "sha256": "7fd3fe4eb67954313203c07229b2da570d44326ffbf72011ebcc8817e13c53ba"
+    },
+    {
+      "path": "apps/web/src/test/chat-step-browser.fixture.tsx",
+      "status": "untracked",
+      "sha256": "8525827a6314e0bd0bf106333afc627f9815ab50b5c54b6d32cdbd9907ac4c26"
+    },
+    {
+      "path": "apps/web/src/test/chat-stream-browser.fixture.tsx",
+      "status": "untracked",
+      "sha256": "55ae7fbb67341be39019e5790335ff5ce1a6aa7d632728f3750b8dd172c5e698"
+    },
+    {
+      "path": "apps/web/src/test/realtime-browser.fixture.tsx",
+      "status": "untracked",
+      "sha256": "c4c3490cf841f8f2453d9b452e7f870ad816a67bd983f77d9197fafd63031dd6"
+    },
+    {
+      "path": "apps/web/src/test/script-attachment-browser.fixture.tsx",
+      "status": "untracked",
+      "sha256": "32adeeb126f2816891b65f70298b3cfff4cd194249724dee4fa8062d673d0b24"
+    },
+    {
+      "path": "apps/web/src/test/script-checks-browser.fixture.tsx",
+      "status": "untracked",
+      "sha256": "fdc5d9a50c460e93d3bcc4c0eb52577e9b19a81d95bb7afbaba4d0dcfd6a1980"
+    },
+    {
+      "path": "docs/performance/evidence/chat-attachment-browser.json",
+      "status": "untracked",
+      "sha256": "da7591bc7dfc7815dce2d0364c13242300d6b8b1249814c8eee7e9b349fd73d0"
+    },
+    {
+      "path": "docs/performance/evidence/chat-step-browser.json",
+      "status": "untracked",
+      "sha256": "81fcfeb4db9fd4210e9ed398d96a4874f29f06391e8cab2fc3540f0f37f1f7f8"
+    },
+    {
+      "path": "docs/performance/evidence/chat-stream-browser.json",
+      "status": "untracked",
+      "sha256": "f562e00753a58b831dfbef7dee74bbdb008474ca17fe92b13087c1f33b375dde"
+    },
+    {
+      "path": "docs/performance/evidence/development-database-2026-09-26.json",
+      "status": "untracked",
+      "sha256": "4372ae93c747e116ff15ed138e86ed76a3fce2fd917cbcc15848037536c0a48b"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-batch-one-tests.json",
+      "status": "untracked",
+      "sha256": "f743c128ffc33b46c23eeec8c32e5484ce78e182a9069d8e508b3984933741e5"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-chat-attachments-tests.json",
+      "status": "untracked",
+      "sha256": "2f7238ea712bd63612c781d8f5c762e1537ba5fdc9e97d042a1812febd71c4cb"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-chat-recovery-tests.json",
+      "status": "untracked",
+      "sha256": "8743d4c202e993a4ec0da107e52ee567e1a20b3a56bef022dd6e36c92c5f0616"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-chat-steps-tests.json",
+      "status": "untracked",
+      "sha256": "e6ec533aee773e0521f94e22d39c23d7ae6401df9d4f35f5affaeafbaf4f5008"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-chat-stream-tests.json",
+      "status": "untracked",
+      "sha256": "7833c17c224057ea460c5827c75d3c9dbc25b3258f13fdf115ff7cf1f64c1813"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-checks-polling-tests.json",
+      "status": "untracked",
+      "sha256": "7fa8b0faee80b6be48b2c71b7aa8cc5b120f74589e9e41e919971123a57e403a"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-provider-receipts-tests.json",
+      "status": "untracked",
+      "sha256": "f5ea14a2f142b98d502bb490be6e115a87b46df22406fae7578fb93703eefdbe"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-realtime-tests.json",
+      "status": "untracked",
+      "sha256": "89d40ab7891cdf6169c7e84c07612299ff9e30a7af199bc4232e6cb62f37c51e"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-script-attachments-tests.json",
+      "status": "untracked",
+      "sha256": "d376bb50b9210e3fca48265668a6050d9deb511ef0b7ade1ec01e4b74af05d09"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-shutdown-tests.json",
+      "status": "untracked",
+      "sha256": "c04b3b39ccd698b7d5a93ac2260a126a2b2552db949192e1c48f2ddc9de939f0"
+    },
+    {
+      "path": "docs/performance/evidence/implementation-task-abort-tests.json",
+      "status": "untracked",
+      "sha256": "8a55170019620b92d307dee5a9412dd37a6befe15873598ab6218f2a18d9e744"
+    },
+    {
+      "path": "docs/performance/evidence/isolated-diagnostics-2026-09-26.json",
+      "status": "untracked",
+      "sha256": "f7c3e07d3fb4ba814394d3bc72c8491035359f428686e4b433c2e8bb3048b667"
+    },
+    {
+      "path": "docs/performance/evidence/isolated-diagnostics-current.json",
+      "status": "untracked",
+      "sha256": "ebea9eea647e4f0b8cfc3b1813ee860123d670d92ba4f556910cfe115076589e"
+    },
+    {
+      "path": "docs/performance/evidence/mock-load-diagnostic.json",
+      "status": "untracked",
+      "sha256": "fdc6d2692ca8a6eea4657fdc924751df304c8c814411c83202a4f547dcff46a9"
+    },
+    {
+      "path": "docs/performance/evidence/mock-load-full.json",
+      "status": "untracked",
+      "sha256": "5e695b5bdc067903300780d334b4ca34e907ff81d6570a463adbf5fe2d27da40"
+    },
+    {
+      "path": "docs/performance/evidence/mock-load-smoke-initial.json",
+      "status": "untracked",
+      "sha256": "6e38b18addbca9fe5ca01611875cd1a9bd32b4931cec2c8f017283e5db0c97e6"
+    },
+    {
+      "path": "docs/performance/evidence/mock-load-smoke.json",
+      "status": "untracked",
+      "sha256": "9f5550d3dd5fbce44389e66b0b2f50f789151d1dd837dd100b7aaf7b752e5756"
+    },
+    {
+      "path": "docs/performance/evidence/mock-load-source-snapshot.json",
+      "status": "untracked",
+      "sha256": "00e23ba56d7497489ad3aa2b7eb8f2f7dbbfd4819a5bc1a942b8e32291c8918f"
+    },
+    {
+      "path": "docs/performance/evidence/mock-load-verification.json",
+      "status": "untracked",
+      "sha256": "7ca0612a0745e7f81730173dccbb55150e3b06dad3c8e810202c8142ce9634e1"
+    },
+    {
+      "path": "docs/performance/evidence/mock-verification-latest.json",
+      "status": "untracked",
+      "sha256": "9b436fe3140bfe959fd24d1d2b37acab56a5abbb82c6e39e5eec679289ed123d"
+    },
+    {
+      "path": "docs/performance/evidence/production-episode-five-fixed.json",
+      "status": "untracked",
+      "sha256": "1814a6a5150c684873b94574abd6599f2f9fd076081c0e76fe0706481e920596"
+    },
+    {
+      "path": "docs/performance/evidence/production-episode-five-readonly.json",
+      "status": "untracked",
+      "sha256": "b87182ae241168460ebff467ff58d043e07dd0334f911c3c3b8bc82752d2fe56"
+    },
+    {
+      "path": "docs/performance/evidence/production-episode-five-repro.json",
+      "status": "untracked",
+      "sha256": "b75edd39746a609e66b93e8f94d60260f82eb43c129a7128591668ec18c6217b"
+    },
+    {
+      "path": "docs/performance/evidence/realtime-browser-current.json",
+      "status": "untracked",
+      "sha256": "15f3f41f3803cd911913d55186b38ffbfe3390212447599efc3c7537dd4f67ec"
+    },
+    {
+      "path": "docs/performance/evidence/realtime-browser.json",
+      "status": "untracked",
+      "sha256": "cb8f6fbeb4878e807d4b22efdd3b821ead138f2ab9b9bb94b8fd88aa4451f5ab"
+    },
+    {
+      "path": "docs/performance/evidence/script-attachment-browser.json",
+      "status": "untracked",
+      "sha256": "91ff09536417375d49d7e9aabb0ceb640f27153611693d39824bc5fe0bd495b0"
+    },
+    {
+      "path": "docs/performance/evidence/script-checks-browser.json",
+      "status": "untracked",
+      "sha256": "b16c3da8711e9c7de9fb0c4e137e177307c51d18a6711f4502e2bf0ae9e19113"
+    },
+    {
+      "path": "docs/performance/evidence/table-usage-2026-09-26.json",
+      "status": "untracked",
+      "sha256": "366663e0a799d710869672afd464fe7c1392e9c5a9ae9b35f765f88a9ca15332"
+    },
+    {
+      "path": "docs/performance/evidence/test-summary-2026-09-26.json",
+      "status": "untracked",
+      "sha256": "57655b95f99de637f812fec5abcbaf4d76e174dab28415ef2583c83ea9bfea4f"
+    },
+    {
+      "path": "docs/performance/evidence/token-recovery-verification.json",
+      "status": "untracked",
+      "sha256": "0c49c46ab374344340c5e46686668bb2aef452bc7e30cbdd448ea3dce475886b"
+    },
+    {
+      "path": "docs/performance/evidence/websocket-microbench-2026-09-26.json",
+      "status": "untracked",
+      "sha256": "5eedb61988b4665773f2b8af39e851d8511027f158f51ebb2d7f6d0d6e6ae2b2"
+    },
+    {
+      "path": "docs/performance/implementation-runbook.md",
+      "status": "untracked",
+      "sha256": "a3ce17a0c330cf867e646f025c146e7f38d405eee6d49bd8068db4deb4978cbc"
+    },
+    {
+      "path": "docs/performance/implementation-status.md",
+      "status": "untracked",
+      "sha256": "193dab1764a9bd012f3b04f26c5529bb5ec9d2e7ee578e62b889a70652c286ae"
+    },
+    {
+      "path": "docs/performance/mock-load-assessment.md",
+      "status": "untracked",
+      "sha256": "f9883ef9b136cfc832eeb603bb94265bfaaa4fb2f810b170284d9db77ac90434"
+    },
+    {
+      "path": "docs/performance/phase-one-optimization-plan.md",
+      "status": "untracked",
+      "sha256": "a1b9f85290e2fa48caa56e285c89689127a14dc959a8a5b3136183063bd80b35"
+    },
+    {
+      "path": "docs/performance/production-episode-five-diagnosis.md",
+      "status": "untracked",
+      "sha256": "073ad2b0472bb9d3a37af57304313644c8d2f85f4948b9935cc24384992b55b9"
+    },
+    {
+      "path": "docs/performance/production-readiness-2026-09-26.md",
+      "status": "untracked",
+      "sha256": "d824e91893259c4edf61cb0864df1425cafade980f667ff18ba1943693aa5931"
+    },
+    {
+      "path": "docs/performance/token-handling-and-recovery.md",
+      "status": "untracked",
+      "sha256": "609f09345a850a60ccf9609dca03857b9e223fed2dea05c6b8098c210bfa7a52"
+    },
+    {
+      "path": "docs/setup-and-operations.md",
+      "status": "modified",
+      "sha256": "a6c0ff8d3cab754a1c5a8c2442980d75d79c5792493d4d721b95e55c2a404077"
+    },
+    {
+      "path": "packages/contracts/src/modules/chat/chat.schemas.ts",
+      "status": "modified",
+      "sha256": "e289a1164b31419383bf83ac26402c6ab243e5ae7d0c203929ada1b818985fbe"
+    },
+    {
+      "path": "packages/contracts/src/modules/chat/step-event-buffer.ts",
+      "status": "untracked",
+      "sha256": "c73406d830d87b8af182be1c564cad402153af096ea3c6fc4fdc8d4fcc37aa24"
+    },
+    {
+      "path": "packages/contracts/src/modules/chat/stream-text.ts",
+      "status": "untracked",
+      "sha256": "aa2a3101ba3fce6b56b8eabfd1e9735bdf4402acc6228545b98c1d841014fa5e"
+    },
+    {
+      "path": "packages/contracts/src/modules/media/document-text.ts",
+      "status": "modified",
+      "sha256": "f723019f0ca3048bfb88bb8a5cd6562265872e541412cb2ea60bac8c5ba5e6e6"
+    },
+    {
+      "path": "packages/contracts/src/modules/screenwriting/attachment.schemas.ts",
+      "status": "modified",
+      "sha256": "7caa8f878c244f0755e20f98446a8ded8de1b7ca2172f58ec162431b4fd5d973"
+    },
+    {
+      "path": "packages/contracts/src/modules/screenwriting/check.schemas.ts",
+      "status": "modified",
+      "sha256": "a25cf71190b1b1ad815b716377fe9cc772234507ff8928321dc47e8d41292156"
+    },
+    {
+      "path": "packages/contracts/src/modules/screenwriting/run.schemas.ts",
+      "status": "modified",
+      "sha256": "39790f9ebbea48ad49bd011e1bd80e053a518dfd8c0e6ddd56a14a9e9298e6fc"
+    },
+    {
+      "path": "packages/contracts/src/modules/screenwriting/validation-runtime.schemas.ts",
+      "status": "modified",
+      "sha256": "c7d9c25864945b77620678cfb1ee990439c2d25761708c98a666bab9f057b394"
+    },
+    {
+      "path": "packages/contracts/src/schemas/model-call.ts",
+      "status": "modified",
+      "sha256": "b9fa5b5c0588017af96258ad1a901a7a3b938a6cf94b7eea056f5acc9be66b92"
+    },
+    {
+      "path": "packages/i18n/messages/en.json",
+      "status": "modified",
+      "sha256": "367ded4ce3e2316c01d4dfc5a4a855a26bb266fa60b4a8104ea6a5022f7b74fe"
+    },
+    {
+      "path": "packages/i18n/messages/zh-Hans.json",
+      "status": "modified",
+      "sha256": "3f86eef9a416c6d407e622a8aa1f0da0bb95a709025e1640104b8f818b31bb8b"
+    },
+    {
+      "path": "packages/i18n/src/api-errors.ts",
+      "status": "modified",
+      "sha256": "b2f3edead7d7b622911c647b8f6d74b78c0640072960e0d4bd21a221f32a21d1"
+    },
+    {
+      "path": "scripts/docker/start.ts",
+      "status": "modified",
+      "sha256": "81f0eddc813ccce4458e30a36ded2223b71a2e48b21936c7dcdc7ddb383faa64"
+    },
+    {
+      "path": "scripts/performance/chat-attachment-browser.ts",
+      "status": "untracked",
+      "sha256": "5ea23616579e07211bbfc4474fa7d6f84060bd10b02e04cf3c6ed8a263b0c598"
+    },
+    {
+      "path": "scripts/performance/chat-step-browser.ts",
+      "status": "untracked",
+      "sha256": "fd7d2bf8b453991025a44f049a4dd112623ecb8ba0ea0639214c5b79900679d8"
+    },
+    {
+      "path": "scripts/performance/chat-stream-browser.ts",
+      "status": "untracked",
+      "sha256": "fd40bdb34aa2e07794423876d544e5aab0d0db2742f0f564e5a7e81548ed978a"
+    },
+    {
+      "path": "scripts/performance/episode-five-readonly.sql",
+      "status": "untracked",
+      "sha256": "91e8a15a402b187a180cb897c2da647b6f65334f9701409d6ae50efbbec16595"
+    },
+    {
+      "path": "scripts/performance/episode-five-repro.ts",
+      "status": "untracked",
+      "sha256": "6cac568cb69ec8cd5d861a43b8173043c3bfd8e9dc5252eb64ae9679cde03994"
+    },
+    {
+      "path": "scripts/performance/isolated-diagnostics.ts",
+      "status": "untracked",
+      "sha256": "9a2c7aa80bfc4fedbcc91205fbb3c271e1bb6d1836b0b908d0f522fbf18ff400"
+    },
+    {
+      "path": "scripts/performance/mock-load.ts",
+      "status": "untracked",
+      "sha256": "a7d7bdd8ba1679005df5d47adb8017513bf48016c034c419a2b0782779854dad"
+    },
+    {
+      "path": "scripts/performance/mock-load/README.md",
+      "status": "untracked",
+      "sha256": "3192fb66bc1b505f11e675436ae7efb5d744ed518f272f08bd34623edf560cc3"
+    },
+    {
+      "path": "scripts/performance/mock-load/metrics.ts",
+      "status": "untracked",
+      "sha256": "ab232a3f2b8d4d7ec55a6d02cd0952f1e2bee35d795686a06792ae41acf48383"
+    },
+    {
+      "path": "scripts/performance/mock-load/server.ts",
+      "status": "untracked",
+      "sha256": "622ccd49940ebf13164108445303faea196f4ab251f62405ea7fe35920226bc6"
+    },
+    {
+      "path": "scripts/performance/read-only-audit.ts",
+      "status": "untracked",
+      "sha256": "df2ec54364c7224b53360b41e4039101778c938122c57ce79d070406e319cfca"
+    },
+    {
+      "path": "scripts/performance/realtime-browser.ts",
+      "status": "untracked",
+      "sha256": "6d9d6219247d1f8d3cd2140edace4768c3266ac5893aee1a318fd61f627b96fa"
+    },
+    {
+      "path": "scripts/performance/script-attachment-browser.ts",
+      "status": "untracked",
+      "sha256": "9bafe81fcfdcee62dd87197a463ff3eddfc3a1cf0752ab953644147b912e39da"
+    },
+    {
+      "path": "scripts/performance/script-checks-browser.ts",
+      "status": "untracked",
+      "sha256": "b3021482e04a02aea8ba52e429e59f830af42188338cca65f0692bc695ded840"
+    },
+    {
+      "path": "scripts/performance/table-usage.py",
+      "status": "untracked",
+      "sha256": "8bd76407fc299a6e7962fb1d334df998f7d4de93deb9ec03b83875bc04ecdde0"
+    },
+    {
+      "path": "scripts/performance/websocket-microbench.ts",
+      "status": "untracked",
+      "sha256": "256adf2f701be9918d61fe8dec8de55fa0d37ae4b685e688fb19a75067d702d7"
+    },
+    {
+      "path": "scripts/test-offline.py",
+      "status": "untracked",
+      "sha256": "f12b9b8c85cf21590380b42fc7295344e0f82e4fc7f5cb066fa1343d2b77113f"
+    }
+  ]
+}

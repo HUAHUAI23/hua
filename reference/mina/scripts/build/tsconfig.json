@@ -1,0 +1,6 @@
+{
+  "extends": "../../packages/typescript-config/bun.json",
+  "compilerOptions": { "types": ["bun"], "noEmit": true, "composite": false, "allowImportingTsExtensions": true },
+  "include": ["./*.ts", "../docker/*.ts"],
+  "references": [{ "path": "../../packages/contracts" }]
+}

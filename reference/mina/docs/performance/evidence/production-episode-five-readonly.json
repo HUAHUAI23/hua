@@ -1,0 +1,515 @@
+{
+  "scope": "One script, stage 3 step 6; metadata and counts only; no model requests or database writes",
+  "stage": {
+    "step": 6,
+    "stage": 3,
+    "status": "awaiting_checkpoint",
+    "cursorTo": 5,
+    "updatedAt": "2026-09-27T08:31:39.877+00:00",
+    "cursorFrom": 1,
+    "pauseReason": "runtime_error",
+    "generationRoundId": "generation_round_fac422f3-7c8e-4a9c-ac86-3c3f6b6a7ef3"
+  },
+  "rounds": [
+    {
+      "id": "generation_round_4860598a-26a6-4f66-8234-45f9aeb08f49",
+      "status": "completed",
+      "targets": [
+        {
+          "status": "complete",
+          "episode": 1,
+          "inputHash": "e257143ad5c9a804e296479e9c05ecd8ea71f7ddcb4aa77b58a518bcf781d806",
+          "characters": 2527,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 2,
+          "inputHash": "d2cb1a12bcced3819010ef3ddbbfff1814f15505d5d7071f1a97325d18392dbc",
+          "characters": 1777,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 3,
+          "inputHash": "67619dde2076c83186b93a1c4debd3e8d03b0196f533a9b286b1dd51577813d9",
+          "characters": 3682,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 4,
+          "inputHash": "d2d152297ba0963cb14936ab3307c56775372577a7311e23fc86368d310c5d89",
+          "characters": 4523,
+          "reusedFromId": null
+        },
+        {
+          "status": "failed",
+          "episode": 5,
+          "inputHash": "6a5ffe29de5c6baf0ea1a9cbb84fb9af9f4663fa5afb50779ce8f146b3613fe6",
+          "characters": 0,
+          "reusedFromId": null
+        }
+      ],
+      "settings": {
+        "maxAttempts": 1,
+        "roundDeadlineMs": 600000,
+        "maxGenerationTokens": 300000
+      },
+      "createdAt": "2026-09-26T11:27:15.535Z",
+      "inputHash": "2a0fd209785a5d9752dfee2a99bd95682cdbacea173a786bc2fa3c20d4284405",
+      "tokensUsed": 349700
+    },
+    {
+      "id": "generation_round_cae45c57-9141-4e30-9ff0-97ba949eb767",
+      "status": "completed",
+      "targets": [
+        {
+          "status": "complete",
+          "episode": 1,
+          "inputHash": "e257143ad5c9a804e296479e9c05ecd8ea71f7ddcb4aa77b58a518bcf781d806",
+          "characters": 13570,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 2,
+          "inputHash": "d2cb1a12bcced3819010ef3ddbbfff1814f15505d5d7071f1a97325d18392dbc",
+          "characters": 3316,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 3,
+          "inputHash": "67619dde2076c83186b93a1c4debd3e8d03b0196f533a9b286b1dd51577813d9",
+          "characters": 1697,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 4,
+          "inputHash": "d2d152297ba0963cb14936ab3307c56775372577a7311e23fc86368d310c5d89",
+          "characters": 3286,
+          "reusedFromId": null
+        },
+        {
+          "status": "failed",
+          "episode": 5,
+          "inputHash": "6a5ffe29de5c6baf0ea1a9cbb84fb9af9f4663fa5afb50779ce8f146b3613fe6",
+          "characters": 0,
+          "reusedFromId": null
+        }
+      ],
+      "settings": {
+        "maxAttempts": 1,
+        "roundDeadlineMs": 600000,
+        "maxGenerationTokens": 300000
+      },
+      "createdAt": "2026-09-26T11:28:23.406Z",
+      "inputHash": "2a0fd209785a5d9752dfee2a99bd95682cdbacea173a786bc2fa3c20d4284405",
+      "tokensUsed": 358591
+    },
+    {
+      "id": "generation_round_58a62ec5-b338-4d5f-a4cf-dd9802d80c65",
+      "status": "completed",
+      "targets": [
+        {
+          "status": "complete",
+          "episode": 1,
+          "inputHash": "e257143ad5c9a804e296479e9c05ecd8ea71f7ddcb4aa77b58a518bcf781d806",
+          "characters": 14625,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 2,
+          "inputHash": "d2cb1a12bcced3819010ef3ddbbfff1814f15505d5d7071f1a97325d18392dbc",
+          "characters": 4029,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 3,
+          "inputHash": "67619dde2076c83186b93a1c4debd3e8d03b0196f533a9b286b1dd51577813d9",
+          "characters": 5688,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 4,
+          "inputHash": "d2d152297ba0963cb14936ab3307c56775372577a7311e23fc86368d310c5d89",
+          "characters": 2879,
+          "reusedFromId": null
+        },
+        {
+          "status": "failed",
+          "episode": 5,
+          "inputHash": "6a5ffe29de5c6baf0ea1a9cbb84fb9af9f4663fa5afb50779ce8f146b3613fe6",
+          "characters": 0,
+          "reusedFromId": null
+        }
+      ],
+      "settings": {
+        "maxAttempts": 1,
+        "roundDeadlineMs": 600000,
+        "maxGenerationTokens": 300000
+      },
+      "createdAt": "2026-09-26T11:30:26.054Z",
+      "inputHash": "2a0fd209785a5d9752dfee2a99bd95682cdbacea173a786bc2fa3c20d4284405",
+      "tokensUsed": 362281
+    },
+    {
+      "id": "generation_round_f174508a-80d9-48ca-9b01-fe799e101fa6",
+      "status": "completed",
+      "targets": [
+        {
+          "status": "complete",
+          "episode": 1,
+          "inputHash": "e257143ad5c9a804e296479e9c05ecd8ea71f7ddcb4aa77b58a518bcf781d806",
+          "characters": 2498,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 2,
+          "inputHash": "d2cb1a12bcced3819010ef3ddbbfff1814f15505d5d7071f1a97325d18392dbc",
+          "characters": 3640,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 3,
+          "inputHash": "67619dde2076c83186b93a1c4debd3e8d03b0196f533a9b286b1dd51577813d9",
+          "characters": 1846,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 4,
+          "inputHash": "d2d152297ba0963cb14936ab3307c56775372577a7311e23fc86368d310c5d89",
+          "characters": 2684,
+          "reusedFromId": null
+        },
+        {
+          "status": "failed",
+          "episode": 5,
+          "inputHash": "6a5ffe29de5c6baf0ea1a9cbb84fb9af9f4663fa5afb50779ce8f146b3613fe6",
+          "characters": 0,
+          "reusedFromId": null
+        }
+      ],
+      "settings": {
+        "maxAttempts": 1,
+        "roundDeadlineMs": 600000,
+        "maxGenerationTokens": 300000
+      },
+      "createdAt": "2026-09-26T11:32:00.721Z",
+      "inputHash": "2a0fd209785a5d9752dfee2a99bd95682cdbacea173a786bc2fa3c20d4284405",
+      "tokensUsed": 348250
+    },
+    {
+      "id": "generation_round_2c4e3882-52a5-4bfc-8894-d3fdfb3b883b",
+      "status": "completed",
+      "targets": [
+        {
+          "status": "complete",
+          "episode": 1,
+          "inputHash": "e257143ad5c9a804e296479e9c05ecd8ea71f7ddcb4aa77b58a518bcf781d806",
+          "characters": 2974,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 2,
+          "inputHash": "d2cb1a12bcced3819010ef3ddbbfff1814f15505d5d7071f1a97325d18392dbc",
+          "characters": 2073,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 3,
+          "inputHash": "67619dde2076c83186b93a1c4debd3e8d03b0196f533a9b286b1dd51577813d9",
+          "characters": 3443,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 4,
+          "inputHash": "d2d152297ba0963cb14936ab3307c56775372577a7311e23fc86368d310c5d89",
+          "characters": 2860,
+          "reusedFromId": null
+        },
+        {
+          "status": "failed",
+          "episode": 5,
+          "inputHash": "6a5ffe29de5c6baf0ea1a9cbb84fb9af9f4663fa5afb50779ce8f146b3613fe6",
+          "characters": 0,
+          "reusedFromId": null
+        }
+      ],
+      "settings": {
+        "maxAttempts": 1,
+        "roundDeadlineMs": 600000,
+        "maxGenerationTokens": 300000
+      },
+      "createdAt": "2026-09-26T11:33:28.966Z",
+      "inputHash": "2a0fd209785a5d9752dfee2a99bd95682cdbacea173a786bc2fa3c20d4284405",
+      "tokensUsed": 348680
+    },
+    {
+      "id": "generation_round_e13c5e6b-6f4b-4e4c-b1e9-94a460fc9ce9",
+      "status": "completed",
+      "targets": [
+        {
+          "status": "complete",
+          "episode": 1,
+          "inputHash": "e257143ad5c9a804e296479e9c05ecd8ea71f7ddcb4aa77b58a518bcf781d806",
+          "characters": 13009,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 2,
+          "inputHash": "d2cb1a12bcced3819010ef3ddbbfff1814f15505d5d7071f1a97325d18392dbc",
+          "characters": 2919,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 3,
+          "inputHash": "67619dde2076c83186b93a1c4debd3e8d03b0196f533a9b286b1dd51577813d9",
+          "characters": 2863,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 4,
+          "inputHash": "d2d152297ba0963cb14936ab3307c56775372577a7311e23fc86368d310c5d89",
+          "characters": 1794,
+          "reusedFromId": null
+        },
+        {
+          "status": "failed",
+          "episode": 5,
+          "inputHash": "6a5ffe29de5c6baf0ea1a9cbb84fb9af9f4663fa5afb50779ce8f146b3613fe6",
+          "characters": 0,
+          "reusedFromId": null
+        }
+      ],
+      "settings": {
+        "maxAttempts": 1,
+        "roundDeadlineMs": 600000,
+        "maxGenerationTokens": 300000
+      },
+      "createdAt": "2026-09-26T11:34:30.737Z",
+      "inputHash": "2a0fd209785a5d9752dfee2a99bd95682cdbacea173a786bc2fa3c20d4284405",
+      "tokensUsed": 356891
+    },
+    {
+      "id": "generation_round_8f378a4b-850a-4169-84b5-666d2c7911e0",
+      "status": "completed",
+      "targets": [
+        {
+          "status": "complete",
+          "episode": 1,
+          "inputHash": "e257143ad5c9a804e296479e9c05ecd8ea71f7ddcb4aa77b58a518bcf781d806",
+          "characters": 13241,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 2,
+          "inputHash": "d2cb1a12bcced3819010ef3ddbbfff1814f15505d5d7071f1a97325d18392dbc",
+          "characters": 3493,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 3,
+          "inputHash": "67619dde2076c83186b93a1c4debd3e8d03b0196f533a9b286b1dd51577813d9",
+          "characters": 2838,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 4,
+          "inputHash": "d2d152297ba0963cb14936ab3307c56775372577a7311e23fc86368d310c5d89",
+          "characters": 2847,
+          "reusedFromId": null
+        },
+        {
+          "status": "failed",
+          "episode": 5,
+          "inputHash": "6a5ffe29de5c6baf0ea1a9cbb84fb9af9f4663fa5afb50779ce8f146b3613fe6",
+          "characters": 0,
+          "reusedFromId": null
+        }
+      ],
+      "settings": {
+        "maxAttempts": 1,
+        "roundDeadlineMs": 600000,
+        "maxGenerationTokens": 300000
+      },
+      "createdAt": "2026-09-27T08:05:42.996Z",
+      "inputHash": "2a0fd209785a5d9752dfee2a99bd95682cdbacea173a786bc2fa3c20d4284405",
+      "tokensUsed": 359269
+    },
+    {
+      "id": "generation_round_fac422f3-7c8e-4a9c-ac86-3c3f6b6a7ef3",
+      "status": "paused",
+      "targets": [
+        {
+          "status": "complete",
+          "episode": 1,
+          "inputHash": "e257143ad5c9a804e296479e9c05ecd8ea71f7ddcb4aa77b58a518bcf781d806",
+          "characters": 11407,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 2,
+          "inputHash": "d2cb1a12bcced3819010ef3ddbbfff1814f15505d5d7071f1a97325d18392dbc",
+          "characters": 4163,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 3,
+          "inputHash": "67619dde2076c83186b93a1c4debd3e8d03b0196f533a9b286b1dd51577813d9",
+          "characters": 3690,
+          "reusedFromId": null
+        },
+        {
+          "status": "complete",
+          "episode": 4,
+          "inputHash": "d2d152297ba0963cb14936ab3307c56775372577a7311e23fc86368d310c5d89",
+          "characters": 4314,
+          "reusedFromId": null
+        },
+        {
+          "status": "failed",
+          "episode": 5,
+          "inputHash": "6a5ffe29de5c6baf0ea1a9cbb84fb9af9f4663fa5afb50779ce8f146b3613fe6",
+          "characters": 0,
+          "reusedFromId": null
+        }
+      ],
+      "settings": {
+        "maxAttempts": 1,
+        "roundDeadlineMs": 600000,
+        "maxGenerationTokens": 300000
+      },
+      "createdAt": "2026-09-27T08:30:20.584Z",
+      "inputHash": "2a0fd209785a5d9752dfee2a99bd95682cdbacea173a786bc2fa3c20d4284405",
+      "tokensUsed": 359147
+    }
+  ],
+  "totals": {
+    "inputTokens": 2718296,
+    "totalTokens": 2842809,
+    "failedTraces": 8,
+    "outputTokens": 124513,
+    "successCalls": 32,
+    "failureDurationMaxMs": 76,
+    "failureDurationMinMs": 50
+  },
+  "scriptId": "script_7038bd68-bfe4-458f-a817-3a7182245bff",
+  "observedAt": "2026-09-27T08:32:27.091533+00:00",
+  "databaseVersion": "16.4 (Ubuntu 16.4-1.pgdg22.04+1)",
+  "databaseReadOnly": "on",
+  "statementTimeout": "5s",
+  "contextFieldSizes": [
+    {
+      "field": "readSections",
+      "json_characters": 109437
+    },
+    {
+      "field": "upstream",
+      "json_characters": 413
+    },
+    {
+      "field": "outputs",
+      "json_characters": 171
+    },
+    {
+      "field": "currentSections",
+      "json_characters": 164
+    },
+    {
+      "field": "execution",
+      "json_characters": 98
+    },
+    {
+      "field": "cursor",
+      "json_characters": 40
+    }
+  ],
+  "sampledStepRunId": "script_step_run_fcb52f06-505f-428e-8506-25ff4547f61c",
+  "sampledCalls": [
+    {
+      "call_no": 1,
+      "error_code": null,
+      "started_at": "2026-09-27T08:05:43.182+00:00",
+      "duration_ms": 33057,
+      "finished_at": "2026-09-27T08:06:16.239+00:00",
+      "input_tokens": 84947,
+      "failure_phase": null,
+      "output_tokens": 10399,
+      "queue_wait_ms": "46",
+      "request_characters": "116481",
+      "response_characters": 13241
+    },
+    {
+      "call_no": 2,
+      "error_code": null,
+      "started_at": "2026-09-27T08:06:16.396+00:00",
+      "duration_ms": 12505,
+      "finished_at": "2026-09-27T08:06:28.901+00:00",
+      "input_tokens": 84945,
+      "failure_phase": null,
+      "output_tokens": 2766,
+      "queue_wait_ms": "34",
+      "request_characters": "116481",
+      "response_characters": 3493
+    },
+    {
+      "call_no": 3,
+      "error_code": null,
+      "started_at": "2026-09-27T08:06:29.054+00:00",
+      "duration_ms": 18921,
+      "finished_at": "2026-09-27T08:06:47.975+00:00",
+      "input_tokens": 84948,
+      "failure_phase": null,
+      "output_tokens": 4074,
+      "queue_wait_ms": "27",
+      "request_characters": "116481",
+      "response_characters": 2838
+    },
+    {
+      "call_no": 4,
+      "error_code": null,
+      "started_at": "2026-09-27T08:06:48.139+00:00",
+      "duration_ms": 12192,
+      "finished_at": "2026-09-27T08:07:00.331+00:00",
+      "input_tokens": 84947,
+      "failure_phase": null,
+      "output_tokens": 2243,
+      "queue_wait_ms": "29",
+      "request_characters": "116481",
+      "response_characters": 2847
+    },
+    {
+      "call_no": 5,
+      "error_code": "Error",
+      "started_at": "2026-09-27T08:07:00.526+00:00",
+      "duration_ms": 76,
+      "finished_at": "2026-09-27T08:07:00.602+00:00",
+      "input_tokens": null,
+      "failure_phase": "transport",
+      "output_tokens": null,
+      "queue_wait_ms": "42",
+      "request_characters": "116481",
+      "response_characters": 0
+    }
+  ]
+}

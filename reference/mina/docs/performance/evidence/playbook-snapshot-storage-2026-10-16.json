@@ -1,0 +1,24 @@
+{
+  "capturedAt": "2026-10-16T14:33:42.219Z",
+  "stages": 4,
+  "polls": 200,
+  "baseline": {
+    "elapsedMs": 1844,
+    "responseBytes": 121082400
+  },
+  "normalized": {
+    "elapsedMs": 301,
+    "responseBytes": 49400
+  },
+  "storage": {
+    "baseline_bytes": "2443120",
+    "normalized_bytes": "610780",
+    "versions": 1,
+    "legacy_bodies": 0
+  },
+  "responseReductionPercent": 99.96,
+  "exactPinnedMethodsVerified": true,
+  "canaryConnections": 0,
+  "realAiCalls": 0,
+  "limitation": "Synthetic method bodies on isolated PostgreSQL. Baseline reads full stage JSON; normalized uses the actual status repository. No production latency or WAL prediction."
+}

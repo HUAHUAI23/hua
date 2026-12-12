@@ -1,0 +1,21 @@
+{
+  "capturedAt": "2026-10-16T12:27:45.998Z",
+  "targetCount": 5,
+  "increments": 64,
+  "charactersPerIncrement": 2048,
+  "finalCharacters": 655360,
+  "saves": 320,
+  "baseline": {
+    "elapsedMs": 6171,
+    "walBytes": 116359408
+  },
+  "normalized": {
+    "elapsedMs": 2523,
+    "walBytes": 949800
+  },
+  "walReductionPercent": 99.18,
+  "exactBodiesVerified": true,
+  "realAiCalls": 0,
+  "canaryConnections": 0,
+  "limitation": "Synthetic deterministic high-entropy text on disposable PostgreSQL. Includes normalized ownership checks and commits; excludes provider latency, replication and concurrent application load. This is not a production capacity benchmark."
+}

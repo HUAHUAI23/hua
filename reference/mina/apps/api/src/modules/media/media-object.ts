@@ -1,0 +1,37 @@
+import type {
+  MediaObject,
+  MediaObjectKind,
+  MediaObjectOrigin,
+  MediaObjectPurpose,
+  MediaObjectRetention,
+  MediaObjectStatus,
+} from '@mina/contracts/modules/media/media-object'
+import { MediaObjectSchema } from '@mina/contracts/modules/media/media-object'
+
+export interface CreateMediaObjectRecordInput {
+  accountId: string
+  bucket: string
+  byteSize: number
+  checksum?: string
+  durationSeconds?: number
+  expiresAt?: string
+  height?: number
+  id: string
+  kind: MediaObjectKind
+  metadata?: Record<string, unknown>
+  mimeType?: string
+  origin: MediaObjectOrigin
+  parentMediaObjectId?: string
+  purpose: MediaObjectPurpose
+  retention: MediaObjectRetention
+  workflowId?: string
+  sourceTaskId?: string
+  sourceTaskResourceId?: string
+  status: MediaObjectStatus
+  storageKey: string
+  url: string
+  width?: number
+}
+
+export { MediaObjectSchema }
+export type { MediaObject, MediaObjectKind, MediaObjectOrigin, MediaObjectPurpose, MediaObjectRetention, MediaObjectStatus }

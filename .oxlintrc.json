@@ -12,6 +12,7 @@
     "builtin": true
   },
   "ignorePatterns": [
+    "reference/**", // Read-only reference code (mina submodule, harness base checkout); never linted.
     "**/lib/**",
     "**/node_modules/**",
     "**/.sessions/**",

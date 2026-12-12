@@ -50,6 +50,7 @@ Electron 主进程（apps/desktop，品牌化后）
       client/                   ← ui-layout、ui-canvas、ui-assets、ui-docs、ui-tasks、ui-cards、ui-settings-*
       cloud/                    ← account、entitlement、llm-cloud、generation-cloud、space（云空间备份引擎）
     scripts/                    ← Hua 自己的检查（品牌、依赖方向、迁移）
+  reference/                    ← 只读参考代码：mina 源码、harness 原始基线（§2.1）
   cloud/                        ← 云端服务（ADR-0010）：从 mina 后端裁剪，pnpm 管理依赖，运行时为 Bun，独立部署
     api/  gateway/  admin/  openapi/
 ```
@@ -58,20 +59,16 @@ Electron 主进程（apps/desktop，品牌化后）
 
 包名使用 `@hua/<name>`，例如 `@hua/canvas`、`@hua/tool-canvas`、`@hua/ui-canvas`。上游包保留 `@deepseek-ai/dsh-*`，不改名（[ADR-0001](adr/0001-fork-harness-in-place.md)）。
 
-### 2.1 两个仓库与本地工作区
+### 2.1 参考代码：`reference/`
 
-| 仓库 | 用途 | 规则 |
+工程师移植时要对照 mina 与 harness 原版代码，这两份代码都在本仓库的 `reference/` 下，**克隆本仓库即可本地阅读，不需要访问其他仓库**：
+
+| 目录 | 内容 | 版本 |
 |---|---|---|
-| `github.com/HUAHUAI23/hua`（私有） | **产品仓库**：harness 硬分叉基线 + `hua/`（我们的代码与文档）+ `cloud/` | 所有开发都在这里 |
-| `github.com/HUAHUAI23/mina`（私有，只读） | **参考仓库**：mina 源码快照（标签 `snapshot/2026-12-12`） | 只读，不在这里开发；移植时对照，移植过来的代码在 hua 中重新声明许可 |
+| `reference/mina/` | mina 源码，直接存放在本仓库中（产品负责人确定的参考基线，不含 git 历史，与 mina 的 GitHub 无关联） | 2026-12-11 确定版本（基于 mina `8eba5577` 并含若干本地改动），不再更新 |
+| `reference/dsh-base/` | harness 原始基线的只读检出，本地生成、不提交（`bash hua/scripts/setup-reference.sh`） | 标签 `base/dsh-0.2.3-alpha.4`（官方提交 `da0d984253`） |
 
-建议每个人的本地目录：
-
-```text
-<工作区>/
-├── hua/     ← 产品仓库
-└── mina/    ← 参考仓库（和 hua 并排，方便 AI 编程助手同时检索）
-```
+规则：只读、不参与构建与检查；移植时把代码复制到 `hua/` 下改写，提交信息注明来源（`Refs: reference/mina/<路径>`）。详见 `reference/README.md`。
 
 ## 3. 分层与依赖规则
 

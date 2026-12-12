@@ -1,0 +1,87 @@
+{
+  "observedAt": "2026-09-26T08:18:48.254Z",
+  "bun": "1.3.11",
+  "scope": "isolated repository diagnostics and synthetic microbenchmarks; no HTTP/auth/real AI; not production capacity",
+  "databasePoolMax": 10,
+  "pagination": {
+    "firstCount": 50,
+    "firstCursor": "m100",
+    "secondCount": 50,
+    "overlap": 49,
+    "newlyLoaded": 1,
+    "firstRange": [
+      51,
+      100
+    ],
+    "secondRange": [
+      50,
+      99
+    ]
+  },
+  "taskLease": {
+    "shortenedLeaseSeconds": 1,
+    "aClaims": [
+      "task-1",
+      "task-2"
+    ],
+    "bClaims": [
+      "task-2"
+    ],
+    "overlappingClaimIds": [
+      "task-2"
+    ],
+    "statusAfterCancellationThenStaleWorkerUpdate": "running"
+  },
+  "sharedProviderBurst": {
+    "attempts": 1000,
+    "heldActive": 4,
+    "elapsedMs": 5044.683882000001,
+    "sqlStatements": 6228,
+    "resultsForRemaining996": {
+      "AI_PROVIDER_TIMEOUT": 199,
+      "AI_PROVIDER_RATE_LIMITED": 797
+    }
+  },
+  "distinctProviderBurst": {
+    "attempts": 1000,
+    "admitted": 1000,
+    "failures": [],
+    "acquireElapsedMs": 5318.878187,
+    "acquireP50Ms": 3263.1743940000015,
+    "acquireP95Ms": 5132.212261000001,
+    "acquireP99Ms": 5261.003675,
+    "acquisitionSqlStatements": 11751,
+    "holdMs": 11000,
+    "holdSqlStatements": 1000,
+    "lostLeases": 0,
+    "processMemory": {
+      "rss": 245051392,
+      "heapTotal": 59765760,
+      "heapUsed": 59001563,
+      "external": 10978827,
+      "arrayBuffers": 2946263
+    }
+  },
+  "jsonb": {
+    "sourceUtf8Bytes": 600000,
+    "source": "deterministic synthetic Chinese characters, not a real document",
+    "measurements": [
+      {
+        "method": "metadata-column",
+        "updates": 100,
+        "totalMs": 509.8451519999944,
+        "p50Ms": 4.322814999999537,
+        "p95Ms": 12.26423099999738,
+        "clusterWalBytes": 16848
+      },
+      {
+        "method": "jsonb-set",
+        "updates": 100,
+        "totalMs": 2178.9155119999778,
+        "p50Ms": 16.442661000000953,
+        "p95Ms": 24.25286699999924,
+        "clusterWalBytes": 65938280
+      }
+    ]
+  }
+}
