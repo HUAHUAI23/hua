@@ -1462,6 +1462,15 @@ importers:
 
   hua/packages/foundation/db:
     dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
       kysely:
         specifier: 0.29.9
         version: 0.29.9

@@ -10,7 +10,12 @@
     },
     "./package.json": "./package.json"
   },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-error": "workspace:^"
+  },
   "dependencies": {
+    "@deepseek-ai/schemastery": "workspace:~",
     "kysely": "0.29.9"
   }
 }

@@ -6,5 +6,11 @@
   },
   "include": [
     "src"
+  ],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/cosmokit" },
+    { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../packages/util/error" }
   ]
 }

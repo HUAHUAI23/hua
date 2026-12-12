@@ -12,8 +12,14 @@ SQLite integers are returned as JavaScript numbers. `node:sqlite` rejects intege
 
 ## Migrations and backups
 
-Modules supply contiguous, increasing migration versions to `open`. DDL and the migration record commit in the same transaction. A database with a newer unsupported module version fails to open. Backups run before migrations and once daily with `VACUUM INTO`, pass `quick_check`, and retain the newest seven files by default. `backupRetention` and `busyTimeoutMs` are configurable.
+Each module registers contiguous migration versions with `ctx.huaDb.registerMigrations(module, migrations)`. Registration immediately applies that module's pending migrations. DDL and its migration record commit in the same transaction. Only registered modules are checked, so disabled modules retain their schema and migration records. A registered module with a newer stored version fails with `HUA_DB_MODULE_TOO_NEW`.
+
+The provider backs up before pending migrations and once daily with `VACUUM INTO`, checks backups with `quick_check`, and retains the newest seven files by default. `backupRetention`, `busyTimeoutMs`, and `backupCheckIntervalMs` are configurable. `openTestDatabase()` creates an isolated temporary database and returns a cleanup function.
 
 ## Syncable records
 
-Use `writeSyncable` for tables registered as cloud-space backups. It commits the row statement and one unique `(entity_type, entity_id, rev)` outbox entry together. Task, cache, log, secret and other runtime-only tables do not use this method.
+Register cloud-space tables with `registerBackupTable`, then call `session.writeSyncable(table, row)` inside `ctx.huaDb.transaction()`. The write sets `created_at`, `updated_at`, `deleted_at`, `rev`, and `origin_device_id`, and inserts a unique `(entity_type, entity_id, rev)` row in `cloud_outbox` in that transaction. `{ id, deleted: true }` writes a tombstone. Task, cache, log, secret and other runtime-only tables do not use this method.
+
+## Known limitations
+
+The provider reports corruption and lists recent backups, but an in-app restore workflow is not implemented. `VACUUM INTO` runs synchronously on the Host thread, so large databases can block the application while backups run. Estimate backup duration against expected database size.
