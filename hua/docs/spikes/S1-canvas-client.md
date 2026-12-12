@@ -14,11 +14,13 @@
 
 ### C2：Yjs 同步通道
 
-采用 harness 的双向 `ctx.remote` Remote stream，复用 Gateway mux 的现有连接，不单独增加 WebSocket。Typert `RemoteStream<Out, In>` 支持 Host downlink 与 Client uplink，Client handle 提供发送、异步迭代与取消。Remote stream item 经 JSON 编码，Yjs update 与 state vector 使用 base64 字符串，不能直接发送 `Uint8Array`。Gateway 默认 uplink inbox 为 256 KiB，downlink outbox 为 1 MiB。
+采用 harness 的双向 `ctx.remote` Remote stream，复用 Gateway mux 的现有连接，不单独增加 WebSocket。Typert `RemoteStream<Out, In>` 支持 Host downlink 与 Client uplink，Client handle 提供发送、异步迭代与取消。Gateway 的 stream 帧使用 JSON，不能携带原生二进制 WebSocket 帧。Typert 仅为 unary 返回值提供 `Uint8Array` codec，Remote stream 的二进制类型会在生成阶段被拒绝。stream 中的 Yjs update 与 state vector 使用 base64 字符串。Gateway 默认 uplink inbox 为 256 KiB，downlink outbox 为 1 MiB。
 
-M1 同步流由 Client 上行 state vector，Host 下行对应差量和后续更新。画布内容写入仍通过 Host canvas 服务，由 Host 验证、持久化并广播。流断开后重开并用 state vector 补齐。离散操作使用普通 `ctx.remote.canvas.*` 方法。同步流不接受 Client 生成的权威 Yjs 更新，避免 Client 绕过 Host 写入服务。
+M1 同步流由 Client 上行 state vector，Host 下行对应差量和后续更新。CNV 同步接口以 `Uint8Array` 交换 Yjs 字节。Host 与 Client 的同步通道适配器负责 Remote 帧的 base64 编解码。画布内容写入通过 Host canvas 服务，由 Host 验证、持久化并广播。流断开后重开并用 state vector 补齐。离散操作使用普通 `ctx.remote.canvas.*` 方法。
 
-基线中的 Remote stream 行为已由 Gateway duplex 测试验证。临时安装 Yjs 13.6.27 后，Y.Doc update 和 state vector 经 JSON/base64 编码再应用到接收端的往返原型通过。它未覆盖真实 Gateway 中的大消息背压。
+基线 Gateway duplex stream 测试确认上行与下行共用 `/api/remote.mux`，stream protocol 将 item 放在 JSON WebSocket 帧中。Typert generator 测试确认 Remote stream 不支持 `Uint8Array`，该类型只支持 unary result。若未来改用原生二进制 stream，需要扩展 Typert stream type/codec、Gateway stream protocol 和 Client carrier，并为大帧另定背压和限额。
+
+用 Yjs 13.6.27 构造 1000 个节点、999 条边的冷画布，包含节点字段、Y.Text 提示词与引用标识，不含媒体字节。权威 Y.Doc 的全量 update 为 510,432 bytes，base64 内容为 680,576 bytes，含 JSON stream item 的 WebSocket 帧为 680,629 bytes。通过本机 Gateway WebSocket 顺序创建 31 份冷镜像，热身样本丢弃后 30 次 state-vector 请求与全量同步中位数为 81.3 ms、P95 为 134.3 ms、最大值为 159.1 ms。每份镜像均校验了节点数、边数和最终 state vector。此测量覆盖 Gateway 流与 Yjs apply，不包含 React 渲染、磁盘读取及媒体缩略图加载。
 
 ### C3：画布主面板
 
@@ -43,8 +45,8 @@ Harness Client 构建会将导入的 CSS 编译为模块元数据样式表。启
 
 | 风险 | 后续验证 |
 |---|---|
-| Remote stream 是消息封装层，需测量高频拖动更新的序列化与背压成本 | CNV-3 测量 1000 节点开画布、state vector 恢复、拖动更新、断线重连 |
-| Remote 默认上行 256 KiB、下行 1 MiB 缓冲，JSON/base64 有额外开销 | CNV-3 基准测量高频小增量和大同步差量，必要时定义分块策略 |
+| 拖动频率下的 JSON/base64 背压尚未测量 | CNV-3 基准覆盖高频小增量、断线重连和队列积压，必要时节流或分块 |
+| Gateway downlink outbox 为 1 MiB，当前实测全量帧约 0.65 MiB | 媒体字节不进入 Y.Doc。随着字段增多监测帧限额；接近限额时分块全量 state |
 | CLI 与 Lightning CSS 已验证，Client 元数据与样式隔离待验证 | 构建最小 Client 包并检查运行时 preflight 与明暗主题 |
 | keyed main 激活时隐藏默认会话右栏 | 验证可复用的会话渲染入口与并排布局组合，再在 F2 Hua Client 中接线 |
 

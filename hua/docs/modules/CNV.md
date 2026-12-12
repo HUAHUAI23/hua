@@ -36,12 +36,18 @@ interface CanvasService {
   describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): CanvasChange[]
 }
 
+interface CanvasSyncSource {
+  syncSince(id: CanvasId, stateVector: Uint8Array): Uint8Array
+}
+
 interface CanvasSyncRemote {
   open(id: CanvasId, clientId: CanvasClientId, signal?: AbortSignal): RemoteStream<CanvasSyncFrame, CanvasSyncFrame>
 }
 ```
 
-全部写操作在 Host 验证完整输入后进入单一事务，并由 `writeNode`、`writeEdge` 写入 Y.Doc。任何一个 op 非法时整批拒绝。Client 通过 apply 提交写入意图。同步流上行传 base64 编码的 Yjs state vector，下行传 Host 生成的 base64 update。Remote stream 丢失后以 state vector 重新同步。普通 `apply` 由 UI、工具、流程节点结果回写共同调用，均需明确 origin。
+全部写操作在 Host 验证完整输入后进入单一事务，并由 `writeNode`、`writeEdge` 写入 Y.Doc。任何一个 op 非法时整批拒绝。普通 `apply` 由 UI、工具、流程节点结果回写共同调用，均需明确 origin。
+
+`CanvasSyncSource` 由 Host provider 实现，state vector、差量和后续已持久化更新均使用 `Uint8Array`。`@hua/canvas-sync` 在收到上行帧时解码 base64 state vector，将结果交给 provider，再将下行更新编码成 base64。Client 通道适配器在应用 Host 更新前解码。SQLite 仍保存原始 Yjs BLOB。Remote stream 丢失后以 state vector 重新同步。
 
 M1 支持 `image_generation`、`text`、`local_upload` 节点及 add/update/remove/connect/disconnect/move ops。分组、接续和 PlanGraph 在后续阶段实现。
 
