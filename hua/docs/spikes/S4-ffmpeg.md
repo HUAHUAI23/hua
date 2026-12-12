@@ -1,10 +1,10 @@
 # S4 · ffmpeg 分发方式
 
-2026-12-12，E4-codex，M0。状态为待 B0、E1 评审，关联 [S4 Issue](https://github.com/HUAHUAI23/hua/issues/14)。
+2026-12-12，E4-codex，M0。分发方案已由 B0 在 [PR #26](https://github.com/HUAHUAI23/hua/pull/26) 批准，正式三平台构建与签名验证由 E1 在 F6 完成，关联 [S4 Issue](https://github.com/HUAHUAI23/hua/issues/14)。
 
 ## 问题与建议
 
-建议桌面端随安装包分发固定版本的 LGPL ffmpeg、ffprobe 及配套库，放在 `extraResources` 的独立目录，交给 B1 的 `ctx.ffmpeg` 解析绝对路径。Host 的媒体服务调用该服务，工具调用 `ctx.mediaDerive`。这条路径支持离线首次抽帧，版本随应用发布与回滚。首次使用下载可以减少安装包，但增加下载失败、代理、离线使用、缓存修复和独立更新的处理成本。macOS 下载后的可执行文件仍需验证签名、公证和隔离属性。分发建议需要 B0 确认，正式构建来源需要 E1 锁定。
+桌面端随安装包分发固定版本的 LGPL shared ffmpeg、ffprobe 及所需动态库，放在 `extraResources` 的独立目录，由 B1 的 `ctx.ffmpeg` 通过显式配置的绝对资源根目录定位。Host 媒体服务调用该服务，工具调用 `ctx.mediaDerive`。离线首次使用可用，版本随应用发布与回滚。首次使用下载会增加网络失败、镜像可用性和完整性校验路径。macOS、Windows 的资源、签名、公证和离线启动验证由 E1 在 F6 的手动 runner 执行。
 
 ## 固定构建与体积
 
@@ -72,8 +72,16 @@ FFmpeg 官方发布源码，不发布可直接用于 Hua 桌面包的三平台�
 | macOS arm64 / x64 | 固定源码分别在 macOS runner 原生构建；暂未找到同来源的 macOS 预编译候选 | `resources/ffmpeg/darwin-arm64/bin/`、`darwin-x64/bin/` | 主进程提供资源根目录，Host 按 `process.arch` 选择目录 |
 | Windows x64 | 固定源码在 Windows runner 构建；当前 BtbN x64 LGPL shared 构建作为候选 | `resources/ffmpeg/win32-x64/bin/ffmpeg.exe`、`ffprobe.exe`，DLL 置于同目录 | 主进程提供的资源根目录下 `ffmpeg/win32-x64/bin/` |
 
-`electron-builder` 的 `extraResources` 会把资源置于安装包的 `resources/`，而不是 `app.asar`。桌面 Host 由 `DesktopHostProcess` 以 Electron Node 模式启动。建议主进程把 `process.resourcesPath` 派生的绝对资源路径显式传给 Host，并配置到 B1 的 `ctx.ffmpeg` 服务，具体参数需由 E1、B0 评审。Host 按 `process.platform`、`process.arch` 解析可执行文件绝对路径，Child process 以绝对路径启动，设置受控 `PATH` 或等效动态库搜索路径，并把候选二进制版本、哈希和功能能力作为启动检查结果。此处是待实现方案，当前没有 Hua `ctx.ffmpeg` 服务或 Electron 应用可用于验证。
+`electron-builder` 的 `extraResources` 会把资源置于安装包的 `resources/`，而不是 `app.asar`。桌面 Host 由 `DesktopHostProcess` 以 Electron Node 模式启动。主进程把 `process.resourcesPath` 派生的绝对资源根目录显式传给 Host，并配置到 B1 的 `ctx.ffmpeg` 服务。Host 使用已配置的目录与目标平台查找可执行文件，子进程以绝对路径启动，并设置受控的动态库搜索路径。运行时版本与构建清单不符时按 `HUA_FFMPEG_UNAVAILABLE` 报错，不探测系统 `PATH`。这些接口与打包验证在 B1 的 F6 实现，目前没有 Hua `ctx.ffmpeg` 服务可用于实测。
 
 Linux 需随包提供所需 `.so` 并确认目标发行版 glibc 下限；macOS 需提供 `.dylib`、正确的 `@rpath`、arm64/x64 签名与公证；Windows 需提供依赖 DLL 并签名 EXE/DLL。macOS 与 Windows 的托管 runner 验证由 E1 在 F6 中实现，仅手动触发，记录资源路径、签名、公证与离线启动结果。B0 已在 Issue #14 确认这些项目可标为「待 F6 验证」，不阻塞 S4 合并。
 
-建议使用 shared build，便于满足 LGPL 对使用者重新链接或替换 LGPL 库的要求。若改用 static build，分发方须额外提供可重链接目标文件和对应源码材料。仅复制两个主程序而遗漏动态库、许可证或对应源码材料不能作为完整分发方案。
+使用 shared build，便于满足 LGPL 对使用者重新链接或替换 LGPL 库的要求。若改用 static build，分发方须额外提供可重链接目标文件和对应源码材料。仅复制两个主程序而遗漏动态库、许可证或对应源码材料不能作为完整分发方案。正式构建若没有必需组件要求 LGPLv3，应优先采用 LGPL 2.1+。若启用 version3，应在发布材料中记录所需组件与采用 LGPLv3 的原因。
+
+## 运行时资源定位
+
+`ctx.ffmpeg` 的配置必须提供 FFmpeg 资源根目录，不在服务内部猜测或扫描安装位置。打包态由桌面主进程从 Electron 的 `process.resourcesPath` 派生 `ffmpeg/<platform>-<arch>` 绝对目录并传入 Host；目录中包含 `bin/ffmpeg`、`bin/ffprobe` 与平台所需动态库。`extraResources` 将资源放在 `resources/ffmpeg/<platform>-<arch>/`，不放进 `app.asar`。
+
+开发态由 `prepare` 脚本下载已固定版本的构建到 `apps/desktop/.desktop-build/targets/<target>/ffmpeg/`，校验配置中记录的 SHA-256 后再解压。构建清单固定版本、下载地址、预期哈希与许可版本，不能使用可变的 `latest` 资源。正式发布仍由 E1 在 F6 从固定源码提交构建三平台资源。
+
+启动检查验证配置目录、两个可执行文件、版本与哈希。任一项缺少或不匹配时，`ctx.ffmpeg` 尽早报告 `HUA_FFMPEG_UNAVAILABLE`，错误包含资源路径与预期版本，依赖该服务的媒体能力标记为不可用。任何情况下都不回退到系统 `PATH` 中的 ffmpeg，避免开发者机器与用户安装包运行不同二进制。
