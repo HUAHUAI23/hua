@@ -1,0 +1,117 @@
+# 12 · GitHub 协作规范（共用一个账号）
+
+> 适用于所有人（B0 与 E1–E4）。配置文件的样板在 [templates/github/](templates/github/)，F6 时放进仓库的 `.github/` 与 `hua/scripts/`。
+> 核心思路：**GitHub 账号是共用的，但每一次提交、每一个 PR、每一次审查都能对应到具体的人和具体的任务**。
+
+---
+
+## 1. 共用账号带来的限制，以及怎么弥补
+
+| 限制 | 弥补 |
+|---|---|
+| GitHub 上所有提交都显示为同一个账号 | 每个人在本机设置自己的 `user.name`（工程师 ID）；**每个人用自己的 SSH 密钥签名提交**，CI 校验签名与工程师 ID 一致 |
+| PR 作者不能批准自己的 PR，同账号的「Approve」不能用 | 用 `/approve <工程师ID>` 评论代替，由 `review-gate` 检查作为必需的状态检查（§7） |
+| 账号密码共用，有人离开时风险大 | **不共享密码**：账号密码与 2FA 只由账号所有者（产品负责人）保管；每个人只在账号上登记自己的 SSH 密钥（标题写工程师 ID），离开时单独删除 |
+| GitHub 审计日志区分不了人 | 以签名提交、提交 trailer 和周报为准 |
+
+> 如果以后条件允许，改为 GitHub 组织 + 每人一个账号会更好；本文的提交与任务规范仍然适用。
+
+## 2. 身份：工程师 ID
+
+- **角色 ID** 跟着工程块走，人换了角色 ID 不变：`B0`、`E1`、`E2`、`E3`、`E4`。
+- **工程师 ID** = 角色 ID + 姓名拼音，例如 `E2-zhangsan`。人员更换时只换后半段（`E2-lisi`），历史记录仍然可以按角色追溯。
+- 登记在 `.github/engineers.yml`（ID、姓名、负责的工程块、SSH 签名公钥、起止日期），变更需要 B0 批准。
+- B0 当前由 Claude 担任，工程师 ID 为 `B0-claude`；B0 的提交还会带上 `Co-Authored-By: Claude …` trailer。
+
+**每个人在自己电脑上执行一次**：
+
+```bash
+git config user.name  "E2-zhangsan"
+git config user.email "<共用账号的 noreply 邮箱>"
+git config gpg.format ssh
+git config user.signingkey ~/.ssh/hua_e2_zhangsan.pub
+git config commit.gpgsign true
+git config commit.template .github/commit-template.txt
+```
+
+然后把同一把公钥同时添加到 GitHub 账号的「Authentication key」和「Signing key」（标题写 `E2-zhangsan`），并在 `.github/allowed_signers` 中增加一行。
+
+## 3. 任务 ID
+
+- 每个任务都有 ID：来自 [07 Backlog](07-backlog.md)（例如 `MED-1`、`CNV-2`）；backlog 之外的工作（缺陷、临时任务）使用 `GH-<Issue 编号>`。
+- **每个任务对应一个 GitHub Issue**，标题为 `[MED-1] 媒体库：导入与去重`；标签：`owner:E2`、`block:B2`、`type:feat`；里程碑：`M1`。
+- Issue 正文写明目标、验收标准（来自模块规格与 DoD）、依赖。
+- 所有 Issue 放在 GitHub Projects 看板上，列为：待办 → 进行中（WIP ≤ 2）→ 审查中 → 已完成。
+
+## 4. 分支
+
+`<角色ID小写>/<任务ID>-<简述>`，例如 `e2/MED-1-media-import`。最长存活 3 天，超过就拆分任务。
+
+## 5. 提交信息
+
+```text
+<type>(<scope>): <概要，72 个字符以内>
+
+<为什么改、改了什么（可选）>
+
+Task: MED-1
+Engineer: E2-zhangsan
+```
+
+| 部分 | 规则 |
+|---|---|
+| type | `feat` 新功能 · `fix` 修复 · `refactor` 重构 · `perf` 性能 · `test` 测试 · `docs` 文档 · `build` 构建 · `ci` · `chore` 杂项 · `revert` 回退 |
+| scope | 模块或包名：`media`、`canvas`、`gen-tasks`、`cloud-space` 等 |
+| 必需的 trailer | `Task:`（任务 ID）、`Engineer:`（工程师 ID） |
+| 可选的 trailer | `Refs: #123` · `Breaking-Change: <说明>` · `Refs: dsh@<官方提交>`（人工移植官方修复时） · `Assisted-by: <AI 工具>` · `Co-Authored-By:` |
+
+**CI 的 `commit-check` 会检查每个提交**：格式正确；带有 `Task` 与 `Engineer`；`Engineer` 在 `engineers.yml` 中且处于在职状态；提交的 SSH 签名能用 `allowed_signers` 验证，并且签名人就是 `Engineer`；分支前缀与 `Engineer` 的角色一致。
+
+## 6. PR
+
+- **标题**：`[MED-1] feat(media): 导入时按 sha256 去重`
+- **正文**：使用[模板](templates/github/pull_request_template.md)，包括任务、执行人、审查人、变更内容、验证方式、DoD 清单、截图；用 `Closes #<Issue>` 关联 Issue。
+- **合并方式**：只允许 squash merge。仓库设置为「默认使用 PR 标题与描述作为提交信息」。PR 模板最后是 trailer 块（`Task`、`Engineer`、`Reviewed-by`），所以 squash 之后 `main` 上的每个提交都带着这些信息。
+- **`main` 的保护规则**：必须通过 PR 合并；必需的检查为 `ci`、`commit-check`、`review-gate`；线性历史；禁止强推；要求提交签名。
+
+## 7. 审查
+
+GitHub 的「Approve」不能用，所以用评论代替：
+
+| 评论 | 含义 |
+|---|---|
+| `/approve E3-wangwu` | 审查通过（评论里同时写审查意见） |
+| `/changes E3-wangwu` | 需要修改；作者修改后重新请求审查 |
+
+`review-gate` 检查（作为必需的状态检查）：
+
+1. 存在至少一条 `/approve`，且审查人 ≠ PR 的执行人；在最后一次 `/changes` 之后、最新一次推送之后；
+2. 修改了敏感路径时（`.github/review-rules.yml` 中列出：`@hua/contracts`、Service Definition、数据库迁移、Session 事件、工具 schema、核心层基线代码），必须有 `B0` 的 `/approve`；
+3. PR 正文中的 `Reviewed-by:` 与 `/approve` 的审查人一致。
+
+审查规则沿用 [04 §3](04-collaboration.md#3-分支与-pr)：模块内部实现 1 人审查；接口与契约类变更需要 B0 和相关块负责人审查。首次反馈时限为工作日 24 小时。
+
+> 由于评论都来自同一个账号，这一机制建立在团队诚信之上；提交的作者身份由 SSH 签名保证。
+
+## 8. 「完成事项」怎么登记、怎么查
+
+**一个任务算完成**：PR 已合并 + Issue 已自动关闭 + 看板状态为「已完成」+ PR 中的 DoD 清单全部勾选。
+
+**查询**（`main` 上的每个提交都带 trailer）：
+
+```bash
+# 某人完成的所有任务
+git log main --grep "Engineer: E2-" --format='%h %s'
+# 某个任务的全部提交
+git log main --grep "Task: MED-1"
+# 按任务与工程师列出本周的合并
+git log main --since="1 week ago" --format='%(trailers:key=Task,valueonly,separator=%x2C) | %(trailers:key=Engineer,valueonly) | %s'
+```
+
+**周报**：`hua/scripts/weekly-report.ts` 按 `Engineer` 与 `Task` 汇总上一周合并到 `main` 的提交，生成 `hua/docs/reports/<年>-W<周>.md`；B0 每周一提交，并与看板核对。里程碑结束时用同样的方式生成交付清单，附在验收记录中。
+
+## 9. 密钥与权限
+
+- CI 中的签名证书、云端部署密钥等，作为仓库 Secrets，由账号所有者配置；工程师不接触。
+- 每个人的 SSH 密钥只放在自己的电脑上，不复制、不共享。
+- 人员离开时：从 GitHub 账号删除他的 SSH 密钥；在 `engineers.yml` 中填写结束日期；从 `allowed_signers` 中移除。

@@ -1,0 +1,37 @@
+# 工程师登记表。变更需要 B0 批准。角色 ID 跟着工程块走，人员更换时只改工程师 ID。
+engineers:
+  - id: B0-claude
+    role: B0
+    blocks: [B0]
+    name: Claude（AI）
+    signing_key: "ssh-ed25519 AAAA...（B0 会话使用的签名公钥）"
+    active_from: 2026-12-14
+    active_to: null
+  - id: E1-xxx
+    role: E1
+    blocks: [B1, B2]
+    name: <姓名>
+    signing_key: "ssh-ed25519 AAAA..."
+    active_from: 2026-12-14
+    active_to: null
+  - id: E2-xxx
+    role: E2
+    blocks: [B3, B8]
+    name: <姓名>
+    signing_key: "ssh-ed25519 AAAA..."
+    active_from: 2026-12-14
+    active_to: null
+  - id: E3-xxx
+    role: E3
+    blocks: [B4, B5]
+    name: <姓名>
+    signing_key: "ssh-ed25519 AAAA..."
+    active_from: 2026-12-14
+    active_to: null
+  - id: E4-xxx
+    role: E4
+    blocks: [B6, B7]
+    name: <姓名>
+    signing_key: "ssh-ed25519 AAAA..."
+    active_from: 2026-12-14
+    active_to: null

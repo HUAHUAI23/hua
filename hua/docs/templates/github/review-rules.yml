@@ -1,0 +1,12 @@
+# 修改了以下路径（前缀匹配）的 PR，必须有 B0 的 /approve
+require_b0:
+  - hua/packages/foundation/contracts/
+  - hua/packages/foundation/ids/
+  - hua/packages/foundation/db/migrations/
+  - hua/packages/**/definition/        # Service Definition（实现时换成实际目录约定）
+  - hua/docs/adr/
+  - cloud/openapi/
+  - .github/
+  - vendor/
+  - packages/core/
+  - packages/session/
