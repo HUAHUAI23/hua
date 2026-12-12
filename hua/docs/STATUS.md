@@ -34,6 +34,7 @@
 - S1（PR #17）：spike 结论通过，四份规格要改 6 项（Client 不能自己声明 origin、文本与拖动的提交方式、首次同步走 unary 方法、撤销历史在重启后是否保留、M1 一画布一主会话、布局），已 `/changes`。布局在 #1 中已定：Hua main 面板内组合「画布 + Conversation」。
 - Issue #14（S4）：结论文档尚未推送，已要求开 PR；B0 倾向随包分发 LGPL shared 构建，macOS/Windows 验证放 F6，正式结论在 PR 通过后写入 DECISIONS 与 08 C4。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
+- SPEC-M1 GEN/TSK（PR #24）：GEN 通过；TSK 已 `/changes`（结果地址需持久化、同步模式路径、迁移表、调度参数做成 Config）。
 - S2（PR #23）已 `/changes`：补授权做法（`<img>`、`<video>` 请求不能带自定义请求头）与缩略图、海报的 ETag 规则。
 - 已合并的登记分支与 F1 分支已从远程删除。
 - review-gate 只识别**以** `/approve` 开头的评论：审查意见与 `/approve` 分成两条评论发。
