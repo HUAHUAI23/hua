@@ -34,7 +34,7 @@ interface CanvasClientRemote {
 }
 ```
 
-初次打开和重连调用 `ctx.remote.canvasSync.snapshot`，取得二进制差量与 seq，再从该 seq 开流，按序应用并确认后续 base64 更新。重放、超大更新与压缩处理遵守 CNV `3。Remote Controller 从认证连接确定 person origin。创建节点、改字段、连接等动作都经 Host 的 `canvas.apply()` 服务，与 Agent 工具共用写入路径。
+初次打开和重连调用 `ctx.remote.canvasSync.snapshot`，取得二进制差量与 seq，再从该 seq 开流，按序应用并确认后续 base64 更新。重放、超大更新与压缩处理遵守 CNV §3。Remote Controller 从认证连接确定 person origin。创建节点、改字段、连接等动作都经 Host 的 `canvas.apply()` 服务，与 Agent 工具共用写入路径。
 
 节点组件注册表使用 `{ type, render, inspector?, defaultSize, handles }`。新增节点组件通过受控注册点加入，不修改图数据层。
 
@@ -79,6 +79,8 @@ Host 拒绝 op 时保留文本草稿并显示本地化错误，位置预览回�
 - 1000 节点打开 < 1s。
 - 单节点字段改变只渲染受影响节点及必要连线。
 - 画布节点只加载媒体缩略图；查看器再加载大图或视频。
+
+独立 [React Flow 浏览器基准](../../benchmarks/canvas-render/README.md) 已保存可复现脚本。2026-12-12 在 headless Chromium 中，图含 1000 个节点与 999 条边，常用缩放显示约 56 节点时平移/缩放约 59fps；低缩放显示全部节点时约 24–26fps。低缩放性能尚未达标，需验证节点简化与连线渲染开销。原型的打开指标只覆盖内存 update 到初始显示，正式 Hua 页面仍需包含 SQLite、Remote、节点内容与媒体的完整测量。进度见 Issue #50。
 
 ## 10. 测试计划
 
