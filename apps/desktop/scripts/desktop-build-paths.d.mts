@@ -1,5 +1,8 @@
 import type { DesktopAutoUpdateTarget } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 
+/** Targets available to unpackaged development shells. */
+export type DesktopDevelopmentTarget = DesktopAutoUpdateTarget | 'linux-x64'
+
 /** Mutable target directories plus shared download and package caches. */
 export interface DesktopTargetBuildPaths {
   readonly root: string
@@ -32,12 +35,36 @@ export function resolveDesktopBuildTarget(
 ): DesktopAutoUpdateTarget
 
 /**
+ * Resolve an unpackaged development target, including Linux x64.
+ * @param env - Development environment.
+ * @param hostPlatform - Host platform used when no target override exists.
+ * @param hostArch - Host architecture used when no target override exists.
+ * @returns Supported development target name.
+ */
+export function resolveDesktopDevelopmentTarget(
+  env?: NodeJS.ProcessEnv,
+  hostPlatform?: NodeJS.Platform,
+  hostArch?: string,
+): DesktopDevelopmentTarget
+
+/**
  * Return the mutable preparation and artifact directories owned by one release target.
  * @param target - Supported Desktop target name.
  * @param environment - Packaging environment with an optional absolute cache directory.
  * @returns Target paths plus shared download and package caches.
  */
 export function desktopTargetBuildPaths(target: DesktopAutoUpdateTarget, environment?: NodeJS.ProcessEnv): DesktopTargetBuildPaths
+
+/**
+ * Return build and cache paths for a development target.
+ * @param target - Supported development target.
+ * @param environment - Development environment with an optional cache directory.
+ * @returns Target directories plus shared download and package caches.
+ */
+export function desktopDevelopmentTargetBuildPaths(
+  target: DesktopDevelopmentTarget,
+  environment?: NodeJS.ProcessEnv,
+): DesktopTargetBuildPaths
 
 /**
  * Return the platform and architecture of the payload one release target prepares.
@@ -47,6 +74,16 @@ export function desktopTargetBuildPaths(target: DesktopAutoUpdateTarget, environ
  */
 export function desktopTargetPlatform(target: DesktopAutoUpdateTarget): {
   readonly platform: 'darwin' | 'win32'
+  readonly arch: 'arm64' | 'x64'
+}
+
+/**
+ * Resolve the payload platform and architecture for an unpackaged target.
+ * @param target - Supported development target.
+ * @returns Platform and architecture of the prepared payload.
+ */
+export function desktopDevelopmentTargetPlatform(target: DesktopDevelopmentTarget): {
+  readonly platform: 'darwin' | 'win32' | 'linux'
   readonly arch: 'arm64' | 'x64'
 }
 

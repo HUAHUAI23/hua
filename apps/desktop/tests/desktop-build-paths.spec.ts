@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   desktopTargetBuildPaths,
   desktopTargetPlatform,
+  desktopDevelopmentTargetBuildPaths,
+  desktopDevelopmentTargetPlatform,
+  resolveDesktopDevelopmentTarget,
   developmentRuntimeDirectory,
   resolveDesktopBuildTarget,
   resolveDesktopTargetBuildPaths,
@@ -73,6 +76,17 @@ describe('desktop build paths', () => {
       .toContain(join('targets', 'mac-x64', 'runtime', 'primary-runtime'))
     expect(developmentRuntimeDirectory({}, 'win32', 'arm64'))
       .toContain(join('targets', 'win-x64', 'runtime', 'primary-runtime'))
+    expect(developmentRuntimeDirectory({}, 'linux', 'x64'))
+      .toContain(join('targets', 'linux-x64', 'runtime', 'primary-runtime'))
+  })
+
+  it('allows Linux x64 only through the unpackaged development target helpers', () => {
+    expect(resolveDesktopDevelopmentTarget({}, 'linux', 'x64')).toBe('linux-x64')
+    expect(desktopDevelopmentTargetBuildPaths('linux-x64').runtime)
+      .toContain(join('targets', 'linux-x64', 'runtime'))
+    expect(desktopDevelopmentTargetPlatform('linux-x64')).toEqual({ platform: 'linux', arch: 'x64' })
+    expect(() => resolveDesktopBuildTarget({}, 'linux', 'x64')).toThrow(/unsupported target/u)
+    expect(() => desktopTargetBuildPaths('linux-x64' as 'mac-x64')).toThrow(/unsupported target/u)
   })
 
   it('maps every target to the platform and architecture of the payload it prepares', () => {

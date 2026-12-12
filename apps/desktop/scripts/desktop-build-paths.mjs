@@ -5,6 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const BUILD_ROOT = join(APP_ROOT, '.desktop-build')
 const SUPPORTED_TARGETS = new Set(['mac-arm64', 'mac-x64', 'win-x64'])
+const DEVELOPMENT_TARGETS = new Set([...SUPPORTED_TARGETS, 'linux-x64'])
 
 /**
  * Resolve the fixed build target selected by a packaging environment.
@@ -18,15 +19,40 @@ export function resolveDesktopBuildTarget(
   hostPlatform = process.platform,
   hostArch = process.arch,
 ) {
+  return resolveTarget(env, hostPlatform, hostArch, SUPPORTED_TARGETS)
+}
+
+/**
+ * Resolve the unpackaged development target, including Linux x64 for local and CI smoke runs.
+ * @param {NodeJS.ProcessEnv} env - Development environment.
+ * @param {NodeJS.Platform} hostPlatform - Host platform used when no target override exists.
+ * @param {string} hostArch - Host architecture used when no target override exists.
+ * @returns {'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'} Supported development target name.
+ */
+export function resolveDesktopDevelopmentTarget(
+  env = process.env,
+  hostPlatform = process.platform,
+  hostArch = process.arch,
+) {
+  return resolveTarget(env, hostPlatform, hostArch, DEVELOPMENT_TARGETS)
+}
+
+function resolveTarget(env, hostPlatform, hostArch, targets) {
   const platform = env.DSH_DESKTOP_TARGET_PLATFORM ?? env.npm_config_platform ?? hostPlatform
   const arch = env.DSH_DESKTOP_TARGET_ARCH ?? env.npm_config_arch
     ?? (platform === 'win32' || platform === 'win' ? 'x64' : hostArch)
   const os = platform === 'darwin' ? 'mac' : platform === 'win32' || platform === 'win' ? 'win' : platform
   const target = `${os}-${arch}`
-  if (!SUPPORTED_TARGETS.has(target)) {
+  if (!targets.has(target)) {
     throw new Error(`desktop build paths: unsupported target ${target}`)
   }
-  return /** @type {'mac-arm64' | 'mac-x64' | 'win-x64'} */ (target)
+  return target
+}
+
+function assertDevelopmentTarget(target) {
+  if (!DEVELOPMENT_TARGETS.has(target)) {
+    throw new Error(`desktop development: unsupported target ${String(target)}`)
+  }
 }
 
 function assertSupportedTarget(target) {
@@ -43,6 +69,21 @@ function assertSupportedTarget(target) {
  */
 export function desktopTargetBuildPaths(target, environment = process.env) {
   assertSupportedTarget(target)
+  return targetBuildPaths(target, environment)
+}
+
+/**
+ * Return paths for an unpackaged development target, including Linux x64.
+ * @param {'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'} target - Supported development target.
+ * @param {NodeJS.ProcessEnv} environment - Development environment with an optional cache directory.
+ * @returns {object} Target directories plus shared download and package caches.
+ */
+export function desktopDevelopmentTargetBuildPaths(target, environment = process.env) {
+  assertDevelopmentTarget(target)
+  return targetBuildPaths(target, environment)
+}
+
+function targetBuildPaths(target, environment) {
   const cacheRoot = environment.DSH_DESKTOP_PACKAGE_CACHE_DIR ?? BUILD_ROOT
   if (!cacheRoot.trim() || !isAbsolute(cacheRoot) || cacheRoot.includes('\0')) {
     throw new Error('desktop package: DSH_DESKTOP_PACKAGE_CACHE_DIR must be a nonempty absolute directory')
@@ -84,6 +125,17 @@ export function desktopTargetPlatform(target) {
 }
 
 /**
+ * Return the payload platform and architecture for an unpackaged development target.
+ * @param {'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'} target - Supported development target.
+ * @returns {{ platform: 'darwin' | 'win32' | 'linux', arch: 'arm64' | 'x64' }} Development payload platform.
+ */
+export function desktopDevelopmentTargetPlatform(target) {
+  assertDevelopmentTarget(target)
+  if (target === 'linux-x64') return { platform: 'linux', arch: 'x64' }
+  return desktopTargetPlatform(target)
+}
+
+/**
  * Resolve the paths owned by the target selected in a packaging environment.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
  * @param {NodeJS.Platform} hostPlatform - Build-host platform used when no target override exists.
@@ -112,7 +164,8 @@ export function developmentRuntimeDirectory(
   hostPlatform = process.platform,
   hostArch = process.arch,
 ) {
-  return join(resolveDesktopTargetBuildPaths(env, hostPlatform, hostArch).runtime, 'primary-runtime')
+  const target = resolveDesktopDevelopmentTarget(env, hostPlatform, hostArch)
+  return join(desktopDevelopmentTargetBuildPaths(target, env).runtime, 'primary-runtime')
 }
 
 /**

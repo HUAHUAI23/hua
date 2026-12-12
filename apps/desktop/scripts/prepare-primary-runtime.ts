@@ -4,7 +4,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { preparePrimaryRuntime as preparePayload, smokePrimaryRuntime as smokePayload } from '../../../scripts/primary-runtime/prepare.ts'
 import { parsePrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
-import { resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import {
+  desktopDevelopmentTargetBuildPaths,
+  resolveDesktopBuildTarget,
+  resolveDesktopTargetBuildPaths,
+  type DesktopDevelopmentTarget,
+} from './desktop-build-paths.mjs'
 import { scrubWindowsSigningEnvironment } from './windows-sign.mjs'
 
 /**
@@ -14,9 +19,28 @@ import { scrubWindowsSigningEnvironment } from './windows-sign.mjs'
  */
 export async function preparePrimaryRuntime(options: { deferSmoke?: boolean } = {}): Promise<void> {
   const paths = resolveDesktopTargetBuildPaths()
+  await preparePrimaryRuntimeAt(resolveDesktopBuildTarget(), paths, options.deferSmoke ?? false)
+}
+
+/**
+ * Prepare the locked primary runtime for an unpackaged development target.
+ * @param target - Development platform whose runtime will launch Electron.
+ * @returns The prepared runtime directory after native-target smoke checks.
+ */
+export async function prepareDevelopmentPrimaryRuntime(target: DesktopDevelopmentTarget): Promise<string> {
+  const paths = desktopDevelopmentTargetBuildPaths(target)
+  await preparePrimaryRuntimeAt(target, paths, false)
+  return join(paths.runtime, 'primary-runtime')
+}
+
+async function preparePrimaryRuntimeAt(
+  target: DesktopDevelopmentTarget,
+  paths: { runtime: string; downloads: string },
+  deferSmoke: boolean,
+): Promise<void> {
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
-  await preparePayload({ target: resolveDesktopBuildTarget(), output: paths.runtime, cache: paths.downloads, version })
-  if (!options.deferSmoke) smokePrimaryRuntime(join(paths.runtime, 'primary-runtime'))
+  await preparePayload({ target, output: paths.runtime, cache: paths.downloads, version })
+  if (!deferSmoke) smokePrimaryRuntime(join(paths.runtime, 'primary-runtime'))
 }
 
 /**
