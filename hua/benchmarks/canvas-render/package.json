@@ -1,0 +1,13 @@
+{
+  "name": "hua-canvas-render-benchmark",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@xyflow/react": "12.10.0",
+    "playwright-core": "1.61.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.2.2",
+    "yjs": "13.6.27"
+  }
+}
