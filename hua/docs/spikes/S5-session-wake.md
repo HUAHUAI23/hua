@@ -1,6 +1,6 @@
 # S5 · Session 恢复与 Agent 唤醒 API
 
-2026-12-12，E4-codex，M0。关联 [S5 Issue](https://github.com/HUAHUAI23/hua/issues/25)。结论来自 Harness 代码、已有 Host 测试与可复现的 mock 测试，不调用真实模型。
+2026-12-12，E4-codex，M0。关联 [S5 Issue](https://github.com/HUAHUAI23/hua/issues/25) 与 [决策补充 Issue](https://github.com/HUAHUAI23/hua/issues/31)。结论来自 Harness 代码、已有 Host 测试与可复现的 mock 测试，不调用真实模型。
 
 ## 结论
 
@@ -12,14 +12,14 @@
 
 ## 推荐投递顺序
 
-1. 任务域在事务提交后发出 `hua/task/settled` 即时事件。服务启动与重连时另从 `gen_tasks` 扫描已 settled 且没有 Session 投递收据的记录，避免进程内事件丢失任务事实。
-2. 以 `(taskId, statusVersion)` 作为一次状态通知的幂等键。这个复合键需进入 Session 可恢复的 `user/message` 记录及任务域投递收据。
+1. 任务域在事务提交后发出 `hua/task/settled` 即时事件。Host 启动及 `ctx.genTasks` 订阅建立后，扫描投递收据表中 `state != delivered` 的记录，避免进程内事件丢失任务事实。
+2. 以 `(taskId, statusVersion)` 作为一次状态通知的幂等键。`gen_tasks.status_version` 在每次状态迁移时于同一事务递增，settled 事件携带该值。Session 消息的扩展 `source` 持久化复合键，正文只包含模型需要的结果、状态和产物位置。
 3. 通过 `ctx.sessionController.resolveAgent(sessionId)` 恢复 Agent；按错误代码区分 not-found、writer-held 与其他恢复失败。
-4. 确认 Agent 仍可接收通知。若 idle，调用 `followup()`；若 running，调用 `inject()`，让 Agent 在下个 Step 看到结果。通知正文携带稳定幂等键、结果状态与可读取产物的位置。
-5. 调用 `ctx.sessions.flush(agent.session)`。收到确认后再记为已交付；若未确认，保留待核对状态，不重新发送相同消息。
-6. 恢复投递前检查 Session 日志中是否已有相同幂等键。Session 追加和任务域收据不共享事务，恢复时需要比较两边记录，避免 flush 成功而收据写入失败后重复通知。
+4. 确认 Agent 仍可接收通知。若 idle，调用 `followup()`；若 running，调用 `inject()`，让 Agent 在下个 Step 看到结果。同一 Session 的多个待投递通知合并成一条消息，`source.notices` 保存各任务幂等键，正文只写结果状态与可读取产物的位置。
+5. `gen_task_deliveries` 以 `(task_id, status_version)` 为主键，保存 `session_id`、`state`、`lease_owner`、`lease_until` 与 `delivered_at`。投递前通过条件更新将 `pending` 领取为 `delivering`，用租约限制并发领取。`ctx.sessions.flush()` 确认后更新为 `delivered`，未确认时更新为 `unknown`。
+6. 对 `unknown` 或过期 `delivering` 记录重放前，扫描 Session 日志中的 `source.kind === 'hua-task-notice'` 与匹配的 `source.notices`。找到键则将收据标为 `delivered`，未找到才重新领取投递。Session 消息 source 与任务收据都使用持久化的任务 ID 和状态版本。
 
-Harness 现有扩展点没有提供跨 Session 存储与 Hua 任务数据库的共同事务，也没有自动扫描并重投 Hua 任务的机制。该顺序是待 B0 审查的应用层约定，不代表跨存储 exactly-once 保证；并发投递的领取/租约和 Session 已有键检查需由 genTasks 的事务接口覆盖。
+Harness 现有扩展点没有提供跨 Session 存储与 Hua 任务数据库的共同事务，也没有自动扫描并重投 Hua 任务的机制。B0 已在 PR #29 批准上述应用约定。租约串行化领取，Session source 支持重启后的日志去重；这不构成跨存储原子事务。
 
 ## Session 恢复与任务唤醒的区别
 
@@ -27,7 +27,7 @@ Harness 现有扩展点没有提供跨 Session 存储与 Hua 任务数据库的�
 
 `dsh-tool-jobs` 的 settled 事件是 Host 内存中的事件。插件只向当前仍注册的 owner Agent 通知。idle owner 通过 followup 唤醒，running owner 通过 inject 等待后续 Step。owner Agent 已释放时通知没有持久回放来源。`jobs-local` 注册表与 producer 都在进程内，Host 重启后不保留它们，因此不能作为生成任务的持久事实来源。
 
-Hua 的生成任务以 B3 `genTasks` 持久化记录为事实来源。B0 在 TSK 规格 PR #24 中说明 `hua/task/settled` 在事务提交后发出，Session 投递恢复需在服务启动或订阅建立后扫描 `gen_tasks` 中未有收据的 settled 任务。重放键采用 `(taskId, statusVersion)`，而不只 task ID，因为同一任务可经历多个可见状态版本。若写入 Session 成功而写入投递收据失败，恢复时从 Session 日志识别已有键；若 Session 写入未知，则先检查日志。genTasks 还需提供并发领取或租约，以覆盖检查后到追加前的并发窗口。相关字段、事务与状态版本的定义由 B3/B0 在 TSK 和后续实现审定。
+Hua 的生成任务以 B3 `genTasks` 持久化记录为事实来源。`MessageSourceMap` 增加 `'hua-task-notice': { kind: 'hua-task-notice'; notices: readonly { taskId: GenTaskId; statusVersion: number }[] }` 扩展。该 source 元数据随消息持久化，但不进入模型输入。Session 日志折叠和读取需兼容未知 `source.kind`，实现时为此增加兼容测试。`gen_tasks.status_version INTEGER` 在每次状态迁移的同一事务内递增，settled 事件携带版本。`gen_task_deliveries(task_id, status_version, session_id, state, lease_owner, lease_until, delivered_at)` 主键为 `(task_id, status_version)`，`state` 为 `pending | delivering | delivered | unknown`。Host 启动与 `ctx.genTasks` 订阅建立后扫描 `state != delivered` 的记录，并按 Session 合并。投递前条件更新领取 `pending → delivering` 租约；flush 确认后标为 `delivered`，未确认时标为 `unknown`。重放时先扫描 Session source 匹配的复合键，已存在则更新收据，缺失时才重新投递。
 
 ## mock 验证与复现
 
@@ -44,14 +44,14 @@ source hua/scripts/engineer-env.sh E4 >/dev/null && pnpm exec vitest run \
 
 首次运行前构建本机 Linux 的 `system.node` addon，否则 flock 相关 Host 测试无法启动。E4 环境中的 addon 构建通过，focused Vitest 为 4 个文件 69/69 测试通过。`session-auto-resume` 的组合测试使用两个独立 Host 生命周期和 mock 适配器验证中断 Session 重启恢复；服务测试覆盖错误与并发恢复；Session controller 测试覆盖已有 Session 恢复及错误分类；tool-jobs 测试覆盖 busy Agent 的通知排队。这些测试验证 Harness 扩展点行为，不是 Hua 的 genTasks 投递实现测试。
 
-## 尚待决定的应用约定
+## 已批准的应用约定
 
 B0 需审查以下接口约定并在 M2 工作前拍板：
 
-- 持久化任务完成通知由 genTasks outbox/receipt 负责恢复投递，Harness job settled 事件只作即时唤醒信号。
-- 启动与订阅重建时扫描 `gen_tasks` 的 settled 记录，通知以 `(taskId, statusVersion)` 幂等；flush 未确认时保留待核对状态，不盲目重投。
-- 一条通知按 Session 聚合多个同时完成的任务；idle 用 followup，running 用 inject。
-- `sessionController.resolveAgent()` 是 Hua 的后台任务恢复入口；`session-auto-resume` 保持可选，不假设其负责任务唤醒。
+- `gen_tasks` 与投递收据表是任务完成通知的持久事实，Harness jobs 与 `hua/task/settled` 只作即时唤醒信号。
+- source 元数据保存 `(taskId, statusVersion)`，正文不含幂等键；未知 source kind 的 Session 读取兼容性需测试。
+- 启动与订阅建立时扫描未完成收据；`pending → delivering → delivered | unknown` 由租约、flush 确认与 Session source 日志去重推进。
+- 同一 Session 的通知聚合；idle 用 followup，running 用 inject。`sessionController.resolveAgent()` 是 Hua 后台任务的恢复入口；`session-auto-resume` 保持可选。
 
 S5 mock 验证使用基线 profile。F3 合入 hua profile 后需复测实际组合。
 
