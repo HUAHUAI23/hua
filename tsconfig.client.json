@@ -36,6 +36,10 @@
     "packages/*/*/tests/**/*.client.spec.tsx",
     "packages/*/*/tests/**/*.client.tsx",
     "packages/*/*/tests/**/*.client.ts",
+    "hua/packages/*/*/tests/**/*.client.ts",
+    "hua/packages/*/*/tests/**/*.client.tsx",
+    "hua/packages/*/*/tests/**/*.client.spec.ts",
+    "hua/packages/*/*/tests/**/*.client.spec.tsx",
     // Client package outside packages/client with a local CSS module face.
     "packages/extensions/ui-cordis/src/css-modules.d.ts",
     "packages/client/tsdown.client.ts",
@@ -191,6 +195,7 @@
     { "path": "./packages/api/workspace-files/tsconfig.client.json" },
     { "path": "./packages/client/web" },
     { "path": "./packages/context/file-reference" },
-    { "path": "./apps/web" }
+    { "path": "./apps/web" },
+    { "path": "./hua/tsconfig.client.json" }
   ]
 }

@@ -306,6 +306,7 @@
     "apps/desktop-host/tests/**/*.ts",
     "benchmarks/**/*.ts",
     "packages/*/*/tests/**/*.ts",
+    "hua/packages/*/*/tests/**/*.ts",
     // Vendor suites run under vitest, which never type-checks: these type tests
     // (`@ts-expect-error` on wrong element attributes, capability keys, …) only
     // mean something inside a compiler program, so the Host aggregate holds them.
@@ -333,6 +334,10 @@
     "packages/*/*/tests/**/*.client.tsx",
     "packages/*/*/tests/**/*.client.spec.ts",
     "packages/*/*/tests/**/*.client.spec.tsx",
+    "hua/packages/*/*/tests/**/*.client.ts",
+    "hua/packages/*/*/tests/**/*.client.tsx",
+    "hua/packages/*/*/tests/**/*.client.spec.ts",
+    "hua/packages/*/*/tests/**/*.client.spec.tsx",
     "packages/client/tsdown.client.ts",
     "scripts/*.client.spec.ts",
     "scripts/client-bundle-css.spec.ts",
@@ -732,6 +737,7 @@
     { "path": "./apps/plugin-market-generator" },
     { "path": "./packages/shared-texture/shared-texture/tsconfig.host.json" },
     { "path": "./apps/desktop-host" },
-    { "path": "./apps/desktop/tsconfig.host.json" }
+    { "path": "./apps/desktop/tsconfig.host.json" },
+    { "path": "./hua/tsconfig.host.json" }
   ]
 }

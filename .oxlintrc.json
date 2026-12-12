@@ -38,6 +38,8 @@
       "files": [
         "packages/*/*/src/**/*.{ts,tsx}",
         "packages/*/*/tests/**/*.{ts,tsx}",
+        "hua/packages/*/*/src/**/*.{ts,tsx}",
+        "hua/packages/*/*/tests/**/*.{ts,tsx}",
         "apps/*/src/**/*.{ts,tsx}",
         "apps/*/tests/**/*.{ts,tsx}",
         "examples/**/*.{ts,tsx}",
@@ -154,8 +156,10 @@
     {
       "files": [
         "packages/*/*/src/**/*.{ts,tsx}",
+        "hua/packages/*/*/src/**/*.{ts,tsx}",
         "apps/*/src/**/*.{ts,tsx}",
         "examples/**/*.{ts,tsx}",
+        "hua/scripts/**/*.{ts,tsx}",
         "scripts/**/*.{ts,tsx}",
         "website/**/*.{ts,tsx}"
       ],
@@ -201,6 +205,7 @@
     {
       "files": [
         "packages/*/*/tests/**/*.{ts,tsx}",
+        "hua/packages/*/*/tests/**/*.{ts,tsx}",
         "apps/*/tests/**/*.{ts,tsx}",
         "examples/*/tests/**/*.{ts,tsx}",
         "scripts/**/*.spec.{ts,tsx}"
@@ -397,6 +402,7 @@
       // React performance rules govern shipped component code; test doubles create their props freely.
       "files": [
         "packages/*/*/src/**/*.{ts,tsx}",
+        "hua/packages/client/*/src/**/*.{ts,tsx}",
         "apps/*/src/**/*.{ts,tsx}"
       ],
       "rules": {

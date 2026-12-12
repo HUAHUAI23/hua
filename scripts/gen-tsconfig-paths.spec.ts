@@ -21,6 +21,10 @@ describe('generated tsconfig package aliases', () => {
       specifier: '@deepseek-ai/dsh-session',
       source: './packages/core/session/src',
     })
+    expect(aliases).toEqual(expect.arrayContaining([
+      { specifier: '@hua/hello', source: './hua/packages/foundation/hello/src' },
+      { specifier: '@hua/ui-hello', source: './hua/packages/client/ui-hello/src' },
+    ]))
     // Sorted, so a package added anywhere lands in a stable spot in the diff.
     expect([...aliases].sort((a, b) => a.specifier.localeCompare(b.specifier))).toEqual(aliases)
     // Only packages named after their directory: the rest carry hand-written
@@ -83,6 +87,8 @@ describe('generated tsconfig package aliases', () => {
     // match their directory: those carry hand-written aliases.
     const names = collectPackageNames()
     expect(names).toContain('@deepseek-ai/dsh-typert-protocol')
+    expect(names).toContain('@hua/hello')
+    expect(names).toContain('@hua/ui-hello')
     expect(uncoveredPackages(names, mappedSpecifiers(config))).toEqual([])
   })
 
