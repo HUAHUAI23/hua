@@ -83,7 +83,7 @@ interface NodeUiDefinition {
 
 ### 5.3 状态管理
 
-- **画布**：Y.Doc 镜像是唯一的数据来源；React Flow 的 nodes 与 edges 从 Y.Doc 派生（按节点粒度订阅，避免整图重渲染）；用户操作通过 `writeNode` 写回镜像，origin 为 `person`。
+- **画布**：Host 同步下发的 Y.Doc 镜像是唯一读取来源；React Flow 的 nodes 与 edges 从镜像派生（按节点粒度订阅，避免整图重渲染）；用户操作经 Remote canvas 服务提交，由 Host 校验并以 `person` origin 写入权威 Y.Doc，再同步回镜像。
 - **其他数据**：TanStack Query 5，以 `ctx.remote` 作为 queryFn，领域事件触发失效（与 mina 现有代码一致）。
 - **运行态**：订阅 `hua/canvas/run-state` 事件，不轮询。
 
