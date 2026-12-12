@@ -29,10 +29,12 @@
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
 
 - 新会话按 13 §1.3「日常重启 B0」启动巡检循环。
-- 待跟进：PR #12（F1）仍为 Draft，等 E1 按 PR 评论 `rebase --onto` 并转为 Ready；F2 随后叠加在 F1 之上。
-- 已回复：Issue #1（S1）关于评审方式与 Yjs base64 传输；等 E3 的 S1 Draft PR。
-- 等 PR：E2 的 S3（Issue #10，结论已写好，需补验证脚本）、E4 的 S4（Issue #14）。
-- 远程上已合并的登记分支（`e1/GH-3-…`、`e2/onboarding-signing`、`e3/GH-2-…`、`e4/GH-4-…`）在 E1 完成 F1 rebase 后可以删除。
+- PR #12（F1 工具链部分）已于 12-12 合并；Issue #7 保持打开，剩余项：Linux 全量 build/test 复测、Linux 桌面启动（拆出 #16 F1b：基线桌面端只支持 mac/win 目标，需加 linux-x64 开发目标）、macOS/Windows 随 F6。顺序 F2 → F1b → F6。
+- 已回复：Issue #1（S1），E3 的 S1 PR #17 仍为 Draft。
+- Issue #14（S4）：结论文档尚未推送，已要求开 PR；B0 倾向随包分发 LGPL shared 构建，macOS/Windows 验证放 F6，正式结论在 PR 通过后写入 DECISIONS 与 08 C4。
+- 等 PR：E2 的 S3（Issue #10，分支 `e2/S3-sqlite-spike` 已推送，尚无 PR）。
+- 已合并的登记分支与 F1 分支已从远程删除。
+- review-gate 只识别**以** `/approve` 开头的评论：审查意见与 `/approve` 分成两条评论发。
 - B0 的提交目前不签名（B0 直接推送 `main`，不经过 commit-check）；engineers.yml 中 B0 的 signing_key 为空。
 
 ## 4. 等待产品负责人的事
