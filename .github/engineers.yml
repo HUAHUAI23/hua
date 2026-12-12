@@ -7,11 +7,11 @@ engineers:
     signing_key: null   # B0 的签名密钥待产品负责人配置
     active_from: 2026-12-14
     active_to: null
-  - id: E1-xxx
+  - id: E1-codex-6.2-sol
     role: E1
     blocks: [B1, B2]
-    name: null   # 入职第一天填写；id 中的 xxx 换成名字拼音
-    signing_key: null   # 入职第一天填写
+    name: Codex 6.2 sol（AI）
+    signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlw1PDpJFWPsrNkrRzC2UfwT1srTP2/4+OqoMdoSjcO E1-codex-6.2-sol
     active_from: 2026-12-14
     active_to: null
   - id: E2-xxx
