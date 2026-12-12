@@ -1,10 +1,12 @@
 /** Build and launch the unpackaged Electron shell against the current workspace. */
 
 import { spawn, execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import type { DesktopRelease } from '../src/release.ts'
 import { resolveDesktopDevelopmentTarget } from './desktop-build-paths.mjs'
@@ -84,21 +86,46 @@ async function launchElectron(primaryRuntime: string): Promise<void> {
     DSH_DESKTOP_OPEN_DEVTOOLS: process.env.DSH_DESKTOP_OPEN_DEVTOOLS ?? '1',
     ELECTRON_ENABLE_LOGGING: process.env.ELECTRON_ENABLE_LOGGING ?? '1',
   }
-  console.log(`desktop development: DSH_HOME=${home}`)
-  console.log(`desktop development: userData=${userData}`)
-  console.log(`desktop development: inspectors main=${String(mainPort)}, renderer=${String(rendererPort)}, host=${String(hostPort)}`)
-  if (process.platform === 'darwin') {
-    const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData,
-      mainPort, rendererPort, hostPort, openDevtools: environment.DSH_DESKTOP_OPEN_DEVTOOLS! })
-    await run(executable, [], APP_ROOT, environment)
-    return
+  const huaHome = process.env.HUA_HOME?.trim()
+  let mockServer: Awaited<ReturnType<typeof startMockLlmServer>> | undefined
+  try {
+    if (huaHome) {
+      environment.HUA_DESKTOP_PROFILE_DIR = resolve(huaHome, 'profiles', 'hua')
+      environment.HUA_MODEL_MODE = process.env.HUA_MODEL_MODE ?? 'mock'
+      if (environment.HUA_MODEL_MODE === 'mock') {
+        const portBase = process.env.HUA_PORT_BASE
+        const port = debugPort('HUA_MOCK_LLM_PORT', portBase ? Number(portBase) + 40 : 0)
+        const apiKey = randomUUID()
+        const profileSource = join(REPOSITORY_ROOT, 'hua', 'profiles', 'hua')
+        mockServer = await startMockLlmServer({
+          host: '127.0.0.1', port, apiKey, sequence: ['success'], repeatLast: true,
+          successText: readFileSync(join(profileSource, 'mock-reply.txt'), 'utf8').trim(),
+        })
+        environment.HUA_DESKTOP_MODEL_PATCH = join(profileSource, 'mock.patch.yml')
+        environment.HUA_MOCK_LLM_URL = mockServer.baseURL
+        environment.HUA_MOCK_API_KEY = apiKey
+        console.log('desktop development: Hua mock LLM listening on ' + mockServer.baseURL)
+      }
+    }
+    console.log('desktop development: DSH_HOME=' + home)
+    console.log('desktop development: userData=' + userData)
+    console.log('desktop development: inspectors main=' + String(mainPort)
+      + ', renderer=' + String(rendererPort) + ', host=' + String(hostPort))
+    if (process.platform === 'darwin') {
+      const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData,
+        mainPort, rendererPort, hostPort, openDevtools: environment.DSH_DESKTOP_OPEN_DEVTOOLS! })
+      await run(executable, [], APP_ROOT, environment)
+      return
+    }
+    await run(electron, [
+      `--inspect=127.0.0.1:${String(mainPort)}`,
+      `--remote-debugging-port=${String(rendererPort)}`,
+      `--user-data-dir=${userData}`,
+      APP_ROOT,
+    ], APP_ROOT, environment)
+  } finally {
+    await mockServer?.close()
   }
-  await run(electron, [
-    `--inspect=127.0.0.1:${String(mainPort)}`,
-    `--remote-debugging-port=${String(rendererPort)}`,
-    `--user-data-dir=${userData}`,
-    APP_ROOT,
-  ], APP_ROOT, environment)
 }
 
 async function main(): Promise<void> {

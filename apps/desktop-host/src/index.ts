@@ -56,9 +56,10 @@ async function main(): Promise<void> {
   reportSkippedBundles('dsh', profile)
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
-    profile: 'desktop',
+    profile: profile.name === 'hua' ? 'hua' : 'desktop',
     resolvedProfile: { profile, installAnchor },
-    patchFiles: [],
+    patchFiles: profile.name === 'hua' && process.env.HUA_MODEL_MODE === 'mock'
+      && process.env.HUA_DESKTOP_MODEL_PATCH ? [process.env.HUA_DESKTOP_MODEL_PATCH] : [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(pnpm === undefined ? {} : {
       packageManager: {

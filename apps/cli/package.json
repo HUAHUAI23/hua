@@ -124,6 +124,7 @@
     "@deepseek-ai/dsh-client-ui-environment": "workspace:*"
   },
   "devDependencies": {
+    "@hua/hua-base": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-skill-badge": "workspace:*",
     "@deepseek-ai/dsh-webhook-github": "workspace:*",

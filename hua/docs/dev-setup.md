@@ -50,9 +50,9 @@ source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 pnpm 
 
 上面的命令逐条加载角色环境，适用于每次执行都会新开 shell 的 AI 编程会话。共用开发机限制构建并发为 2、测试 worker 为 4。
 
-Linux 无显示器时使用 `source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 xvfb-run -a pnpm run dev:desktop`。Linux 主机限制非特权 user namespace 时，Chromium 依赖 SUID 沙箱助手。若 Electron 报助手配置错误，由管理员将本机可信 Electron 安装中的 `chrome-sandbox` 设为 `root:root`、权限 `4755`。日常复用已构建产物可执行 `source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm run start:desktop`。`dev:desktop` 会先构建，首次需要下载 Electron 与桌面运行时。
+Linux 无显示器时使用 `source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 xvfb-run -a pnpm run dev:desktop`。Linux 主机限制非特权 user namespace 时，Chromium 依赖 SUID 沙箱助手。每个克隆首次启动前由管理员执行 `sudo chown root:root apps/desktop/node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox`；`pnpm install` 重装 Electron 后需要重做。日常复用已构建产物可执行 `source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm run start:desktop`。`dev:desktop` 会先构建，首次需要下载 Electron 与桌面运行时。
 
-开发阶段使用 mock。`HUA_MODEL_MODE=mock` 是 Hua 插件的装配约定，当前 harness 基线尚未提供 Hua mock profile，基线设置该变量本身不会生成模型响应。真实对话验收由产品负责人在灰度阶段完成。
+加载角色环境后，`dev:desktop` 和 `start:desktop` 使用 `$HUA_HOME/profiles/hua`。默认的 `HUA_MODEL_MODE=mock` 会随 Electron 启停本地模型服务。服务监听 `127.0.0.1`，端口为角色端口段起点加 40（E1 为 3140），可用 `HUA_MOCK_LLM_PORT` 覆盖。选择工作区、新建对话并发送消息，预期收到「这是 Hua 本地 mock 回复。」真实密钥对话由产品负责人在灰度阶段验收。
 
 当前验证结果、失败项与三平台覆盖情况见 [基线报告](baseline-report.md)。F2 接入与 F3 profile 完成后，将在本文补充 Hua 插件开发与启动步骤。
 
