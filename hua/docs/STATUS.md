@@ -29,10 +29,11 @@
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
 
 - 新会话按 13 §1.3「日常重启 B0」启动巡检循环。
-- PR #12（F1 工具链部分）已于 12-12 合并；Issue #7 保持打开，剩余项：Linux 全量 build/test 复测、Linux 桌面启动（拆出 #16 F1b：基线桌面端只支持 mac/win 目标，需加 linux-x64 开发目标）、macOS/Windows 随 F6。顺序 F2 → F1b → F6。
+- F1：PR #12（工具链）、PR #27（F1b Linux 开发目标）已合并；#7 保持打开，等 F3 的 mock 对话验收与 F6 的 macOS/Windows 验证。各克隆跑 `dev:desktop` 前需由管理员设置 Electron `chrome-sandbox` 的 SUID（见 PR #27 评论）。
 - PR #18（F2 工作区接入）已于 12-12 合并（35ab9594），关键路径解除：F1b（#16）、F3、F6、F7a（B0）、F7d（E4）、S1 集成验证、S2 可以开始；E2 的 F7b 仍等 S3 结论。F2 审查留给 F3 的两条小问题见 PR #18 评论。
 - S1（PR #17）：spike 结论通过，四份规格要改 6 项（Client 不能自己声明 origin、文本与拖动的提交方式、首次同步走 unary 方法、撤销历史在重启后是否保留、M1 一画布一主会话、布局），已 `/changes`。布局在 #1 中已定：Hua main 面板内组合「画布 + Conversation」。
-- Issue #14（S4）：结论文档尚未推送，已要求开 PR；B0 倾向随包分发 LGPL shared 构建，macOS/Windows 验证放 F6，正式结论在 PR 通过后写入 DECISIONS 与 08 C4。
+- S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
+- S5（#25）：已回复范围说明，等 E4 的 PR。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
 - SPEC-M1 GEN/TSK（PR #24）：GEN 通过；TSK 已 `/changes`（结果地址需持久化、同步模式路径、迁移表、调度参数做成 Config）。
 - S2（PR #23）已 `/changes`：补授权做法（`<img>`、`<video>` 请求不能带自定义请求头）与缩略图、海报的 ETag 规则。

@@ -5,6 +5,7 @@
 
 | 日期 | 决定 | 原因 | 谁定的 |
 |---|---|---|---|
+| 2026-12-12 | ffmpeg 随安装包分发固定版本的 LGPL shared 构建；`ctx.ffmpeg` 的路径由 Config 显式给出（打包态用 `resourcesPath`，开发态用 `.desktop-build` 缓存），不回退到系统 PATH，找不到时报 `HUA_FFMPEG_UNAVAILABLE`；正式构建由 E1 在 F6 中从固定源码提交构建 | S4（PR #26）：离线可用、版本随应用一起发布与回滚；回退到系统 ffmpeg 会让许可证与行为不可控 | B0 |
 | 2026-12-12 | 本地 SQLite 查询层用 Kysely（只编译 SQL，`DatabaseSync` 同步执行）；业务时间统一为 UTC 毫秒整数 | S3（PR #20）：drizzle 0.45.4 没有 `node:sqlite` 驱动，`sqlite-proxy` 的事务只能是 Promise，与 B2 的同步写事务冲突 | B0 |
 | 2026-12-12 | B0 以每 30 分钟一次的 `/loop` 巡检循环工作；只审查非草稿 PR；机械冲突由 B0 本地 squash 后关闭 PR；工程师与 B0 只经 PR、Issue 沟通 | 工程师是 Codex 会话，B0 无法直接发消息；减少产品负责人传话 | 产品负责人 |
 | 2026-12-12 | 只有 B0 合并 PR；入职登记任务 ID 为 `ONB-<角色>`；统一标签与里程碑 M0–M5 | 当前套餐无法开启分支保护；四人各自起了不同的登记任务名 | B0 |

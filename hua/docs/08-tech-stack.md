@@ -132,7 +132,7 @@
 | C1 | 本地 SQLite 的查询层 | ✅ 已定（S3）：`node:sqlite` + **Kysely 0.29.9**，Kysely 只编译 SQL，由 `@hua/db` 用 `DatabaseSync` 同步执行（drizzle 0.45.4 没有 `node-sqlite` 驱动，`sqlite-proxy` 的事务只能是 Promise）；见 [spikes/S3](spikes/S3-sqlite.md) | S3 | B2 |
 | C2 | Yjs 同步通道 | 优先走 harness connection；不行就单独开 WebSocket 路由 | S1 | B4 + B5 |
 | C3 | 画布为主的布局 | 先尝试 `ctx.slots.inject('main')`；不行就替换 `ui-layout` | S1 | B5 |
-| C4 | ffmpeg 分发 | 随包分发 LGPL 构建，或者首次使用时下载 | S4 | B1 |
+| C4 | ffmpeg 分发 | ✅ 已定（S4）：随安装包分发固定版本的 LGPL shared 构建（`extraResources/ffmpeg/<platform>-<arch>/`），由 `ctx.ffmpeg` 的 Config 显式给出路径，不回退到系统 PATH；见 [spikes/S4](spikes/S4-ffmpeg.md) | S4 | B1 |
 | C5 | 钥匙串实现 | Host 通过 IPC 请求主进程使用 `safeStorage`（不需要原生模块） | M2 初 | B1 |
 | C6 | Tailwind 4 在 harness client 构建链中的接入（tsdown 的 client preset、包级样式隔离） | 前提是 B1 选择方案 ② | M0 末（与 S1 一起） | B5 |
 | C7 | 恢复 Session 并唤醒 Agent 的 harness API | `ctx.agents` 的 resume + followup | M1 初 | B6 |
