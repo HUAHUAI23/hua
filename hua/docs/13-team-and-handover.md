@@ -45,7 +45,13 @@ B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的�
 /loop 30m 作为 hua 的 B0 巡检一次：在 ~/pro/hua-mina/hua 执行 git fetch；用 gh 查看所有打开的 PR 和带 b0 标签的 Issue。对每个非草稿 PR：对照模块规格、DoD 与 hua/docs/12 审查，检查 commit-check 结果，必要时在本地检出跑聚焦测试；合格的在 PR 评论 /approve B0-claude 并 squash 合并（最终提交信息带 Task、Engineer、Reviewed-by: B0-claude），不合格的写具体修改意见。回答 b0 Issue。只在 PR/Issue 中沟通，不修改工程师的目录。需要产品负责人拍板的事项汇总告诉用户；没有新变化时简短报告。
 ```
 
-- 循环只在这个 B0 会话存活期间运行（最长 30 天后自动到期），会话关闭、机器重启或到期后要重新启动；新 B0 接手的第一件事就是启动它（[14 §6](14-onboarding-prompts.md)）。
+- 循环只存在于这个 B0 会话的内存中（最长 30 天后自动到期）。**退出会话、恢复会话（`--resume`/`--continue`）、机器重启后都不会保留**，需要重新启动；新 B0 接手的第一件事就是启动它（[14 §6](14-onboarding-prompts.md)）。
+- **日常重启 B0**（同一个 B0 换了新会话或恢复会话时）：在 `~/pro/hua-mina/hua` 中启动 Claude Code，发送：
+
+  ```text
+  你是 hua 的 B0。先 git pull，读 hua/AGENTS.md、hua/docs/STATUS.md 与 hua/docs/13-team-and-handover.md §1.3，
+  然后用 §1.3 中的 /loop 命令启动巡检循环，并立即巡检一次。
+  ```
 - 每次巡检的具体步骤见 [15 §4.2](15-dev-environment.md#42-一次巡检做什么)；工程师一侧的约定见 [15 §4.4](15-dev-environment.md#44-工程师是-ai-编程会话时)。
 - 产品负责人只在需要拍板时被打扰：B0 把待决事项汇总在会话里，并写进 `STATUS.md` §4。
 
