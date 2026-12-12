@@ -29,22 +29,27 @@ B0 是架构负责人（由 Claude 担任），负责接口与契约、模块规
 四位工程师：E1 平台与本地数据、E2 模型生成（第 11 周起转做云端）、E3 画布全栈、E4 Agent 与内容。
 你的角色见下面的「角色部分」。
 
+【第一步】进入你自己的克隆 ~/pro/hua-mina/<你的角色>/hua，执行 git pull，确保拿到最新的文档与脚本。
+
 【第一天必读（按顺序，约半天）】
-1. hua/docs/README.md —— 文档索引
-2. hua/docs/13-team-and-handover.md —— 分工、B0 怎么工作、知识放在哪里
-3. hua/docs/12-github-conventions.md —— GitHub 规范（必须严格遵守，CI 会检查）
-4. hua/docs/00-master-plan.md —— 目标、原则、里程碑
-5. hua/docs/01-architecture.md —— 架构、目录、分层与依赖规则
-6. hua/docs/09-data-placement.md —— 数据存在哪里
-7. hua/docs/04-collaboration.md、05-definition-of-done.md、06-engineering-standards.md —— 协作、完成标准、代码规范
-8. harness 的 docs/user/develop/framework/harness-model.md —— 插件、服务、工具的基本模型（必须读懂）
+1. hua/AGENTS.md —— hua 的规则入口与优先级（AI 编程助手会自动读取根目录 CLAUDE.md，它会指向这里）
+2. hua/docs/STATUS.md —— 当前阶段、你的 M0 任务、风险
+3. hua/docs/README.md —— 文档索引
+4. hua/docs/13-team-and-handover.md —— 分工、B0 怎么工作、知识放在哪里
+5. hua/docs/12-github-conventions.md —— GitHub 规范（必须严格遵守，CI 会检查）
+6. hua/docs/00-master-plan.md —— 目标、原则、里程碑
+7. hua/docs/01-architecture.md —— 架构、目录、分层与依赖规则
+8. hua/docs/09-data-placement.md —— 数据存在哪里
+9. hua/docs/04-collaboration.md、05-definition-of-done.md、06-engineering-standards.md —— 协作、完成标准、代码规范
+10. docs/user/develop/framework/harness-model.md（harness 的文档） —— 插件、服务、工具的基本模型（必须读懂）
 
 【第一天要完成的配置】
 - 读 hua/docs/15-dev-environment.md。在你自己的克隆（~/pro/hua-mina/<你的角色>/hua）里工作，每次开终端先执行
   source hua/scripts/engineer-env.sh <你的角色>，它会隔离你的数据目录与端口。不要进入其他人的目录。
 - 按 12 §2 配置 git：user.name 设为你的工程师 ID（例如 E2-zhangsan，向产品负责人确认），
   生成你自己的 SSH 密钥，同时用于认证与提交签名；把公钥发给产品负责人登记到 GitHub 账号，
-  并提一个 PR 把你加入 .github/engineers.yml 与 .github/allowed_signers。
+  并提一个 PR 把你加入 .github/engineers.yml（把 E?-xxx 改成你的工程师 ID，填写姓名与公钥）与 .github/allowed_signers。
+  开 PR 需要 gh 命令行工具；如果还不能用，先在群里告诉产品负责人。
 - 安装 Node ^24.22.3 与 pnpm 11.28.5（hua/docs/dev-setup.md 写好之前，以 package.json 为准）。
 
 【工作规矩】

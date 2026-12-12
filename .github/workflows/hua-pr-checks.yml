@@ -1,0 +1,76 @@
+name: hua-pr-checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  commit-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: PR 标题格式
+        env: { TITLE: "${{ github.event.pull_request.title }}" }
+        run: |
+          echo "$TITLE" | grep -Eq '^\[[A-Z][A-Za-z0-9-]*\] (feat|fix|refactor|perf|test|docs|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: .+' \
+            || { echo "PR 标题应为：[任务ID] type(scope): 概要"; exit 1; }
+      - name: 提交检查
+        run: node hua/scripts/check-commits.mjs "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" "${{ github.head_ref }}"
+
+  review-gate:
+    if: github.event_name == 'pull_request' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4   # 只读取默认分支上的 review-rules.yml，不检出、不执行 PR 中的代码
+        with: { ref: "${{ github.event.repository.default_branch }}" }
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs')
+            const { owner, repo } = context.repo
+            const number = context.payload.pull_request?.number ?? context.payload.issue.number
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number })
+            const body = pr.body ?? ''
+            const field = (k) => (new RegExp(`^${k}:\\s*(\\S+)`, 'm').exec(body) ?? [])[1]
+            const author = field('Engineer')
+            const declaredReviewer = field('Reviewed-by')
+
+            // 敏感路径：review-rules.yml 中的前缀，支持 ** 通配
+            const rules = fs.readFileSync('.github/review-rules.yml', 'utf8')
+              .split('\n').map((l) => l.replace(/#.*/, '').trim()).filter((l) => l.startsWith('- ')).map((l) => l.slice(2).trim())
+            const toRe = (p) => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '.*').replace(/(?<!\.)\*/g, '[^/]*'))
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number })
+            const needB0 = files.some((f) => rules.some((r) => toRe(r).test(f.filename)))
+
+            // 最新一次推送的时间
+            const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: number })
+            const lastPush = new Date(commits.at(-1).commit.committer.date)
+
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number })
+            const verdicts = comments
+              .map((c) => ({ at: new Date(c.created_at), m: /^\/(approve|changes)\s+(\S+)/.exec(c.body.trim()) }))
+              .filter((x) => x.m).map((x) => ({ at: x.at, kind: x.m[1], who: x.m[2] }))
+            const lastChanges = Math.max(0, ...verdicts.filter((v) => v.kind === 'changes').map((v) => +v.at))
+            const approvals = verdicts.filter((v) => v.kind === 'approve' && +v.at > lastChanges && v.at >= lastPush && v.who !== author)
+
+            const problems = []
+            if (!author) problems.push('PR 正文缺少 Engineer:')
+            if (!approvals.length) problems.push('缺少最新推送之后、且来自非作者的 /approve')
+            if (needB0 && !approvals.some((a) => a.who.startsWith('B0-'))) problems.push('修改了敏感路径，需要 B0 的 /approve')
+            if (approvals.length && declaredReviewer && !approvals.some((a) => a.who === declaredReviewer)) problems.push(`Reviewed-by（${declaredReviewer}）与 /approve 的审查人不一致`)
+
+            await github.rest.repos.createCommitStatus({
+              owner, repo, sha: pr.head.sha, context: 'review-gate',
+              state: problems.length ? 'failure' : 'success',
+              description: (problems[0] ?? `通过：${approvals.map((a) => a.who).join(', ')}`).slice(0, 140),
+            })

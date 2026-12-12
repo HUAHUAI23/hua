@@ -1,0 +1,40 @@
+# hua 项目规则入口（给人和 AI 编程助手）
+
+hua 是 PC 桌面端 AI 创作工具：以 DeepSeek Harness 0.2.3-alpha.4 为底座硬分叉（不同步官方仓库），融合 mina 的画布、资产、文档、剧本与视频生成链路。画布与创作链路既有面向人的界面，也作为工具暴露给 Agent，人和 Agent 调用同一套服务。
+
+## 每次开始工作前
+
+1. 读 `hua/docs/STATUS.md`：当前里程碑、进行中的任务、风险。
+2. 确认你的角色（B0 / E1–E4）和分配给你的 Issue；只在自己的克隆中工作（`~/pro/hua-mina/<角色>/hua`），不进入其他人的目录。
+3. 在终端中执行 `source hua/scripts/engineer-env.sh <角色>`，隔离数据目录与端口。
+4. `git fetch origin && git rebase origin/main`。
+
+## 文档（按需阅读，入口是 hua/docs/README.md）
+
+| 想知道 | 读 |
+|---|---|
+| 分工、B0 怎么工作、知识放在哪里 | `hua/docs/13-team-and-handover.md` |
+| 提交、分支、PR、审查规范（CI 会检查） | `hua/docs/12-github-conventions.md` |
+| 开发环境、隔离规则、协同流程 | `hua/docs/15-dev-environment.md` |
+| 架构、目录、分层与依赖规则 | `hua/docs/01-architecture.md` |
+| 数据存在哪里 | `hua/docs/09-data-placement.md` |
+| 我负责的工程块 | `hua/docs/engineering/B*.md` |
+| 完成标准、代码规范 | `hua/docs/05-definition-of-done.md`、`hua/docs/06-engineering-standards.md` |
+| 任务清单 | `hua/docs/07-backlog.md` |
+| 已定与待定的决策 | `hua/docs/11-decisions.md`、`hua/docs/adr/`、`hua/docs/DECISIONS.md` |
+
+## 规则优先级
+
+1. **流程规则以 hua 为准**：提交信息、分支、PR、审查、Issue 遵守 `hua/docs/12-github-conventions.md`。根目录 `AGENTS.md` 中 harness 自己的流程规则**不适用**：`dsh-pr-description` 的 PR 描述格式、`kind/*` 与 `area/*` 标签、升级指南（upgrade guide）、Agent Notes、双语文档与文档字数预算、`gh stack` 等。
+2. **代码规则**：`hua/**` 中的代码遵守 `hua/docs/06-engineering-standards.md`；修改 `packages/`、`apps/`、`vendor/` 中的 harness 基线代码时，继续遵守根目录 `AGENTS.md` 中的编码规范（插件与服务模型、`ctx.effect`、waterfall 必须调用 `next()`、模型可见即已记录、类型安全等）。
+3. **核心层**（`vendor/cordis`、`packages/core/*`、`packages/session/*`、Session 格式）的修改需要先写 ADR 并由 B0 批准（`hua/docs/01-architecture.md` §7）。
+4. 文档用中文写，放在 `hua/docs/`；不需要英文版。
+
+## 必须遵守
+
+- 每个提交末尾有 `Task:` 与 `Engineer:` 两行，用你自己的 SSH 密钥签名；git `user.name` 是你的工程师 ID（如 `E2-zhangsan`）。
+- `reference/` 是只读参考代码（mina 源码、harness 原版），不要修改；移植时复制到 `hua/` 下改写，并在提交中注明 `Refs: reference/<路径>`。
+- 不把密钥、连接串写进仓库、聊天、Issue 或 PR；只从环境变量读取（`~/.config/hua/<角色>.env`）。
+- 产品中不出现 DeepSeek 品牌；关于页保留 harness 的 MIT 许可声明。
+- 有问题找 B0：开 Issue 并加 `b0` 标签（模板 `.github/ISSUE_TEMPLATE/b0.md`）。
+- 结论写进仓库（模块规格、`DECISIONS.md`、Issue、PR），不只留在对话里。

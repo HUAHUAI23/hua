@@ -1,5 +1,8 @@
 # AGENTS.md
 
+> **本仓库是 hua 项目（基于 DeepSeek Harness 0.2.3-alpha.4 的硬分叉）。开始任何工作之前，先读 [hua/AGENTS.md](hua/AGENTS.md)。**
+> 流程规则（提交、分支、PR、审查、Issue、文档语言）以 `hua/AGENTS.md` 与 `hua/docs/12-github-conventions.md` 为准；下文中 harness 自己的流程规则（PR 描述技能、`kind/*` 与 `area/*` 标签、升级指南、Agent Notes、双语文档、`gh stack`）不适用。下文中的编码规范继续适用于 `packages/`、`apps/`、`vendor/` 中的基线代码。
+
 DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.md](docs/architecture.md) before changing `packages/`; follow [docs/AGENTS.md](docs/AGENTS.md) for documentation.
 
 ## Coding standards

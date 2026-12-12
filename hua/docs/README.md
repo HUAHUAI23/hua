@@ -3,6 +3,8 @@
 > 本地优先的 AI 视频创作桌面客户端：以 deepseek-harness 为底座（原地 fork），融合 mina 的画布、资产、生成、流程与剧本能力。
 > 本目录在 M0 的 F8 阶段迁入 fork 仓库的 `hua/docs/`。迁入之前，**不要往 harness 目录里写文件**（基线必须是原样快照）。
 
+> 规则入口：[hua/AGENTS.md](../AGENTS.md)（AI 编程助手经根目录 CLAUDE.md 自动读取）。
+
 ## 阅读顺序
 
 | 文件 | 内容 | 读者 |
@@ -25,7 +27,10 @@
 | [14-onboarding-prompts](14-onboarding-prompts.md) | **入职与接手提示词**：发给 E1–E4 的提示词、下一任 B0 的接手提示词、团队转移时离任方的清单 | 产品负责人 |
 | [15-dev-environment](15-dev-environment.md) | **开发环境与协同**：现在需要哪些条件（不需要 PG/Redis）、M4 起的云资源、共用开发机的隔离规则、密钥交付方式、B0 与工程师的协同流程 | 全员；产品负责人看 §1、§3 |
 | [adr/](adr/) | 架构决策记录 0001–0014 | 全员 |
-| [templates/](templates/) | 模块规格、ADR、STATUS、交接说明；`github/`：提交模板、PR 模板、工程师登记、签名、审查规则、CI 检查与周报脚本 | 全员 |
+| [STATUS](STATUS.md) | **项目当前状态**：阶段、每人本周任务、风险（B0 每周一更新；每次开工先读） | 全员 |
+| [DECISIONS](DECISIONS.md) | 小的技术决定，一行一条 | 全员 |
+| [ACCESS](ACCESS.md) | 账号、证书、云资源清单（不含任何密钥） | 产品负责人、B0 |
+| [templates/](templates/) | 模块规格、ADR、STATUS、交接说明的模板；`github/` 下是 `.github/` 中文件的原始版本（以仓库根目录 `.github/` 与 `hua/scripts/` 为准） | 全员 |
 | `modules/` | 各模块规格（由模块负责人撰写） | — |
 | `spikes/` | spike 结论 | — |
 | [hua-desktop-analysis](hua-desktop-analysis.md) | 背景分析：mina 与 harness 的概念映射、数据划分、商业与风险的推导过程 | 想了解「为什么」的人 |
