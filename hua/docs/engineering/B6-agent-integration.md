@@ -44,7 +44,7 @@
 ```text
                          preset（选哪些工具 + 角色提示词）+ skill（按需加载的做法指南）
                                                   │
- 用户消息 ──▶ Agent Loop（harness）── agent/pre-step ──▶ @hua/facts：比较 fingerprint，inject 变化摘要（写入 Session）
+ 用户消息 ──▶ Agent Loop（harness）── agent/pre-step ──▶ @hua/facts：比较 canvas seq / fingerprint，追加当前 Step 的变化消息（写入 Session）
                   │
                   │ 模型返回工具调用
                   ▼
@@ -93,7 +93,7 @@ defineHuaTool({
 - 时机：`agent/pre-step`（waterfall，必须调用 `next()`）。
 - 内容：当前会话绑定的画布（以及 M2 起的资产、文档、运行中的任务）自上次注入以来的变化，**排除 Agent 自己造成的变化**；例如「用户修改了 n_12 的提示词」「镜头 3 的视频生成失败：内容审核未通过」。
 - 首次进入会话时注入概况（节点数量与类型、运行中的任务、最近的错误），控制在 300 token 以内；之后每次只注入变化，单次不超过 200 token，超出时折叠为「还有 N 处变化，用 canvas_read 查看」。
-- **写入日志**：通过 `agent.inject()`（会落入 Session 日志），同时以 Hua Session 事件记录已注入的 fingerprint，保证 Session 恢复后不会重复注入，也不会遗漏。
+- **写入日志**：通过 `agent/pre-step` waterfall 将事实作为当前 Step 的 `user/message` 加入 request，并以 Hua Session 事件记录已纳入消息的 `seq` 与 fingerprint，保证 Session 恢复后不会重复注入，也不会遗漏。不得通过 `agent.inject()` 投递 facts，因为它只进入下一 Step；`agent/pre-step` 是 facts 的唯一注入来源。
 - 内容放在消息尾部，不改动系统提示词，以免破坏 KV cache。
 
 ### 5.4 花钱的控制
@@ -134,6 +134,7 @@ defineHuaTool({
 | 事件 | 用途 |
 |---|---|
 | `hua/facts-injected` | 已注入的 fingerprint（画布、资产、文档） |
+| `hua/facts-watermark` | 只有 Agent / plan 自有变化时推进的 seq 与 fingerprint |
 | `hua/approval` | 审批请求与结果 |
 | `hua/canvas-binding` | 会话与画布的绑定关系 |
 
