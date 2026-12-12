@@ -26,10 +26,21 @@
 | Actions 分钟数有限（macOS 10 倍计费） | macOS、Windows 验证跑不起 | 每个 PR 只跑 Linux；macOS、Windows 手动与每晚运行（15 §1.4） | E1 |
 | 四人共用一台机器（16 核、25 GB） | 数据互相覆盖、构建抢资源 | `engineer-env.sh` 隔离；同一时间最多两人跑全量构建 | 全员 |
 
+## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
+
+- 新会话按 13 §1.3「日常重启 B0」启动巡检循环。
+- 待跟进：PR #12（F1）仍为 Draft，等 E1 按 PR 评论 `rebase --onto` 并转为 Ready；F2 随后叠加在 F1 之上。
+- 已回复：Issue #1（S1）关于评审方式与 Yjs base64 传输；等 E3 的 S1 Draft PR。
+- 等 PR：E2 的 S3（Issue #10，结论已写好，需补验证脚本）、E4 的 S4（Issue #14）。
+- 远程上已合并的登记分支（`e1/GH-3-…`、`e2/onboarding-signing`、`e3/GH-2-…`、`e4/GH-4-…`）在 E1 完成 F1 rebase 后可以删除。
+- B0 的提交目前不签名（B0 直接推送 `main`，不经过 commit-check）；engineers.yml 中 B0 的 signing_key 为空。
+
 ## 4. 等待产品负责人的事
 
 - 云端开发资源已就绪（PG、Redis、对象存储，见 ACCESS）。模型开发阶段用 mock，不需要 key。
 - D5 会员档位与价格、D6 云厂商（见 11）。
+- 可选：升级 GitHub Pro 以启用分支保护（目前靠「只有 B0 合并」的规则约束）。
+- staging 上线前：更换已在聊天中出现过的 PG、Redis、对象存储密码。
 
 ## 5. 本周的重要决定
 
