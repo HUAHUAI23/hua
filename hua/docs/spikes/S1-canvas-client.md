@@ -18,7 +18,7 @@
 
 M1 同步流由 Client 上行 state vector，Host 下行对应差量和后续更新。画布内容写入仍通过 Host canvas 服务，由 Host 验证、持久化并广播。流断开后重开并用 state vector 补齐。离散操作使用普通 `ctx.remote.canvas.*` 方法。同步流不接受 Client 生成的权威 Yjs 更新，避免 Client 绕过 Host 写入服务。
 
-基线中的 Remote stream 行为已由 Gateway duplex 测试验证。Yjs 在 base64 消息中的往返和高频背压尚未做集成基准。
+基线中的 Remote stream 行为已由 Gateway duplex 测试验证。临时安装 Yjs 13.6.27 后，Y.Doc update 和 state vector 经 JSON/base64 编码再应用到接收端的往返原型通过。它未覆盖真实 Gateway 中的大消息背压。
 
 ### C3：画布主面板
 
@@ -50,4 +50,4 @@ Harness Client 构建会将导入的 CSS 编译为模块元数据样式表。启
 
 ## 验证记录
 
-源码检查确认 keyed `main` slot、`ctx.layout.selectPanel()`、Typert duplex Remote stream、Gateway mux 与 CSS scope 路径。Focused suite 的 3 个测试文件、68 项用例已通过，覆盖 keyed slot、Gateway duplex stream 与 Typert binary stream 类型。Tailwind 4.1.18 CLI 及 Lightning CSS 原型已通过。完整 Client 元数据、浏览器中的会话右栏和样式隔离仍需验证。
+源码检查确认 keyed `main` slot、`ctx.layout.selectPanel()`、Typert duplex Remote stream、Gateway mux 与 CSS scope 路径。Focused suite 的 5 个测试文件、171 项用例已通过，覆盖 main panel、Gateway stream 生命周期与协议、Typert 类型。Yjs 13.6.27 update/state vector 的 JSON/base64 往返及 Tailwind 4.1.18 CLI → Lightning CSS 原型已通过。完整 Client 元数据、浏览器中的会话右栏和样式隔离仍需验证。
