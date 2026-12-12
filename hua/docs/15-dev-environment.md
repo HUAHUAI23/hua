@@ -17,7 +17,7 @@
 | pnpm 11.28.5 | ✅ 已有 | — |
 | ffmpeg / ffprobe | ✅ 已有（`/usr/bin`） | — |
 | 无显示器环境下运行 Electron | ✅ 有 `xvfb-run`；端到端测试与截图用 Playwright + xvfb | E1 在 F1 中验证 |
-| **模型 API key（BYOK 测试用）** | 需要提供，见 §1.3 | 产品负责人 |
+| 模型 | **开发阶段一律用 mock**，不需要 key（§1.3） | — |
 | GitHub CLI `gh`（创建 PR、评论 `/approve`、查看检查结果） | **未安装** | 产品负责人安装并登录（`gh auth login`），或允许 E1 安装 |
 | GitHub Actions | 需要在仓库中启用；macOS 与 Windows 的 runner 用于验证安装包 | 产品负责人 |
 | 能看界面的电脑（macOS 或 Windows） | 服务器没有显示器；交互与视觉验收需要一台桌面电脑，或者给服务器配 VNC | 产品负责人 |
@@ -33,15 +33,14 @@
 
 在此之前，E2 本地开发云端时可以用 docker compose 起 PG、Redis、MinIO；云端连接串在 **staging 部署前（约第 11 周）** 提供即可。到时按 §3 的方式交付，不要发在聊天里。
 
-### 1.3 需要提供的模型 API key
+### 1.3 模型：开发阶段只用 mock
 
-| 用途 | 建议 | 什么时候 |
-|---|---|---|
-| 对话（Agent 测试，harness 的端到端测试读取 `DEEPSEEK_API_KEY`） | 任意 OpenAI 兼容的 LLM key | M0 |
-| 生图 | OpenAI Images 或火山方舟 Seedream | M1 |
-| 生视频 | 火山方舟 Seedance；Google Veo（可选） | M2 |
+产品负责人决定（2026-12-12）：**开发阶段不调用真实模型，全部用 mock**；工程完成、灰度发布时由产品负责人用真实 key 测试。因此：
 
-建议每个 key 都设置**消费上限**；四位工程师可以共用同一组 key，但每人一份独立的环境文件（§3），方便以后单独停用。
+- 对话（LLM）、生图、生视频的 Provider 都必须有 mock 实现：确定性的、可录制回放的假响应（流式输出、工具调用、错误、超时、取消都要能模拟），在 `HUA_MODEL_MODE=mock`（默认值）时启用；
+- 测试、CI、演示脚本、评测用例全部基于 mock 与录制回放；B6、B7 中「每周真实模型评测」推迟到灰度阶段；
+- 需要真实 key 的 harness 端到端测试（读取 `DEEPSEEK_API_KEY`）在没有 key 时跳过，这是预期行为；
+- 灰度时产品负责人在环境文件中加入 key 并设 `HUA_MODEL_MODE=real`，届时再定 key 的种类与消费上限。
 
 ## 2. 多人共用一台机器：隔离规则
 
@@ -69,16 +68,12 @@ source hua/scripts/engineer-env.sh E2
 ## 3. 密钥与连接串的交付方式
 
 - **不要把 key 或连接串发在聊天、Issue、PR、提交信息里**，也不要写进仓库中的任何文件。
-- 产品负责人直接在服务器上创建 `~/.config/hua/<角色>.env`（`chmod 600`），内容形如：
+- 环境文件放在共用开发机的工作区 `~/pro/hua-mina/.hua-env/`（目录权限 700，文件 600）。工作区本身不是 git 仓库，这里的文件不会被提交；`engineer-env.sh` 会从仓库向上找到这个目录。不在这台机器上开发时，用 `~/.config/hua/`。
 
-  ```bash
-  DEEPSEEK_API_KEY=...
-  HUA_TEST_OPENAI_API_KEY=...
-  HUA_TEST_ARK_API_KEY=...
-  # M4 起
-  HUA_CLOUD_DATABASE_URL=postgres://...
-  HUA_CLOUD_REDIS_URL=redis://...
-  ```
+  | 文件 | 内容 | 谁加载 |
+  |---|---|---|
+  | `cloud-dev.env` | 云端开发资源：PG 管理员连接、Redis、对象存储 | 角色文件中写了 `HUA_ENV_INCLUDE="cloud-dev"` 的人（B0、E2） |
+  | `<角色>.env` | 个人配置，例如 `HUA_CLOUD_DATABASE_URL`（指向自己的库）、`HUA_ENV_INCLUDE` | 本人 |
 
 - 仓库里只放变量**名字**的清单（`hua/docs/env.example`，F1 时由 E1 建立）。
 - B0 不需要看到任何值；检查与测试只读取环境变量。

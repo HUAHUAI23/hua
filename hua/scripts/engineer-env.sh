@@ -25,18 +25,37 @@ export HUA_WEB_PORT="$((_hua_port_base + 1))"
 export DSH_DESKTOP_HOST_INSPECT_PORT="$((_hua_port_base + 29))"
 mkdir -p "$HUA_HOME" "$DSH_HOME"
 
-_hua_env_file="$HOME/.config/hua/$_hua_role.env"
-if [ -f "$_hua_env_file" ]; then
-  if [ "$(stat -c %a "$_hua_env_file")" != "600" ]; then
-    echo "警告：$_hua_env_file 的权限应为 600（chmod 600 $_hua_env_file）" >&2
+# 环境目录：从仓库根目录向上查找第一个 .hua-env/（共用开发机上是 ~/pro/hua-mina/.hua-env），找不到时用 ~/.config/hua
+_hua_dir="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+HUA_ENV_DIR="$HOME/.config/hua"
+while [ "$_hua_dir" != "/" ]; do
+  if [ -d "$_hua_dir/.hua-env" ]; then HUA_ENV_DIR="$_hua_dir/.hua-env"; break; fi
+  _hua_dir="$(dirname "$_hua_dir")"
+done
+export HUA_ENV_DIR
+
+# 加载一个环境文件（KEY=VALUE 格式）；权限必须是 600
+_hua_load() {
+  [ -f "$1" ] || return 1
+  if [ "$(stat -c %a "$1")" != "600" ]; then
+    echo "警告：$1 的权限应为 600（chmod 600 $1）" >&2
   fi
   set -a
   # shellcheck disable=SC1090
-  . "$_hua_env_file"
+  . "$1"
   set +a
+}
+
+# <角色>.env 中可以写 HUA_ENV_INCLUDE="cloud-dev"，再加载 .hua-env/cloud-dev.env 等共享文件
+HUA_ENV_INCLUDE=""
+if _hua_load "$HUA_ENV_DIR/$_hua_role.env"; then
+  for _hua_inc in $HUA_ENV_INCLUDE; do
+    _hua_load "$HUA_ENV_DIR/$_hua_inc.env" || echo "警告：没有找到 $HUA_ENV_DIR/$_hua_inc.env" >&2
+  done
 else
-  echo "提示：没有找到 $_hua_env_file，需要模型 key 的测试会跳过" >&2
+  echo "提示：没有找到 $HUA_ENV_DIR/$_hua_role.env，使用默认配置（模型为 mock）" >&2
 fi
+export HUA_MODEL_MODE="${HUA_MODEL_MODE:-mock}"
 
 _hua_git_name="$(git config user.name 2>/dev/null || true)"
 case "$_hua_git_name" in
@@ -44,5 +63,6 @@ case "$_hua_git_name" in
   *) echo "警告：当前克隆的 git user.name 是 '$_hua_git_name'，应为 '$_hua_role-<名字>'（见 12 §2）" >&2 ;;
 esac
 
-echo "已加载 $_hua_role：HUA_HOME=$HUA_HOME，端口段 ${_hua_port_base}–$((_hua_port_base + 99))"
-unset _hua_role _hua_port_base _hua_env_file _hua_git_name
+echo "已加载 $_hua_role：HUA_HOME=$HUA_HOME，端口段 ${_hua_port_base}–$((_hua_port_base + 99))，模型 $HUA_MODEL_MODE，环境目录 $HUA_ENV_DIR"
+unset _hua_role _hua_port_base _hua_git_name _hua_dir _hua_inc
+unset -f _hua_load
