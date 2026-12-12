@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for harness-model.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/user/develop/framework/harness-model.md
+/harness-core-model:
+  en: 542f79ef1ed91e65
+  zh: 2126055ac011fc5b
+/harness-core-model/the-central-model:
+  en: 5cdf76e5220fc75a
+  zh: 130629f75e93d92a
+/harness-core-model/services-and-capability-seams:
+  en: efd034bd0768e11d
+  zh: 05e0a7a2b21ec0c3
+/harness-core-model/what-a-plugin-contributes:
+  en: 4a4e9a5b16760381
+  zh: d1ed5fbe8e3fa846
+/harness-core-model/how-tools-reach-the-model:
+  en: 41bb7686efd13a87
+  zh: c503ed6b6f6d62fd
+/harness-core-model/agent-agent-loop-and-the-execution-loop:
+  en: b666b1bbba87c609
+  zh: 3804e75b6c7a0a11
+/harness-core-model/a-message-from-input-to-answer:
+  en: 6b6ab8077ccd4fda
+  zh: 08c5e73a11fb1d5c
+/harness-core-model/session-the-durable-source-of-truth:
+  en: 5ebd64e3fd17c021
+  zh: 8590e715bc025a04
+/harness-core-model/multiple-agents-and-child-agents:
+  en: 17b53b7eed21c015
+  zh: 34c3aa9f11c50a02
+/harness-core-model/where-new-behavior-belongs:
+  en: a75251b2cb0f1c91
+  zh: 0fb1577e8d27c2e1
+/harness-core-model/further-exploration:
+  en: 2bbd252b9f3eb7f6
+  zh: b7c92415dd69271c
