@@ -46,7 +46,7 @@ source hua/scripts/engineer-env.sh E4 >/dev/null && pnpm exec vitest run \
 
 ## 已批准的应用约定
 
-B0 需审查以下接口约定并在 M2 工作前拍板：
+B0 已在 PR #29 批准以下约定：
 
 - `gen_tasks` 与投递收据表是任务完成通知的持久事实，Harness jobs 与 `hua/task/settled` 只作即时唤醒信号。
 - source 元数据保存 `(taskId, statusVersion)`，正文不含幂等键；未知 source kind 的 Session 读取兼容性需测试。

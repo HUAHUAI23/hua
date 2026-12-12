@@ -67,7 +67,7 @@ harness 的构建只扫描 `vendor/*` 和 `packages/*/*`（`tsdown.config.ts`、
 2. 桌面端改为使用 `hua` profile（`$HUA_HOME/profiles/hua`）。
 3. 用 `dsh --profile hua --dump-config` 检查最终的配置树，并保存为 `hua/docs/profile-tree.txt`，便于 review。
 
-**完成标准**：桌面端以 hua profile 启动，配置一个 OpenAI 兼容的 API key 后可以对话；配置树中不再有上述 7 个插件。
+**完成标准**：桌面端以 hua profile 启动；`HUA_MODEL_MODE=mock` 时通过 BYOK 路径（`llm-pi-ai` 指向本地 `dsh-llm-mock-server`）完成一次对话；配置树中不再有上述 7 个插件。真实 API key 的对话由产品负责人在灰度阶段验证（15 §1.3）。完整的 BYOK 欢迎页在 F4 中完成。
 
 ### F4 桌面壳品牌化
 
