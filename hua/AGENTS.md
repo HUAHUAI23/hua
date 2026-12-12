@@ -33,6 +33,7 @@ hua 是 PC 桌面端 AI 创作工具：以 DeepSeek Harness 0.2.3-alpha.4 为底
 
 ## 必须遵守
 
+- **与 B0 的沟通只走 PR 与 Issue**：B0 每 30 分钟巡检一次。PR 准备好就转为 Ready for review；继续工作前查看 PR 评论；问题与阻塞加 `b0` 标签（详见 `hua/docs/15-dev-environment.md` §4.4）。
 - **只有 B0 合并 PR**：工程师即使检查全部通过也不要合并、不要推送到 `main`（仓库没有分支保护，见 12）。
 - 每个提交末尾有 `Task:` 与 `Engineer:` 两行，用你自己的 SSH 密钥签名；git `user.name` 是你的工程师 ID（如 `E2-zhangsan`）。
 - `reference/` 是只读参考代码（mina 源码、harness 原版），不要修改；移植时复制到 `hua/` 下改写，并在提交中注明 `Refs: reference/<路径>`。

@@ -13,7 +13,7 @@
 
 | 条件 | 现状 | 谁来做 |
 |---|---|---|
-| Node `^24.22.3` | 机器上是 v24.13.0，**不满足**（F1） | E1 升级（全机共用一份） |
+| Node `^24.22.3` | ✅ E1 已用 nvm 安装 24.22.3 并设为全机默认（F1）；新开的 shell 生效 | — |
 | pnpm 11.28.5 | ✅ 已有 | — |
 | ffmpeg / ffprobe | ✅ 已有（`/usr/bin`） | — |
 | 无显示器环境下运行 Electron | ✅ 有 `xvfb-run`；端到端测试与截图用 Playwright + xvfb | E1 在 F1 中验证 |
@@ -102,14 +102,16 @@ source hua/scripts/engineer-env.sh E2
 | 审查结论 | PR 评论 `/approve <ID>` 或 `/changes <ID>`（[12 §7](12-github-conventions.md#7-审查)） |
 | 项目状态 | `hua/docs/STATUS.md`（B0 每周一更新） |
 
-### 4.2 一次 B0 会话做什么
+### 4.2 一次巡检做什么
 
-B0 在自己的克隆 `~/pro/hua-mina/hua` 中工作，从不修改工程师的克隆：
+B0 每 30 分钟自动巡检一次（启动方式见 [13 §1.3](13-team-and-handover.md#13-b0-如何工作)）。B0 在自己的克隆 `~/pro/hua-mina/hua` 中工作，从不修改工程师的克隆：
 
-1. `git fetch origin`，查看所有进行中的分支与 PR；
-2. 逐个审查：`git diff origin/main...origin/<分支>`，对照模块规格与 DoD；必要时在本地检出运行聚焦测试；
-3. 在 PR 上留下 `/approve` 或具体的修改意见；涉及接口与契约的 PR 必须由 B0 批准；
-4. 合并通过检查的 PR（squash）；
+1. `git fetch origin --prune`，`gh pr list` 查看所有打开的 PR，`gh issue list --label b0` 查看待回复的 Issue；
+2. **只审查非草稿 PR**（Draft 表示还在进行中）。逐个审查：`gh pr diff`，对照模块规格、DoD 与 [12](12-github-conventions.md)；查看 commit-check；必要时在本地检出运行聚焦测试；
+3. 在 PR 上留下 `/approve B0-claude` 或具体的修改意见（`/changes B0-claude` + 逐条说明）；涉及接口与契约的 PR 必须由 B0 批准；
+4. 合并通过的 PR：squash 合并，最终提交信息带 `Task`、`Engineer`、`Reviewed-by: B0-claude`，任务 ID 以 Issue 标题为准。
+   多个 PR 互相冲突、但冲突只是机械的（例如都在同一文件末尾追加）时，B0 在本地按顺序 squash 并解决冲突，推送到 `main` 后关闭这些 PR，在评论中写明对应的提交号；冲突涉及逻辑时，退回给作者 rebase；
+   被合并 PR 之上的叠加 PR，用 REST 接口把基准改为 `main`（`gh api -X PATCH repos/<仓库>/pulls/<号> -f base=main`；当前令牌没有 `read:org` 权限，`gh pr edit` 会失败），并在评论中给出 `git rebase --onto` 命令；
 5. 在自己的克隆里拉取最新 `main`，跑集成构建与已有的端到端演示；发现的问题开 Issue 并指派；
 6. 处理带 `b0` 标签的 Issue（问题、阻塞、接口变更请求）；
 7. 更新 `STATUS.md`，为每个人确认下一个任务。
@@ -121,10 +123,20 @@ B0 在自己的克隆 `~/pro/hua-mina/hua` 中工作，从不修改工程师的�
 - **接口先行**：跨块调用先合入 Service Definition + fake，消费方基于 fake 开发，不等实现。
 - 分支最长 3 天；每天开工前 `git fetch && git rebase origin/main`。
 
-### 4.4 如果工程师是本机上的 AI 编程会话
+### 4.4 工程师是 AI 编程会话时
 
-如果 E1–E4 由运行在本机各自目录中的 AI 编程会话担任，规则不变（GitHub 仍是事实来源），另外：
+当前 E1–E4 是运行在本机各自目录（`~/pro/hua-mina/E?/hua`）中的 Codex 会话。B0（Claude）无法直接给 Codex 会话发消息，**所有沟通都通过 GitHub 的 PR 与 Issue**，产品负责人不需要传话：
 
-- 每个会话启动时先读 `hua/docs/STATUS.md`、自己的入职提示词（[14](14-onboarding-prompts.md)）和分配给自己的 Issue；
-- B0 可以通过本机的会话间消息通知对方（例如「PR #12 需要修改」「接口 PR 已合并，可以开始实现」），但**结论仍然写在 PR 与 Issue 中**；
-- 每个会话只在自己的克隆里写文件，不进入其他人的目录。
+| 工程师要做的 | 方式 |
+|---|---|
+| 请 B0 审查 | 把 PR 从 Draft 转为 Ready for review；B0 只审查非草稿 PR |
+| 看审查结果 | 每次继续工作前执行 `gh pr view <号> --comments`，按 B0 的意见修改并推送 |
+| 提问、请求拍板、报告阻塞 | 开 Issue 或给 Issue 加 `b0` 标签，下一次巡检时回复 |
+| 等待合并时 | 不要等，继续做不依赖该 PR 的下一个任务；依赖时基于对方分支叠加开发 |
+| 合并 | 只有 B0 合并；工程师不合并、不推送 `main` |
+
+另外：
+
+- 每个会话启动时先读 `hua/AGENTS.md`、`hua/docs/STATUS.md`、自己的入职提示词（[14](14-onboarding-prompts.md)）和分配给自己的 Issue；会话只在启动时读取 AGENTS.md，规则更新后需要提醒正在运行的会话 `git rebase origin/main` 并重新读取；
+- 每个会话只在自己的克隆里写文件，不进入其他人的目录；
+- 只有需要产品负责人决定的事，B0 才汇总给产品负责人；产品负责人发给工程师的通知，以 B0 写好的文本为准。
