@@ -18,9 +18,15 @@
 | ffmpeg / ffprobe | ✅ 已有（`/usr/bin`） | — |
 | 无显示器环境下运行 Electron | ✅ 有 `xvfb-run`；端到端测试与截图用 Playwright + xvfb | E1 在 F1 中验证 |
 | 模型 | **开发阶段一律用 mock**，不需要 key（§1.3） | — |
-| GitHub CLI `gh`（创建 PR、评论 `/approve`、查看检查结果） | **未安装** | 产品负责人安装并登录（`gh auth login`），或允许 E1 安装 |
-| GitHub Actions | 需要在仓库中启用；macOS 与 Windows 的 runner 用于验证安装包 | 产品负责人 |
+| GitHub CLI `gh`（创建 PR、评论 `/approve`、查看检查结果） | ✅ 已安装在 `~/.local/bin/gh` 并登录 `HUAHUAI23`（复用 git 的凭据，权限 repo、workflow） | — |
+| GitHub Actions | ✅ 已启用。macOS、Windows 验证用 GitHub 托管的 runner（`macos-latest`、`windows-latest`），见 §1.4 | — |
 | 能看界面的电脑（macOS 或 Windows） | 服务器没有显示器；交互与视觉验收需要一台桌面电脑，或者给服务器配 VNC | 产品负责人 |
+
+### 1.4 macOS 与 Windows 的验证（F1 起）
+
+- 没有专用的 macOS、Windows 测试机；安装包的构建与冒烟测试用 **GitHub 托管的 runner**（`macos-latest`、`windows-latest`）。
+- 私有仓库的 Actions 分钟数有限，且 macOS 分钟按 10 倍、Windows 按 2 倍计费，因此：**每个 PR 只跑 Linux**（类型检查、lint、单元测试、xvfb 下的 Electron 冒烟测试）；macOS、Windows 的打包与冒烟测试只在**手动触发（workflow_dispatch）与每晚定时**运行，以及改动 `apps/desktop`、打包配置的 PR 上运行。
+- 人工的交互与视觉验收：由产品负责人在自己的电脑上安装每晚的构建产物（开发阶段不签名，按 D4 手动信任）。
 
 ### 1.2 第 9–11 周起（M4 云端）需要
 
@@ -56,7 +62,9 @@
 | 密钥与连接串 | 每人一份环境文件，放在仓库之外，权限 600 | `~/.config/hua/E2.env` |
 | 构建资源 | 机器 16 核、约 25 GB 内存；全量构建很重，**同一时间最多两人跑全量构建**，平时用增量构建与聚焦测试 | — |
 
-每次打开终端，先加载自己的环境（脚本见 `hua/scripts/engineer-env.sh`）：
+**AI 编程会话**：每条命令都在新的 shell 中执行，`source` 加载的变量不会保留。因此每个克隆里有一份 `.claude/settings.local.json`（已被全局 gitignore 忽略），其中的 `env` 让 `HUA_ROLE`、`HUA_HOME`、`DSH_HOME`、端口段、`HUA_ENV_DIR`、`HUA_MODEL_MODE` 对每条命令自动生效；需要密钥（云端连接）的命令仍要在同一条命令里先 `source hua/scripts/engineer-env.sh <角色> >/dev/null &&`。修改这份设置后需要重启会话。
+
+真人在终端中工作时，每次打开终端先加载自己的环境（脚本见 `hua/scripts/engineer-env.sh`）：
 
 ```bash
 cd ~/pro/hua-mina/E2/hua

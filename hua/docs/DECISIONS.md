@@ -5,6 +5,8 @@
 
 | 日期 | 决定 | 原因 | 谁定的 |
 |---|---|---|---|
+| 2026-12-12 | macOS、Windows 验证用 GitHub 托管 runner，只在手动、每晚和桌面打包相关 PR 上运行；每个 PR 只跑 Linux | 没有专用测试机；节省 Actions 分钟数 | B0 |
+| 2026-12-12 | AI 编程会话通过各克隆的 `.claude/settings.local.json` 中的 `env` 隔离数据目录与端口 | 会话的每条命令都在新 shell 中执行，`source` 不会保留 | B0 |
 | 2026-12-12 | 开发阶段只用 mock 模型（对话、生图、生视频），默认 `HUA_MODEL_MODE=mock`；灰度时由产品负责人用真实 key 测试 | 控制成本、测试稳定可重复 | 产品负责人 |
 | 2026-12-12 | 环境文件放在 `~/pro/hua-mina/.hua-env/`（700/600），云端开发资源用 Sealos 杭州 | 所有工程都在这台服务器上 | 产品负责人 |
 | 2026-12-12 | 共用开发机上每人用 `hua/scripts/engineer-env.sh <角色>` 隔离 `DSH_HOME`、`HUA_HOME` 与端口段（B0 30xx、E1 31xx … E4 34xx） | 四人共用同一系统用户，避免数据互相覆盖、端口冲突 | B0 |
