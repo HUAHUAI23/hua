@@ -30,6 +30,8 @@ Unary 大小检查覆盖 `rpc-host.ts` 的 FormData/Blob 输出、`http-bridge.t
 
 选中 main panel 时基线 Conversation 条目退出主列，`ui-sidebar-right` 的文件、终端等工具标签页也隐藏。B0 在 Issue #1 决定由 Hua main 内部组合画布和 Conversation，通过公开 slot/入口和 SessionProvider 绑定主会话，允许最小扩展公开入口并补测试。M1 每张画布只有一个可空的主会话，首次发送消息才创建，M2 再支持多会话。
 
+新增的 `packages/client/ui-conversation/tests/canvas-composition.client.spec.tsx` 通过真实 SlotTestRuntime 安装 Conversation 插件，注册独立 keyed main 并调用公开 `conversation.content` factory。测试验证局部画布会话不会改变外层会话、返回全局对话、无会话时的 empty 分支与后续重新绑定。连同 apply wiring 和 SessionProvider 测试共 18 项通过。现有公开 factory 可复用，Conversation 私有组件可继续由原插件持有。无会话输入框当前禁用，M1 的首次消息懒创建需补草稿提交入口。此测试在 jsdom 运行，浏览器布局与视觉验收仍待完成。
+
 ### C6：Tailwind 4
 
 Harness Client 构建会将导入的 CSS 编译为模块元数据样式表。启用 `__unstable_enable_client_isolation: style` 后，renderer 以原生 CSS `@scope` 限定包样式。临时包通过仓库 clientBundle 和 Lightning CSS 将 Tailwind 4.1.18 CSS 写入 Client 样式表元数据。产物为 4096 bytes，保留了 utility、主题变量和 preflight。renderer 测试确认用原生 CSS @scope 安装包样式。

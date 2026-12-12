@@ -51,7 +51,7 @@ M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开�
 
 - 左侧 harness sidebar 保留导航入口。
 - 中央 main keyed slot 显示首页或画布。
-- 画布 main 内右侧复用 Conversation 公共渲染入口，在 SessionProvider 中绑定主会话。未创建会话时使用公开的空会话输入能力。
+- 画布 main 内右侧调用公开的 `conversation.content` factory，在 SessionProvider 中绑定主会话。未绑定时显式提供 Provider 的 empty 分支。当前 factory 的无会话输入框禁用，M1 需增加公开的草稿提交入口，输入只保存在本地，提交时才创建并绑定主会话，再交给原有消息入口。失败保留草稿与已绑定的会话供重试。
 - 对话可收起、拖动宽度、停靠为浮动面板与全屏，画布支持全屏。折叠按钮和全屏退出入口支持键盘操作。
 - 加载中显示单一 spinner；画布列表空时提供新建入口；失败显示 Retry 并保留当前画布。
 - 文案使用 Hua locale 字典的 zh/en，英文 sentence case。
@@ -87,4 +87,4 @@ M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开�
 ## 12. 待验证项
 
 - 验证主会话懒创建与首次消息失败重试，确认 SessionProvider 随画布正确切换。
-- F2 已合入，在 Hua Client 中验证公共 Conversation 入口的并排组合、焦点与快捷键、收起/宽度/全屏，以及明暗主题。
+- F2 已合入。基线组件组合测试已验证公开 factory、局部 SessionProvider、未绑定分支与返回全局会话。在 Hua Client 中继续验证首条消息、并排布局、焦点与快捷键、收起/宽度/全屏，以及明暗主题。
