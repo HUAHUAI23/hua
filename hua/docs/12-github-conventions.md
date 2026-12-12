@@ -40,6 +40,9 @@ git config commit.template .github/commit-template.txt
 
 - 每个任务都有 ID：来自 [07 Backlog](07-backlog.md)（例如 `MED-1`、`CNV-2`）；backlog 之外的工作（缺陷、临时任务）使用 `GH-<Issue 编号>`。
 - **每个任务对应一个 GitHub Issue**，标题为 `[MED-1] 媒体库：导入与去重`；标签：`owner:E2`、`block:B2`、`type:feat`；里程碑：`M1`。
+  - 入职登记的任务 ID 固定为 `ONB-<角色>`（例如 `[ONB-E2] 登记 E2-codex 与 SSH 签名公钥`，提交中写 `Task: ONB-E2`），标签 `owner:E2`、`type:chore`，里程碑 `M0`。
+  - 可用标签：`owner:E1…E4`、`block:B1…B8`、`type:feat|fix|chore|docs|spike|test|refactor`、`b0`；不使用 GitHub 默认标签（enhancement、documentation 等）。
+- **只有 B0 合并 PR**。私有仓库在当前 GitHub 套餐下无法开启分支保护，`review-gate` 失败也不会阻止合并，所以工程师不要自己合并，即使检查全部通过。
 - Issue 正文写明目标、验收标准（来自模块规格与 DoD）、依赖。
 - 所有 Issue 放在 GitHub Projects 看板上，列为：待办 → 进行中（WIP ≤ 2）→ 审查中 → 已完成。
 
