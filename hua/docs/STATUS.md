@@ -30,6 +30,7 @@
 
 - 新会话按 13 §1.3「日常重启 B0」启动巡检循环。
 - PR #12（F1 工具链部分）已于 12-12 合并；Issue #7 保持打开，剩余项：Linux 全量 build/test 复测、Linux 桌面启动（拆出 #16 F1b：基线桌面端只支持 mac/win 目标，需加 linux-x64 开发目标）、macOS/Windows 随 F6。顺序 F2 → F1b → F6。
+- PR #18（F2 工作区接入）已于 12-12 合并（35ab9594），关键路径解除：F1b（#16）、F3、F6、F7a（B0）、F7d（E4）、S1 集成验证、S2 可以开始；E2 的 F7b 仍等 S3 结论。F2 审查留给 F3 的两条小问题见 PR #18 评论。
 - 已回复：Issue #1（S1），E3 的 S1 PR #17 仍为 Draft。
 - Issue #14（S4）：结论文档尚未推送，已要求开 PR；B0 倾向随包分发 LGPL shared 构建，macOS/Windows 验证放 F6，正式结论在 PR 通过后写入 DECISIONS 与 08 C4。
 - 等 PR：E2 的 S3（Issue #10，分支 `e2/S3-sqlite-spike` 已推送，尚无 PR）。
