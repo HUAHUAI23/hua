@@ -135,9 +135,9 @@ flow_node_states(run_id, node_id, status, gen_task_id, error_code, error_detail,
 
 ### 5.7 同步通道
 
-- Host 是权威方：Renderer 连接时先交换 state vector，然后双向发送增量更新（y-protocols 的 sync 与 update 消息）；
-- Renderer 将用户修改提交到 Host sync 服务；Host 校验后以 `origin.author = person` 应用到权威 Y.Doc，并同步增量回各 Renderer 镜像；
-- 具体走 harness connection 还是独立的 WebSocket 路由，由 S1 决定；断线重连后通过 state vector 自动补齐差量。
+- Renderer 连接时上发 state vector，Host 下发所缺的增量及后续更新。断线重连时用 state vector 补齐差量。
+- Renderer 通过画布 ops 提交用户修改。Host 校验后以 `origin.author = person` 写入权威 Y.Doc，再向各 Renderer 镜像广播。
+- [S1](../spikes/S1-canvas-client.md) 建议复用 harness connection 的双向 Remote stream，消息中的 Yjs 字节采用 base64 编码。
 
 ## 6. 对外接口
 
