@@ -4,7 +4,7 @@
 
 开发环境固定使用 Node 24.22.3、pnpm 11.28.5。仓库根目录的 `.nvmrc` 与 `.node-version` 记录同一版本，`package.json` 的 `packageManager` 固定 pnpm。Electron 44.11.5 内置 Node 24.22.3，已在 Linux RunAsNode 下核验。
 
-macOS、Linux 可使用 nvm 安装。共用开发机由 E1 维护默认版本，已打开的终端需要重新加载。
+macOS、Linux 可使用 nvm 安装。共用开发机由 E1 维护默认版本；新开终端或会话需要重新加载 nvm，才能切换到新版本。
 
 ```bash
 nvm install
