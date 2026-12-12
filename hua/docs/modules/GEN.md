@@ -1,0 +1,127 @@
+# 模块规格：GEN 生成服务与模型目录
+
+- 负责人：E2-codex
+- 评审人：B0-claude、E1-codex、E4-codex
+- 状态：评审中
+- 里程碑：M1
+- 相关：B3、ADR-0006、ADR-0007、ADR-0010、GEN-1、GEN-OAI
+
+## 1. 职责与边界
+
+GEN 提供图片、视频、音频生成的模型目录、参数校验、估价、来源选择和厂商调用。生成调用统一经过 `ctx.generation`，不经过 `ctx.llm`。视觉理解和文本对话仍由 `ctx.llm` 负责。
+
+GEN 不创建持久任务、不下载结果、不写媒体库、不注册 Agent 工具。持久任务由 TSK 负责，输出下载交给 TSK 调用 B2 的 `ctx.mediaStore`。
+
+## 2. 包与角色
+
+| 包 | 角色 | ctx 键 |
+|---|---|---|
+| `@hua/generation` | 服务定义、ModelRegistry、CallerRegistry | `generation` |
+| `@hua/model-catalog` | 内置模型目录与目录视图 | `modelCatalog` |
+| `@hua/connections` | BYOK 连接与来源选择 | `connections` |
+| `@hua/provider-callers` | 运行时中立的厂商 caller | 无 |
+| `@hua/generation-openai-images` | OpenAI Images adapter 与 fixture | 无 |
+
+## 3. 服务接口
+
+```ts
+interface GenerationService {
+  listModels(filter?: { kind?: 'image' | 'video' | 'audio' }): readonly ModelInfo[]
+  spec(key: ModelKey): ModelSpecView
+  validate(draft: GenerationTaskDraft): ValidatedGeneration
+  estimate(task: ValidatedGeneration): CostEstimate
+  submit(task: ValidatedGeneration, route: ConnectionRoute): Promise<ProviderStart>
+  registerCaller(format: ApiFormat, model: ModelKey | '*', caller: ModelCaller): () => void
+}
+
+interface ModelSpec {
+  readonly key: ModelKey
+  readonly paramsSchema: ZodSchema
+  readonly capabilities: ModelCapabilities
+  readonly pricingProfile: PricingProfile
+  prepareConfig(input: PrepareConfigInput): TaskConfig
+  parseConfig(config: TaskConfig): ParsedTaskConfig
+  getTaskMode(config: ParsedTaskConfig): 'sync' | 'async'
+  getPricingInput(config: ParsedTaskConfig): PricingInput
+  collectInputResources(config: ParsedTaskConfig): readonly MediaInput[]
+}
+
+interface ModelCaller {
+  readonly format: ApiFormat
+  readonly key: ModelKey
+  start(task: ParsedTask, context: ProviderCallContext): Promise<ProviderStart>
+  poll?(task: ParsedTask, context: ProviderCallContext): Promise<ProviderPoll>
+  cancel?(task: ParsedTask, context: ProviderCallContext): Promise<void>
+}
+```
+
+`ModelSpec` 只描述模型语义，不发 HTTP 请求。`ModelCaller` 只实现一种 API 格式与模型的请求、响应映射和厂商错误归一。`ConnectionSelector` 按任务创建时记录的来源筛选连接，再按权重和健康状态排序。任务一旦提交成功，TSK 保存连接绑定，后续 poll 和 cancel 只使用该连接。
+
+`validate` 在调用前完成模型 key、参数 schema、媒体槽位和能力上限校验。`estimate` 使用同一份 `ModelSpec.getPricingInput`，避免目录价格和运行时计费字段分叉。默认值在 `validate` 的显式解析步骤确定。
+
+BYOK 和 cloud 是互斥来源。任务记录的来源为 BYOK 时，所有候选都必须来自用户钥匙串中的连接；BYOK 连接失败直接返回连接错误，不得切换到 cloud。密钥只从 `ctx.credentials` 短时读取，不能进入任务表、日志、Session 或 Renderer。
+
+## 4. 数据
+
+GEN 不拥有业务表。连接表由 `@hua/connections` 管理，字段包括 `id`、`kind`、`source`、`upstream`、`format`、`base_url`、`secret_ref`、`models_json`、`weight`、`enabled`、`health_json`、`created_at`、`updated_at`。`secret_ref` 只引用钥匙串项目。
+
+模型目录以内置 JSON 发布，M4 起可合并 B8 下发的带版本目录。目录只包含公开模型 key、展示信息、能力、参数 UI 描述和价格，不包含密钥或提示词正文。
+
+## 5. 事件
+
+| 事件 | 时机 | 载荷 | 消费者 |
+|---|---|---|---|
+| `hua/generation/catalog-updated` | 目录版本加载完成 | 目录版本与变更 key | 设置页、模型选择器 |
+| `hua/generation/connection-health` | 连接健康状态改变 | connection id、状态、错误码 | 设置页、TSK 调度器 |
+| `hua/generation/call-finished` | 一次 start、poll 或 cancel 完成 | task id、connection id、耗时、结果 | 用量记录、诊断 |
+
+事件载荷不得包含密钥、完整请求参数或媒体路径。任务状态事件由 TSK 发出。
+
+## 6. 给模型的工具
+
+GEN 不直接注册工具。E4 的生成工具调用 `ctx.genTasks`，先使用 `ctx.generation.validate` 与 `estimate`，再创建持久任务。工具只向模型返回任务 id、状态和简短摘要。
+
+## 7. 给人的 UI
+
+GEN 提供模型目录和连接视图给 B5 的设置页。连接列表返回掩码后的地址和 key 状态，不返回密钥。连通性测试使用最便宜的模型发现请求或最小请求，不创建 TSK 任务。
+
+## 8. 失败与恢复
+
+| 场景 | 稳定错误码 | 行为 |
+|---|---|---|
+| 未找到模型或 adapter | `HUA_GEN_MODEL_NOT_FOUND` | 创建任务前失败 |
+| 参数或媒体能力不符合 | `HUA_GEN_INVALID_CONFIG` | 返回字段错误，不发请求 |
+| 选择来源没有可用连接 | `HUA_GEN_CONNECTION_MISSING` | 直接失败，不跨来源回退 |
+| caller 不支持参数 | `HUA_GEN_UNSUPPORTED` | 换同来源的其他 caller 或失败 |
+| 厂商返回可重试错误 | `HUA_GEN_PROVIDER_RETRYABLE` | 由 TSK 按任务策略重试 |
+| 厂商返回永久错误 | `HUA_GEN_PROVIDER_FAILED` | 由 TSK 结束任务并记录摘要 |
+
+GEN provider 卸载时注销 caller 和连接健康监听，不保留 HTTP 客户端或密钥引用。网络请求的未知结果由 TSK 的 submissionToken 状态处理。
+
+## 9. 性能预算
+
+- 已加载目录的 `listModels` 和 `spec` 在 Host 内完成，目标 p95 小于 5 ms。
+- 参数与媒体能力校验不读取媒体正文，目标 p95 小于 20 ms。
+- 连接选择不执行网络请求，目标 p95 小于 10 ms。
+
+## 10. 测试计划
+
+- ModelSpec 单元测试覆盖 schema、默认值、媒体槽位、能力上限、任务模式和计费输入。
+- ConnectionSelector 契约测试覆盖 BYOK 来源锁定、同来源故障切换、健康排序和任务连接绑定。
+- OpenAI Images adapter 使用录制回放 fixture 覆盖请求 JSON、认证头、同步结果、错误映射和未知响应。
+- provider-callers 在 Node 与 Bun 的共享包测试中只使用注入的 HTTP transport，不依赖运行时专有 API。
+- 目录测试覆盖版本合并、重复 key 拒绝、缺失 caller 和公开视图不泄露密钥。
+
+## 11. 拆分与估时
+
+| 子任务 | 估时 | 依赖 |
+|---|---:|---|
+| GEN-1 服务定义、ModelSpec、目录、来源选择 | 4 人日 | F7a、F7b fake |
+| GEN-OAI OpenAI Images caller 与 fixture | 2 人日 | GEN-1、provider-callers |
+| M2 Ark 与 Google caller | 各 4 人日 | GEN-1、TSK-1 |
+
+## 12. 未决问题
+
+- B8 的远程目录签名和版本回滚规则在 M4 前冻结。
+- 统一用量字段与 cloud 额度单位由 B0、B8 在 M2 评审。
+- 厂商连接健康熔断的默认阈值作为 M2 Config 决定，不写入 caller。
