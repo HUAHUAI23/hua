@@ -62,7 +62,7 @@
 | 密钥与连接串 | 每人一份环境文件，放在仓库之外，权限 600 | `~/.config/hua/E2.env` |
 | 构建资源 | 机器 16 核、约 25 GB 内存；全量构建很重，**同一时间最多两人跑全量构建**，平时用增量构建与聚焦测试 | — |
 
-**AI 编程会话**：每条命令都在新的 shell 中执行，`source` 加载的变量不会保留。因此每个克隆里有一份 `.claude/settings.local.json`（已被全局 gitignore 忽略），其中的 `env` 让 `HUA_ROLE`、`HUA_HOME`、`DSH_HOME`、端口段、`HUA_ENV_DIR`、`HUA_MODEL_MODE` 对每条命令自动生效；需要密钥（云端连接）的命令仍要在同一条命令里先 `source hua/scripts/engineer-env.sh <角色> >/dev/null &&`。修改这份设置后需要重启会话。
+**AI 编程会话**：每条命令都在新的 shell 中执行，`source` 加载的变量不会保留。**通用做法**：构建、测试、启动应用的命令都以 `source hua/scripts/engineer-env.sh <角色> >/dev/null &&` 开头（`hua/AGENTS.md` 中的规则，Codex 与 Claude Code 都会读取）。对 Claude Code，每个克隆里另有一份 `.claude/settings.local.json`（已被全局 gitignore 忽略），其中的 `env` 让 `HUA_ROLE`、`HUA_HOME`、`DSH_HOME`、端口段、`HUA_ENV_DIR`、`HUA_MODEL_MODE` 对每条命令自动生效；需要密钥（云端连接）的命令仍要在同一条命令里先 `source hua/scripts/engineer-env.sh <角色> >/dev/null &&`。修改这份设置后需要重启会话。
 
 真人在终端中工作时，每次打开终端先加载自己的环境（脚本见 `hua/scripts/engineer-env.sh`）：
 

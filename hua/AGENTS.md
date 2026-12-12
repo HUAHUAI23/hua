@@ -6,7 +6,8 @@ hua 是 PC 桌面端 AI 创作工具：以 DeepSeek Harness 0.2.3-alpha.4 为底
 
 1. 读 `hua/docs/STATUS.md`：当前里程碑、进行中的任务、风险。
 2. 确认你的角色（B0 / E1–E4）和分配给你的 Issue；只在自己的克隆中工作（`~/pro/hua-mina/<角色>/hua`），不进入其他人的目录。
-3. 在终端中执行 `source hua/scripts/engineer-env.sh <角色>`，隔离数据目录与端口。
+3. 加载隔离环境：`source hua/scripts/engineer-env.sh <角色>`（数据目录、Electron 用户数据、端口段、Node 版本、mock 模型）。
+   **AI 编程会话（Codex、Claude Code 等）每条命令都在新的 shell 中执行，`source` 不会保留**：凡是构建、测试、启动应用、运行 dsh 的命令，都要在同一条命令里以 `source hua/scripts/engineer-env.sh <角色> >/dev/null &&` 开头，否则会写进共用的 `~/.dsh`、抢占别人的端口。
 4. `git fetch origin && git rebase origin/main`。
 
 ## 文档（按需阅读，入口是 hua/docs/README.md）
