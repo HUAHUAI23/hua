@@ -31,7 +31,7 @@ interface CanvasClientRemote {
   apply(id: CanvasId, ops: CanvasOp[], origin: CanvasOrigin): Promise<RemoteResult<ApplyResult>>
   undo(id: CanvasId, scope: UndoScope): Promise<RemoteResult<void>>
   redo(id: CanvasId, scope: UndoScope): Promise<RemoteResult<void>>
-  open(id: CanvasId, clientId: CanvasClientId, signal?: AbortSignal): RemoteStream<CanvasSyncFrame, CanvasSyncFrame>
+  open(id: CanvasId, clientId: CanvasClientId, signal?: AbortSignal): RemoteStream<{ update: string }, { stateVector: string }>
 }
 ```
 

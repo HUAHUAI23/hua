@@ -2,8 +2,8 @@
 
 - 执行人：E3-codex
 - 日期：2026-12-12
-- 基线：`1ec7a846`（`origin/main`，F2 尚未合入）
-- 状态：Remote stream、keyed slot 与 Tailwind/Lightning CSS 原型通过；浏览器布局验证待完成
+- 基线：`60f07bc1`（F2 合入前的 harness 基线）
+- 状态：基线验证完成，待 B0 评审
 - 评审人：B0
 
 ## 问题
@@ -30,9 +30,9 @@ M1 同步流由 Client 上行 state vector，Host 下行对应差量和后续更
 
 ### C6：Tailwind 4
 
-Harness Client 构建会将导入的 CSS 编译为模块元数据样式表。启用 `__unstable_enable_client_isolation: style` 后，renderer 以原生 CSS `@scope` 限定包样式。Tailwind 4.1.18 CLI 原型已生成 utility 与主题色 CSS，生成结果经仓库 Lightning CSS 转换后保留。
+Harness Client 构建会将导入的 CSS 编译为模块元数据样式表。启用 `__unstable_enable_client_isolation: style` 后，renderer 以原生 CSS `@scope` 限定包样式。临时包通过仓库 clientBundle 和 Lightning CSS 将 Tailwind 4.1.18 CSS 写入 Client 样式表元数据。产物为 4096 bytes，保留了 utility、主题变量和 preflight。renderer 测试确认用原生 CSS @scope 安装包样式。
 
-原型证明 CSS-first 产物可进入 Lightning CSS 编译路径。Client bundle 元数据、preflight 隔离、明暗主题和浏览器作用域仍待验证。隔离配置由 Hua bundle 的 Loader 条目启用。
+Hua profile 的 Loader 接线、主题 token 映射和明暗视觉验收在 F2 合入后验证。隔离配置由 Hua bundle 的 Loader 条目启用。
 
 ## 推荐方案
 
@@ -47,9 +47,9 @@ Harness Client 构建会将导入的 CSS 编译为模块元数据样式表。启
 |---|---|
 | 拖动频率下的 JSON/base64 背压尚未测量 | CNV-3 基准覆盖高频小增量、断线重连和队列积压，必要时节流或分块 |
 | Gateway downlink outbox 为 1 MiB，当前实测全量帧约 0.65 MiB | 媒体字节不进入 Y.Doc。随着字段增多监测帧限额；接近限额时分块全量 state |
-| CLI 与 Lightning CSS 已验证，Client 元数据与样式隔离待验证 | 构建最小 Client 包并检查运行时 preflight 与明暗主题 |
+| 基线 Client 构建及 renderer scope 已验证，Hua profile 待接线 | F2 后验证 Hua profile 的主题 token 与明暗主题 |
 | keyed main 激活时隐藏默认会话右栏 | 验证可复用的会话渲染入口与并排布局组合，再在 F2 Hua Client 中接线 |
 
 ## 验证记录
 
-源码检查确认 keyed `main` slot、`ctx.layout.selectPanel()`、Typert duplex Remote stream、Gateway mux 与 CSS scope 路径。Focused suite 的 5 个测试文件、171 项用例已通过，覆盖 main panel、Gateway stream 生命周期与协议、Typert 类型。Yjs 13.6.27 update/state vector 的 JSON/base64 往返及 Tailwind 4.1.18 CLI → Lightning CSS 原型已通过。完整 Client 元数据、浏览器中的会话右栏和样式隔离仍需验证。
+源码检查确认 keyed `main` slot、`ctx.layout.selectPanel()`、Typert duplex Remote stream、Gateway mux 与 CSS scope 路径。9 个定向测试文件共 307 项用例通过，覆盖 keyed main panel、Gateway duplex stream、Remote stream protocol、Typert binary stream rejection 与 Remote Uint8Array unary codec。Yjs 13.6.27 update/state vector 的 JSON/base64 往返、1000 节点冷镜像同步和 Tailwind 4.1.18 CLI → Lightning CSS 原型已通过。Tailwind 样式已写入临时 Client bundle 元数据，renderer scope 与右侧栏行为测试通过。F2 后验证 Hua profile 和画布与会话并排组合。

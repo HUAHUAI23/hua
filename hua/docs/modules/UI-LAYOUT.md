@@ -56,7 +56,7 @@ UI-LAYOUT 不新增 Host Service Definition。Client 导航使用 harness 的 `c
 - 加载中显示单一 spinner；画布列表空时提供新建入口；失败显示 Retry 并保留当前画布。
 - 文案使用 Hua locale 字典的 zh/en，英文 sentence case。
 
-基线的 ui-sidebar-right 在 activePanelId 非空时隐藏默认右栏。M1 需验证能否通过可复用的会话渲染入口将画布与关联会话并排显示。原先拟复用的 `rightbar` 槽位及其它布局入口均需纳入原型比较。
+基线的 ui-sidebar-right 在 activePanelId 非空时隐藏默认右栏。M1 评审建议由 Hua 的 main 内容组合画布与关联会话，沿用 harness 的 Session API。Conversation 组件可用入口及键盘导航由 F2 后的组合原型验证。
 
 ## 8. 失败与恢复
 
