@@ -536,18 +536,28 @@ export class WorkspaceAnalyzer {
     for (const face of ['host', 'client'] as const) {
       const aggregatePath = resolve(this.options.root, face === 'host' ? this.options.hostConfig : this.options.clientConfig)
       if (!existsSync(aggregatePath)) continue
-      const aggregate = this.caches.aggregate(aggregatePath)
-      for (const reference of aggregate.projectReferences) {
-        const configPath = projectConfigPath(reference.path)
+      const huaAggregatePath = join(this.options.root, 'hua', `tsconfig.${face}.json`)
+      const configs = [aggregatePath]
+      const visited = new Set<string>()
+      for (const current of configs) {
+        const configPath = projectConfigPath(current)
+        if (visited.has(configPath)) continue
+        visited.add(configPath)
         const packageRoot = dirname(configPath)
-        if (!isWithin(realPath(packageRoot), join(this.options.root, 'packages'))
-          && !(includeVendor && isWithin(realPath(packageRoot), join(this.options.root, 'vendor')))) continue
         const manifestPath = join(packageRoot, 'package.json')
+        if (configPath === aggregatePath || configPath === huaAggregatePath) {
+          const aggregate = this.caches.aggregate(configPath)
+          configs.push(...aggregate.projectReferences.map(reference => reference.path))
+          continue
+        }
         if (!existsSync(manifestPath)) continue
+        const root = realPath(packageRoot)
+        if (!isWithin(root, join(this.options.root, 'packages'))
+          && !isWithin(root, join(this.options.root, 'hua', 'packages'))
+          && !(includeVendor && isWithin(root, join(this.options.root, 'vendor')))) continue
         const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
         const name = manifest.name
         if (typeof name !== 'string') continue
-        const root = realPath(packageRoot)
         const caches = this.caches
         // The project config is parsed on first use, so discovery and analysis
         // read only the projects they select.

@@ -1443,6 +1443,10 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
 
+  hua/packages/client/ui-hello: {}
+
+  hua/packages/foundation/hello: {}
+
   native/system:
     devDependencies:
       '@deepseek-ai/node-addon-system':

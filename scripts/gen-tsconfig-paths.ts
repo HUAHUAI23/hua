@@ -18,7 +18,7 @@
  * @module scripts/gen-tsconfig-paths
  */
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, globSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -57,33 +57,31 @@ function packageName(manifest: string): string | undefined {
 
 /** One workspace package directory and the name its manifest declares. */
 interface WorkspacePackage {
-  readonly group: string
+  readonly path: string
+  readonly prefix: string
   readonly directory: string
   readonly name: string
 }
 
 /**
- * Walk `packages/<group>/<directory>` once, in a stable order.
- * @returns Every directory whose manifest names a `@deepseek-ai/dsh-` package and that carries `src`.
+ * Discover Harness and Hua source packages in a stable order.
+ * @returns Workspace packages in either scope that carry a source directory.
  */
 function workspacePackages(): WorkspacePackage[] {
-  const packages = join(ROOT, 'packages')
   const found: WorkspacePackage[] = []
-  for (const group of readdirSync(packages).sort()) {
-    const groupDir = join(packages, group)
-    if (!statSync(groupDir).isDirectory()) continue
-    for (const directory of readdirSync(groupDir).sort()) {
-      const packageDir = join(groupDir, directory)
-      const name = packageName(join(packageDir, 'package.json'))
-      if (name === undefined || !name.startsWith(PREFIX)) continue
-      if (existsSync(join(packageDir, 'src'))) found.push({ group, directory, name })
-    }
+  for (const manifest of globSync(['packages/*/*/package.json', 'hua/packages/*/*/package.json'], { cwd: ROOT }).sort()) {
+    const path = manifest.replaceAll('\\', '/').slice(0, -'/package.json'.length)
+    const prefix = path.startsWith('hua/') ? '@hua/' : PREFIX
+    const name = packageName(join(ROOT, manifest))
+    if (name === undefined || !name.startsWith(prefix)) continue
+    const directory = path.slice(path.lastIndexOf('/') + 1)
+    if (existsSync(join(ROOT, path, 'src'))) found.push({ path, prefix, directory, name })
   }
   return found
 }
 
 /**
- * Collect every package the removed wildcards could resolve.
+ * Collect source aliases for workspace packages named after their directory.
  *
  * A wildcard substituted the specifier's suffix into `packages/<group>/<suffix>/src`,
  * so it only ever resolved a package whose declared name is exactly
@@ -91,25 +89,17 @@ function workspacePackages(): WorkspacePackage[] {
  * their directory already carry a hand-written alias and are skipped here.
  *
  * @returns Aliases sorted by specifier.
- * @throws When two package directories claim one specifier, which the removed
- * wildcards resolved by group order and an explicit map cannot express.
+ * @throws When two package directories claim one specifier.
  */
 export function collectPackageAliases(): PackageAlias[] {
-  const bySpecifier = new Map<string, PackageAlias & { directory: string }>()
-  for (const { group, directory, name } of workspacePackages()) {
-    if (name !== `${PREFIX}${directory}`) continue
+  const bySpecifier = new Map<string, PackageAlias & { path: string }>()
+  for (const { path, prefix, directory, name } of workspacePackages()) {
+    if (name !== `${prefix}${directory}`) continue
     const previous = bySpecifier.get(name)
     if (previous !== undefined) {
-      throw new Error(
-        `gen-tsconfig-paths: ${name} is claimed by packages/${previous.directory} and packages/${group}/${directory}; `
-        + 'an explicit alias cannot express the group-order tiebreak the wildcard used.',
-      )
+      throw new Error(`gen-tsconfig-paths: ${name} is claimed by ${previous.path} and ${path}.`)
     }
-    bySpecifier.set(name, {
-      specifier: name,
-      source: `./packages/${group}/${directory}/src`,
-      directory: `${group}/${directory}`,
-    })
+    bySpecifier.set(name, { specifier: name, source: `./${path}/src`, path })
   }
   return [...bySpecifier.values()]
     .map(({ specifier, source }) => ({ specifier, source }))
@@ -124,7 +114,7 @@ export function collectPackageAliases(): PackageAlias[] {
  * alias can — but they still have to be mapped by something, because deleting
  * the group wildcards removed the fallback that used to catch them.
  *
- * @returns Declared names of every `@deepseek-ai/dsh-` package carrying a `src` directory.
+ * @returns Declared names of Harness and Hua packages carrying a source directory.
  */
 export function collectPackageNames(): string[] {
   return workspacePackages()
@@ -139,7 +129,7 @@ export function collectPackageNames(): string[] {
  */
 export function mappedSpecifiers(text: string): Set<string> {
   const keys = new Set<string>()
-  for (const match of text.matchAll(/^\s*"(@deepseek-ai\/dsh-[^"/]+)":/gm)) {
+  for (const match of text.matchAll(/^\s*"((?:@deepseek-ai\/dsh-|@hua\/)[^"/]+)":/gm)) {
     const key = match[1]
     if (key !== undefined) keys.add(key)
   }
@@ -208,7 +198,7 @@ function handWrittenSpecifiers(text: string): Set<string> {
   const end = text.indexOf(END)
   const outside = begin < 0 || end < begin ? text : text.slice(0, begin) + text.slice(end)
   const keys = new Set<string>()
-  for (const match of outside.matchAll(/^\s*"(@deepseek-ai\/[^"]+)":/gm)) {
+  for (const match of outside.matchAll(/^\s*"(@(?:deepseek-ai|hua)\/[^"]+)":/gm)) {
     const key = match[1]
     if (key !== undefined) keys.add(key)
   }

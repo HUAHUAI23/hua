@@ -241,6 +241,44 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(service).toMatchObject({ key: 'detached', export: { name: 'DetachedService' } })
   })
 
+  it('discovers Hua services through nested face aggregates and tolerates repeated references', () => {
+    const root = copyFixture('hua-aggregates-')
+    const packageRoot = join(root, 'hua/packages/foundation/demo')
+    mkdirSync(join(packageRoot, 'src'), { recursive: true })
+    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({
+      name: '@hua/demo',
+      type: 'module',
+      exports: { '.': { types: './lib/types/index.d.ts', default: './lib/index.js' } },
+    }))
+    writeFileSync(join(packageRoot, 'tsconfig.json'), JSON.stringify({
+      extends: '../../../../tsconfig.base.json',
+      compilerOptions: { rootDir: 'src', outDir: 'lib/types' },
+      include: ['src'],
+    }))
+    writeFileSync(join(packageRoot, 'src/index.ts'), [
+      "import { Service } from '@deepseek-ai/cordis'",
+      '/** @typert service huaDemo */',
+      'export class HuaDemo extends Service { ready(): boolean { return true } }',
+      '',
+    ].join('\n'))
+    writeFileSync(join(root, 'hua/tsconfig.host.json'), JSON.stringify({
+      files: [], references: [{ path: './packages/foundation/demo' }, { path: '../tsconfig.host.json' }],
+    }))
+    const aggregatePath = join(root, 'tsconfig.host.json')
+    const aggregate = JSON.parse(readFileSync(aggregatePath, 'utf8')) as { references: { path: string }[] }
+    aggregate.references.push({ path: './hua/tsconfig.host.json' }, { path: './hua/tsconfig.host.json' })
+    writeFileSync(aggregatePath, JSON.stringify(aggregate))
+
+    const analyzer = new WorkspaceAnalyzer({ root, packages: ['@hua/demo'] })
+    expect(analyzer.discoverPackages().filter(item => item.package === '@hua/demo')).toEqual([{
+      package: '@hua/demo', root: 'hua/packages/foundation/demo', faces: ['host'],
+    }])
+    expect(analyzer.analyze().faces[0]?.packages[0]?.services).toMatchObject([{
+      key: 'huaDemo',
+      export: { name: 'HuaDemo' },
+    }])
+  })
+
   it('prefers an explicitly keyed implementation over its protocol Context merge', () => {
     const root = copyFixture('explicit-service-protocol-')
     addExplicitServicePackage(root, 'service detached', true)
