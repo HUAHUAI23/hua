@@ -11,7 +11,7 @@ Kysely 内置 SqliteDialect 的 database 参数使用 better-sqlite3 的语句�
 
 ## 实测
 
-Linux x64，两个运行时均使用 SQLite 3.54.1。独立 Node 24.22.3 来自 nodejs.org，归档 SHA256 与该版本 SHASUMS256.txt 一致。Electron 44.11.5 使用本机下载缓存，设置 `ELECTRON_RUN_AS_NODE=1`。代码和依赖位于 `/tmp/hua-e2-s3/`，为可丢弃验证材料。
+Linux x64，两个运行时均使用 SQLite 3.54.1。Node 使用 nvm 的默认版本 24.22.3。Electron 44.11.5 使用本机下载缓存，设置 `ELECTRON_RUN_AS_NODE=1`。验证脚本存放在 [S3/spike.mjs](S3/spike.mjs)，依赖固定为 `drizzle-orm@0.45.4`、`kysely@0.29.9`。脚本启动时校验这两个依赖版本，通过命令行参数读取临时依赖目录。
 
 | 项目 | Node 24.22.3 | Electron 44.11.5 RunAsNode |
 |---|---|---|
@@ -29,13 +29,30 @@ Linux x64，两个运行时均使用 SQLite 3.54.1。独立 Node 24.22.3 来自 
 
 计时为单次样本，表含整数主键与短文本。WAL 验证使用同进程的两个独立连接，尚未测跨进程负载、长事务与磁盘耗尽。验证脚本用 Node assert，逐项断言并在 finally 中关闭连接和删除临时目录。
 
-执行命令如下。复测时先在临时目录安装固定依赖，验证脚本由本次 spike 会话保留。
+从仓库根目录执行以下命令。整个命令在 E2 隔离环境中运行，npm 依赖与 Electron 压缩包位于临时目录。Electron 压缩包直接从官方发行地址下载，再用 Python 标准库解压，避开平台相关的安装脚本。命令结束后会删除临时文件；每次脚本运行另建独立数据库目录，并在 finally 中关闭连接、删除数据库。已打开的旧 shell 先加载 nvm 默认版本。
 
 ```sh
-npm install --prefix /tmp/hua-e2-s3 --no-audit --no-fund --ignore-scripts drizzle-orm@0.45.4 kysely@0.29.9
-source hua/scripts/engineer-env.sh E2 >/dev/null && /tmp/hua-e2-s3/node-v24.22.3-linux-x64/bin/node /tmp/hua-e2-s3/spike.mjs
-source hua/scripts/engineer-env.sh E2 >/dev/null && ELECTRON_RUN_AS_NODE=1 /tmp/hua-e2-s3/electron/electron /tmp/hua-e2-s3/spike.mjs
+source hua/scripts/engineer-env.sh E2 >/dev/null && (
+  set -eu
+  source "$HOME/.nvm/nvm.sh"
+  nvm use default >/dev/null
+  node --version
+  s3_dependencies=$(mktemp -d)
+  trap 'rm -rf "$s3_dependencies"' EXIT
+  npm install --prefix "$s3_dependencies" --ignore-scripts --no-audit --no-fund \
+    drizzle-orm@0.45.4 kysely@0.29.9
+  curl --fail --location --silent --show-error \
+    https://github.com/electron/electron/releases/download/v44.11.5/electron-v44.11.5-linux-x64.zip \
+    --output "$s3_dependencies/electron.zip"
+  python3 -c 'import os, sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2]); os.chmod(sys.argv[2] + "/electron", 0o755)' \
+    "$s3_dependencies/electron.zip" "$s3_dependencies/electron"
+  node hua/docs/spikes/S3/spike.mjs "$s3_dependencies"
+  ELECTRON_RUN_AS_NODE=1 "$s3_dependencies/electron/electron" \
+    hua/docs/spikes/S3/spike.mjs "$s3_dependencies"
+)
 ```
+
+上例适用于本机 Linux x64 与 nvm。其他安装方式可用同版本的 Node 和 Electron 可执行文件运行同一脚本，依赖目录作为第一个参数传入。脚本成功时输出实际 Node、Electron、SQLite 版本及检查列表，断言失败时进程以非零状态退出。
 
 ## F7b 实现约定
 
@@ -50,6 +67,6 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && ELECTRON_RUN_AS_NODE=1 /tmp/
 
 Kysely 的内置驱动不会直接适配 node:sqlite，SQL 编译与同步执行间的适配代码由 @hua/db 维护。F7b 必须覆盖绑定参数、RETURNING、空结果、BigInt 策略及事务重入。Drizzle schema 不能直接作为本地表定义复用。
 
-本机默认 Node 仍为 24.13.0，本次使用独立下载的 24.22.3。F1 仍需统一开发运行时。macOS、Windows 的 RunAsNode 与安装包验证交由 F1/F6 的平台检查，当前没有这些平台的实测结果。F7b 的调度、备份轮转、真实进程崩溃和资源释放测试尚待实现。
+E1 已将 nvm 默认版本设为 Node 24.22.3，本次使用该版本复测通过。macOS、Windows 的 RunAsNode 与安装包验证交由 F1/F6 的平台检查，当前没有这些平台的实测结果。F7b 的调度、备份轮转、真实进程崩溃和资源释放测试尚待实现。
 
 参考 npm 包的固定版本源码与接口声明，以及 B2 §5.1、09 §7、ADR-0012。 [B2](../engineering/B2-data-media.md) · [数据归属](../09-data-placement.md) · [ADR-0012](../adr/0012-cloud-space-backup.md) · [Drizzle](https://www.npmjs.com/package/drizzle-orm/v/0.45.4) · [Kysely](https://www.npmjs.com/package/kysely/v/0.29.9)
