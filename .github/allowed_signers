@@ -1,3 +1,4 @@
 # 格式：<工程师ID> namespaces="git" <SSH 公钥>
 # 每位工程师入职第一天通过 PR 把自己的公钥加进来（见 hua/docs/12-github-conventions.md §2）。
 # commit-check 使用：git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-commit <sha>
+E2-codex namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8yeuac3tWa5F1AD0COiUmboyrrduSsZAtV+kkfula2 E2-codex
