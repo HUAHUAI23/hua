@@ -1,7 +1,7 @@
 # 模块规格：TOOL-CNV 画布 Agent 工具
 
 - 负责人：E4-codex
-- 评审人：B0-claude、E3
+- 评审人：E3-codex；方向批准：B0-claude
 - 状态：评审中
 - 里程碑：M1
 - 相关：`hua/docs/engineering/B6-agent-integration.md` §5.1–5.2；`hua/docs/engineering/B4-canvas-engine.md` §5.3–5.4；Issue #35
@@ -14,9 +14,9 @@ M1 暴露 `canvas_read`、`canvas_add_nodes`、`canvas_update_node`。实现依�
 
 ## 2. 作用域与执行来源
 
-工具只在当前 Agent 的工具注册表作用域可见，preset 可通过作用域限制隐藏工具。执行必须有 `exec.agent`，并从它取得当前 Session。服务通过当前 Session 的 `canvases.session_id` 解析其主会话画布。Session 没有主会话画布时返回 `canvas_not_bound`，不自动创建或切换画布。
+工具只在当前 Agent 的工具注册表作用域可见，preset 可通过作用域限制隐藏工具。执行必须有 `exec.agent`，并从它取得当前 Session。服务通过当前 Session 的 `canvases.session_id` 解析其主会话画布。Session 没有主会话画布时返回 `HUA_CANVAS_NOT_BOUND`，不自动创建或切换画布。
 
-写操作构造 `Origin`，其中 `author: 'agent'`、`sessionId` 来自执行 Agent，`callId` 来自当前工具调用。`ctx.canvas.apply` 是唯一写路径，其事务同时提供全批校验、Node ID 分配、布局、变化流和撤销单元。一次调用的所有 ops 原子成功或原子失败。
+写操作构造 `Origin`，其中 `author: 'agent'`、`sessionId` 来自执行 Agent。Harness `ToolExecutionInput.callId`（`exec.callId`）是模型发起的工具调用 ID。撤销分组使用 `exec.rootCallId ?? exec.callId`，使 PTC 等嵌套调用归入发起它们的顶层调用；工具结果仍记录原始 `exec.callId`。`ctx.canvas.apply` 是唯一写路径，其事务同时提供全批校验、Node ID 分配、布局、变化流和撤销单元。一次调用的所有 ops 原子成功或原子失败。
 
 ## 3. 工具元数据与结果
 
@@ -43,7 +43,7 @@ M1 暴露 `canvas_read`、`canvas_add_nodes`、`canvas_update_node`。实现依�
 
 `depth: 'full'` 必须提供 `nodeIds`，防止一次读取全部节点细节。
 
-调用前从执行 Session 解析 `canvasId`。完整节点字段遵守 B0 Node schema；summary 返回标题、节点总数、按类型计数、节点 ID 与简短标题，不返回 prompt 全文。full 仅返回请求的节点和其服务定义允许读取的字段。找不到节点时返回 `node_not_found`，建议先重读摘要或检查 ID。
+调用前从执行 Session 解析 `canvasId`。完整节点字段遵守 B0 Node schema；summary 返回标题、节点总数、按类型计数、节点 ID 与简短标题，不返回 prompt 全文。full 仅返回请求的节点和其服务定义允许读取的字段。找不到节点时返回 `HUA_CANVAS_NODE_NOT_FOUND`，建议先重读摘要或检查 ID。CNV 服务的其他稳定 `HUA_CANVAS_*` 错误码原样传给模型，并附 CNV 提供的修正建议。
 
 结果正文为受请求范围约束的 JSON 结构，模型可在后续调用中引用稳定 Node ID。`presentationMeta` 使用 `hua.canvas.read.v1`，保存 `canvasId`、读取范围、显示用节点摘要和可导航的 Node ID，不携带未请求的 Y.Doc 原始结构。
 
@@ -63,7 +63,7 @@ M1 暴露 `canvas_read`、`canvas_add_nodes`、`canvas_update_node`。实现依�
 
 参数为 `{ nodeId: NodeId, patch: NodePatch }`。B0 NodePatch schema 确认前，patch 仅允许已注册节点类型在 M1 公开编辑的字段。禁止修改节点身份字段、运行态、结果版本、媒体引用、来源或系统计算字段。文本内容由 B4 通过 `Y.Text` 原位修改。工具不把遗漏字段填成默认值。
 
-工具将该 patch 原样交给一次 `ctx.canvas.apply`。Node 不存在时返回 `node_not_found`；字段不适用于该节点类型时返回服务的稳定校验码，并说明可以先 `canvas_read` 后改用受支持字段。成功正文包含 Node ID、更新字段名和一句话摘要，不复制完整 prompt 或参数进正文。
+工具将该 patch 原样交给一次 `ctx.canvas.apply`。文本字段按字段整体替换，Host 在 Y.Text 中原位写入并将操作归入上述 Agent 调用撤销单元。模型不传 `seq` 或 `baseSeq`，不做工具层的冲突重试；Client 的文本区间提交继续使用 `replaceTextRange` 与 `baseSeq` 检测草稿冲突。UI 正在编辑同一字段时，收到重叠 Agent 修改后保留本地草稿并暂停自动提交。Node 不存在时返回 `HUA_CANVAS_NODE_NOT_FOUND`；字段不适用于该节点类型时返回 CNV 的稳定 `HUA_CANVAS_*` 校验码及修正建议。成功正文包含 Node ID、更新字段名和一句话摘要，不复制完整 prompt 或参数进正文。
 
 `presentationMeta` 使用 `hua.canvas.node-updated.v1`，保存 `canvasId`、Node ID、变更字段列表、显示标题与变化 seq。UI 可以据此定位节点与展示改动字段，不从模型正文重新解析 patch。
 
@@ -71,14 +71,14 @@ M1 暴露 `canvas_read`、`canvas_add_nodes`、`canvas_update_node`。实现依�
 
 | 情况 | 结果 |
 |---|---|
-| Session 无主会话画布 | `canvas_not_bound`，建议用户切换到绑定画布的主会话 |
+| Session 无主会话画布 | `HUA_CANVAS_NOT_BOUND`，建议用户切换到绑定画布的主会话 |
 | 参数不符合工具 schema | 工具流水线返回普通参数错误，不调用 `ctx.canvas` |
-| 一批 op 有任一项不合法 | 原样保留 B4 的稳定错误码与修正建议，不产生部分写入 |
+| 一批 op 有任一项不合法 | 原样保留 CNV 的 `HUA_CANVAS_*` 稳定错误码与修正建议，不产生部分写入 |
 | 读取或写入期间 Agent 被取消 | 把 `exec.signal` 传给可取消的服务调用；若 B4 同步方法已提交则返回其确定结果 |
 | 两个 Agent 或人与 Agent 同时编辑 | 使用 B4 的 Y.Doc/事务收敛与来源规则；工具不重试过期 patch 或覆盖冲突 |
-| 服务不可用或抛出未知错误 | 返回 `canvas_unavailable` 与重试建议，记录结构化日志，不暴露内部错误 |
+| 服务不可用或抛出未知错误 | 返回 `HUA_CANVAS_UNAVAILABLE` 与重试建议，记录结构化日志，不暴露内部错误 |
 
-同一 Session 的手动重复调用是新动作，不自动去重。对 Harness 重放，Session 中已记录的工具调用与结果是依据；`Origin.callId` 供 B4 撤销分组和变化归属使用。若 B4 最终提供跨进程幂等写入，工具只转交其定义的 key。
+同一 Session 的手动重复调用是新动作，不自动去重。对 Harness 重放，Session 中已记录的工具调用与结果是依据。`exec.callId` 标识原始调用，`exec.rootCallId ?? exec.callId` 作为 `Origin.callId` 供 B4 撤销分组和变化归属使用。CNV 后续提供跨进程幂等写入时，工具只转交其定义的 key。
 
 ## 8. UI 与 Session
 
@@ -109,4 +109,4 @@ Host presenter 保持纯函数。Web 工具卡片从持久化的原始 tool call
 | `canvas_add_nodes` 与 `canvas_update_node` | CNV-2、B0 Node / NodePatch schema |
 | `presentationMeta` 消费与节点定位卡片 | UI-CARDS、B5 |
 
-B0 与 E3 审查时确认 M1 允许创建的 Node 类型、`NodePatch` 可编辑字段、`Origin.callId` 的 Harness 工具调用来源，以及 B4 稳定错误码到工具错误结果的映射。它们最终复用 contracts 与 CNV Service Definition，不由工具包另行定义。
+B0 与 E3 审查时确认的 M1 Node 类型和 `NodePatch` 字段由 B0 contracts 与 CNV Service Definition 决定，不由工具包另行定义。实现时使用 Harness 的 `exec.callId` 与 `exec.rootCallId ?? exec.callId` 建立调用及撤销分组；CNV 的稳定 `HUA_CANVAS_*` 错误码与修正建议不经工具重命名。
