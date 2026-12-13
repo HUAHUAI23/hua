@@ -284,6 +284,18 @@
 
 ## 处理顺序
 
+## 第二轮候选（M1 之后再处理）
+
+本节只登记候选，不在 F5 清单 PR 中删除。候选项仍被当前基线的 bundle、快照或门禁脚本引用，删除前要先替换对应的基线入口，并重新生成闭包清单。
+
+| 候选范围 | 当前保留原因 | 后续前置工作 |
+| --- | --- | --- |
+| 非 Hua 的 profile bundle：`acp-app`、`sdk-app`、`sdk-minimal`，以及只为这些 bundle 存在的快照用例 | `packages/bundle/*` 和相关快照仍在当前闭包根节点中 | 删除或替换非 Hua profile 与快照入口，再复核发布 profile 的依赖闭包 |
+| DeepSeek 账号、授权与遥测相关的包 | 当前基线 bundle 或脚本仍引用这些能力，`hua-base` 已停用，产品中不应出现 DeepSeek 品牌 | 先替换 Hua 的账号、凭据与诊断入口，确认品牌检查和 profile 组合不再引用它们 |
+| `closure.json` 中仅由基线门禁脚本或 snapshot source 导入而保留的包 | 这些引用来自基线检查，而非 Hua 产品运行时 | 为 Hua 写对应门禁或快照实现，迁移引用后再按依赖组删除 |
+
+第二轮的删除顺序由 B0 在 M1 后排入 backlog。每组变更都要重新运行 `node hua/scripts/closure.mjs`，并在删除 PR 中执行 `build:artifacts` 与受影响的聚焦测试。
+
 第二个 PR 才删除包和目录。每组删除后运行 `pnpm run build:artifacts` 与相关聚焦测试，同步清理 workspace、tsconfig、vitest、policy、workflow 和文档引用。
 
 Python SDK 目录删除后，Harness 根目录规则中关于两个 SDK 同步更新期望输出的要求不适用于 Hua。执行删除 PR 时提醒 B0 在 `hua/AGENTS.md` 补充说明。
