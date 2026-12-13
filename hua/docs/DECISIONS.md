@@ -20,3 +20,4 @@
 | 2026-12-12 | 根目录 `AGENTS.md` 顶部增加 hua 说明；流程规则以 `hua/AGENTS.md` 为准 | AI 编程助手会自动读取根目录的 `CLAUDE.md`（指向 `AGENTS.md`），避免套用 harness 的流程规则 | B0 |
 | 2026-12-12 | 私有仓库无法开启 main 分支保护（需 GitHub Pro）。在升级前：只有 B0 合并，合并前必须核对 `ci`、`commit-check`、`review-gate` 三项检查通过；F6 的完成标准相应调整。升级后由 B0 开启保护规则 | 接口返回 403，要求升级 Pro；流程约束先代替分支保护 | B0（是否升级由产品负责人决定） |
 | 2026-12-13 | 开发阶段 push 时不跑全仓库类型检查（删除 lefthook 的 pre-push typecheck），由 CI 负责；本地只跑与改动相关的聚焦测试与包级类型检查 | 全仓库类型检查在共用开发机上耗时约 2.5 分钟且会因内存不足被杀，拖慢四名工程师 | 产品负责人 |
+| 2026-12-13 | GitHub Actions 因账号付款或支出上限问题停止运行期间，B0 在本地运行 `hua/scripts/check-commits.mjs` 代替 commit-check，人工核对 `/approve` 代替 review-gate，并在合并提交中注明；Actions 恢复后重新以 CI 为准 | 检查无法运行，又不能让所有 PR 停住 | B0 |

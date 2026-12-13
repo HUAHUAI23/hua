@@ -41,6 +41,7 @@
 - 2026-12-13 巡检：已合并 #53（千节点渲染基准：全图显示时只有 24–26fps，未达到 50fps，UI-CANVAS-1 先做 LOD）。#52（F6）已 `/changes`：Actions 分钟数预算（Free 私有仓库每月 2000 分钟，macOS 按 10 倍计费），改为打包只在手动触发与 main 有新提交时运行、ci 在 job 级别取消旧运行并跳过只改文档的 PR、runner 可由仓库变量切换、新增 CI 角色环境。
 - F7a（B0 的任务）已提交 PR #55（`@hua/ids` + `@hua/contracts` 的 M1 部分），已在 #51 中答复 E3，等 E3/E2 确认与 CI。全仓库类型检查在共用开发机上会因内存不足被杀，交给 CI。
 - 已开 Issue #56 通知全体：push 不再跑全仓库类型检查；#52（F6 的 ci job）合并前由各人对改动的包跑 `tsc -b`。**#52 合并后更新并关闭 #56。**
+- 2026-12-13 09:45 巡检：**GitHub Actions 已停止运行**（任务未启动：「recent account payments have failed or your spending limit needs to be increased」），等待产品负责人处理账单；停摆期间按 DECISIONS 用本地 commit-check 代替。#38（F7b）复审后 `/changes` 4 处：deviceId 改为持久化在 hua_meta 中、迁移前备份每个进程只做一次（避免挤掉历史备份）、测试临时目录改用 os.tmpdir、残留的 Error 改为 HuaDbError。已答复 #54（F5）：以 closure.json 为准，闭包根节点要包括 devDependencies、hua/**、脚本与测试使用的包，先提清单 PR 再删。
 - S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
 - S5（PR #29、#32）已合并：任务通知以 gen_tasks 加投递收据为准，幂等键写在消息 source 中；已写入 DECISIONS 与 08 C7，TSK 需补 `status_version` 与 `gen_task_deliveries`（已在 #24 评论）。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
