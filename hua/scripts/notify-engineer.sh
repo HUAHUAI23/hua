@@ -5,6 +5,8 @@
 #   hua/scripts/notify-engineer.sh <E1|E2|E3|E4|all> "消息"
 #   hua/scripts/notify-engineer.sh keepalive [间隔秒=300] [冷却秒=900]
 #       常驻循环：会话连续两次检查都空闲时发一条「继续推进」，同一会话在冷却时间内最多一次。
+#       E1–E4 共用一个 Codex 账号额度：额度用尽（limited）的会话每 30 分钟只试一次，且每轮最多试一个，
+#       额度恢复后逐个唤醒，不会同时唤醒四个再次触顶。
 #       在独立的 tmux 会话中运行：tmux new-session -d -s hua-keepalive 'hua/scripts/notify-engineer.sh keepalive'
 # 按窗格的当前目录（~/pro/hua-mina/E?/hua）找会话，不依赖 tmux 会话编号。
 # 只在会话空闲（输入框为空、没有任务在运行）时发送，正在工作的会话会跳过，不打断。
@@ -12,18 +14,46 @@ set -euo pipefail
 
 root="${HUA_MINA_ROOT:-$HOME/pro/hua-mina}"
 
+# 输出唯一匹配的窗格 id；没有匹配输出空，多个匹配输出 ambiguous（不发送）。
 pane_of() {
-  tmux list-panes -a -F '#{pane_id} #{pane_current_command} #{pane_current_path}' \
-    | awk -v dir="$root/$1/hua" '$2 == "codex" && $3 == dir { print $1; exit }'
+  local panes
+  panes=$(tmux list-panes -a -F '#{pane_id} #{pane_current_command} #{pane_current_path}' 2>/dev/null \
+    | awk -v dir="$root/$1/hua" '$2 == "codex" && $3 == dir { print $1 }')
+  case $(grep -c . <<<"$panes") in
+    0) ;;
+    1) echo "$panes" ;;
+    *) echo ambiguous ;;
+  esac
 }
 
+# busy：正在工作；limited：账号额度用尽；idle：输入框为空；unknown：其他界面（不发送）。
 state_of() {
   local screen
-  screen=$(tmux capture-pane -p -t "$1" | grep -v '^[[:space:]]*$' | tail -6)
+  screen=$(tmux capture-pane -p -t "$1" | grep -v '^[[:space:]]*$' | tail -8)
   if grep -qi 'esc to interrupt' <<<"$screen"; then echo busy
+  elif grep -qiE 'usage limit|try again at' <<<"$screen"; then echo limited
   elif grep -q 'Ask Codex to do anything' <<<"$screen"; then echo idle
   else echo unknown
   fi
+}
+
+# 发送一行消息并确认提交。输入框里出现占位文字「Ask Codex…」或会话进入 busy 即视为已提交；
+# 只有确认文字仍留在输入框（占位文字不在、也不 busy）时才补按一次回车，不会重复提交。
+send_to() {
+  local pane="$1" text="$2" state
+  tmux send-keys -t "$pane" -l "$text"
+  sleep 2   # Codex 把快速连续的输入当作粘贴，紧跟的回车会被吞掉
+  tmux send-keys -t "$pane" Enter
+  for attempt in 1 2; do
+    sleep 3
+    state=$(state_of "$pane")
+    case $state in
+      busy) echo "已提交，开始工作"; return ;;
+      idle|limited) echo "已提交（$state）"; return ;;
+    esac
+    [ "$attempt" = 1 ] && tmux send-keys -t "$pane" Enter   # 文字仍在输入框中
+  done
+  echo "状态不明（$state），请人工确认"
 }
 
 roles() { if [ "$1" = all ]; then echo E1 E2 E3 E4; else echo "$1"; fi; }
@@ -32,7 +62,9 @@ case "${1:-}" in
   status)
     for role in E1 E2 E3 E4; do
       pane=$(pane_of "$role")
-      if [ -z "$pane" ]; then echo "$role: 没有找到 Codex 会话"; else echo "$role: $pane $(state_of "$pane")"; fi
+      if [ -z "$pane" ]; then echo "$role: 没有找到 Codex 会话"
+      elif [ "$pane" = ambiguous ]; then echo "$role: 找到多个 Codex 会话"
+      else echo "$role: $pane $(state_of "$pane")"; fi
     done
     ;;
   E1|E2|E3|E4|all)
@@ -41,15 +73,13 @@ case "${1:-}" in
     for role in $(roles "$1"); do
       pane=$(pane_of "$role")
       if [ -z "$pane" ]; then echo "$role: 没有找到 Codex 会话，未发送"; continue; fi
+      if [ "$pane" = ambiguous ]; then echo "$role: 找到多个 Codex 会话，未发送"; continue; fi
       state=$(state_of "$pane")
-      if [ "$state" != idle ]; then echo "$role: 会话状态为 $state，未发送"; continue; fi
-      tmux send-keys -t "$pane" -l "【B0 通知】$message"
-      # Codex 把快速连续的输入当作粘贴，紧跟的回车会被吞掉：等粘贴结束后再单独回车，未开始工作就补一次。
-      sleep 2
-      tmux send-keys -t "$pane" Enter
-      sleep 3
-      if [ "$(state_of "$pane")" != busy ]; then tmux send-keys -t "$pane" Enter; sleep 3; fi
-      echo "$role: 已发送（$(state_of "$pane")）"
+      # 额度用尽的会话只在 FORCE_LIMITED=1（keepalive 额度恢复重试）时发送
+      if [ "$state" != idle ] && ! { [ "$state" = limited ] && [ "${FORCE_LIMITED:-0}" = 1 ]; }; then
+        echo "$role: 会话状态为 $state，未发送"; continue
+      fi
+      echo "$role: $(send_to "$pane" "【B0 通知】$message")"
     done
     ;;
   keepalive)
@@ -58,17 +88,26 @@ case "${1:-}" in
     declare -A idle_seen last_sent
     echo "keepalive 启动：每 ${interval} 秒检查一次，连续两次空闲就督促，同一会话冷却 ${cooldown} 秒。Ctrl+b d 退出查看（不会停止）。"
     while true; do
-      now=$(date +%s); line=""
+      now=$(date +%s); line=""; limited_tried=0
       for role in E1 E2 E3 E4; do
         pane=$(pane_of "$role")
-        state=$([ -n "$pane" ] && state_of "$pane" || echo 无会话)
+        if [ -z "$pane" ]; then state=无会话; elif [ "$pane" = ambiguous ]; then state=多个会话; else state=$(state_of "$pane"); fi
         line+="$role=$state  "
-        if [ "$state" != idle ]; then idle_seen[$role]=0; continue; fi
-        idle_seen[$role]=$(( ${idle_seen[$role]:-0} + 1 ))
-        if [ "${idle_seen[$role]}" -ge 2 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge "$cooldown" ]; then
-          line+="→ $("$0" "$role" "$continue_msg")  "
-          last_sent[$role]=$now; idle_seen[$role]=0
-        fi
+        case $state in
+          idle)
+            idle_seen[$role]=$(( ${idle_seen[$role]:-0} + 1 ))
+            if [ "${idle_seen[$role]}" -ge 2 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge "$cooldown" ]; then
+              line+="→ $("$0" "$role" "$continue_msg")  "
+              last_sent[$role]=$now; idle_seen[$role]=0
+            fi ;;
+          limited)
+            idle_seen[$role]=0
+            if [ "$limited_tried" = 0 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge 1800 ]; then
+              line+="→ 试探额度 $(FORCE_LIMITED=1 "$0" "$role" "$continue_msg")  "
+              last_sent[$role]=$now; limited_tried=1
+            fi ;;
+          *) idle_seen[$role]=0 ;;
+        esac
       done
       echo "$(date +%H:%M:%S)  $line"
       sleep "$interval"
