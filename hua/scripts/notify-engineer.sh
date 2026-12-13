@@ -7,6 +7,7 @@
 #       常驻循环：会话连续两次检查都空闲时发一条「继续推进」，同一会话在冷却时间内最多一次。
 #       E1–E4 共用一个 Codex 账号额度：额度用尽（limited）的会话每 30 分钟只试一次，且每轮最多试一个，
 #       额度恢复后逐个唤醒，不会同时唤醒四个再次触顶。
+#       每轮还会运行 hua/scripts/auto-merge.sh，合并已满足全部条件的 PR。
 #       在独立的 tmux 会话中运行：tmux new-session -d -s hua-keepalive 'hua/scripts/notify-engineer.sh keepalive'
 # 按窗格的当前目录（~/pro/hua-mina/E?/hua）找会话，不依赖 tmux 会话编号。
 # 只在会话空闲（输入框为空、没有任务在运行）时发送，正在工作的会话会跳过，不打断。
@@ -109,6 +110,8 @@ case "${1:-}" in
           *) idle_seen[$role]=0 ;;
         esac
       done
+      merged=$("$(dirname "$0")/auto-merge.sh" 2>/dev/null | tr '\n' ' ')
+      [ -n "$merged" ] && line+="| $merged"
       echo "$(date +%H:%M:%S)  $line"
       sleep "$interval"
     done

@@ -36,6 +36,9 @@ hua 是 PC 桌面端 AI 创作工具：以 DeepSeek Harness 0.2.3-alpha.4 为底
 - **沟通只走 PR 与 Issue**：PR 准备好就转为 Ready for review，并在评论中请审查人审查；继续工作前查看 PR 评论与请你审查的 PR；方向性问题、需要拍板的事与阻塞加 `b0` 标签，B0 每 30 分钟巡检一次（详见 `hua/docs/15-dev-environment.md` §4.4）。
 - **由审查人合并 PR**：每个 PR 由一名非作者工程师审查（PR 正文的 `Reviewed-by:`，默认 E1↔E2、E3↔E4 互审）；检查全部通过后由审查人 squash 合并。作者不合并自己的 PR，不推送 `main`。修改 ADR、共享契约、核心层、`.github` 等方向性路径时还需要 B0 的 `/approve`（见 12）。开发阶段审查只做一轮：只有正确性缺陷、与契约或方向不符、安全问题才 `/changes`，其余写成建议并直接 `/approve`；批准后的追加推送不需要重新批准。
 - 每个提交末尾有 `Task:` 与 `Engineer:` 两行，用你自己的 SSH 密钥签名；git `user.name` 是你的工程师 ID（如 `E2-zhangsan`）。
+- **合并自动执行**：审查人的 `/approve` 就是合并决定。批准晚于最新提交、检查全部通过的 PR，由 `hua/scripts/auto-merge.sh`（keepalive 每 5 分钟运行一次）自动 squash 合并；批准之后又有推送的，由审查人看过新增提交后手动合并。
+- **提交 trailer 自动补齐**：`Task:`、`Engineer:` 由提交钩子按分支名（`<角色>/<任务ID>-<简述>`）和 git `user.name` 自动添加，不要手写错。新钩子需要在自己的克隆中执行一次 `pnpm exec lefthook install`。
+- **随时看待办**：每次提交后会自动打印「待你审查、待你合并、被退回、检查失败」的 PR；长任务中每完成一个子步骤也运行一次 `hua/scripts/inbox.sh`，有待办先处理（审查优先于自己的任务）。
 - **自己产生的垃圾自己清理**：审查或试验用的 worktree 建在自己目录下（如 `E2/review-38`），PR 合并或关闭后用 `git worktree remove` 删除；删掉已合并的本地分支；停掉自己启动的后台进程；不在 `~/pro/hua-mina/` 根目录或 `/tmp` 留东西（见 `hua/docs/15-dev-environment.md` §2.1）。
 - `reference/` 是只读参考代码（mina 源码、harness 原版），不要修改；移植时复制到 `hua/` 下改写，并在提交中注明 `Refs: reference/<路径>`。
 - 不把密钥、连接串写进仓库、聊天、Issue 或 PR；只从环境变量读取（`~/.config/hua/<角色>.env`）。

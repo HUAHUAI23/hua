@@ -44,7 +44,7 @@ git config commit.template .github/commit-template.txt
   - 可用标签：`owner:E1…E4`、`block:B1…B8`、`type:feat|fix|chore|docs|spike|test|refactor`、`b0`；不使用 GitHub 默认标签（enhancement、documentation 等）。
 - **由审查人合并 PR**（2026-12-13 产品负责人决定）。每个 PR 由一名非作者工程师审查：作者在 PR 正文的 `Reviewed-by:` 中指定审查人，默认 E1↔E2、E3↔E4 互审，跨模块的 PR 选受影响最大的模块负责人。审查人负责代码细节，评论 `/approve <ID>` 或 `/changes <ID>`；`ci`、`commit-check`、`review-gate` 全部通过后，由**审查人** squash 合并，最终提交信息带 `Task`、`Engineer`、`Reviewed-by`。作者不合并自己的 PR；除 B0 维护 `hua/docs/` 中的规划文档与 STATUS 外，任何人不直接推送 `main`。所有人共用一个 GitHub 账号，分支保护约束不了任何人，这些规则靠自觉执行。
 - **需要 B0 的 PR**：修改 `.github/review-rules.yml` 中列出的方向性路径（ADR、共享契约、核心层基线、云端 API、`.github`）时，`review-gate` 还要求 `B0` 的 `/approve`。B0 只看方向、架构边界与验收标准，批准后仍由审查人合并。模块规格与工程块文档由审查人审查合并，B0 事后通读。
-- **开发阶段提速规则**（2026-12-13 产品负责人决定）：审查只做一轮，`/changes` 只用于正确性缺陷、与契约或方向不符、安全与密钥问题，其余写成「建议（不阻塞）」并直接 `/approve`，由作者在后续 PR 处理；批准之后的追加推送不需要重新批准，审查人合并前看一眼新增的提交；后续模块的规格与第一个实现 PR 一起提交，不单独开规格 PR；合并只需要 `commit-check`、`review-gate` 与 Linux `ci`，桌面打包、性能基准、e2e 不挡合并。
+- **开发阶段提速规则**（2026-12-13 产品负责人决定）：审查只做一轮，`/changes` 只用于正确性缺陷、与契约或方向不符、安全与密钥问题，其余写成「建议（不阻塞）」并直接 `/approve`，由作者在后续 PR 处理；批准之后的追加推送不需要重新批准，审查人合并前看一眼新增的提交；后续模块的规格与第一个实现 PR 一起提交，不单独开规格 PR；合并只需要 `commit-check`、`review-gate` 与 Linux `ci`，桌面打包、性能基准、e2e 不挡合并。**合并自动执行**：审查人的批准晚于最新提交、上述检查全部通过时，`hua/scripts/auto-merge.sh`（keepalive 每轮运行）自动 squash 合并，提交信息为 PR 标题加 `Task`、`Engineer`、`Reviewed-by`；批准后又有推送的，由审查人看过新增提交后手动合并。提交 trailer 由 `prepare-commit-msg` 钩子按分支名自动补齐；每次提交后 `post-commit` 钩子打印待办（`hua/scripts/inbox.sh`）。
 - Issue 正文写明目标、验收标准（来自模块规格与 DoD）、依赖。
 - 所有 Issue 放在 GitHub Projects 看板上，列为：待办 → 进行中→ 审查中 → 已完成。
 

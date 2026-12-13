@@ -32,6 +32,18 @@ pre-commit:
     - name: vendor manifest guard
       run: scripts/check-vendor-manifest.sh
 
+# Hua：按分支名与 git user.name 自动补 Task、Engineer trailer（hua/scripts/add-trailers.sh）
+prepare-commit-msg:
+  jobs:
+    - name: hua trailers
+      run: bash hua/scripts/add-trailers.sh {1} {2}
+
+# Hua：每次提交后列出待你审查、待你合并、被退回的 PR（hua/scripts/inbox.sh），联网失败时静默
+post-commit:
+  jobs:
+    - name: hua inbox
+      run: bash hua/scripts/inbox.sh || true
+
 pre-merge-commit:
   jobs:
     - name: translation pairing (staged records)
