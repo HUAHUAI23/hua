@@ -43,6 +43,7 @@
 - 已开 Issue #56 通知全体：push 不再跑全仓库类型检查；#52（F6 的 ci job）合并前由各人对改动的包跑 `tsc -b`。**#52 合并后更新并关闭 #56。**
 - 2026-12-13 09:45 巡检：**GitHub Actions 已停止运行**（任务未启动：「recent account payments have failed or your spending limit needs to be increased」），等待产品负责人处理账单；停摆期间按 DECISIONS 用本地 commit-check 代替。#38（F7b）复审后 `/changes` 4 处：deviceId 改为持久化在 hua_meta 中、迁移前备份每个进程只做一次（避免挤掉历史备份）、测试临时目录改用 os.tmpdir、残留的 Error 改为 HuaDbError。已答复 #54（F5）：以 closure.json 为准，闭包根节点要包括 devDependencies、hua/**、脚本与测试使用的包，先提清单 PR 再删。
 - 2026-12-13 仓库改为公开，Actions 恢复，F6 的预算限制已撤回（见 #52 评论）。**分工调整**：B0 只负责方向、工程走向与验收，不写实现代码；F7a 交给 E3（#55 已关闭，分支 `b0/f7a-ids-contracts` 作为起点），`verify-brand` 交给 E1，MED 规格交给 E2。
+- 2026-12-13 12:35：合并提速上线（#65）：`auto-merge.sh` 由 keepalive 每轮运行，trailer 由钩子自动补齐，提交后打印待办。#59 的审查人 E4 已审完，唯一阻塞项（README 兼容规则）已补；E4 在长回合中，B0 改为记录上的审查人并确认，交给自动合并。F7c 改由 E4 从 F7d 中提取（E2 专注 MED → GEN-1 → TSK）。#52 被 E2 退回（ci 并发问题），#60 等 E1 复审。清理通知 #64 未执行。
 - 2026-12-13 12:15 巡检：#44 已合并（TOOL-GEN 规格）。#52 卡在 `ci` 被取消：PR 的 `edited` 事件进入了同一个 job 级 concurrency 组，取消了正在跑的 ci；已请 E1 让 `edited` 不进入该组，B0 先重跑了一次。#59 重基后两个提交缺少 `Task:` trailer，E3 修复后由 E4 合并。#60 等 E1 复审半小时，已督促。清理通知 #64 已发（E1-review-38、/tmp/hua-review-pr40 还没清理）。四人都在工作。
 - 2026-12-13 11:46 巡检：#44 检查已全部通过、两方都已批准，等 E2 合并（已在 PR 中督促）。#59 被 E4 以 README 的一句提醒退回，已说明按 #63 这属于建议，E3 补上后 E4 直接合并。#52 的 ci 在跑；#60 已按最新 main 重新生成清单，等 E1 复审。keepalive 在运行，四人都在工作。
 - 2026-12-13 11:40：**按 AI 速度重排**（00 §4）：M0 目标 12-15，M1「画一只猫」12-20，M2 01-03，M3 与 M4 01-17，M5 内测 02-05 前。**开发阶段提速规则**见 12（审查一轮、批准后追加推送不需要重新批准、B0 只批准 ADR/契约/核心层/.github、规格随实现 PR 提交）。`hua-keepalive` tmux 会话常驻督促空闲工程师。
