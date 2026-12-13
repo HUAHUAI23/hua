@@ -1,0 +1,3751 @@
+{
+  "schemaVersion": 2,
+  "roots": [
+    {
+      "name": "@deepseek-ai/cordis",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-http",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-include",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-loader",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-timer",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/cosmokit",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Desktop runtime root; apps/cli dependencies and devDependencies; Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-acp-app",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/bundle/acp-app is a shipped profile bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-loop",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-loop-testkit",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/test-support/agent-loop-testkit is used by retained tests; Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-team",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-app-boot",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-attachment",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-base",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/bundle/base is a shipped profile bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-bash-local",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-brand",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-browser-use",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-modules",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-test-runtime",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/test-support/client-runtime is used by retained tests"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-slots",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cordis-host-runner",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-auth",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-desktop",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "apps/desktop dependencies and devDependencies"
+    },
+    {
+      "name": "@deepseek-ai/dsh-desktop-host",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Desktop Host runtime root; apps/desktop-host dependencies and devDependencies"
+    },
+    {
+      "name": "@deepseek-ai/dsh-desktop-publisher",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "M0 explicitly retained desktop publisher"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-playwright-mcp",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-stagehand-native",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-claude-code-mods",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-computer-use-cua-driver-native",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-tool-subagent-oar",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-tool-worktree",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-local",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-sandbox",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-goal",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-headless",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/bundle/headless is a shipped profile bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-hmr",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-im",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-jobs-local",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-lazy-require",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-mock-server",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/test-support/llm-mock-server is used by retained tests"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-replay",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/test-support/llm-replay is used by retained tests; Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-loader-smoke",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/test-support/loader-smoke is used by retained tests; Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-lsp",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-client",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-resources",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-office-kit",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-official-bundles",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-package-manifest",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plan-mode",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-manager",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-market",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-ptc-runtime-node",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-pwsh-local",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-remote-mock",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/test-support/remote-mock is used by retained tests"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-local",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-policy",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-schedule",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-scope",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-app",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/bundle/sdk-app is a shipped profile bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-client",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-minimal",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/bundle/sdk-minimal is a shipped profile bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-data-persisted",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-catalog",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v0-to-v1",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v1-to-v2",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v2-to-v3",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v3-to-v4",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence-jsonl",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-projection",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-query-sqlite",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-snapshot",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/test-support/session-snapshot is used by retained tests; Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-store",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title-llm",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-shell",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-shell-env",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-filesystem",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-spill",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-spill-local",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-domain",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-spawn-in-process",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subprocess-local",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-system-prompt",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal-panel",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-agent-team",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-ask-user",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-bash",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-bash-persistent",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-cordis",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-document",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-environment",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-fs",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-fs-search",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-goal",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-jobs",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-lsp",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-present",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-pwsh",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-pwsh-persistent",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-ralph",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-registry-native",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-registry-ptc",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-schedule",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-control",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-list",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-query",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-skill",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-str-replace-editor",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-subagent",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-subagent-control",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-terminal",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-testkit",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/test-support/tool-testkit is used by retained tests"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-todo",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-web",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-workflow",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-workspace-dependencies",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tools",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-typert-generator",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-user-questions",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-app",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "packages/bundle/web-app is a shipped profile bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-deepseek-api",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-fetch-http",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-workflow",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-working-directory",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-workspace",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/schemastery",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@hua/db",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/foundation/db is a Hua workspace package"
+    },
+    {
+      "name": "@hua/hello",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/foundation/hello is a Hua workspace package"
+    },
+    {
+      "name": "@hua/hua-base",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/bundle/hua-base is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-hello",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-hello is a Hua workspace package"
+    }
+  ],
+  "workspacePackageCount": 472,
+  "reachablePackageCount": 431,
+  "removablePackageCount": 31,
+  "retainedSuspiciousPackageCount": 81,
+  "reachablePackages": [
+    {
+      "name": "@deepseek-ai/dsh",
+      "path": "apps/cli"
+    },
+    {
+      "name": "@deepseek-ai/dsh-desktop",
+      "path": "apps/desktop"
+    },
+    {
+      "name": "@deepseek-ai/dsh-desktop-host",
+      "path": "apps/desktop-host"
+    },
+    {
+      "name": "@deepseek-ai/dsh-desktop-publisher",
+      "path": "apps/desktop-publisher"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-frontend",
+      "path": "apps/web"
+    },
+    {
+      "name": "@hua/hua-base",
+      "path": "hua/bundle/hua-base"
+    },
+    {
+      "name": "@hua/ui-hello",
+      "path": "hua/packages/client/ui-hello"
+    },
+    {
+      "name": "@hua/db",
+      "path": "hua/packages/foundation/db"
+    },
+    {
+      "name": "@hua/hello",
+      "path": "hua/packages/foundation/hello"
+    },
+    {
+      "name": "@deepseek-ai/node-addon-system-darwin-arm64",
+      "path": "native/system/packages/darwin-arm64"
+    },
+    {
+      "name": "@deepseek-ai/node-addon-system-darwin-x64",
+      "path": "native/system/packages/darwin-x64"
+    },
+    {
+      "name": "@deepseek-ai/node-addon-system",
+      "path": "native/system/packages/entry"
+    },
+    {
+      "name": "@deepseek-ai/node-addon-system-linux-arm64",
+      "path": "native/system/packages/linux-arm64"
+    },
+    {
+      "name": "@deepseek-ai/node-addon-system-linux-x64",
+      "path": "native/system/packages/linux-x64"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-account",
+      "path": "packages/account/deepseek-account"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-auth",
+      "path": "packages/account/deepseek-auth"
+    },
+    {
+      "name": "@deepseek-ai/dsh-acp",
+      "path": "packages/acp/acp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-gateway",
+      "path": "packages/api/gateway"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-job-controller",
+      "path": "packages/api/job-controller"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-remote-access",
+      "path": "packages/api/remote-access"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-remotes",
+      "path": "packages/api/remotes"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-session-controller",
+      "path": "packages/api/session-controller"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-settings-controller",
+      "path": "packages/api/settings-controller"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-terminal-controller",
+      "path": "packages/api/terminal-controller"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-workspace-controller",
+      "path": "packages/api/workspace-controller"
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-workspace-files",
+      "path": "packages/api/workspace-files"
+    },
+    {
+      "name": "@deepseek-ai/dsh-attachment",
+      "path": "packages/attachment/attachment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-attachment-local",
+      "path": "packages/attachment/attachment-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-app-boot",
+      "path": "packages/boot/app-boot"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cmdline",
+      "path": "packages/boot/cmdline"
+    },
+    {
+      "name": "@deepseek-ai/dsh-config-editor",
+      "path": "packages/boot/config-editor"
+    },
+    {
+      "name": "@deepseek-ai/dsh-hmr",
+      "path": "packages/boot/hmr"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-manager",
+      "path": "packages/boot/plugin-manager"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-market",
+      "path": "packages/boot/plugin-market"
+    },
+    {
+      "name": "@deepseek-ai/dsh-remote-config",
+      "path": "packages/boot/remote-config"
+    },
+    {
+      "name": "@deepseek-ai/dsh-browser-use",
+      "path": "packages/browser-use/browser-use"
+    },
+    {
+      "name": "@deepseek-ai/dsh-acp-app",
+      "path": "packages/bundle/acp-app"
+    },
+    {
+      "name": "@deepseek-ai/dsh-base",
+      "path": "packages/bundle/base"
+    },
+    {
+      "name": "@deepseek-ai/dsh-headless",
+      "path": "packages/bundle/headless"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-app",
+      "path": "packages/bundle/sdk-app"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-minimal",
+      "path": "packages/bundle/sdk-minimal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-app",
+      "path": "packages/bundle/web-app"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-config",
+      "path": "packages/client/config"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-connection",
+      "path": "packages/client/connection"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-file-upload",
+      "path": "packages/client/file-upload"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-hmr",
+      "path": "packages/client/hmr"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-locale",
+      "path": "packages/client/locale"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-modules",
+      "path": "packages/client/modules"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-product-analytics",
+      "path": "packages/client/product-analytics"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-remote-connection",
+      "path": "packages/client/remote-connection"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-resources",
+      "path": "packages/client/resources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-script-realm",
+      "path": "packages/client/script-realm"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-script-realm-iframe",
+      "path": "packages/client/script-realm-iframe"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-shortcuts",
+      "path": "packages/client/shortcuts"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-store",
+      "path": "packages/client/store"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-account-notifications",
+      "path": "packages/client/ui-account-notifications"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-action-cards",
+      "path": "packages/client/ui-action-cards"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-agent-preset",
+      "path": "packages/client/ui-agent-preset"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-agent-team",
+      "path": "packages/client/ui-agent-team"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-approval",
+      "path": "packages/client/ui-approval"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-attachment",
+      "path": "packages/client/ui-attachment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-brand-official",
+      "path": "packages/client/ui-brand-official"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-chat",
+      "path": "packages/client/ui-chat"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-commands",
+      "path": "packages/client/ui-commands"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-connector-account",
+      "path": "packages/client/ui-connector-account"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-context-menu",
+      "path": "packages/client/ui-context-menu"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-conversation",
+      "path": "packages/client/ui-conversation"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-creation-recommendations",
+      "path": "packages/client/ui-creation-recommendations"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-deliverables",
+      "path": "packages/client/ui-deliverables"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-directory-picker-browse",
+      "path": "packages/client/ui-directory-picker-browse"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-directory-picker-native",
+      "path": "packages/client/ui-directory-picker-native"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-dockkit",
+      "path": "packages/client/ui-dockkit"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-entry-customization",
+      "path": "packages/client/ui-entry-customization"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-file-actions",
+      "path": "packages/client/ui-file-actions"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-file-drag",
+      "path": "packages/client/ui-file-drag"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-goal",
+      "path": "packages/client/ui-goal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-input-trigger",
+      "path": "packages/client/ui-input-trigger"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-jobs",
+      "path": "packages/client/ui-jobs"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-layout",
+      "path": "packages/client/ui-layout"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-message-feedback",
+      "path": "packages/client/ui-message-feedback"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-model-selection",
+      "path": "packages/client/ui-model-selection"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-open-in-app",
+      "path": "packages/client/ui-open-in-app"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-permission-presets",
+      "path": "packages/client/ui-permission-presets"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-plan",
+      "path": "packages/client/ui-plan"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "path": "packages/client/ui-plugin-manager"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-plugin-market",
+      "path": "packages/client/ui-plugin-market"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-plugin-recommendations",
+      "path": "packages/client/ui-plugin-recommendations"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-primitives",
+      "path": "packages/client/ui-primitives"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-react",
+      "path": "packages/client/ui-react"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-reference",
+      "path": "packages/client/ui-reference"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-renderer",
+      "path": "packages/client/ui-renderer"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-responsive",
+      "path": "packages/client/ui-responsive"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-schedule",
+      "path": "packages/client/ui-schedule"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-secret-mask",
+      "path": "packages/client/ui-secret-mask"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-session",
+      "path": "packages/client/ui-session"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-session-panel",
+      "path": "packages/client/ui-session-panel"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-session-status",
+      "path": "packages/client/ui-session-status"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings",
+      "path": "packages/client/ui-settings"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-account",
+      "path": "packages/client/ui-settings-account"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-agent-loop",
+      "path": "packages/client/ui-settings-agent-loop"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-general",
+      "path": "packages/client/ui-settings-general"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-models",
+      "path": "packages/client/ui-settings-models"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-session-log",
+      "path": "packages/client/ui-settings-session-log"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-shell",
+      "path": "packages/client/ui-settings-shell"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-subagent",
+      "path": "packages/client/ui-settings-subagent"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-web-search",
+      "path": "packages/client/ui-settings-web-search"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-shortcuts",
+      "path": "packages/client/ui-shortcuts"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar",
+      "path": "packages/client/ui-sidebar"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-browser",
+      "path": "packages/client/ui-sidebar-browser"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
+      "path": "packages/client/ui-sidebar-documentpreview"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-files",
+      "path": "packages/client/ui-sidebar-files"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-right",
+      "path": "packages/client/ui-sidebar-right"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-terminal",
+      "path": "packages/client/ui-sidebar-terminal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-skill",
+      "path": "packages/client/ui-skill"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-slots",
+      "path": "packages/client/ui-slots"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-subagent",
+      "path": "packages/client/ui-subagent"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-theme",
+      "path": "packages/client/ui-theme"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-tool",
+      "path": "packages/client/ui-tool"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-trajectory",
+      "path": "packages/client/ui-trajectory"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-user-questions",
+      "path": "packages/client/ui-user-questions"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-workflow-run",
+      "path": "packages/client/ui-workflow-run"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-workspace",
+      "path": "packages/client/ui-workspace"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-web",
+      "path": "packages/client/web"
+    },
+    {
+      "name": "@deepseek-ai/dsh-command-compact",
+      "path": "packages/compaction/command-compact"
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction",
+      "path": "packages/compaction/compaction"
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-basic",
+      "path": "packages/compaction/compaction-basic"
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-image-offload",
+      "path": "packages/compaction/compaction-image-offload"
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-tool-result-pruner",
+      "path": "packages/compaction/compaction-tool-result-pruner"
+    },
+    {
+      "name": "@deepseek-ai/dsh-computer-use",
+      "path": "packages/computer-use/computer-use"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cli-account",
+      "path": "packages/connector/cli-account"
+    },
+    {
+      "name": "@deepseek-ai/dsh-upstream-skills",
+      "path": "packages/connector/upstream-skills"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-instructions",
+      "path": "packages/context/agent-instructions"
+    },
+    {
+      "name": "@deepseek-ai/dsh-file-reference",
+      "path": "packages/context/file-reference"
+    },
+    {
+      "name": "@deepseek-ai/dsh-file-reference-local",
+      "path": "packages/context/file-reference-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-harness-dev-context",
+      "path": "packages/context/harness-dev-context"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-reference",
+      "path": "packages/context/session-reference"
+    },
+    {
+      "name": "@deepseek-ai/dsh-time-context",
+      "path": "packages/context/time-context"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tmux-context",
+      "path": "packages/context/tmux-context"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent",
+      "path": "packages/core/agent"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-default-model",
+      "path": "packages/core/agent-default-model"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-loop",
+      "path": "packages/core/agent-loop"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-tool-presentation",
+      "path": "packages/core/agent-tool-presentation"
+    },
+    {
+      "name": "@deepseek-ai/dsh-scope",
+      "path": "packages/core/scope"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session",
+      "path": "packages/core/session"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-data",
+      "path": "packages/core/session-data"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-store",
+      "path": "packages/core/session-store"
+    },
+    {
+      "name": "@deepseek-ai/dsh-system-prompt",
+      "path": "packages/core/system-prompt"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-registry-native",
+      "path": "packages/core/tool-registry-native"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-registry-ptc",
+      "path": "packages/core/tool-registry-ptc"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tools",
+      "path": "packages/core/tools"
+    },
+    {
+      "name": "@deepseek-ai/dsh-authorization",
+      "path": "packages/credentials/authorization"
+    },
+    {
+      "name": "@deepseek-ai/dsh-credentials",
+      "path": "packages/credentials/credentials"
+    },
+    {
+      "name": "@deepseek-ai/dsh-credentials-local",
+      "path": "packages/credentials/credentials-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deliverable-file-references",
+      "path": "packages/deliverables/deliverable-file-references"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-present",
+      "path": "packages/deliverables/tool-present"
+    },
+    {
+      "name": "@deepseek-ai/dsh-workspace-changes",
+      "path": "packages/deliverables/workspace-changes"
+    },
+    {
+      "name": "@deepseek-ai/dsh-office-kit",
+      "path": "packages/document/office-kit"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-document",
+      "path": "packages/document/tool-document"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-api-speech-to-text",
+      "path": "packages/experimental/api-speech-to-text"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-auto-review",
+      "path": "packages/experimental/auto-review"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+      "path": "packages/experimental/badge-skill-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp",
+      "path": "packages/experimental/browser-use-chrome-devtools-mcp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-playwright-mcp",
+      "path": "packages/experimental/browser-use-playwright-mcp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-runtime",
+      "path": "packages/experimental/browser-use-runtime"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-stagehand-native",
+      "path": "packages/experimental/browser-use-stagehand-native"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-claude-code-mods",
+      "path": "packages/experimental/claude-code-mods"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-connectors",
+      "path": "packages/experimental/client-ui-connectors"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-cot-translation",
+      "path": "packages/experimental/client-ui-cot-translation"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-environment",
+      "path": "packages/experimental/client-ui-environment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-forge",
+      "path": "packages/experimental/client-ui-forge"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-office-frame-forwarding",
+      "path": "packages/experimental/client-ui-office-frame-forwarding"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-read-aloud",
+      "path": "packages/experimental/client-ui-read-aloud"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-stats",
+      "path": "packages/experimental/client-ui-stats"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+      "path": "packages/experimental/client-ui-voice-input"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-computer-use-cua-driver-native",
+      "path": "packages/experimental/computer-use-cua-driver-native"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+      "path": "packages/experimental/cot-translation-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua",
+      "path": "packages/experimental/cua"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-bundle",
+      "path": "packages/experimental/cua-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-macos",
+      "path": "packages/experimental/cua-macos"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-mcp",
+      "path": "packages/experimental/cua-mcp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-windows",
+      "path": "packages/experimental/cua-windows"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-chat-import",
+      "path": "packages/experimental/deepseek-chat-import"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment",
+      "path": "packages/experimental/environment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment-local",
+      "path": "packages/experimental/environment-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment-ssh",
+      "path": "packages/experimental/environment-ssh"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment-ssh-config",
+      "path": "packages/experimental/environment-ssh-config"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge",
+      "path": "packages/experimental/forge"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-bundle",
+      "path": "packages/experimental/forge-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-github",
+      "path": "packages/experimental/forge-github"
+    },
+    {
+      "name": "@deepseek-ai/dsh-forge-gitlab",
+      "path": "packages/experimental/forge-gitlab"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-session",
+      "path": "packages/experimental/forge-session"
+    },
+    {
+      "name": "@deepseek-ai/dsh-frame-forwarding",
+      "path": "packages/experimental/frame-forwarding"
+    },
+    {
+      "name": "@deepseek-ai/dsh-hook-protocol",
+      "path": "packages/experimental/hook-protocol"
+    },
+    {
+      "name": "@deepseek-ai/dsh-hooks-claude-code",
+      "path": "packages/experimental/hooks-claude-code"
+    },
+    {
+      "name": "@deepseek-ai/dsh-hooks-codex",
+      "path": "packages/experimental/hooks-codex"
+    },
+    {
+      "name": "@deepseek-ai/dsh-im",
+      "path": "packages/experimental/im"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-inspector",
+      "path": "packages/experimental/inspector"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-inspector-profile",
+      "path": "packages/experimental/inspector-profile"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare",
+      "path": "packages/experimental/liveshare"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare-protocol",
+      "path": "packages/experimental/liveshare-protocol"
+    },
+    {
+      "name": "@deepseek-ai/dsh-office-frame-forwarding-bundle",
+      "path": "packages/experimental/office-frame-forwarding-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+      "path": "packages/experimental/plugin-market-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-ralph-bundle",
+      "path": "packages/experimental/ralph-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-read-aloud",
+      "path": "packages/experimental/read-aloud"
+    },
+    {
+      "name": "@deepseek-ai/dsh-read-aloud-bundle",
+      "path": "packages/experimental/read-aloud-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-policy-git",
+      "path": "packages/experimental/sandbox-policy-git"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-auto-resume",
+      "path": "packages/experimental/session-auto-resume"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-inspector",
+      "path": "packages/experimental/session-inspector"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-search",
+      "path": "packages/experimental/session-search"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title-all-prompts-llm",
+      "path": "packages/experimental/session-title-all-prompts-llm"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-titles-bundle",
+      "path": "packages/experimental/session-titles-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-badge",
+      "path": "packages/experimental/skill-badge"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-speech-to-text",
+      "path": "packages/experimental/speech-to-text"
+    },
+    {
+      "name": "@deepseek-ai/dsh-speech-to-text-deepseek",
+      "path": "packages/experimental/speech-to-text-deepseek"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-speech-to-text-sensevoice",
+      "path": "packages/experimental/speech-to-text-sensevoice"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-terminal-bundle",
+      "path": "packages/experimental/terminal-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal-panel",
+      "path": "packages/experimental/terminal-panel"
+    },
+    {
+      "name": "@deepseek-ai/dsh-text-to-speech",
+      "path": "packages/experimental/text-to-speech"
+    },
+    {
+      "name": "@deepseek-ai/dsh-text-to-speech-deepseek",
+      "path": "packages/experimental/text-to-speech-deepseek"
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeline",
+      "path": "packages/experimental/timeline"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-environment",
+      "path": "packages/experimental/tool-environment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-ralph",
+      "path": "packages/experimental/tool-ralph"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-query",
+      "path": "packages/experimental/tool-session-query"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-tool-subagent-oar",
+      "path": "packages/experimental/tool-subagent-oar"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-terminal",
+      "path": "packages/experimental/tool-terminal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-tool-worktree",
+      "path": "packages/experimental/tool-worktree"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-translator",
+      "path": "packages/experimental/translator"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
+      "path": "packages/experimental/voice-input-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-webhook",
+      "path": "packages/experimental/webhook"
+    },
+    {
+      "name": "@deepseek-ai/dsh-webhook-github",
+      "path": "packages/experimental/webhook-github"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-worktree",
+      "path": "packages/experimental/worktree"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cordis-client-runner",
+      "path": "packages/extensions/cordis-client-runner"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cordis-host-runner",
+      "path": "packages/extensions/cordis-host-runner"
+    },
+    {
+      "name": "@deepseek-ai/dsh-creation-recommendations",
+      "path": "packages/extensions/creation-recommendations"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-recommendations",
+      "path": "packages/extensions/plugin-recommendations"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-cordis",
+      "path": "packages/extensions/tool-cordis"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-cordis",
+      "path": "packages/extensions/ui-cordis"
+    },
+    {
+      "name": "@deepseek-ai/dsh-command-feedback",
+      "path": "packages/feedback/command-feedback"
+    },
+    {
+      "name": "@deepseek-ai/dsh-message-feedback",
+      "path": "packages/feedback/message-feedback"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs",
+      "path": "packages/fs/fs"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-env",
+      "path": "packages/fs/fs-env"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-local",
+      "path": "packages/fs/fs-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-observation-policy",
+      "path": "packages/fs/fs-observation-policy"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-patch",
+      "path": "packages/fs/fs-patch"
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-sandbox",
+      "path": "packages/fs/fs-sandbox"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-fs",
+      "path": "packages/fs/tool-fs"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-fs-search",
+      "path": "packages/fs/tool-fs-search"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-str-replace-editor",
+      "path": "packages/fs/tool-str-replace-editor"
+    },
+    {
+      "name": "@deepseek-ai/dsh-command-goal",
+      "path": "packages/goal/command-goal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-goal",
+      "path": "packages/goal/goal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-goal-round-driver",
+      "path": "packages/goal/goal-round-driver"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-goal",
+      "path": "packages/goal/tool-goal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-repeat-tool-reminder",
+      "path": "packages/guard/repeat-tool-reminder"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-call-timeout-policy",
+      "path": "packages/guard/timeout-policy"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-authentication-desktop",
+      "path": "packages/host/authentication-desktop"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-authentication-token",
+      "path": "packages/host/authentication-token"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-directory-picker",
+      "path": "packages/host/directory-picker"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-directory-picker-auto",
+      "path": "packages/host/directory-picker-auto"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-directory-picker-browse",
+      "path": "packages/host/directory-picker-browse"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-directory-picker-native",
+      "path": "packages/host/directory-picker-native"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-frontend-static",
+      "path": "packages/host/frontend-static"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-open-in-app",
+      "path": "packages/host/open-in-app"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-plugin-inventory",
+      "path": "packages/host/plugin-inventory"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-product-telemetry-otel",
+      "path": "packages/host/product-telemetry-otel"
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-webserver",
+      "path": "packages/host/webserver"
+    },
+    {
+      "name": "@deepseek-ai/dsh-anonymous-user-id",
+      "path": "packages/identity/anonymous-user-id"
+    },
+    {
+      "name": "@deepseek-ai/dsh-action-cards",
+      "path": "packages/interaction/action-cards"
+    },
+    {
+      "name": "@deepseek-ai/dsh-commands",
+      "path": "packages/interaction/commands"
+    },
+    {
+      "name": "@deepseek-ai/dsh-permission-presets",
+      "path": "packages/interaction/permission-presets"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-ask-user",
+      "path": "packages/interaction/tool-ask-user"
+    },
+    {
+      "name": "@deepseek-ai/dsh-user-approval",
+      "path": "packages/interaction/user-approval"
+    },
+    {
+      "name": "@deepseek-ai/dsh-user-questions",
+      "path": "packages/interaction/user-questions"
+    },
+    {
+      "name": "@deepseek-ai/dsh-jobs",
+      "path": "packages/jobs/jobs"
+    },
+    {
+      "name": "@deepseek-ai/dsh-jobs-local",
+      "path": "packages/jobs/jobs-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-jobs",
+      "path": "packages/jobs/tool-jobs"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-llm-api-extensions",
+      "path": "packages/llm/deepseek-llm-api-extensions"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm",
+      "path": "packages/llm/llm"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-deepseek",
+      "path": "packages/llm/llm-deepseek"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-deepseek-account",
+      "path": "packages/llm/llm-deepseek-account"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-deepseek-api-key",
+      "path": "packages/llm/llm-deepseek-api-key"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-pi-ai",
+      "path": "packages/llm/llm-pi-ai"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-retry",
+      "path": "packages/llm/llm-retry"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-package-inventory-deepseek",
+      "path": "packages/llm/plugin-package-inventory-deepseek"
+    },
+    {
+      "name": "@deepseek-ai/dsh-token-meter",
+      "path": "packages/llm/token-meter"
+    },
+    {
+      "name": "@deepseek-ai/dsh-lsp",
+      "path": "packages/lsp/lsp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-lsp-stdio",
+      "path": "packages/lsp/lsp-stdio"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-lsp",
+      "path": "packages/lsp/tool-lsp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-account",
+      "path": "packages/mcp/mcp-account"
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-client",
+      "path": "packages/mcp/mcp-client"
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-manager",
+      "path": "packages/mcp/mcp-manager"
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-resources",
+      "path": "packages/mcp/mcp-resources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plan-mode",
+      "path": "packages/plan/plan-mode"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-preset",
+      "path": "packages/preset/agent-preset"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-preset-registry",
+      "path": "packages/preset/agent-preset-registry"
+    },
+    {
+      "name": "@deepseek-ai/dsh-persona",
+      "path": "packages/preset/persona"
+    },
+    {
+      "name": "@deepseek-ai/dsh-ptc-runtime",
+      "path": "packages/ptc-runtime/ptc-runtime"
+    },
+    {
+      "name": "@deepseek-ai/dsh-ptc-runtime-node",
+      "path": "packages/ptc-runtime/ptc-runtime-node"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox",
+      "path": "packages/sandbox/sandbox"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-local",
+      "path": "packages/sandbox/sandbox-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-policy",
+      "path": "packages/sandbox/sandbox-policy"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-windows-acl",
+      "path": "packages/sandbox/sandbox-windows-acl"
+    },
+    {
+      "name": "@deepseek-ai/dsh-schedule",
+      "path": "packages/schedule/schedule"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-schedule",
+      "path": "packages/schedule/tool-schedule"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-client",
+      "path": "packages/sdk/client"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-protocol",
+      "path": "packages/sdk/protocol"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-jsonrpc-server",
+      "path": "packages/sdk/server"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-log-export",
+      "path": "packages/session-query/session-log-export"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-query",
+      "path": "packages/session-query/session-query"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-query-sqlite",
+      "path": "packages/session-query/session-query-sqlite"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-list",
+      "path": "packages/session-query/tool-session-list"
+    },
+    {
+      "name": "@deepseek-ai/dsh-message-quotes",
+      "path": "packages/session/message-quotes"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-checkpoint-policy",
+      "path": "packages/session/session-checkpoint-policy"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-data-persisted",
+      "path": "packages/session/session-data-persisted"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format",
+      "path": "packages/session/session-format"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-catalog",
+      "path": "packages/session/session-format-catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v0-to-v1",
+      "path": "packages/session/session-format-v0-to-v1"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v1-to-v2",
+      "path": "packages/session/session-format-v1-to-v2"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v2-to-v3",
+      "path": "packages/session/session-format-v2-to-v3"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v3-to-v4",
+      "path": "packages/session/session-format-v3-to-v4"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-log-deepseek",
+      "path": "packages/session/session-log-deepseek"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence",
+      "path": "packages/session/session-persistence"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence-jsonl",
+      "path": "packages/session/session-persistence-jsonl"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence-sqlite",
+      "path": "packages/session/session-persistence-sqlite"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-projection",
+      "path": "packages/session/session-projection"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-projection-cache",
+      "path": "packages/session/session-projection-cache"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-stats",
+      "path": "packages/session/session-stats"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-telemetry",
+      "path": "packages/session/session-telemetry"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-telemetry-otel",
+      "path": "packages/session/session-telemetry-otel"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title",
+      "path": "packages/session/session-title"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title-first-prompt-llm",
+      "path": "packages/session/session-title-first-prompt-llm"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title-llm",
+      "path": "packages/session/session-title-llm"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-turn-outline",
+      "path": "packages/session/session-turn-outline"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-control",
+      "path": "packages/session/tool-session-control"
+    },
+    {
+      "name": "@deepseek-ai/dsh-working-directory",
+      "path": "packages/session/working-directory"
+    },
+    {
+      "name": "@deepseek-ai/dsh-settings",
+      "path": "packages/settings/settings"
+    },
+    {
+      "name": "@deepseek-ai/dsh-shared-texture",
+      "path": "packages/shared-texture/shared-texture"
+    },
+    {
+      "name": "@deepseek-ai/dsh-bash-local",
+      "path": "packages/shell/bash-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-bash-sandbox",
+      "path": "packages/shell/bash-sandbox"
+    },
+    {
+      "name": "@deepseek-ai/dsh-pwsh-local",
+      "path": "packages/shell/pwsh-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-pwsh-sandbox",
+      "path": "packages/shell/pwsh-sandbox"
+    },
+    {
+      "name": "@deepseek-ai/dsh-shell",
+      "path": "packages/shell/shell"
+    },
+    {
+      "name": "@deepseek-ai/dsh-shell-env",
+      "path": "packages/shell/shell-env"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-bash",
+      "path": "packages/shell/tool-bash"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-bash-persistent",
+      "path": "packages/shell/tool-bash-persistent"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-pwsh",
+      "path": "packages/shell/tool-pwsh"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-pwsh-persistent",
+      "path": "packages/shell/tool-pwsh-persistent"
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill",
+      "path": "packages/skill/skill"
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-filesystem",
+      "path": "packages/skill/skill-filesystem"
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-office",
+      "path": "packages/skill/skill-office"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-skill",
+      "path": "packages/skill/tool-skill"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-workspace-dependencies",
+      "path": "packages/skill/tool-workspace-dependencies"
+    },
+    {
+      "name": "@deepseek-ai/dsh-spill",
+      "path": "packages/spill/spill"
+    },
+    {
+      "name": "@deepseek-ai/dsh-spill-local",
+      "path": "packages/spill/spill-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-spill-policy",
+      "path": "packages/spill/spill-policy"
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage",
+      "path": "packages/storage/storage"
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-domain",
+      "path": "packages/storage/storage-domain"
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-json",
+      "path": "packages/storage/storage-json"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent",
+      "path": "packages/subagent/subagent"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-fork-in-process",
+      "path": "packages/subagent/subagent-fork-in-process"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-spawn-in-process",
+      "path": "packages/subagent/subagent-spawn-in-process"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-subagent",
+      "path": "packages/subagent/tool-subagent"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-subagent-control",
+      "path": "packages/subagent/tool-subagent-control"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subprocess",
+      "path": "packages/subprocess/subprocess"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subprocess-local",
+      "path": "packages/subprocess/subprocess-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-win32-process",
+      "path": "packages/subprocess/win32-process"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-team",
+      "path": "packages/team/agent-team"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-agent-team",
+      "path": "packages/team/tool-agent-team"
+    },
+    {
+      "name": "@deepseek-ai/dsh-otel",
+      "path": "packages/telemetry/otel"
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal",
+      "path": "packages/terminal/terminal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal-bash",
+      "path": "packages/terminal/terminal-bash"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-loop-testkit",
+      "path": "packages/test-support/agent-loop-testkit"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-test-runtime",
+      "path": "packages/test-support/client-runtime"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-mock-server",
+      "path": "packages/test-support/llm-mock-server"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-replay",
+      "path": "packages/test-support/llm-replay"
+    },
+    {
+      "name": "@deepseek-ai/dsh-loader-smoke",
+      "path": "packages/test-support/loader-smoke"
+    },
+    {
+      "name": "@deepseek-ai/dsh-remote-mock",
+      "path": "packages/test-support/remote-mock"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-snapshot",
+      "path": "packages/test-support/session-snapshot"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-testkit",
+      "path": "packages/test-support/tool-testkit"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-todo",
+      "path": "packages/todo/tool-todo"
+    },
+    {
+      "name": "@deepseek-ai/dsh-typert-generator",
+      "path": "packages/typert/generator"
+    },
+    {
+      "name": "@deepseek-ai/dsh-typert-loader",
+      "path": "packages/typert/loader"
+    },
+    {
+      "name": "@deepseek-ai/dsh-typert-protocol",
+      "path": "packages/typert/protocol"
+    },
+    {
+      "name": "@deepseek-ai/dsh-typert-registry",
+      "path": "packages/typert/registry"
+    },
+    {
+      "name": "@deepseek-ai/dsh-atomic-write",
+      "path": "packages/util/atomic-write"
+    },
+    {
+      "name": "@deepseek-ai/dsh-brand",
+      "path": "packages/util/brand"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-bwrap",
+      "path": "packages/util/bwrap"
+    },
+    {
+      "name": "@deepseek-ai/dsh-chunked-list",
+      "path": "packages/util/chunked-list"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-code-language",
+      "path": "packages/util/code-language"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-crypto",
+      "path": "packages/util/crypto"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deque",
+      "path": "packages/util/deque"
+    },
+    {
+      "name": "@deepseek-ai/dsh-error",
+      "path": "packages/util/error"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-file-drag",
+      "path": "packages/util/file-drag"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-file-operations",
+      "path": "packages/util/file-operations"
+    },
+    {
+      "name": "@deepseek-ai/dsh-home-paths",
+      "path": "packages/util/home-paths"
+    },
+    {
+      "name": "@deepseek-ai/dsh-http-proxy",
+      "path": "packages/util/http-proxy"
+    },
+    {
+      "name": "@deepseek-ai/dsh-launch-environment",
+      "path": "packages/util/launch-environment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-lazy-require",
+      "path": "packages/util/lazy-require"
+    },
+    {
+      "name": "@deepseek-ai/dsh-native-command",
+      "path": "packages/util/native-command"
+    },
+    {
+      "name": "@deepseek-ai/dsh-official-bundles",
+      "path": "packages/util/official-bundles"
+    },
+    {
+      "name": "@deepseek-ai/dsh-output-retention",
+      "path": "packages/util/output-retention"
+    },
+    {
+      "name": "@deepseek-ai/dsh-package-manifest",
+      "path": "packages/util/package-manifest"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-detail",
+      "path": "packages/util/plugin-detail"
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-market-index",
+      "path": "packages/util/plugin-market-index"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-ripgrep",
+      "path": "packages/util/ripgrep"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-text-search",
+      "path": "packages/util/text-search"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-time",
+      "path": "packages/util/time"
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeout",
+      "path": "packages/util/timeout"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-values",
+      "path": "packages/util/values"
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-workspace-path",
+      "path": "packages/util/workspace-path"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-web",
+      "path": "packages/web/tool-web"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web",
+      "path": "packages/web/web"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-deepseek-api",
+      "path": "packages/web/web-deepseek-api"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-fetch-http",
+      "path": "packages/web/web-fetch-http"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-search-deepseek",
+      "path": "packages/web/web-search-deepseek"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-workflow",
+      "path": "packages/workflow/tool-workflow"
+    },
+    {
+      "name": "@deepseek-ai/dsh-workflow",
+      "path": "packages/workflow/workflow"
+    },
+    {
+      "name": "@deepseek-ai/dsh-workflow-ptc",
+      "path": "packages/workflow/workflow-ptc"
+    },
+    {
+      "name": "@deepseek-ai/dsh-workspace",
+      "path": "packages/workspace/workspace"
+    },
+    {
+      "name": "@deepseek-ai/cordis",
+      "path": "vendor/cordis"
+    },
+    {
+      "name": "@deepseek-ai/cosmokit",
+      "path": "vendor/cosmokit"
+    },
+    {
+      "name": "@deepseek-ai/cordis-element",
+      "path": "vendor/element"
+    },
+    {
+      "name": "@deepseek-ai/cordis-fetch-file",
+      "path": "vendor/fetch-file"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-group",
+      "path": "vendor/group"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-http",
+      "path": "vendor/http"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-im-core",
+      "path": "vendor/im/core"
+    },
+    {
+      "name": "@deepseek-ai/satori-element",
+      "path": "vendor/im/element"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-include",
+      "path": "vendor/include"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-loader",
+      "path": "vendor/loader"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-logger-console",
+      "path": "vendor/logger-console"
+    },
+    {
+      "name": "@deepseek-ai/schemastery",
+      "path": "vendor/schemastery"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-timer",
+      "path": "vendor/timer"
+    }
+  ],
+  "removablePackages": [
+    {
+      "name": "@deepseek-ai/dsh-dingtalk",
+      "path": "packages/connector/dingtalk",
+      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-feishu",
+      "path": "packages/connector/feishu",
+      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-linear",
+      "path": "packages/connector/linear",
+      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-notion",
+      "path": "packages/connector/notion",
+      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-tencent-docs",
+      "path": "packages/connector/tencent-docs",
+      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-tencent-meeting",
+      "path": "packages/connector/tencent-meeting",
+      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-wecom",
+      "path": "packages/connector/wecom",
+      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-claude-code-mods",
+      "path": "packages/experimental/client-ui-claude-code-mods",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-im-connector",
+      "path": "packages/experimental/client-ui-im-connector",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidechat",
+      "path": "packages/experimental/client-ui-sidechat",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp",
+      "path": "packages/experimental/computer-use-cua-driver-mcp",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-im-bundle",
+      "path": "packages/experimental/im-bundle",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-im-connector",
+      "path": "packages/experimental/im-connector",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-im-connector-lark",
+      "path": "packages/experimental/im-connector-lark",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-im-connector-qq",
+      "path": "packages/experimental/im-connector-qq",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-im-session-commands",
+      "path": "packages/experimental/im-session-commands",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-im-telegram-store",
+      "path": "packages/experimental/im-telegram-store",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-mock",
+      "path": "packages/experimental/llm-mock",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-subagent-oar",
+      "path": "packages/experimental/subagent-oar",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-webworker-packer",
+      "path": "packages/experimental/webworker-packer",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-webworker-runtime",
+      "path": "packages/experimental/webworker-runtime",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-ssh",
+      "path": "packages/ssh/fs-ssh",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-ssh",
+      "path": "packages/ssh/sandbox-ssh",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-ssh",
+      "path": "packages/ssh/ssh",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-ssh-helper-runtime",
+      "path": "packages/ssh/ssh-helper-runtime",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-subprocess-ssh",
+      "path": "packages/ssh/subprocess-ssh",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-sqlite",
+      "path": "packages/storage/storage-sqlite",
+      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (storage package group)."
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-acp",
+      "path": "packages/subagent/subagent-acp",
+      "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-claude-code",
+      "path": "packages/subagent/subagent-claude-code",
+      "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-codex",
+      "path": "packages/subagent/subagent-codex",
+      "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-dsh-sdk",
+      "path": "packages/subagent/subagent-dsh-sdk",
+      "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
+    }
+  ],
+  "suspiciousRetainedPackages": [
+    {
+      "name": "@deepseek-ai/dsh-experimental-api-speech-to-text",
+      "path": "packages/experimental/api-speech-to-text",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-api-speech-to-text"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-auto-review",
+      "path": "packages/experimental/auto-review",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-auto-review"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+      "path": "packages/experimental/badge-skill-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-badge-skill-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp",
+      "path": "packages/experimental/browser-use-chrome-devtools-mcp",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-playwright-mcp",
+      "path": "packages/experimental/browser-use-playwright-mcp",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-browser-use-playwright-mcp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-runtime",
+      "path": "packages/experimental/browser-use-runtime",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp → @deepseek-ai/dsh-experimental-browser-use-runtime"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-browser-use-stagehand-native",
+      "path": "packages/experimental/browser-use-stagehand-native",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-browser-use-stagehand-native"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-claude-code-mods",
+      "path": "packages/experimental/claude-code-mods",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-claude-code-mods"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-connectors",
+      "path": "packages/experimental/client-ui-connectors",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-client-ui-connectors"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-cot-translation",
+      "path": "packages/experimental/client-ui-cot-translation",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-cot-translation-bundle → @deepseek-ai/dsh-experimental-client-ui-cot-translation"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-environment",
+      "path": "packages/experimental/client-ui-environment",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-client-ui-environment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-forge",
+      "path": "packages/experimental/client-ui-forge",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-client-ui-forge"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-office-frame-forwarding",
+      "path": "packages/experimental/client-ui-office-frame-forwarding",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-office-frame-forwarding-bundle → @deepseek-ai/dsh-client-ui-office-frame-forwarding"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-read-aloud",
+      "path": "packages/experimental/client-ui-read-aloud",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-client-ui-read-aloud"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-stats",
+      "path": "packages/experimental/client-ui-stats",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-client-ui-stats"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+      "path": "packages/experimental/client-ui-voice-input",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-client-ui-voice-input"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-computer-use-cua-driver-native",
+      "path": "packages/experimental/computer-use-cua-driver-native",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-computer-use-cua-driver-native"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+      "path": "packages/experimental/cot-translation-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-cot-translation-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua",
+      "path": "packages/experimental/cua",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-cua"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-bundle",
+      "path": "packages/experimental/cua-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-cua-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-macos",
+      "path": "packages/experimental/cua-macos",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-cua-bundle → @deepseek-ai/dsh-cua-macos"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-mcp",
+      "path": "packages/experimental/cua-mcp",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-cua-mcp"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-windows",
+      "path": "packages/experimental/cua-windows",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-cua-bundle → @deepseek-ai/dsh-cua-windows"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-chat-import",
+      "path": "packages/experimental/deepseek-chat-import",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-deepseek-chat-import"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment",
+      "path": "packages/experimental/environment",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-environment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment-local",
+      "path": "packages/experimental/environment-local",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-environment → @deepseek-ai/dsh-environment-local"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment-ssh",
+      "path": "packages/experimental/environment-ssh",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-client-ui-environment → @deepseek-ai/dsh-environment-ssh"
+    },
+    {
+      "name": "@deepseek-ai/dsh-environment-ssh-config",
+      "path": "packages/experimental/environment-ssh-config",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-client-ui-environment → @deepseek-ai/dsh-environment-ssh-config"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge",
+      "path": "packages/experimental/forge",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-bundle",
+      "path": "packages/experimental/forge-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-github",
+      "path": "packages/experimental/forge-github",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge-github"
+    },
+    {
+      "name": "@deepseek-ai/dsh-forge-gitlab",
+      "path": "packages/experimental/forge-gitlab",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-forge-gitlab"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-session",
+      "path": "packages/experimental/forge-session",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge-session"
+    },
+    {
+      "name": "@deepseek-ai/dsh-frame-forwarding",
+      "path": "packages/experimental/frame-forwarding",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-office-frame-forwarding-bundle → @deepseek-ai/dsh-frame-forwarding"
+    },
+    {
+      "name": "@deepseek-ai/dsh-hook-protocol",
+      "path": "packages/experimental/hook-protocol",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-hooks-claude-code → @deepseek-ai/dsh-hook-protocol"
+    },
+    {
+      "name": "@deepseek-ai/dsh-hooks-claude-code",
+      "path": "packages/experimental/hooks-claude-code",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-hooks-claude-code"
+    },
+    {
+      "name": "@deepseek-ai/dsh-hooks-codex",
+      "path": "packages/experimental/hooks-codex",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-hooks-codex"
+    },
+    {
+      "name": "@deepseek-ai/dsh-im",
+      "path": "packages/experimental/im",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-im"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-inspector",
+      "path": "packages/experimental/inspector",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-inspector"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-inspector-profile",
+      "path": "packages/experimental/inspector-profile",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-inspector-profile"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare",
+      "path": "packages/experimental/liveshare",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-liveshare"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare-protocol",
+      "path": "packages/experimental/liveshare-protocol",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-liveshare → @deepseek-ai/dsh-experimental-liveshare-protocol"
+    },
+    {
+      "name": "@deepseek-ai/dsh-office-frame-forwarding-bundle",
+      "path": "packages/experimental/office-frame-forwarding-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-office-frame-forwarding-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+      "path": "packages/experimental/plugin-market-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-plugin-market-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-ralph-bundle",
+      "path": "packages/experimental/ralph-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-ralph-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-read-aloud",
+      "path": "packages/experimental/read-aloud",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-read-aloud"
+    },
+    {
+      "name": "@deepseek-ai/dsh-read-aloud-bundle",
+      "path": "packages/experimental/read-aloud-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-policy-git",
+      "path": "packages/experimental/sandbox-policy-git",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-tool-worktree → @deepseek-ai/dsh-experimental-worktree → @deepseek-ai/dsh-sandbox-policy-git"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-auto-resume",
+      "path": "packages/experimental/session-auto-resume",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-session-auto-resume"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-inspector",
+      "path": "packages/experimental/session-inspector",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-session-inspector"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-search",
+      "path": "packages/experimental/session-search",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-session-search"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title-all-prompts-llm",
+      "path": "packages/experimental/session-title-all-prompts-llm",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-session-titles-bundle → @deepseek-ai/dsh-session-title-all-prompts-llm"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-titles-bundle",
+      "path": "packages/experimental/session-titles-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-session-titles-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-badge",
+      "path": "packages/experimental/skill-badge",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-skill-badge"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-speech-to-text",
+      "path": "packages/experimental/speech-to-text",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-speech-to-text"
+    },
+    {
+      "name": "@deepseek-ai/dsh-speech-to-text-deepseek",
+      "path": "packages/experimental/speech-to-text-deepseek",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-speech-to-text-deepseek"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-speech-to-text-sensevoice",
+      "path": "packages/experimental/speech-to-text-sensevoice",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-speech-to-text-sensevoice"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-terminal-bundle",
+      "path": "packages/experimental/terminal-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-terminal-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal-panel",
+      "path": "packages/experimental/terminal-panel",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-terminal-panel"
+    },
+    {
+      "name": "@deepseek-ai/dsh-text-to-speech",
+      "path": "packages/experimental/text-to-speech",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-text-to-speech"
+    },
+    {
+      "name": "@deepseek-ai/dsh-text-to-speech-deepseek",
+      "path": "packages/experimental/text-to-speech-deepseek",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-text-to-speech-deepseek"
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeline",
+      "path": "packages/experimental/timeline",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-timeline"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-environment",
+      "path": "packages/experimental/tool-environment",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-tool-environment"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-ralph",
+      "path": "packages/experimental/tool-ralph",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-tool-ralph"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-query",
+      "path": "packages/experimental/tool-session-query",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-tool-session-query"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-tool-subagent-oar",
+      "path": "packages/experimental/tool-subagent-oar",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-tool-subagent-oar"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-terminal",
+      "path": "packages/experimental/tool-terminal",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-tool-terminal"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-tool-worktree",
+      "path": "packages/experimental/tool-worktree",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-tool-worktree"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-translator",
+      "path": "packages/experimental/translator",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-sdk-client → @deepseek-ai/dsh-experimental-translator"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
+      "path": "packages/experimental/voice-input-bundle",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle"
+    },
+    {
+      "name": "@deepseek-ai/dsh-webhook",
+      "path": "packages/experimental/webhook",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-webhook"
+    },
+    {
+      "name": "@deepseek-ai/dsh-webhook-github",
+      "path": "packages/experimental/webhook-github",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-webhook-github"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-worktree",
+      "path": "packages/experimental/worktree",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-tool-worktree → @deepseek-ai/dsh-experimental-worktree"
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-loop-testkit",
+      "path": "packages/test-support/agent-loop-testkit",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-agent-loop-testkit"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-test-runtime",
+      "path": "packages/test-support/client-runtime",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-client-test-runtime"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-mock-server",
+      "path": "packages/test-support/llm-mock-server",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-llm-mock-server"
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-replay",
+      "path": "packages/test-support/llm-replay",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-llm-replay"
+    },
+    {
+      "name": "@deepseek-ai/dsh-loader-smoke",
+      "path": "packages/test-support/loader-smoke",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-loader-smoke"
+    },
+    {
+      "name": "@deepseek-ai/dsh-remote-mock",
+      "path": "packages/test-support/remote-mock",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-remote-mock"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-snapshot",
+      "path": "packages/test-support/session-snapshot",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-session-snapshot"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-testkit",
+      "path": "packages/test-support/tool-testkit",
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-tool-testkit"
+    }
+  ],
+  "separatelyReviewedDirectories": [
+    {
+      "path": "python",
+      "action": "remove",
+      "reason": "M0 plan excludes the Python runtime from the Hua desktop fork"
+    },
+    {
+      "path": "website",
+      "action": "remove",
+      "reason": "M0 delivery target is the desktop application"
+    },
+    {
+      "path": "apps/plugin-market-generator",
+      "action": "remove",
+      "reason": "M0 plan excludes the plugin market generator"
+    },
+    {
+      "path": "apps/desktop-publisher",
+      "action": "retain",
+      "reason": "M0 explicitly retains the publisher for later reassessment"
+    }
+  ]
+}
