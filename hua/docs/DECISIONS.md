@@ -31,3 +31,4 @@
 | 2026-12-13 | 不申请签名证书，公开发布也不签名；发布可能只发 Windows 版，macOS 版由用户自行信任运行；Windows 用 electron-updater 自动更新（不校验发布者），macOS 只提示新版本并打开下载页（11 §2.3） | 省去证书费用与审核周期，不挡发布 | 产品负责人 |
 | 2026-12-13 | 自己产生的垃圾自己清理：审查用的 worktree 建在自己目录下，PR 合并或关闭后删除；删掉已合并的本地分支，停掉自己的后台进程（15 §2.1）。仓库开启 `delete_branch_on_merge`，合并后自动删除远程分支 | E1 审 #38 的 worktree 留在 `hua-mina/` 根目录（341 MB），E3 审 #40 的留在 `/tmp`；共用机器的磁盘与内存有限 | 产品负责人 |
 | 2026-12-13 | 合并提速：审查人批准晚于最新提交且检查全部通过的 PR 由 `auto-merge.sh` 自动 squash 合并（keepalive 每轮运行）；`prepare-commit-msg` 钩子按分支名自动补 Task/Engineer trailer；`post-commit` 钩子与 `inbox.sh` 打印待审查、待合并、被退回的 PR | 10:30–12:20 只合并 3 个 PR：已批准的 PR 等人合并 40 分钟、trailer 漏写、工程师一个回合连续工作 2 小时以上看不到审查请求 | 产品负责人 |
+| 2026-12-13 | F7c `@hua/test-support` 由 E2 改为 E4，从 F7d 样板的测试装配中提取 | M1 关键路径（MED → GEN → TSK）全在 E2；F7d 做完时测试装配已经成形 | B0 |
