@@ -31,7 +31,7 @@ M1 提供媒体对象、引用、图片/视频缩略图、基本元数据和同�
 interface MediaStore {
   importFile(path: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; move?: boolean; signal?: AbortSignal }): Promise<MediaObject>
   importStream(stream: ReadableStream<Uint8Array>, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; mimeHint?: string; signal?: AbortSignal }): Promise<MediaObject>
-  importUrl(url: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal }): Promise<MediaObject>
+  importUrl(url: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; headers?: Readonly<Record<string, string>>; signal?: AbortSignal }): Promise<MediaObject>
   get(id: MediaObjectId): MediaObject | undefined
   open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia>
   ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
@@ -97,7 +97,7 @@ interface MediaDerive {
 
 文件系统和 SQLite 不能原子提交。临时文件、内容寻址名称和启动核对使中断状态可检测。导入不会暴露部分写入的目标文件或指向未校验字节的 ready 记录。`move: true` 只在引用和记录提交成功后删除调用方源文件。`hua/media/imported` 事件是提交后的通知，不是持久任务队列；缩略图和其他派生任务以 `media_derivations` 状态和启动核对恢复，消费方也可按稳定 ID 幂等重试。
 
-远程 URL 导入供厂商输出及明确授权的 Host 流程使用。只接受不含内嵌凭据的 HTTP 或 HTTPS URL；解析 DNS 后拒绝回环、链路本地、私有、IPv4-mapped 非公网地址及其他非全球单播地址。请求绑定到本次校验通过的地址，同时 TLS 仍以原 hostname 验证证书。HTTP 客户端逐个处理重定向，每次重新解析、校验并固定目标地址，超过 `maxRedirects` 后拒绝。操作遵守 Config 中的 `remoteFetchMaxBytes` 与 `remoteFetchTimeoutMs`，响应 `AbortSignal`，拒绝其他 scheme。HTTP Content-Type 只是提示，必须与检测出的媒体类型一致。可续传 Range 下载属于 M2，临时传输记录保存校验器与字节偏移。导入提交前仍须校验完整 SHA-256。`source_ref` 只保存允许恢复来源关系的稳定 ID，不保存原始 URL、请求 header、路径或凭据。
+远程 URL 导入供厂商输出及明确授权的 Host 流程使用。只接受不含内嵌凭据的 HTTP 或 HTTPS URL；解析 DNS 后拒绝回环、链路本地、私有、IPv4-mapped 非公网地址及其他非全球单播地址。请求绑定到本次校验通过的地址，同时 TLS 仍以原 hostname 验证证书。HTTP 客户端逐个处理重定向，每次重新解析、校验并固定目标地址，超过 `maxRedirects` 后拒绝。调用方可传入一次性下载 header，header 只用于当前 Host 请求，不写入媒体记录、迁移、日志或错误消息。重定向到其他 origin 时移除 `authorization`、`cookie`、`proxy-authorization`，禁止把上游凭据转给新 origin。调用方只从系统钥匙串读取凭据，不经 Renderer、URL 或持久化配置传递。操作遵守 Config 中的 `remoteFetchMaxBytes` 与 `remoteFetchTimeoutMs`，响应 `AbortSignal`，拒绝其他 scheme。HTTP Content-Type 只是提示，必须与检测出的媒体类型一致。可续传 Range 下载属于 M2，临时传输记录保存校验器与字节偏移。导入提交前仍须校验完整 SHA-256。`source_ref` 只保存允许恢复来源关系的稳定 ID，不保存原始 URL、请求 header、路径或凭据。
 
 ## 6. 派生文件与 HTTP 路由
 
