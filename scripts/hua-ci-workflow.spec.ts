@@ -38,7 +38,7 @@ describe('Hua CI workflows', () => {
     expect(triggers).toHaveProperty('pull_request')
     expect(job(ci, 'ci')['runs-on']).toBe('ubuntu-latest')
     expect(job(ci, 'ci').concurrency).toEqual({
-      group: 'ci-${{ github.event.pull_request.number || github.ref }}',
+      group: "${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('ci-{0}', github.event.pull_request.number) || format('ci-skipped-{0}', github.run_id) }}",
       'cancel-in-progress': true,
     })
 

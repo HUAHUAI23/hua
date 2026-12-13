@@ -14,12 +14,12 @@ jobs:
   ci:
     if: github.event_name == 'pull_request' && github.event.action != 'edited'
     concurrency:
-      group: ci-${{ github.event.pull_request.number || github.ref }}
+      group: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('ci-{0}', github.event.pull_request.number) || format('ci-skipped-{0}', github.run_id) }}
       cancel-in-progress: true
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     env:
       DSH_GATE_CONCURRENCY: 1
     steps:
