@@ -2,6 +2,10 @@ name: hua-full-checks
 on:
   push:
     branches: [main]
+    # STATUS、DECISIONS 等纯文档提交不跑 90 分钟的全量检查；文档门禁由 PR 的 ci 负责
+    paths-ignore:
+      - 'hua/docs/STATUS.md'
+      - 'hua/docs/DECISIONS.md'
   schedule:
     - cron: '53 2 * * *'
 
