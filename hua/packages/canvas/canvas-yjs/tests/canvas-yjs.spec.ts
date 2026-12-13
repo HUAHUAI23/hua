@@ -84,12 +84,10 @@ describe('@hua/canvas-yjs', () => {
       {
         op: 'connect',
         edge: {
-          id: newEdgeId(),
           kind: 'media',
           source: newNodeId(),
           target: newNodeId(),
           targetSlot: 'inputImages',
-          targetSlotItemId: newSlotItemId(),
         },
       },
     ], origin)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_OP_INVALID' }))
