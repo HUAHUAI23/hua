@@ -52,20 +52,16 @@ jobs:
             const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number })
             const needB0 = files.some((f) => rules.some((r) => toRe(r).test(f.filename)))
 
-            // 最新一次推送的时间
-            const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: number })
-            const lastPush = new Date(commits.at(-1).commit.committer.date)
-
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number })
             const verdicts = comments
               .map((c) => ({ at: new Date(c.created_at), m: /^\/(approve|changes)\s+(\S+)/.exec(c.body.trim()) }))
               .filter((x) => x.m).map((x) => ({ at: x.at, kind: x.m[1], who: x.m[2] }))
             const lastChanges = Math.max(0, ...verdicts.filter((v) => v.kind === 'changes').map((v) => +v.at))
-            const approvals = verdicts.filter((v) => v.kind === 'approve' && +v.at > lastChanges && v.at >= lastPush && v.who !== author)
+            const approvals = verdicts.filter((v) => v.kind === 'approve' && +v.at > lastChanges && v.who !== author)
 
             const problems = []
             if (!author) problems.push('PR 正文缺少 Engineer:')
-            if (!approvals.length) problems.push('缺少最新推送之后、且来自非作者的 /approve')
+            if (!approvals.length) problems.push('缺少最后一次 /changes 之后、来自非作者的 /approve')
             if (needB0 && !approvals.some((a) => a.who.startsWith('B0-'))) problems.push('修改了敏感路径，需要 B0 的 /approve')
             if (approvals.length && declaredReviewer && !approvals.some((a) => a.who === declaredReviewer)) problems.push(`Reviewed-by（${declaredReviewer}）与 /approve 的审查人不一致`)
 

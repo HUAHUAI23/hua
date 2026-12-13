@@ -3,6 +3,9 @@
 # 用法：
 #   hua/scripts/notify-engineer.sh status              # 列出 E1–E4 的窗格与是否空闲
 #   hua/scripts/notify-engineer.sh <E1|E2|E3|E4|all> "消息"
+#   hua/scripts/notify-engineer.sh keepalive [间隔秒=300] [冷却秒=900]
+#       常驻循环：会话连续两次检查都空闲时发一条「继续推进」，同一会话在冷却时间内最多一次。
+#       在独立的 tmux 会话中运行：tmux new-session -d -s hua-keepalive 'hua/scripts/notify-engineer.sh keepalive'
 # 按窗格的当前目录（~/pro/hua-mina/E?/hua）找会话，不依赖 tmux 会话编号。
 # 只在会话空闲（输入框为空、没有任务在运行）时发送，正在工作的会话会跳过，不打断。
 set -euo pipefail
@@ -49,8 +52,26 @@ case "${1:-}" in
       echo "$role: 已发送（$(state_of "$pane")）"
     done
     ;;
+  keepalive)
+    interval="${2:-300}"; cooldown="${3:-900}"
+    continue_msg='继续推进：先 git fetch，查看带你 owner 标签的最新通知 Issue，处理你 PR 上的评论和请你审查的 PR（审查优先），然后做 07-backlog 中下一个属于你的任务；没有可做的任务就在 b0 Issue 中说明。'
+    declare -A idle_seen last_sent
+    while true; do
+      now=$(date +%s)
+      for role in E1 E2 E3 E4; do
+        pane=$(pane_of "$role")
+        if [ -z "$pane" ] || [ "$(state_of "$pane")" != idle ]; then idle_seen[$role]=0; continue; fi
+        idle_seen[$role]=$(( ${idle_seen[$role]:-0} + 1 ))
+        if [ "${idle_seen[$role]}" -ge 2 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge "$cooldown" ]; then
+          echo "$(date -u +%H:%M) $("$0" "$role" "$continue_msg")"
+          last_sent[$role]=$now; idle_seen[$role]=0
+        fi
+      done
+      sleep "$interval"
+    done
+    ;;
   *)
-    echo "用法：$0 status | <E1|E2|E3|E4|all> \"消息\"" >&2
+    echo "用法：$0 status | keepalive [间隔秒] [冷却秒] | <E1|E2|E3|E4|all> \"消息\"" >&2
     exit 2
     ;;
 esac

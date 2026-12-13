@@ -109,7 +109,7 @@ B0 每 30 分钟自动巡检一次（启动方式见 [13 §1.3](13-team-and-hand
 B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR、不审查代码细节（2026-12-13 产品负责人决定）。代码审查与合并由工程师互审完成，见 [12 §3](12-github-conventions.md)。
 
 1. `git fetch origin --prune`，`gh pr list` 查看打开的 PR，`gh issue list --label b0` 查看待回复的 Issue；
-2. **只审需要 B0 的非草稿 PR**：`review-gate` 提示需要 B0 的 `/approve`（修改了 `.github/review-rules.yml` 中的方向性路径：模块规格、工程块文档、ADR、共享契约、核心层基线、云端 API、`.github`）。只看方向、架构边界、与已有决定是否一致、验收标准是否可检验；合格评论 `/approve B0-claude`，不合格写方向性意见并 `/changes B0-claude`。批准后由审查人合并；
+2. **只审需要 B0 的非草稿 PR**：`review-gate` 提示需要 B0 的 `/approve`（修改了 `.github/review-rules.yml` 中的方向性路径：ADR、共享契约、核心层基线、云端 API、`.github`）。只看方向、架构边界、与已有决定是否一致、验收标准是否可检验；合格评论 `/approve B0-claude`，不合格写方向性意见并 `/changes B0-claude`。批准后由审查人合并；
 3. 处理带 `b0` 标签的 Issue（方向问题、需要拍板的事、阻塞、接口变更请求）；
 4. **看进度**：对照 [03](03-m0-foundation.md)、[07](07-backlog.md) 检查里程碑进度，找出卡住的工作（长时间没人审查的 PR、检查失败的 PR、已批准但未合并的 PR、阻塞的 Issue），在对应的 PR 或 Issue 中督促；
 5. 定期在自己的克隆里拉取最新 `main`，验收已合并的功能是否真正可用（构建、端到端演示）；发现问题开 Issue 并指派；
@@ -121,7 +121,7 @@ B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR�
 - **每个模块只有一个负责人**；改别人的模块要先在 Issue 中说明，由负责人审查。
 - **共享文件归 E1 维护**：`pnpm-workspace.yaml`、`tsconfig.base.json`、`tsdown.config.ts`、`.oxlintrc.json`、bundle 与 profile 配置。其他人需要修改时提 Issue，或者在 PR 中只改自己那一行并请 E1 审查。
 - **接口先行**：跨块调用先合入 Service Definition + fake，消费方基于 fake 开发，不等实现。
-- 分支最长 3 天；每天开工前 `git fetch && git rebase origin/main`。
+- 分支以当天合并为目标；开工前 `git fetch && git rebase origin/main`。
 
 ### 4.4 工程师是 AI 编程会话时
 
@@ -141,3 +141,4 @@ B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR�
 - 每个会话只在自己的克隆里写文件，不进入其他人的目录；
 - 只有需要产品负责人决定的事，B0 才汇总给产品负责人；产品负责人发给工程师的通知，以 B0 写好的文本为准。
 - **B0 给工程师会话发消息**：`hua/scripts/notify-engineer.sh status` 查看四个会话是否空闲；`hua/scripts/notify-engineer.sh <E1…E4|all> "消息"` 发送。脚本按窗格目录找会话，只在会话空闲时发送，不打断正在工作的会话。消息以「【B0 通知】」开头，写一行：要做什么，并指向对应的 PR 或 Issue（细节写在 PR/Issue 中，不只写在消息里）。规则变更后，用它提醒会话 `git rebase origin/main` 并重新读取 AGENTS.md。
+- **自动督促（常驻）**：`tmux new-session -d -s hua-keepalive 'hua/scripts/notify-engineer.sh keepalive'`。每 5 分钟检查一次，会话连续两次都空闲时发一条通用的「继续推进」（先看最新通知 Issue、处理评论与审查请求，再做下一个任务），同一会话 15 分钟内最多一次。它不依赖 B0 会话，B0 重启后用 `tmux has-session -t hua-keepalive` 确认它还在。B0 巡检时的督促仍按第 6 步写明具体的下一步。

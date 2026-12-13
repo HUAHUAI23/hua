@@ -34,7 +34,7 @@ hua 是 PC 桌面端 AI 创作工具：以 DeepSeek Harness 0.2.3-alpha.4 为底
 ## 必须遵守
 
 - **沟通只走 PR 与 Issue**：PR 准备好就转为 Ready for review，并在评论中请审查人审查；继续工作前查看 PR 评论与请你审查的 PR；方向性问题、需要拍板的事与阻塞加 `b0` 标签，B0 每 30 分钟巡检一次（详见 `hua/docs/15-dev-environment.md` §4.4）。
-- **由审查人合并 PR**：每个 PR 由一名非作者工程师审查（PR 正文的 `Reviewed-by:`，默认 E1↔E2、E3↔E4 互审）；检查全部通过后由审查人 squash 合并。作者不合并自己的 PR，不推送 `main`。修改模块规格、ADR、共享契约、核心层等方向性路径时还需要 B0 的 `/approve`（见 12）。
+- **由审查人合并 PR**：每个 PR 由一名非作者工程师审查（PR 正文的 `Reviewed-by:`，默认 E1↔E2、E3↔E4 互审）；检查全部通过后由审查人 squash 合并。作者不合并自己的 PR，不推送 `main`。修改 ADR、共享契约、核心层、`.github` 等方向性路径时还需要 B0 的 `/approve`（见 12）。开发阶段审查只做一轮：只有正确性缺陷、与契约或方向不符、安全问题才 `/changes`，其余写成建议并直接 `/approve`；批准后的追加推送不需要重新批准。
 - 每个提交末尾有 `Task:` 与 `Engineer:` 两行，用你自己的 SSH 密钥签名；git `user.name` 是你的工程师 ID（如 `E2-zhangsan`）。
 - `reference/` 是只读参考代码（mina 源码、harness 原版），不要修改；移植时复制到 `hua/` 下改写，并在提交中注明 `Refs: reference/<路径>`。
 - 不把密钥、连接串写进仓库、聊天、Issue 或 PR；只从环境变量读取（`~/.config/hua/<角色>.env`）。

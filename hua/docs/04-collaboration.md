@@ -35,7 +35,7 @@
 
 > 分支命名、提交信息、PR 标题、审查方式、完成事项登记的**具体规范见 [12 GitHub 协作规范](12-github-conventions.md)**，本节只列原则。
 
-- **基于主干开发**：短期分支 `<角色ID>/<任务ID>-<简述>`，例如 `e3/CNV-2-apply-ops`，最长存活 3 天，超过就拆分。
+- **基于主干开发**：短期分支 `<角色ID>/<任务ID>-<简述>`，例如 `e3/CNV-2-apply-ops`，以当天合并为目标。
 - **合并方式**：squash merge；提交信息为 `<type>(<scope>): <概要>` + `Task`、`Engineer` trailer。
 - **PR 要求**（见[模板](templates/github/pull_request_template.md)）：关联任务 ID；说明变更内容与验证方式；UI 变更附截图或录屏；修改核心层基线代码时附 ADR。
 - **审核规则**：

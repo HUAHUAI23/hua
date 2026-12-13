@@ -43,13 +43,14 @@ git config commit.template .github/commit-template.txt
   - 入职登记的任务 ID 固定为 `ONB-<角色>`（例如 `[ONB-E2] 登记 E2-codex 与 SSH 签名公钥`，提交中写 `Task: ONB-E2`），标签 `owner:E2`、`type:chore`，里程碑 `M0`。
   - 可用标签：`owner:E1…E4`、`block:B1…B8`、`type:feat|fix|chore|docs|spike|test|refactor`、`b0`；不使用 GitHub 默认标签（enhancement、documentation 等）。
 - **由审查人合并 PR**（2026-12-13 产品负责人决定）。每个 PR 由一名非作者工程师审查：作者在 PR 正文的 `Reviewed-by:` 中指定审查人，默认 E1↔E2、E3↔E4 互审，跨模块的 PR 选受影响最大的模块负责人。审查人负责代码细节，评论 `/approve <ID>` 或 `/changes <ID>`；`ci`、`commit-check`、`review-gate` 全部通过后，由**审查人** squash 合并，最终提交信息带 `Task`、`Engineer`、`Reviewed-by`。作者不合并自己的 PR；除 B0 维护 `hua/docs/` 中的规划文档与 STATUS 外，任何人不直接推送 `main`。所有人共用一个 GitHub 账号，分支保护约束不了任何人，这些规则靠自觉执行。
-- **需要 B0 的 PR**：修改 `.github/review-rules.yml` 中列出的方向性路径（模块规格、工程块文档、ADR、共享契约、核心层基线、云端 API、`.github`）时，`review-gate` 还要求 `B0` 的 `/approve`。B0 只看方向、架构边界与验收标准，批准后仍由审查人合并。
+- **需要 B0 的 PR**：修改 `.github/review-rules.yml` 中列出的方向性路径（ADR、共享契约、核心层基线、云端 API、`.github`）时，`review-gate` 还要求 `B0` 的 `/approve`。B0 只看方向、架构边界与验收标准，批准后仍由审查人合并。模块规格与工程块文档由审查人审查合并，B0 事后通读。
+- **开发阶段提速规则**（2026-12-13 产品负责人决定）：审查只做一轮，`/changes` 只用于正确性缺陷、与契约或方向不符、安全与密钥问题，其余写成「建议（不阻塞）」并直接 `/approve`，由作者在后续 PR 处理；批准之后的追加推送不需要重新批准，审查人合并前看一眼新增的提交；后续模块的规格与第一个实现 PR 一起提交，不单独开规格 PR；合并只需要 `commit-check`、`review-gate` 与 Linux `ci`，桌面打包、性能基准、e2e 不挡合并。
 - Issue 正文写明目标、验收标准（来自模块规格与 DoD）、依赖。
-- 所有 Issue 放在 GitHub Projects 看板上，列为：待办 → 进行中（WIP ≤ 2）→ 审查中 → 已完成。
+- 所有 Issue 放在 GitHub Projects 看板上，列为：待办 → 进行中→ 审查中 → 已完成。
 
 ## 4. 分支
 
-`<角色ID小写>/<任务ID>-<简述>`，例如 `e2/MED-1-media-import`。最长存活 3 天，超过就拆分任务。
+`<角色ID小写>/<任务ID>-<简述>`，例如 `e2/MED-1-media-import`。以当天合并为目标；PR 不设行数上限，以一个可验证的功能为单位。
 
 ## 5. 提交信息
 
@@ -89,11 +90,11 @@ GitHub 的「Approve」不能用，所以用评论代替：
 
 `review-gate` 检查（作为必需的状态检查）：
 
-1. 存在至少一条 `/approve`，且审查人 ≠ PR 的执行人；在最后一次 `/changes` 之后、最新一次推送之后；
-2. 修改了方向性路径时（`.github/review-rules.yml` 中列出：模块规格、工程块文档、ADR、`@hua/contracts`、`@hua/ids`、核心层基线代码、云端 API、`.github`），还必须有 `B0` 的 `/approve`；
+1. 存在至少一条 `/approve`，且审查人 ≠ PR 的执行人；在最后一次 `/changes` 之后（批准后的追加推送不使批准失效）；
+2. 修改了方向性路径时（`.github/review-rules.yml` 中列出：ADR、`@hua/contracts`、`@hua/ids`、核心层基线代码、云端 API、`.github`），还必须有 `B0` 的 `/approve`；
 3. PR 正文中的 `Reviewed-by:` 与 `/approve` 的审查人一致。
 
-审查规则：模块内部实现与 Service Definition 由 1 名工程师审查（接口变更时选使用方模块的负责人）；方向性路径另需 B0 的 `/approve`。审查人每次继续工作前先处理请自己审查的 PR，首次反馈不晚于当天。
+审查规则：模块内部实现与 Service Definition 由 1 名工程师审查（接口变更时选使用方模块的负责人）；方向性路径另需 B0 的 `/approve`。审查人每次继续工作前先处理请自己审查的 PR，审查请求优先于自己的任务。
 
 > 由于评论都来自同一个账号，这一机制建立在团队诚信之上；提交的作者身份由 SSH 签名保证。
 

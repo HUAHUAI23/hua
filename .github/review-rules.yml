@@ -1,9 +1,8 @@
 # 修改了以下路径（前缀匹配）的 PR，除审查人的 /approve 外还需要 B0 的 /approve。
-# 只列方向性的内容：模块规格与工程块文档、ADR、跨模块共享契约、核心层基线、云端 API、流程配置。
-# 模块内部实现、Service Definition、数据库迁移由审查人负责（2026-12-13 产品负责人决定）。
+# 只列跨模块、改错代价高的内容：ADR、共享契约、核心层基线、云端 API、流程配置。
+# 模块规格、工程块文档、模块内部实现、Service Definition、数据库迁移由审查人负责；
+# B0 在巡检时事后通读已合并的规格，方向有问题开 Issue 修正（2026-12-13 产品负责人决定：开发阶段提速）。
 require_b0:
-  - hua/docs/modules/
-  - hua/docs/engineering/
   - hua/docs/adr/
   - hua/packages/foundation/contracts/
   - hua/packages/foundation/ids/
