@@ -43,6 +43,7 @@
 - 已开 Issue #56 通知全体：push 不再跑全仓库类型检查；#52（F6 的 ci job）合并前由各人对改动的包跑 `tsc -b`。**#52 合并后更新并关闭 #56。**
 - 2026-12-13 09:45 巡检：**GitHub Actions 已停止运行**（任务未启动：「recent account payments have failed or your spending limit needs to be increased」），等待产品负责人处理账单；停摆期间按 DECISIONS 用本地 commit-check 代替。#38（F7b）复审后 `/changes` 4 处：deviceId 改为持久化在 hua_meta 中、迁移前备份每个进程只做一次（避免挤掉历史备份）、测试临时目录改用 os.tmpdir、残留的 Error 改为 HuaDbError。已答复 #54（F5）：以 closure.json 为准，闭包根节点要包括 devDependencies、hua/**、脚本与测试使用的包，先提清单 PR 再删。
 - 2026-12-13 仓库改为公开，Actions 恢复，F6 的预算限制已撤回（见 #52 评论）。**分工调整**：B0 只负责方向、工程走向与验收，不写实现代码；F7a 交给 E3（#55 已关闭，分支 `b0/f7a-ids-contracts` 作为起点），`verify-brand` 交给 E1，MED 规格交给 E2。
+- 2026-12-13 17:15 巡检：E1、E2、E3 的回合都因共用账号 **429 Too Many Requests** 中断（不是额度用尽），#80 自 16:26 没有新提交，main 仍是红的。B0 直接通知 E3 修 #80 的 4 处 lint；keepalive 新增 `throttled` 状态，429 后每轮只唤醒一个会话。
 - 2026-12-13 16:45 巡检：E3 开了 #80 修 #79，类型错误已修好，但 `ci` 继续暴露出同一文件 4 处 lint 错误（#68 遗留），已请 E3 在 #80 一起修；E4 已批准，绿了就会自动合并。main 修好之前 #77、#78 无法合并。E4 的 #74 仍是草稿（16:38 有更新）。
 - 2026-12-13 16:15 巡检：**main 的 Host 类型检查从 #68 起一直失败**（canvas-yjs.spec.ts(85) 的 `targetSlot` 类型），所有 PR 的 `ci` 都被挡住；开 #79 请 E3 先修。#77 被 E4 退回（布局没从包围盒右侧开始）。#78 B0 已批准，等 E2 批准和 #79。
 - 2026-12-13 16:08：上线 B0 待办提醒：keepalive 每 5 分钟运行 `b0-pending.sh`，新的 B0 待办写入 `~/pro/hua-mina/.hua-logs/b0-alerts.log`，B0 会话用 Monitor 监视；keepalive 日志移到 `.hua-logs/`。第一条提醒是 #78，B0 方向复审通过（TokenResponse 的两个 const 在实现 PR 中改，不阻塞），等 E2 批准。

@@ -6,7 +6,8 @@
 #   hua/scripts/notify-engineer.sh keepalive [间隔秒=300] [冷却秒=900]
 #       常驻循环：会话连续两次检查都空闲时发一条「继续推进」，同一会话在冷却时间内最多一次。
 #       E1–E4 共用一个 Codex 账号额度：额度用尽（limited）的会话每 30 分钟只试一次，且每轮最多试一个，
-#       额度恢复后逐个唤醒，不会同时唤醒四个再次触顶。
+#       额度恢复后逐个唤醒，不会同时唤醒四个再次触顶。请求过快（429）中断的会话（throttled）
+#       每轮最多唤醒一个，同一会话 10 分钟内最多一次。
 #       每轮还会运行 hua/scripts/auto-merge.sh，合并已满足全部条件的 PR；
 #       并运行 hua/scripts/b0-pending.sh，把新出现的 B0 待办追加到 $HUA_LOG_DIR/b0-alerts.log，
 #       B0 的 Claude 会话监视这个文件，收到后立即处理，不必等 30 分钟巡检。
@@ -31,12 +32,14 @@ pane_of() {
   esac
 }
 
-# busy：正在工作；limited：账号额度用尽；idle：输入框为空；unknown：其他界面（不发送）。
+# busy：正在工作；limited：账号额度用尽；throttled：上一回合因请求过快（429）中断，输入框为空；
+# idle：输入框为空；unknown：其他界面（不发送）。
 state_of() {
   local screen
   screen=$(tmux capture-pane -p -t "$1" | grep -v '^[[:space:]]*$' | tail -8)
   if grep -qi 'esc to interrupt' <<<"$screen"; then echo busy
   elif grep -qiE 'usage limit|try again at' <<<"$screen"; then echo limited
+  elif grep -q '429 Too Many Requests' <<<"$screen" && grep -q 'Ask Codex to do anything' <<<"$screen"; then echo throttled
   elif grep -q 'Ask Codex to do anything' <<<"$screen"; then echo idle
   else echo unknown
   fi
@@ -81,7 +84,7 @@ case "${1:-}" in
       if [ "$pane" = ambiguous ]; then echo "$role: 找到多个 Codex 会话，未发送"; continue; fi
       state=$(state_of "$pane")
       # 额度用尽的会话只在 FORCE_LIMITED=1（keepalive 额度恢复重试）时发送
-      if [ "$state" != idle ] && ! { [ "$state" = limited ] && [ "${FORCE_LIMITED:-0}" = 1 ]; }; then
+      if [ "$state" != idle ] && [ "$state" != throttled ] && ! { [ "$state" = limited ] && [ "${FORCE_LIMITED:-0}" = 1 ]; }; then
         echo "$role: 会话状态为 $state，未发送"; continue
       fi
       echo "$role: $(send_to "$pane" "【B0 通知】$message")"
@@ -94,7 +97,7 @@ case "${1:-}" in
     mkdir -p "$log_dir"
     echo "keepalive 启动：每 ${interval} 秒检查一次，连续两次空闲就督促，同一会话冷却 ${cooldown} 秒。Ctrl+b d 退出查看（不会停止）。"
     while true; do
-      now=$(date +%s); line=""; limited_tried=0
+      now=$(date +%s); line=""; limited_tried=0; throttled_tried=0
       for role in E1 E2 E3 E4; do
         pane=$(pane_of "$role")
         if [ -z "$pane" ]; then state=无会话; elif [ "$pane" = ambiguous ]; then state=多个会话; else state=$(state_of "$pane"); fi
@@ -105,6 +108,13 @@ case "${1:-}" in
             if [ "${idle_seen[$role]}" -ge 2 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge "$cooldown" ]; then
               line+="→ $("$0" "$role" "$continue_msg")  "
               last_sent[$role]=$now; idle_seen[$role]=0
+            fi ;;
+          throttled)
+            # 共用账号请求过快：每轮最多唤醒一个，同一会话 10 分钟内最多一次，避免同时唤醒再次触发 429
+            idle_seen[$role]=0
+            if [ "$throttled_tried" = 0 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge 600 ]; then
+              line+="→ 429 后唤醒 $("$0" "$role" "$continue_msg")  "
+              last_sent[$role]=$now; throttled_tried=1
             fi ;;
           limited)
             idle_seen[$role]=0
