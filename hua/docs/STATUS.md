@@ -38,6 +38,8 @@
 - 2026-12-12 17:30 巡检：已合并 #24（GEN/TSK 规格）、#39（F3 hua profile + mock BYOK，Linux 对话验收通过；#7 只剩 macOS/Windows）、#47（UI-LAYOUT 组合测试）、#49（PRE-1）。F3 留给 F4：用目录名判断 profile 要改为显式参数，跳过欢迎页的分支要删除。
 - E4 的规格 #40 TOOL-CNV、#44 TOOL-GEN 已 `/changes`：错误码统一为 `HUA_*`；已答复未决项（`exec.callId`、image ContentBlock 经由 attachment 进入 tool result）。#46 UI-CARDS-1 已 `/changes`：撤销某次 Agent 调用要用 CNV 的独立授权命令，并显示「不可撤销」的状态。
 - #41（F6）已答复：分支保护暂用流程约束代替，见 DECISIONS。
+- 2026-12-13 巡检：已合并 #53（千节点渲染基准：全图显示时只有 24–26fps，未达到 50fps，UI-CANVAS-1 先做 LOD）。#52（F6）已 `/changes`：Actions 分钟数预算（Free 私有仓库每月 2000 分钟，macOS 按 10 倍计费），改为打包只在手动触发与 main 有新提交时运行、ci 在 job 级别取消旧运行并跳过只改文档的 PR、runner 可由仓库变量切换、新增 CI 角色环境。
+- F7a（B0 的任务）已提交 PR #55（`@hua/ids` + `@hua/contracts` 的 M1 部分），已在 #51 中答复 E3，等 E3/E2 确认与 CI。全仓库类型检查在共用开发机上会因内存不足被杀，交给 CI。
 - S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
 - S5（PR #29、#32）已合并：任务通知以 gen_tasks 加投递收据为准，幂等键写在消息 source 中；已写入 DECISIONS 与 08 C7，TSK 需补 `status_version` 与 `gen_task_deliveries`（已在 #24 评论）。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
@@ -51,6 +53,7 @@
 
 - 云端开发资源已就绪（PG、Redis、对象存储，见 ACCESS）。模型开发阶段用 mock，不需要 key。
 - D5 会员档位与价格、D6 云厂商（见 11）。
+- **Actions 分钟数预算（需要决定）**：Free 私有仓库每月 2000 分钟，夜间三平台打包加每次 push 的 Linux CI 几天就会用完，用完后所有检查停止。可选：设置按量付费额度、升级 Pro/Team，或在开发机上自建 Linux runner（免费，B0 推荐），macOS/Windows 打包改为每周或手动。
 - 可选：升级 GitHub Pro 以启用分支保护（目前靠「只有 B0 合并」的规则约束）。
 - staging 上线前：更换已在聊天中出现过的 PG、Redis、对象存储密码。
 
