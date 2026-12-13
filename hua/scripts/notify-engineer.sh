@@ -94,7 +94,8 @@ case "${1:-}" in
     interval="${2:-300}"; cooldown="${3:-900}"
     continue_msg='继续推进：先 git fetch，查看带你 owner 标签的最新通知 Issue，处理你 PR 上的评论和请你审查的 PR（审查优先），然后做 07-backlog 中下一个属于你的任务；没有可做的任务就在 b0 Issue 中说明。'
     declare -A idle_seen last_sent b0_seen
-    mkdir -p "$log_dir"
+    mkdir -p "$log_dir"; touch "$log_dir/b0-seen"
+    while read -r key; do [ -n "$key" ] && b0_seen[$key]=1; done <"$log_dir/b0-seen"   # 重启后不重复提醒
     echo "keepalive 启动：每 ${interval} 秒检查一次，连续两次空闲就督促，同一会话冷却 ${cooldown} 秒。Ctrl+b d 退出查看（不会停止）。"
     while true; do
       now=$(date +%s); line=""; limited_tried=0; throttled_tried=0
@@ -131,7 +132,7 @@ case "${1:-}" in
       while read -r key desc; do
         [ -z "$key" ] && continue
         [ -n "${b0_seen[$key]:-}" ] && continue
-        b0_seen[$key]=1; b0_new=$((b0_new + 1))
+        b0_seen[$key]=1; b0_new=$((b0_new + 1)); echo "$key" >>"$log_dir/b0-seen"
         echo "$(date '+%F %H:%M:%S') B0 待办：$desc" >>"$log_dir/b0-alerts.log"
       done < <("$(dirname "$0")/b0-pending.sh")
       [ "$b0_new" -gt 0 ] && line+="| B0 待办 +$b0_new"
