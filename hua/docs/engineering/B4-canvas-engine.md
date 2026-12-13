@@ -56,9 +56,9 @@ ctx.flows.run(canvasId, target) ──▶ 解析输入（槽位 + 连线 + 有�
 
 ```text
 Y.Doc
- ├─ nodes:       Y.Map<nodeId, Y.Map>     节点数据：id、type、data.nodeType、data.title（身份字段）、
- │                                          data.prompt（Y.Text）、data.params、data.mediaSlots、data.mediaView、
- │                                          data.origin（创建者：person / agent / plan）、data.planIdentity …
+ ├─ nodes:       Y.Map<nodeId, Y.Map>     节点数据：id、createdBy（创建者：person / agent / plan）、data.nodeType、
+ │                                          data.title、data.prompt（Y.Text）、data.model、data.params、
+ │                                          data.mediaSlots、data.mediaView、data.planIdentity（M3）…
  ├─ nodeFrames:  Y.Map<nodeId, {position, size, parentId}>   布局与数据分开存，减少冲突
  ├─ edges:       Y.Map<edgeId, {source, sourceHandle, target, targetHandle, kind}>
  └─ meta:        Y.Map（画布级设置：画幅、默认模型、真人模式 …）
@@ -71,6 +71,8 @@ Y.Doc
 3. `prompt`、`text` 这类文本字段使用 `Y.Text`，原地替换内容；
 4. 读取时遇到损坏的节点直接报错（开发环境），不做静默修复；
 5. `validateCanvas` 是不变量检测器，不是数据清洗工具。
+
+JSON 形式（读取结果、`NodeInit`、`NodePatch`、边）以 `@hua/contracts` 为准。
 
 **节点类型**（M1：`image_generation`、`text`、`local_upload`；M2：`video_generation`、`flow_group`、`node_group`、`document_ref`）。边的 `kind`：`media`（槽位输入）、`continuation`（接续）、`reference`。
 

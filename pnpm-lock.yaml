@@ -1460,7 +1460,31 @@ importers:
 
   hua/packages/client/ui-hello: {}
 
+  hua/packages/foundation/contracts:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../../../packages/core/session
+      '@hua/ids':
+        specifier: workspace:*
+        version: link:../ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+
   hua/packages/foundation/hello: {}
+
+  hua/packages/foundation/ids:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../../packages/util/brand
 
   native/system:
     devDependencies:
