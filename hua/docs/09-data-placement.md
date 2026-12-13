@@ -187,6 +187,8 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 媒体引用 | 只引用 `media_object_id`，媒体身份是 sha256 |
 | 变更捕获 | 写入需要备份的表时，在同一事务里写一条 `cloud_outbox` 记录（由 `@hua/db` 的写入辅助函数自动完成，业务代码不需要关心） |
 
+`hua_migrations` 按 `(module, version)` 记录模块迁移版本，只在模块显式注册迁移时检查和更新；停用模块时保留其表与迁移记录。`cloud_outbox` 按实体版本记录待上传变更，主键为 UUID，唯一键为 `(entity_type, entity_id, rev)`，字段为 `id`、`entity_type`、`entity_id`、`rev`、`op`、`created_at`。
+
 ## 8. 用户视角的场景
 
 | 场景 | 行为 |
