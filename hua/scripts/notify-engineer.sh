@@ -7,13 +7,17 @@
 #       常驻循环：会话连续两次检查都空闲时发一条「继续推进」，同一会话在冷却时间内最多一次。
 #       E1–E4 共用一个 Codex 账号额度：额度用尽（limited）的会话每 30 分钟只试一次，且每轮最多试一个，
 #       额度恢复后逐个唤醒，不会同时唤醒四个再次触顶。
-#       每轮还会运行 hua/scripts/auto-merge.sh，合并已满足全部条件的 PR。
-#       在独立的 tmux 会话中运行：tmux new-session -d -s hua-keepalive 'hua/scripts/notify-engineer.sh keepalive'
+#       每轮还会运行 hua/scripts/auto-merge.sh，合并已满足全部条件的 PR；
+#       并运行 hua/scripts/b0-pending.sh，把新出现的 B0 待办追加到 $HUA_LOG_DIR/b0-alerts.log，
+#       B0 的 Claude 会话监视这个文件，收到后立即处理，不必等 30 分钟巡检。
+#       在独立的 tmux 会话中运行（日志放在仓库外的 $HUA_LOG_DIR，默认 ~/pro/hua-mina/.hua-logs）：
+#       tmux new-session -d -s hua-keepalive 'hua/scripts/notify-engineer.sh keepalive 2>&1 | tee -a ~/pro/hua-mina/.hua-logs/keepalive.log'
 # 按窗格的当前目录（~/pro/hua-mina/E?/hua）找会话，不依赖 tmux 会话编号。
 # 只在会话空闲（输入框为空、没有任务在运行）时发送，正在工作的会话会跳过，不打断。
 set -euo pipefail
 
 root="${HUA_MINA_ROOT:-$HOME/pro/hua-mina}"
+log_dir="${HUA_LOG_DIR:-$root/.hua-logs}"
 
 # 输出唯一匹配的窗格 id；没有匹配输出空，多个匹配输出 ambiguous（不发送）。
 pane_of() {
@@ -86,7 +90,8 @@ case "${1:-}" in
   keepalive)
     interval="${2:-300}"; cooldown="${3:-900}"
     continue_msg='继续推进：先 git fetch，查看带你 owner 标签的最新通知 Issue，处理你 PR 上的评论和请你审查的 PR（审查优先），然后做 07-backlog 中下一个属于你的任务；没有可做的任务就在 b0 Issue 中说明。'
-    declare -A idle_seen last_sent
+    declare -A idle_seen last_sent b0_seen
+    mkdir -p "$log_dir"
     echo "keepalive 启动：每 ${interval} 秒检查一次，连续两次空闲就督促，同一会话冷却 ${cooldown} 秒。Ctrl+b d 退出查看（不会停止）。"
     while true; do
       now=$(date +%s); line=""; limited_tried=0
@@ -112,6 +117,14 @@ case "${1:-}" in
       done
       merged=$("$(dirname "$0")/auto-merge.sh" 2>/dev/null | tr '\n' ' ')
       [ -n "$merged" ] && line+="| $merged"
+      b0_new=0
+      while read -r key desc; do
+        [ -z "$key" ] && continue
+        [ -n "${b0_seen[$key]:-}" ] && continue
+        b0_seen[$key]=1; b0_new=$((b0_new + 1))
+        echo "$(date '+%F %H:%M:%S') B0 待办：$desc" >>"$log_dir/b0-alerts.log"
+      done < <("$(dirname "$0")/b0-pending.sh")
+      [ "$b0_new" -gt 0 ] && line+="| B0 待办 +$b0_new"
       echo "$(date +%H:%M:%S)  $line"
       sleep "$interval"
     done
