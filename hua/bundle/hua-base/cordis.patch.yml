@@ -51,3 +51,6 @@
 
     - id: sample-notes
       name: '@hua/sample-notes'
+
+    - id: hua-ui-brand
+      name: '@hua/ui-brand'

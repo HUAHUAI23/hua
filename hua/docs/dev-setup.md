@@ -50,7 +50,7 @@ source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 pnpm 
 
 上面的命令逐条加载角色环境，适用于每次执行都会新开 shell 的 AI 编程会话。共用开发机限制构建并发为 2、测试 worker 为 4。
 
-Linux 无显示器时使用 `source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 xvfb-run -a pnpm run dev:desktop`。Linux 主机限制非特权 user namespace 时，Chromium 依赖 SUID 沙箱助手。每个克隆首次启动前由管理员执行 `sudo chown root:root apps/desktop/node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox`；`pnpm install` 重装 Electron 后需要重做。日常复用已构建产物可执行 `source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm run start:desktop`。`dev:desktop` 会先构建，首次需要下载 Electron 与桌面运行时。
+Linux 模拟显示器出现 Chromium GPU 进程崩溃时，可在启动命令中加入 `ELECTRON_DISABLE_GPU=1`。Linux 无显示器时使用 `source hua/scripts/engineer-env.sh E1 >/dev/null && DSH_GATE_CONCURRENCY=2 xvfb-run -a pnpm run dev:desktop`。Linux 主机限制非特权 user namespace 时，Chromium 依赖 SUID 沙箱助手。每个克隆首次启动前由管理员执行 `sudo chown root:root apps/desktop/node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox`；`pnpm install` 重装 Electron 后需要重做。日常复用已构建产物可执行 `source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm run start:desktop`。`dev:desktop` 会先构建，首次需要下载 Electron 与桌面运行时。
 
 加载角色环境后，`dev:desktop` 和 `start:desktop` 使用 `$HUA_HOME/profiles/hua`。默认的 `HUA_MODEL_MODE=mock` 会随 Electron 启停本地模型服务。服务监听 `127.0.0.1`，端口为角色端口段起点加 40（E1 为 3140），可用 `HUA_MOCK_LLM_PORT` 覆盖。选择工作区、新建对话并发送消息，预期收到「这是 Hua 本地 mock 回复。」真实密钥对话由产品负责人在灰度阶段验收。
 

@@ -13,7 +13,7 @@ export interface BrandViolation {
 
 const root = resolve(import.meta.dirname, '../..')
 const mitNotice = 'Based on DeepSeek Harness under the MIT License. Copyright (c) 2026 DeepSeek.'
-const forbidden = /deepseek/iu
+const forbidden = /deepseek|\bDSH Local Build\b/iu
 const internalPackage = /@deepseek-ai(?:\/[a-z0-9._/-]+|(?=['"]\s*,\s*['"](?:dsh|node-addon)-))/giu
 
 function collect(directory: string, extensions: ReadonlySet<string>): string[] {
@@ -37,6 +37,12 @@ export function findBrandViolations(
     ...collect(join(sourceRoot, 'apps/desktop/src'), new Set(['.ts', '.tsx', '.js', '.mjs', '.html', '.css', '.svg'])),
     ...collect(join(sourceRoot, 'apps/desktop/renderer'), new Set(['.js', '.html', '.css', '.svg'])),
     ...collect(join(sourceRoot, 'apps/desktop/installer'), new Set(['.json', '.h', '.cpp', '.nsh'])),
+    ...collect(join(sourceRoot, 'hua/packages/client/ui-brand/src'), new Set(['.ts', '.tsx', '.svg'])),
+    ...collect(join(sourceRoot, 'apps/web/src'), new Set(['.ts', '.tsx', '.js', '.mjs', '.html', '.css', '.svg'])),
+    ...collect(join(sourceRoot, 'apps/web/public'), new Set(['.json', '.webmanifest', '.svg'])),
+    join(sourceRoot, 'apps/web/index.html'),
+    join(sourceRoot, 'apps/web/vite.config.ts'),
+    join(sourceRoot, 'scripts/client-build-environment.ts'),
     ...collect(join(sourceRoot, 'hua/brand/assets'), new Set(['.svg'])),
     join(sourceRoot, 'apps/desktop/scripts/electron-builder-config.mjs'),
     join(sourceRoot, 'apps/desktop/package.json'),

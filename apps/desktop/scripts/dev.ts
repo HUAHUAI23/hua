@@ -119,6 +119,7 @@ async function launchElectron(primaryRuntime: string): Promise<void> {
       `--inspect=127.0.0.1:${String(mainPort)}`,
       `--remote-debugging-port=${String(rendererPort)}`,
       `--user-data-dir=${userData}`,
+      ...(process.env.ELECTRON_DISABLE_GPU === '1' ? ['--disable-gpu'] : []),
       APP_ROOT,
     ], APP_ROOT, environment)
   } finally {
