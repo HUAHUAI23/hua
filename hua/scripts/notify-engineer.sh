@@ -56,17 +56,21 @@ case "${1:-}" in
     interval="${2:-300}"; cooldown="${3:-900}"
     continue_msg='继续推进：先 git fetch，查看带你 owner 标签的最新通知 Issue，处理你 PR 上的评论和请你审查的 PR（审查优先），然后做 07-backlog 中下一个属于你的任务；没有可做的任务就在 b0 Issue 中说明。'
     declare -A idle_seen last_sent
+    echo "keepalive 启动：每 ${interval} 秒检查一次，连续两次空闲就督促，同一会话冷却 ${cooldown} 秒。Ctrl+b d 退出查看（不会停止）。"
     while true; do
-      now=$(date +%s)
+      now=$(date +%s); line=""
       for role in E1 E2 E3 E4; do
         pane=$(pane_of "$role")
-        if [ -z "$pane" ] || [ "$(state_of "$pane")" != idle ]; then idle_seen[$role]=0; continue; fi
+        state=$([ -n "$pane" ] && state_of "$pane" || echo 无会话)
+        line+="$role=$state  "
+        if [ "$state" != idle ]; then idle_seen[$role]=0; continue; fi
         idle_seen[$role]=$(( ${idle_seen[$role]:-0} + 1 ))
         if [ "${idle_seen[$role]}" -ge 2 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge "$cooldown" ]; then
-          echo "$(date -u +%H:%M) $("$0" "$role" "$continue_msg")"
+          line+="→ $("$0" "$role" "$continue_msg")  "
           last_sent[$role]=$now; idle_seen[$role]=0
         fi
       done
+      echo "$(date +%H:%M:%S)  $line"
       sleep "$interval"
     done
     ;;
