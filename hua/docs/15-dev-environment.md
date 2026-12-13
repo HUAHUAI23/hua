@@ -61,6 +61,20 @@
 | 端口 | 每人一个端口段 | E1 31xx、E2 32xx、E3 33xx、E4 34xx；B0 30xx |
 | 密钥与连接串 | 每人一份环境文件，放在仓库之外，权限 600 | `~/.config/hua/E2.env` |
 | 构建资源 | 机器 16 核、约 25 GB 内存；全量构建很重，**同一时间最多两人跑全量构建**，平时用增量构建与聚焦测试 | — |
+| 临时工作目录 | 审查或试验用的 worktree、临时数据放在**自己的目录下**，用完即删；不放在 `~/pro/hua-mina/` 根目录或 `/tmp` | `~/pro/hua-mina/E2/review-38` |
+
+### 2.1 自己产生的垃圾自己清理
+
+共用机器的磁盘与内存有限，每个人对自己产生的东西负责。**PR 合并或关闭后、每次收工前**检查一遍：
+
+| 东西 | 清理方式 |
+|---|---|
+| 审查或试验用的 worktree | `git worktree remove --force <目录>`，再 `git worktree prune`。不要直接 `rm -rf`，那样会在仓库里留下失效的 worktree 记录 |
+| 已合并的本地分支 | `git fetch --prune && git branch -D <分支>`。远程分支由 GitHub 在合并时自动删除（仓库已开启 `delete_branch_on_merge`） |
+| 自己启动的后台进程 | dev server、Electron、mock 模型服务、测试残留进程，用完就停（`pkill -f <自己的目录>` 只杀自己目录下的） |
+| 临时测试数据与构建产物 | `~/.hua-dev/<角色>/` 下的试验数据、自己目录下不再需要的输出；`/tmp` 中自己创建的目录 |
+
+只清理自己的东西，不删除别人的目录与进程。发现别人遗留的，在 Issue 中提醒对方。
 
 **AI 编程会话**：每条命令都在新的 shell 中执行，`source` 加载的变量不会保留。**通用做法**：构建、测试、启动应用的命令都以 `source hua/scripts/engineer-env.sh <角色> >/dev/null &&` 开头（`hua/AGENTS.md` 中的规则，Codex 与 Claude Code 都会读取）。对 Claude Code，每个克隆里另有一份 `.claude/settings.local.json`（已被全局 gitignore 忽略），其中的 `env` 让 `HUA_ROLE`、`HUA_HOME`、`DSH_HOME`、端口段、`HUA_ENV_DIR`、`HUA_MODEL_MODE` 对每条命令自动生效；需要密钥（云端连接）的命令仍要在同一条命令里先 `source hua/scripts/engineer-env.sh <角色> >/dev/null &&`。修改这份设置后需要重启会话。
 
