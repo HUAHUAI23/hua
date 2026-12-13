@@ -39,7 +39,7 @@
 | FND-DB | SQLite 与迁移 | `@hua/db` | E2 | M0 | M | PLT-WS |
 | FND-TEST | 测试支持（临时 home、fake 服务、Host 装配） | `@hua/test-support` | E1 | M0 | S | FND-DB |
 | PLT-CRED | 钥匙串凭据 provider | `@hua/credentials-keychain` | E1 | M2 | M | — |
-| PLT-PKG | 签名、自动更新服务器 | `apps/desktop` | E1 | M5 | L | D4 |
+| PLT-PKG | 未签名安装包发布、Windows 自动更新服务器 | `apps/desktop` | E1 | M5 | L | D4 |
 | **生成与媒体** |
 | MED | 媒体库 | `@hua/media-store` | E2 | M1 | L | FND-DB |
 | GEN | 生成服务（定义 + 路由 + 目录） | `@hua/generation` | E2 | M1 | L | FND-CONTRACTS |
