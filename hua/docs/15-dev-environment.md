@@ -113,7 +113,8 @@ B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR�
 3. 处理带 `b0` 标签的 Issue（方向问题、需要拍板的事、阻塞、接口变更请求）；
 4. **看进度**：对照 [03](03-m0-foundation.md)、[07](07-backlog.md) 检查里程碑进度，找出卡住的工作（长时间没人审查的 PR、检查失败的 PR、已批准但未合并的 PR、阻塞的 Issue），在对应的 PR 或 Issue 中督促；
 5. 定期在自己的克隆里拉取最新 `main`，验收已合并的功能是否真正可用（构建、端到端演示）；发现问题开 Issue 并指派；
-6. 更新 `STATUS.md`，为每个人确认下一个任务。
+6. **督促空闲的工程师**：运行 `hua/scripts/notify-engineer.sh status`。会话空闲、而手上还有待办（要修改的 PR、请他审查的 PR、已分配的 Issue）时，发一条消息写明下一步；没有待办时，按 07 指派下一个任务；
+7. 更新 `STATUS.md`，为每个人确认下一个任务。
 
 ### 4.3 避免互相冲突
 
@@ -124,7 +125,7 @@ B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR�
 
 ### 4.4 工程师是 AI 编程会话时
 
-当前 E1–E4 是运行在本机各自目录（`~/pro/hua-mina/E?/hua`）中的 Codex 会话。B0（Claude）无法直接给 Codex 会话发消息，**所有沟通都通过 GitHub 的 PR 与 Issue**，产品负责人不需要传话：
+当前 E1–E4 是运行在本机 tmux 中、各自目录（`~/pro/hua-mina/E?/hua`）下的 Codex 会话。**事项与结论都记在 GitHub 的 PR 与 Issue 中**。Codex 会话做完一轮就停下等待输入，所以 B0 用 `hua/scripts/notify-engineer.sh` 直接往会话里发消息：发通知、在会话空闲时督促继续。产品负责人不需要传话：
 
 | 工程师要做的 | 方式 |
 |---|---|
@@ -139,3 +140,4 @@ B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR�
 - 每个会话启动时先读 `hua/AGENTS.md`、`hua/docs/STATUS.md`、自己的入职提示词（[14](14-onboarding-prompts.md)）和分配给自己的 Issue；会话只在启动时读取 AGENTS.md，规则更新后需要提醒正在运行的会话 `git rebase origin/main` 并重新读取；
 - 每个会话只在自己的克隆里写文件，不进入其他人的目录；
 - 只有需要产品负责人决定的事，B0 才汇总给产品负责人；产品负责人发给工程师的通知，以 B0 写好的文本为准。
+- **B0 给工程师会话发消息**：`hua/scripts/notify-engineer.sh status` 查看四个会话是否空闲；`hua/scripts/notify-engineer.sh <E1…E4|all> "消息"` 发送。脚本按窗格目录找会话，只在会话空闲时发送，不打断正在工作的会话。消息以「【B0 通知】」开头，写一行：要做什么，并指向对应的 PR 或 Issue（细节写在 PR/Issue 中，不只写在消息里）。规则变更后，用它提醒会话 `git rebase origin/main` 并重新读取 AGENTS.md。
