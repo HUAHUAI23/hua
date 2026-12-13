@@ -43,6 +43,7 @@
 - 已开 Issue #56 通知全体：push 不再跑全仓库类型检查；#52（F6 的 ci job）合并前由各人对改动的包跑 `tsc -b`。**#52 合并后更新并关闭 #56。**
 - 2026-12-13 09:45 巡检：**GitHub Actions 已停止运行**（任务未启动：「recent account payments have failed or your spending limit needs to be increased」），等待产品负责人处理账单；停摆期间按 DECISIONS 用本地 commit-check 代替。#38（F7b）复审后 `/changes` 4 处：deviceId 改为持久化在 hua_meta 中、迁移前备份每个进程只做一次（避免挤掉历史备份）、测试临时目录改用 os.tmpdir、残留的 Error 改为 HuaDbError。已答复 #54（F5）：以 closure.json 为准，闭包根节点要包括 devDependencies、hua/**、脚本与测试使用的包，先提清单 PR 再删。
 - 2026-12-13 仓库改为公开，Actions 恢复，F6 的预算限制已撤回（见 #52 评论）。**分工调整**：B0 只负责方向、工程走向与验收，不写实现代码；F7a 交给 E3（#55 已关闭，分支 `b0/f7a-ids-contracts` 作为起点），`verify-brand` 交给 E1，MED 规格交给 E2。
+- 2026-12-13 10:20 巡检：互审流程已运转。#40、#44、#46 已按意见修改，B0 已批准方向（#40 的审查人 E3 已批准，等合并；#44 等 E2、#46 等 E3 复审后合并；CNV-2 要把 `undoAgentCall`、`canUndoAgentCall` 加进 CNV 规格）。#52 的审查人 E2 已 `/changes`（CI 角色、job 级 concurrency 等），E1 在改。#38 等 E2 推送 4 处修改，审查人为 E1。四人都在工作。
 - S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
 - S5（PR #29、#32）已合并：任务通知以 gen_tasks 加投递收据为准，幂等键写在消息 source 中；已写入 DECISIONS 与 08 C7，TSK 需补 `status_version` 与 `gen_task_deliveries`（已在 #24 评论）。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
