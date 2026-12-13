@@ -28,14 +28,14 @@ export const NodeTitleSchema = z.string().trim().min(1).max(200)
 /** M1 媒体槽位名称。`inputImages` 是生图节点的参考图输入；视频相关槽位在 M2 加入。 */
 export const MediaSlotNameSchema = z.enum(['inputImages'])
 
-/** 槽位条目的来源：媒体库中的对象，或上游节点当前选中的输出。 */
+/** 槽位条目的来源：媒体库中的对象，或上游节点的有效输出。 */
 export const MediaSlotSourceSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('media_object'), mediaObjectId: MediaObjectIdSchema }),
-  z.object({ type: z.literal('node_output'), nodeId: NodeIdSchema }),
+  z.strictObject({ type: z.literal('media_object'), mediaObjectId: MediaObjectIdSchema }),
+  z.strictObject({ type: z.literal('node_output'), nodeId: NodeIdSchema }),
 ])
 
 /** 槽位中的一个输入条目。`order` 决定提交给模型的顺序。 */
-export const MediaSlotItemSchema = z.object({
+export const MediaSlotItemSchema = z.strictObject({
   id: SlotItemIdSchema,
   order: z.number().int().nonnegative(),
   required: z.boolean(),
@@ -44,15 +44,19 @@ export const MediaSlotItemSchema = z.object({
 
 /** 节点的全部媒体槽位。槽位数量上限由 GEN 的 ModelSpec 能力检查。 */
 export const NodeMediaSlotsSchema = z.partialRecord(MediaSlotNameSchema, z.array(MediaSlotItemSchema))
+  .refine(slots => {
+    const items = Object.values(slots).flat()
+    return new Set(items.map(item => item.id)).size === items.length
+  }, 'Media slot item IDs must be unique within a node.')
 
 /** 一次成功生成写回节点的输出版本。 */
-export const NodeOutputVersionSchema = z.object({
+export const NodeOutputVersionSchema = z.strictObject({
   taskId: GenTaskIdSchema,
   mediaIds: z.array(MediaObjectIdSchema).min(1),
 })
 
 /** 节点上被选中显示、并作为下游输入的输出。 */
-export const SelectedOutputSchema = z.object({
+export const SelectedOutputSchema = z.strictObject({
   taskId: GenTaskIdSchema,
   index: z.number().int().nonnegative(),
 })
@@ -61,10 +65,14 @@ export const SelectedOutputSchema = z.object({
  * 节点的输出版本与当前选择。`versions` 由 CNV 在任务成功后按时间追加，`selected` 由用户选择。
  * `selected` 必须指向 `versions` 中存在的任务和下标。
  */
-export const NodeMediaViewSchema = z.object({
+export const NodeMediaViewSchema = z.strictObject({
   versions: z.array(NodeOutputVersionSchema),
   selected: SelectedOutputSchema.optional(),
 }).superRefine((view, ctx) => {
+  const taskIds = new Set(view.versions.map(version => version.taskId))
+  if (taskIds.size !== view.versions.length) {
+    ctx.addIssue({ code: 'custom', message: 'Output task IDs must be unique.', path: ['versions'] })
+  }
   if (view.selected === undefined) return
   const version = view.versions.find(item => item.taskId === view.selected?.taskId)
   if (version === undefined || view.selected.index >= version.mediaIds.length) {
@@ -76,7 +84,7 @@ export const NodeMediaViewSchema = z.object({
 export const ModelParamsSchema = z.record(z.string(), z.json())
 
 /** 本地上传节点引用的媒体。 */
-export const LocalUploadMediaSchema = z.object({
+export const LocalUploadMediaSchema = z.strictObject({
   mediaObjectId: MediaObjectIdSchema,
   kind: z.enum(['image', 'video']),
   mimeType: z.string().min(1),
@@ -88,7 +96,7 @@ export const LocalUploadMediaSchema = z.object({
 
 /** 节点内容（读取形式）。 */
 export const NodeDataSchema = z.discriminatedUnion('nodeType', [
-  z.object({
+  z.strictObject({
     nodeType: z.literal('image_generation'),
     title: NodeTitleSchema,
     prompt: z.string(),
@@ -97,12 +105,12 @@ export const NodeDataSchema = z.discriminatedUnion('nodeType', [
     mediaSlots: NodeMediaSlotsSchema,
     mediaView: NodeMediaViewSchema,
   }),
-  z.object({
+  z.strictObject({
     nodeType: z.literal('text'),
     title: NodeTitleSchema,
     text: z.string(),
   }),
-  z.object({
+  z.strictObject({
     nodeType: z.literal('local_upload'),
     title: NodeTitleSchema,
     media: LocalUploadMediaSchema.optional(),
@@ -110,13 +118,13 @@ export const NodeDataSchema = z.discriminatedUnion('nodeType', [
 ])
 
 /** 节点在画布上的位置与尺寸（单位：画布坐标）。 */
-export const NodeFrameSchema = z.object({
-  position: z.object({ x: z.number(), y: z.number() }),
-  size: z.object({ width: z.number().positive(), height: z.number().positive() }).optional(),
+export const NodeFrameSchema = z.strictObject({
+  position: z.strictObject({ x: z.number(), y: z.number() }),
+  size: z.strictObject({ width: z.number().positive(), height: z.number().positive() }).optional(),
 })
 
 /** 画布节点（读取形式）。 */
-export const CanvasNodeSchema = z.object({
+export const CanvasNodeSchema = z.strictObject({
   id: NodeIdSchema,
   createdBy: NodeCreatorSchema,
   data: NodeDataSchema,
@@ -125,24 +133,24 @@ export const CanvasNodeSchema = z.object({
 
 /** 新建节点的输入。省略的字段由 CNV 填默认值（空文本、空参数、空槽位、空输出）。 */
 export const NodeInitSchema = z.discriminatedUnion('nodeType', [
-  z.object({
+  z.strictObject({
     nodeType: z.literal('image_generation'),
     title: NodeTitleSchema,
     prompt: z.string().optional(),
     model: ModelKeySchema.optional(),
     params: ModelParamsSchema.optional(),
     mediaSlots: NodeMediaSlotsSchema.optional(),
-  }).strict(),
-  z.object({
+  }),
+  z.strictObject({
     nodeType: z.literal('text'),
     title: NodeTitleSchema,
     text: z.string().optional(),
-  }).strict(),
-  z.object({
+  }),
+  z.strictObject({
     nodeType: z.literal('local_upload'),
     title: NodeTitleSchema,
     media: LocalUploadMediaSchema.optional(),
-  }).strict(),
+  }),
 ])
 
 /**
@@ -151,7 +159,7 @@ export const NodeInitSchema = z.discriminatedUnion('nodeType', [
  * Agent 工具可修改的字段由 TOOL-CNV 在此基础上收窄。
  */
 export const NodePatchSchema = z.discriminatedUnion('nodeType', [
-  z.object({
+  z.strictObject({
     nodeType: z.literal('image_generation'),
     title: NodeTitleSchema.optional(),
     prompt: z.string().optional(),
@@ -159,24 +167,26 @@ export const NodePatchSchema = z.discriminatedUnion('nodeType', [
     params: ModelParamsSchema.optional(),
     mediaSlots: NodeMediaSlotsSchema.optional(),
     selectedOutput: SelectedOutputSchema.nullable().optional(),
-  }).strict(),
-  z.object({
+  }),
+  z.strictObject({
     nodeType: z.literal('text'),
     title: NodeTitleSchema.optional(),
     text: z.string().optional(),
-  }).strict(),
-  z.object({
+  }),
+  z.strictObject({
     nodeType: z.literal('local_upload'),
     title: NodeTitleSchema.optional(),
     media: LocalUploadMediaSchema.nullable().optional(),
-  }).strict(),
-])
+  }),
+]).refine(patch => Object.entries(patch).some(([key, value]) => key !== 'nodeType' && value !== undefined), {
+  message: 'A node patch must include at least one editable field.',
+})
 
 /**
- * 画布边（读取形式）。M1 只有 `media` 边：把 `source` 节点当前选中的输出接入 `target` 节点的槽位条目
+ * 画布边（读取形式）。M1 只有 `media` 边：把 `source` 节点的有效输出接入 `target` 节点的槽位条目
  * `targetSlotItemId`，该条目的来源是 `{ type: 'node_output', nodeId: source }`。
  */
-export const CanvasEdgeSchema = z.object({
+export const CanvasEdgeSchema = z.strictObject({
   id: EdgeIdSchema,
   kind: z.literal('media'),
   source: NodeIdSchema,
@@ -186,12 +196,12 @@ export const CanvasEdgeSchema = z.object({
 }).refine(edge => edge.source !== edge.target, { message: 'An edge cannot connect a node to itself.', path: ['target'] })
 
 /** 新建边的输入。槽位条目由 CNV 在同一事务中创建。 */
-export const EdgeInitSchema = z.object({
+export const EdgeInitSchema = z.strictObject({
   kind: z.literal('media'),
   source: NodeIdSchema,
   target: NodeIdSchema,
   targetSlot: MediaSlotNameSchema,
-}).strict().refine(edge => edge.source !== edge.target, { message: 'An edge cannot connect a node to itself.', path: ['target'] })
+}).refine(edge => edge.source !== edge.target, { message: 'An edge cannot connect a node to itself.', path: ['target'] })
 
 /** M1 节点类型。 */
 export type NodeType = z.infer<typeof NodeTypeSchema>

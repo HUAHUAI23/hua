@@ -25,6 +25,8 @@ export type ConnectionId = Branded<'HuaConnectionId'>
 export type DeviceId = Branded<'HuaDeviceId'>
 /** 项目 id。 */
 export type ProjectId = Branded<'HuaProjectId'>
+/** 画布节点媒体槽位条目 id。 */
+export type SlotItemId = Branded<'HuaSlotItemId'>
 
 /** 匹配小写 UUIDv7（RFC 9562：版本位 7，变体位 10）。 */
 export const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -91,3 +93,5 @@ export const newConnectionId = (): ConnectionId => brandString<ConnectionId>(uui
 export const newDeviceId = (): DeviceId => brandString<DeviceId>(uuidv7())
 /** @returns 新的项目 id。 */
 export const newProjectId = (): ProjectId => brandString<ProjectId>(uuidv7())
+/** @returns 新的媒体槽位条目 id。 */
+export const newSlotItemId = (): SlotItemId => brandString<SlotItemId>(uuidv7())

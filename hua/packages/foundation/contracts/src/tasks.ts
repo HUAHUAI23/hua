@@ -16,8 +16,8 @@ export const SETTLED_GEN_TASK_STATUSES = ['succeeded', 'failed', 'cancelled', 'u
 
 /** 发起任务的主体：用户在界面中操作，或某个 Agent 的一次工具调用。 */
 export const TaskInitiatorSchema = z.discriminatedUnion('author', [
-  z.object({ author: z.literal('person') }),
-  z.object({
+  z.strictObject({ author: z.literal('person') }),
+  z.strictObject({
     author: z.literal('agent'),
     sessionId: z.string().min(1).transform(value => brandString<SessionId>(value)),
     callId: z.string().min(1).transform(value => brandString<ToolCallId>(value)),
@@ -26,7 +26,7 @@ export const TaskInitiatorSchema = z.discriminatedUnion('author', [
 
 /** 任务来源。M1 只有画布节点；结果写回该节点的 `mediaView`。 */
 export const TaskOriginSchema = z.discriminatedUnion('kind', [
-  z.object({
+  z.strictObject({
     kind: z.literal('canvas_node'),
     canvasId: CanvasIdSchema,
     nodeId: NodeIdSchema,

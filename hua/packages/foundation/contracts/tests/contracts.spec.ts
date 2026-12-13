@@ -1,4 +1,4 @@
-import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { describe, expect, it } from 'vitest'
 import {
   CanvasEdgeSchema,
@@ -7,8 +7,10 @@ import {
   EdgeInitSchema,
   isSettledGenTaskStatus,
   NodeInitSchema,
+  NodeMediaSlotsSchema,
   NodeMediaViewSchema,
   NodePatchSchema,
+  SlotItemIdSchema,
   TaskOriginSchema,
 } from '../src/index.ts'
 
@@ -16,6 +18,8 @@ describe('entity id schemas', () => {
   it('accepts generated UUIDv7 ids', () => {
     const id = newCanvasId()
     expect(CanvasIdSchema.parse(id)).toBe(id)
+    const slotItemId = newSlotItemId()
+    expect(SlotItemIdSchema.parse(slotItemId)).toBe(slotItemId)
   })
 
   it.each(['', 'canvas-1', '018F3C1E-8B2A-7C4D-9E5F-0123456789AB', '018f3c1e-8b2a-4c4d-9e5f-0123456789ab'])('rejects %j', (value) => {
@@ -26,6 +30,12 @@ describe('entity id schemas', () => {
 describe('canvas nodes', () => {
   const taskId = newGenTaskId()
   const mediaId = newMediaObjectId()
+  const mediaSlotItem = {
+    id: newSlotItemId(),
+    order: 0,
+    required: true,
+    source: { type: 'media_object' as const, mediaObjectId: mediaId },
+  }
   const imageNode = {
     id: newNodeId(),
     createdBy: 'agent',
@@ -36,7 +46,7 @@ describe('canvas nodes', () => {
       prompt: 'A lighthouse at dusk',
       model: 'mock-image',
       params: { aspectRatio: '16:9', count: 2, seed: null },
-      mediaSlots: { inputImages: [{ id: uuidv7(), order: 0, required: true, source: { type: 'media_object', mediaObjectId: mediaId } }] },
+      mediaSlots: { inputImages: [mediaSlotItem] },
       mediaView: { versions: [{ taskId, mediaIds: [mediaId] }], selected: { taskId, index: 0 } },
     },
   }
@@ -56,10 +66,33 @@ describe('canvas nodes', () => {
     expect(CanvasNodeSchema.safeParse({ ...imageNode, frame: { position: { x: Number.POSITIVE_INFINITY, y: 0 } } }).success).toBe(false)
   })
 
+  it('rejects unknown fields in nested node values', () => {
+    expect(CanvasNodeSchema.safeParse({ ...imageNode, state: 'running' }).success).toBe(false)
+    expect(CanvasNodeSchema.safeParse({
+      ...imageNode,
+      frame: { position: { x: 10, y: -20, z: 0 } },
+    }).success).toBe(false)
+    expect(CanvasNodeSchema.safeParse({
+      ...imageNode,
+      data: { ...imageNode.data, state: 'running' },
+    }).success).toBe(false)
+  })
+
+  it('requires media slot item IDs to be unique within a node', () => {
+    expect(NodeMediaSlotsSchema.safeParse({
+      inputImages: [mediaSlotItem, { ...mediaSlotItem, order: 1 }],
+    }).success).toBe(false)
+  })
+
   it('requires the selected output to refer to a stored version', () => {
     expect(NodeMediaViewSchema.safeParse({ versions: [], selected: { taskId, index: 0 } }).success).toBe(false)
     expect(NodeMediaViewSchema.safeParse({ versions: [{ taskId, mediaIds: [mediaId] }], selected: { taskId, index: 1 } }).success).toBe(false)
     expect(NodeMediaViewSchema.safeParse({ versions: [{ taskId, mediaIds: [mediaId] }] }).success).toBe(true)
+  })
+
+  it('requires each output task to identify one version', () => {
+    const version = { taskId, mediaIds: [mediaId] }
+    expect(NodeMediaViewSchema.safeParse({ versions: [version, version] }).success).toBe(false)
   })
 })
 
@@ -76,6 +109,11 @@ describe('node inputs', () => {
     expect(NodePatchSchema.safeParse({ nodeType: 'image_generation', createdBy: 'person' }).success).toBe(false)
   })
 
+  it('requires an editable field but accepts an empty text value', () => {
+    expect(NodePatchSchema.safeParse({ nodeType: 'text' }).success).toBe(false)
+    expect(NodePatchSchema.safeParse({ nodeType: 'text', text: '' }).success).toBe(true)
+  })
+
   it('clears nullable fields with null', () => {
     expect(NodePatchSchema.parse({ nodeType: 'image_generation', model: null, selectedOutput: null }))
       .toEqual({ nodeType: 'image_generation', model: null, selectedOutput: null })
@@ -87,8 +125,9 @@ describe('canvas edges', () => {
   const target = newNodeId()
 
   it('connects an output to a slot item', () => {
-    const edge = { id: uuidv7(), kind: 'media', source, target, targetSlot: 'inputImages', targetSlotItemId: uuidv7() }
+    const edge = { id: newEdgeId(), kind: 'media', source, target, targetSlot: 'inputImages', targetSlotItemId: newSlotItemId() }
     expect(CanvasEdgeSchema.parse(edge).kind).toBe('media')
+    expect(CanvasEdgeSchema.safeParse({ ...edge, state: 'running' }).success).toBe(false)
   })
 
   it('rejects self loops and M2 edge kinds', () => {
@@ -104,6 +143,11 @@ describe('task origin', () => {
       initiator: { author: 'agent', sessionId: 'session-1', callId: 'call-1' },
     })
     expect(origin.initiator).toEqual({ author: 'agent', sessionId: 'session-1', callId: 'call-1' })
+    expect(TaskOriginSchema.safeParse({ ...origin, state: 'running' }).success).toBe(false)
+    expect(TaskOriginSchema.safeParse({
+      ...origin,
+      initiator: { ...origin.initiator, state: 'running' },
+    }).success).toBe(false)
   })
 
   it('requires agent initiators to name their call', () => {

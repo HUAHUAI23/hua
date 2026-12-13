@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isUuidV7, newCanvasId, newNodeId, uuidv7, uuidv7Timestamp, UUID_V7_PATTERN } from '../src/index.ts'
+import { isUuidV7, newCanvasId, newNodeId, newSlotItemId, uuidv7, uuidv7Timestamp, UUID_V7_PATTERN } from '../src/index.ts'
 
 describe('uuidv7', () => {
   it('embeds the timestamp and sets the version and variant bits', () => {
@@ -32,6 +32,7 @@ describe('uuidv7', () => {
 
 describe('isUuidV7', () => {
   it.each([
+    ['trailing newline', '018f3c1e-8b2a-7c4d-9e5f-0123456789ab\n'],
     ['uppercase', '018F3C1E-8B2A-7C4D-9E5F-0123456789AB'],
     ['version 4', '018f3c1e-8b2a-4c4d-9e5f-0123456789ab'],
     ['wrong variant', '018f3c1e-8b2a-7c4d-ce5f-0123456789ab'],
@@ -43,6 +44,7 @@ describe('isUuidV7', () => {
   it('accepts generated entity ids', () => {
     expect(isUuidV7(newCanvasId())).toBe(true)
     expect(isUuidV7(newNodeId())).toBe(true)
+    expect(isUuidV7(newSlotItemId())).toBe(true)
   })
 
   it('refuses to read a timestamp from a non-UUIDv7 value', () => {

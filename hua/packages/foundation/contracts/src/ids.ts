@@ -11,6 +11,7 @@ import {
   type MediaObjectId,
   type NodeId,
   type ProjectId,
+  type SlotItemId,
 } from '@hua/ids'
 import { z } from 'zod'
 
@@ -33,4 +34,4 @@ export const DeviceIdSchema = uuidv7.transform(value => brandString<DeviceId>(va
 /** 项目 id。 */
 export const ProjectIdSchema = uuidv7.transform(value => brandString<ProjectId>(value))
 /** 节点内媒体槽位条目 id，由 CNV 在节点内分配，同样使用 UUIDv7。 */
-export const SlotItemIdSchema = uuidv7
+export const SlotItemIdSchema = uuidv7.transform(value => brandString<SlotItemId>(value))
