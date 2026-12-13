@@ -773,8 +773,10 @@
       "@deepseek-ai/dsh-workspace": ["./packages/workspace/workspace/src"],
       "@deepseek-ai/dsh-workspace-changes": ["./packages/deliverables/workspace-changes/src"],
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
+      "@hua/db": ["./hua/packages/foundation/db/src"],
       "@hua/hello": ["./hua/packages/foundation/hello/src"],
       "@hua/ids": ["./hua/packages/foundation/ids/src"],
+      "@hua/test-support": ["./hua/packages/test-support/test-support/src"],
       "@hua/ui-hello": ["./hua/packages/client/ui-hello/src"]
       // END generated package aliases
     }
