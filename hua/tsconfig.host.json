@@ -11,6 +11,12 @@
       "path": "packages/foundation/contracts"
     },
     {
+      "path": "packages/canvas/canvas"
+    },
+    {
+      "path": "packages/canvas/canvas-yjs"
+    },
+    {
       "path": "packages/foundation/hello"
     },
     {

@@ -32,7 +32,7 @@ interface CanvasService {
   apply(id: CanvasId, ops: CanvasOp[], origin: CanvasOrigin): ApplyResult
   undo(id: CanvasId, scope: UndoScope): void
   redo(id: CanvasId, scope: UndoScope): void
-  fingerprint(id: CanvasId): number
+  fingerprint(id: CanvasId): string
   describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): CanvasChange[]
 }
 
@@ -126,7 +126,10 @@ Host 重启后从 snapshot + update log 重建。M1 的 UndoManager 历史在内
 | ops、校验、undo、变化流 | 3 人日 | provider |
 | Remote Controller 与同步 | 2 人日 | provider、F2、S1 |
 
-## 12. 未决问题
+## 12. 存储格式兼容
 
-- contracts 对节点身份字段、mediaSlots 和 mediaView 的最终定义。
+读取 schema 拒绝未知字段。持久化节点新增字段时，发布顺序必须保证较旧版本能读取较新数据，或在读取前通过单调迁移升级已存储数据。恢复新版云空间备份时，同样遵守该顺序。
+
+## 13. 未决问题
+
 - CNV-3 用 Hua profile 验证二进制快照在实际载体中的内存占用、1000 节点总打开耗时与断线重连。

@@ -772,7 +772,10 @@
       "@deepseek-ai/dsh-working-directory": ["./packages/session/working-directory/src"],
       "@deepseek-ai/dsh-workspace": ["./packages/workspace/workspace/src"],
       "@deepseek-ai/dsh-workspace-changes": ["./packages/deliverables/workspace-changes/src"],
+      "@hua/canvas": ["./hua/packages/canvas/canvas/src"],
+      "@hua/canvas-yjs": ["./hua/packages/canvas/canvas-yjs/src"],
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
+      "@hua/db": ["./hua/packages/foundation/db/src"],
       "@hua/hello": ["./hua/packages/foundation/hello/src"],
       "@hua/ids": ["./hua/packages/foundation/ids/src"],
       "@hua/ui-hello": ["./hua/packages/client/ui-hello/src"]

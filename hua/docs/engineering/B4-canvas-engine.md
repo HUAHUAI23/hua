@@ -150,7 +150,7 @@ interface CanvasService {
   read(id: CanvasId, query?: { nodeIds?: NodeId[]; depth?: 'summary' | 'full' }): CanvasSnapshot
   apply(id: CanvasId, ops: CanvasOp[], origin: Origin): ApplyResult           // { nodeIds: Record<tempId, NodeId> }
   insertPlan(id: CanvasId, plan: PlanGraph, origin: Origin): InsertPlanResult  // M3
-  fingerprint(id: CanvasId): number
+  fingerprint(id: CanvasId): string
   describeChanges(id: CanvasId, sinceSeq: number, opts?: { excludeOrigin?: Origin['author'] }): CanvasChange[]
   undo(id: CanvasId, scope: Origin): void; redo(id: CanvasId, scope: Origin): void
   registerNodeType(def: NodeTypeDefinition): Disposable   // schema + 输入槽位 + 任务组装（Host 侧）
