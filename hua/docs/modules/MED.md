@@ -76,9 +76,9 @@ interface MediaDerive {
 |---|---|---|
 | `media_objects` | `id`、`sha256`、`mime`、`bytes`、可空的 `width`、`height`、`duration_ms`、`has_audio`、`purpose`、`source_kind`、可空的 `source_ref`、`status`、`created_at`、`updated_at`、`deleted_at`、`rev`、`origin_device_id` | 云空间只备份被可备份引用使用的对象元数据。恢复时按 sha256 取回字节。 |
 | `media_refs` | UUIDv7 `id`、`media_id`、`owner_kind`、`owner_id`、`role`、`created_at`、`updated_at`、`deleted_at`、`rev`、`origin_device_id` | 随可备份的所属实体备份。本机运行态实体的引用不上传。 |
-| `media_runtime_refs` | UUIDv7 `id`、`media_id`、`owner_kind`、`owner_id`、`role`、`created_at` | 本机任务、临时运行等引用；不备份，不产生 cloud outbox。 |
-| `media_local_state` | `media_id`、`availability`、`last_verified_at`、`unreferenced_since` | 每台设备的可用性与 GC 时间；不备份。 |
-| `media_derivations` | UUIDv7 `id`、`media_id`、`kind`、`params_hash`、`generator_version`、`output_sha256`、`status`、`error_code` | 仅作本地缓存索引，恢复后重新生成。派生文件路径由派生键计算，不写入数据库。 |
+| `media_runtime_refs` | UUIDv7 `id`、`media_id`、`owner_kind`、`owner_id`、`role`、`created_at`、`updated_at` | 本机任务、临时运行等引用；不备份，不产生 cloud outbox。 |
+| `media_local_state` | `media_id`、`availability`、`last_verified_at`、`unreferenced_since`、`created_at`、`updated_at` | 每台设备的可用性与 GC 时间；不备份。 |
+| `media_derivations` | UUIDv7 `id`、`media_id`、`kind`、`params_hash`、`generator_version`、`output_sha256`、`status`、`error_code`、`created_at`、`updated_at` | 仅作本地缓存索引，恢复后重新生成。派生文件路径由派生键计算，不写入数据库。 |
 
 所有表由 `@hua/media-store` 的模块迁移创建。`media_objects.id`、`media_refs.id`、`media_runtime_refs.id` 和 `media_derivations.id` 均为 UUIDv7 TEXT 主键。`media_objects.sha256` 唯一且为 64 位小写十六进制，`bytes` 为非负整数；唯一索引排除 `purged` 墓碑，使重新导入已清理的字节时可以创建新 ID。`media_refs` 对 `(media_id, owner_kind, owner_id, role)` 建唯一约束并外键关联 `media_objects.id`，对有效引用和所有者分别建索引。`media_runtime_refs` 采用相同的引用唯一键，但不注册为备份表。`media_local_state` 以 `media_id` 为主键并引用 `media_objects.id`。`media_derivations` 对 `(media_id, kind, params_hash, generator_version)` 建唯一约束，`output_sha256` 只用于本机缓存校验。Config 校验正整数、合理超时和批次数，运行时值可由 Host 设置，不在消费者中另设默认值。精确列类型、检查约束与索引在 MED-1 迁移中按这些规则冻结并同步到 09。
 
