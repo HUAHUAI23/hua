@@ -105,6 +105,11 @@ case "${1:-}" in
         p=$(pane_of "$role"); { [ -n "$p" ] && [ "$p" != ambiguous ] && [ "$(state_of "$p")" = throttled ]; } || all_throttled=0
       done
       if [ "$all_throttled" = 1 ] && [ $(( now - ${last_probe:-0} )) -lt 900 ]; then throttled_tried=1; fi
+      # 轮流试探：只让最久没被唤醒的会话参与本轮，避免总是唤醒排在最前的 E1
+      probe_role=""; oldest=$now
+      for role in E1 E2 E3 E4; do
+        if [ "${last_sent[$role]:-0}" -lt "$oldest" ]; then oldest=${last_sent[$role]:-0}; probe_role=$role; fi
+      done
       for role in E1 E2 E3 E4; do
         pane=$(pane_of "$role")
         if [ -z "$pane" ]; then state=无会话; elif [ "$pane" = ambiguous ]; then state=多个会话; else state=$(state_of "$pane"); fi
@@ -119,7 +124,7 @@ case "${1:-}" in
           throttled)
             # 共用账号请求过快：每轮最多唤醒一个，同一会话 10 分钟内最多一次，避免同时唤醒再次触发 429
             idle_seen[$role]=0
-            if [ "$throttled_tried" = 0 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge 600 ]; then
+            if [ "$throttled_tried" = 0 ] && [ "$role" = "$probe_role" ] && [ $(( now - ${last_sent[$role]:-0} )) -ge 600 ]; then
               line+="→ 429 后唤醒 $("$0" "$role" "$continue_msg")  "
               last_sent[$role]=$now; throttled_tried=1; last_probe=$now
             fi ;;
