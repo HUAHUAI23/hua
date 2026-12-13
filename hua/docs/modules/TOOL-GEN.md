@@ -1,7 +1,7 @@
 # 模块规格：TOOL-GEN 生图与媒体查看工具
 
 - 负责人：E4-codex
-- 评审人：B0-claude、E2、E3
+- 评审人：E2-codex；方向批准：B0-claude
 - 状态：评审中
 - 里程碑：M1
 - 相关：`hua/docs/engineering/B6-agent-integration.md` §5.1–5.5；`hua/docs/engineering/B3-models-generation.md` §5.4–5.6；`hua/docs/engineering/B2-data-media.md` §5.3–5.6；Issue #42
@@ -27,7 +27,7 @@ M1 暴露 `generate_image` 与 `media_view`。依赖 B3 的 ModelSpec、`generat
 
 面向模型的描述为：「按当前生图节点的提示词和参数提交图片生成。需要用户明确要求生成，且节点已配置可用模型。执行前会展示费用估算并按当前自主度和预算请求审批；通过后后台运行并返回任务 ID。此操作可能产生费用。」
 
-输入为 `{ nodeId: NodeId }`。执行时从 Agent Session 解析主会话画布，读取指定节点并确认其为可运行的 M1 生图节点。TaskDraft 的构造与 ModelSpec 校验必须由 B3/B4 已定的领域服务完成。工具本身不得复制节点到 TaskDraft 的字段映射。服务接口确定前，候选签名为 `generation.fromCanvasNode(canvasId, nodeId)`，这是本规格待 B0、E2、E3 确认的接口，不代表已有实现。
+输入为 `{ nodeId: NodeId }`。执行时从 Agent Session 解析主会话画布，读取指定节点并确认其为可运行的 M1 生图节点。TaskDraft 的构造与 ModelSpec 校验必须由 B3/B4 已定的领域服务完成。工具本身不得复制节点到 TaskDraft 的字段映射。`generation.fromCanvasNode(canvasId, nodeId)` 由 B3/E2 在 GEN-1 中定义，本规格只引用该接口。
 
 ### 花费审批与预算
 
@@ -52,7 +52,7 @@ M1 暴露 `generate_image` 与 `media_view`。依赖 B3 的 ModelSpec、`generat
 
 参数为 `{ mediaId: MediaObjectId, frameTimesMs?: number[] }`。图片省略时间参数，使用 `ctx.mediaStore` 获取受支持的模型输入引用。视频必须给出时间点，或由经过 Config 验证的抽帧策略产生有限的帧请求。参数数量、时间范围和输入时长由 `ctx.mediaDerive` 校验并限流；不得扫描整段视频或把原始视频字节放进 Session。
 
-工具调用 `ctx.mediaStore` 读取 MIME、尺寸与稳定媒体 ID，调用 `ctx.mediaDerive` 读取缓存或生成视频帧，再通过 B2/B6 确认的 Harness 媒体输入接口把图片引用放入同一次持久化 tool result。禁止 base64、绝对路径和易过期的文件 URL。若当前模型不支持对应模态，返回 `media_modality_unsupported` 与支持的查看方式，不声称已看过内容。
+工具调用 `ctx.mediaStore` 读取 MIME、尺寸与稳定媒体 ID，调用 `ctx.mediaDerive` 读取缓存或生成视频帧，再把结果登记为 attachment，并在同一次持久化 tool result 中放入 `{ type: 'image', attachment: ImageAttachmentRef }`。禁止 base64、绝对路径和易过期的文件 URL。若当前模型不支持对应模态，返回 `HUA_MEDIA_MODALITY_UNSUPPORTED` 与支持的查看方式，不声称已看过内容。
 
 模型正文包含媒体 ID、类型、尺寸、视频帧时间点与可重建的多模态内容引用，不包含媒体字节的文本编码。`presentationMeta` 使用 `hua.media-view.v1`，保存 media ID、MIME、宽高、时长、缩略图 URL 的可再生成资源键以及抽取帧的派生 media ID 与时间点。Client 按 B2 媒体 URL 规则加载缩略图，不保存 URL 凭据。
 
@@ -60,14 +60,14 @@ M1 暴露 `generate_image` 与 `media_view`。依赖 B3 的 ModelSpec、`generat
 
 | 情况 | 处理 |
 |---|---|
-| 没有当前主会话画布或节点不存在 | 返回 `canvas_not_bound` / `node_not_found`，不估价、不请求审批 |
+| 没有当前主会话画布或节点不存在 | 返回 `HUA_CANVAS_NOT_BOUND` / `HUA_CANVAS_NODE_NOT_FOUND`，不估价、不请求审批 |
 | 节点字段或模型参数无效 | 使用 B3/B4 稳定错误码与修正建议，不创建任务 |
-| 用户拒绝或预算策略拒绝 | 返回可辨识的 `approval_denied` / `budget_exceeded`，不调用 `genTasks.create` |
+| 用户拒绝或预算策略拒绝 | 返回 `HUA_POLICY_APPROVAL_DENIED` / `HUA_POLICY_BUDGET_EXCEEDED`，不调用 `genTasks.create` |
 | 估价或审批服务不可用 | spend 默认 fail closed，不创建任务 |
 | Agent 在任务持久化前取消 | 传递 `exec.signal`；不创建任务 |
 | 任务创建后 Agent 取消 | 任务由用户显式调用 `task_cancel` 或任务界面取消，不隐式取消已批准的后台任务 |
 | 状态为 `unknown` | 不自动提交第二次，不生成新的幂等键 |
-| 媒体不存在或已删除 | 返回 `media_not_found`，建议检查 ID 或重新导入 |
+| 媒体不存在或已删除 | 返回 `HUA_MEDIA_NOT_FOUND`，建议检查 ID 或重新导入 |
 | 派生失败或取消 | 返回稳定媒体错误，不返回部分帧集合 |
 | Session 回放 | 只重放已记录输入、结果和媒体引用，不重新生成或抽帧 |
 
@@ -95,7 +95,7 @@ M1 暴露 `generate_image` 与 `media_view`。依赖 B3 的 ModelSpec、`generat
 
 ## 8. 未决接口
 
-- B3/B4 明确从生图节点构造已校验 TaskDraft 的领域服务，确保工具只提供薄映射且任务 `origin` 保留 `canvas_node` 和 Agent Session。
-- B5/B2/B6 明确将图片与视频派生帧放入已记录 tool result 的 Harness 多模态接口。若该能力需 attachment provider，确认 M1 可用的最小 Host 接口和回放格式。
+- B3/E2 在 GEN-1 定义 `generation.fromCanvasNode`，从生图节点构造已校验 TaskDraft，并确保任务 `origin` 保留 `canvas_node` 和 Agent Session；本规格仅引用该接口。
+- 媒体结果通过 attachment 进入已记录的 tool result。首个实现任务验证 `llm-pi-ai` 会将 tool result 中的 image block 转换为厂商多模态格式。若适配器只接受 user message 图片或验证失败，先向 B0 汇报，不修改 Harness 核心层。
 - B3 确认估价、任务提交和 approval decision 之间可锁定相同 `ValidatedTask`，审批批准后不会因模型或参数重选而改变实际请求。
-- B2 确认视频帧时间数上限、MIME 范围和派生失败的错误码来自 `mediaDerive` Config 与 Service Definition。
+- 视频帧时间数上限、MIME 范围与派生失败错误码由 B2 `mediaDerive` 的 Config 与 Service Definition 定义，本规格引用该配置。
