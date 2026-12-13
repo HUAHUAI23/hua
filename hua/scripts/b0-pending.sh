@@ -3,7 +3,8 @@
 #   - 带 b0 标签的打开 Issue（B0 答复后移除标签）；键含最后一条评论时间。
 #   - 修改了 .github/review-rules.yml 中路径的非草稿 PR，且 B0 还没有对最新状态表态：
 #     从未有 B0 的 /approve 或 /changes，或 B0 最后一次是 /changes 且之后有新提交。键含最新提交时间。
-#   - main 最近一次 hua-full-checks 失败（main 坏了会挡住所有 PR 的 ci）；键含运行 id。
+#   - main 最近一次完成的 hua-full-checks 失败（main 坏了会挡住所有 PR 的 ci）；键是这一段连续失败中最早的运行 id，
+#     同一段失败只提醒一次，恢复成功后再失败才会再提醒。
 # 查询失败时不输出任何内容，keepalive 下一轮再试。
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -13,8 +14,12 @@ mapfile -t rules < <(sed 's/#.*//' .github/review-rules.yml | sed -n 's/^[[:spac
 timeout 20 gh issue list --label b0 --state open --json number,title,updatedAt \
   --jq '.[] | "issue#\(.number)@\(.updatedAt) b0 Issue #\(.number) \(.title)"' 2>/dev/null
 
-timeout 20 gh run list --branch main --workflow hua-full-checks.yml --limit 1 --json databaseId,conclusion,headSha \
-  --jq '.[] | select(.conclusion == "failure") | "main-red#\(.databaseId) main 的 hua-full-checks 失败（\(.headSha[0:8])），所有 PR 的 ci 会受影响"' 2>/dev/null
+timeout 20 gh run list --branch main --workflow hua-full-checks.yml --limit 20 --json databaseId,conclusion,headSha \
+  --jq '[.[] | select(.conclusion != "" and .conclusion != null)] as $done
+        | if ($done | length) > 0 and $done[0].conclusion == "failure"
+          then ([$done | to_entries[] | select(.value.conclusion != "failure")] | first.key // ($done | length)) as $n
+               | $done[$n - 1] | "main-red#\(.databaseId) main 的 hua-full-checks 从 \(.headSha[0:8]) 起失败，所有 PR 的 ci 会受影响"
+          else empty end' 2>/dev/null
 
 prs=$(timeout 20 gh pr list --state open --json number,title,isDraft,files,commits,comments 2>/dev/null) || exit 0
 jq -r --argjson rules "$(printf '%s\n' "${rules[@]}" | jq -R . | jq -s .)" '
