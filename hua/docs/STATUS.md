@@ -43,6 +43,7 @@
 - 已开 Issue #56 通知全体：push 不再跑全仓库类型检查；#52（F6 的 ci job）合并前由各人对改动的包跑 `tsc -b`。**#52 合并后更新并关闭 #56。**
 - 2026-12-13 09:45 巡检：**GitHub Actions 已停止运行**（任务未启动：「recent account payments have failed or your spending limit needs to be increased」），等待产品负责人处理账单；停摆期间按 DECISIONS 用本地 commit-check 代替。#38（F7b）复审后 `/changes` 4 处：deviceId 改为持久化在 hua_meta 中、迁移前备份每个进程只做一次（避免挤掉历史备份）、测试临时目录改用 os.tmpdir、残留的 Error 改为 HuaDbError。已答复 #54（F5）：以 closure.json 为准，闭包根节点要包括 devDependencies、hua/**、脚本与测试使用的包，先提清单 PR 再删。
 - 2026-12-13 仓库改为公开，Actions 恢复，F6 的预算限制已撤回（见 #52 评论）。**分工调整**：B0 只负责方向、工程走向与验收，不写实现代码；F7a 交给 E3（#55 已关闭，分支 `b0/f7a-ids-contracts` 作为起点），`verify-brand` 交给 E1，MED 规格交给 E2。
+- 2026-12-13 14:00 巡检：#52 改为快速 ci（PR 上 12 分钟，全量放到 `hua-full-checks`），B0 已批准，等 E2 批准后自动合并。**#68 CNV-1 已提交**（E3，+1205 行），审查人 E4 发现恢复时跳过损坏更新会导致压缩丢数据，已退回。#66 MED 规格缺三张表的 `created_at`/`updated_at`，E3 第二次退回。E1 已清理 E1-review-38；E3 的 /tmp/hua-review-pr40 还在。
 - 2026-12-13 13:30：**M0 加小闭环**（03 §1.5，05 #13）：画布（E3 CNV-M0、E4 TOOL-M0）与云端（E1 CLD-0：`cloud/api` 身份模块 + 浏览器授权登录 + `@hua/account`）各打通一条最小链路；M0 目标改为 12-16。
 - 2026-12-13 13:15 巡检：无新合并。#52 E2 已按 B0 方向退回，等 E1 改成快速 ci 加 `hua-full-checks`；#66 等 E3 审查。ADR-0002、0003 已定稿（0c95222c）。四人都在长回合中，keepalive 未触发。
 - 2026-12-13 13:05 巡检：#60 已自动合并（F5 清单）。#52 B0 `/changes`：PR 的 ci 全量测试要 40 分钟以上，改为只跑与改动相关的测试，全量测试、快照、Electron 冒烟放到 push main 与夜间的 `hua-full-checks`。#66 不需要 B0 批准，等 E3 审查。F7c 改派撤回，仍由 E2 完成（已开始）。E3 已开始 CNV-1。E4 的 F7d 约 3 小时没有提交，已督促开 Draft PR。E1、E3、E4 都在超过 3 小时的长回合中。
