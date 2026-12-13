@@ -106,15 +106,14 @@ source hua/scripts/engineer-env.sh E2
 
 B0 每 30 分钟自动巡检一次（启动方式见 [13 §1.3](13-team-and-handover.md#13-b0-如何工作)）。B0 在自己的克隆 `~/pro/hua-mina/hua` 中工作，从不修改工程师的克隆：
 
-1. `git fetch origin --prune`，`gh pr list` 查看所有打开的 PR，`gh issue list --label b0` 查看待回复的 Issue；
-2. **只审查非草稿 PR**（Draft 表示还在进行中）。逐个审查：`gh pr diff`，对照模块规格、DoD 与 [12](12-github-conventions.md)；查看 commit-check；必要时在本地检出运行聚焦测试；
-3. 在 PR 上留下 `/approve B0-claude` 或具体的修改意见（`/changes B0-claude` + 逐条说明）；涉及接口与契约的 PR 必须由 B0 批准；
-4. 合并通过的 PR：squash 合并，最终提交信息带 `Task`、`Engineer`、`Reviewed-by: B0-claude`，任务 ID 以 Issue 标题为准。
-   多个 PR 互相冲突、但冲突只是机械的（例如都在同一文件末尾追加）时，B0 在本地按顺序 squash 并解决冲突，推送到 `main` 后关闭这些 PR，在评论中写明对应的提交号；冲突涉及逻辑时，退回给作者 rebase；
-   被合并 PR 之上的叠加 PR，用 REST 接口把基准改为 `main`（`gh api -X PATCH repos/<仓库>/pulls/<号> -f base=main`；当前令牌没有 `read:org` 权限，`gh pr edit` 会失败），并在评论中给出 `git rebase --onto` 命令；
-5. 在自己的克隆里拉取最新 `main`，跑集成构建与已有的端到端演示；发现的问题开 Issue 并指派；
-6. 处理带 `b0` 标签的 Issue（问题、阻塞、接口变更请求）；
-7. 更新 `STATUS.md`，为每个人确认下一个任务。
+B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR、不审查代码细节（2026-12-13 产品负责人决定）。代码审查与合并由工程师互审完成，见 [12 §3](12-github-conventions.md)。
+
+1. `git fetch origin --prune`，`gh pr list` 查看打开的 PR，`gh issue list --label b0` 查看待回复的 Issue；
+2. **只审需要 B0 的非草稿 PR**：`review-gate` 提示需要 B0 的 `/approve`（修改了 `.github/review-rules.yml` 中的方向性路径：模块规格、工程块文档、ADR、共享契约、核心层基线、云端 API、`.github`）。只看方向、架构边界、与已有决定是否一致、验收标准是否可检验；合格评论 `/approve B0-claude`，不合格写方向性意见并 `/changes B0-claude`。批准后由审查人合并；
+3. 处理带 `b0` 标签的 Issue（方向问题、需要拍板的事、阻塞、接口变更请求）；
+4. **看进度**：对照 [03](03-m0-foundation.md)、[07](07-backlog.md) 检查里程碑进度，找出卡住的工作（长时间没人审查的 PR、检查失败的 PR、已批准但未合并的 PR、阻塞的 Issue），在对应的 PR 或 Issue 中督促；
+5. 定期在自己的克隆里拉取最新 `main`，验收已合并的功能是否真正可用（构建、端到端演示）；发现问题开 Issue 并指派；
+6. 更新 `STATUS.md`，为每个人确认下一个任务。
 
 ### 4.3 避免互相冲突
 
@@ -129,11 +128,11 @@ B0 每 30 分钟自动巡检一次（启动方式见 [13 §1.3](13-team-and-hand
 
 | 工程师要做的 | 方式 |
 |---|---|
-| 请 B0 审查 | 把 PR 从 Draft 转为 Ready for review；B0 只审查非草稿 PR |
-| 看审查结果 | 每次继续工作前执行 `gh pr view <号> --comments`，按 B0 的意见修改并推送 |
+| 请人审查 | 把 PR 从 Draft 转为 Ready for review，在评论中请 `Reviewed-by:` 指定的审查人审查；修改方向性路径时 B0 也会审查 |
+| 看审查结果、审查别人 | 每次继续工作前查看自己 PR 的评论，并查看请自己审查的 PR；审查通过且检查全部通过后由审查人 squash 合并 |
 | 提问、请求拍板、报告阻塞 | 开 Issue 或给 Issue 加 `b0` 标签，下一次巡检时回复 |
 | 等待合并时 | 不要等，继续做不依赖该 PR 的下一个任务；依赖时基于对方分支叠加开发 |
-| 合并 | 只有 B0 合并；工程师不合并、不推送 `main` |
+| 合并 | 由审查人合并；作者不合并自己的 PR，不推送 `main` |
 
 另外：
 

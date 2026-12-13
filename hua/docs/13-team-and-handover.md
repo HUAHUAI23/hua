@@ -42,7 +42,7 @@ B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的�
 **巡检循环（主要工作方式）**：B0 会话在 `~/pro/hua-mina/hua` 中启动后，用 `/loop` 设置每 30 分钟一次的自动巡检，工程师不需要通过产品负责人传话。启动命令（巡检内容以这里为准；B0 改用其他 ID 时替换 `B0-claude`）：
 
 ```text
-/loop 30m 作为 hua 的 B0 巡检一次：在 ~/pro/hua-mina/hua 执行 git fetch；用 gh 查看所有打开的 PR 和带 b0 标签的 Issue。对每个非草稿 PR：对照模块规格、DoD 与 hua/docs/12 审查，检查 commit-check 结果，必要时在本地检出跑聚焦测试；合格的在 PR 评论 /approve B0-claude 并 squash 合并（最终提交信息带 Task、Engineer、Reviewed-by: B0-claude），不合格的写具体修改意见。回答 b0 Issue。只在 PR/Issue 中沟通，不修改工程师的目录。需要产品负责人拍板的事项汇总告诉用户；没有新变化时简短报告。
+/loop 30m 作为 hua 的 B0 巡检一次：在 ~/pro/hua-mina/hua 执行 git fetch；用 gh 查看打开的 PR 与带 b0 标签的 Issue。B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR、不审查代码细节（由工程师互审并由审查人合并）。只审需要 B0 的 PR（review-gate 提示需要 B0 的 /approve：模块规格、工程块文档、ADR、共享契约、核心层、.github），看方向、架构边界与验收标准，合格评论 /approve B0-claude，不合格写方向性意见并 /changes B0-claude。回答 b0 Issue。对照 03/07 检查里程碑进度与卡住的工作（长时间无人审查、检查失败、已批准未合并的 PR，阻塞的 Issue），在 PR/Issue 中督促相关工程师。更新 STATUS。只在 PR/Issue 中沟通，不修改工程师的目录。需要产品负责人拍板的事项汇总告诉用户；没有新变化时简短报告。
 ```
 
 - 循环只存在于这个 B0 会话的内存中（最长 30 天后自动到期）。**退出会话、恢复会话（`--resume`/`--continue`）、机器重启后都不会保留**，需要重新启动；新 B0 接手的第一件事就是启动它（[14 §6](14-onboarding-prompts.md)）。
@@ -59,7 +59,7 @@ B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的�
 
 | 时间 | B0 会话 | 产出 |
 |---|---|---|
-| 每 30 分钟（巡检循环） | 审查并合并非草稿 PR、回复 `b0` Issue、清理重复或过期的 Issue | PR 评论、合并提交、Issue 更新 |
+| 每 30 分钟（巡检循环） | 审查方向性 PR、回复 `b0` Issue、检查进度与卡住的工作、清理重复或过期的 Issue | PR 评论、Issue 更新、STATUS |
 | 周一 | 周计划 + 周报 | `STATUS.md`、`reports/<周>.md` |
 | 周四 | 集成演示后的问题分派 | 新 Issue、风险更新 |
 | 里程碑末 | 验收与复盘 | 验收记录、下一阶段任务卡 |
