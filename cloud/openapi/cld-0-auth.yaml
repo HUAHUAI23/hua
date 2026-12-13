@@ -189,7 +189,6 @@ components:
           format: uri
         expires_in:
           type: integer
-          const: 600
           description: Device authorization attempt lifetime in seconds.
     ExchangeAuthorizationCodeRequest:
       type: object
