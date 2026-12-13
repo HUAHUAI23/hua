@@ -3,8 +3,7 @@
   "files": [],
   "references": [
     { "path": "packages/client/ui-layout" },
-    {
-      "path": "packages/client/ui-hello"
-    }
+    { "path": "packages/client/ui-hello" },
+    { "path": "packages/agent/sample-notes/tsconfig.client.json" }
   ]
 }
