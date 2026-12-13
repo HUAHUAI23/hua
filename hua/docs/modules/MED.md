@@ -1,0 +1,176 @@
+# 模块规格：MED 本地媒体存储与派生
+
+- 负责人：E2-codex（按 B0 Issue #57 调整）
+- 评审人：E1-codex-6.2-sol；方向批准：B0-claude
+- 状态：评审中
+- 里程碑：M1 / M2
+- 相关：`hua/docs/engineering/B2-data-media.md` §2–6；`hua/docs/09-data-placement.md` §2.2、§3、§5、§7、§9；ADR-0012；S2；mina `apps/api/src/modules/media`、`docs/design/storage-space-management/README.md`、`docs/design/canvas-local-media-upload.md`、`docs/design/agent-plaza/37-continuation-tail-frame-and-ux.md`；Issue #62
+
+## 1. 职责与依赖
+
+MED 管理本地媒体原件的导入、去重、元数据、引用、读取、派生和 HTTP 表示。媒体字节由 `$HUA_HOME/media/` 与 `$HUA_HOME/media-derived/` 保存，结构化记录由 `@hua/db` 管理。B4、B7、B3 和 B6 通过媒体服务传递稳定媒体 ID，不直接操作文件或 SQLite。
+
+MED 不管理项目与画布关系、生成任务状态、厂商请求、Agent 工具策略、媒体查看器 UI、成片合成、云端 AI 网关或云空间服务端。生成结果的临时 URL 由 TSK 下载并调用 `mediaStore` 导入；云空间上传与恢复由 M6 客户端完成。
+
+M1 提供媒体对象、引用、图片/视频缩略图、基本元数据和同源媒体路由。M2 增加视频探测、海报/尾帧/抽帧、可取消的断点续传、回收站与 GC、基于 `mediaStore` 的图片附件 provider。媒体内容进入模型请求时仍通过 Harness 的 `ctx.attachments` 接口，tool-result image block 的 Session 持久化由 B6 定义；MED provider 不改变 Harness 核心层。
+
+## 2. 包与角色
+
+| 包 | 角色 | ctx 键 |
+|---|---|---|
+| `@hua/media-store` | 媒体记录、原子导入、去重、引用与读取服务 | `mediaStore` |
+| `@hua/media-derive` | 缩略图、探测与有限的视频派生任务 | `mediaDerive` |
+| `@hua/media-route` | Host 同源 GET、HEAD 与 Range 路由 | — |
+| `@hua/attachments-media` | 将 Harness 图片附件读写委托给 mediaStore，M2 | 注册到 `ctx.attachments` |
+
+依赖 `@hua/db`、`@hua/ids`、`@hua/contracts`、B1 `ctx.ffmpeg`、Harness 图片附件接口与 `@deepseek-ai/dsh-host-webserver`。M1 图片缩略图使用已随 Harness 提供的图片处理依赖；M2 视频处理使用固定分发的 ffmpeg/ffprobe，不回退到系统 `PATH`。
+
+## 3. 服务接口
+
+```ts
+interface MediaStore {
+  importFile(path: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; move?: boolean; signal?: AbortSignal }): Promise<MediaObject>
+  importStream(stream: ReadableStream<Uint8Array>, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; mimeHint?: string; signal?: AbortSignal }): Promise<MediaObject>
+  importUrl(url: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal }): Promise<MediaObject>
+  get(id: MediaObjectId): MediaObject | undefined
+  open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia>
+  ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
+  unref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
+  restore(id: MediaObjectId, owner: MediaOwnerRef): MediaObject
+  urlFor(id: MediaObjectId, variant?: MediaVariant): string
+}
+
+interface MediaStoreHost extends MediaStore {
+  pathFor(id: MediaObjectId): string
+}
+
+interface MediaDerive {
+  derive(id: MediaObjectId, request: DeriveRequest, signal?: AbortSignal): Promise<MediaDerivative>
+  get(id: DerivationId): MediaDerivative | undefined
+}
+```
+
+`MediaObjectId` 是 UUIDv7 记录 ID。`sha256` 是不可变的字节身份，并建唯一索引。`get` 只返回元数据。`open` 为 Host 消费者与媒体路由提供有界可读流。只有需要启动 ffmpeg 等进程的 Host 代码可以调用 `pathFor`，Remote 服务不暴露该方法。
+
+`importFile` 默认复制文件。`move: true` 时，只能在媒体文件与数据库记录均提交后删除源文件。`importStream` 消费单个流并施加背压。`importUrl` 遵守 §5 的约束，且只有在正文校验和提交后才返回。每种导入方法都接收用途与可选的媒体引用。相同字节再次导入时返回已有的 ready 对象，并至多添加一条相同的引用。
+
+同一 `(media_id, owner_kind, owner_id, role)` 元组的 `ref` 与 `unref` 具备幂等性。再次添加软删除过的相同引用时恢复原记录并递增 `rev`。领域服务将当前 `SqliteSession` 传给 `ref` 与 `unref`，使领域实体与引用在同一事务提交；省略 session 时，媒体服务创建短事务。`restore` 在同一事务内恢复被回收对象并添加引用。只有 `deleted_at IS NULL` 的引用才计入使用中数量。存在使用中引用的媒体对象不能移入回收站或永久清理。
+
+## 4. 数据与文件布局
+
+原件存放在 `$HUA_HOME/media/<sha256-前2位>/<sha256-接下2位>/<sha256>.<规范扩展名>`。临时导入文件使用 `$HUA_HOME/tmp/media-imports/` 下的唯一文件名。派生文件存放在 `$HUA_HOME/media-derived/<source-sha256>/<kind>-<params-hash>.<extension>`，可删除后重新生成。
+
+| 表 | 主要字段 | 云空间 |
+|---|---|---|
+| `media_objects` | `id`、`sha256`、`mime`、`bytes`、可空的 `width`、`height`、`duration_ms`、`has_audio`、`purpose`、`source_kind`、可空的 `source_ref`、`status`、本地 `availability`、`created_at`、`updated_at`、`deleted_at`、`rev`、`origin_device_id` | 按 ADR-0012 备份仍被引用的原件元数据。恢复时按 sha256 取回字节。 |
+| `media_refs` | UUIDv7 `id`、`media_id`、`owner_kind`、`owner_id`、`role`、`created_at`、`updated_at`、`deleted_at`、`rev`、`origin_device_id` | 随可备份的所属实体备份。本机运行态实体的引用不上传。 |
+| `media_derivations` | UUIDv7 `id`、`media_id`、`kind`、`params_hash`、`generator_version`、`output_sha256`、`status`、`error_code` | 仅作本地缓存索引，恢复后重新生成。派生文件路径由派生键计算，不写入数据库。 |
+
+所有表由 `@hua/media-store` 的模块迁移创建。`media_objects.id`、`media_refs.id` 和 `media_derivations.id` 均为 UUIDv7 TEXT 主键。`media_objects.sha256` 唯一且为 64 位小写十六进制，`bytes` 为非负整数。`media_refs` 对 `(media_id, owner_kind, owner_id, role)` 建唯一约束并外键关联 `media_objects.id`，对有效引用和所有者分别建索引。`media_derivations` 对 `(media_id, kind, params_hash, generator_version)` 建唯一约束，`output_sha256` 只用于本机缓存校验。精确列类型、检查约束与索引在 MED-1 迁移中按这些规则冻结并同步到 09。
+
+`@hua/media-store` 将 `media_objects` 和 `media_refs` 注册为云空间备份表，通过 `huaDb.writeSyncable` 写入。只有关联可备份实体的对象与引用参与云空间备份。本机运行态实体的引用不上传。`status` 的生命周期值为 `ready`、`trashed`、`purging` 和 `purged`。`availability` 是本地状态，取值为 `available`、`missing`、`corrupt` 或 `quarantined`，不进入云空间同步。物理清理前保留删除墓碑与 outbox 记录。回收站中的原件字节不上传，结构化墓碑遵循 ADR-0012。`media_derivations` 不是备份表。派生文件与未完成的临时文件不进入云空间备份。媒体字节不进入 SQLite，业务表不保存 Host 路径。
+
+数据库记录 ID 与内容身份分开。SHA-256 相同的两次导入解析为一条 ready 媒体记录和一个规范原件。MIME 根据文件字节检测并保存，不信任文件名或 HTTP header。相同 hash 的文件经检测却产生冲突 MIME 时，返回完整性错误供诊断，不静默替换记录。
+
+## 5. 导入与一致性规则
+
+1. 解析输入源，并在 Hua 数据目录内独占创建临时文件。流式写入时计算 SHA-256 并执行 Config 最大字节数限制。取消、超时、流失败或磁盘空间耗尽时删除临时文件。
+2. 检测文件签名与支持的媒体类型。可行时只从 header 读取尺寸与时长，不解码整个原件。不支持的媒体在写入数据库记录前返回稳定错误。
+3. 计算完整 hash 后，在进程内按 SHA-256 合并相同导入。若已有 SHA-256 相同的 ready 对象，删除临时文件并返回该对象。否则使用不会覆盖已存在目标文件的原子发布操作写入内容寻址路径。若另一进程先发布了相同目标文件，则验证目标文件并读取已提交的数据库记录。
+4. 在短 SQLite 事务中插入 `media_objects` 记录和初始 `media_refs` 记录。只有目标文件存在且大小和 hash 已校验后，记录才可标记为 `ready`。
+5. 若进程在文件发布后、数据库提交前退出，启动核对会识别没有记录的内容寻址文件，将其隔离并按临时文件保留期清理。核对不会在缺少原始用途和来源信息时自动创建数据库记录。数据库记录存在但原件缺失时，将其标记为不可用并报告 `HUA_MEDIA_FILE_MISSING`，不能作为 ready 对象返回。
+
+文件系统和 SQLite 不能原子提交。临时文件、内容寻址名称和启动核对使中断状态可检测。导入不会暴露部分写入的目标文件或指向未校验字节的 ready 记录。`move: true` 只在提交成功后删除调用方源文件。
+
+远程 URL 导入供厂商输出及明确授权的 Host 流程使用。只接受不含内嵌凭据的 HTTP 或 HTTPS URL；解析 DNS 后拒绝回环、链路本地、私有及其他非公网地址，连接必须固定到本次校验通过的地址，并在每次重定向后重新解析、校验和固定地址。操作遵守 Config 中的 `remoteFetchMaxBytes` 与 `remoteFetchTimeoutMs`，响应 `AbortSignal`，拒绝其他 scheme。HTTP Content-Type 只是提示，必须与检测出的媒体类型一致。可续传 Range 下载属于 M2，临时传输记录保存校验器与字节偏移。导入提交前仍须校验完整 SHA-256。`source_ref` 只保存允许恢复来源关系的稳定 ID，不保存原始 URL、请求 header、路径或凭据。
+
+## 6. 派生文件与 HTTP 路由
+
+| 派生项 | 阶段 | 规则 |
+|---|---|---|
+| `thumb` | M1 | 最长边不超过 512 px，使用 WebP、确定的参数和缓存键 |
+| `probe` | M1/M2 | 读取支持的图片/视频元数据；只有文件头无法提供所需数据时才调用 ffprobe |
+| `poster` | M2 | 选择视频首个可用的非黑帧 |
+| `tail_frame` | M2 | 依据 mina 设计稿 37，在最后一秒内选帧并跳过全黑和全白帧 |
+| `frames` | M2 | 只抽取指定时间点或有限数量的采样帧，不为模型输入扫描无界视频 |
+| `transcode` | M3 | 生成成片合成服务定义的中间格式 |
+
+派生键为 `(source sha256, kind, params hash, generator version)`。并发的相同请求共享一次进行中的派生任务。失败或取消的派生不会发布部分文件，并可重试。Config 管理并发数与单项截止时间。生成文件先写入临时路径，只有子进程成功且输出元数据通过校验后才原子发布。
+
+`@hua/media-route` 通过 `WebResourceRoute` 在 `/hua/media/:id` 下注册 `GET` 与 `HEAD`，不会直接访问文件。Host webserver 执行常规来源校验。Desktop 的 `dsh-app://app/hua/media/...` 请求依赖 S2 定义的协议转发与 Host Cookie 注入。凭据不出现在 URL 路径或查询参数中。
+
+原件使用由 SHA-256 派生的强 ETag。派生资源 ETag 包含来源 hash、派生类型和生成器版本。带版本号的派生 URL 使用 S2 定义的 `v` 与 `rev` 查询字段，并可使用 `private, max-age=31536000, immutable`。不带派生版本的 URL 必须要求重新验证缓存。`If-None-Match`、`If-Range`、单字节范围、206、304、405、416、`Content-Range`、`Content-Length` 和 HEAD 行为遵循 [S2](../spikes/S2-media-http.md)。不支持多段 Range。HTTP 客户端断开时取消读取。
+
+## 7. 引用、回收站与垃圾回收
+
+`media_refs` 是媒体对象当前所有权的依据。引用元组标识所属领域实体及用途，例如画布节点版本、资产图片、文档附件、生成结果或聊天附件。领域实体变更时，同一事务内增加媒体引用；实体释放对象时移除引用。引用关系不从目录扫描或 UI 状态推断。
+
+最后一条引用移除 7 天后，对象才符合移入回收站的条件。回收站保留元数据与字节 30 天并支持恢复。移入回收站时将生命周期状态改为 `trashed` 并软删除记录。30 天保留期结束且云空间收到删除 tombstone 后，写事务将对象改为 `purging` 并再次确认没有使用中引用；此状态下新增引用失败。事务提交后删除原件，再将对象记录改为 `purged`。进程在任何一步退出后，启动核对按状态继续操作。重启核对会报告缺少数据库行的孤立文件，并保留可能仍属于导入中任务的新文件。
+
+GC 在应用空闲时分批执行，每批有上限。空间统计按原件、派生文件、临时文件、备份和回收站分类。删除派生文件不改变来源对象的云空间状态。MED 后续向 B5 暴露状态和清理操作，本规格不定义存储管理 UI。
+
+## 8. 事件与稳定错误
+
+| 事件 | 时机 | 载荷 |
+|---|---|---|
+| `hua/media/imported` | 校验后的记录与文件提交后 | 媒体 ID、SHA-256、MIME、字节数、用途 |
+| `hua/media/availability-changed` | 核对发现或修复缺失字节后 | 媒体 ID、可用状态 |
+| `hua/media/derived` | 派生文件成功或失败后 | 来源媒体 ID、派生 ID、类型、状态、错误码 |
+| `hua/media/trashed` | 无引用对象进入回收站后 | 媒体 ID、删除时间 |
+| `hua/media/restored` | 回收站对象恢复后 | 媒体 ID |
+| `hua/media/purged` | 满足保留期和同步条件并删除字节后 | 媒体 ID、SHA-256 |
+
+事件在所属事务提交后发出。载荷只含 ID 与元数据，不包含本地路径、字节、含凭据 URL 或 HTTP header。
+
+| 错误码 | 含义 |
+|---|---|
+| `HUA_MEDIA_NOT_FOUND` | 找不到指定 ID 的媒体记录 |
+| `HUA_MEDIA_UNAVAILABLE` | 记录存在，但字节缺失、损坏或仍在隔离区 |
+| `HUA_MEDIA_FILE_MISSING` | 核对发现 ready 记录对应的原件不存在 |
+| `HUA_MEDIA_UNSUPPORTED_TYPE` | 检测到的媒体类型不受支持 |
+| `HUA_MEDIA_TOO_LARGE` | 输入超过 Config 限制 |
+| `HUA_MEDIA_IMPORT_FAILED` | 输入读取、临时写入、校验或原子发布失败 |
+| `HUA_MEDIA_REFERENCE_CONFLICT` | 媒体引用与已回收或已清理对象冲突 |
+| `HUA_MEDIA_IN_USE` | 移入回收站或清理时仍存在有效媒体引用 |
+| `HUA_MEDIA_REMOTE_URL_BLOCKED` | URL scheme、DNS 地址或重定向不允许 |
+| `HUA_MEDIA_REMOTE_FETCH_FAILED` | 下载失败、超时、取消或违反传输限制 |
+| `HUA_MEDIA_DERIVE_FAILED` | 派生进程或输出校验失败 |
+
+错误消息可以包含安全的媒体 ID 与修复建议，但不包含本地路径、带密钥的 URL 或厂商原始响应。脱敏后的原因保留在结构化日志中。
+
+## 9. 消费方与附件生命周期
+
+`@hua/generation` 读取媒体元数据，并通过仅供 Host 使用的方法取得有界源数据。`@hua/gen-tasks` 以 `purpose = generation_output` 导入厂商输出，下载并校验完成后添加媒体引用并结算任务。`@hua/canvas` 与内容模块只保存媒体 ID。`@hua/media-route` 通过 Host 授权接缝提供原件和派生文件。
+
+M2 中，`@hua/attachments-media` 实现 Harness `AttachmentStore`，将内容寻址的图片附件 ID 映射到媒体对象。所属 Session 的工具结果追加前，先校验并持久化规范化图片字节。Harness `ImageAttachmentRef` 仍是模型可见引用，`media_objects` 仍是字节的唯一所有者。删除 Session 不会删除共享媒体。Session 感知的引用释放与 GC 需要明确的生命周期事件，因此释放信号确定前 provider 不删除由 Session 引用的字节。
+
+TOOL-GEN M1 的 `media_view` 集成要求已经挂载 `ctx.attachments` provider，以便在 `tool/result` 前持久化图片结果；这不要求该 provider 已使用 `mediaStore`。M2 的 media-backed provider 装配必须确保冷恢复 Session 后仍能使用相同附件引用和媒体字节，不再调用 `mediaStore` 或 `mediaDerive`。跨服务附件引用的注册与释放信号仍待 B0 和 E1 评审。
+
+## 10. 性能与完成条件
+
+- 流式导入使用有界内存并施加背压，导入 100 MB 视频时不在内存中缓冲整个对象。
+- 相同字节的重复导入只保存一个原件文件和一条 `media_objects` 记录。
+- 在原子发布前、发布时或发布后终止进程，都不能暴露部分字节。已提交的 ready 记录缺失文件时必须由核对事件发现。
+- 媒体引用保留期间，即使并发更新引用，也不能移入回收站或永久清理。
+- 读取 500 MB 原件的字节范围时不读取整个文件；本地磁盘路由目标低于 300 ms，磁盘设备与调度波动另行记录。
+- 重复请求同一缩略图时复用已完成的派生文件。失败或取消的派生不会留下可见的部分输出。
+- 路由测试覆盖 S2 的范围请求、缓存验证、HEAD 一致性、授权、客户端断开、媒体缺失和无效派生版本。
+
+## 11. 测试计划与实施拆分
+
+| 工作项 | 测试与依赖 |
+|---|---|
+| MED-1 导入与元数据 | 文件、流、MIME 不匹配、大小限制、重复 SHA-256、并发导入、原子发布、取消、磁盘空间耗尽和重启核对；依赖 F7b 与 `@hua/test-support` |
+| MED-1 引用 | 引用增删幂等、加入事务、所有权竞争、回收资格和 cloud outbox 字段；依赖 F7b 与 ADR-0012 |
+| MED-1 图片缩略图 | 确定性缓存键、元数据、并发合并、取消和原子发布；依赖 sharp 包 |
+| MED-2 媒体路由 | S2 Request/Response 测试与真实 Host 授权、Range 流取消和 Desktop 协议转发；依赖 F6、F7d 与 S2 |
+| MED-2 视频派生 | ffprobe 元数据、海报/尾帧 fixture、请求帧数限制、超时、取消和并发上限；依赖 B1 ffmpeg 包与视频 fixture |
+| MED-2 附件/GC | media-backed Harness `AttachmentStore`、内容身份、Session 冷恢复、共享引用保留、回收站恢复与清理策略；需 B6 确认引用的注册/释放方式 |
+
+## 12. 未决接口
+
+- `@hua/attachments-media` 实现前由 B0 与 E1 确认媒体后端附件身份与引用释放信号。M1 `media_view` 需要已装配的 `ctx.attachments` provider；未来 provider 装配必须保留冷恢复能力。
+- 当前模型不支持图片或视频模态时，由 B3 的 ModelSpec/GEN 错误码报告 `HUA_MEDIA_MODALITY_UNSUPPORTED`；媒体存储服务只报告文件与派生操作失败。
+- B3 与 B2 确认支持的厂商输出类型需要完整字节、本地文件路径还是流式导入，并确认 M1 同步图片响应是否都使用同一临时文件路径。
+- 各消费方在注册 `media_refs` 前冻结 `source_ref` 保留规则与 owner kind 列表。
+- M2 存储配额、清理批次上限与远程下载默认值在实现前成为经过校验的 Config 字段。本规格定义其责任，不冻结部署数值。
