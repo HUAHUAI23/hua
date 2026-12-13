@@ -7,7 +7,7 @@
 #       常驻循环：会话连续两次检查都空闲时发一条「继续推进」，同一会话在冷却时间内最多一次。
 #       E1–E4 共用一个 Codex 账号额度：额度用尽（limited）的会话每 30 分钟只试一次，且每轮最多试一个，
 #       额度恢复后逐个唤醒，不会同时唤醒四个再次触顶。请求过快（429）中断的会话（throttled）
-#       每轮最多唤醒一个，同一会话 10 分钟内最多一次。
+#       每轮最多唤醒一个，同一会话 10 分钟内最多一次；四个会话都是 throttled 时每 15 分钟只试探一个。
 #       每轮还会运行 hua/scripts/auto-merge.sh，合并已满足全部条件的 PR；
 #       并运行 hua/scripts/b0-pending.sh，把新出现的 B0 待办追加到 $HUA_LOG_DIR/b0-alerts.log，
 #       B0 的 Claude 会话监视这个文件，收到后立即处理，不必等 30 分钟巡检。
@@ -99,6 +99,12 @@ case "${1:-}" in
     echo "keepalive 启动：每 ${interval} 秒检查一次，连续两次空闲就督促，同一会话冷却 ${cooldown} 秒。Ctrl+b d 退出查看（不会停止）。"
     while true; do
       now=$(date +%s); line=""; limited_tried=0; throttled_tried=0
+      # 四个会话都 429 说明是账号或代理层面的限流：改为每 15 分钟只试探一个，不必每轮都撞
+      all_throttled=1
+      for role in E1 E2 E3 E4; do
+        p=$(pane_of "$role"); { [ -n "$p" ] && [ "$p" != ambiguous ] && [ "$(state_of "$p")" = throttled ]; } || all_throttled=0
+      done
+      if [ "$all_throttled" = 1 ] && [ $(( now - ${last_probe:-0} )) -lt 900 ]; then throttled_tried=1; fi
       for role in E1 E2 E3 E4; do
         pane=$(pane_of "$role")
         if [ -z "$pane" ]; then state=无会话; elif [ "$pane" = ambiguous ]; then state=多个会话; else state=$(state_of "$pane"); fi
@@ -115,7 +121,7 @@ case "${1:-}" in
             idle_seen[$role]=0
             if [ "$throttled_tried" = 0 ] && [ $(( now - ${last_sent[$role]:-0} )) -ge 600 ]; then
               line+="→ 429 后唤醒 $("$0" "$role" "$continue_msg")  "
-              last_sent[$role]=$now; throttled_tried=1
+              last_sent[$role]=$now; throttled_tried=1; last_probe=$now
             fi ;;
           limited)
             idle_seen[$role]=0
