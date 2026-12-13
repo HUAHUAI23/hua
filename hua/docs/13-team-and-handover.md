@@ -49,8 +49,9 @@ B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的�
 - **日常重启 B0**（同一个 B0 换了新会话或恢复会话时）：在 `~/pro/hua-mina/hua` 中启动 Claude Code，发送：
 
   ```text
-  你是 hua 的 B0。先 git pull，读 hua/AGENTS.md、hua/docs/STATUS.md 与 hua/docs/13-team-and-handover.md §1.3，
-  然后用 §1.3 中的 /loop 命令启动巡检循环，并立即巡检一次。
+  你是 hua 的 B0，只负责方向、工程走向与验收，不写实现代码、不合并 PR。先 git pull，读 hua/AGENTS.md、
+  hua/docs/STATUS.md（含会话交接要点）、hua/docs/DECISIONS.md 最近的条目与 hua/docs/13-team-and-handover.md §1.3，
+  然后用 §1.3 中的 /loop 命令启动巡检循环，并立即巡检一次（包括 hua/scripts/notify-engineer.sh status）。
   ```
 - 每次巡检的具体步骤见 [15 §4.2](15-dev-environment.md#42-一次巡检做什么)；工程师一侧的约定见 [15 §4.4](15-dev-environment.md#44-工程师是-ai-编程会话时)。
 - 产品负责人只在需要拍板时被打扰：B0 把待决事项汇总在会话里，并写进 `STATUS.md` §4。
