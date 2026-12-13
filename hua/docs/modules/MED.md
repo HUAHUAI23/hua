@@ -36,9 +36,20 @@ interface MediaStore {
   open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia>
   ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
   unref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
-  restore(id: MediaObjectId, owner: MediaOwnerRef): MediaObject
+  restore(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): MediaObject
   urlFor(id: MediaObjectId, variant?: MediaVariant): string
   registerOwnerKind(kind: string, persistence: 'backup' | 'local'): () => void
+}
+
+interface Config {
+  maxImportBytes: number
+  remoteFetchMaxBytes: number
+  remoteFetchTimeoutMs: number
+  maxRedirects: number
+  deriveConcurrency: number
+  deriveTimeoutMs: number
+  tempFileRetentionMs: number
+  gcBatchSize: number
 }
 
 interface MediaStoreHost extends MediaStore {
@@ -69,9 +80,9 @@ interface MediaDerive {
 | `media_local_state` | `media_id`、`availability`、`last_verified_at`、`unreferenced_since` | 每台设备的可用性与 GC 时间；不备份。 |
 | `media_derivations` | UUIDv7 `id`、`media_id`、`kind`、`params_hash`、`generator_version`、`output_sha256`、`status`、`error_code` | 仅作本地缓存索引，恢复后重新生成。派生文件路径由派生键计算，不写入数据库。 |
 
-所有表由 `@hua/media-store` 的模块迁移创建。`media_objects.id`、`media_refs.id`、`media_runtime_refs.id` 和 `media_derivations.id` 均为 UUIDv7 TEXT 主键。`media_objects.sha256` 唯一且为 64 位小写十六进制，`bytes` 为非负整数；唯一索引排除 `purged` 墓碑，使重新导入已清理的字节时可以创建新 ID。`media_refs` 对 `(media_id, owner_kind, owner_id, role)` 建唯一约束并外键关联 `media_objects.id`，对有效引用和所有者分别建索引。`media_runtime_refs` 采用相同的引用唯一键，但不注册为备份表。`media_local_state` 以 `media_id` 为主键并引用 `media_objects.id`。`media_derivations` 对 `(media_id, kind, params_hash, generator_version)` 建唯一约束，`output_sha256` 只用于本机缓存校验。精确列类型、检查约束与索引在 MED-1 迁移中按这些规则冻结并同步到 09。
+所有表由 `@hua/media-store` 的模块迁移创建。`media_objects.id`、`media_refs.id`、`media_runtime_refs.id` 和 `media_derivations.id` 均为 UUIDv7 TEXT 主键。`media_objects.sha256` 唯一且为 64 位小写十六进制，`bytes` 为非负整数；唯一索引排除 `purged` 墓碑，使重新导入已清理的字节时可以创建新 ID。`media_refs` 对 `(media_id, owner_kind, owner_id, role)` 建唯一约束并外键关联 `media_objects.id`，对有效引用和所有者分别建索引。`media_runtime_refs` 采用相同的引用唯一键，但不注册为备份表。`media_local_state` 以 `media_id` 为主键并引用 `media_objects.id`。`media_derivations` 对 `(media_id, kind, params_hash, generator_version)` 建唯一约束，`output_sha256` 只用于本机缓存校验。Config 校验正整数、合理超时和批次数，运行时值可由 Host 设置，不在消费者中另设默认值。精确列类型、检查约束与索引在 MED-1 迁移中按这些规则冻结并同步到 09。
 
-`@hua/media-store` 将 `media_objects` 和 `media_refs` 注册为云空间备份表，通过 `huaDb.writeSyncable` 写入。所有 `media_refs` 行都属于已注册为 `backup` 的 owner kind；本机运行态 owner 使用 `media_runtime_refs`。云空间客户端只上传至少有一条有效 `media_refs` 的对象，并按 ADR-0012 处理墓碑。`status` 的生命周期值为 `ready`、`trashed`、`purging` 和 `purged`。`media_local_state.availability` 取值为 `available`、`missing`、`corrupt` 或 `quarantined`，不进入云空间同步。物理清理前保留删除墓碑与 outbox 记录。回收站中的原件字节不上传，结构化墓碑遵循 ADR-0012。`media_runtime_refs`、`media_local_state` 和 `media_derivations` 不是备份表。派生文件与未完成的临时文件不进入云空间备份。媒体字节不进入 SQLite，业务表不保存 Host 路径。
+`@hua/media-store` 将 `media_objects` 和 `media_refs` 注册为云空间备份表，通过 `huaDb.writeSyncable` 写入。所有 `media_refs` 行都属于已注册为 `backup` 的 owner kind；本机运行态 owner 使用 `media_runtime_refs`。云空间客户端只上传至少有一条有效 `media_refs` 的对象，并按 ADR-0012 处理墓碑。`status` 的生命周期值为 `ready`、`trashed`、`purging` 和 `purged`。`media_local_state.availability` 取值为 `available`、`missing`、`corrupt` 或 `quarantined`，`unreferenced_since` 记录最后一条引用移除时间；这些字段不进入云空间同步。物理清理前保留删除墓碑与 outbox 记录。回收站中的原件字节不上传，结构化墓碑遵循 ADR-0012。`media_runtime_refs`、`media_local_state` 和 `media_derivations` 不是备份表。派生文件与未完成的临时文件不进入云空间备份。媒体字节不进入 SQLite，业务表不保存 Host 路径。
 
 数据库记录 ID 与内容身份分开。SHA-256 相同的两次导入解析为一条 ready 媒体记录和一个规范原件。MIME 根据文件字节检测并保存，不信任文件名或 HTTP header。相同 hash 的文件经检测却产生冲突 MIME 时，返回完整性错误供诊断，不静默替换记录。
 
@@ -86,7 +97,7 @@ interface MediaDerive {
 
 文件系统和 SQLite 不能原子提交。临时文件、内容寻址名称和启动核对使中断状态可检测。导入不会暴露部分写入的目标文件或指向未校验字节的 ready 记录。`move: true` 只在引用和记录提交成功后删除调用方源文件。`hua/media/imported` 事件是提交后的通知，不是持久任务队列；缩略图和其他派生任务以 `media_derivations` 状态和启动核对恢复，消费方也可按稳定 ID 幂等重试。
 
-远程 URL 导入供厂商输出及明确授权的 Host 流程使用。只接受不含内嵌凭据的 HTTP 或 HTTPS URL；解析 DNS 后拒绝回环、链路本地、私有及其他非公网地址，连接必须固定到本次校验通过的地址，并在每次重定向后重新解析、校验和固定地址。操作遵守 Config 中的 `remoteFetchMaxBytes` 与 `remoteFetchTimeoutMs`，响应 `AbortSignal`，拒绝其他 scheme。HTTP Content-Type 只是提示，必须与检测出的媒体类型一致。可续传 Range 下载属于 M2，临时传输记录保存校验器与字节偏移。导入提交前仍须校验完整 SHA-256。`source_ref` 只保存允许恢复来源关系的稳定 ID，不保存原始 URL、请求 header、路径或凭据。
+远程 URL 导入供厂商输出及明确授权的 Host 流程使用。只接受不含内嵌凭据的 HTTP 或 HTTPS URL；解析 DNS 后拒绝回环、链路本地、私有、IPv4-mapped 非公网地址及其他非全球单播地址。请求绑定到本次校验通过的地址，同时 TLS 仍以原 hostname 验证证书。HTTP 客户端逐个处理重定向，每次重新解析、校验并固定目标地址，超过 `maxRedirects` 后拒绝。操作遵守 Config 中的 `remoteFetchMaxBytes` 与 `remoteFetchTimeoutMs`，响应 `AbortSignal`，拒绝其他 scheme。HTTP Content-Type 只是提示，必须与检测出的媒体类型一致。可续传 Range 下载属于 M2，临时传输记录保存校验器与字节偏移。导入提交前仍须校验完整 SHA-256。`source_ref` 只保存允许恢复来源关系的稳定 ID，不保存原始 URL、请求 header、路径或凭据。
 
 ## 6. 派生文件与 HTTP 路由
 
@@ -99,7 +110,7 @@ interface MediaDerive {
 | `frames` | M2 | 只抽取指定时间点或有限数量的采样帧，不为模型输入扫描无界视频 |
 | `transcode` | M3 | 生成成片合成服务定义的中间格式 |
 
-派生键为 `(source sha256, kind, params hash, generator version)`。并发的相同请求共享一次进行中的派生任务。失败或取消的派生不会发布部分文件，并可重试。Config 管理并发数与单项截止时间。生成文件先写入临时路径，只有子进程成功且输出元数据通过校验后才原子发布。
+派生键为 `(source sha256, kind, params hash, generator version)`。`media_derivations.status` 为 `pending`、`running`、`ready` 或 `failed`，相同键最多有一条记录；并发请求共享一次进行中的派生任务。失败或取消的派生不会发布部分文件，并可重试。应用启动时将中断遗留的 `running` 记录恢复为 `pending`，校验 `ready` 文件的 SHA-256；缺失或校验失败的文件会重新派生。Config 管理并发数与单项截止时间。生成文件先写入临时路径，只有子进程成功且输出元数据通过校验后才原子发布。M1 图片缩略图使用 `sharp@0.35.5`，由 `@hua/media-derive` 显式声明固定依赖，不依赖根目录提升。
 
 `@hua/media-route` 通过 `WebResourceRoute` 在 `/hua/media/:id` 下注册 `GET` 与 `HEAD`，不会直接访问文件。Host webserver 执行常规来源校验。Desktop 的 `dsh-app://app/hua/media/...` 请求依赖 S2 定义的协议转发与 Host Cookie 注入。凭据不出现在 URL 路径或查询参数中。
 
@@ -107,9 +118,9 @@ interface MediaDerive {
 
 ## 7. 引用、回收站与垃圾回收
 
-`media_refs` 是媒体对象当前所有权的依据。引用元组标识所属领域实体及用途，例如画布节点版本、资产图片、文档附件、生成结果或聊天附件。领域实体变更时，同一事务内增加媒体引用；实体释放对象时移除引用。引用关系不从目录扫描或 UI 状态推断。
+`media_refs` 与 `media_runtime_refs` 是媒体对象当前所有权的依据。owner kind 注册时固定为 `backup` 或 `local`，运行期间不允许更改。可备份实体变更时，同一事务内通过 `writeSyncable` 增加或移除 `media_refs`；本机实体通过普通事务写 `media_runtime_refs`，不创建 outbox。长期任务在任务持久化提交时同时建立运行态引用；终态清理或取消时释放。应用启动恢复任务后，按任务的已持久化媒体 ID 重建运行态引用。引用关系不从目录扫描或 UI 状态推断。
 
-最后一条 `media_refs` 或 `media_runtime_refs` 移除 7 天后，对象才符合移入回收站的条件。回收站保留元数据与字节 30 天并支持恢复。移入回收站时将生命周期状态改为 `trashed` 并写入同步墓碑；已上传的云空间副本也收到该对象不再可恢复的变更。`restore` 在仍保留原件字节的回收期内，以同一写事务清除对象墓碑并增加引用。30 天保留期结束且云空间收到删除墓碑确认后，写事务将对象改为 `purging` 并再次确认没有有效引用；此状态下新增引用失败。事务提交后删除原件，再将对象记录改为 `purged`。进程在任何一步退出后，启动核对按状态继续操作。重启核对会报告缺少数据库行的孤立文件，并保留可能仍属于导入中任务的新文件。`purged` 墓碑不占用 SHA-256 唯一键，允许稍后重新导入相同字节并分配新媒体 ID。
+最后一条 `media_refs` 或 `media_runtime_refs` 移除 7 天后，对象才符合移入回收站的条件。处于可恢复状态的任务必须仍持有运行态引用。回收站保留元数据与字节 30 天并支持恢复。移入回收站时将生命周期状态改为 `trashed` 并写入同步墓碑；已上传的云空间副本也收到该对象不再可恢复的变更。`restore` 在仍保留原件字节的回收期内，以同一写事务清除对象墓碑并增加引用。30 天保留期结束且云空间收到删除墓碑确认后，写事务将对象改为 `purging` 并再次确认没有有效引用；此状态下新增引用失败。事务提交后删除原件，再将对象记录改为 `purged`。进程在任何一步退出后，启动核对按状态继续操作。重启核对会报告缺少数据库行的孤立文件，并保留可能仍属于导入中任务的新文件。`purged` 墓碑不占用 SHA-256 唯一键，允许稍后重新导入相同字节并分配新媒体 ID。
 
 GC 在应用空闲时分批执行，每批有上限。空间统计按原件、派生文件、临时文件、备份和回收站分类。删除派生文件不改变来源对象的云空间状态。MED 后续向 B5 暴露状态和清理操作，本规格不定义存储管理 UI。
 
@@ -124,7 +135,7 @@ GC 在应用空闲时分批执行，每批有上限。空间统计按原件、�
 | `hua/media/restored` | 回收站对象恢复后 | 媒体 ID |
 | `hua/media/purged` | 满足保留期和同步条件并删除字节后 | 媒体 ID、SHA-256 |
 
-事件在所属事务提交后发出。载荷只含 ID 与元数据，不包含本地路径、字节、含凭据 URL 或 HTTP header。
+事件在所属事务提交后发出，作为消费者的状态通知，不保证持久投递。消费者需按持久化 ID 幂等读取，并在启动时核对待处理媒体与派生状态。载荷只含 ID 与元数据，不包含本地路径、字节、含凭据 URL 或 HTTP header。
 
 | 错误码 | 含义 |
 |---|---|
