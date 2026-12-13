@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 为共用开发机上的某个角色加载隔离的开发环境（见 hua/docs/15-dev-environment.md §2）。
-# 用法：source hua/scripts/engineer-env.sh <B0|E1|E2|E3|E4>
+# 用法：source hua/scripts/engineer-env.sh <B0|E1|E2|E3|E4|CI>
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   echo "请用 source 加载：source hua/scripts/engineer-env.sh E2" >&2
@@ -14,11 +14,16 @@ case "$_hua_role" in
   E2) _hua_port_base=3200 ;;
   E3) _hua_port_base=3300 ;;
   E4) _hua_port_base=3400 ;;
-  *) echo "未知角色：'$_hua_role'（可选 B0、E1、E2、E3、E4）" >&2; return 1 ;;
+  CI) _hua_port_base=3900 ;;
+  *) echo "未知角色：'$_hua_role'（可选 B0、E1、E2、E3、E4、CI）" >&2; return 1 ;;
 esac
 
 export HUA_ROLE="$_hua_role"
-export HUA_HOME="$HOME/.hua-dev/$_hua_role"
+if [ "$_hua_role" = "CI" ]; then
+  export HUA_HOME="${RUNNER_TEMP:-$HOME}/.hua-dev/CI"
+else
+  export HUA_HOME="$HOME/.hua-dev/$_hua_role"
+fi
 export DSH_HOME="$HUA_HOME/dsh"
 export HUA_PORT_BASE="$_hua_port_base"
 export HUA_WEB_PORT="$((_hua_port_base + 1))"
@@ -61,10 +66,12 @@ fi
 export HUA_MODEL_MODE="${HUA_MODEL_MODE:-mock}"
 
 _hua_git_name="$(git config user.name 2>/dev/null || true)"
-case "$_hua_git_name" in
-  "$_hua_role"-*) ;;
-  *) echo "警告：当前克隆的 git user.name 是 '$_hua_git_name'，应为 '$_hua_role-<名字>'（见 12 §2）" >&2 ;;
-esac
+if [ "$_hua_role" != "CI" ]; then
+  case "$_hua_git_name" in
+    "$_hua_role"-*) ;;
+    *) echo "警告：当前克隆的 git user.name 是 '$_hua_git_name'，应为 '$_hua_role-<名字>'（见 12 §2）" >&2 ;;
+  esac
+fi
 
 echo "已加载 $_hua_role：HUA_HOME=$HUA_HOME，端口段 ${_hua_port_base}–$((_hua_port_base + 99))，模型 $HUA_MODEL_MODE，环境目录 $HUA_ENV_DIR"
 unset _hua_role _hua_port_base _hua_git_name _hua_dir _hua_inc

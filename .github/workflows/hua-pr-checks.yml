@@ -1,7 +1,7 @@
 name: hua-pr-checks
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   issue_comment:
     types: [created, edited]
 
@@ -11,6 +11,49 @@ permissions:
   statuses: write
 
 jobs:
+  ci:
+    if: github.event_name == 'pull_request' && github.event.action != 'edited'
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('ci-{0}', github.event.pull_request.number) || format('ci-skipped-{0}', github.run_id) }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DSH_GATE_CONCURRENCY: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Build and check TypeScript
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:check
+      - name: Lint
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run lint
+      - name: Test changed files
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test --changed "$PR_BASE_SHA" --maxWorkers 2 --exclude scripts/ci-workflow.spec.ts
+      - name: Hua verification scripts
+        shell: bash
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && {
+            shopt -s nullglob
+            for check in hua/scripts/verify-*.{ts,mjs}; do
+              pnpm exec tsx "$check"
+            done
+          }
+
   commit-check:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

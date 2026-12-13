@@ -25,7 +25,7 @@
 ### 1.4 macOS 与 Windows 的验证（F1 起）
 
 - 没有专用的 macOS、Windows 测试机；安装包的构建与冒烟测试用 **GitHub 托管的 runner**（`macos-latest`、`windows-latest`）。
-- 私有仓库的 Actions 分钟数有限，且 macOS 分钟按 10 倍、Windows 按 2 倍计费，因此：**每个 PR 只跑 Linux**（类型检查、lint、单元测试、xvfb 下的 Electron 冒烟测试）；macOS、Windows 的打包与冒烟测试只在**手动触发（workflow_dispatch）与每晚定时**运行，以及改动 `apps/desktop`、打包配置的 PR 上运行。
+- 所有 PR 都运行 Linux 检查。macOS、Windows 的打包和冒烟在手动触发、每晚定时以及桌面或打包配置相关的 PR 上运行。CI 使用独立的 CI 角色。详情见 [Hua CI 检查](ci-gates.md)。
 - 人工的交互与视觉验收：由产品负责人在自己的电脑上安装每晚的构建产物（开发阶段不签名，按 D4 手动信任）。
 
 ### 1.2 第 9–11 周起（M4 云端）需要
