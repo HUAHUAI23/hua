@@ -38,6 +38,7 @@ interface MediaStore {
   unref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
   restore(id: MediaObjectId, owner: MediaOwnerRef): MediaObject
   urlFor(id: MediaObjectId, variant?: MediaVariant): string
+  registerOwnerKind(kind: string, persistence: 'backup' | 'local'): () => void
 }
 
 interface MediaStoreHost extends MediaStore {
@@ -50,9 +51,9 @@ interface MediaDerive {
 }
 ```
 
-`MediaObjectId` 是 UUIDv7 记录 ID。`sha256` 是不可变的字节身份，并建唯一索引。`get` 只返回元数据。`open` 为 Host 消费者与媒体路由提供有界可读流。只有需要启动 ffmpeg 等进程的 Host 代码可以调用 `pathFor`，Remote 服务不暴露该方法。
+`MediaObjectId` 是 UUIDv7 记录 ID。`sha256` 是不可变的字节身份。`get` 只返回元数据。`open` 为 Host 消费者与媒体路由提供有界可读流。只有需要启动 ffmpeg 等进程的 Host 代码可以调用 `MediaStoreHost.pathFor`，该方法不在通用服务定义或 Remote 注册中暴露。模块用 `registerOwnerKind` 声明引用所有者的持久性并取得 disposer；未注册的 owner kind 失败，不静默按本地或云空间处理。
 
-`importFile` 默认复制文件。`move: true` 时，只能在媒体文件与数据库记录均提交后删除源文件。`importStream` 消费单个流并施加背压。`importUrl` 遵守 §5 的约束，且只有在正文校验和提交后才返回。每种导入方法都接收用途与可选的媒体引用。相同字节再次导入时返回已有的 ready 对象，并至多添加一条相同的引用。
+`importFile` 默认复制文件。`move: true` 时，只能在媒体文件与数据库记录均提交后删除源文件；遇到已存在的相同对象时，也在确认复用记录和引用提交成功后删除源文件。失败时保留调用方源文件。`importStream` 消费单个流并施加背压。`importUrl` 遵守 §5 的约束，且只有在正文校验和提交后才返回。每种导入方法都接收用途与可选的媒体引用。相同字节再次导入时复用现有 ready 对象，并至多添加一条相同的引用。`media_objects.purpose` 与 `source_kind` 记录首次提交的来源分类，后续用途与所有者由 `media_refs.role` 表达，内容寻址对象不会因复用改写来源分类。
 
 同一 `(media_id, owner_kind, owner_id, role)` 元组的 `ref` 与 `unref` 具备幂等性。再次添加软删除过的相同引用时恢复原记录并递增 `rev`。领域服务将当前 `SqliteSession` 传给 `ref` 与 `unref`，使领域实体与引用在同一事务提交；省略 session 时，媒体服务创建短事务。`restore` 在同一事务内恢复被回收对象并添加引用。只有 `deleted_at IS NULL` 的引用才计入使用中数量。存在使用中引用的媒体对象不能移入回收站或永久清理。
 
@@ -62,25 +63,28 @@ interface MediaDerive {
 
 | 表 | 主要字段 | 云空间 |
 |---|---|---|
-| `media_objects` | `id`、`sha256`、`mime`、`bytes`、可空的 `width`、`height`、`duration_ms`、`has_audio`、`purpose`、`source_kind`、可空的 `source_ref`、`status`、本地 `availability`、`created_at`、`updated_at`、`deleted_at`、`rev`、`origin_device_id` | 按 ADR-0012 备份仍被引用的原件元数据。恢复时按 sha256 取回字节。 |
+| `media_objects` | `id`、`sha256`、`mime`、`bytes`、可空的 `width`、`height`、`duration_ms`、`has_audio`、`purpose`、`source_kind`、可空的 `source_ref`、`status`、`created_at`、`updated_at`、`deleted_at`、`rev`、`origin_device_id` | 云空间只备份被可备份引用使用的对象元数据。恢复时按 sha256 取回字节。 |
 | `media_refs` | UUIDv7 `id`、`media_id`、`owner_kind`、`owner_id`、`role`、`created_at`、`updated_at`、`deleted_at`、`rev`、`origin_device_id` | 随可备份的所属实体备份。本机运行态实体的引用不上传。 |
+| `media_runtime_refs` | UUIDv7 `id`、`media_id`、`owner_kind`、`owner_id`、`role`、`created_at` | 本机任务、临时运行等引用；不备份，不产生 cloud outbox。 |
+| `media_local_state` | `media_id`、`availability`、`last_verified_at`、`unreferenced_since` | 每台设备的可用性与 GC 时间；不备份。 |
 | `media_derivations` | UUIDv7 `id`、`media_id`、`kind`、`params_hash`、`generator_version`、`output_sha256`、`status`、`error_code` | 仅作本地缓存索引，恢复后重新生成。派生文件路径由派生键计算，不写入数据库。 |
 
-所有表由 `@hua/media-store` 的模块迁移创建。`media_objects.id`、`media_refs.id` 和 `media_derivations.id` 均为 UUIDv7 TEXT 主键。`media_objects.sha256` 唯一且为 64 位小写十六进制，`bytes` 为非负整数。`media_refs` 对 `(media_id, owner_kind, owner_id, role)` 建唯一约束并外键关联 `media_objects.id`，对有效引用和所有者分别建索引。`media_derivations` 对 `(media_id, kind, params_hash, generator_version)` 建唯一约束，`output_sha256` 只用于本机缓存校验。精确列类型、检查约束与索引在 MED-1 迁移中按这些规则冻结并同步到 09。
+所有表由 `@hua/media-store` 的模块迁移创建。`media_objects.id`、`media_refs.id`、`media_runtime_refs.id` 和 `media_derivations.id` 均为 UUIDv7 TEXT 主键。`media_objects.sha256` 唯一且为 64 位小写十六进制，`bytes` 为非负整数；唯一索引排除 `purged` 墓碑，使重新导入已清理的字节时可以创建新 ID。`media_refs` 对 `(media_id, owner_kind, owner_id, role)` 建唯一约束并外键关联 `media_objects.id`，对有效引用和所有者分别建索引。`media_runtime_refs` 采用相同的引用唯一键，但不注册为备份表。`media_local_state` 以 `media_id` 为主键并引用 `media_objects.id`。`media_derivations` 对 `(media_id, kind, params_hash, generator_version)` 建唯一约束，`output_sha256` 只用于本机缓存校验。精确列类型、检查约束与索引在 MED-1 迁移中按这些规则冻结并同步到 09。
 
-`@hua/media-store` 将 `media_objects` 和 `media_refs` 注册为云空间备份表，通过 `huaDb.writeSyncable` 写入。只有关联可备份实体的对象与引用参与云空间备份。本机运行态实体的引用不上传。`status` 的生命周期值为 `ready`、`trashed`、`purging` 和 `purged`。`availability` 是本地状态，取值为 `available`、`missing`、`corrupt` 或 `quarantined`，不进入云空间同步。物理清理前保留删除墓碑与 outbox 记录。回收站中的原件字节不上传，结构化墓碑遵循 ADR-0012。`media_derivations` 不是备份表。派生文件与未完成的临时文件不进入云空间备份。媒体字节不进入 SQLite，业务表不保存 Host 路径。
+`@hua/media-store` 将 `media_objects` 和 `media_refs` 注册为云空间备份表，通过 `huaDb.writeSyncable` 写入。所有 `media_refs` 行都属于已注册为 `backup` 的 owner kind；本机运行态 owner 使用 `media_runtime_refs`。云空间客户端只上传至少有一条有效 `media_refs` 的对象，并按 ADR-0012 处理墓碑。`status` 的生命周期值为 `ready`、`trashed`、`purging` 和 `purged`。`media_local_state.availability` 取值为 `available`、`missing`、`corrupt` 或 `quarantined`，不进入云空间同步。物理清理前保留删除墓碑与 outbox 记录。回收站中的原件字节不上传，结构化墓碑遵循 ADR-0012。`media_runtime_refs`、`media_local_state` 和 `media_derivations` 不是备份表。派生文件与未完成的临时文件不进入云空间备份。媒体字节不进入 SQLite，业务表不保存 Host 路径。
 
 数据库记录 ID 与内容身份分开。SHA-256 相同的两次导入解析为一条 ready 媒体记录和一个规范原件。MIME 根据文件字节检测并保存，不信任文件名或 HTTP header。相同 hash 的文件经检测却产生冲突 MIME 时，返回完整性错误供诊断，不静默替换记录。
 
 ## 5. 导入与一致性规则
 
-1. 解析输入源，并在 Hua 数据目录内独占创建临时文件。流式写入时计算 SHA-256 并执行 Config 最大字节数限制。取消、超时、流失败或磁盘空间耗尽时删除临时文件。
+1. 解析输入源，并在 Hua 数据目录内以排他创建方式建立随机临时文件。流式写入时计算 SHA-256 并执行 Config 最大字节数限制。取消、超时、流失败或磁盘空间耗尽时删除临时文件。
 2. 检测文件签名与支持的媒体类型。可行时只从 header 读取尺寸与时长，不解码整个原件。不支持的媒体在写入数据库记录前返回稳定错误。
-3. 计算完整 hash 后，在进程内按 SHA-256 合并相同导入。若已有 SHA-256 相同的 ready 对象，删除临时文件并返回该对象。否则使用不会覆盖已存在目标文件的原子发布操作写入内容寻址路径。若另一进程先发布了相同目标文件，则验证目标文件并读取已提交的数据库记录。
-4. 在短 SQLite 事务中插入 `media_objects` 记录和初始 `media_refs` 记录。只有目标文件存在且大小和 hash 已校验后，记录才可标记为 `ready`。
-5. 若进程在文件发布后、数据库提交前退出，启动核对会识别没有记录的内容寻址文件，将其隔离并按临时文件保留期清理。核对不会在缺少原始用途和来源信息时自动创建数据库记录。数据库记录存在但原件缺失时，将其标记为不可用并报告 `HUA_MEDIA_FILE_MISSING`，不能作为 ready 对象返回。
+3. 计算完整 hash 后，在进程内按 SHA-256 合并相同导入。数据库部分唯一索引是跨进程仲裁点。若已有同 hash 的 ready 对象，验证规范文件后复用该记录；若对象处于 `trashed` 且字节仍在，则在本次引用提交时恢复；若处于 `purging`，返回冲突错误；若只有 `purged` 墓碑，则允许创建新的媒体 ID。每个分支都在事务成功后移除临时文件。
+4. 对新对象使用不会覆盖已存在目标文件的原子发布操作写入内容寻址路径。若另一个进程已发布目标文件，先校验目标文件的大小和 SHA-256，再进入写事务；唯一键冲突时读取并复用已提交的媒体行。原子发布与 SQLite 唯一约束保证不会把不完整字节标记为 ready。
+5. 在短 SQLite 事务中通过 `huaDb.writeSyncable` 插入 `media_objects` 与可备份 `media_refs`，本机运行态引用写入 `media_runtime_refs`。只有目标文件存在且大小和 hash 已校验后，记录才可标记为 `ready`。无引用的对象在 `media_local_state` 记录 `unreferenced_since`。
+6. 若进程在文件发布后、数据库提交前退出，启动核对会识别没有记录的内容寻址文件，将其隔离并按临时文件保留期清理。核对不会在缺少原始用途和来源信息时自动创建数据库记录。数据库记录存在但原件缺失时，在 `media_local_state` 中记录不可用状态并报告 `HUA_MEDIA_FILE_MISSING`，不能作为 ready 对象返回。
 
-文件系统和 SQLite 不能原子提交。临时文件、内容寻址名称和启动核对使中断状态可检测。导入不会暴露部分写入的目标文件或指向未校验字节的 ready 记录。`move: true` 只在提交成功后删除调用方源文件。
+文件系统和 SQLite 不能原子提交。临时文件、内容寻址名称和启动核对使中断状态可检测。导入不会暴露部分写入的目标文件或指向未校验字节的 ready 记录。`move: true` 只在引用和记录提交成功后删除调用方源文件。`hua/media/imported` 事件是提交后的通知，不是持久任务队列；缩略图和其他派生任务以 `media_derivations` 状态和启动核对恢复，消费方也可按稳定 ID 幂等重试。
 
 远程 URL 导入供厂商输出及明确授权的 Host 流程使用。只接受不含内嵌凭据的 HTTP 或 HTTPS URL；解析 DNS 后拒绝回环、链路本地、私有及其他非公网地址，连接必须固定到本次校验通过的地址，并在每次重定向后重新解析、校验和固定地址。操作遵守 Config 中的 `remoteFetchMaxBytes` 与 `remoteFetchTimeoutMs`，响应 `AbortSignal`，拒绝其他 scheme。HTTP Content-Type 只是提示，必须与检测出的媒体类型一致。可续传 Range 下载属于 M2，临时传输记录保存校验器与字节偏移。导入提交前仍须校验完整 SHA-256。`source_ref` 只保存允许恢复来源关系的稳定 ID，不保存原始 URL、请求 header、路径或凭据。
 
@@ -105,7 +109,7 @@ interface MediaDerive {
 
 `media_refs` 是媒体对象当前所有权的依据。引用元组标识所属领域实体及用途，例如画布节点版本、资产图片、文档附件、生成结果或聊天附件。领域实体变更时，同一事务内增加媒体引用；实体释放对象时移除引用。引用关系不从目录扫描或 UI 状态推断。
 
-最后一条引用移除 7 天后，对象才符合移入回收站的条件。回收站保留元数据与字节 30 天并支持恢复。移入回收站时将生命周期状态改为 `trashed` 并软删除记录。30 天保留期结束且云空间收到删除 tombstone 后，写事务将对象改为 `purging` 并再次确认没有使用中引用；此状态下新增引用失败。事务提交后删除原件，再将对象记录改为 `purged`。进程在任何一步退出后，启动核对按状态继续操作。重启核对会报告缺少数据库行的孤立文件，并保留可能仍属于导入中任务的新文件。
+最后一条 `media_refs` 或 `media_runtime_refs` 移除 7 天后，对象才符合移入回收站的条件。回收站保留元数据与字节 30 天并支持恢复。移入回收站时将生命周期状态改为 `trashed` 并写入同步墓碑；已上传的云空间副本也收到该对象不再可恢复的变更。`restore` 在仍保留原件字节的回收期内，以同一写事务清除对象墓碑并增加引用。30 天保留期结束且云空间收到删除墓碑确认后，写事务将对象改为 `purging` 并再次确认没有有效引用；此状态下新增引用失败。事务提交后删除原件，再将对象记录改为 `purged`。进程在任何一步退出后，启动核对按状态继续操作。重启核对会报告缺少数据库行的孤立文件，并保留可能仍属于导入中任务的新文件。`purged` 墓碑不占用 SHA-256 唯一键，允许稍后重新导入相同字节并分配新媒体 ID。
 
 GC 在应用空闲时分批执行，每批有上限。空间统计按原件、派生文件、临时文件、备份和回收站分类。删除派生文件不改变来源对象的云空间状态。MED 后续向 B5 暴露状态和清理操作，本规格不定义存储管理 UI。
 
