@@ -1,6 +1,6 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { compileQuery, HuaDatabase, type ModuleMigration } from '../src/index.js'
@@ -48,6 +48,15 @@ describe('@hua/db', () => {
       .toThrow()
   })
 
+  it('persists the generated device identity across reopen', () => {
+    const firstDeviceId = database.deviceId
+    expect(firstDeviceId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(firstDeviceId[14]).toBe('7')
+    database.close()
+    database = HuaDatabase.open(config(join(directory, 'hua.db'), join(directory, 'backups')))
+    expect(database.deviceId).toBe(firstDeviceId)
+  })
+
   it('keeps inactive module data and migration records while applying a registered module', () => {
     database.registerMigrations('plugin_beta', [{
       version: 1,
@@ -74,7 +83,7 @@ describe('@hua/db', () => {
     database.transaction((session) => { session.writeSyncable('assets', { id: 'asset-1', title: 'changed' }) })
 
     const asset = database.read((session) => session.get('SELECT * FROM assets WHERE id = ?', ['asset-1']))
-    expect(asset).toMatchObject({ title: 'changed', rev: 2, origin_device_id: 'test-device' })
+    expect(asset).toMatchObject({ title: 'changed', rev: 2, origin_device_id: database.deviceId })
     expect(asset?.created_at).toEqual(expect.any(Number))
     expect(asset?.updated_at).toEqual(expect.any(Number))
     const outbox = database.read((session) => session.all('SELECT id, rev, op FROM cloud_outbox ORDER BY rev'))
@@ -99,10 +108,26 @@ describe('@hua/db', () => {
     expect(error).toMatchObject({ code: 'HUA_DB_TABLE_NOT_SYNCABLE' })
   })
 
+  it('rejects managed sync fields with a stable error code', () => {
+    database.registerBackupTable({ table: 'assets', entityType: 'asset' })
+    const error = capture(() => {
+      database.transaction((session) => { session.writeSyncable('assets', { id: 'asset-1', title: 'first', updated_at: 1 }) })
+    })
+    expect(error).toMatchObject({ code: 'HUA_DB_SYNCABLE_FIELD_MANAGED' })
+  })
+
+  it('rejects a tombstone for a missing row with a stable error code', () => {
+    database.registerBackupTable({ table: 'assets', entityType: 'asset' })
+    const error = capture(() => {
+      database.transaction((session) => { session.writeSyncable('assets', { id: 'missing', deleted: true }) })
+    })
+    expect(error).toMatchObject({ code: 'HUA_DB_ROW_NOT_FOUND' })
+  })
+
   it('supports null, blobs, RETURNING, empty results, and safe integer enforcement', () => {
     const payload = Uint8Array.from([1, 2, 3])
     database.transaction((session) => {
-      session.run('INSERT INTO assets (id, title, created_at, updated_at, rev, origin_device_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id', ['blob-1', 'blob', 1, 1, 1, 'test-device'])
+      session.run('INSERT INTO assets (id, title, created_at, updated_at, rev, origin_device_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id', ['blob-1', 'blob', 1, 1, 1, database.deviceId])
       expect(session.get('SELECT ? AS value', [null])?.value).toBe(null)
       expect(session.get('SELECT ? AS value', [payload])?.value).toEqual(payload)
       expect(session.all('SELECT id FROM assets WHERE id = ?', ['missing'])).toEqual([])
@@ -123,7 +148,7 @@ describe('@hua/db', () => {
 
   it('rolls back a callback error without writing an outbox row', () => {
     expect(() => database.transaction((session) => {
-      session.run('INSERT INTO assets (id, title, created_at, updated_at, rev, origin_device_id) VALUES (?, ?, ?, ?, ?, ?)', ['asset-1', 'first', 1, 1, 1, 'test-device'])
+      session.run('INSERT INTO assets (id, title, created_at, updated_at, rev, origin_device_id) VALUES (?, ?, ?, ?, ?, ?)', ['asset-1', 'first', 1, 1, 1, database.deviceId])
       throw new Error('abort')
     })).toThrow('abort')
 
@@ -148,6 +173,28 @@ describe('@hua/db', () => {
     database = HuaDatabase.open(config(join(directory, 'hua.db'), join(directory, 'backups')))
     const error = capture(() => database.registerMigrations('versioned', [{ version: 1, up: () => undefined }]))
     expect(error).toMatchObject({ code: 'HUA_DB_MODULE_TOO_NEW' })
+  })
+
+  it('takes one migration backup and keeps the previous backup for later modules', async () => {
+    database.registerMigrations('plugin_beta', [{
+      version: 1,
+      up: (session) => { session.exec('CREATE TABLE beta_data (id TEXT PRIMARY KEY)') },
+    }])
+    const previousBackup = database.backup()
+    database.close()
+    database = HuaDatabase.open(config(join(directory, 'hua.db'), join(directory, 'backups')))
+    database.registerMigrations('plugin_beta', [{
+      version: 1,
+      up: (session) => { session.exec('CREATE TABLE beta_data (id TEXT PRIMARY KEY)') },
+    }, { version: 2, up: (session) => { session.exec('ALTER TABLE beta_data ADD COLUMN note TEXT') } }])
+    database.registerMigrations('media', [
+      migrations[0]!,
+      { version: 2, up: (session) => { session.exec('ALTER TABLE assets ADD COLUMN note TEXT') } },
+    ])
+
+    const backups = await readdir(join(directory, 'backups'))
+    expect(backups).toContain(basename(previousBackup))
+    expect(backups).toHaveLength(2)
   })
 
   it('rolls back schema changes when a migration fails', async () => {
@@ -199,7 +246,6 @@ function config(path: string, backupDirectory: string) {
     backupRetention: 7,
     busyTimeoutMs: 5_000,
     backupCheckIntervalMs: 60_000,
-    deviceId: 'test-device',
   }
 }
 

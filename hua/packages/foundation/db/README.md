@@ -16,6 +16,8 @@ Each module registers contiguous migration versions with `ctx.huaDb.registerMigr
 
 The provider backs up before pending migrations and once daily with `VACUUM INTO`, checks backups with `quick_check`, and retains the newest seven files by default. `backupRetention`, `busyTimeoutMs`, and `backupCheckIntervalMs` are configurable. `openTestDatabase()` creates an isolated temporary database and returns a cleanup function.
 
+The first open generates a UUIDv7 device ID and stores it in `hua_meta`. `ctx.huaDb.deviceId` exposes the persisted identity. A process creates at most one migration backup, and a module's initial schema creation does not create a migration backup.
+
 ## Syncable records
 
 Register cloud-space tables with `registerBackupTable`, then call `session.writeSyncable(table, row)` inside `ctx.huaDb.transaction()`. The write sets `created_at`, `updated_at`, `deleted_at`, `rev`, and `origin_device_id`, and inserts a unique `(entity_type, entity_id, rev)` row in `cloud_outbox` in that transaction. `{ id, deleted: true }` writes a tombstone. Task, cache, log, secret and other runtime-only tables do not use this method.

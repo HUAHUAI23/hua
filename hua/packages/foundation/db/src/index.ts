@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementResultingChanges } from 'node:sqlite'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -17,6 +17,8 @@ export const HUA_DB_ERROR_CODES = [
   'HUA_DB_NESTED_TRANSACTION',
   'HUA_DB_ASYNC_CALLBACK',
   'HUA_DB_TABLE_NOT_SYNCABLE',
+  'HUA_DB_SYNCABLE_FIELD_MANAGED',
+  'HUA_DB_ROW_NOT_FOUND',
   'HUA_DB_READ_ONLY',
   'HUA_DB_ROLLBACK_FAILED',
 ] as const
@@ -83,7 +85,6 @@ export interface Config {
   readonly backupRetention: number
   readonly busyTimeoutMs: number
   readonly backupCheckIntervalMs: number
-  readonly deviceId: string
 }
 
 /** Schemastery validator for the `hua-db` plugin. */
@@ -93,7 +94,6 @@ export const Config = Schema.object({
   backupRetention: Schema.natural().min(1).default(7),
   busyTimeoutMs: Schema.natural().default(5_000),
   backupCheckIntervalMs: Schema.natural().min(1_000).default(60 * 60 * 1_000),
-  deviceId: Schema.string().min(1),
 })
 
 /** Resolved filesystem paths and defaults used to open the database. */
@@ -103,11 +103,12 @@ export interface ResolvedConfig {
   readonly backupRetention: number
   readonly busyTimeoutMs: number
   readonly backupCheckIntervalMs: number
-  readonly deviceId: string
 }
 
 /** The `ctx.huaDb` service definition provided by the `hua-db` plugin. */
 export interface HuaDb {
+  /** Stable per-database device identifier generated on first open. */
+  readonly deviceId: string
   /** Runs a synchronous read callback on the read-only SQLite connection. */
   read<T>(query: (session: SqliteSession) => T): T
   /** Runs a synchronous write callback inside `BEGIN IMMEDIATE`. */
@@ -162,7 +163,6 @@ export function resolveConfig(config: Config, env: NodeJS.ProcessEnv = process.e
     backupRetention: config.backupRetention,
     busyTimeoutMs: config.busyTimeoutMs,
     backupCheckIntervalMs: config.backupCheckIntervalMs,
-    deviceId: config.deviceId,
   }
 }
 
@@ -200,6 +200,8 @@ export class HuaDatabase implements HuaDb {
   readonly #config: ResolvedConfig
   readonly #backupTables = new Map<string, string>()
   readonly #registeredMigrations = new Set<string>()
+  #deviceId = ''
+  #migrationBackupCreated = false
   #inTransaction = false
   #closed = false
 
@@ -241,8 +243,11 @@ export class HuaDatabase implements HuaDb {
 
   /** Runs a synchronous read callback on the read-only connection. */
   read<T>(query: (session: SqliteSession) => T): T {
-    return query(createSession(this.#reader, false, () => true, this.#backupTables, this.#config.deviceId))
+    return query(createSession(this.#reader, false, () => true, this.#backupTables, this.#deviceId))
   }
+
+  /** Stable per-database device identifier generated on first open. */
+  get deviceId(): string { return this.#deviceId }
 
   /** Runs a synchronous write callback inside an immediate transaction. */
   transaction<T>(callback: (session: SqliteSession) => T): T {
@@ -251,7 +256,7 @@ export class HuaDatabase implements HuaDb {
     this.#inTransaction = true
     let active = true
     try {
-      const result = callback(createSession(this.#writer, true, () => active, this.#backupTables, this.#config.deviceId))
+      const result = callback(createSession(this.#writer, true, () => active, this.#backupTables, this.#deviceId))
       if (isPromiseLike(result)) {
         void Promise.resolve(result).catch((callbackError: unknown) => { void callbackError })
         throw new HuaDbError('Database transaction callbacks must be synchronous', 'HUA_DB_ASYNC_CALLBACK')
@@ -287,7 +292,10 @@ export class HuaDatabase implements HuaDb {
       throw new HuaDbError(`Database module ${module} version ${appliedVersion} is newer than supported`, 'HUA_DB_MODULE_TOO_NEW')
     }
     const pending = migrations.filter((migration) => migration.version > appliedVersion)
-    if (pending.length) this.backup()
+    if (pending.length && appliedVersion > 0 && !this.#migrationBackupCreated) {
+      this.backup()
+      this.#migrationBackupCreated = true
+    }
     for (const migration of pending) {
       this.transaction((session) => {
         const result = migration.up(session)
@@ -361,6 +369,10 @@ export class HuaDatabase implements HuaDb {
         applied_at INTEGER NOT NULL,
         PRIMARY KEY (module, version)
       );
+      CREATE TABLE IF NOT EXISTS hua_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS cloud_outbox (
         id TEXT PRIMARY KEY,
         entity_type TEXT NOT NULL,
@@ -371,6 +383,13 @@ export class HuaDatabase implements HuaDb {
         UNIQUE (entity_type, entity_id, rev)
       );
     `)
+    const existing = this.#writer.prepare('SELECT value FROM hua_meta WHERE key = ?').get('device_id') as { value: string } | undefined
+    if (existing?.value) {
+      this.#deviceId = existing.value
+    } else {
+      this.#deviceId = uuidV7(Date.now())
+      this.#writer.prepare('INSERT INTO hua_meta (key, value) VALUES (?, ?)').run('device_id', this.#deviceId)
+    }
   }
 }
 
@@ -379,6 +398,9 @@ export class HuaDbService extends Service implements HuaDb {
   constructor(ctx: Context, private readonly database: HuaDatabase) {
     super(ctx, 'huaDb')
   }
+
+  /** Stable per-database device identifier. */
+  get deviceId(): string { return this.database.deviceId }
 
   /** Runs a synchronous read callback on the read-only connection. */
   read<T>(query: (session: SqliteSession) => T): T { return this.database.read(query) }
@@ -400,7 +422,7 @@ export function openTestDatabase(options: { readonly backupRetention?: number } 
   readonly path: string
   readonly cleanup: () => void
 } {
-  const directory = join(process.env.TMPDIR ?? '/tmp', `hua-db-test-${randomUUID()}`)
+  const directory = join(tmpdir(), `hua-db-test-${randomUUID()}`)
   mkdirSync(directory, { recursive: true })
   const path = join(directory, 'hua.db')
   const config: ResolvedConfig = {
@@ -409,7 +431,6 @@ export function openTestDatabase(options: { readonly backupRetention?: number } 
     backupRetention: options.backupRetention ?? 7,
     busyTimeoutMs: 5_000,
     backupCheckIntervalMs: 60_000,
-    deviceId: 'test-device',
   }
   const database = HuaDatabase.open(config)
   return {
@@ -468,14 +489,14 @@ function writeSyncable(database: DatabaseSync, table: string, entityType: string
   for (const column of columns) {
     validateIdentifier(column, 'column')
     if (['id', 'created_at', 'updated_at', 'deleted_at', 'rev', 'origin_device_id'].includes(column) && column !== 'id') {
-      throw new TypeError(`Syncable field ${column} is managed by @hua/db`)
+      throw new HuaDbError(`Syncable field ${column} is managed by @hua/db`, 'HUA_DB_SYNCABLE_FIELD_MANAGED')
     }
     if (typeof row[column] === 'boolean') throw new TypeError(`Syncable field ${column} must be a SQLite value`)
   }
   let revision: number
 
   if (isDeleted) {
-    if (!current) throw new Error(`Cannot tombstone missing ${table} row ${row.id}`)
+    if (!current) throw new HuaDbError(`Cannot tombstone missing ${table} row ${row.id}`, 'HUA_DB_ROW_NOT_FOUND')
     revision = current.rev + 1
     database.prepare(`UPDATE "${table}" SET deleted_at = ?, updated_at = ?, rev = ?, origin_device_id = ? WHERE id = ?`)
       .run(timestamp, timestamp, revision, deviceId, row.id)
@@ -520,7 +541,6 @@ function validateConfig(config: ResolvedConfig): void {
   if (!Number.isSafeInteger(config.backupRetention) || config.backupRetention < 1) throw new RangeError('backupRetention must be a positive integer')
   if (!Number.isSafeInteger(config.busyTimeoutMs) || config.busyTimeoutMs < 0) throw new RangeError('busyTimeoutMs must be a non-negative integer')
   if (!Number.isSafeInteger(config.backupCheckIntervalMs) || config.backupCheckIntervalMs < 1_000) throw new RangeError('backupCheckIntervalMs must be at least 1000')
-  if (!config.deviceId) throw new TypeError('deviceId must not be empty')
 }
 
 function validateMigrations(module: string, migrations: readonly ModuleMigration[]): void {
