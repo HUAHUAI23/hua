@@ -89,7 +89,7 @@ canvas_snapshots(canvas_id, state BLOB, state_vector BLOB, last_seq, created_at)
 - 每次事务产生的更新追加到 `canvas_updates`；
 - 满足条件（更新数 > 500，或空闲 30 秒）时做压缩：快照 + 重放 → 导出新快照 → **只删除已被快照覆盖的 seq**；
 - 加载 = 最新快照 + 重放之后的更新 → `validateCanvas`；
-- 如果某条更新导致画布无效：从上一个有效快照重建，跳过无效更新并记录日志（mina 的做法）。
+- 如果快照、更新、origin、序号或节点投影无效：拒绝打开该房间，保留更新日志并记录错误；不得跳过损坏更新后继续写入或压缩。
 
 ### 5.3 ops 与 origin
 

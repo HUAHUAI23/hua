@@ -7,12 +7,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { CanvasMeta, CanvasOrigin, CanvasSnapshot } from '@hua/canvas'
+import type { ApplyResult, CanvasMeta, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
 import { CanvasError } from '@hua/canvas'
-import { CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, ProjectIdSchema } from '@hua/contracts'
-import type { CanvasEdge, CanvasNode } from '@hua/contracts'
+import {
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema,
+  NodePatchSchema, ProjectIdSchema,
+} from '@hua/contracts'
+import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
-import { newCanvasId } from '@hua/ids'
+import { newCanvasId, newNodeId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow } from '@hua/db'
 import * as Y from 'yjs'
 
@@ -54,6 +57,8 @@ export interface CanvasYjsProvider {
   list(filter?: { readonly projectId?: ProjectId }): readonly CanvasMeta[]
   /** Reads and validates the current canvas projection. */
   read(id: CanvasId): CanvasSnapshot
+  /** Atomically binds a Session unless the canvas already has one. */
+  bindSession(id: CanvasId, sessionId: string): string
   /** Returns a full state or differential update and its durable sequence. */
   snapshot(id: CanvasId, stateVector?: Uint8Array): { readonly seq: number; readonly update: Uint8Array }
   /** Persists a validated Host transaction before publishing it to the room. */
@@ -80,8 +85,9 @@ export function apply(ctx: Context, config: Config): void {
   const disposeMigrations = ctx.huaDb.registerMigrations('canvas', CANVAS_MIGRATIONS)
 
   const provider = new CanvasYjsProviderService(ctx.huaDb, config, error => {
-    ctx.logger('canvas-yjs').warn('Canvas update was skipped during recovery', { error })
+    ctx.logger('canvas-yjs').warn('Canvas recovery stopped on invalid persisted data', { error })
   })
+  new CanvasServiceController(ctx, provider)
   new CanvasYjsService(ctx, provider)
   ctx.effect(() => {
     const timer = setInterval(() => { provider.compactIdle() }, config.snapshotIdleMs)
@@ -92,6 +98,131 @@ export function apply(ctx: Context, config: Config): void {
       disposeMigrations()
     }
   }, 'canvas-yjs.lifecycle')
+}
+
+/** Public Host Canvas Service that validates operations before using the Y.Doc writer. */
+export class CanvasServiceController extends Service implements CanvasService {
+  private readonly provider: CanvasYjsProvider
+
+  constructor(ctx: Context, provider: CanvasYjsProvider) {
+    super(ctx, 'canvas')
+    this.provider = provider
+  }
+
+  /** Creates an empty persisted canvas. */
+  create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta {
+    return this.provider.create(input)
+  }
+
+  /** Lists non-deleted canvases. */
+  list(filter?: { readonly projectId?: ProjectId }): readonly CanvasMeta[] {
+    return this.provider.list(filter)
+  }
+
+  /** Reads a validated snapshot of one canvas. */
+  read(id: CanvasId): CanvasSnapshot {
+    return this.provider.read(id)
+  }
+
+  /** Binds a Session once and returns the winning identity. */
+  bindSession(id: CanvasId, sessionId: string): string {
+    return this.provider.bindSession(id, sessionId)
+  }
+
+  /** Validates the M0 text-node operation subset before committing one Host transaction. */
+  apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult {
+    const snapshot = this.provider.read(id)
+    if (ops.length === 0) throw invalidOperation('Canvas operation batch cannot be empty')
+    const nodes = new Map(snapshot.nodes.map(node => [node.id, node]))
+    const changedNodes = new Map<NodeId, CanvasNode>()
+    const resultNodeIds = new Map<string, NodeId>()
+    const tempIds = new Set<string>()
+
+    for (const op of ops) {
+      switch (op.op) {
+        case 'add_node': {
+          const init = NodeInitSchema.safeParse(op.node)
+          const frame = op.frame === undefined ? undefined : NodeFrameSchema.safeParse(op.frame)
+          if (!init.success) throw invalidOperation('Canvas node initialization is invalid', init.error)
+          if (init.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
+          if (frame !== undefined && !frame.success) {
+            throw invalidOperation('Canvas node frame is invalid', frame.error)
+          }
+          if (op.tempId !== undefined && (typeof op.tempId !== 'string' || op.tempId.trim() === '' || tempIds.has(op.tempId))) {
+            throw invalidOperation('Canvas temporary node id is empty or repeated')
+          }
+          if (op.tempId !== undefined) tempIds.add(op.tempId)
+          const nodeId = newNodeId()
+          const node: CanvasNode = {
+            id: nodeId,
+            createdBy: origin.author,
+            data: { nodeType: 'text', title: init.data.title, text: init.data.text ?? '' },
+            frame: frame === undefined ? defaultTextFrame(nodes.size) : frame.data,
+          }
+          nodes.set(nodeId, node)
+          changedNodes.set(nodeId, node)
+          resultNodeIds.set(op.tempId ?? nodeId, nodeId)
+          break
+        }
+        case 'update_node': {
+          const nodeId = NodeIdSchema.safeParse(op.nodeId)
+          const patch = NodePatchSchema.safeParse(op.patch)
+          if (!nodeId.success) throw invalidOperation('Canvas node id is invalid', nodeId.error)
+          if (!patch.success) throw invalidOperation('Canvas node patch is invalid', patch.error)
+          if (patch.data.nodeType !== 'text') throw invalidOperation('M0 supports text-node updates only')
+          const current = nodes.get(nodeId.data)
+          if (current === undefined) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
+          if (current.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
+          const updated: CanvasNode = {
+            ...current,
+            data: {
+              ...current.data,
+              ...(patch.data.title === undefined ? {} : { title: patch.data.title }),
+              ...(patch.data.text === undefined ? {} : { text: patch.data.text }),
+            },
+          }
+          nodes.set(nodeId.data, updated)
+          changedNodes.set(nodeId.data, updated)
+          break
+        }
+        case 'move': {
+          const entries = Object.entries(op.frames)
+          if (entries.length === 0) throw invalidOperation('Canvas move batch cannot be empty')
+          for (const [rawId, rawFrame] of entries) {
+            const nodeId = NodeIdSchema.safeParse(rawId)
+            const frame = NodeFrameSchema.safeParse(rawFrame)
+            if (!nodeId.success) throw invalidOperation('Canvas node id is invalid', nodeId.error)
+            if (!frame.success) throw invalidOperation('Canvas node frame is invalid', frame.error)
+            const current = nodes.get(nodeId.data)
+            if (current === undefined) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
+            if (current.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
+            const moved: CanvasNode = { ...current, frame: frame.data }
+            nodes.set(nodeId.data, moved)
+            changedNodes.set(nodeId.data, moved)
+          }
+          break
+        }
+        default:
+          throw invalidOperation('Canvas operation is not available in the M0 text-node slice')
+      }
+    }
+
+    const seq = this.provider.transact(
+      id,
+      origin,
+      [...changedNodes.values()].map(node => ({ kind: 'write_node' as const, node })),
+    )
+    return { seq, nodeIds: Object.fromEntries(resultNodeIds), edgeIds: [] }
+  }
+}
+
+function invalidOperation(message: string, cause?: unknown): CanvasError {
+  return new CanvasError(message, 'HUA_CANVAS_OP_INVALID', cause === undefined ? undefined : { cause })
+}
+
+function defaultTextFrame(index: number): NodeFrame {
+  const columns = 5
+  return { position: { x: (index % columns) * 320, y: Math.floor(index / columns) * 240 } }
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -123,6 +254,11 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   /** Reads and validates the current canvas projection. */
   read(id: CanvasId): CanvasSnapshot {
     return this.provider.read(id)
+  }
+
+  /** Atomically binds a Session unless the canvas already has one. */
+  bindSession(id: CanvasId, sessionId: string): string {
+    return this.provider.bindSession(id, sessionId)
   }
 
   /** Returns a full state or differential update and its durable sequence. */
@@ -193,6 +329,28 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   /** Reads the current validated room projection. */
   read(id: CanvasId): CanvasSnapshot {
     return readSnapshot(id, this.getRoom(id))
+  }
+
+  /** Atomically stores the first Session identity associated with a canvas. */
+  bindSession(id: CanvasId, sessionId: string): string {
+    try {
+      return this.#database.transaction(session => {
+        const row = session.get('SELECT session_id FROM canvases WHERE id = ? AND deleted_at IS NULL', [id])
+        if (row === undefined) throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
+        if (typeof row.session_id === 'string') return row.session_id
+        session.run('UPDATE canvases SET session_id = ?, updated_at = ? WHERE id = ? AND session_id IS NULL', [
+          sessionId, Date.now(), id,
+        ])
+        const bound = session.get('SELECT session_id FROM canvases WHERE id = ? AND deleted_at IS NULL', [id])
+        if (typeof bound?.session_id !== 'string') {
+          throw new CanvasError('Canvas Session binding could not be read', 'HUA_CANVAS_STORAGE_FAILED')
+        }
+        return bound.session_id
+      })
+    } catch (error) {
+      if (error instanceof CanvasError) throw error
+      throw storageError('Canvas Session binding could not be stored', error)
+    }
   }
 
   /** Returns a Yjs full-state or differential update and its durable sequence. */
@@ -406,23 +564,30 @@ function writeNode(doc: Y.Doc, nodeOrId: CanvasNode | NodeId): void {
   }
   const parsed = CanvasNodeSchema.parse(nodeOrId)
   const node = parsed
-  const stored = nodes.get(node.id) ?? new Y.Map<unknown>()
+  const existing = nodes.get(node.id)
+  const stored = existing ?? new Y.Map<unknown>()
   if (stored.get('id') !== undefined &&
       (stored.get('createdBy') !== node.createdBy || getStoredNodeType(stored) !== node.data.nodeType)) {
     throw new CanvasError('Canvas node identity fields cannot be changed', 'HUA_CANVAS_OP_INVALID')
   }
-  const storedData = stored.get('data') instanceof Y.Map ? stored.get('data') as Y.Map<unknown> : new Y.Map<unknown>()
-  stored.set('id', node.id)
-  stored.set('createdBy', node.createdBy)
+  const previousData = stored.get('data')
+  const storedData = previousData instanceof Y.Map ? previousData : new Y.Map<unknown>()
+  if (existing === undefined) {
+    stored.set('id', node.id)
+    stored.set('createdBy', node.createdBy)
+    stored.set('data', storedData)
+    nodes.set(node.id, stored)
+  } else if (previousData !== storedData) {
+    stored.set('data', storedData)
+  }
   writeNodeData(storedData, node.data)
-  stored.set('data', storedData)
-  nodes.set(node.id, stored)
 
-  const frame = frames.get(node.id) ?? new Y.Map<unknown>()
+  const existingFrame = frames.get(node.id)
+  const frame = existingFrame ?? new Y.Map<unknown>()
   frame.set('position', node.frame.position)
   if (node.frame.size === undefined) frame.delete('size')
   else frame.set('size', node.frame.size)
-  frames.set(node.id, frame)
+  if (existingFrame === undefined) frames.set(node.id, frame)
 }
 
 function writeNodeData(stored: Y.Map<unknown>, data: CanvasNode['data']): void {
@@ -431,12 +596,13 @@ function writeNodeData(stored: Y.Map<unknown>, data: CanvasNode['data']): void {
   }
   for (const [field, value] of Object.entries(data)) {
     if ((field === 'prompt' || field === 'text') && typeof value === 'string') {
-      const text = stored.get(field) instanceof Y.Text ? stored.get(field) as Y.Text : new Y.Text()
+      const existing = stored.get(field)
+      const text = existing instanceof Y.Text ? existing : new Y.Text()
+      if (existing !== text) stored.set(field, text)
       if (text.toJSON() !== value) {
         if (text.length > 0) text.delete(0, text.length)
         if (value.length > 0) text.insert(0, value)
       }
-      stored.set(field, text)
     } else {
       stored.set(field, value)
     }

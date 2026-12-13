@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
-import { apply, CANVAS_MIGRATIONS, CanvasYjsProviderService, type Config } from '../src/index.js'
+import { apply, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
 const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000 }
 const origin = { author: 'person', clientId: 'client-1' } as const
@@ -28,10 +28,91 @@ describe('@hua/canvas-yjs', () => {
 
     const canvas = context.canvasYjs.create({ title: 'Plugin canvas' })
     expect(canvas.title).toBe('Plugin canvas')
+    expect(context.canvas.bindSession(canvas.id, 'session-first')).toBe('session-first')
+    expect(context.canvas.bindSession(canvas.id, 'session-racing')).toBe('session-first')
+    expect(context.canvas.list()[0]?.sessionId).toBe('session-first')
     expect(database.database.read(session => session.get(
       'SELECT name FROM sqlite_master WHERE type = ? AND name = ?',
       ['table', 'canvas_updates'],
     ))?.name).toBe('canvas_updates')
+  })
+
+  it('applies text-node add, update and move operations through the Host service and restores them', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const canvas = provider.create({ title: 'Text operations' })
+    new CanvasServiceController(context, provider)
+    const service = context.canvas
+    const added = service.apply(canvas.id, [{
+      op: 'add_node',
+      tempId: 'draft',
+      node: { nodeType: 'text', title: 'Draft', text: 'first' },
+    }], origin)
+    const nodeId = added.nodeIds.draft
+    expect(nodeId).toBeDefined()
+
+    service.apply(canvas.id, [
+      { op: 'update_node', nodeId: nodeId!, patch: { nodeType: 'text', title: 'Final', text: 'second' } },
+      { op: 'move', frames: { [nodeId!]: { position: { x: 140, y: 220 } } } },
+    ], origin)
+    expect(service.read(canvas.id)).toMatchObject({
+      seq: 2,
+      nodes: [{ id: nodeId, data: { nodeType: 'text', title: 'Final', text: 'second' }, frame: { position: { x: 140, y: 220 } } }],
+    })
+
+    provider.dispose()
+    const restored = createProvider(database, providers)
+    expect(restored.read(canvas.id)).toMatchObject({
+      seq: 2,
+      nodes: [{ id: nodeId, data: { nodeType: 'text', title: 'Final', text: 'second' }, frame: { position: { x: 140, y: 220 } } }],
+    })
+  })
+
+  it('rejects an invalid CanvasOp batch before persisting any valid prefix', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const canvas = provider.create({ title: 'Atomic operations' })
+    new CanvasServiceController(context, provider)
+    const service = context.canvas
+
+    expect(() => service.apply(canvas.id, [
+      { op: 'add_node', node: { nodeType: 'text', title: 'Draft', text: 'uncommitted' } },
+      {
+        op: 'connect',
+        edge: {
+          id: newEdgeId(),
+          kind: 'media',
+          source: newNodeId(),
+          target: newNodeId(),
+          targetSlot: 'inputImages',
+          targetSlotItemId: newSlotItemId(),
+        },
+      },
+    ], origin)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_OP_INVALID' }))
+    expect(service.read(canvas.id)).toMatchObject({ seq: 0, nodes: [], edges: [] })
+    expect(database.database.read(session => session.all('SELECT seq FROM canvas_updates WHERE canvas_id = ?', [canvas.id]))).toEqual([])
+  })
+
+  it('keeps the persisted room unchanged when an operation write fails in SQLite', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const canvas = provider.create({ title: 'Storage failure' })
+    new CanvasServiceController(context, provider)
+    const service = context.canvas
+    database.database.transaction(session => {
+      session.exec('CREATE TRIGGER reject_canvas_operation BEFORE INSERT ON canvas_updates BEGIN SELECT RAISE(ABORT, "disk full"); END')
+    })
+
+    expect(() => service.apply(canvas.id, [
+      { op: 'add_node', node: { nodeType: 'text', title: 'Draft', text: 'not persisted' } },
+    ], origin)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(service.read(canvas.id)).toMatchObject({ seq: 0, nodes: [], edges: [] })
   })
 
   it('restores an accepted Yjs update after provider restart and snapshot compaction', () => {

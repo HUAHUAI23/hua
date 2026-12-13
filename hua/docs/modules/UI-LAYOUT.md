@@ -27,9 +27,9 @@ UI-LAYOUT 不新增 Host Service Definition。Client 导航使用 harness 的 `c
 | `openCanvas(canvasId)` | 加载元信息，选择画布 keyed main panel，恢复已有主会话或显示未发消息的输入区 |
 | `openHome()` | 选择首页 main panel |
 | `openConversation()` | `ctx.layout.selectPanel(null)` |
-| 首次发送消息 | Host 为当前画布创建主会话并写入 `canvases.session_id`，再调用 harness 消息入口；并发请求复用同一主会话 |
+| 首次发送消息 | Client 唯一调用 Host Remote `ensureMainSession(canvasId)`；Host 先读 `canvases.session_id`，为空时创建 Session 并调用 CNV `bindSession`，再以绑定返回的 Session ID 调用 harness 消息入口 |
 
-M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建；失败重试需复用已绑定会话，防止重复创建。M2 通过新增关联表支持多个会话与会话切换。导航参数不放进 Session 历史。
+M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建。`ensureMainSession` 可并发重试；CNV `bindSession` 在单个 SQLite 事务中只设置空绑定并返回最终绑定值。输掉并发绑定的 Host 调用方丢弃刚创建且尚未写入事件的 Session，并复用获胜 ID。导航参数不放进 Session 历史。
 
 ## 4. 数据
 
