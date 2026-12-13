@@ -17,6 +17,7 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 - `mediaView.versions` 只由 CNV 在任务成功后追加；`selected` 必须指向已有的版本与下标。每个任务只对应一个版本，未选择时使用最新成功版本。
 - 节点参数 `params` 在这里只要求是 JSON 对象，具体字段由 GEN 的 `ModelSpec.paramsSchema` 校验。
 - 节点、边与 id 的 schema 都拒绝未知的类型取值。新增节点类型、边类型或槽位是契约变更，需要 B0 审查，并同步更新所有使用方。
+- 读取形式的 schema 拒绝未知字段。给已存数据新增字段前，必须先发布能读取新旧数据的兼容版本，或提供读取前执行的迁移，避免旧版应用无法读取较新数据。
 
 ## Known Limitations and Deferred Work
 
