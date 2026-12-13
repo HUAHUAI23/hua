@@ -43,6 +43,7 @@
 - 已开 Issue #56 通知全体：push 不再跑全仓库类型检查；#52（F6 的 ci job）合并前由各人对改动的包跑 `tsc -b`。**#52 合并后更新并关闭 #56。**
 - 2026-12-13 09:45 巡检：**GitHub Actions 已停止运行**（任务未启动：「recent account payments have failed or your spending limit needs to be increased」），等待产品负责人处理账单；停摆期间按 DECISIONS 用本地 commit-check 代替。#38（F7b）复审后 `/changes` 4 处：deviceId 改为持久化在 hua_meta 中、迁移前备份每个进程只做一次（避免挤掉历史备份）、测试临时目录改用 os.tmpdir、残留的 Error 改为 HuaDbError。已答复 #54（F5）：以 closure.json 为准，闭包根节点要包括 devDependencies、hua/**、脚本与测试使用的包，先提清单 PR 再删。
 - 2026-12-13 仓库改为公开，Actions 恢复，F6 的预算限制已撤回（见 #52 评论）。**分工调整**：B0 只负责方向、工程走向与验收，不写实现代码；F7a 交给 E3（#55 已关闭，分支 `b0/f7a-ids-contracts` 作为起点），`verify-brand` 交给 E1，MED 规格交给 E2。
+- 2026-12-13 14:55：回答 #61（F4）：不录屏、不用真实模型，mock 模式加 `--disable-gpu` 截图即可。E2 删包进行中（272 个改动），E3 在做 CNV-2 文本节点操作，E4 在做 TOOL-M0，#74（F7d）为草稿。
 - 2026-12-13 14:50 巡检：#66（MED 规格）已自动合并，M1 规格全部完成。回答 #43：CNV 加 Host 内部的 `bindSession`（比较后写入），UI-LAYOUT 的 `ensureMainSession` 作为首条消息唯一的 Remote 命令。#73（F4）被要求 GIF，B0 裁定开发阶段改为截图（已写入 12）。#74（F7d）为草稿。
 - 2026-12-13 14:45：**自动合并了 #52（F6 CI）、#68（CNV-1）、#71（F7c）**；#66（MED 规格）已批准，即将合并。四个基础库全部完成。新提交 #73（F4 品牌化，审查 E2）、#74（F7d 样板，审查 E3）。E2 开始删包（F5），E3 开始 UI-LAYOUT，E4 开始 TOOL-M0。keepalive 第一次督促（E3）成功。#56 已关闭。
 - 2026-12-13 14:20 巡检：**F7c 已提交 #71**（E2，`@hua/test-support`），审查人从 E1 改为 E4（F7d 是第一个使用方）。#52 被 E2 第四次退回，理由是 `hua-full-checks` 排除了一个测试文件；B0 判定为不阻塞的建议（全量检查不挡合并），请 E2 直接批准，由 E1 在后续 PR 修正。#68、#66 等作者修改。四人都在长回合中（4 小时以上），E4 的 F7d 仍未提交。
