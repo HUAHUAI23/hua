@@ -23,7 +23,7 @@
 | 风险 | 影响 | 应对 | 负责人 |
 |---|---|---|---|
 | F2（hua 工作区）是关键路径 | E2 的 F7b、E4 的 F7d 等它 | F1、F2 的 PR 优先审查 | E1、B0 |
-| Actions 分钟数有限（macOS 10 倍计费） | macOS、Windows 验证跑不起 | 每个 PR 只跑 Linux；macOS、Windows 手动与每晚运行（15 §1.4） | E1 |
+| 共用一个 GitHub 账号，分支保护约束不了任何人 | 误推 main、未审查合并 | 只有 B0 合并，合并前核对 ci、commit-check、review-gate（仓库已公开，Actions 不再受分钟数限制） | B0 |
 | 四人共用一台机器（16 核、25 GB） | 数据互相覆盖、构建抢资源 | `engineer-env.sh` 隔离；同一时间最多两人跑全量构建 | 全员 |
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
