@@ -31,7 +31,7 @@
 | S4 | Spike：ffmpeg 分发方式 | E4 | 1 天 | — |
 | S5 | Spike：恢复 Session 并唤醒 Agent 的 API | E4 | 1 天 | F3 |
 
-M0 负载（人日）：E1 ≈ 9（F1–F4、F6）；E2 ≈ 9（S2、S3、F5、F7b、F7c、规格）；E3 ≈ 8（S1、规格、读 mina 画布代码）；E4 ≈ 8（F7d、S4、S5、规格）；负责人：F0.5、F7a、F8、`verify-brand`、MED 规格、评审与验收。F2 完成之前（约第 4 天），E2–E4 先读文档与 mina 代码，并在基线分支上做不依赖 `hua/` 工作区的 spike。
+M0 负载（人日）：E1 ≈ 9（F1–F4、F6、`verify-brand`）；E2 ≈ 9（S2、S3、F5、F7b、F7c、MED 规格、规格）；E3 ≈ 10（S1、F7a、规格、读 mina 画布代码）；E4 ≈ 8（F7d、S4、S5、规格）；负责人（B0）只负责方向、工程走向与验收：F0.5、F8、评审与合并，不承担实现任务（2026-12-13 产品负责人决定）。F2 完成之前（约第 4 天），E2–E4 先读文档与 mina 代码，并在基线分支上做不依赖 `hua/` 工作区的 spike。
 
 ## 2. 任务细节
 
@@ -114,8 +114,8 @@ harness 的构建只扫描 `vendor/*` 和 `packages/*/*`（`tsdown.config.ts`、
 
 | 产出 | 负责 | 内容 |
 |---|---|---|
-| `@hua/ids` | 负责人 | UUIDv7、品牌化 id 类型（`CanvasId`、`MediaObjectId`、`GenTaskId`…） |
-| `@hua/contracts` | 负责人 | 跨模块共享的 zod schema：画布节点与边、PlanGraph、`@ref` 语法、任务状态。**直接从 mina `packages/contracts` 移植**（按需裁剪，去掉 PG 与多租户相关字段） |
+| `@hua/ids` | E3 | UUIDv7、品牌化 id 类型（`CanvasId`、`MediaObjectId`、`GenTaskId`…） |
+| `@hua/contracts` | E3 | 跨模块共享的 zod schema：画布节点与边、PlanGraph、`@ref` 语法、任务状态。**直接从 mina `packages/contracts` 移植**（按需裁剪，去掉 PG 与多租户相关字段） |
 | `@hua/db` | E2 | 基于 S3 的结论：连接、WAL、事务、按模块注册迁移、测试用临时库 |
 | `@hua/test-support` | E1 | 临时 `HUA_HOME`、Host 装配辅助、各服务的 fake 注册方式 |
 | **样板：一个完整的能力** | E4 | `@hua/sample-notes`（定义 + provider + 工具 + Remote Controller + Client 面板 + 工具卡片 + 测试 + README）。这是后续每个模块的模板，M1 结束后删除 |

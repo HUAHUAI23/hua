@@ -42,6 +42,7 @@
 - F7a（B0 的任务）已提交 PR #55（`@hua/ids` + `@hua/contracts` 的 M1 部分），已在 #51 中答复 E3，等 E3/E2 确认与 CI。全仓库类型检查在共用开发机上会因内存不足被杀，交给 CI。
 - 已开 Issue #56 通知全体：push 不再跑全仓库类型检查；#52（F6 的 ci job）合并前由各人对改动的包跑 `tsc -b`。**#52 合并后更新并关闭 #56。**
 - 2026-12-13 09:45 巡检：**GitHub Actions 已停止运行**（任务未启动：「recent account payments have failed or your spending limit needs to be increased」），等待产品负责人处理账单；停摆期间按 DECISIONS 用本地 commit-check 代替。#38（F7b）复审后 `/changes` 4 处：deviceId 改为持久化在 hua_meta 中、迁移前备份每个进程只做一次（避免挤掉历史备份）、测试临时目录改用 os.tmpdir、残留的 Error 改为 HuaDbError。已答复 #54（F5）：以 closure.json 为准，闭包根节点要包括 devDependencies、hua/**、脚本与测试使用的包，先提清单 PR 再删。
+- 2026-12-13 仓库改为公开，Actions 恢复，F6 的预算限制已撤回（见 #52 评论）。**分工调整**：B0 只负责方向、工程走向与验收，不写实现代码；F7a 交给 E3（#55 已关闭，分支 `b0/f7a-ids-contracts` 作为起点），`verify-brand` 交给 E1，MED 规格交给 E2。
 - S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
 - S5（PR #29、#32）已合并：任务通知以 gen_tasks 加投递收据为准，幂等键写在消息 source 中；已写入 DECISIONS 与 08 C7，TSK 需补 `status_version` 与 `gen_task_deliveries`（已在 #24 评论）。
 - S3（PR #20）已合并：Kysely 只编译 SQL、毫秒时间，已写入 DECISIONS、08 C1、B2 §5.1；E2 可以开始 F7b。
@@ -55,8 +56,6 @@
 
 - 云端开发资源已就绪（PG、Redis、对象存储，见 ACCESS）。模型开发阶段用 mock，不需要 key。
 - D5 会员档位与价格、D6 云厂商（见 11）。
-- **Actions 分钟数预算（需要决定）**：Free 私有仓库每月 2000 分钟，夜间三平台打包加每次 push 的 Linux CI 几天就会用完，用完后所有检查停止。可选：设置按量付费额度、升级 Pro/Team，或在开发机上自建 Linux runner（免费，B0 推荐），macOS/Windows 打包改为每周或手动。
-- 可选：升级 GitHub Pro 以启用分支保护（目前靠「只有 B0 合并」的规则约束）。
 - staging 上线前：更换已在聊天中出现过的 PG、Redis、对象存储密码。
 
 ## 5. 本周的重要决定

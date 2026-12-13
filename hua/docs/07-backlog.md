@@ -15,7 +15,7 @@
 | F4 | 桌面壳品牌化（`brand.json`、窗口、图标、关于页、更新端点）；`verify-brand` 脚本由负责人编写 | E1 + 负责人 | 3 | F3 |
 | F5 | 第一轮瘦身（78 个包 + python、website 等） | E2 | 1 | F2 |
 | F6 | CI、分支保护、夜间未签名包 | E1 | 2 | F2 |
-| F7a | `@hua/ids`、`@hua/contracts`（从 mina contracts 移植并裁剪） | 负责人 | 2 | F2 |
+| F7a | `@hua/ids`、`@hua/contracts`（从 mina contracts 移植并裁剪） | E3 | 2 | F2 |
 | F7b | `@hua/db` | E2 | 2 | S3 |
 | F7c | `@hua/test-support` | E2 | 1 | F7b |
 | F7d | 样板能力 `sample-notes`（端到端） | E4 | 3 | F2 |
