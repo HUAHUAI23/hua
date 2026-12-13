@@ -17,7 +17,7 @@
 | F6 | CI、分支保护、夜间未签名包 | E1 | 2 | F2 |
 | F7a | `@hua/ids`、`@hua/contracts`（从 mina contracts 移植并裁剪） | E3 | 2 | F2 |
 | F7b | `@hua/db` | E2 | 2 | S3 |
-| F7c | `@hua/test-support`（从 F7d 样板的测试装配中提取） | E4 | 1 | F7b、F7d |
+| F7c | `@hua/test-support` | E2 | 1 | F7b |
 | F7d | 样板能力 `sample-notes`（端到端） | E4 | 3 | F2 |
 | F8 | 文档迁入、`AGENTS.md`、`STATUS.md`、`DECISIONS.md`、`ACCESS.md`、Issue 与看板（按 12、13） | 负责人 | 2 | F1 |
 | S1 | Spike：画布 main 面板 + Yjs 同步 + Tailwind 接入（08 的 C2、C3、C6） | E3 | 5 | F2 |
