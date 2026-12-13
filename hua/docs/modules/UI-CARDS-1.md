@@ -1,7 +1,7 @@
 # 模块规格：UI-CARDS-1 画布工具卡片
 
 - 负责人：E4-codex
-- 评审人：B0-claude、E3
+- 评审人：E3-codex；方向批准：B0-claude
 - 状态：评审中
 - 里程碑：M1
 - 相关：`hua/docs/engineering/B5-creation-ui.md` §5.4、§6；`hua/docs/engineering/B6-agent-integration.md` §5.1–5.2；TOOL-CNV、TOOL-GEN；Issue #45
@@ -27,6 +27,8 @@ M1 范围包含节点变更卡、生图任务/结果卡和定位到画布。批�
 
 每条 metadata 必须有稳定的 schema 名称和版本。Card props 仅由 schema parser 从已记录 JSON 构造，展示组件不接收任意模型字符串作为未经处理的 UI 结构。
 
+`hua.canvas.read.v1` 默认折叠显示。它承载高频定位信息，展开后再显示读取摘要。
+
 ## 3. 节点变更卡
 
 新增节点卡显示新增数量、节点类型、可读标题和「定位」动作。修改卡显示节点标题、变更字段摘要和「定位」动作。两者都显示由 Agent 生成的标记，并关联原始 tool call，用于悬停时解释哪个调用产生了修改。
@@ -35,7 +37,9 @@ M1 范围包含节点变更卡、生图任务/结果卡和定位到画布。批�
 
 导航使用 metadata 中记录的 `canvasId` 和稳定 `nodeId`。点击后切换到对应画布并聚焦节点。若目标画布已删除或节点不存在，保持当前对话位置并显示可理解的不可定位状态，不静默跳到其他画布。
 
-新增与修改工具调用提供「撤销」动作，调用 B5 Remote Controller 上对应的 `canvas.undo(canvasId, { author: 'agent', sessionId, callId })`。撤销作用域是原工具调用，不作用于其他 Agent 或人的编辑。任务生成卡不显示撤销，因为生成和费用不能由画布撤销回滚。
+新增与修改工具调用提供「撤销」动作。卡片先调用 CNV 的 `canUndoAgentCall(canvasId, callId)` 查询状态；可撤销时调用独立授权命令 `undoAgentCall(canvasId, callId)`。这两个命令不走 Remote `canvas.undo`，参数不接受 `author`、`sessionId` 或撤销范围。Host 从 `canvasId` 解析主会话，并验证 `callId` 对应该主会话中已记录的 Agent 工具调用，再撤销该调用对应的 Agent 撤销单元。
+
+撤销状态由 CNV 返回，卡片不从 Session 事件自行推断。UndoManager 历史在 Host 内存中，Host 重启后对应调用返回不可撤销状态 `history-cleared`；调用的变更被后续编辑覆盖时返回 `superseded`；调用已撤销时返回 `already-undone`。卡片在这三种状态下禁用按钮并显示对应原因，并在画布状态变化后重新查询。任务生成卡不显示撤销，因为生成和费用不能由画布撤销回滚。
 
 ## 4. 生图任务与结果卡
 
@@ -76,7 +80,7 @@ M1 范围包含节点变更卡、生图任务/结果卡和定位到画布。批�
 - 重启后仅以相同 Session 事件与 `ctx.remote` 状态重建卡片，不触发 `canvas.apply`、`genTasks.create` 或 `mediaDerive`。
 - 状态事件乱序与重复测试确认任务卡只显示一次，采用服务端/持久记录的最新 `statusVersion`。
 - 路由测试覆盖定位成功、画布不存在、节点不存在、回到当前会话画布和焦点节点。
-- 撤销测试确认新增/修改只撤销原 Agent tool call，生成任务卡没有撤销动作。
+- 撤销测试确认 CNV 验证主会话中的已记录 Agent tool call，并且独立授权命令只撤销对应调用；卡片查询 CNV 状态，在 Host 重启、后续编辑覆盖和已撤销时禁用按钮并显示原因。生成任务卡没有撤销动作。
 - 评测记录重复卡片率、unknown/error 回退可理解性、定位成功率和 Session 回放一致率。
 
 ## 7. 依赖与实施
@@ -84,7 +88,7 @@ M1 范围包含节点变更卡、生图任务/结果卡和定位到画布。批�
 | 子任务 | 依赖 |
 |---|---|
 | `tool.call.toolview` keyed slot 与 schema router | B5、Harness UI slots |
-| 新增/修改节点卡和撤销动作 | TOOL-CNV、CNV-2 Remote Controller |
+| 新增/修改节点卡、撤销状态查询与撤销动作 | TOOL-CNV、CNV-2 授权命令与状态查询 |
 | 生图任务卡、媒体缩略图与状态投影 | TOOL-GEN、GEN-1、TSK-1、MED-1 |
 | Session 快照与冷恢复 | Harness tool event projection、B6 delivery receipts |
 
