@@ -43,6 +43,7 @@
 - 已开 Issue #56 通知全体：push 不再跑全仓库类型检查；#52（F6 的 ci job）合并前由各人对改动的包跑 `tsc -b`。**#52 合并后更新并关闭 #56。**
 - 2026-12-13 09:45 巡检：**GitHub Actions 已停止运行**（任务未启动：「recent account payments have failed or your spending limit needs to be increased」），等待产品负责人处理账单；停摆期间按 DECISIONS 用本地 commit-check 代替。#38（F7b）复审后 `/changes` 4 处：deviceId 改为持久化在 hua_meta 中、迁移前备份每个进程只做一次（避免挤掉历史备份）、测试临时目录改用 os.tmpdir、残留的 Error 改为 HuaDbError。已答复 #54（F5）：以 closure.json 为准，闭包根节点要包括 devDependencies、hua/**、脚本与测试使用的包，先提清单 PR 再删。
 - 2026-12-13 仓库改为公开，Actions 恢复，F6 的预算限制已撤回（见 #52 评论）。**分工调整**：B0 只负责方向、工程走向与验收，不写实现代码；F7a 交给 E3（#55 已关闭，分支 `b0/f7a-ids-contracts` 作为起点），`verify-brand` 交给 E1，MED 规格交给 E2。
+- 2026-12-13 11:20 巡检：**#38（F7b `@hua/db`）已合并**（6d15e684）。F7a（#59）是 CNV-1、GEN-1 唯一的前置依赖，已请审查人 E4 优先审完。#44 有新提交，B0 已重新批准，审查人 E2 也已批准，等合并。#52 E1 在修 lint（`bbe35662`），CI 在跑。#60 已补第二轮候选，等 E1 复审。四人都在工作。
 - 2026-12-13 10:50 巡检：#40、#46 已由审查人 E3 合并。B0 批准了 #52 的方向，但合并前要先修掉 main 上已有的 6 个 lint 错误（来自 #39、#47），让 `ci` 变绿，否则合并后所有 PR 都会红；B0 批准了 #59（F7a，审查人 E4），要求 README 写明「读取时拒绝未知字段，新增字段必须和读取兼容一起设计」；对 #60（F5 清单）同意第一轮删 31 个包，要求在 trim-log 中登记第二轮候选（非 Hua 的 bundle、DeepSeek 账号相关包），放在 M1 之后。#38 审查人 E1 已批准，等合并。#44 等 E2 复审。四人都在工作。
 - 2026-12-13 10:20 巡检：互审流程已运转。#40、#44、#46 已按意见修改，B0 已批准方向（#40 的审查人 E3 已批准，等合并；#44 等 E2、#46 等 E3 复审后合并；CNV-2 要把 `undoAgentCall`、`canUndoAgentCall` 加进 CNV 规格）。#52 的审查人 E2 已 `/changes`（CI 角色、job 级 concurrency 等），E1 在改。#38 等 E2 推送 4 处修改，审查人为 E1。四人都在工作。
 - S4（PR #26）已合并：随包分发 LGPL shared 构建，已写入 DECISIONS 与 08 C4。
