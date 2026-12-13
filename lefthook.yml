@@ -44,7 +44,5 @@ pre-merge-commit:
       glob: '.agents/notes/archived/**'
       run: node_modules/.bin/tsx scripts/verify-archived-agent-notes.ts
 
-pre-push:
-  jobs:
-    - name: typecheck
-      run: pnpm run typecheck
+# Hua 开发阶段：push 时不跑全仓库类型检查，由 CI 的 ci job 负责（见 hua/docs/DECISIONS.md 2026-12-13）。
+# 需要时手动执行 pnpm run typecheck。
