@@ -1,18 +1,63 @@
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { executeDefinitionFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ToolCallId, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { createSampleNotesTools, SampleNotesError, SampleNotesService, sampleNotesToolMetadata } from '../src/index.ts'
 import type { SampleNotesPresentation } from '../src/types.ts'
 
-function resultEvent(meta: { presentationMeta: SampleNotesPresentation }, isError = false): SessionEvent {
+function resultEvent(meta: SampleNotesPresentation, isError = false): SessionEvent {
   return {
     type: 'tool/result',
-    seq: 0,
-    data: { turn: 0, step: 0, message: { role: 'tool', toolCallId: brandString<ToolCallId>('call'), content: [], isError }, meta },
-  } as SessionEvent
+    seq: SessionSeq(0),
+    time: 1,
+    data: {
+      turn: 0,
+      step: 0,
+      message: createToolResultMessage({ callId: ToolCallId('call'), content: [], isError }),
+      meta,
+    },
+    surfaceOp: 'append',
+  }
+}
+
+async function createTestAgent(): Promise<{ ctx: Context; agent: Agent }> {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx, { tools: { mode: 'native' } })
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const agent = await harness.create(brandString('sample-notes-test'))
+  return { ctx, agent }
+}
+
+async function invoke(
+  ctx: Context,
+  agent: Agent,
+  tool: ReturnType<typeof createSampleNotesTools>[number],
+  callId: string,
+  args: unknown,
+): Promise<unknown> {
+  const result = await executeDefinitionFixture(ctx, tool, {
+    callId: ToolCallId(callId),
+    name: tool.name,
+    arguments: args,
+    agent,
+    signal: new AbortController().signal,
+  })
+  if (result.isError) throw Object.assign(new Error(result.error.message), { code: result.error.info?.code })
+  return result.value
+}
+
+function recordResult(session: Session, callId: string, presentation: SampleNotesPresentation, isError = false): void {
+  session.append('tool/result', {
+    turn: 0,
+    step: 0,
+    message: createToolResultMessage({ callId: ToolCallId(callId), content: [], isError }),
+    meta: presentation,
+  }, { surfaceOp: 'append' })
 }
 
 describe('sample-notes Host capability', () => {
@@ -32,57 +77,35 @@ describe('sample-notes Host capability', () => {
   })
 
   it('routes add, list, and remove Agent calls through the Host service', async () => {
+    const { ctx, agent } = await createTestAgent()
     const events: SessionEvent[] = []
-    const session = {
-      id: brandString('session-1'),
-      readEvents: async () => events,
-    } as Session
     const service = new SampleNotesService(new Context())
     const [add, list, remove] = createSampleNotesTools(service)
-    const agent = { session } as Agent
-    const invoke = (tool: typeof add, callId: string, args: unknown): Promise<unknown> => tool.execute(args, {
-      callId: brandString<ToolCallId>(callId),
-      name: tool.name,
-      arguments: args,
-      agent,
-      signal: new AbortController().signal,
-      deferContext: () => {},
-      concludeTurn: () => {},
-    } as ToolRunContext)
-
-    const added = await invoke(add!, 'call-add', { text: 'A remembered detail' }) as { action: string; notes: { id: string; text: string }[] }
+    const added = await invoke(ctx, agent, add!, 'call-add', { text: 'A remembered detail' }) as { action: string; notes: { id: string; text: string }[] }
     expect(added).toEqual({ action: 'added', notes: [{ id: 'call-add', text: 'A remembered detail' }] })
-    events.push(resultEvent({ presentationMeta: { version: 1, action: 'added', notes: added.notes } }))
-    const restoredSession = { readEvents: async () => structuredClone(events) } as Session
-    await expect(new SampleNotesService(new Context()).list(restoredSession)).resolves.toEqual(added.notes)
-    await expect(invoke(list!, 'call-list', {})).resolves.toEqual({ action: 'listed', notes: added.notes })
-    await expect(invoke(remove!, 'call-remove', { note_id: 'call-add' })).resolves.toEqual({
+    recordResult(agent.session, 'call-add', { version: 1, action: 'added', notes: added.notes })
+    events.push(resultEvent({ version: 1, action: 'added', notes: added.notes }))
+    await expect(new SampleNotesService(new Context()).list({ readEvents: async () => structuredClone(events) })).resolves.toEqual(added.notes)
+    await expect(invoke(ctx, agent, list!, 'call-list', {})).resolves.toEqual({ action: 'listed', notes: added.notes })
+    await expect(invoke(ctx, agent, remove!, 'call-remove', { note_id: 'call-add' })).resolves.toEqual({
       action: 'removed', notes: [{ id: 'call-add', text: 'A remembered detail' }],
     })
-    events.push(resultEvent({ presentationMeta: { version: 1, action: 'removed', notes: [{ id: 'call-add', text: 'A remembered detail' }] } }))
-    await expect(service.list(session)).resolves.toEqual([])
+    recordResult(agent.session, 'call-remove', { version: 1, action: 'removed', notes: [{ id: 'call-add', text: 'A remembered detail' }] })
+    events.push(resultEvent({ version: 1, action: 'removed', notes: [{ id: 'call-add', text: 'A remembered detail' }] }))
+    await expect(service.list({ readEvents: async () => events })).resolves.toEqual([])
     await expect(new SampleNotesService(new Context()).list({ readEvents: async () => structuredClone(events) })).resolves.toEqual([])
   })
 
   it('returns corrective stable errors for invalid additions and stale removals', async () => {
+    const { ctx, agent } = await createTestAgent()
     const service = new SampleNotesService(new Context())
     const [add, , remove] = createSampleNotesTools(service)
-    const agent = { session: { readEvents: async () => [] } } as Agent
-    const invoke = (tool: typeof add, args: unknown) => tool.execute(args, {
-      callId: brandString<ToolCallId>('error-call'),
-      name: tool.name,
-      arguments: args,
-      agent,
-      signal: new AbortController().signal,
-      deferContext: () => {},
-      concludeTurn: () => {},
-    } as ToolRunContext)
 
-    await expect(invoke(add!, { text: '  ' })).rejects.toMatchObject({
+    await expect(invoke(ctx, agent, add!, 'error-add', { text: '  ' })).rejects.toMatchObject({
       code: 'HUA_SAMPLE_NOTE_INVALID',
       message: expect.stringContaining('1 and 280 characters'),
     })
-    await expect(invoke(remove!, { note_id: 'stale' })).rejects.toMatchObject({
+    await expect(invoke(ctx, agent, remove!, 'error-remove', { note_id: 'stale' })).rejects.toMatchObject({
       code: 'HUA_SAMPLE_NOTE_NOT_FOUND',
       message: expect.stringContaining('sample_note_list'),
     })
@@ -90,13 +113,13 @@ describe('sample-notes Host capability', () => {
 
   it('ignores failed tool calls while rebuilding Session state', async () => {
     const note = { id: 'call-add', text: 'Remember this' }
-    const session = { readEvents: async () => [resultEvent({ version: 1, action: 'added', notes: [note] }, true)] } as Session
+    const session = { readEvents: async () => [resultEvent({ version: 1, action: 'added', notes: [note] }, true)] }
     await expect(new SampleNotesService(new Context()).list(session)).resolves.toEqual([])
   })
 
   it('returns the recorded note when removing a note in the Session log', async () => {
     const note = { id: 'call-add', text: 'Remember this' }
-    const saved = resultEvent({ presentationMeta: { version: 1, action: 'added', notes: [note] } })
+    const saved = resultEvent({ version: 1, action: 'added', notes: [note] })
     await expect(new SampleNotesService(new Context()).remove({ readEvents: async () => [saved] }, note.id)).resolves.toEqual(note)
   })
 
