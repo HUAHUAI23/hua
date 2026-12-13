@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Hua CLD-0 Authentication API
+  title: Hua Auth API
   version: 0.1.0
   description: Proposed desktop device authorization and account endpoints for CLD-0.
 paths:
@@ -174,7 +174,6 @@ components:
           description: Base64url-encoded SHA-256 digest of the desktop-generated verifier. The server applies S256.
     CreateDeviceAuthorizationResponse:
       type: object
-      additionalProperties: false
       required: [device_code, user_code, verify_url, expires_in]
       properties:
         device_code:
@@ -183,13 +182,15 @@ components:
           description: Opaque token identifying this authorization attempt. The server stores only its hash.
         user_code:
           type: string
-          pattern: '^[A-Z0-9-]{6,12}$'
+          pattern: '^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$'
         verify_url:
           type: string
           format: uri
+          description: Base authorization URL. The desktop appends the user_code query parameter before opening it in the browser.
         expires_in:
           type: integer
-          description: Device authorization attempt lifetime in seconds.
+          minimum: 1
+          description: Authorization attempt lifetime in seconds. The M0 service returns 600, and clients use this response value.
     ExchangeAuthorizationCodeRequest:
       type: object
       additionalProperties: false
@@ -217,7 +218,6 @@ components:
           description: Opaque refresh token stored by the desktop in the operating-system keychain.
     TokenSet:
       type: object
-      additionalProperties: false
       required: [token_type, access_token, expires_in, refresh_token, refresh_expires_in]
       properties:
         token_type:
@@ -237,12 +237,10 @@ components:
           const: 7776000
     CurrentAccount:
       type: object
-      additionalProperties: false
       required: [user, account, membership]
       properties:
         user:
           type: object
-          additionalProperties: false
           required: [id, display_name]
           properties:
             id:
@@ -255,7 +253,6 @@ components:
               format: uri
         account:
           type: object
-          additionalProperties: false
           required: [id]
           properties:
             id:
@@ -263,12 +260,11 @@ components:
               format: uuid
         membership:
           type: object
-          additionalProperties: false
           required: [tier]
           properties:
             tier:
               type: string
-              const: free
+              description: Known M0 value is free. Treat an unknown tier as non-free and use the entitlements API for feature access.
     DeviceInfo:
       type: object
       additionalProperties: false
@@ -289,7 +285,6 @@ components:
           maxLength: 100
     ApiError:
       type: object
-      additionalProperties: false
       required: [code, message, retryable]
       properties:
         code:
