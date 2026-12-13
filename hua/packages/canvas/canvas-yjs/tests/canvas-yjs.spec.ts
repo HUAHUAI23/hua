@@ -146,26 +146,57 @@ describe('@hua/canvas-yjs', () => {
     provider.dispose()
   })
 
-  it('skips a corrupt update during recovery and records its sequence', () => {
+  it('stops recovery at a corrupt update and preserves the remaining log from compaction', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
     const canvas = provider.create({ title: 'Canvas' })
-    provider.dispose()
-    const invalidUpdate = Uint8Array.from([255])
+    const original = createTextNodeProjection()
+    provider.transact(canvas.id, origin, [{ kind: 'write_node', node: original }])
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, database.database.read(session => session.get(
+      'SELECT "update" FROM canvas_updates WHERE canvas_id = ? AND seq = ?',
+      [canvas.id, 1],
+    ))?.update as Uint8Array)
+    const storedNode = doc.getMap<Y.Map<unknown>>('nodes').get(original.id)!
+    const storedData = storedNode.get('data') as Y.Map<unknown>
+    const storedText = storedData.get('text') as Y.Text
+    let stateVector = Y.encodeStateVector(doc)
+    doc.transact(() => { storedText.delete(0, storedText.length); storedText.insert(0, 'Middle') }, origin)
+    const middleUpdate = Y.encodeStateAsUpdate(doc, stateVector)
+    stateVector = Y.encodeStateVector(doc)
+    doc.transact(() => { storedText.delete(0, storedText.length); storedText.insert(0, 'Latest') }, origin)
+    const latestUpdate = Y.encodeStateAsUpdate(doc, stateVector)
+    doc.destroy()
     database.database.transaction(session => {
       session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, created_at) VALUES (?, ?, ?, ?, ?)', [
-        canvas.id, 1, invalidUpdate, JSON.stringify(origin), Date.now(),
+        canvas.id, 2, middleUpdate, JSON.stringify(origin), Date.now(),
       ])
+      session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, created_at) VALUES (?, ?, ?, ?, ?)', [
+        canvas.id, 3, latestUpdate, JSON.stringify(origin), Date.now(),
+      ])
+    })
+    provider.dispose()
+    database.database.transaction(session => {
+      session.run('UPDATE canvas_updates SET "update" = ? WHERE canvas_id = ? AND seq = ?', [Uint8Array.from([255]), canvas.id, 2])
     })
     const warnings: unknown[] = []
     const restored = createProvider(database, providers, error => warnings.push(error))
 
-    expect(restored.read(canvas.id)).toMatchObject({ seq: 1, nodes: [], edges: [] })
-    expect(warnings).toHaveLength(1)
+    expect(() => restored.read(canvas.id)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(() => restored.compact(canvas.id)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(warnings).toHaveLength(2)
+    expect(database.database.read(session => session.all('SELECT seq FROM canvas_updates WHERE canvas_id = ? ORDER BY seq', [canvas.id])))
+      .toEqual([{ seq: 1 }, { seq: 2 }, { seq: 3 }])
     restored.dispose()
+
+    const restarted = createProvider(database, providers)
+    expect(() => restarted.read(canvas.id)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(database.database.read(session => session.get('SELECT last_seq FROM canvas_snapshots WHERE canvas_id = ?', [canvas.id])))
+      .toBeUndefined()
+    restarted.dispose()
   })
 
-  it('skips an update with a malformed persisted origin', () => {
+  it('stops recovery at an update with a malformed persisted origin', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
     const canvas = provider.create({ title: 'Canvas' })
@@ -178,8 +209,25 @@ describe('@hua/canvas-yjs', () => {
     const warnings: unknown[] = []
     const restored = createProvider(database, providers, error => warnings.push(error))
 
-    expect(restored.read(canvas.id)).toMatchObject({ seq: 1, nodes: [], edges: [] })
+    expect(() => restored.read(canvas.id)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
     expect(warnings).toHaveLength(1)
+  })
+
+  it('canonicalizes extra runtime origin fields before persistence and recovery', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const canvas = provider.create({ title: 'Canvas' })
+    const extendedOrigin = Object.assign({}, origin, { requestTag: 'transient' })
+    provider.transact(canvas.id, extendedOrigin, [{ kind: 'write_node', node: createTextNodeProjection() }])
+    provider.dispose()
+
+    const restored = createProvider(database, providers)
+    expect(restored.read(canvas.id).seq).toBe(1)
+    expect(database.database.read(session => session.get(
+      'SELECT origin_json FROM canvas_updates WHERE canvas_id = ? AND seq = ?',
+      [canvas.id, 1],
+    ))?.origin_json).toBe(JSON.stringify(origin))
+    restored.dispose()
   })
 })
 

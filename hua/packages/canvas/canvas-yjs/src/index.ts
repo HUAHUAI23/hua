@@ -207,12 +207,15 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
 
   /** Validates and atomically persists a Host transaction before publishing it to the room. */
   transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[]): number {
-    validateOrigin(origin)
+    const canonicalOrigin = normalizeOrigin(origin)
+    if (canonicalOrigin === null) {
+      throw new CanvasError('Canvas update origin is invalid', 'HUA_CANVAS_OP_INVALID')
+    }
     const room = this.getRoom(id)
     const nextDoc = cloneDocument(room.doc)
     const beforeVector = Y.encodeStateVector(nextDoc)
     try {
-      nextDoc.transact(() => applyWrites(nextDoc, writes), origin)
+      nextDoc.transact(() => applyWrites(nextDoc, writes), canonicalOrigin)
       readSnapshot(id, { doc: nextDoc, seq: room.seq, lastActivityAt: room.lastActivityAt })
     } catch (error) {
       nextDoc.destroy()
@@ -230,7 +233,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     try {
       this.#database.transaction(session => {
         session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, created_at) VALUES (?, ?, ?, ?, ?)', [
-          id, seq, update, JSON.stringify(origin), timestamp,
+          id, seq, update, JSON.stringify(canonicalOrigin), timestamp,
         ])
         session.run('UPDATE canvases SET updated_at = ? WHERE id = ?', [timestamp, id])
       })
@@ -332,8 +335,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
             parseStoredOrigin(row.origin_json)
           } catch (error) {
             this.#warn(error)
-            seq = updateSeq
-            continue
+            throw storageError('Canvas update log contains an invalid origin', error)
           }
           const candidate = cloneDocument(doc)
           try {
@@ -345,7 +347,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
           } catch (error) {
             candidate.destroy()
             this.#warn(error)
-            seq = updateSeq
+            throw storageError('Canvas update log contains an invalid Yjs update', error)
           }
         }
       })
@@ -564,14 +566,25 @@ function validateGraph(nodes: readonly CanvasNode[], edges: readonly CanvasEdge[
   for (const node of nodes) visit(node.id)
 }
 
-function validateOrigin(origin: CanvasOrigin): void {
-  const validPerson = origin.author === 'person' && typeof origin.clientId === 'string' && origin.clientId.length > 0
-  const validAgent = origin.author === 'agent' && typeof origin.sessionId === 'string' && origin.sessionId.length > 0 &&
-    typeof origin.callId === 'string' && origin.callId.length > 0
-  const validPlan = origin.author === 'plan' && typeof origin.planRunId === 'string' && origin.planRunId.length > 0
-  if (!validPerson && !validAgent && !validPlan) {
-    throw new CanvasError('Canvas update origin is invalid', 'HUA_CANVAS_OP_INVALID')
+function normalizeOrigin(value: unknown): CanvasOrigin | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const author = getOwnProperty(value, 'author')
+  if (author === 'person') {
+    const clientId = getOwnProperty(value, 'clientId')
+    return typeof clientId === 'string' && clientId.length > 0 ? { author, clientId } : null
   }
+  if (author === 'agent') {
+    const sessionId = getOwnProperty(value, 'sessionId')
+    const callId = getOwnProperty(value, 'callId')
+    return typeof sessionId === 'string' && sessionId.length > 0 && typeof callId === 'string' && callId.length > 0
+      ? { author, sessionId, callId }
+      : null
+  }
+  if (author === 'plan') {
+    const planRunId = getOwnProperty(value, 'planRunId')
+    return typeof planRunId === 'string' && planRunId.length > 0 ? { author, planRunId } : null
+  }
+  return null
 }
 
 function parseStoredOrigin(value: unknown): CanvasOrigin {
@@ -582,35 +595,9 @@ function parseStoredOrigin(value: unknown): CanvasOrigin {
   } catch (error) {
     throw storageError('Canvas update origin is invalid JSON', error)
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw storageError('Canvas update origin is not an object', new TypeError('Expected an object'))
-  }
-  const keys = Object.keys(parsed).sort()
-  const author = getOwnProperty(parsed, 'author')
-  if (author === 'person' && keys.join(',') === 'author,clientId') {
-    const clientId = getOwnProperty(parsed, 'clientId')
-    if (typeof clientId !== 'string' || clientId.length === 0) {
-      throw storageError('Canvas update origin has an invalid client id', new TypeError('Expected a non-empty client id'))
-    }
-    return { author: 'person', clientId }
-  }
-  if (author === 'agent' && keys.join(',') === 'author,callId,sessionId') {
-    const sessionId = getOwnProperty(parsed, 'sessionId')
-    const callId = getOwnProperty(parsed, 'callId')
-    if (typeof sessionId !== 'string' || sessionId.length === 0 ||
-        typeof callId !== 'string' || callId.length === 0) {
-      throw storageError('Canvas update origin has invalid agent identifiers', new TypeError('Expected non-empty session and call ids'))
-    }
-    return { author: 'agent', sessionId, callId }
-  }
-  if (author === 'plan' && keys.join(',') === 'author,planRunId') {
-    const planRunId = getOwnProperty(parsed, 'planRunId')
-    if (typeof planRunId !== 'string' || planRunId.length === 0) {
-      throw storageError('Canvas update origin has an invalid plan run id', new TypeError('Expected a non-empty plan run id'))
-    }
-    return { author: 'plan', planRunId }
-  }
-  throw storageError('Canvas update origin has unsupported fields', new TypeError('Invalid origin fields'))
+  const origin = normalizeOrigin(parsed)
+  if (origin === null) throw storageError('Canvas update origin has invalid fields', new TypeError('Invalid origin fields'))
+  return origin
 }
 
 function getOwnProperty(value: object, key: string): unknown {
