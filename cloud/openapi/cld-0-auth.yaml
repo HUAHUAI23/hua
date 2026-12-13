@@ -1,0 +1,275 @@
+openapi: 3.1.0
+info:
+  title: Hua CLD-0 Authentication API
+  version: 0.1.0
+  description: Proposed desktop device authorization and account endpoints for CLD-0.
+servers:
+  - url: https://api.dev.hua.invalid
+    description: Development endpoint placeholder
+paths:
+  /v1/auth/device:
+    post:
+      operationId: createDeviceAuthorization
+      summary: Start desktop authorization
+      description: Creates a browser authorization attempt bound to a PKCE S256 challenge and desktop instance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDeviceAuthorizationRequest'
+      responses:
+        '201':
+          description: Authorization attempt created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateDeviceAuthorizationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/auth/token:
+    post:
+      operationId: exchangeAuthorizationCode
+      summary: Exchange a browser authorization code
+      description: Exchanges a single-use callback code after verifying its PKCE S256 verifier.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExchangeAuthorizationCodeRequest'
+      responses:
+        '200':
+          description: Desktop tokens issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenSet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/auth/refresh:
+    post:
+      operationId: rotateRefreshToken
+      summary: Rotate desktop tokens
+      description: Invalidates the presented refresh token and returns a replacement token pair.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Replacement desktop tokens issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenSet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/me:
+    get:
+      operationId: getCurrentAccount
+      summary: Get the signed-in account
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current user and account membership
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentAccount'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    BadRequest:
+      description: Request fields are invalid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: Authorization code, PKCE verifier, access token, or refresh token is invalid or expired
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    RateLimited:
+      description: Request rate limit exceeded
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Seconds before a retry may be attempted
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+  schemas:
+    CreateDeviceAuthorizationRequest:
+      type: object
+      additionalProperties: false
+      required: [pkce_challenge, pkce_method, device_info]
+      properties:
+        pkce_challenge:
+          type: string
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: Base64url-encoded SHA-256 digest of the desktop-generated verifier.
+        pkce_method:
+          type: string
+          const: S256
+        device_info:
+          $ref: '#/components/schemas/DeviceInfo'
+    CreateDeviceAuthorizationResponse:
+      type: object
+      additionalProperties: false
+      required: [device_code, user_code, verification_uri, expires_in]
+      properties:
+        device_code:
+          type: string
+          minLength: 32
+          description: Opaque credential identifying this authorization attempt. The server stores only its hash.
+        user_code:
+          type: string
+          pattern: '^[A-Z0-9-]{6,12}$'
+        verification_uri:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+          const: 600
+          description: Authorization attempt lifetime in seconds.
+    ExchangeAuthorizationCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code, pkce_verifier, device_info]
+      properties:
+        code:
+          type: string
+          minLength: 32
+          description: Single-use code delivered to the hua://auth/callback URI after browser authorization.
+        pkce_verifier:
+          type: string
+          minLength: 43
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._~-]{43,128}$'
+        device_info:
+          $ref: '#/components/schemas/DeviceInfo'
+    RefreshTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          minLength: 32
+          description: Opaque refresh credential stored by the desktop in the operating-system keychain.
+    TokenSet:
+      type: object
+      additionalProperties: false
+      required: [token_type, access_token, expires_in, refresh_token, refresh_expires_in, device_id]
+      properties:
+        token_type:
+          type: string
+          const: Bearer
+        access_token:
+          type: string
+          description: Short-lived bearer token. The M0 lifetime is one hour.
+        expires_in:
+          type: integer
+          const: 3600
+        refresh_token:
+          type: string
+          description: Opaque rotating credential. The M0 lifetime is 90 days.
+        refresh_expires_in:
+          type: integer
+          const: 7776000
+        device_id:
+          type: string
+          format: uuid
+    CurrentAccount:
+      type: object
+      additionalProperties: false
+      required: [user, account, membership]
+      properties:
+        user:
+          type: object
+          additionalProperties: false
+          required: [id, display_name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            display_name:
+              type: string
+            avatar_url:
+              type: [string, 'null']
+              format: uri
+        account:
+          type: object
+          additionalProperties: false
+          required: [id]
+          properties:
+            id:
+              type: string
+              format: uuid
+        membership:
+          type: object
+          additionalProperties: false
+          required: [tier]
+          properties:
+            tier:
+              type: string
+              const: free
+    DeviceInfo:
+      type: object
+      additionalProperties: false
+      required: [platform, arch, client_version]
+      properties:
+        platform:
+          type: string
+          enum: [macos, windows, linux]
+        arch:
+          type: string
+          enum: [arm64, x64]
+        client_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: [string, 'null']
+          maxLength: 100
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+          pattern: '^HUA_[A-Z0-9]+_[A-Z0-9_]+$'
+        message:
+          type: string
+        retryable:
+          type: boolean
+        details:
+          type: object
+          additionalProperties: true
