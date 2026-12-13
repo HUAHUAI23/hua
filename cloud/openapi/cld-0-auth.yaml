@@ -3,15 +3,16 @@ info:
   title: Hua CLD-0 Authentication API
   version: 0.1.0
   description: Proposed desktop device authorization and account endpoints for CLD-0.
-servers:
-  - url: https://api.dev.hua.invalid
-    description: Development endpoint placeholder
 paths:
   /v1/auth/device:
     post:
       operationId: createDeviceAuthorization
       summary: Start desktop authorization
-      description: Creates a browser authorization attempt bound to a PKCE S256 challenge and desktop instance.
+      description: Creates a browser authorization attempt bound to a PKCE S256 challenge.
+      parameters:
+        - $ref: '#/components/parameters/ClientPlatform'
+        - $ref: '#/components/parameters/ClientVersion'
+        - $ref: '#/components/parameters/ClientDeviceId'
       requestBody:
         required: true
         content:
@@ -20,7 +21,7 @@ paths:
               $ref: '#/components/schemas/CreateDeviceAuthorizationRequest'
       responses:
         '201':
-          description: Authorization attempt created
+          description: Device authorization attempt created
           content:
             application/json:
               schema:
@@ -34,6 +35,10 @@ paths:
       operationId: exchangeAuthorizationCode
       summary: Exchange a browser authorization code
       description: Exchanges a single-use callback code after verifying its PKCE S256 verifier.
+      parameters:
+        - $ref: '#/components/parameters/ClientPlatform'
+        - $ref: '#/components/parameters/ClientVersion'
+        - $ref: '#/components/parameters/ClientDeviceId'
       requestBody:
         required: true
         content:
@@ -58,6 +63,10 @@ paths:
       operationId: rotateRefreshToken
       summary: Rotate desktop tokens
       description: Invalidates the presented refresh token and returns a replacement token pair.
+      parameters:
+        - $ref: '#/components/parameters/ClientPlatform'
+        - $ref: '#/components/parameters/ClientVersion'
+        - $ref: '#/components/parameters/ClientDeviceId'
       requestBody:
         required: true
         content:
@@ -81,6 +90,10 @@ paths:
     get:
       operationId: getCurrentAccount
       summary: Get the signed-in account
+      parameters:
+        - $ref: '#/components/parameters/ClientPlatform'
+        - $ref: '#/components/parameters/ClientVersion'
+        - $ref: '#/components/parameters/ClientDeviceId'
       security:
         - bearerAuth: []
       responses:
@@ -93,6 +106,31 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 components:
+  parameters:
+    ClientPlatform:
+      name: X-Client-Platform
+      in: header
+      required: true
+      schema:
+        type: string
+        enum: [macos, windows, linux]
+    ClientVersion:
+      name: X-Client-Version
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    ClientDeviceId:
+      name: X-Client-Device-Id
+      in: header
+      required: true
+      description: Stable local UUIDv7 from the desktop database, retained before and after account authorization.
+      schema:
+        type: string
+        format: uuid
+        pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
   securitySchemes:
     bearerAuth:
       type: http
@@ -126,38 +164,33 @@ components:
     CreateDeviceAuthorizationRequest:
       type: object
       additionalProperties: false
-      required: [pkce_challenge, pkce_method, device_info]
+      required: [pkce_challenge]
       properties:
         pkce_challenge:
           type: string
           minLength: 43
           maxLength: 43
           pattern: '^[A-Za-z0-9_-]{43}$'
-          description: Base64url-encoded SHA-256 digest of the desktop-generated verifier.
-        pkce_method:
-          type: string
-          const: S256
-        device_info:
-          $ref: '#/components/schemas/DeviceInfo'
+          description: Base64url-encoded SHA-256 digest of the desktop-generated verifier. The server applies S256.
     CreateDeviceAuthorizationResponse:
       type: object
       additionalProperties: false
-      required: [device_code, user_code, verification_uri, expires_in]
+      required: [device_code, user_code, verify_url, expires_in]
       properties:
         device_code:
           type: string
           minLength: 32
-          description: Opaque credential identifying this authorization attempt. The server stores only its hash.
+          description: Opaque token identifying this authorization attempt. The server stores only its hash.
         user_code:
           type: string
           pattern: '^[A-Z0-9-]{6,12}$'
-        verification_uri:
+        verify_url:
           type: string
           format: uri
         expires_in:
           type: integer
           const: 600
-          description: Authorization attempt lifetime in seconds.
+          description: Device authorization attempt lifetime in seconds.
     ExchangeAuthorizationCodeRequest:
       type: object
       additionalProperties: false
@@ -182,11 +215,11 @@ components:
         refresh_token:
           type: string
           minLength: 32
-          description: Opaque refresh credential stored by the desktop in the operating-system keychain.
+          description: Opaque refresh token stored by the desktop in the operating-system keychain.
     TokenSet:
       type: object
       additionalProperties: false
-      required: [token_type, access_token, expires_in, refresh_token, refresh_expires_in, device_id]
+      required: [token_type, access_token, expires_in, refresh_token, refresh_expires_in]
       properties:
         token_type:
           type: string
@@ -199,13 +232,10 @@ components:
           const: 3600
         refresh_token:
           type: string
-          description: Opaque rotating credential. The M0 lifetime is 90 days.
+          description: Opaque rotating token. The M0 lifetime is 90 days.
         refresh_expires_in:
           type: integer
           const: 7776000
-        device_id:
-          type: string
-          format: uuid
     CurrentAccount:
       type: object
       additionalProperties: false
