@@ -54,6 +54,8 @@ Linux 无显示器时使用 `source hua/scripts/engineer-env.sh E1 >/dev/null &&
 
 加载角色环境后，`dev:desktop` 和 `start:desktop` 使用 `$HUA_HOME/profiles/hua`。默认的 `HUA_MODEL_MODE=mock` 会随 Electron 启停本地模型服务。服务监听 `127.0.0.1`，端口为角色端口段起点加 40（E1 为 3140），可用 `HUA_MOCK_LLM_PORT` 覆盖。选择工作区、新建对话并发送消息，预期收到「这是 Hua 本地 mock 回复。」真实密钥对话由产品负责人在灰度阶段验收。
 
+安装版和 `HUA_MODEL_MODE=real` 启动直接进入 BYOK 欢迎页。已有一个可写模型密钥引用时可从欢迎页保存密钥。首次使用时点击「打开工作区」，在「设置 → 模型」添加供应商、模型与 API 密钥。关于页保留 Harness 的 MIT 许可声明。开发阶段关闭自动更新和强制更新。Windows 卸载会保留 Hua 数据目录。
+
 当前验证结果、失败项与三平台覆盖情况见 [基线报告](baseline-report.md)。F2 接入与 F3 profile 完成后，将在本文补充 Hua 插件开发与启动步骤。
 
 ## 平台验收

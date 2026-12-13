@@ -1,10 +1,10 @@
 /**
- * Render the Windows tray icon with an enlarged whale from `resources/icon-windows.svg`.
+ * Render the Windows tray icon with the Hua glyph from `hua/brand/assets/hua-icon.svg`.
  *
  * The tray shows the icon at 16 logical pixels, so Windows picks one of the
  * bundled bitmaps by display scale. Each size is rasterized from the vector
  * source separately instead of downscaling one large bitmap, which keeps edges
- * crisp at every scale. The committed `resources/tray-windows.ico` is the output;
+ * crisp at every scale. The committed `hua/brand/assets/tray.ico` is the output;
  * rerun `pnpm run render:tray-icon` in `apps/desktop` after changing the vector source.
  */
 
@@ -18,8 +18,8 @@ export const TRAY_ICON_SIZES = [16, 20, 24, 32, 40, 48, 64] as const
 
 /** Vector source and committed output of the tray icon. */
 export const TRAY_ICON_PATHS = {
-  source: fileURLToPath(new URL('../resources/icon-windows.svg', import.meta.url)),
-  output: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)),
+  source: fileURLToPath(new URL('../../../hua/brand/assets/hua-icon.svg', import.meta.url)),
+  output: fileURLToPath(new URL('../../../hua/brand/assets/tray.ico', import.meta.url)),
 } as const
 
 /** Coordinate space of the vector source; sharp's SVG density is scaled against it. */
@@ -101,8 +101,8 @@ export async function renderTrayIconEntries(svg: Buffer, sizes: readonly number[
   const source = svg.toString('utf8')
   const glyph = '<g id="tray-glyph"'
   if (!source.includes(glyph)) throw new Error('tray icon: SVG requires a tray-glyph group')
-  // Scale around the application tile center, retaining its background and the whale's aspect ratio.
-  const tray = Buffer.from(source.replace(glyph, `${glyph} transform="translate(552 544) scale(1.2) translate(-552 -544)"`))
+  // Scale around the application tile center, retaining its background and the glyph’s aspect ratio.
+  const tray = Buffer.from(source.replace(glyph, `${glyph} transform="translate(512 512) scale(1.2) translate(-512 -512)"`))
   return Promise.all(sizes.map(async size => ({
     size,
     png: await sharp(tray, { density: SOURCE_DENSITY * size / SOURCE_EDGE }).resize(size, size).png().toBuffer(),

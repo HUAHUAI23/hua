@@ -26,7 +26,7 @@ export async function createUpdateServer() {
     const selectedGate = gate
     response.setHeader('Cache-Control', 'no-store')
     void (async () => {
-      if (path === '/api/v0/check_client_update') {
+      if (path === '/v1/client/update-policy') {
         response.setHeader('Content-Type', 'application/json')
         if (policyMode === 'stall') return
         if (policyMode === 'failure') { response.writeHead(503).end('{"code":500}'); return }

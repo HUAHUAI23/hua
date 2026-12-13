@@ -42,12 +42,12 @@ afterEach(async () => { await auth.dispose() })
 it('shares an isolated memory Session with policy fetches, without opening a login automatically', async () => {
   expect(native.partition.mock.calls[0]![0]).toMatch(/^dsh-policy-auth-/)
   expect(native.create).not.toHaveBeenCalled()
-  await auth.request('https://policy.example.com/api/v0/check_client_update?scenario=manual', { credentials: 'omit', redirect: 'follow' })
-  expect(browserSession.fetch).toHaveBeenCalledWith('https://policy.example.com/api/v0/check_client_update?scenario=manual',
+  await auth.request('https://policy.example.com/v1/client/update-policy?scenario=manual', { credentials: 'omit', redirect: 'follow' })
+  expect(browserSession.fetch).toHaveBeenCalledWith('https://policy.example.com/v1/client/update-policy?scenario=manual',
     { credentials: 'include', redirect: 'error', cache: 'no-store' })
-  await expect(auth.request('https://other.example.com/api/v0/check_client_update')).rejects.toThrow('disallowed')
+  await expect(auth.request('https://other.example.com/v1/client/update-policy')).rejects.toThrow('disallowed')
   await expect(auth.request('https://policy.example.com/other')).rejects.toThrow('disallowed')
-  await expect(auth.request('https://user:secret@policy.example.com/api/v0/check_client_update')).rejects.toThrow('disallowed')
+  await expect(auth.request('https://user:secret@policy.example.com/v1/client/update-policy')).rejects.toThrow('disallowed')
   expect(browserSession.fetch).toHaveBeenCalledTimes(1)
 })
 
@@ -173,5 +173,5 @@ it('awaits cleanup, closes pending login and refuses work after disposal', async
   await disposal
   expect(browserSession.clearStorageData).toHaveBeenCalledOnce()
   await expect(auth.login()).resolves.toBe('cancelled')
-  await expect(auth.request('https://policy.example.com/api/v0/check_client_update')).rejects.toThrow('disallowed')
+  await expect(auth.request('https://policy.example.com/v1/client/update-policy')).rejects.toThrow('disallowed')
 })

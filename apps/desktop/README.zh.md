@@ -336,7 +336,7 @@ UI 切换期间，选择器显示待应用选项和加载指示；失败时恢�
 
 | 解析后的策略字段 | 含义与默认值 |
 |---|---|
-| `origin` | 必填 HTTPS API 源站，不含凭据、路径、查询或片段；请求使用 `/api/v0/check_client_update` |
+| `origin` | 必填 HTTPS API 源站，不含凭据、路径、查询或片段；请求使用 `/v1/client/update-policy` |
 | `allowedPageOrigins` | 非空的精确 HTTPS 源站数组；打包时默认只包含所选 API 源站；不隐含子域名或其他端口 |
 | `authentication` | 打包时测试环境选择 `feishu-test`，正式环境选择 `anonymous`；未打包开发模式默认为 `anonymous` |
 | `allowedAuthOrigins` | 测试鉴权必填的非空 HTTPS 登录文档源站数组；正式环境禁止配置 |

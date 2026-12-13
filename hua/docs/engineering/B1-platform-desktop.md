@@ -55,7 +55,7 @@ $HUA_HOME/profiles/hua ── hua-base bundle ──▶ harness 插件（去掉 
 ### 5.1 让基线代码的改动面最小
 
 - **品牌集中在一个文件**：上游代码中散落的产品名、appId、协议、目录名，统一改为从 `brand.json` 读取（一次性改动）。以后改名只需要改一个文件。
-- **能替换的不修改**：账号、遥测、远程配置等插件，在 bundle 中停用并用 Hua 插件替换；只有 Electron 壳内部写死的端点（例如强制更新策略的 `/api/v0/check_client_update`、账号后端、内嵌平台页）才改源码。
+- **能替换的不修改**：账号、遥测、远程配置等插件，在 bundle 中停用并用 Hua 插件替换；只有 Electron 壳内部写死的端点（例如强制更新策略、账号后端、内嵌平台页）才改源码。
 - **不同步上游**（ADR-0014）：改动面最小的目的是保持架构稳定、便于理解；查看全部改动用 `git diff base/dsh-0.2.3-alpha.4 main`。官方仓库只作参考，严重安全问题人工移植。
 
 ### 5.2 profile 与功能开关
@@ -84,6 +84,7 @@ $HUA_HOME/profiles/hua ── hua-base bundle ──▶ harness 插件（去掉 
 
 ### 5.6 更新
 
+- M0 通过 `brand.json` 关闭自动更新与强制更新。
 - 客户端：electron-updater 使用 generic provider，指向自有 CDN；支持 stable 和 beta 两个渠道。
 - 强制更新策略：调用 B8 的 `GET /v1/client/update-policy`（替换上游写死的端点）。
 - 退出与更新前的「有任务在跑」确认框，沿用 harness 已有的实现；B3 的 genTasks 需要把运行中的任务上报给它（接口：harness 的 `workspace/session-activity` 或等价机制，M2 确定）。

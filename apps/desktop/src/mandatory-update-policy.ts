@@ -3,6 +3,7 @@
 import { valid } from 'semver'
 import type { AccountClientMetadata } from '@deepseek-ai/dsh-deepseek-account'
 import { platformClientHeaders } from '@deepseek-ai/dsh-deepseek-account/client-metadata'
+import { brand } from './brand.ts'
 
 /** Installed release identity; no field is supplied by a renderer. */
 export interface DesktopPolicyIdentity {
@@ -190,7 +191,7 @@ export class DesktopMandatoryUpdatePolicy {
       const timeout = setTimeout(() => { controller.abort() }, this.config.timeoutMs)
       this.setState({ ...this.current, checking: true })
       try {
-        const url = new URL('/api/v0/check_client_update', this.config.origin)
+        const url = new URL(brand.updatePolicyPath, this.config.origin)
         url.searchParams.set('scenario', scenario)
         const response = await this.request(url, { headers: this.requestHeaders(channel), signal: controller.signal,
           credentials: this.config.authentication === 'feishu-test' ? 'include' : 'omit', cache: 'no-store', redirect: 'error' })

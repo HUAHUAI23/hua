@@ -18,6 +18,12 @@
 - id: desktop-product-telemetry
   disabled: true
 
+- id: ui-settings-account
+  disabled: true
+
+- id: ui-account-notifications
+  disabled: true
+
 - insert:
     - id: hua-db
       name: '@hua/db'

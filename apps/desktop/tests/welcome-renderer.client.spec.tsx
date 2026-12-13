@@ -6,16 +6,17 @@ import { Welcome } from '../src/client/WelcomePage.tsx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
-import type { WelcomeSaveResult, WelcomeNotice } from '../src/welcome-api.ts'
+import type { WelcomeApi, WelcomeSaveResult, WelcomeNotice } from '../src/welcome-api.ts'
 
 const html = readFileSync(join(import.meta.dirname, '../renderer/welcome.html'), 'utf8')
 afterEach(cleanup)
 
-function mount(language = 'zh-CN', takeNotice = vi.fn<() => Promise<WelcomeNotice | undefined>>().mockResolvedValue(undefined)) {
+function mount(language = 'zh-CN', takeNotice = vi.fn<() => Promise<WelcomeNotice | undefined>>().mockResolvedValue(undefined), presentation: Pick<WelcomeApi, 'byokOnly' | 'keyAvailable'> = {}) {
   cleanup()
   const stopAccount = vi.fn()
   const api = {
     takeNotice,
+    ...presentation,
     analytics: vi.fn(async (_event: string, _attributes: object) => {}),
     analyticsEnabled: async () => true,
     onAccountState: vi.fn((_listener: (state: AccountView) => void) => stopAccount),
@@ -46,6 +47,16 @@ function mount(language = 'zh-CN', takeNotice = vi.fn<() => Promise<WelcomeNotic
   }
   return { document, api, input, button, enterKey, submit, copy, unmount: mounted.unmount, stopAccount }
 }
+
+it('opens the workspace from the Hua setup page without sign-in or a preconfigured provider', async () => {
+  const view = mount('en', undefined, { byokOnly: true, keyAvailable: false })
+  expect(screen.getByRole('heading', { name: view.api.messages.welcomeConfigureTitle })).toBeDefined()
+  expect(view.input.closest('[hidden]')).not.toBeNull()
+  expect(view.api.onAccountState).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: view.api.messages.welcomeSignIn })).toBeNull()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: view.api.messages.welcomeOpenWorkspace })) })
+  expect(view.api.skip).toHaveBeenCalledOnce()
+})
 
 describe('desktop welcome presentation', () => {
   it.each(['zh-CN', 'en'])('renders the %s entry and API-key step', async (language) => {

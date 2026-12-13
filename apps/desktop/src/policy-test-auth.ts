@@ -1,3 +1,5 @@
+import { brand } from './brand.ts'
+
 /** Isolated, process-lifetime Feishu cookies for explicitly configured test policy requests. */
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, session } from 'electron'
@@ -54,7 +56,7 @@ export class DesktopPolicyTestAuth {
    */
   readonly request: typeof fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
-    if (this.disposed || url.origin !== this.origin || url.pathname !== '/api/v0/check_client_update'
+    if (this.disposed || url.origin !== this.origin || url.pathname !== brand.updatePolicyPath
       || url.username !== '' || url.password !== '') {
       return Promise.reject(new Error('desktop policy: disallowed authenticated request'))
     }

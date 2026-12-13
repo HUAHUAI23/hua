@@ -1,0 +1,18 @@
+{
+  "productName": "Hua",
+  "appId": "ai.hua.desktop",
+  "protocol": "hua",
+  "dataDirectory": ".hua",
+  "dataEnvironmentVariable": "HUA_HOME",
+  "profile": "hua",
+  "artifactName": "hua",
+  "byokOnly": true,
+  "updatesEnabled": false,
+  "updatePolicyPath": "/v1/client/update-policy",
+  "assets": {
+    "icon": "hua/brand/assets/hua-icon.png",
+    "iconSvg": "hua/brand/assets/hua-icon.svg",
+    "tray": "hua/brand/assets/tray.ico"
+  },
+  "licenseNotice": "Based on DeepSeek Harness under the MIT License. Copyright (c) 2026 DeepSeek."
+}
