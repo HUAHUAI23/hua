@@ -52,7 +52,7 @@ M1 暴露 `generate_image` 与 `media_view`。依赖 B3 的 ModelSpec、`generat
 
 参数为 `{ mediaId: MediaObjectId, frameTimesMs?: number[] }`。图片省略时间参数，使用 `ctx.mediaStore` 获取受支持的模型输入引用。视频必须给出时间点，或由经过 Config 验证的抽帧策略产生有限的帧请求。参数数量、时间范围和输入时长由 `ctx.mediaDerive` 校验并限流；不得扫描整段视频或把原始视频字节放进 Session。
 
-工具调用 `ctx.mediaStore` 读取 MIME、尺寸与稳定媒体 ID，调用 `ctx.mediaDerive` 读取缓存或生成视频帧，再把结果登记为 attachment，并在同一次持久化 tool result 中放入 `{ type: 'image', attachment: ImageAttachmentRef }`。禁止 base64、绝对路径和易过期的文件 URL。若当前模型不支持对应模态，返回 `HUA_MEDIA_MODALITY_UNSUPPORTED` 与支持的查看方式，不声称已看过内容。
+工具调用 `ctx.mediaStore` 读取 MIME、尺寸与稳定媒体 ID，调用 `ctx.mediaDerive` 读取缓存或生成视频帧，再将图像字节交给 `ctx.attachments.saveImages` 持久保存并取得 `ImageAttachmentRef`。工具结果通过 `{ type: 'image', attachment: ImageAttachmentRef }` 放入同一次持久化 tool result。`ImageBlock` 定义见 `packages/llm/llm/src/types.ts`；工具结果图片引用的已有处理见 `packages/core/tool-registry-ptc/src/program-images.ts`。`ImageAttachmentRef` 与附件持久化接口分别见 `packages/attachment/attachment/src/types.ts` 和 `packages/attachment/attachment/src/index.ts`。附件服务的 Host provider 拥有不可变字节，工具只使用 `ctx.attachments` 服务定义，不实现或删除 provider 数据。禁止 base64、绝对路径和易过期的文件 URL。若当前模型不支持对应模态，返回 `HUA_MEDIA_MODALITY_UNSUPPORTED` 与支持的查看方式，不声称已看过内容。
 
 模型正文包含媒体 ID、类型、尺寸、视频帧时间点与可重建的多模态内容引用，不包含媒体字节的文本编码。`presentationMeta` 使用 `hua.media-view.v1`，保存 media ID、MIME、宽高、时长、缩略图 URL 的可再生成资源键以及抽取帧的派生 media ID 与时间点。Client 按 B2 媒体 URL 规则加载缩略图，不保存 URL 凭据。
 
@@ -75,7 +75,7 @@ M1 暴露 `generate_image` 与 `media_view`。依赖 B3 的 ModelSpec、`generat
 
 ## 6. Session、预算与工具卡片
 
-`generate_image` 的 tool call、approval 事件、已记录的工具结果、job/task ID 和通知 source 共同构成恢复事实。`media_view` 的模型可见图片引用通过持久化 tool result 或经批准的 Session attachment 记录；如果 Harness 无法持久化这类结果，就不能在请求中向模型发送该内容。
+`generate_image` 的 tool call、approval 事件、已记录的工具结果、job/task ID 和通知 source 共同构成恢复事实。`media_view` 的每个模型可见 `ImageAttachmentRef` 都由附件 provider 在 `tool/result` 事件写入前持久化；该事件保留 `ImageBlock` 和引用，Session 恢复后可以从同一引用读取附件而不再调用 `mediaStore` 或 `mediaDerive`。`ctx.attachments` 服务定义由 Host composition root 装配 provider；`@deepseek-ai/dsh-attachment-local` 是本地 provider，负责不可变字节的持久存储与读取。媒体工具只调用服务定义，不实现 provider、删除引用或拥有附件字节。附件可以被 fork 或恢复的 Session 共享，provider 不在单个 Session 删除时删除附件；引用感知的垃圾回收尚未启用，保留与回收策略由 provider 管理。该附件引用规则见 `packages/attachment/attachment/README.md`。
 
 图片媒体与视频帧都用 `mediaStore` 的稳定 ID 和派生记录管理。UI metadata 仅引用媒体 ID，Web 通过 Host `WebResourceRoute` 生成同源媒体 URL。每种 metadata schema 都带版本；客户端对未知版本回退到普通工具结果。
 
@@ -87,7 +87,7 @@ M1 暴露 `generate_image` 与 `media_view`。依赖 B3 的 ModelSpec、`generat
 - policy 测试证明未审批、被拒绝、超预算、估价异常时 `genTasks.create` 调用次数为零；通过审批后恰好创建一次且使用 `<sessionId>:<callId>`。
 - mock 任务测试证明立即返回、job 关联、settled 后唤醒与 Session 回放不重发任务；unknown 状态重启后不自动重试。
 - B3 service parity 测试证明任务草稿、估价与实际节点字段一致，工具不复制映射逻辑。
-- `media_view` 测试覆盖图片、视频多帧、越界时间、空帧、媒体丢失、派生取消和模型模态不支持；Session 回放还原媒体引用且不重新派生。
+- `media_view` 测试覆盖图片、视频多帧、越界时间、空帧、媒体丢失、派生取消和模型模态不支持；重开 Session 后从已记录的 `ImageBlock` 解析附件，且不重新调用 `mediaStore` 或 `mediaDerive`。
 - 工具卡片 snapshot 覆盖审批前、任务运行中、成功、失败和 unknown，所有展示数据来自已记录的 metadata 与服务事件。
 - Mock 评测覆盖「按生图节点生成图片」和「查看指定图片/视频帧」，断言不调用真实模型、不把长媒体内容复制到文本、不在审批前产生外部调用。
 
@@ -96,6 +96,6 @@ M1 暴露 `generate_image` 与 `media_view`。依赖 B3 的 ModelSpec、`generat
 ## 8. 未决接口
 
 - B3/E2 在 GEN-1 定义 `generation.fromCanvasNode`，从生图节点构造已校验 TaskDraft，并确保任务 `origin` 保留 `canvas_node` 和 Agent Session；本规格仅引用该接口。
-- 媒体结果通过 attachment 进入已记录的 tool result。首个实现任务验证 `llm-pi-ai` 会将 tool result 中的 image block 转换为厂商多模态格式。若适配器只接受 user message 图片或验证失败，先向 B0 汇报，不修改 Harness 核心层。
+- 媒体结果使用 `ctx.attachments.saveImages` 创建持久附件，并随 `tool/result` 记录 `{ type: 'image', attachment: ImageAttachmentRef }`。附件由 Host composition root 挂载的 `ctx.attachments` provider 存储和读取；Session 保留引用，provider 保留共享附件，媒体工具不负责删除。首个实现任务验证 `llm-pi-ai` 会将 tool result 中的 image block 转换为厂商多模态格式。若适配器只接受 user message 图片或验证失败，先向 B0 汇报，不修改 Harness 核心层。
 - B3 确认估价、任务提交和 approval decision 之间可锁定相同 `ValidatedTask`，审批批准后不会因模型或参数重选而改变实际请求。
 - 视频帧时间数上限、MIME 范围与派生失败错误码由 B2 `mediaDerive` 的 Config 与 Service Definition 定义，本规格引用该配置。
