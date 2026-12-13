@@ -1,6 +1,6 @@
 # F5 第一轮瘦身清单（草稿）
 
-生成命令：`node hua/scripts/closure.mjs`。清单来自当前 `pnpm-workspace.yaml`，不是早期估算。当前工作区 471 个包，闭包 430 个，待删包 31 个，保留但需后续复核的实验/测试包 81 个。
+生成命令：`node hua/scripts/closure.mjs`。清单来自当前 `pnpm-workspace.yaml`，不是早期估算。当前工作区 472 个包，闭包 431 个，待删包 31 个，保留但需后续复核的实验/测试包 81 个。根节点包含现有 Hua 工作区包 `@hua/db`。
 
 ## 根节点
 

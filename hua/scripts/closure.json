@@ -1392,6 +1392,16 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@hua/db",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/foundation/db is a Hua workspace package"
+    },
+    {
       "name": "@hua/hello",
       "sections": [
         "dependencies",
@@ -1422,8 +1432,8 @@
       "reason": "hua/packages/client/ui-hello is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 471,
-  "reachablePackageCount": 430,
+  "workspacePackageCount": 472,
+  "reachablePackageCount": 431,
   "removablePackageCount": 31,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
@@ -1454,6 +1464,10 @@
     {
       "name": "@hua/ui-hello",
       "path": "hua/packages/client/ui-hello"
+    },
+    {
+      "name": "@hua/db",
+      "path": "hua/packages/foundation/db"
     },
     {
       "name": "@hua/hello",
