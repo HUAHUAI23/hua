@@ -1,12 +1,20 @@
 {
-  "compilerOptions": { "composite": true },
+  "compilerOptions": {
+    "composite": true
+  },
   "files": [],
   "references": [
     {
       "path": "packages/foundation/db"
     },
     {
+      "path": "packages/foundation/contracts"
+    },
+    {
       "path": "packages/foundation/hello"
+    },
+    {
+      "path": "packages/foundation/ids"
     }
   ]
 }
