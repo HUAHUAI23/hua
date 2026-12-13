@@ -117,6 +117,8 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 已安装的平台内容（提示词包、模板） | hua.db + 本地缓存文件 | — 只备份安装清单，恢复时重新下载 |
 | 媒体原件 | 媒体文件 + `media_objects`、`media_refs` | ✅ 被引用的原件；回收站中的不备份（第 9 节） |
 | 媒体派生文件 | `media-derived/` + `media_derivations` | — 可重新生成 |
+| 本机运行态媒体引用 | hua.db `media_runtime_refs` | — 生成任务等仅在本机有效的引用，不进入云空间备份 |
+| 本机媒体状态 | hua.db `media_local_state` | — 每台设备的可用性检查与未引用计时，不进入云空间备份 |
 | Agent 会话 | harness Session（JSONL） | ✅ 默认开启，可在设置中关闭 |
 | 对话附件 | 媒体文件（与媒体同一套存储） | ✅ 随会话 |
 | BYOK 密钥、refresh token | 系统钥匙串 | — **永不上传** |
