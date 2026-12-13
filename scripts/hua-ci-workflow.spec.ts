@@ -32,7 +32,7 @@ function steps(workflowValue: RecordValue, name: string): RecordValue[] {
 }
 
 describe('Hua CI workflows', () => {
-  it('runs repository checks and an Electron startup smoke on every Linux pull request', () => {
+  it('runs changed-file tests and repository checks on Linux pull requests', () => {
     const ci = workflow('.github/workflows/hua-pr-checks.yml')
     const triggers = record(ci.on, 'Hua CI triggers')
     expect(triggers).toHaveProperty('pull_request')
@@ -44,11 +44,28 @@ describe('Hua CI workflows', () => {
 
     const commands = steps(ci, 'ci').map(step => step.run).filter((run): run is string => typeof run === 'string')
     const commandText = commands.join(' ')
-    for (const script of ['build:artifacts', 'build:check', 'run lint', 'run test', 'test:snapshot']) {
+    for (const script of ['build:artifacts', 'build:check', 'run lint', 'run test --changed "$PR_BASE_SHA"', 'verify-']) {
       expect(commandText).toContain(script)
     }
     expect(commandText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
+    expect(commandText).not.toContain('test:snapshot')
+    expect(commandText).not.toContain('ci-smoke-desktop.sh')
+    expect(job(ci, 'ci')['timeout-minutes']).toBe(30)
+    expect(steps(ci, 'ci').some(step => step.uses === 'actions/checkout@v4'
+      && record(step.with, 'checkout settings')['fetch-depth'] === 0)).toBe(true)
+  })
+
+  it('runs full tests, replay, and the Electron smoke on main and nightly', () => {
+    const full = workflow('.github/workflows/hua-full-checks.yml')
+    const triggers = record(full.on, 'full check triggers')
+    expect(record(triggers.push, 'main push').branches).toEqual(['main'])
+    expect(Array.isArray(triggers.schedule)).toBe(true)
+    const commands = steps(full, 'full-checks').map(step => step.run).filter((run): run is string => typeof run === 'string')
+    const commandText = commands.join(' ')
+    expect(commandText).toContain('pnpm run test --maxWorkers')
+    expect(commandText).toContain('test:snapshot')
     expect(commandText).toContain('xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh')
+    expect(commandText).not.toContain('--changed')
   })
 
   it('builds each unsigned platform package on dispatch, nightly, and desktop changes', () => {

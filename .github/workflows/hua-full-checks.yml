@@ -1,0 +1,43 @@
+name: hua-full-checks
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '53 2 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  full-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DSH_GATE_CONCURRENCY: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Build and check TypeScript
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:check
+      - name: Test
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test --maxWorkers 2 --exclude scripts/ci-workflow.spec.ts
+      - name: Replay sessions
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test:snapshot --maxWorkers 2
+      - name: Prepare Electron sandbox and display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64
+          sudo chown root:root apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
+      - name: Smoke test Electron
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh
