@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { Surface, type Actions } from './surface.tsx'
+import { Surface } from './surface.tsx'
+import type { Actions } from './sync.ts'
 
 const en = {
   add: 'Add text', title: 'Text', fit: 'Fit view', loading: 'Opening canvas…',

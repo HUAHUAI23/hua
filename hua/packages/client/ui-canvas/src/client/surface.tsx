@@ -2,19 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type NodeProps, type ReactFlowInstance, type NodeChange } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
-import type { CanvasAck, CanvasDelta, CanvasEdit, CanvasFrame } from '@hua/canvas-yjs/types'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasEdit } from '@hua/canvas-yjs/types'
 import { Mirror, type Card, type Graph } from './mirror.ts'
+import { synchronize, type Actions } from './sync.ts'
 import { Overview } from './overview.tsx'
 import css from './surface.module.css'
-
-export interface Actions {
-  snapshot(id: CanvasId, vector: string): Promise<RemoteResult<CanvasDelta>>
-  follow(id: CanvasId, seq: number, signal: AbortSignal): RemoteStreamHandle<CanvasFrame, CanvasAck>
-  edit(id: CanvasId, edit: CanvasEdit): Promise<RemoteResult<number>>
-  onReset(listener: () => void): () => void
-}
 
 const nodeTypes = {
   card: ({ data, selected }: NodeProps<Card>) => <article className={css.card} data-selected={selected}>
@@ -49,37 +41,22 @@ export function Surface({ canvasId, actions, t }: Props) {
         setSmall(view.zoom < 0.45)
       }
       confirmed.current = next
-      setGraph(next)
-    }
-    const run = async (signal: AbortSignal) => {
-      try {
-        while (!signal.aborted) {
-          const result = await actions.snapshot(canvasId, mirror.vector())
-          signal.throwIfAborted()
-          if (!result.ok) throw new Error(result.error.message)
-          publish(mirror.receive(result.value, true))
-          setOffline(false)
-          const stream = actions.follow(canvasId, mirror.seq, signal)
-          try {
-            for await (const frame of stream) {
-              signal.throwIfAborted()
-              if (frame.seq !== mirror.seq + 1) break
-              const update = Uint8Array.from(atob(frame.update), char => char.charCodeAt(0))
-              publish(mirror.receive({ seq: frame.seq, update }))
-              stream.send({ appliedSeq: frame.seq })
-            }
-          } finally {
-            stream.dispose()
-          }
-        }
-      } catch {
-        if (!signal.aborted) setOffline(true)
-      }
+      setGraph(old => {
+        if (!old) return next
+        const local = new Map(old.nodes.filter(node => node.dragging || node.selected).map(node => [node.id, node]))
+        if (!local.size) return next
+        return { ...next, nodes: next.nodes.map(node => {
+          const prior = local.get(node.id)
+          if (!prior) return node
+          return prior.dragging ? { ...node, position: prior.position, dragging: true, selected: prior.selected === true }
+            : { ...node, selected: true }
+        }) }
+      })
     }
     reconnect.current = () => {
       current?.abort()
       current = new AbortController()
-      void run(current.signal)
+      void synchronize(actions, canvasId, mirror, current.signal, publish, setOffline)
     }
     const unsubscribe = actions.onReset(reconnect.current)
     reconnect.current()
@@ -90,7 +67,7 @@ export function Surface({ canvasId, actions, t }: Props) {
     }
   }, [canvasId, actions])
 
-  const edit = async (operation: CanvasEdit) => {
+  const edit = useCallback(async (operation: CanvasEdit) => {
     setSaving(true)
     setFailed(false)
     try {
@@ -103,19 +80,18 @@ export function Surface({ canvasId, actions, t }: Props) {
     } finally {
       setSaving(false)
     }
-  }
+  }, [actions, canvasId])
   const changes = useCallback((items: NodeChange<Card>[]) => {
     setGraph(old => old && { ...old, nodes: applyNodeChanges(items, old.nodes) })
-  }, [])
+    const positions = items.flatMap(item => item.type === 'position' && item.dragging === false && item.position
+      ? [{ id: item.id, ...item.position }] : [])
+    if (positions.length) void edit({ op: 'move', positions })
+  }, [edit])
   const init = useCallback((instance: ReactFlowInstance<Card>) => { flow.current = instance }, [])
   const moved = useCallback((_: unknown, view: { zoom: number }) => {
     setSmall(view.zoom < 0.45)
   }, [])
   const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom) }, [])
-  const dragStop = useCallback((_: unknown, node: Card, movedNodes: Card[]) => {
-    const positions = (movedNodes.length ? movedNodes : [node]).map(({ id, position }) => ({ id, ...position }))
-    void edit({ op: 'move', positions })
-  }, [actions, canvasId])
   const fit = () => {
     if (!graph?.nodes.length || !area.current) return
     const { clientWidth, clientHeight } = area.current
@@ -127,7 +103,7 @@ export function Surface({ canvasId, actions, t }: Props) {
     {graph && <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
       nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
       deleteKeyCode={null} nodesDraggable={!disabled} onNodesChange={changes} onInit={init} onMove={moved}
-      onMoveEnd={stopped} onNodeDragStop={dragStop}>
+      onMoveEnd={stopped}>
       {overview && <Overview nodes={graph.nodes} edges={graph.edges} />}
     </ReactFlow>}
     <div className={css.controls}>
