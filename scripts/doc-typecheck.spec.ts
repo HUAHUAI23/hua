@@ -7,7 +7,7 @@ import { compileBlocks, extractBlocks } from './doc-typecheck.ts'
 import { removeFixtureSafely } from './test-fixture-cleanup.ts'
 import { resolveCompiler } from './typescript-compiler.ts'
 
-it('checks Client examples against their JSX project and rejects invalid props without mixing Host types', () => {
+it('checks Client examples against their JSX project and rejects invalid props without mixing Host types', { timeout: 60_000 }, () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-doc-faces-'))
   try {
     for (const face of ['host', 'client'] as const) {

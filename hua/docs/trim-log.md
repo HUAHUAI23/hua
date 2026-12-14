@@ -299,3 +299,7 @@
 第二个 PR 才删除包和目录。每组删除后运行 `pnpm run build:artifacts` 与相关聚焦测试，同步清理 workspace、tsconfig、vitest、policy、workflow 和文档引用。
 
 Python SDK 目录删除后，Harness 根目录规则中关于两个 SDK 同步更新期望输出的要求不适用于 Hua。执行删除 PR 时提醒 B0 在 `hua/AGENTS.md` 补充说明。
+
+## 2026-12-14 · F6 工作流与发布残留（#84）
+
+移除只读取上游 CI、预览、桌面分发与自托管工作流的测试和 ci-compatible-toolcache.mjs。保留桌面闭包内的 desktop-publisher、发布预检、rollout 及 CUA 载荷测试，仅移除其中依赖已删除 YAML 的用例。客户端构建变量检查覆盖 Hua 三个工作流。
