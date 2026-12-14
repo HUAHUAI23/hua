@@ -99,10 +99,10 @@ harness 的构建只扫描 `vendor/*` 和 `packages/*/*`（`tsdown.config.ts`、
 | 项 | 位置 | 处理 |
 |---|---|---|
 | 产品名、appId、协议名 `dsh://` → `hua://` | `electron-builder.config.mjs`、`src/main.ts` 等 | 改为 D3 确定的值（未确定前用临时值） |
-| 数据目录 `DSH_HOME` / `~/.dsh` | `src/paths.ts` 等 | 改为 `HUA_HOME` / `~/.hua`；**不能与已安装的 DeepSeek Harness 共用目录** |
+| 数据目录 `DSH_HOME` / `~/.dsh` | `src/paths.ts` 等 | 改为 `HUA_HOME` / `~/.hua`；Windows 默认 `%APPDATA%/Hua`，Harness 运行时数据写入 Hua 目录下的 `dsh/` |
 | 界面文案（79 处「DeepSeek Harness」） | locale 文件、`src/` | 全部替换 |
-| 图标、托盘图标 | `resources/` | 使用临时图标 |
-| 自动更新、强制更新 | `mandatory-update-policy.ts`（`/api/v0/check_client_update`）、updater 配置 | M0 先**关闭**，M5 接入自己的服务器 |
+| 图标、托盘图标 | `hua/brand/assets/` | 使用 M0 临时图标 |
+| 自动更新、强制更新 | `brand.json`、`mandatory-update-policy.ts`（`/v1/client/update-policy`） | M0 先**关闭**，M5 接入自己的服务器 |
 | 账号后端、内嵌平台页 | `account-backend.ts`、`platform-view.ts` | M0 关闭；M4 换成 Hua 账号 |
 | 欢迎页 | 目前要求 DeepSeek 账号或官方 API key | 改为「配置任意模型密钥即可开始」 |
 | 崩溃上报、遥测 | `crash-report.ts`、`operation-report*` | M0 关闭 |

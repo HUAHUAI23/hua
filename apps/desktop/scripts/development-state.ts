@@ -1,7 +1,7 @@
 /** Harness home and persistent Electron browser data for unpackaged Desktop launches. */
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { defaultDshHome, DSH_HOME_ENV, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { resolveHuaHome } from '../src/paths.ts'
 
 /** Development state locations selected for one launch. */
 export interface DevelopmentState {
@@ -83,18 +83,18 @@ function selectHome(local: string, home: string, userDataDirs: readonly string[]
 /**
  * Resolve development state. Browser data and the local development home live under `.desktop-dev`, which `pnpm run clean` keeps;
  * a missing one receives the state an earlier launcher left under `.desktop-build/development` unless a running Harness Dev still
- * owns that browser profile. Without `DSH_HOME`, the Harness home is the default home, into which a nonempty local home moves while
+ * owns that browser profile. Without `HUA_HOME`, the Hua home is the default home, into which a nonempty local home moves while
  * the default home is missing or empty; when both hold data, the local home stays in use.
- * A nonblank `DSH_HOME` resolves as in every other mode, and `DSH_HOME` and `DSH_DESKTOP_USER_DATA_DIR` move nothing.
+ * A nonblank `HUA_HOME` selects an explicit Hua directory without moving existing data.
  * @param appRoot - Desktop application directory.
  * @param environment - Launch environment with optional location overrides.
- * @param defaultHome - Harness home used without `DSH_HOME`.
- * @returns Harness home and Electron user-data directories.
+ * @param defaultHome - Hua home used without `HUA_HOME`.
+ * @returns Hua home and Electron user-data directories.
  */
 export function prepareDevelopmentState(
   appRoot: string,
   environment: NodeJS.ProcessEnv = process.env,
-  defaultHome: string = defaultDshHome(),
+  defaultHome?: string,
 ): DevelopmentState {
   const legacyRoot = join(appRoot, '.desktop-build', 'development')
   const select = (override: string | undefined, name: string): string => {
@@ -118,8 +118,9 @@ export function prepareDevelopmentState(
     return path
   }
   const userData = select(environment.DSH_DESKTOP_USER_DATA_DIR, 'electron-user-data')
-  if (environment[DSH_HOME_ENV]?.trim()) return { home: resolveDshHome(undefined, environment), userData }
+  if (environment.HUA_HOME?.trim()) return { home: resolveHuaHome(environment.HUA_HOME, environment), userData }
   // A launch with its own browser data must not move the local home from under a running default Harness Dev.
   const userDataDirs = [...new Set([join(appRoot, '.desktop-dev', 'electron-user-data'), userData])]
-  return { home: selectHome(select(undefined, 'home'), defaultHome, userDataDirs), userData }
+  const fallbackHome = defaultHome ?? resolveHuaHome(undefined, environment)
+  return { home: selectHome(select(undefined, 'home'), fallbackHome, userDataDirs), userData }
 }

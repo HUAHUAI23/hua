@@ -41,7 +41,7 @@ export interface WelcomeOperations {
   copySignInLink(id: SignInAttemptId): Promise<void>
 
   /**
-   * Store the official provider's key before entering the workspace.
+   * Store the configured provider's key before entering the workspace.
    * @param value - validated, trimmed API key.
    * @returns whether the write completed, without private error details.
    */
@@ -55,6 +55,8 @@ export interface WelcomeOperations {
 
 /** The renderer receives localized copy, login operations, and safe account snapshots. */
 export type WelcomeApi = DesktopLocale & WelcomeOperations & {
+  readonly byokOnly?: boolean
+  readonly keyAvailable?: boolean
   /** @param listener - safe account snapshot recipient. @returns subscription disposer. */
   onAccountState(listener: (state: AccountView) => void): () => void
 }

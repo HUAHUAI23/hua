@@ -58,7 +58,7 @@ describe('mandatory update policy', () => {
     await expect(policy.check('launch')).resolves.toEqual({ blocking: false, checking: false })
     const [url, options] = request.mock.calls[0]!
     expect(url).toBeInstanceOf(URL)
-    expect((url as URL).href).toBe('https://policy.example.com/api/v0/check_client_update?scenario=launch')
+    expect((url as URL).href).toBe('https://policy.example.com/v1/client/update-policy?scenario=launch')
     expect(options).toMatchObject({ credentials: 'omit', cache: 'no-store', redirect: 'error', headers: {
       'x-client-platform': 'desktop-win', 'x-client-version': '1.2.3', 'x-client-bundle-id': '',
       'x-client-locale': 'zh_CN', 'x-client-timezone-offset': '28800', 'x-client-arch': 'x64', 'x-client-update-channel': 'nightly',

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="petal" x1="180" y1="140" x2="840" y2="890" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F4A261"/>
+      <stop offset="0.52" stop-color="#E76F51"/>
+      <stop offset="1" stop-color="#8B4A74"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="#171923"/>
+  <g id="tray-glyph" fill="url(#petal)">
+    <path d="M512 153c112 104 165 206 0 359-165-153-112-255 0-359Z"/>
+    <path d="M871 512c-104 112-206 165-359 0 153-165 255-112 359 0Z"/>
+    <path d="M512 871c-112-104-165-206 0-359 165 153 112 255 0 359Z"/>
+    <path d="M153 512c104-112 206-165 359 0-153 165-255 112-359 0Z"/>
+  </g>
+  <circle cx="512" cy="512" r="63" fill="#F7F2EA"/>
+</svg>

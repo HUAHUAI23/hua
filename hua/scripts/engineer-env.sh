@@ -25,6 +25,7 @@ else
   export HUA_HOME="$HOME/.hua-dev/$_hua_role"
 fi
 export DSH_HOME="$HUA_HOME/dsh"
+export DSH_CLIENT_TITLE="Hua"
 export HUA_PORT_BASE="$_hua_port_base"
 export HUA_WEB_PORT="$((_hua_port_base + 1))"
 export DSH_DESKTOP_USER_DATA_DIR="$HUA_HOME/electron-user-data"

@@ -79,35 +79,33 @@ async function launchElectron(primaryRuntime: string): Promise<void> {
   const { home, userData } = prepareDevelopmentState(APP_ROOT)
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
-    DSH_HOME: home,
+    HUA_HOME: home,
+    DSH_HOME: join(home, 'dsh'),
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR
       ?? primaryRuntime,
     DSH_DESKTOP_HOST_INSPECT_PORT: String(hostPort),
     DSH_DESKTOP_OPEN_DEVTOOLS: process.env.DSH_DESKTOP_OPEN_DEVTOOLS ?? '1',
     ELECTRON_ENABLE_LOGGING: process.env.ELECTRON_ENABLE_LOGGING ?? '1',
   }
-  const huaHome = process.env.HUA_HOME?.trim()
   let mockServer: Awaited<ReturnType<typeof startMockLlmServer>> | undefined
   try {
-    if (huaHome) {
-      environment.HUA_DESKTOP_PROFILE_DIR = resolve(huaHome, 'profiles', 'hua')
-      environment.HUA_MODEL_MODE = process.env.HUA_MODEL_MODE ?? 'mock'
-      if (environment.HUA_MODEL_MODE === 'mock') {
-        const portBase = process.env.HUA_PORT_BASE
-        const port = debugPort('HUA_MOCK_LLM_PORT', portBase ? Number(portBase) + 40 : 0)
-        const apiKey = randomUUID()
-        const profileSource = join(REPOSITORY_ROOT, 'hua', 'profiles', 'hua')
-        mockServer = await startMockLlmServer({
-          host: '127.0.0.1', port, apiKey, sequence: ['success'], repeatLast: true,
-          successText: readFileSync(join(profileSource, 'mock-reply.txt'), 'utf8').trim(),
-        })
-        environment.HUA_DESKTOP_MODEL_PATCH = join(profileSource, 'mock.patch.yml')
-        environment.HUA_MOCK_LLM_URL = mockServer.baseURL
-        environment.HUA_MOCK_API_KEY = apiKey
-        console.log('desktop development: Hua mock LLM listening on ' + mockServer.baseURL)
-      }
+    environment.HUA_DESKTOP_PROFILE_DIR = resolve(home, 'profiles', 'hua')
+    environment.HUA_MODEL_MODE = process.env.HUA_MODEL_MODE ?? 'mock'
+    if (environment.HUA_MODEL_MODE === 'mock') {
+      const portBase = process.env.HUA_PORT_BASE
+      const port = debugPort('HUA_MOCK_LLM_PORT', portBase ? Number(portBase) + 40 : 0)
+      const apiKey = randomUUID()
+      const profileSource = join(REPOSITORY_ROOT, 'hua', 'profiles', 'hua')
+      mockServer = await startMockLlmServer({
+        host: '127.0.0.1', port, apiKey, sequence: ['success'], repeatLast: true,
+        successText: readFileSync(join(profileSource, 'mock-reply.txt'), 'utf8').trim(),
+      })
+      environment.HUA_DESKTOP_MODEL_PATCH = join(profileSource, 'mock.patch.yml')
+      environment.HUA_MOCK_LLM_URL = mockServer.baseURL
+      environment.HUA_MOCK_API_KEY = apiKey
+      console.log('desktop development: Hua mock LLM listening on ' + mockServer.baseURL)
     }
-    console.log('desktop development: DSH_HOME=' + home)
+    console.log('desktop development: HUA_HOME=' + home)
     console.log('desktop development: userData=' + userData)
     console.log('desktop development: inspectors main=' + String(mainPort)
       + ', renderer=' + String(rendererPort) + ', host=' + String(hostPort))
@@ -121,6 +119,7 @@ async function launchElectron(primaryRuntime: string): Promise<void> {
       `--inspect=127.0.0.1:${String(mainPort)}`,
       `--remote-debugging-port=${String(rendererPort)}`,
       `--user-data-dir=${userData}`,
+      ...(process.env.ELECTRON_DISABLE_GPU === '1' ? ['--disable-gpu'] : []),
       APP_ROOT,
     ], APP_ROOT, environment)
   } finally {

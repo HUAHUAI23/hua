@@ -86,12 +86,12 @@ it('moves state from .desktop-build through the local development home', () => {
   expect(existsSync(join(legacy, 'home'))).toBe(false)
 })
 
-it('uses explicit locations without moving any state', () => {
+it('uses explicit Hua locations without moving any state', () => {
   const { root, home, local } = fixture()
   write(join(local, 'settings.json'), 'local')
   mkdirSync(join(root, '.desktop-build', 'development', 'electron-user-data'), { recursive: true })
 
-  expect(prepareDevelopmentState(root, { DSH_HOME: join(root, 'h'), DSH_DESKTOP_USER_DATA_DIR: join(root, 'u') }, home))
+  expect(prepareDevelopmentState(root, { HUA_HOME: join(root, 'h'), DSH_DESKTOP_USER_DATA_DIR: join(root, 'u') }, home))
     .toEqual({ home: join(root, 'h'), userData: join(root, 'u') })
   expect(existsSync(join(local, 'settings.json'))).toBe(true)
   expect(existsSync(home)).toBe(false)
@@ -109,17 +109,17 @@ it.skipIf(process.platform === 'win32')('does not move state that a running Harn
   expect(existsSync(home)).toBe(false)
 })
 
-it.each(['', '  '])('treats DSH_HOME %j as unset', (value) => {
+it.each(['', '  '])('treats HUA_HOME %j as unset', (value) => {
   const { root, home, local } = fixture()
   write(join(local, 'settings.json'), 'local')
-  expect(prepareDevelopmentState(root, { DSH_HOME: value }, home).home).toBe(home)
+  expect(prepareDevelopmentState(root, { HUA_HOME: value }, home).home).toBe(home)
   expect(readFileSync(join(home, 'settings.json'), 'utf8')).toBe('local')
 })
 
-it('expands ~ in an explicit DSH_HOME', () => {
+it('expands ~ in an explicit HUA_HOME', () => {
   const { root, home } = fixture()
-  expect(prepareDevelopmentState(root, { DSH_HOME: '~/dsh-development-home' }, home).home)
-    .toBe(join(homedir(), 'dsh-development-home'))
+  expect(prepareDevelopmentState(root, { HUA_HOME: '~/hua-development-home' }, home).home)
+    .toBe(join(homedir(), 'hua-development-home'))
 })
 
 it.skipIf(process.platform === 'win32')('keeps the local home when the default home is a symbolic link', () => {

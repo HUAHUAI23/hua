@@ -11,9 +11,12 @@ import { WELCOME_IPC, type WelcomeOperations } from './welcome-api.ts'
  * Resolve the fixed-size welcome window's native material and controls.
  * @param platform - operating system hosting Electron.
  * @param locale - shell-owned localized copy.
+ * @param options - enabled native onboarding actions.
  * @returns sandboxed window options with a locale-only preload.
  */
-export function welcomeWindowOptions(platform: NodeJS.Platform, locale: DesktopLocale): BrowserWindowConstructorOptions {
+export function welcomeWindowOptions(platform: NodeJS.Platform, locale: DesktopLocale,
+  options: { byokOnly?: boolean; keyAvailable?: boolean } = {},
+): BrowserWindowConstructorOptions {
   return {
     width: 600,
     height: 700,
@@ -38,7 +41,11 @@ export function welcomeWindowOptions(platform: NodeJS.Platform, locale: DesktopL
     } as const : {}),
     webPreferences: {
       preload: fileURLToPath(new URL('./preload-welcome.cjs', import.meta.url)),
-      additionalArguments: [`--dsh-welcome-locale=${locale.id}`],
+      additionalArguments: [
+        `--dsh-welcome-locale=${locale.id}`,
+        ...(options.byokOnly ? ['--hua-byok-only'] : []),
+        ...(options.keyAvailable === false ? ['--hua-no-writable-key'] : []),
+      ],
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -54,10 +61,13 @@ let disposeActiveHandlers: (() => void) | undefined
  * Replaces IPC ownership immediately; the caller closes the previous native window.
  * @param locale - shell-owned localized copy.
  * @param operations - credential write and this-launch-only skip actions.
+ * @param presentation - enabled native onboarding actions.
  * @returns the visible window; a failed load destroys it before rejecting.
  */
-export async function openWelcomeWindow(locale: DesktopLocale, operations: WelcomeOperations): Promise<BrowserWindow> {
-  const options = welcomeWindowOptions(process.platform, locale)
+export async function openWelcomeWindow(locale: DesktopLocale, operations: WelcomeOperations,
+  presentation: { byokOnly?: boolean; keyAvailable?: boolean } = {},
+): Promise<BrowserWindow> {
+  const options = welcomeWindowOptions(process.platform, locale, presentation)
   const window = new BrowserWindow(options)
   disposeActiveHandlers?.()
   let active = true

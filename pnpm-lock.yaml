@@ -1497,6 +1497,9 @@ importers:
       '@hua/sample-notes':
         specifier: workspace:~
         version: link:../../packages/agent/sample-notes
+      '@hua/ui-brand':
+        specifier: workspace:~
+        version: link:../../packages/client/ui-brand
       '@hua/ui-canvas':
         specifier: workspace:^
         version: link:../../packages/client/ui-canvas
@@ -1624,6 +1627,24 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+
+  hua/packages/client/ui-brand:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-client-ui-conversation':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-conversation
+      '@deepseek-ai/dsh-client-ui-renderer':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-renderer
+      '@deepseek-ai/dsh-client-ui-sidebar':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-sidebar
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   hua/packages/client/ui-canvas:
     dependencies:

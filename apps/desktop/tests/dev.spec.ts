@@ -21,12 +21,16 @@ vi.mock('node:child_process', async (importOriginal) => {
     }),
   }
 })
-vi.mock('node:fs', async importOriginal => ({
-  ...await importOriginal<typeof import('node:fs')>(),
-  existsSync: vi.fn(() => true),
-  readdirSync: vi.fn(() => []),
-  readFileSync: vi.fn(() => JSON.stringify({ version: '1.0.0' })),
-}))
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...fs,
+    existsSync: vi.fn(() => true),
+    readdirSync: vi.fn(() => []),
+    readFileSync: vi.fn((path: string) => path.endsWith('brand.json')
+      ? fs.readFileSync(path, 'utf8') : JSON.stringify({ version: '1.0.0' })),
+  }
+})
 vi.mock('node:module', () => ({ createRequire: () => () => 'fixture-electron' }))
 vi.mock('../scripts/development-app.ts', () => ({ prepareDevelopmentApp: vi.fn(() => 'fixture-macos-launcher') }))
 vi.mock('../scripts/development-project.ts', () => ({ prepareDevelopmentProject: vi.fn() }))
@@ -101,6 +105,7 @@ it.each(['darwin', 'win32'] as const)('reports a native build failure and still 
 })
 
 it('prepares the Linux development runtime before launching Electron without release packaging', async () => {
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
   const { calls } = await develop('linux')
   expect(calls.slice(0, -1).map(call => call[1])).toEqual([
     ['fixture-pnpm.cjs', 'run', 'build:artifacts'],
@@ -109,8 +114,7 @@ it('prepares the Linux development runtime before launching Electron without rel
   expect(calls.at(-1)?.[0]).toBe('fixture-electron')
   const runtime = await import('../scripts/prepare-primary-runtime.ts')
   expect(runtime.prepareDevelopmentPrimaryRuntime).toHaveBeenCalledWith('linux-x64')
-  const launchOptions = calls.at(-1)?.[2] as { readonly env?: NodeJS.ProcessEnv } | undefined
-  expect(launchOptions?.env?.HUA_DESKTOP_PROFILE_DIR).toBeUndefined()
+  expect(calls.at(-1)?.[2]?.env?.HUA_DESKTOP_PROFILE_DIR).toMatch(/profiles[\\/]hua$/u)
   expect(startMockLlmServer).not.toHaveBeenCalled()
 })
 

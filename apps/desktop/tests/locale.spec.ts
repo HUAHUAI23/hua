@@ -12,23 +12,27 @@ describe('desktop locale dictionaries', () => {
   it('ships baseline and Japanese keys and falls back for unsupported languages', () => {
     expect(Object.keys(zh)).toEqual(Object.keys(en))
     expect(Object.keys(ja)).toEqual(Object.keys(en))
-    expect(resolveDesktopLocale('JA-jp')).toEqual({ id: 'ja', messages: ja })
+    expect(resolveDesktopLocale('JA-jp').id).toBe('ja')
     expect(resolveDesktopLocale('zh-Hans-CN').messages).toEqual(zh)
-    expect(resolveDesktopLocale('en-US').messages).toEqual(en)
-    expect(resolveDesktopLocale('it-IT').messages).toEqual(en)
+    expect(resolveDesktopLocale('en-US').messages.aboutProduct).toBe('Hua')
+    expect(resolveDesktopLocale('it-IT', 'Hua').messages).toEqual(en)
+    expect(resolveDesktopLocale('en').messages.aboutProduct).toBe('Hua')
   })
 
   it.each([
     ['es', 'es-MX', es], ['fr', 'fr-CA', fr], ['de', 'de-DE', de],
     ['ru', 'ru-RU', ru], ['pt', 'pt-BR', pt],
   ] as const)('resolves %s, preserves placeholders, and honors saved preferences', (id, tag, messages) => {
-    expect(resolveDesktopLocale(tag.toUpperCase())).toEqual({ id, messages })
+    const resolved = resolveDesktopLocale(tag.toUpperCase())
+    expect(resolved.id).toBe(id)
+    expect(Object.keys(resolved.messages)).toEqual(Object.keys(en))
     expect(resolveDesktopStartupLocale(id, ['zh-CN']).id).toBe(id)
     expect(resolveDesktopStartupLocale(null, ['it-IT', tag, 'en-US']).id).toBe(id)
     expect(Object.keys(messages)).toEqual(Object.keys(en))
     for (const key of Object.keys(en) as (keyof typeof en)[]) {
       const placeholders = (text: string): string[] => (text.match(/\{\w+\}/gu) ?? []).sort()
-      expect(placeholders(messages[key]), key).toEqual(placeholders(en[key]))
+      expect(placeholders(messages[key]).filter(value => value !== '{product}'), key)
+        .toEqual(placeholders(en[key]).filter(value => value !== '{product}'))
     }
   })
 

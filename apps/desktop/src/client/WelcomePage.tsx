@@ -16,10 +16,11 @@ type Page = 'entry' | 'key' | 'account'
  */
 export function Welcome({ api }: { api: WelcomeApi }) {
   const { messages: m } = api
+  const canSaveKey = api.keyAvailable !== false
   const [expiryNotice, setExpiryNotice] = useState(false)
-  const [page, setPage] = useState<Page>('entry')
-  const pageRef = useRef<Page>('entry')
-  const visiblePage = useRef<Page>('entry')
+  const [page, setPage] = useState<Page>(api.byokOnly ? 'key' : 'entry')
+  const pageRef = useRef<Page>(api.byokOnly ? 'key' : 'entry')
+  const visiblePage = useRef<Page>(api.byokOnly ? 'key' : 'entry')
   const [attempt, setAttempt] = useState<AccountView['attempt']>(null)
   const attemptRef = useRef<AccountView['attempt']>(null)
   const [starting, setStarting] = useState(false)
@@ -60,6 +61,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
         // A closed Welcome IPC channel must not interrupt the sign-in page.
       })
     }
+    if (api.byokOnly) return () => { mounted.current = false }
     takeNotice()
     const stop = api.onAccountState((state) => {
       revision.current++
@@ -72,12 +74,12 @@ export function Welcome({ api }: { api: WelcomeApi }) {
   useEffect(() => {
     if (page === 'entry' && visiblePage.current !== 'entry') void api.analytics?.('auth_page_view', {})
     visiblePage.current = page
-    if (page === 'key') input.current?.focus()
+    if (page === 'key' && canSaveKey) input.current?.focus()
     else if (page === 'entry' && focusEntry.current) {
       focusEntry.current = false
       keyButton.current?.focus()
     }
-  }, [page, api])
+  }, [page, api, canSaveKey])
 
   useEffect(() => {
     if (copyState !== 'copied' && copyState !== 'failed') return
@@ -183,8 +185,9 @@ export function Welcome({ api }: { api: WelcomeApi }) {
         <p id="welcome-description">{m.welcomeDescription}</p>
       </div>
       <form id="key-form" className="key-form" hidden={page !== 'key'} noValidate onSubmit={(event) => { void saveKey(event) }} aria-busy={busy}>
-        <header className="key-heading"><h1 id="key-title">{m.welcomeKeyTitle}</h1><p id="key-description">{m.welcomeKeyDescription}</p></header>
-        <div className="key-field">
+        <header className="key-heading"><h1 id="key-title">{canSaveKey ? m.welcomeKeyTitle : m.welcomeConfigureTitle}</h1>
+          <p id="key-description">{canSaveKey ? m.welcomeKeyDescription : m.welcomeConfigureDescription}</p></header>
+        <div className="key-field" hidden={!canSaveKey}>
           <label className="visually-hidden" htmlFor="key-input">{m.welcomeKeyPlaceholder}</label>
           <input ref={input} id="key-input" type="password" autoComplete="new-password" autoCapitalize="off" spellCheck={false} required
             aria-describedby="key-description key-error" aria-invalid={error !== ''} placeholder={m.welcomeKeyPlaceholder}
@@ -215,9 +218,9 @@ export function Welcome({ api }: { api: WelcomeApi }) {
         <button ref={keyButton} id="api-key" className="secondary" type="button" onClick={() => { void api.analytics?.('auth_page_click', { button_name: 'api-key' }); navigate('key') }}>{m.welcomeApiKey}</button>
       </div>
       <div id="key-actions" className="actions" hidden={page !== 'key'}>
-        <button id="save-key" className="primary" type="submit" form="key-form" disabled={busy || draft.trim() === ''}>{m.welcomeKeySave}</button>
-        <button id="skip-key" className="secondary" type="button" disabled={busy} onClick={() => { void skip() }}>{m.welcomeKeyLater}</button>
-        <button id="back-to-login" className="back" type="button" disabled={busy} onClick={() => {
+        <button id="save-key" className="primary" type="submit" form="key-form" hidden={!canSaveKey} disabled={busy || draft.trim() === ''}>{m.welcomeKeySave}</button>
+        <button id="skip-key" className={canSaveKey ? 'secondary' : 'primary'} type="button" disabled={busy} onClick={() => { void skip() }}>{canSaveKey ? m.welcomeKeyLater : m.welcomeOpenWorkspace}</button>
+        <button id="back-to-login" className="back" hidden={api.byokOnly} type="button" disabled={busy} onClick={() => {
           if (busyRef.current) return
           setDraft(''); setError(''); focusEntry.current = true; navigate('entry')
         }}>{m.welcomeKeyBack}</button>
