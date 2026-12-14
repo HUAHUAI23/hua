@@ -86,4 +86,4 @@ function verifyBrand(): void {
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) verifyBrand()
+if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) verifyBrand()
