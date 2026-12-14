@@ -1,0 +1,80 @@
+/** Runtime-neutral HTTP and provider caller contracts shared by Node and Bun. */
+
+import type { ConnectionId } from '@hua/ids'
+import type { ModelKey } from '@hua/contracts'
+
+/** Named API format implemented by a provider adapter. */
+export type ApiFormat = string & {}
+
+/** A source selected when a generation task is created. */
+export type ConnectionSource = 'byok' | 'cloud'
+
+/** Injected HTTP transport. Implementations own fetch, retries, proxying, and tracing. */
+export interface HttpTransport {
+  /**
+   * @param input - Absolute provider URL or a Request accepted by the host runtime.
+   * @param init - Standard Fetch API request options.
+   * @returns The provider response.
+   */
+  readonly request: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+}
+
+/** Provider request context. No Node or Bun API is reachable from this contract. */
+export interface ProviderCallContext {
+  readonly connectionId: ConnectionId
+  readonly source: ConnectionSource
+  readonly transport: HttpTransport
+  readonly signal?: AbortSignal
+  readonly headers?: Readonly<Record<string, string>>
+}
+
+/** A successful provider output reference returned by a caller. */
+export interface ProviderOutput {
+  readonly url?: string
+  readonly mediaObjectId?: string
+  readonly mimeType?: string
+}
+
+/** Result returned after a provider start request. */
+export interface ProviderStart {
+  readonly status: 'succeeded' | 'running'
+  readonly providerTaskId?: string
+  readonly outputs?: readonly ProviderOutput[]
+  readonly usage?: Readonly<Record<string, number>>
+}
+
+/** Result returned by an asynchronous provider poll. */
+export interface ProviderPoll {
+  readonly status: 'running' | 'succeeded' | 'failed'
+  readonly providerTaskId: string
+  readonly outputs?: readonly ProviderOutput[]
+  readonly usage?: Readonly<Record<string, number>>
+  readonly errorCode?: string
+  readonly errorMessage?: string
+}
+
+/** The caller-ready task surface exposed to provider adapters. */
+export interface ProviderTask {
+  readonly model: ModelKey
+  readonly config: Readonly<Record<string, unknown>>
+  readonly media: readonly { readonly mediaObjectId: string; readonly kind: string; readonly role?: string }[]
+  readonly mode: 'sync' | 'async'
+  readonly pricingInput: Readonly<Record<string, number | string | boolean>>
+}
+
+/** One API-format/model implementation. */
+export interface ModelCaller {
+  readonly format: ApiFormat
+  readonly key: ModelKey | '*'
+  /** Start one validated task through the injected transport. */
+  readonly start: (task: ProviderTask, context: ProviderCallContext) => Promise<ProviderStart>
+  /** Poll an asynchronous task when the provider supports it. */
+  readonly poll?: (task: ProviderTask, context: ProviderCallContext) => Promise<ProviderPoll>
+  /** Cancel an asynchronous task when the provider supports it. */
+  readonly cancel?: (task: ProviderTask, context: ProviderCallContext) => Promise<void>
+}
+
+/** Create a transport from an explicitly supplied Fetch implementation. */
+export function createHttpTransport(fetchImpl: typeof fetch): HttpTransport {
+  return { request: (input, init) => fetchImpl(input, init) }
+}

@@ -1,0 +1,11 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../foundation/ids" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../generation/generation" },
+    { "path": "../../provider-callers/provider-callers" }
+  ]
+}

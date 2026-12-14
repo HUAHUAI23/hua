@@ -40,6 +40,18 @@
     },
     {
       "path": "packages/agent/tool-canvas/tsconfig.host.json"
+    },
+    {
+      "path": "packages/provider-callers/provider-callers"
+    },
+    {
+      "path": "packages/generation/generation"
+    },
+    {
+      "path": "packages/model-catalog/model-catalog"
+    },
+    {
+      "path": "packages/connections/connections"
     }
   ]
 }

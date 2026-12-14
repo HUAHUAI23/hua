@@ -1,0 +1,119 @@
+import { describe, expect, it, vi } from 'vitest'
+import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
+import { HuaGenerationService, GenerationError, type ModelSpec } from '../src/index.ts'
+import { z } from 'zod'
+
+const modelKey = ModelKeySchema.parse('image/test/demo')
+const mediaId = MediaObjectIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b001')
+
+function spec(overrides: Partial<ModelSpec> = {}): ModelSpec {
+  const base: ModelSpec = {
+    key: modelKey,
+    kind: 'image',
+    displayName: 'Demo image',
+    apiFormats: ['test-images'],
+    paramsSchema: z.record(z.string(), z.unknown()).transform(params => ({
+      ...params,
+      count: typeof params.count === 'number' ? params.count : 1,
+    })),
+    capabilities: { outputKind: 'image', maxInputImages: 1, supportsReferenceImages: true },
+    pricingProfile: { currency: 'USD', estimate: input => ({ currency: 'USD', amount: Number(input.count ?? 1), metrics: { count: Number(input.count ?? 1) } }) },
+    prepareConfig: input => ({ ...input.params, mediaCount: input.media.length }),
+    parseConfig: config => config,
+    getTaskMode: () => 'sync',
+    getPricingInput: config => ({ count: Number(config.count ?? 1) }),
+    collectInputResources: () => [],
+  }
+  return { ...base, ...overrides }
+}
+
+function route() {
+  return {
+    connectionId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002' as never,
+    source: 'byok' as const,
+    format: 'test-images',
+    transport: { request: vi.fn(async () => new Response('{}')) },
+  }
+}
+
+describe('HuaGenerationService', () => {
+  it('rejects unknown models before provider work', () => {
+    const service = new HuaGenerationService()
+    expect(() => service.validate({ model: ModelKeySchema.parse('image/test/missing') })).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_MODEL_NOT_FOUND' }),
+    )
+  })
+
+  it('rejects duplicate model registrations', () => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    expect(() => service.models.register(spec())).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_DUPLICATE_MODEL' }),
+    )
+  })
+
+  it('resolves parameter defaults before preparing and validating media', () => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    const task = service.validate({ model: modelKey, media: [{ mediaObjectId: mediaId, kind: 'image' }] })
+    expect(task.params).toEqual({ count: 1 })
+    expect(task.config).toMatchObject({ count: 1, mediaCount: 1 })
+  })
+
+  it('rejects media over the declared limit and unsupported frame roles', () => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    const second = { mediaObjectId: MediaObjectIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003'), kind: 'image' as const }
+    expect(() => service.validate({ model: modelKey, media: [{ mediaObjectId: mediaId, kind: 'image' }, second] })).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }),
+    )
+    expect(() => service.validate({ model: modelKey, media: [{ mediaObjectId: mediaId, kind: 'image', role: 'first_frame' }] })).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }),
+    )
+  })
+
+  it('submits through a matching caller and keeps the public view executable-free', async () => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    const start = vi.fn(async () => ({ status: 'succeeded' as const, outputs: [{ url: 'https://example.test/image.png' }] }))
+    service.registerCaller('test-images', modelKey, { format: 'test-images', key: modelKey, start })
+    const task = service.validate({ model: modelKey })
+    await expect(service.submit(task, route())).resolves.toMatchObject({ status: 'succeeded' })
+    expect(start).toHaveBeenCalledOnce()
+    const view = service.spec(modelKey)
+    expect(view).not.toHaveProperty('paramsSchema')
+    expect(view).not.toHaveProperty('prepareConfig')
+  })
+
+  it('rejects missing callers and duplicate callers, and unregisters callers', () => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    const task = service.validate({ model: modelKey })
+    expect(() => service.submit(task, route())).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_CALLER_MISSING' }),
+    )
+    const caller = { format: 'test-images', key: modelKey, start: async () => ({ status: 'succeeded' as const }) }
+    const dispose = service.registerCaller('test-images', modelKey, caller)
+    expect(() => service.registerCaller('test-images', modelKey, caller)).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_DUPLICATE_CALLER' }),
+    )
+    expect(() => service.submit(service.validate({ model: modelKey }), { ...route(), format: 'other' })).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }),
+    )
+    dispose()
+    expect(() => service.submit(task, route())).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_CALLER_MISSING' }),
+    )
+  })
+
+  it('estimates from the same parsed configuration', () => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    const task = service.validate({ model: modelKey })
+    expect(service.estimate(task)).toEqual({ currency: 'USD', amount: 1, metrics: { count: 1 } })
+  })
+
+  it('exposes the stable error class', () => {
+    expect(new GenerationError('safe', 'HUA_GEN_INVALID_CONFIG')).toBeInstanceOf(Error)
+  })
+})

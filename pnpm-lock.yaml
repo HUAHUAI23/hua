@@ -1905,6 +1905,27 @@ importers:
         specifier: workspace:~
         version: link:../../foundation/db
 
+  hua/packages/connections/connections:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+
   hua/packages/foundation/contracts:
     dependencies:
       '@deepseek-ai/dsh-brand':
@@ -1946,6 +1967,27 @@ importers:
         specifier: workspace:*
         version: link:../../../../packages/util/brand
 
+  hua/packages/generation/generation:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+
   hua/packages/media/media-store:
     dependencies:
       '@deepseek-ai/cordis':
@@ -1979,6 +2021,33 @@ importers:
       '@hua/test-support':
         specifier: workspace:~
         version: link:../../test-support/test-support
+
+  hua/packages/model-catalog/model-catalog:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+
+  hua/packages/provider-callers/provider-callers:
+    dependencies:
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
 
   hua/packages/test-support/test-support:
     dependencies:
