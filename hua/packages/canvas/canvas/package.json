@@ -15,6 +15,7 @@
     "@deepseek-ai/dsh-error": "workspace:^"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-session": "workspace:^",
     "@hua/contracts": "workspace:~",
     "@hua/ids": "workspace:~"
   }

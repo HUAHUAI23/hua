@@ -29,6 +29,8 @@ interface CanvasService {
   create(input: { title: string; projectId?: ProjectId }): CanvasMeta
   list(filter: CanvasFilter): CanvasMeta[]
   read(id: CanvasId, query?: CanvasQuery): CanvasSnapshot
+  bindSession(id: CanvasId, sessionId: SessionId): SessionId
+  canvasForSession(sessionId: SessionId): CanvasId | undefined
   apply(id: CanvasId, ops: CanvasOp[], origin: CanvasOrigin): ApplyResult
   undo(id: CanvasId, scope: UndoScope): void
   redo(id: CanvasId, scope: UndoScope): void
@@ -51,6 +53,12 @@ interface CanvasClientRemote {
   redo(id: CanvasId): void
 }
 ```
+
+Host 的 `canvasForSession` 仅按当前执行会话查询未删除的绑定画布，未绑定时返回 `undefined`。绑定先于 Session 创建，读取 `canvases.session_id` 时须允许 Session 尚不存在。该查询与绑定均不对 Client 开放。
+
+`apply` 返回 `{ seq, created: Record<string, NodeId> }`。只有调用者给出的非空 `tempId` 会写入映射，同批重复则整批拒绝。文本节点省略 frame 时，空画布从原点开始，否则取已有节点包围盒右边界外 40 像素，纵坐标与包围盒顶部对齐。未指定宽度按 280 像素计算，同批前序操作参与计算。
+
+M0 的 `ctx.canvas` 已实现创建、列表、快照读取、主会话绑定，以及文本节点新增、修改和移动。`bindSession` 仅供 Host 内部调用，在 SQLite 事务中首次写入 `canvases.session_id`，后续调用返回已有 Session ID，不覆盖现有绑定。`ensureMainSession(canvasId)` 是 UI-LAYOUT 暴露给 Client 的首条消息命令。M0 `apply` 仅接受文本节点的 `add_node`、`update_node` 与 `move`，其他 op 整批拒绝；M1 再开放其余节点类型、连线、删除、文本区间编辑、撤销、变化记录与 fingerprint。
 
 全部写操作在 Host 验证完整输入后进入单一事务，并由 `writeNode`、`writeEdge` 写入 Y.Doc。任何一个 op 非法时整批拒绝。Remote Controller 从已认证连接解析 `clientId`，为 `apply`、`undo`、`redo` 传入 `{ author: 'person', clientId }`。Remote 参数不接受调用方指定的来源、客户端身份或撤销范围。只有 Host 内的工具和流程调用方可以通过 `ctx.canvas` 传入 `agent`、`plan` origin。
 
@@ -75,7 +83,7 @@ M1 支持 `image_generation`、`text`、`local_upload` 节点及 add/update/remo
 
 Y.Doc 使用嵌套 `Y.Map` 保存节点，节点位置和尺寸独立存储。提示词与文本用 `Y.Text`。所有节点写入经唯一的 Host `writeNode`。Yjs 格式必须可通过日志与快照重建，具体字段以 B0 contracts 评审结果为准。
 
-压缩将有效 state 写入新快照，只删除已被快照覆盖的更新。启动时加载最新有效快照并重放后续更新，再执行 `validateCanvas`。检测到无效更新时以最后有效状态恢复并记录日志，不静默修复节点。
+压缩将有效 state 写入新快照，只删除已被快照覆盖的更新。启动时加载最新有效快照并重放后续更新，再执行 `validateCanvas`。若快照或更新日志损坏、序号不连续、origin 无效或节点投影无法验证，Host 拒绝打开该房间、保留完整更新日志并记录错误；不得跳过损坏更新后继续写入或压缩。
 
 ## 5. 事件
 
@@ -96,7 +104,7 @@ CNV 不渲染 UI。画布 Client 以 Host 下发的 state update 更新 Y.Doc �
 
 ## 8. 失败与恢复
 
-稳定错误包括 `HUA_CANVAS_NOT_FOUND`、`HUA_CANVAS_OP_INVALID`、`HUA_CANVAS_GRAPH_INVALID`、`HUA_CANVAS_SYNC_INVALID` 与 `HUA_CANVAS_STORAGE_FAILED`。批次校验在修改前完成。持久化失败不得对调用方报告成功，房间需从最后持久化序号恢复或停止接受写入。
+稳定错误包括 `HUA_CANVAS_NOT_FOUND`、`HUA_CANVAS_NODE_NOT_FOUND`、`HUA_CANVAS_OP_INVALID`、`HUA_CANVAS_GRAPH_INVALID`、`HUA_CANVAS_SYNC_INVALID` 与 `HUA_CANVAS_STORAGE_FAILED`。批次校验在修改前完成。持久化失败不得对调用方报告成功，房间需从最后持久化序号恢复或停止接受写入。损坏日志使房间保持不可用，直到数据被明确修复。
 
 Host 重启后从 snapshot + update log 重建。M1 的 UndoManager 历史在内存中保存，重启后两栈为空，UI 正常禁用撤销和重做。person UndoManager 按认证连接身份追踪用户事务，`captureTimeout` 由 Host Config 配置，窗口内的连续文本输入可合并。Ctrl+Z 只回退用户自己的操作；卡片上显式撤销某次 Agent 工具调用使用独立的授权命令。
 
@@ -110,6 +118,8 @@ Host 重启后从 snapshot + update log 重建。M1 的 UndoManager 历史在内
 ## 10. 测试计划
 
 - CanvasOp schema 与图约束的全批原子拒绝。
+- M0 文本节点新增、修改、移动的 Host 服务调用与重启恢复；非法 op 不能留下部分更新。
+- 两次主会话绑定返回同一个 Session ID，后一次调用不能覆盖首次绑定。
 - `writeNode` 写入和旧 JSON 节点迁移、Y.Text 原位更新、损坏节点检测。
 - 按 origin 撤销与重做，agent 与 person 更新交错；重启后撤销栈为空。
 - SQLite 日志重放、压缩后恢复、进程重启与存储失败。

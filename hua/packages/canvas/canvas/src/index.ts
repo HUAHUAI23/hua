@@ -4,6 +4,7 @@
  * @module @hua/canvas
  */
 
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { CanvasId, EdgeId, NodeId, ProjectId } from '@hua/ids'
 import type {
@@ -18,6 +19,7 @@ import type {
 /** Stable failures returned by the Host Canvas Service. */
 export const HUA_CANVAS_ERROR_CODES = [
   'HUA_CANVAS_NOT_FOUND',
+  'HUA_CANVAS_NODE_NOT_FOUND',
   'HUA_CANVAS_OP_INVALID',
   'HUA_CANVAS_GRAPH_INVALID',
   'HUA_CANVAS_STORAGE_FAILED',
@@ -78,7 +80,7 @@ export interface CanvasMeta {
   readonly id: CanvasId
   readonly title: string
   readonly projectId?: ProjectId
-  readonly sessionId?: string
+  readonly sessionId?: SessionId
   readonly createdAt: number
   readonly updatedAt: number
 }
@@ -91,8 +93,8 @@ export interface CanvasFilter {
 /** Successful atomic application of a batch of Canvas Operations. */
 export interface ApplyResult {
   readonly seq: number
-  readonly nodeIds: Readonly<Record<string, NodeId>>
-  readonly edgeIds: readonly EdgeId[]
+  /** Only caller-supplied temporary IDs are included. */
+  readonly created: Readonly<Record<string, NodeId>>
 }
 
 /** A compact change record reconstructed from one persisted update. */
@@ -130,6 +132,19 @@ export interface CanvasService {
    */
   read(id: CanvasId): CanvasSnapshot
   /**
+   * Binds a Session to an unbound canvas without replacing an existing binding.
+   * @param id - canvas identity.
+   * @param sessionId - candidate Session identity.
+   * @returns the existing or newly bound Session identity.
+   */
+  bindSession(id: CanvasId, sessionId: SessionId): SessionId
+  /**
+   * Resolves the executing Agent's main canvas on the Host.
+   * @param sessionId - current Session identity.
+   * @returns the active canvas ID or undefined when unbound.
+   */
+  canvasForSession(sessionId: SessionId): CanvasId | undefined
+  /**
    * Validates and applies an atomic operation batch.
    * @param id - canvas identity.
    * @param ops - operations applied together.
@@ -137,32 +152,6 @@ export interface CanvasService {
    * @returns the committed sequence and IDs assigned to new entities.
    */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
-  /**
-   * Undoes the last operation for the supplied Host-selected origin.
-   * @param id - canvas identity.
-   * @param origin - source selected by the Host.
-   */
-  undo(id: CanvasId, origin: CanvasOrigin): void
-  /**
-   * Reapplies the last operation for the supplied Host-selected origin.
-   * @param id - canvas identity.
-   * @param origin - source selected by the Host.
-   */
-  redo(id: CanvasId, origin: CanvasOrigin): void
-  /**
-   * Returns the state fingerprint for a canvas.
-   * @param id - canvas identity.
-   * @returns a stable digest of the persisted Y.Doc state.
-   */
-  fingerprint(id: CanvasId): string
-  /**
-   * Describes changes after a sequence number.
-   * @param id - canvas identity.
-   * @param sinceSeq - last sequence already observed by the caller.
-   * @param options - optional origin filter.
-   * @returns changes newer than the supplied sequence.
-   */
-  describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): readonly CanvasChange[]
 }
 
 declare module '@deepseek-ai/cordis' {

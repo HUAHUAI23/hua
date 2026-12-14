@@ -14,6 +14,7 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-session": "workspace:^",
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",

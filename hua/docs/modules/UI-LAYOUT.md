@@ -27,9 +27,9 @@ UI-LAYOUT 不新增 Host Service Definition。Client 导航使用 harness 的 `c
 | `openCanvas(canvasId)` | 加载元信息，选择画布 keyed main panel，恢复已有主会话或显示未发消息的输入区 |
 | `openHome()` | 选择首页 main panel |
 | `openConversation()` | `ctx.layout.selectPanel(null)` |
-| 首次发送消息 | Host 为当前画布创建主会话并写入 `canvases.session_id`，再调用 harness 消息入口；并发请求复用同一主会话 |
+| 首次发送消息 | Client 唯一调用 Host Remote `ensureMainSession(canvasId)`；Host 先读 `canvases.session_id`，为空时生成 UUIDv7 候选 ID 并调用 CNV `bindSession`，随后用最终绑定 ID 打开或创建 Session，再调用 harness 消息入口 |
 
-M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建；失败重试需复用已绑定会话，防止重复创建。M2 通过新增关联表支持多个会话与会话切换。导航参数不放进 Session 历史。
+M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建。`ensureMainSession` 可并发重试；CNV `bindSession` 在单个 SQLite 事务中只设置空绑定并返回最终绑定值。绑定可能指向尚未创建的 Session。并发调用和创建失败后的重试复用同一绑定 ID，已存在时直接打开。导航参数不放进 Session 历史。
 
 ## 4. 数据
 
@@ -51,7 +51,7 @@ M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开�
 
 - 左侧 harness sidebar 保留导航入口。
 - 中央 main keyed slot 显示首页或画布。
-- 画布 main 内右侧调用公开的 `conversation.content` factory，在 SessionProvider 中绑定主会话。未绑定时显式提供 Provider 的 empty 分支。当前 factory 的无会话输入框禁用，M1 需增加公开的草稿提交入口，输入只保存在本地，提交时才创建并绑定主会话，再交给原有消息入口。失败保留草稿与已绑定的会话供重试。
+- 画布 main 内右侧调用公开的 `conversation.content` factory，在 SessionProvider 中绑定主会话。未绑定时显式提供 Provider 的 empty 分支。当前 factory 的无会话输入框禁用，M1 需增加公开的草稿提交入口，输入只保存在本地，提交时才绑定并创建主会话，再交给原有消息入口。失败保留草稿与已绑定的会话供重试。
 - 对话可收起、拖动宽度、停靠为浮动面板与全屏，画布支持全屏。折叠按钮和全屏退出入口支持键盘操作。
 - 加载中显示单一 spinner；画布列表空时提供新建入口；失败显示 Retry 并保留当前画布。
 - 文案使用 Hua locale 字典的 zh/en，英文 sentence case。
