@@ -105,6 +105,7 @@ describe('canvas_add_nodes', () => {
       text: `Added 2 text nodes to the canvas at sequence 12.\n${nodeIds[0]} [text] Scene: Morning light\n${nodeIds[1]} [text] Dialogue: We begin here.`,
     }])
     const replayedMeta = result.meta
+    if (replayedMeta === undefined) throw new Error('Missing canvas result metadata')
     expect(readCanvasNodesAddedPresentation(replayedMeta)).toEqual({
       schema: 'hua.canvas.nodes-added.v1', version: 1,
       canvasId,
@@ -194,6 +195,7 @@ describe('canvas_add_nodes', () => {
       nodes: [{ id: newNodeId(), type: 'text', title: 'Scene', summary: 'Morning light' }],
     }
     const event = resultEvent(presentation)
+    if (event.type !== 'tool/result') throw new Error('Expected a tool result')
     expect(readCanvasNodesAddedPresentation(event.data.meta)).toEqual(presentation)
     expect(readCanvasNodesAddedPresentation({ ...presentation, schema: 'other' })).toBeNull()
     expect(readCanvasNodesAddedPresentation({ ...presentation, version: 2 })).toBeNull()
