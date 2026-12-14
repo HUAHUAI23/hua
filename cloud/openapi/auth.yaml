@@ -86,6 +86,22 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /v1/auth/logout:
+    post:
+      operationId: revokeDesktopSession
+      summary: Revoke the current desktop session
+      description: Idempotently revokes the session identified by the supplied refresh token, including its access tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '204':
+          description: Session revoked or no longer active
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /v1/me:
     get:
       operationId: getCurrentAccount
@@ -228,13 +244,15 @@ components:
           description: Short-lived bearer token. The M0 lifetime is one hour.
         expires_in:
           type: integer
-          const: 3600
+          minimum: 1
+          description: Access token lifetime in seconds. The M0 service returns 3600, and clients use this response value.
         refresh_token:
           type: string
           description: Opaque rotating token. The M0 lifetime is 90 days.
         refresh_expires_in:
           type: integer
-          const: 7776000
+          minimum: 1
+          description: Refresh token lifetime in seconds. The M0 service returns 7776000, and clients use this response value.
     CurrentAccount:
       type: object
       required: [user, account, membership]

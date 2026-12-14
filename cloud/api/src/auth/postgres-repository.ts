@@ -163,6 +163,13 @@ export class PostgresAuthRepository implements AuthRepository {
     })
   }
 
+  async revokeRefreshToken(refreshTokenHash: string, now: Date): Promise<void> {
+    await this.#db.update(authSessions).set({ revokedAt: now, updatedAt: now }).where(and(
+      eq(authSessions.refreshTokenHash, refreshTokenHash),
+      isNull(authSessions.revokedAt),
+    ))
+  }
+
   async findProfile(userId: string) {
     const [row] = await this.#db.select({
       userId: users.id,

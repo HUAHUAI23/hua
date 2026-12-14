@@ -1,6 +1,6 @@
 # CLD-0 Cloud API
 
-CLD-0 runs a Bun + Hono API backed by PostgreSQL and Redis. It supports device authorization with PKCE, account login in the system browser, rotating refresh tokens, and `GET /v1/me`.
+CLD-0 runs a Bun + Hono API backed by PostgreSQL and Redis. It supports device authorization with PKCE, account login in the system browser, rotating refresh tokens, session logout, and `GET /v1/me`.
 
 ## Local development
 
@@ -20,3 +20,5 @@ The role file at `~/.config/hua/E1.env` supplies `HUA_CLOUD_ENV=development`, `H
 ## Database
 
 Apply the forward-only Drizzle migration before starting the API. Auth codes and refresh tokens are stored as SHA-256 digests. Device codes expire after ten minutes, callback codes expire after two minutes and can be consumed once, access tokens last one hour, and refresh tokens rotate with a 90-day lifetime.
+
+`POST /v1/auth/logout` revokes the session identified by a refresh token. It returns `204` when the session was revoked or is already absent. Desktop clients delete local tokens before making this best-effort request.

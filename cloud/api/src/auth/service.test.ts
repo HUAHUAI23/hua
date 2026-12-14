@@ -102,6 +102,11 @@ class MemoryAuthRepository implements AuthRepository {
     return { id: session.id, userId: session.userId, deviceId: session.deviceId }
   }
 
+  async revokeRefreshToken(refreshTokenHash: string, now: Date): Promise<void> {
+    const session = this.sessions.get(refreshTokenHash)
+    if (session) session.revokedAt = now
+  }
+
   async findProfile(requestedUserId: string): Promise<AccountProfile | null> {
     return requestedUserId === profile.userId ? profile : null
   }
@@ -182,6 +187,9 @@ describe('CLD-0 authentication service', () => {
     await expect(auth.rotateRefreshToken(firstTokens.refresh_token, client))
       .rejects.toMatchObject({ code: 'HUA_AUTH_REFRESH_INVALID' })
     expect(await auth.currentAccount(rotated.access_token)).toMatchObject({ userId, accountId })
+    await auth.revokeRefreshToken(rotated.refresh_token)
+    await expect(auth.currentAccount(rotated.access_token)).rejects.toMatchObject({ code: 'HUA_AUTH_TOKEN_INVALID' })
+    await auth.revokeRefreshToken('missing-refresh-token')
     expect(await repository.isSessionActive('missing', userId, deviceId, startTime)).toBe(false)
   })
 

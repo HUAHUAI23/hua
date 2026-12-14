@@ -195,6 +195,11 @@ export class AuthService {
     return this.#tokenSet(profile, session.deviceId, session.id, nextRefreshToken, now)
   }
 
+  /** Revokes the current refresh session so its access tokens also fail account checks. */
+  async revokeRefreshToken(refreshToken: string): Promise<void> {
+    await this.#repository.revokeRefreshToken(hashOpaqueToken(refreshToken), this.#now())
+  }
+
   /** Returns the account profile associated with a verified access token. */
   async currentAccount(accessToken: string): Promise<Pick<AccountProfile, 'userId' | 'displayName' | 'avatarUrl' | 'accountId' | 'membershipTier'>> {
     let claims: { userId: string; sessionId: string; deviceId: string }

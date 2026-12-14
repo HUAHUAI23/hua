@@ -67,6 +67,8 @@ export interface AuthRepository {
   createSession(input: NewSession): Promise<void>
   /** Rotates an unexpired refresh token only when it belongs to the requested device. */
   rotateRefreshToken(oldHash: string, deviceId: string, nextHash: string, expiresAt: Date, now: Date): Promise<RefreshSession | null>
+  /** Revokes the session matching the current refresh-token digest, and does nothing when absent. */
+  revokeRefreshToken(refreshTokenHash: string, now: Date): Promise<void>
   /** Returns the current account profile for a verified user id. */
   findProfile(userId: string): Promise<AccountProfile | null>
   /** Confirms the session and device have not been revoked since token issuance. */

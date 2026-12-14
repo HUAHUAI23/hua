@@ -94,6 +94,11 @@ class RouteRepository implements AuthRepository {
     return { id: session.id, userId: session.userId, deviceId: session.deviceId }
   }
 
+  async revokeRefreshToken(refreshTokenHash: string, now: Date): Promise<void> {
+    const session = this.sessions.get(refreshTokenHash)
+    if (session) session.revokedAt = now
+  }
+
   async findProfile(requestedUserId: string) {
     return requestedUserId === userId ? {
       userId,
@@ -209,6 +214,38 @@ describe('Cloud API routes', () => {
       body: JSON.stringify({ refresh_token: tokens.refresh_token }),
     })
     expect(refreshResponse.status).toBe(200)
+    const rotatedTokens = await refreshResponse.json() as { access_token: string; refresh_token: string }
+
+    const logoutResponse = await app.request('/v1/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: rotatedTokens.refresh_token }),
+    })
+    expect(logoutResponse.status).toBe(204)
+    expect(await logoutResponse.text()).toBe('')
+    const repeatedLogout = await app.request('/v1/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: rotatedTokens.refresh_token }),
+    })
+    expect(repeatedLogout.status).toBe(204)
+    const unknownLogout = await app.request('/v1/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: 'a-token-that-does-not-exist-and-is-long-enough' }),
+    })
+    expect(unknownLogout.status).toBe(204)
+    const malformedLogout = await app.request('/v1/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: 'short' }),
+    })
+    expect(malformedLogout.status).toBe(400)
+
+    const afterLogout = await app.request('/v1/me', {
+      headers: { ...clientHeaders, Authorization: `Bearer ${rotatedTokens.access_token}` },
+    })
+    expect(afterLogout.status).toBe(401)
   })
 
   it('rejects unrecognized request fields and malformed device ids', async () => {

@@ -92,6 +92,13 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return context.json(result)
   })
 
+  app.post('/v1/auth/logout', async (context) => {
+    const parsed = refreshTokenSchema.safeParse(await jsonBody(context))
+    if (!parsed.success) throw badRequest()
+    await dependencies.auth.revokeRefreshToken(parsed.data.refresh_token)
+    return context.body(null, 204)
+  })
+
   app.get('/v1/me', async (context) => {
     getClientMetadata(context)
     const authorization = context.req.header('Authorization')
