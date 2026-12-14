@@ -35,7 +35,7 @@
 | MED-2 | 媒体 HTTP 路由（Range、ETag）+ 缩略图 | E1 | 2 | MED-1、S2 |
 | GEN-1 | generation 定义、ModelSpec、内置目录、ConnectionSelector（BYOK）、错误码 | E2 | 4 | F7a |
 | GEN-OAI | OpenAI Images 格式 adapter + HTTP fixture | E2 | 2 | GEN-1 |
-| TSK-1 | 任务表、状态机、提交与下载入库、幂等、桥接 `ctx.jobs` | E2 | 4 | GEN-1、MED-1 |
+| TSK-1 | 任务表、状态机、提交与下载入库、幂等、桥接 `ctx.jobs` | E3（2026-12-14 由 E2 改派） | 4 | GEN-1、MED-1 |
 | TSK-2 | 启动对账与恢复 Session 后的通知（图片任务） | E2 | 2 | TSK-1 |
 | CNV-1 | canvas 定义与 Yjs provider：房间、持久化（更新日志 + 快照）、校验 | E3 | 4 | F7a、F7b、S1 |
 | CNV-2 | ops（增删改、连线）、撤销与 origin、fingerprint、describeChanges | E3 | 3 | CNV-1 |
