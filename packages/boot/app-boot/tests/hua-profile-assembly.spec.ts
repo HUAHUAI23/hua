@@ -1,0 +1,49 @@
+/** Hua's generation services must be present in the shipped profile composition. */
+
+import { fileURLToPath } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import { afterEach, expect, it } from 'vitest'
+import { composeEntries, loadOverlayPatches } from '../src/index.ts'
+import * as connections from '../../../../hua/packages/connections/connections/src/index.ts'
+import * as generation from '../../../../hua/packages/generation/generation/src/index.ts'
+import * as modelCatalog from '../../../../hua/packages/model-catalog/model-catalog/src/index.ts'
+
+const HUA_BASE_PATCH = fileURLToPath(new URL('../../../../hua/bundle/hua-base/cordis.patch.yml', import.meta.url))
+
+const contexts: Context[] = []
+afterEach(async () => {
+  for (const context of contexts.splice(0)) await context.fiber.dispose()
+})
+
+it('composes and mounts the generation services from the Hua base profile', async () => {
+  const patches = loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH)
+  const entries = composeEntries([patches])
+  expect(entries.filter(entry => entry.id?.startsWith('hua-')).map(entry => [entry.id, entry.name])).toEqual([
+    ['hua-db', '@hua/db'],
+    ['hua-media-store', '@hua/media-store'],
+    ['hua-hello', '@hua/hello'],
+    ['hua-account-typert', '@hua/account/typert'],
+    ['hua-account-platform', '@hua/account-platform'],
+    ['hua-account', '@hua/account'],
+    ['hua-ui-account', '@hua/ui-account'],
+    ['hua-ui-hello', '@hua/ui-hello'],
+    ['hua-canvas-yjs', '@hua/canvas-yjs'],
+    ['hua-ui-layout-host', '@hua/ui-layout-host'],
+    ['hua-ui-layout', '@hua/ui-layout'],
+    ['hua-ui-canvas', '@hua/ui-canvas'],
+    ['hua-ui-brand', '@hua/ui-brand'],
+    ['hua-tool-canvas', '@hua/tool-canvas'],
+    ['hua-generation', '@hua/generation'],
+    ['hua-model-catalog', '@hua/model-catalog'],
+    ['hua-connections', '@hua/connections'],
+  ])
+
+  const context = new Context()
+  contexts.push(context)
+  await context.plugin(generation)
+  await context.plugin(modelCatalog)
+  await context.plugin(connections)
+  expect(context.generation).toBeDefined()
+  expect(context.modelCatalog.list('image')).toHaveLength(1)
+  expect(context.connections.list()).toEqual([])
+})
