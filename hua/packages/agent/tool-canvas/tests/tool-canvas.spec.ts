@@ -220,13 +220,13 @@ describe('canvas_read', () => {
     const first = textNode(newNodeId(), 'Scene', 'Morning light', 0)
     const second = textNode(newNodeId(), 'Dialogue', 'We begin here.', 320)
     const read = vi.fn(() => ({ id: canvasId, seq: 7, nodes: [first, second], edges: [] }))
-    const tool = createCanvasReadTool({ canvasForSession: () => canvasId, read, apply: vi.fn() })
+    const tool = createCanvasReadTool({ canvasForSession: () => canvasId, read })
 
     const page = await invoke(ctx, tool, { limit: 1 }, agent)
     expect(page.isError).toBe(false)
     if (page.isError) throw new Error(page.error.message)
     expect(page.value).toMatchObject({ canvasId, seq: 7, depth: 'summary', totalNodes: 2, returnedNodes: 1, nextOffset: 1 })
-    expect(page.value.nodes).toEqual([{ id: first.id, type: 'text', title: 'Scene' }])
+    expect(page.value).toMatchObject({ nodes: [{ id: first.id, type: 'text', title: 'Scene' }] })
     expect(read).toHaveBeenCalledOnce()
     if (page.meta === undefined) throw new Error('Missing read presentation metadata')
     expect(readCanvasReadPresentation(page.meta)).toMatchObject({
@@ -236,21 +236,21 @@ describe('canvas_read', () => {
     const full = await invoke(ctx, tool, { nodeIds: [second.id], depth: 'full' }, agent)
     expect(full.isError).toBe(false)
     if (full.isError) throw new Error(full.error.message)
-    expect(full.value.nodes).toEqual([{
+    expect(full.value).toMatchObject({ nodes: [{
       id: second.id,
       type: 'text',
       title: 'Dialogue',
       createdBy: 'agent',
       data: { nodeType: 'text', title: 'Dialogue', text: 'We begin here.' },
       frame: { position: { x: 320, y: 20 } },
-    }])
+    }] })
   })
 
   it('returns a corrective error for full reads without IDs and missing nodes', async () => {
     const { ctx, agent } = await createTestAgent()
     const canvasId = newCanvasId()
     const read = vi.fn(() => ({ id: canvasId, seq: 0, nodes: [], edges: [] }))
-    const tool = createCanvasReadTool({ canvasForSession: () => canvasId, read, apply: vi.fn() })
+    const tool = createCanvasReadTool({ canvasForSession: () => canvasId, read })
 
     const missingScope = await invoke(ctx, tool, { depth: 'full' }, agent)
     expect(missingScope.isError).toBe(true)
@@ -271,7 +271,7 @@ describe('canvas_update_node', () => {
     const canvasId = newCanvasId()
     const nodeId = newNodeId()
     const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => ({ seq: 8, created: {} }))
-    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, read: vi.fn(), apply })
+    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, apply })
     const result = await invoke(ctx, tool, {
       nodeId,
       patch: { nodeType: 'text', text: 'Updated text' },
@@ -298,7 +298,7 @@ describe('canvas_update_node', () => {
     const { ctx, agent } = await createTestAgent()
     const canvasId = newCanvasId()
     const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => ({ seq: 1, created: {} }))
-    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, read: vi.fn(), apply })
+    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, apply })
 
     for (const args of [
       { nodeId: newNodeId() },
@@ -307,7 +307,7 @@ describe('canvas_update_node', () => {
       const result = await invoke(ctx, tool, args, agent)
       expect(result.isError).toBe(true)
       if (!result.isError) throw new Error('Expected a rejected update')
-      expect(result.error.info.code).toMatch(/INVALID/)
+      expect(result.error.info?.code).toMatch(/INVALID/)
     }
     expect(apply).not.toHaveBeenCalled()
   })
