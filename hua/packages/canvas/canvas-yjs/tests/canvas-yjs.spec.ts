@@ -311,6 +311,36 @@ describe('@hua/canvas-yjs', () => {
     restored.dispose()
   })
 
+  it('persists origin-filtered changes and expires cursors covered by compaction', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const serviceContext = new Context()
+    contexts.push(serviceContext)
+    const service = new CanvasServiceController(serviceContext, provider)
+    const canvas = service.create({ title: 'Facts' })
+    const first = service.apply(canvas.id, [{
+      op: 'add_node', tempId: 'first', node: { nodeType: 'text', title: 'Draft', text: 'Original' },
+    }], origin)
+    const nodeId = first.created.first
+    if (nodeId === undefined) throw new Error('Missing node ID')
+    service.apply(canvas.id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', title: 'Edited' } }], {
+      author: 'agent', sessionId: 'facts-session', callId: 'facts-call',
+    })
+    const beforeFingerprint = service.fingerprint(canvas.id)
+    expect(service.describeChanges(canvas.id, 0)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ seq: 1, kind: 'node_added', nodeId }),
+      expect.objectContaining({ seq: 2, kind: 'field_changed', field: 'title', nodeId }),
+    ]))
+    expect(service.describeChanges(canvas.id, 0, { excludeOrigin: 'agent' })).toEqual([
+      expect.objectContaining({ seq: 1, kind: 'node_added', nodeId }),
+    ])
+    service.apply(canvas.id, [{ op: 'move', frames: { [nodeId]: { position: { x: 100, y: 40 } } } }], origin)
+    expect(service.fingerprint(canvas.id)).not.toBe(beforeFingerprint)
+    provider.compact(canvas.id)
+    expect(() => service.describeChanges(canvas.id, 0)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_CHANGE_CURSOR_EXPIRED' }))
+    expect(service.describeChanges(canvas.id, 3)).toEqual([])
+  })
+
   it('rejects an invalid update batch without persisting or publishing it', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
