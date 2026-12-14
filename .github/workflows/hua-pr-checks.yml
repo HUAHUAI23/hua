@@ -44,6 +44,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && {
           # Vitest 4 has no CLI flag for forceRerunTriggers. Keep the override local to PRs.
           config=$(mktemp .hua-pr-XXXXXXXX.config.ts)
           trap 'rm -f "$config"' EXIT
@@ -52,7 +53,8 @@ jobs:
           config.test.forceRerunTriggers = ['**/{vitest,vite}.config.*', 'tsconfig*.json']
           export default config
           EOF
-          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --exclude scripts/ci-workflow.spec.ts
+          pnpm run test --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --exclude scripts/ci-workflow.spec.ts
+          }
       - name: Hua verification scripts
         shell: bash
         run: |
