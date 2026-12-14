@@ -1,5 +1,5 @@
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { PassThrough, Writable } from 'node:stream'
 import { basename, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,7 +12,7 @@ import { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import LocalSandbox from '@deepseek-ai/dsh-sandbox-local'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
-import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import LocalSubprocessRuntime from '../../../../scripts/fixtures/local-subprocess.ts'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -1459,8 +1459,8 @@ describe('protocol 1.0 between this host and its daemon', () => {
     await expect(ctx.environments.capabilities(target(ctx), { signal })).resolves
       .toMatchObject({ sandbox: { runners: ['bwrap'], enforcement: 'full' } })
     const allowed = join(root!, 'inside.txt')
-    // The workspace's parent exists inside the runner's profile and stays read-only, so writing there is a denial.
-    const denied = join(root!, '..', `${basename(root!)}-denied.txt`)
+    // The system temporary directory is writable even outside the workspace.
+    const denied = join(homedir(), `${basename(root!)}-denied.txt`)
     const command = ctx.environments.define(async (paths: { allowed: string; denied: string }, env) => {
       const written = await env.exec(['sh', '-c', 'echo confined > "$0"', paths.allowed])
       const refused = await env.exec(['sh', '-c', 'echo x > "$0"', paths.denied])

@@ -1,5 +1,5 @@
 import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { serialize } from 'node:v8'
@@ -774,8 +774,8 @@ describe('execution environment sandbox', () => {
       }
     }
     const allowed = join(directory, 'inside.txt')
-    // The workspace's parent exists inside the profile and stays read-only, so writing there is a policy denial.
-    const readOnly = join(directory, '..', 'dsh-environment-denied.txt')
+    // The workspace parent may be writable through the system temporary directory grant.
+    const readOnly = join(homedir(), `${basename(directory)}-denied.txt`)
     await expect(peer.request('run', {
       run: 7, ...shipped(source.toString(), []), args: { denied: readOnly, allowed, temp: join(outside, 'outside.txt') },
       sandbox: { mode: 'workspace-write', workspaceRoot: directory },
