@@ -1,3 +1,4 @@
+import type { Logger } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CanvasError } from '@hua/canvas'
@@ -9,6 +10,9 @@ export type CanvasToolService = Pick<CanvasService, 'canvasForSession' | 'read'>
 
 /** Canvas Service methods used by tools that write through apply. */
 export type CanvasToolWriter = Pick<CanvasService, 'canvasForSession' | 'apply'>
+
+/** Logger used to keep Host failures out of model-facing tool results. */
+export type CanvasToolLogger = Pick<Logger, 'warn'>
 
 /** Stable failures that guide a model to a safe correction. */
 export class CanvasToolError extends HarnessError {
@@ -26,19 +30,26 @@ export function requireAgent(agent: Agent | undefined): Agent {
 }
 
 /** Resolve the active canvas for an Agent Session or return a corrective error. */
-export function canvasForAgent(service: Pick<CanvasService, 'canvasForSession'>, agent: Agent): CanvasId {
+export function canvasForAgent(
+  service: Pick<CanvasService, 'canvasForSession'>,
+  agent: Agent,
+  logger?: CanvasToolLogger,
+  operation = 'canvas operation',
+): CanvasId {
   let canvasId: CanvasId | undefined
   try {
     canvasId = service.canvasForSession(agent.session.id)
   } catch (error) {
-    throw canvasFailure(error)
+    throw canvasFailure(error, logger, operation)
   }
   if (canvasId !== undefined) return canvasId
   throw new CanvasToolError('HUA_CANVAS_NOT_BOUND', 'This conversation has no main canvas. Open or select a conversation with a bound canvas, then try again.')
 }
 
 /** Convert a Host Canvas failure into a stable model-facing correction. */
-export function canvasFailure(error: unknown): CanvasToolError {
+export function canvasFailure(error: unknown, logger?: CanvasToolLogger, operation = 'canvas operation'): CanvasToolError {
+  const code = error instanceof CanvasError ? error.code : 'HUA_CANVAS_UNAVAILABLE'
+  logger?.warn('Canvas tool operation failed', { tool: operation, code, cause: error })
   if (!(error instanceof CanvasError)) {
     return new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Canvas unavailable. Check the canvas before retrying.', { cause: error })
   }
@@ -51,7 +62,7 @@ export function canvasFailure(error: unknown): CanvasToolError {
         : error.code === 'HUA_CANVAS_TEXT_CONFLICT'
           ? 'The node changed while this operation was prepared. Use canvas_read to refresh it before trying again.'
           : error.code === 'HUA_CANVAS_OP_INVALID'
-            ? 'The canvas rejected this batch. Correct the text-node content and submit the batch again.'
-          : 'The canvas rejected this operation. Correct the node content or frame and try again.'
+            ? 'The canvas rejected this operation. Check the requested node fields or frame, then try again.'
+          : 'The canvas rejected this operation. Check the requested node fields or frame, then try again.'
   return new CanvasToolError(error.code, guidance, { cause: error })
 }

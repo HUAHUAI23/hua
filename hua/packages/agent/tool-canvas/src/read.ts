@@ -6,7 +6,7 @@ import { NodeIdSchema } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasNodeDetail, CanvasReadNode, CanvasReadPresentation, CanvasReadResult } from './types.ts'
 import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
-import type { CanvasToolService } from './tool-utils.ts'
+import type { CanvasToolLogger, CanvasToolService } from './tool-utils.ts'
 
 const DEFAULT_PAGE_SIZE = 100
 const MAX_PAGE_SIZE = 100
@@ -62,7 +62,7 @@ interface ReadCanvasArgs {
 }
 
 /** Define a bounded, replayable read over the Agent's main-session canvas. */
-export function createCanvasReadTool(canvas: CanvasToolService): ToolDefinition {
+export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasToolLogger): ToolDefinition {
   return defineTool({
     name: 'canvas_read',
     description: 'Read the current main-session canvas summary or selected node details. Read a summary first to obtain stable node IDs, then request specific nodes with depth full. This only reads the canvas and has no monetary cost.',
@@ -96,12 +96,12 @@ export function createCanvasReadTool(canvas: CanvasToolService): ToolDefinition 
       if (depth === 'full' && nodeIds === undefined) {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Specify one or more node IDs when requesting full node details.')
       }
-      const canvasId = canvasForAgent(canvas, agent)
+      const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_read')
       let snapshot
       try {
         snapshot = canvas.read(canvasId)
       } catch (error) {
-        throw canvasFailure(error)
+        throw canvasFailure(error, logger, 'canvas_read')
       }
       const candidates = nodeIds === undefined
         ? [...snapshot.nodes]

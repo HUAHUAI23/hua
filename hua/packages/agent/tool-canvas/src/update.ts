@@ -6,7 +6,7 @@ import type { NodeFrame, NodePatch } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasUpdateNodeResult } from './types.ts'
 import { canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
-import type { CanvasToolWriter } from './tool-utils.ts'
+import type { CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
 import { CanvasToolError } from './tool-utils.ts'
 
 const output = {
@@ -51,10 +51,10 @@ interface UpdateNodeArgs {
 }
 
 /** Define a single-node text or frame update over the Host Canvas Service. */
-export function createCanvasUpdateNodeTool(canvas: CanvasToolWriter): ToolDefinition {
+export function createCanvasUpdateNodeTool(canvas: CanvasToolWriter, logger?: CanvasToolLogger): ToolDefinition {
   return defineTool({
     name: 'canvas_update_node',
-    description: 'Update one existing canvas node when the user clearly requests a text or position change. Provide the node ID and only the fields to change. The canvas must already be bound to this conversation, and this action has no monetary cost.',
+    description: 'Update one existing text node when the user clearly requests a text or position change. Provide the node ID and only the fields to change. The canvas must already be bound to this conversation, and this action has no monetary cost.',
     parameters: {
       nodeId: { type: 'string', required: true, description: 'Stable node ID returned by canvas_read or another canvas tool.' },
       patch: {
@@ -104,12 +104,12 @@ export function createCanvasUpdateNodeTool(canvas: CanvasToolWriter): ToolDefini
         ...(patch === undefined ? [] : [{ op: 'update_node' as const, nodeId, patch }]),
         ...(frame === undefined ? [] : [{ op: 'move' as const, frames: { [nodeId]: frame } }]),
       ]
-      const canvasId = canvasForAgent(canvas, agent)
+      const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_update_node')
       let result
       try {
         result = canvas.apply(canvasId, ops, { author: 'agent', sessionId: agent.session.id, callId: exec.rootCallId })
       } catch (error) {
-        throw canvasFailure(error)
+        throw canvasFailure(error, logger, 'canvas_update_node')
       }
       const fields: CanvasUpdateNodeResult['fields'] = [
         ...(patch === undefined ? [] : Object.keys(patch).filter(key => key !== 'nodeType') as ('title' | 'text')[]),

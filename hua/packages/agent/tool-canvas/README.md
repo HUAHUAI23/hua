@@ -4,7 +4,7 @@
 
 `canvas_add_nodes` adds one or more fully specified text nodes to the canvas bound to the executing Agent's main Session. It calls `canvasForSession` to resolve that binding and makes one `canvas.apply` call for the batch. CNV assigns node IDs and positions. The tool does not accept frame coordinates, creator identity, Session identity, or call IDs from the model.
 
-`canvas_update_node` updates the explicitly provided text fields and/or frame of one existing node. It resolves the Agent Session, validates the patch with the shared contracts, and makes one `canvas.apply` transaction. The origin uses the root tool call so the Host can group the change for undo. The tool never fills omitted fields or accepts identity, runtime, or output-version fields.
+`canvas_update_node` updates the explicitly provided text fields and/or frame of one existing text node. It resolves the Agent Session, validates the patch with the shared contracts, and makes one `canvas.apply` transaction. The origin uses the root tool call so the Host can group the change for undo. The tool never fills omitted fields or accepts identity, runtime, or output-version fields.
 
 All three tools record the Agent Session and root call in the Host origin for writes. Successful results contain stable IDs, sequence numbers, and concise summaries. Versioned `presentationMeta` stores only display data for Client cards. Session replay renders the recorded metadata without querying the Host.
 
@@ -18,7 +18,7 @@ Result cards are rebuilt from persisted `presentationMeta`. The read card displa
 
 ## Limits
 
-These M1 tools require a canvas already bound to the Agent Session. `canvas_read` returns a summary page or explicitly selected full nodes. Summary pages contain at most 100 nodes and expose `nextOffset` when more nodes remain. `canvas_add_nodes` adds text nodes and does not create edges or accept model-supplied frames. `canvas_update_node` currently updates text-node title/text and any node frame because the available CNV operation slice accepts those fields. CNV remains responsible for IDs, validation, persistence, and layout.
+These M1 tools require a canvas already bound to the Agent Session. `canvas_read` returns a summary page or explicitly selected full nodes. Summary pages contain at most 100 nodes and expose `nextOffset` when more nodes remain. `canvas_add_nodes` adds text nodes and does not create edges or accept model-supplied frames. `canvas_update_node` currently updates text-node title/text and the frame of a text node because the available CNV operation slice accepts those fields. Image-generation and local-upload node mutations remain outside this slice. CNV remains responsible for IDs, validation, persistence, and layout.
 
 ## Tests
 

@@ -184,8 +184,25 @@ describe('canvas_add_nodes', () => {
     expect(result.isError).toBe(true)
     if (!result.isError) throw new Error('Expected a rejected call')
     expect(result.error.info).toMatchObject({ name: 'CanvasToolError', code: 'HUA_CANVAS_OP_INVALID' })
-    expect(result.error.message).toContain('Correct the text-node content')
+    expect(result.error.message).toContain('requested node fields or frame')
     expect(apply).toHaveBeenCalledOnce()
+  })
+
+  it('logs unknown Host failures with a stable code while keeping details out of the result', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const failure = new Error('private storage detail')
+    const warn = vi.fn()
+    const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => { throw failure })
+    const tool = createCanvasAddNodesTool({ canvasForSession: () => newCanvasId(), apply }, { warn })
+    const result = await invoke(ctx, tool, { nodes: [{ title: 'Scene', text: 'Morning' }] }, agent)
+
+    expect(result.isError).toBe(true)
+    if (!result.isError) throw new Error('Expected a rejected call')
+    expect(result.error.info).toMatchObject({ code: 'HUA_CANVAS_UNAVAILABLE' })
+    expect(result.error.message).not.toContain('private storage detail')
+    expect(warn).toHaveBeenCalledWith('Canvas tool operation failed', {
+      tool: 'canvas_add_nodes', code: 'HUA_CANVAS_UNAVAILABLE', cause: failure,
+    })
   })
 
   it('records metadata that can be reconstructed from a Session tool-result event', () => {
@@ -310,5 +327,18 @@ describe('canvas_update_node', () => {
       expect(result.error.info?.code).toMatch(/INVALID/)
     }
     expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('uses operation guidance when CNV rejects a text update or move', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const failure = new CanvasError('M0 supports text nodes only', 'HUA_CANVAS_OP_INVALID')
+    const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => { throw failure })
+    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => newCanvasId(), apply })
+    const result = await invoke(ctx, tool, { nodeId: newNodeId(), frame: { position: { x: 10, y: 20 } } }, agent)
+
+    expect(result.isError).toBe(true)
+    if (!result.isError) throw new Error('Expected a rejected update')
+    expect(result.error.info).toMatchObject({ code: 'HUA_CANVAS_OP_INVALID' })
+    expect(result.error.message).toContain('requested node fields or frame')
   })
 })

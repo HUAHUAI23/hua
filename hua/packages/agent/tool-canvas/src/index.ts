@@ -11,7 +11,7 @@ import { createCanvasReadTool } from './read.ts'
 import type { AddedCanvasNode } from './types.ts'
 import { createCanvasUpdateNodeTool } from './update.ts'
 import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
-import type { CanvasToolWriter } from './tool-utils.ts'
+import type { CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
 
 export const name = 'hua-tool-canvas'
 export const inject = ['agents', 'canvas']
@@ -72,7 +72,7 @@ const output = {
 }
 
 /** Define one batched text-node action over the Host Canvas Service. */
-export function createCanvasAddNodesTool(canvas: CanvasToolWriter): ToolDefinition {
+export function createCanvasAddNodesTool(canvas: CanvasToolWriter, logger?: CanvasToolLogger): ToolDefinition {
   return defineTool({
     name: 'canvas_add_nodes',
     description: 'Add one or more text nodes to the current main-session canvas when the user has clearly specified their content. The canvas must already be bound to this conversation. Hua assigns node IDs and positions, and this action has no monetary cost.',
@@ -96,14 +96,14 @@ export function createCanvasAddNodesTool(canvas: CanvasToolWriter): ToolDefiniti
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add. Hua assigns author, Session, call ID, node IDs, and positions.')
       }
       validateNodes(args.nodes)
-      const canvasId = canvasForAgent(canvas, agent)
+      const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_add_nodes')
       const origin = {
         author: 'agent',
         sessionId: agent.session.id,
         callId: exec.rootCallId,
       } as const
       const nodes = args.nodes.map(node => ({ title: node.title.trim(), text: node.text }))
-      const result = applyNodes(canvas, canvasId, nodes, origin)
+      const result = applyNodes(canvas, canvasId, nodes, origin, logger)
       return Promise.resolve(toToolResult(canvasId, result, nodes))
     },
   })
@@ -111,7 +111,8 @@ export function createCanvasAddNodesTool(canvas: CanvasToolWriter): ToolDefiniti
 
 /** Register the batched canvas action in every Agent's scoped tool registry. */
 export function apply(ctx: Context): void {
-  const tools = [createCanvasReadTool(ctx.canvas), createCanvasAddNodesTool(ctx.canvas), createCanvasUpdateNodeTool(ctx.canvas)]
+  const logger = ctx.logger('hua-tool-canvas')
+  const tools = [createCanvasReadTool(ctx.canvas, logger), createCanvasAddNodesTool(ctx.canvas, logger), createCanvasUpdateNodeTool(ctx.canvas, logger)]
   const registrations = new Map<Agent, () => void | Promise<void>>()
   ctx.effect(() => async () => {
     const disposals = [...registrations.values()]
@@ -154,6 +155,7 @@ function applyNodes(
   canvasId: CanvasId,
   nodes: readonly { readonly title: string; readonly text: string }[],
   origin: Extract<Parameters<CanvasService['apply']>[2], { author: 'agent' }>,
+  logger?: CanvasToolLogger,
 ): ApplyResult {
   try {
     return canvas.apply(canvasId, nodes.map((node, index) => ({
@@ -162,7 +164,7 @@ function applyNodes(
       node: { nodeType: 'text' as const, title: node.title, text: node.text },
     })), origin)
   } catch (error) {
-    throw canvasFailure(error)
+    throw canvasFailure(error, logger, 'canvas_add_nodes')
   }
 }
 
