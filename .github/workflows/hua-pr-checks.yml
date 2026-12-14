@@ -54,7 +54,7 @@ jobs:
       - name: Archive built workspace outputs
         shell: bash
         run: |
-          find packages apps hua vendor -type d \( -name lib -o -name dist \) -print0 > "$RUNNER_TEMP/hua-ci-build-paths"
+          find packages apps hua vendor -type d -name node_modules -prune -o -type d \( -name lib -o -name dist \) -print0 > "$RUNNER_TEMP/hua-ci-build-paths"
           find native/system/packages -type d -name bin -print0 >> "$RUNNER_TEMP/hua-ci-build-paths"
           tar --create --gzip --file "$RUNNER_TEMP/hua-ci-build.tar.gz" --null --files-from "$RUNNER_TEMP/hua-ci-build-paths"
       - name: Upload built workspace outputs

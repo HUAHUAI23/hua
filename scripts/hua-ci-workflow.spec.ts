@@ -57,6 +57,7 @@ describe('Hua CI workflows', () => {
     expect(uploadConfig.path).toBe('${{ runner.temp }}/hua-ci-build.tar.gz')
     expect(uploadConfig['compression-level']).toBe(0)
     expect(buildText).toContain('tar --create --gzip --file "$RUNNER_TEMP/hua-ci-build.tar.gz"')
+    expect(buildText).toContain('find packages apps hua vendor -type d -name node_modules -prune')
     expect(buildText).toContain('find native/system/packages -type d -name bin')
     expect(buildText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(build['timeout-minutes']).toBe(30)
