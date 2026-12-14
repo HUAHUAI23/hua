@@ -1,4 +1,4 @@
-# STATUS（2026-W50，更新于 2026-12-14 16:55，B0：B0-claude）
+# STATUS（2026-W50，更新于 2026-12-14 17:25，B0：B0-claude）
 
 > B0 每周一更新。每次开始工作前先读这一页。
 
@@ -62,6 +62,7 @@
 - 15:55 巡检：**#100（CNV-3）已合并**。#96（TOOL-M0）已批准、`ci` 绿，但 #100 合并后冲突，E4 rebase 后由 E3 手动合并。**#99（CLD-0 桌面账号）已转 Ready**，`ci` 绿，等 E2 审查。#101（F5）worktree 测试超时，基线早于 #97，E2 rebase 重跑。#95 draft `ci` 失败（E3 在做）。
 - 16:25 巡检：无新合并。**E2 已开始 GEN-1**（`e2/GEN-1-generation-service`）；#101 已 rebase 并修掉旧基线的 OAR 补丁策略残留，等 `ci` 与 E1 审查。E4 再次把 #96 重放到最新 main。#99 等 E2 审查（已排队）。E3 在 #95。
 - 16:55 巡检：**#96（TOOL-M0，Agent 在主会话画布批量放文本节点）已合并**，M0 小闭环的画布与 Agent 部分齐了。#99（CLD-0 桌面账号）#96 合并后冲突，E1 rebase 后 E2 审查。#101（F5）E1 审查 /changes：im 边界测试读已删 bundle（ENOENT）与 worktree 超时，E2 修；提醒 E1 审查署名用自己的 ID。E2 已在 GEN-1。
+- 17:25 巡检：无新合并。E1 在为 #99 重跑 build:check 后推送（仍与 main 冲突，需 rebase）；E2 在 GEN-1 与 #101 修复；E3 在 #95。**E4 完成 TOOL-M0 后空出来，开 #102（TOOL-CNV：canvas_read、canvas_update_node，审查人 E3）**，之后 FCT-1、TOOL-GEN。
 - **进度**：M0 约 99%，M1 约 52%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
