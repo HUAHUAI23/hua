@@ -1,0 +1,55 @@
+import { expect, it, vi, afterEach } from 'vitest'
+import { newCanvasId } from '@hua/ids'
+import { PreviewHost } from '../src/client/preview-host.ts'
+
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+it('deduplicates runs and keeps the last successful output after failure', async () => {
+  vi.useFakeTimers()
+  const canvasId = newCanvasId()
+  const host = new PreviewHost(canvasId, vi.fn())
+  const id = host.add('image_generation', 'Image')
+  const value = host.nodes[0]?.data.value
+  if (value?.nodeType !== 'image_generation') throw new Error('Missing node')
+  host.save(id, { ...value, prompt: 'Sea' })
+  const first = host.run(id, 'one')
+  await vi.runAllTimersAsync()
+  await first
+  const success = host.nodes[0]?.data.value
+  expect(host.nodes[0]?.data.status).toBe('succeeded')
+  expect(host.tasks.get('one')).toMatchObject({ kind: 'canvas_node', canvasId, nodeId: id })
+  await host.run(id, 'one')
+  expect(host.nodes[0]?.data.value).toBe(success)
+  host.failNext = true
+  const second = host.run(id, 'two')
+  await vi.runAllTimersAsync()
+  await second
+  expect(host.nodes[0]?.data.status).toBe('failed')
+  expect(host.nodes[0]?.data.value).toBe(success)
+  host.dispose()
+  expect(host.urls.size).toBe(0)
+})
+
+it('rejects unsupported uploads and releases cancelled imports without changing text', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ close: vi.fn() }))
+  const host = new PreviewHost(newCanvasId(), vi.fn())
+  host.add('text', 'Text')
+  const text = host.nodes[0]
+  const id = host.add('local_upload', 'Upload')
+  const controller = new AbortController()
+  await expect(host.upload(id, new File([], 'bad'), controller.signal)).rejects.toThrow('format')
+  const file = new File(['image'], 'test.png', { type: 'image/png' })
+  const pending = host.upload(id, file, controller.signal)
+  controller.abort()
+  const rejected = expect(pending).rejects.toThrow()
+  await vi.runAllTimersAsync()
+  await rejected
+  expect(host.urls.size).toBe(0)
+  const retry = host.upload(id, file, new AbortController().signal)
+  await vi.runAllTimersAsync()
+  await retry
+  expect(host.urls.size).toBe(1)
+  expect(host.nodes[0]).toBe(text)
+  host.dispose()
+})
