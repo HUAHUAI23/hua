@@ -1,0 +1,27 @@
+{
+  "name": "@hua/cloud-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "db:migrate": "bun src/db/migrate.ts",
+    "db:seed-test-user": "bun src/scripts/seed-test-user.ts"
+  },
+  "dependencies": {
+    "@hua/ids": "workspace:^",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.7",
+    "jose": "6.2.3",
+    "postgres": "3.4.11",
+    "redis": "5.12.5",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "6.0.3"
+  }
+}
