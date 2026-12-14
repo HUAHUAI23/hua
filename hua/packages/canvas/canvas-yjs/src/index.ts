@@ -8,10 +8,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { type RemoteStream, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ApplyResult, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
 import type { CanvasMeta } from '@hua/canvas/types'
-import type { CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
+import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema,
@@ -79,6 +79,8 @@ export interface CanvasYjsProvider {
   canvasForSession(sessionId: SessionId): CanvasId | undefined
   /** Returns a full state or differential update and its durable sequence. */
   snapshot(id: CanvasId, stateVector?: Uint8Array): { readonly seq: number; readonly update: Uint8Array }
+  /** Return the next durable transaction or request a snapshot after compaction. */
+  nextDelta(id: CanvasId, cursor: number, signal: AbortSignal): Promise<CanvasDelta | null>
   /** Persists a validated Host transaction before publishing it to the room. */
   transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[]): number
   /** Writes a compacted snapshot and removes update rows covered by it. */
@@ -121,10 +123,55 @@ export function apply(ctx: Context, config: Config): void {
 
 /** Canvas metadata and view preferences for Home. */
 export class CanvasRemoteController extends TypertRemoteService {
-  static inject = ['huaDb', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
+  static inject = ['huaDb', 'canvasYjs', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
 
   constructor(ctx: Context) {
     super(ctx, 'canvasRemote', { namespace: 'canvas' })
+  }
+
+  /** Snapshot and sequence are taken from the same committed document. */
+  @Remote('snapshot')
+  snapshot(target: CanvasTarget, vector: string): CanvasDelta {
+    const id = target.canvasId
+    return this.ctx.canvasYjs.snapshot(id, vector ? Buffer.from(vector, 'base64') : undefined)
+  }
+
+  /** Apply a person gesture under the connection's identity. */
+  @Remote('edit')
+  edit(target: CanvasTarget, edit: CanvasEdit): number {
+    const id = target.canvasId
+    const peer = this.ctx.invocation?.peer
+    if (!peer) throw invalidOperation('Canvas edit requires a connection')
+    const origin = { author: 'person', clientId: peer.id } as const
+    if (edit.op === 'add') {
+      return this.ctx.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }], origin).seq
+    }
+    const nodes = new Map(this.ctx.canvas.read(id).nodes.map(node => [node.id, node]))
+    const frames: Record<string, NodeFrame> = {}
+    for (const { id: key, x, y } of edit.positions) {
+      const node = nodes.get(NodeIdSchema.parse(key))
+      if (!node) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
+      frames[key] = { ...node.frame, position: { x, y } }
+    }
+    return this.ctx.canvas.apply(id, [{ op: 'move', frames }], origin).seq
+  }
+
+  /** Send one durable update at a time until the receiver needs a fresh snapshot. */
+  @Remote({ mode: 'stream' })
+  async *follow(target: CanvasTarget, afterSeq: number, signal: AbortSignal): RemoteStream<CanvasFrame, CanvasAck> {
+    const id = target.canvasId
+    const invocation = this.ctx.invocation
+    if (!invocation || !Number.isSafeInteger(afterSeq) || afterSeq < 0) throw invalidOperation('Invalid stream cursor')
+    const acknowledgements = invocation.uplink<CanvasAck>()[Symbol.asyncIterator]()
+    let cursor = afterSeq
+    while (!signal.aborted) {
+      const delta = await this.ctx.canvasYjs.nextDelta(id, cursor, signal)
+      if (!delta) return
+      yield { seq: delta.seq, update: Buffer.from(delta.update).toString('base64') }
+      const ack = await acknowledgements.next()
+      if (ack.done || ack.value.appliedSeq !== delta.seq) return
+      cursor = delta.seq
+    }
   }
 
   /** List visible canvas metadata for the Home view. */
@@ -352,6 +399,11 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
     return this.provider.snapshot(id, stateVector)
   }
 
+  /** Wait for the next durable update. */
+  nextDelta(id: CanvasId, cursor: number, signal: AbortSignal): Promise<CanvasDelta | null> {
+    return this.provider.nextDelta(id, cursor, signal)
+  }
+
   /** Persists a validated Host transaction before publishing it to the room. */
   transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[]): number {
     return this.provider.transact(id, origin, writes)
@@ -461,6 +513,33 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     }
   }
 
+  readonly #readers = new Map<CanvasId, Set<() => void>>()
+
+  /** Wait without buffering mutations and replay from SQLite in commit order. */
+  async nextDelta(id: CanvasId, cursor: number, signal: AbortSignal): Promise<CanvasDelta | null> {
+    signal.throwIfAborted()
+    if (this.getRoom(id).seq === cursor) {
+      const readers = this.#readers.get(id) ?? new Set<() => void>()
+      this.#readers.set(id, readers)
+      const { promise, resolve } = Promise.withResolvers<void>()
+      const wake = () => { resolve() }
+      readers.add(wake)
+      signal.addEventListener('abort', wake, { once: true })
+      try {
+        await promise
+        signal.throwIfAborted()
+      } finally {
+        signal.removeEventListener('abort', wake)
+        readers.delete(wake)
+        if (!readers.size) this.#readers.delete(id)
+      }
+    }
+    const seq = cursor + 1
+    const row = this.#database.read(db => db.get('SELECT "update" FROM canvas_updates WHERE canvas_id = ? AND seq = ?', [id, seq]))
+    if (!row) return null
+    return { seq, update: readBlob(row.update, 'update') }
+  }
+
   /** Validates and atomically persists a Host transaction before publishing it to the room. */
   transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[]): number {
     const canonicalOrigin = normalizeOrigin(origin)
@@ -500,6 +579,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
 
     room.doc.destroy()
     this.#rooms.set(id, { doc: nextDoc, seq, lastActivityAt: timestamp })
+    for (const wake of this.#readers.get(id) ?? []) wake()
     let updateCount: number
     try {
       updateCount = this.updateCount(id)
@@ -550,6 +630,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
 
   /** Destroys cached Y.Doc rooms when the provider stops. */
   dispose(): void {
+    for (const readers of this.#readers.values()) for (const wake of readers) wake()
     for (const room of this.#rooms.values()) room.doc.destroy()
     this.#rooms.clear()
   }
@@ -664,11 +745,11 @@ function writeNode(doc: Y.Doc, nodeOrId: CanvasNode | NodeId): void {
   const node = parsed
   const existing = nodes.get(node.id)
   const stored = existing ?? new Y.Map<unknown>()
-  if (stored.get('id') !== undefined &&
+  if (existing !== undefined &&
       (stored.get('createdBy') !== node.createdBy || getStoredNodeType(stored) !== node.data.nodeType)) {
     throw new CanvasError('Canvas node identity fields cannot be changed', 'HUA_CANVAS_OP_INVALID')
   }
-  const previousData = stored.get('data')
+  const previousData = existing?.get('data')
   const storedData = previousData instanceof Y.Map ? previousData : new Y.Map<unknown>()
   if (existing === undefined) {
     stored.set('id', node.id)

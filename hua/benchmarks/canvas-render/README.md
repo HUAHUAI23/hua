@@ -6,10 +6,11 @@
 
 ```bash
 source hua/scripts/engineer-env.sh E3 >/dev/null && \
-fixture=$(mktemp -d /tmp/hua-e3-canvas-render.XXXXXX) && \
-cp hua/benchmarks/canvas-render/* "$fixture/" && \
+fixture=$(mktemp -d .git/hua-e3-canvas-render.XXXXXX) && \
+cp hua/benchmarks/canvas-render/* hua/packages/client/ui-canvas/src/client/overview.tsx "$fixture/" && \
 npm install --prefix "$fixture" --no-audit --no-fund && \
 node "$fixture/node_modules/vite/bin/vite.js" build "$fixture" --outDir dist && \
+node "$fixture/measure.mjs" --dense --baseline && \
 node "$fixture/measure.mjs" --dense && \
 node "$fixture/measure.mjs"
 ```
@@ -26,3 +27,5 @@ node "$fixture/measure.mjs"
 | 常用缩放，约 56 个可见节点 | 541 / 579 / 607 ms | 59.6 / 16.8 ms | 58.8 / 16.7 ms |
 
 最初未提供节点尺寸的原型，全图打开 P95 为 1064 ms，平移约 21.9fps，缩放约 22.4fps。提供尺寸改善了初始化，低缩放的渲染仍未达到 B5 的 50fps 预算。UI-CANVAS-1 需验证低缩放的节点简化和连线渲染开销，并在 Hua 页面复验完整打开 <1s。任务见 Issue #50。
+
+2026-12-14 在同一 Chromium 149 环境复测，`--dense --baseline` 为原始 DOM 方案，平移 25.7 fps、缩放 25.9 fps。使用正式插件的 Overview 绘制 1000 个矩形和 999 条连线时，平移 60.0 fps、缩放 59.8 fps、打开 P95 111 ms。常用缩放仍渲染 React Flow 节点，平移 59.8 fps、缩放 59.6 fps。以上为独立基准，未包含 SQLite 和 Remote。

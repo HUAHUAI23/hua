@@ -19,3 +19,18 @@ export interface CanvasView {
   readonly width: number
   readonly mode: 'docked' | 'floating' | 'conversation' | 'canvas' | 'collapsed'
 }
+
+/** M0 mutations omit caller identity and preserve stored node sizes. */
+export type CanvasEdit =
+  | { readonly op: 'add'; readonly title: string; readonly text: string }
+  | { readonly op: 'move'; readonly positions: readonly { readonly id: string; readonly x: number; readonly y: number }[] }
+
+/** A Host-confirmed delta for the renderer mirror. */
+export interface CanvasDelta { readonly seq: number; readonly update: Uint8Array }
+/** A persisted transaction encoded for the JSON stream. */
+export interface CanvasFrame { readonly seq: number; readonly update: string }
+/** Highest contiguous transaction applied by this receiver. */
+export interface CanvasAck { readonly appliedSeq: number }
+
+/** Canvas addressed by a renderer gesture or subscription. */
+export interface CanvasTarget { readonly canvasId: CanvasId }

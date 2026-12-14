@@ -40,5 +40,8 @@
     - id: hua-ui-layout
       name: '@hua/ui-layout'
 
+    - id: hua-ui-canvas
+      name: '@hua/ui-canvas'
+
     - id: sample-notes
       name: '@hua/sample-notes'

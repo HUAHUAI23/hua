@@ -10,7 +10,7 @@ import type { CanvasLocaleKey } from './locales.ts'
 import css from './panel.module.css'
 
 type Translate = PropsLocale<'huaCanvas'>['t']
-type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.conversation'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
+type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
 
 /** Client actions that coordinate the Canvas service and Session Controller. */
 export interface CanvasPanelInjected {
@@ -194,7 +194,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
         <button onClick={() => { save(mode === 'canvas' ? 'docked' : 'canvas') }}>{t(mode === 'canvas' ? 'restore' : 'canvasFull')}</button>
         <button disabled={sending} onClick={actions.openConversation}>{t('conversation')}</button>
       </header>
-      <div className={css.canvasPlaceholder} aria-label={canvas.title}><span>{canvas.title}</span></div>
+      <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id })}</div>
       {restoring && <p role="status">{t('loading')}</p>}
       {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
       {activeSession === null && !boundOnOpen ? <form ref={form} className={css.draft} onSubmit={event => { void submit(event) }}>

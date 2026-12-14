@@ -38,7 +38,7 @@ it('retains the first draft on failure and releases the bound Session on return 
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <span>{props.sessionId}</span>)

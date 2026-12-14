@@ -61,6 +61,26 @@ describe('@hua/canvas-yjs', () => {
     expect(remote.list().views[0]?.mode).toBe('collapsed')
   })
 
+  it('replays durable frames, wakes readers and requests a snapshot after compaction', async () => {
+    const provider = createProvider(createDatabase(databases), providers)
+    const context = new Context()
+    contexts.push(context)
+    const canvas = new CanvasServiceController(context, provider)
+    const { id } = canvas.create({ title: 'Sync' })
+    const controller = new AbortController()
+    const next = (seq: number) => provider.nextDelta(id, seq, controller.signal)
+    const waiting = next(0)
+    canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: 'One', text: 'First' } }], origin)
+    const frame = await waiting
+    expect(frame?.seq).toBe(1)
+    expect(await next(0)).toEqual(frame)
+    provider.compact(id)
+    expect(await next(0)).toBeNull()
+    const pending = next(1)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
   it('applies text-node add, update and move operations through the Host service and restores them', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)

@@ -1,3 +1,4 @@
+import { Overview } from './overview.tsx'
 import React, { useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react'
@@ -57,18 +58,21 @@ function recordInitialDisplay() {
 
 function Canvas({ nodes, edges }) {
   const flow = useReactFlow()
+  const overview = dense && !new URLSearchParams(location.search).has('baseline')
   useEffect(() => { window.flow = flow }, [flow])
   return (
     <div style={{ width: '100vw', height: '100vh' }}>
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={overview ? [] : nodes}
+        edges={overview ? [] : edges}
         defaultViewport={{ x: 20, y: 20, zoom: dense ? 0.15 : 1 }}
         minZoom={0.1}
         maxZoom={2}
         onlyRenderVisibleElements
         onInit={recordInitialDisplay}
-      />
+      >
+        {overview && <Overview nodes={nodes} edges={edges} />}
+      </ReactFlow>
     </div>
   )
 }
