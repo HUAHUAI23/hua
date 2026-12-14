@@ -34,7 +34,7 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:check
       - name: Test
-        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test --maxWorkers 2 --exclude scripts/ci-workflow.spec.ts
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test --maxWorkers 2
       - name: Replay sessions
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test:snapshot --maxWorkers 2
       - name: Prepare Electron sandbox and display
