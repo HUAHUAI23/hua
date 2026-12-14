@@ -3,11 +3,11 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
 import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
-const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576 }
+const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576, ackTimeoutMs: 30_000 }
 const origin = { author: 'person', clientId: 'client-1' } as const
 
 describe('@hua/canvas-yjs', () => {
@@ -62,6 +62,49 @@ describe('@hua/canvas-yjs', () => {
     expect(remote.list().views[0]?.mode).toBe('collapsed')
   })
 
+  it.each(['timeout', 'abort'])('ends an unacknowledged stream on %s and resumes from the last vector', async reason => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const context = Object.assign(new Context(), { huaDb: database.database })
+    contexts.push(context)
+    apply(context, config)
+    const { id } = context.canvas.create({ title: 'Deadline' })
+    const controller = new AbortController()
+    const { signal } = controller
+    const invocation: RemoteInvocation = {
+      request: { namespace: 'canvas', method: 'follow', args: {} }, service: 'canvasRemote', signal,
+      peer: { id: 'peer' as PeerId, ctx: context, principal: { kind: 'owner' }, interactions: 'answer', signal, dispose: async () => {} },
+      uplink: <In>() => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<In>>(() => {}) }) }),
+    }
+    const remote = new CanvasRemoteController(context.extend({ invocation }), { maxFrameBytes: config.maxFrameBytes, ackTimeoutMs: 100 })
+    const add = () => context.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: 'Note', text: 'Hello' } }], origin)
+    add()
+    const target = { canvasId: id }
+    const stream = remote.follow(target, 0, signal)[Symbol.asyncIterator]()
+    const first = await stream.next()
+    if (first.done) throw new Error('Missing first frame')
+    const replica = new Y.Doc()
+    vi.useFakeTimers()
+    try {
+      Y.applyUpdate(replica, Buffer.from(first.value.update, 'base64'))
+      add()
+      const end = stream.next()
+      await vi.advanceTimersByTimeAsync(99)
+      expect(vi.getTimerCount()).toBe(1)
+      if (reason === 'abort') controller.abort()
+      else await vi.advanceTimersByTimeAsync(1)
+      expect((await end).done).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+      const delta = remote.snapshot(target, Buffer.from(Y.encodeStateVector(replica)).toString('base64'))
+      Y.applyUpdate(replica, delta.update)
+      expect(delta.seq).toBe(2)
+      expect(replica.getMap('nodes').size).toBe(2)
+    } finally {
+      vi.useRealTimers()
+      replica.destroy()
+    }
+  })
+
   it('counts the complete encoded item and recovers oversized edits through a differential snapshot', async () => {
     const database = openTestDatabase()
     databases.push(database)
@@ -76,7 +119,7 @@ describe('@hua/canvas-yjs', () => {
       uplinkWindow: { maxBytes: 256, frameOverheadBytes: 54 },
       uplink: () => (async function* () {})(),
     }
-    const limits = { maxFrameBytes: config.maxFrameBytes }
+    const limits = { maxFrameBytes: config.maxFrameBytes, ackTimeoutMs: config.ackTimeoutMs }
     const remote = new CanvasRemoteController(context.extend({ invocation }), limits)
     const target = { canvasId: id }
     const follow = (seq: number) => remote.follow(target, seq, signal)[Symbol.asyncIterator]().next()
