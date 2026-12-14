@@ -51,7 +51,7 @@ export interface HuaAccount {
 
 `startSignIn()` 只创建一次登录尝试、向 `/v1/auth/device` 申请设备授权、把 `user_code` 附加到 `verify_url` 并请求主进程打开系统浏览器，随后立即返回不含令牌的尝试状态。Host 在后台等待来自本应用 `hua://auth/callback?code=…` 的授权码，使用一次性 code 和 PKCE verifier 调用 `/v1/auth/token`，保存轮换令牌后请求 `/v1/me` 并发布已登录状态。
 
-`cancelSignIn(id)` 只取消与当前 id 相同的等待尝试；取消后不交换迟到的授权码。`retry()` 在本地有刷新令牌时执行一次 refresh 轮换与 `/v1/me` 读取，在无刷新令牌时启动新的状态读取，不自动创建重复授权尝试。
+`cancelSignIn(id)` 只取消与当前 id 相同的等待尝试；取消后不交换迟到的授权码。若取消发生在令牌兑换后，Host 会清理已保存的令牌并吊销该会话，完成清理前不会启动新的授权尝试；钥匙串清理失败时发布 `keychain` 错误。`retry()` 在本地有刷新令牌时执行一次 refresh 轮换与 `/v1/me` 读取，在无刷新令牌时启动新的状态读取，不自动创建重复授权尝试。
 
 `signOut()` 先清除 Host 内存令牌，再删除钥匙串刷新令牌；仅在本地删除成功后，以 best-effort 方式调用 `POST /v1/auth/logout`。服务端调用失败不恢复本地令牌、不排队重试，且本地已退出。钥匙串删除失败时保留错误状态并拒绝报告退出成功；不会调用服务端 logout。
 

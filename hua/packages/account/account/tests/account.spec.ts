@@ -14,11 +14,13 @@ class FakePlatform implements AccountPlatform {
   callback: ((value: string) => void) | null = null
   failDelete = false
   failWrite = false
+  writeGate: Promise<void> | null = null
   constructor(private readonly events: string[]) {}
   private record(event: string): void { this.events.push(`platform:${event}`) }
   async readRefreshToken(): Promise<string | null> { this.record('read'); return this.stored }
   async writeRefreshToken(token: string): Promise<void> {
     this.record('write')
+    if (this.writeGate !== null) await this.writeGate
     if (this.failWrite) throw new Error('safeStorage unavailable')
     this.stored = token
   }
@@ -45,7 +47,7 @@ function createAccount(platform: FakePlatform, apiBaseUrl = 'https://cloud.examp
   onTestFinished(async () => { await context.fiber.dispose() })
   return account
 }
-function mockCloud(events: string[], overrides: { offlineRefresh?: boolean } = {}): void {
+function mockCloud(events: string[], overrides: { offlineRefresh?: boolean; profileGate?: Promise<void>; logoutGate?: Promise<void> } = {}): void {
   vi.stubGlobal('fetch', vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input)
     events.push(`fetch:${url.pathname}`)
@@ -60,8 +62,14 @@ function mockCloud(events: string[], overrides: { offlineRefresh?: boolean } = {
       }
       return Response.json(tokenSet)
     }
-    if (url.pathname === '/v1/me') return Response.json(profile)
-    if (url.pathname === '/v1/auth/logout') return new Response(null, { status: 204 })
+    if (url.pathname === '/v1/me') {
+      if (overrides.profileGate !== undefined) await overrides.profileGate
+      return Response.json(profile)
+    }
+    if (url.pathname === '/v1/auth/logout') {
+      if (overrides.logoutGate !== undefined) await overrides.logoutGate
+      return new Response(null, { status: 204 })
+    }
     throw new Error(`Unexpected cloud request ${url.pathname}`)
   }))
 }
@@ -135,9 +143,86 @@ it('cancels a browser attempt without exchanging a late callback', async () => {
   if (callback === null || state.login === null) throw new Error('Expected pending authorization')
   account.cancelSignIn(state.login.id)
   callback('late-single-use-code-with-at-least-32-bytes')
-  await new Promise(resolve => setTimeout(resolve, 0))
+  await account.signOut()
   expect(account.state().phase).toBe('signed-out')
   expect(events).not.toContain('fetch:/v1/auth/token')
+})
+
+it('does not retain a token when cancellation races secure storage', async () => {
+  const events: string[] = []
+  let releaseLogout: (() => void) | undefined
+  const logoutGate = new Promise<void>(resolve => { releaseLogout = resolve })
+  mockCloud(events, { logoutGate })
+  const platform = new FakePlatform(events)
+  let releaseWrite: (() => void) | undefined
+  platform.writeGate = new Promise(resolve => { releaseWrite = resolve })
+  const account = createAccount(platform)
+  const state = await account.startSignIn()
+  const callback = platform.callback
+  if (callback === null || state.login === null || releaseWrite === undefined) throw new Error('Expected pending authorization')
+  callback('single-use-code-with-at-least-32-bytes')
+  await vi.waitFor(() => { expect(events).toContain('platform:write') })
+  account.cancelSignIn(state.login.id)
+  const restart = account.startSignIn()
+  if (releaseLogout === undefined) throw new Error('Expected a pending logout')
+  releaseWrite()
+  await vi.waitFor(() => { expect(events).toContain('fetch:/v1/auth/logout') })
+  expect(events.filter(event => event === 'fetch:/v1/auth/device')).toHaveLength(1)
+  releaseLogout()
+  await expect(restart).resolves.toMatchObject({ phase: 'authorizing' })
+  expect(platform.stored).toBeNull()
+  expect(account.state().phase).toBe('authorizing')
+  const nextLogin = account.state().login
+  if (nextLogin !== null) account.cancelSignIn(nextLogin.id)
+})
+
+it('clears a token when cancellation races the profile request', async () => {
+  const events: string[] = []
+  let releaseProfile: (() => void) | undefined
+  const profileGate = new Promise<void>(resolve => { releaseProfile = resolve })
+  mockCloud(events, { profileGate })
+  const platform = new FakePlatform(events)
+  const account = createAccount(platform)
+  const watchController = new AbortController()
+  const phases: string[] = []
+  const watcher = (async () => {
+    for await (const snapshot of account.watch(watchController.signal)) phases.push(snapshot.phase)
+  })()
+  const state = await account.startSignIn()
+  const callback = platform.callback
+  if (callback === null || state.login === null || releaseProfile === undefined) throw new Error('Expected pending authorization')
+  callback('single-use-code-with-at-least-32-bytes')
+  await vi.waitFor(() => { expect(events).toContain('fetch:/v1/me') })
+  account.cancelSignIn(state.login.id)
+  releaseProfile()
+  await vi.waitFor(() => { expect(events).toContain('fetch:/v1/auth/logout') })
+  await vi.waitFor(() => { expect(account.state().phase).toBe('signed-out') })
+  watchController.abort()
+  await watcher
+  expect(phases).not.toContain('signed-in')
+  expect(platform.stored).toBeNull()
+  expect(account.state().phase).toBe('signed-out')
+})
+
+it('reports secure-storage cleanup failure after cancellation', async () => {
+  const events: string[] = []
+  mockCloud(events)
+  const platform = new FakePlatform(events)
+  let releaseWrite: (() => void) | undefined
+  platform.writeGate = new Promise(resolve => { releaseWrite = resolve })
+  platform.failDelete = true
+  const account = createAccount(platform)
+  const state = await account.startSignIn()
+  const callback = platform.callback
+  if (callback === null || state.login === null) throw new Error('Expected pending authorization')
+  callback('single-use-code-with-at-least-32-bytes')
+  await vi.waitFor(() => { expect(events).toContain('platform:write') })
+  if (releaseWrite === undefined) throw new Error('Expected a pending secure-storage write')
+  account.cancelSignIn(state.login.id)
+  releaseWrite()
+  await vi.waitFor(() => { expect(account.state()).toMatchObject({ phase: 'error', error: 'keychain' }) })
+  expect(platform.stored).toBe(tokenSet.refresh_token)
+  expect(events).toContain('fetch:/v1/auth/logout')
 })
 
 it('keeps one active authorization attempt and does not publish a late cancellation error', async () => {
