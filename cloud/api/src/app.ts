@@ -1,0 +1,200 @@
+import { getCookie, setCookie } from 'hono/cookie'
+import { Hono, type Context } from 'hono'
+import { z } from 'zod'
+import { AuthError } from './auth/errors.ts'
+import {
+  authorizeFormSchema,
+  createDeviceAuthorizationSchema,
+  exchangeAuthorizationCodeSchema,
+  loginFormSchema,
+  normalizeUserCode,
+  refreshTokenSchema,
+  UUID_V7_PATTERN,
+} from './auth/contracts.ts'
+import { hashOpaqueToken } from './auth/crypto.ts'
+import { confirmationPage, invalidDevicePage, loginPage } from './auth/html.ts'
+import type { AuthService } from './auth/service.ts'
+import type { RateLimiter } from './rate-limit.ts'
+
+const clientHeadersSchema = z.object({
+  deviceId: z.string().regex(UUID_V7_PATTERN),
+  platform: z.enum(['macos', 'windows', 'linux']),
+  version: z.string().min(1).max(64),
+})
+
+export interface ApiDependencies {
+  readonly auth: AuthService
+  readonly rateLimiter: RateLimiter
+  readonly publicBaseUrl: string
+  readonly secureCookies: boolean
+}
+
+/** Builds the Cloud API and same-origin browser authorization routes. */
+export function createApiApp(dependencies: ApiDependencies): Hono {
+  const app = new Hono()
+  const expectedOrigin = new URL(dependencies.publicBaseUrl).origin
+
+  app.use('*', async (context, next) => {
+    context.header('X-Content-Type-Options', 'nosniff')
+    context.header('X-Frame-Options', 'DENY')
+    context.header('Referrer-Policy', 'no-referrer')
+    context.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+    await next()
+  })
+
+  app.onError((error, context) => {
+    if (error instanceof AuthError) {
+      if (error.retryAfterSeconds) context.header('Retry-After', String(error.retryAfterSeconds))
+      return context.json({
+        code: error.code,
+        message: error.message,
+        retryable: error.retryable,
+      }, error.status)
+    }
+    console.error('Cloud API request failed')
+    return context.json({ code: 'HUA_API_INTERNAL', message: 'The request could not be completed', retryable: true }, 500)
+  })
+
+  app.get('/health', (context) => context.json({ status: 'ok' }))
+
+  app.post('/v1/auth/device', async (context) => {
+    const client = getClientMetadata(context)
+    await takeRateLimit(dependencies.rateLimiter, `device:${client.deviceId}`, 12, 60)
+    const parsed = createDeviceAuthorizationSchema.safeParse(await jsonBody(context))
+    if (!parsed.success) throw badRequest()
+    const result = await dependencies.auth.createDeviceAuthorization({
+      pkceChallenge: parsed.data.pkce_challenge,
+      client,
+    })
+    return context.json(result, 201)
+  })
+
+  app.post('/v1/auth/token', async (context) => {
+    const client = getClientMetadata(context)
+    await takeRateLimit(dependencies.rateLimiter, `token:${client.deviceId}`, 12, 60)
+    const parsed = exchangeAuthorizationCodeSchema.safeParse(await jsonBody(context))
+    if (!parsed.success) throw badRequest()
+    const result = await dependencies.auth.exchangeAuthorizationCode({
+      code: parsed.data.code,
+      verifier: parsed.data.pkce_verifier,
+      device: parsed.data.device_info,
+      client,
+    })
+    return context.json(result)
+  })
+
+  app.post('/v1/auth/refresh', async (context) => {
+    const client = getClientMetadata(context)
+    await takeRateLimit(dependencies.rateLimiter, `refresh:${client.deviceId}`, 30, 60)
+    const parsed = refreshTokenSchema.safeParse(await jsonBody(context))
+    if (!parsed.success) throw badRequest()
+    const result = await dependencies.auth.rotateRefreshToken(parsed.data.refresh_token, client)
+    return context.json(result)
+  })
+
+  app.get('/v1/me', async (context) => {
+    getClientMetadata(context)
+    const authorization = context.req.header('Authorization')
+    if (!authorization?.startsWith('Bearer ')) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'A bearer access token is required')
+    const profile = await dependencies.auth.currentAccount(authorization.slice('Bearer '.length))
+    return context.json({
+      user: { id: profile.userId, display_name: profile.displayName, avatar_url: profile.avatarUrl },
+      account: { id: profile.accountId },
+      membership: { tier: profile.membershipTier },
+    })
+  })
+
+  app.get('/auth/authorize', async (context) => {
+    const rawCode = context.req.query('user_code') ?? ''
+    const userCode = normalizeUserCode(rawCode)
+    try {
+      await dependencies.auth.assertPendingDevice(userCode)
+    } catch (error) {
+      if (error instanceof AuthError) return context.html(invalidDevicePage(context.req.header('Accept-Language')), error.status)
+      throw error
+    }
+    const sessionToken = getCookie(context, 'hua_browser_auth')
+    const session = sessionToken ? await dependencies.auth.readBrowserSession(sessionToken) : null
+    return context.html(session
+      ? confirmationPage(userCode, context.req.header('Accept-Language'))
+      : loginPage(userCode, context.req.header('Accept-Language')))
+  })
+
+  app.post('/auth/login', async (context) => {
+    assertSameOrigin(context.req.header('Origin'), expectedOrigin)
+    const parsed = loginFormSchema.safeParse(await context.req.parseBody())
+    if (!parsed.success) throw badRequest()
+    const userCode = normalizeUserCode(parsed.data.user_code)
+    await dependencies.auth.assertPendingDevice(userCode)
+    const usernameKey = hashOpaqueToken(parsed.data.username.trim().toLowerCase())
+    await takeRateLimit(dependencies.rateLimiter, `login:${usernameKey}`, 5, 900)
+    try {
+      const browserSession = await dependencies.auth.authenticateUser(parsed.data.username, parsed.data.password)
+      const token = await dependencies.auth.createBrowserSession(browserSession)
+      setCookie(context, 'hua_browser_auth', token, {
+        httpOnly: true,
+        sameSite: 'Lax',
+        secure: dependencies.secureCookies,
+        path: '/auth',
+        maxAge: 900,
+      })
+      return context.redirect(`/auth/authorize?user_code=${encodeURIComponent(userCode)}`, 303)
+    } catch (error) {
+      if (error instanceof AuthError && error.code === 'HUA_AUTH_CREDENTIALS_INVALID') {
+        return context.html(loginPage(userCode, context.req.header('Accept-Language'), true), 401)
+      }
+      throw error
+    }
+  })
+
+  app.post('/auth/authorize', async (context) => {
+    assertSameOrigin(context.req.header('Origin'), expectedOrigin)
+    const parsed = authorizeFormSchema.safeParse(await context.req.parseBody())
+    if (!parsed.success) throw badRequest()
+    const sessionToken = getCookie(context, 'hua_browser_auth')
+    if (!sessionToken) throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'Sign in before authorizing a device')
+    const session = await dependencies.auth.readBrowserSession(sessionToken)
+    if (!session) throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'Sign in before authorizing a device')
+    const userCode = normalizeUserCode(parsed.data.user_code)
+    const callbackCode = await dependencies.auth.approveDevice(userCode, session.userId)
+    const callbackUrl = new URL('hua://auth/callback')
+    callbackUrl.searchParams.set('code', callbackCode)
+    return context.redirect(callbackUrl.toString(), 303)
+  })
+
+  return app
+}
+
+function getClientMetadata(context: Context) {
+  const parsed = clientHeadersSchema.safeParse({
+    deviceId: context.req.header('X-Hua-Device-Id'),
+    platform: context.req.header('X-Client-Platform'),
+    version: context.req.header('X-Client-Version'),
+  })
+  if (!parsed.success) throw badRequest()
+  return { deviceId: parsed.data.deviceId, platform: parsed.data.platform, clientVersion: parsed.data.version }
+}
+
+async function jsonBody(context: Context): Promise<unknown> {
+  try {
+    return await context.req.json()
+  } catch (error) {
+    if (error instanceof Error) throw badRequest()
+    throw badRequest()
+  }
+}
+
+async function takeRateLimit(rateLimiter: RateLimiter, key: string, limit: number, windowSeconds: number): Promise<void> {
+  const result = await rateLimiter.consume(key, limit, windowSeconds)
+  if (!result.allowed) {
+    throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Too many authentication attempts', true, result.retryAfterSeconds)
+  }
+}
+
+function assertSameOrigin(origin: string | undefined, expectedOrigin: string): void {
+  if (origin !== expectedOrigin) throw new AuthError('HUA_AUTH_BAD_REQUEST', 403, 'The request origin is not allowed')
+}
+
+function badRequest(): AuthError {
+  return new AuthError('HUA_AUTH_BAD_REQUEST', 400, 'The request fields are invalid')
+}

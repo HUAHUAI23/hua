@@ -1,0 +1,258 @@
+import { SignJWT, jwtVerify } from 'jose'
+import { uuidv7 } from '@hua/ids'
+import { AuthError } from './errors.ts'
+import { createOpaqueToken, createUserCode, hashOpaqueToken, matchesPkceChallenge } from './crypto.ts'
+import type { ClientPlatform, DeviceInfo } from './contracts.ts'
+import type { AccountProfile, AuthRepository, PasswordHasher } from './repository.ts'
+
+const AUTHORIZATION_LIFETIME_MS = 600_000
+const CALLBACK_CODE_LIFETIME_MS = 120_000
+const ACCESS_TOKEN_LIFETIME_SECONDS = 3_600
+const REFRESH_TOKEN_LIFETIME_MS = 7_776_000_000
+
+export interface AuthServiceConfig {
+  readonly publicBaseUrl: string
+  readonly issuer: string
+  readonly audience: string
+  readonly jwtSecret: Uint8Array
+}
+
+export interface ClientMetadata {
+  readonly deviceId: string
+  readonly platform: ClientPlatform
+  readonly clientVersion: string
+}
+
+export interface DeviceAuthorizationResponse {
+  readonly device_code: string
+  readonly user_code: string
+  readonly verify_url: string
+  readonly expires_in: number
+}
+
+export interface TokenSet {
+  readonly token_type: 'Bearer'
+  readonly access_token: string
+  readonly expires_in: number
+  readonly refresh_token: string
+  readonly refresh_expires_in: number
+}
+
+export interface BrowserLoginSession {
+  readonly userId: string
+}
+
+/** Implements browser authorization, PKCE exchange, token rotation, and account lookup. */
+export class AuthService {
+  readonly #repository: AuthRepository
+  readonly #passwordHasher: PasswordHasher
+  readonly #config: AuthServiceConfig
+  readonly #now: () => Date
+
+  constructor(
+    repository: AuthRepository,
+    passwordHasher: PasswordHasher,
+    config: AuthServiceConfig,
+    now: () => Date = () => new Date(),
+  ) {
+    this.#repository = repository
+    this.#passwordHasher = passwordHasher
+    this.#config = config
+    this.#now = now
+  }
+
+  /** Starts a device authorization attempt bound to the local device and PKCE challenge. */
+  async createDeviceAuthorization(input: { pkceChallenge: string; client: ClientMetadata }): Promise<DeviceAuthorizationResponse> {
+    const now = this.#now()
+    const expiresAt = new Date(now.getTime() + AUTHORIZATION_LIFETIME_MS)
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const deviceCode = createOpaqueToken()
+      const userCode = createUserCode()
+      const created = await this.#repository.createAuthorization({
+        id: uuidv7(now.getTime()),
+        deviceCodeHash: hashOpaqueToken(deviceCode),
+        userCode,
+        pkceChallenge: input.pkceChallenge,
+        deviceId: input.client.deviceId,
+        platform: input.client.platform,
+        clientVersion: input.client.clientVersion,
+        expiresAt,
+      })
+      if (created) {
+        const verifyUrl = new URL('/auth/authorize', this.#config.publicBaseUrl)
+        return { device_code: deviceCode, user_code: userCode, verify_url: verifyUrl.toString(), expires_in: 600 }
+      }
+    }
+    throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'Could not create a device authorization code', true)
+  }
+
+  /** Checks a browser login without revealing whether a username exists. */
+  async authenticateUser(username: string, password: string): Promise<BrowserLoginSession> {
+    const credential = await this.#repository.findCredential(username.trim().toLowerCase())
+    if (!credential || !(await this.#passwordHasher.verify(password, credential.passwordHash))) {
+      throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'The username or password is invalid')
+    }
+    return { userId: credential.userId }
+  }
+
+  /** Issues a short-lived signed cookie token for the browser authorization page. */
+  async createBrowserSession(session: BrowserLoginSession): Promise<string> {
+    const nowSeconds = Math.floor(this.#now().getTime() / 1_000)
+    return new SignJWT({ kind: 'hua-browser-login' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuer(this.#config.issuer)
+      .setAudience('hua-browser-login')
+      .setSubject(session.userId)
+      .setIssuedAt(nowSeconds)
+      .setExpirationTime(nowSeconds + 900)
+      .sign(this.#config.jwtSecret)
+  }
+
+  /** Validates the signed browser login cookie and returns its user id. */
+  async readBrowserSession(token: string): Promise<BrowserLoginSession | null> {
+    try {
+      const { payload } = await jwtVerify(token, this.#config.jwtSecret, {
+        issuer: this.#config.issuer,
+        audience: 'hua-browser-login',
+        currentDate: this.#now(),
+      })
+      return typeof payload.sub === 'string' ? { userId: payload.sub } : null
+    } catch (error) {
+      if (error instanceof Error) return null
+      return null
+    }
+  }
+
+  /** Creates a one-time callback code after the browser user confirms the device. */
+  async approveDevice(userCode: string, userId: string): Promise<string> {
+    const attempt = await this.#repository.findAuthorizationByUserCode(userCode)
+    const now = this.#now()
+    if (!attempt || attempt.status !== 'pending' || attempt.expiresAt <= now) {
+      throw new AuthError('HUA_AUTH_DEVICE_EXPIRED', 410, 'This device authorization has expired')
+    }
+    const callbackCode = createOpaqueToken()
+    const approved = await this.#repository.approveAuthorization(
+      userCode,
+      userId,
+      hashOpaqueToken(callbackCode),
+      new Date(now.getTime() + CALLBACK_CODE_LIFETIME_MS),
+      now,
+    )
+    if (!approved) throw new AuthError('HUA_AUTH_DEVICE_INVALID', 409, 'This device authorization is no longer pending')
+    return callbackCode
+  }
+
+  /** Validates the entered code before showing the browser login or confirmation form. */
+  async assertPendingDevice(userCode: string): Promise<void> {
+    const attempt = await this.#repository.findAuthorizationByUserCode(userCode)
+    if (!attempt || attempt.status !== 'pending' || attempt.expiresAt <= this.#now()) {
+      throw new AuthError('HUA_AUTH_DEVICE_EXPIRED', 410, 'This device authorization has expired')
+    }
+  }
+
+  /** Exchanges a single-use browser code after checking the verifier and initiating device id. */
+  async exchangeAuthorizationCode(input: {
+    code: string
+    verifier: string
+    device: DeviceInfo
+    client: ClientMetadata
+  }): Promise<TokenSet> {
+    if (input.device.device_id !== input.client.deviceId) {
+      throw new AuthError('HUA_AUTH_DEVICE_INVALID', 400, 'The device id does not match the request header')
+    }
+    if (input.device.platform !== input.client.platform || input.device.client_version !== input.client.clientVersion) {
+      throw new AuthError('HUA_AUTH_DEVICE_INVALID', 400, 'The device metadata does not match the request headers')
+    }
+    const codeHash = hashOpaqueToken(input.code)
+    const record = await this.#repository.findAuthorizationByCodeHash(codeHash)
+    const now = this.#now()
+    if (!record || record.authorizationCodeUsedAt || record.authorizationCodeExpiresAt <= now) {
+      throw new AuthError(record?.authorizationCodeUsedAt ? 'HUA_AUTH_CODE_USED' : 'HUA_AUTH_CODE_INVALID', 401, 'The authorization code is invalid or expired')
+    }
+    if (!matchesPkceChallenge(input.verifier, record.pkceChallenge)) {
+      throw new AuthError('HUA_AUTH_PKCE_INVALID', 401, 'The PKCE verifier does not match this authorization')
+    }
+    const consumed = await this.#repository.consumeAuthorizationCode(codeHash, input.device.device_id, now)
+    if (!consumed) throw new AuthError('HUA_AUTH_CODE_USED', 401, 'The authorization code has already been exchanged')
+    return this.#createSessionTokens(consumed.userId, consumed.deviceId, input.device, now)
+  }
+
+  /** Rotates the presented refresh token and immediately invalidates the old token. */
+  async rotateRefreshToken(refreshToken: string, client: ClientMetadata): Promise<TokenSet> {
+    const now = this.#now()
+    const nextRefreshToken = createOpaqueToken()
+    const refreshExpiresAt = new Date(now.getTime() + REFRESH_TOKEN_LIFETIME_MS)
+    const session = await this.#repository.rotateRefreshToken(
+      hashOpaqueToken(refreshToken),
+      client.deviceId,
+      hashOpaqueToken(nextRefreshToken),
+      refreshExpiresAt,
+      now,
+    )
+    if (!session) throw new AuthError('HUA_AUTH_REFRESH_INVALID', 401, 'The refresh token is invalid or expired')
+    const profile = await this.#repository.findProfile(session.userId)
+    if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
+    return this.#tokenSet(profile, session.deviceId, session.id, nextRefreshToken, now)
+  }
+
+  /** Returns the account profile associated with a verified access token. */
+  async currentAccount(accessToken: string): Promise<Pick<AccountProfile, 'userId' | 'displayName' | 'avatarUrl' | 'accountId' | 'membershipTier'>> {
+    let claims: { userId: string; sessionId: string; deviceId: string }
+    try {
+      const { payload } = await jwtVerify(accessToken, this.#config.jwtSecret, {
+        issuer: this.#config.issuer,
+        audience: this.#config.audience,
+        currentDate: this.#now(),
+      })
+      if (typeof payload.sub !== 'string' || typeof payload.session_id !== 'string' || typeof payload.device_id !== 'string') {
+        throw new Error('Required access token claims are missing')
+      }
+      claims = { userId: payload.sub, sessionId: payload.session_id, deviceId: payload.device_id }
+    } catch (error) {
+      if (error instanceof Error) {
+        throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The access token is invalid or expired')
+      }
+      throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The access token is invalid or expired')
+    }
+    const active = await this.#repository.isSessionActive(claims.sessionId, claims.userId, claims.deviceId, this.#now())
+    if (!active) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The access token is invalid or expired')
+    const profile = await this.#repository.findProfile(claims.userId)
+    if (!profile) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The account is no longer available')
+    return profile
+  }
+
+  async #createSessionTokens(userId: string, deviceId: string, device: DeviceInfo, now: Date): Promise<TokenSet> {
+    const profile = await this.#repository.findProfile(userId)
+    if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
+    const sessionId = uuidv7(now.getTime())
+    const refreshToken = createOpaqueToken()
+    await this.#repository.createSession({
+      id: sessionId,
+      userId,
+      device,
+      refreshTokenHash: hashOpaqueToken(refreshToken),
+      expiresAt: new Date(now.getTime() + REFRESH_TOKEN_LIFETIME_MS),
+      now,
+    })
+    return this.#tokenSet(profile, deviceId, sessionId, refreshToken, now)
+  }
+
+  async #tokenSet(profile: AccountProfile, deviceId: string, sessionId: string, refreshToken: string, now: Date): Promise<TokenSet> {
+    const nowSeconds = Math.floor(now.getTime() / 1_000)
+    const accessToken = await new SignJWT({ account_id: profile.accountId, device_id: deviceId, session_id: sessionId })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuer(this.#config.issuer)
+      .setAudience(this.#config.audience)
+      .setSubject(profile.userId)
+      .setIssuedAt(nowSeconds)
+      .setExpirationTime(nowSeconds + ACCESS_TOKEN_LIFETIME_SECONDS)
+      .sign(this.#config.jwtSecret)
+    return {
+      token_type: 'Bearer',
+      access_token: accessToken,
+      expires_in: ACCESS_TOKEN_LIFETIME_SECONDS,
+      refresh_token: refreshToken,
+      refresh_expires_in: Math.floor(REFRESH_TOKEN_LIFETIME_MS / 1_000),
+    }
+  }
+}

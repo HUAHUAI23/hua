@@ -1,0 +1,74 @@
+import { createClient } from 'redis'
+import { createApiApp } from './app.ts'
+import { AuthService } from './auth/service.ts'
+import { bunPasswordHasher } from './auth/passwords.ts'
+import { PostgresAuthRepository } from './auth/postgres-repository.ts'
+import { loadConfig } from './config.ts'
+import { createDatabase } from './db/client.ts'
+import { RedisRateLimiter } from './rate-limit.ts'
+
+const config = loadConfig()
+const port = Number(process.env.HUA_CLOUD_API_PORT ?? '3100')
+if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('HUA_CLOUD_API_PORT must be a valid TCP port')
+
+const database = createDatabase(config.databaseUrl)
+const redis = createClient({ url: config.redisUrl })
+redis.on('error', () => console.error('Cloud API Redis connection error'))
+
+let server: ReturnType<typeof Bun.serve> | undefined
+let closing = false
+
+try {
+  await redis.connect()
+  const auth = new AuthService(
+    new PostgresAuthRepository(database.db),
+    bunPasswordHasher,
+    {
+      publicBaseUrl: config.publicBaseUrl,
+      issuer: config.issuer,
+      audience: config.audience,
+      jwtSecret: config.jwtSecret,
+    },
+  )
+  const app = createApiApp({
+    auth,
+    rateLimiter: new RedisRateLimiter(redis),
+    publicBaseUrl: config.publicBaseUrl,
+    secureCookies: config.cookieSecure,
+  })
+  server = Bun.serve({
+    hostname: process.env.HUA_CLOUD_API_HOST ?? '0.0.0.0',
+    port,
+    fetch: app.fetch,
+  })
+  console.info(`Cloud API listening on ${server.hostname}:${server.port}`)
+} catch (error) {
+  if (error instanceof Error) console.error('Cloud API startup failed')
+  await redis.disconnect().catch((closeError: unknown) => {
+    if (closeError instanceof Error) console.error('Could not close Redis connection after startup failure')
+  })
+  await database.close().catch((closeError: unknown) => {
+    if (closeError instanceof Error) console.error('Could not close PostgreSQL pool after startup failure')
+  })
+  throw error
+}
+
+async function shutdown(): Promise<void> {
+  if (closing) return
+  closing = true
+  server?.stop(true)
+  await redis.quit()
+  await database.close()
+  console.info('Cloud API stopped')
+}
+
+process.once('SIGINT', () => {
+  void shutdown().catch((error: unknown) => {
+    if (error instanceof Error) console.error('Cloud API shutdown failed')
+  })
+})
+process.once('SIGTERM', () => {
+  void shutdown().catch((error: unknown) => {
+    if (error instanceof Error) console.error('Cloud API shutdown failed')
+  })
+})
