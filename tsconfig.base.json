@@ -28,6 +28,9 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@hua/ui-layout/client": ["./hua/packages/client/ui-layout/src/client/index.ts"],
+      "@hua/canvas-yjs/types": ["./hua/packages/canvas/canvas-yjs/src/types.ts"],
+      "@hua/canvas/types": ["./hua/packages/canvas/canvas/src/types.ts"],
       "@hua/ui-hello/client": ["./hua/packages/client/ui-hello/src/client/index.ts"],
       "@deepseek-ai/dsh-desktop-publisher/*": ["./apps/desktop-publisher/src/*"],
       "@deepseek-ai/dsh-client-script-realm": ["./packages/client/script-realm/src/index.ts"],
@@ -780,7 +783,8 @@
       "@hua/hello": ["./hua/packages/foundation/hello/src"],
       "@hua/ids": ["./hua/packages/foundation/ids/src"],
       "@hua/test-support": ["./hua/packages/test-support/test-support/src"],
-      "@hua/ui-hello": ["./hua/packages/client/ui-hello/src"]
+      "@hua/ui-hello": ["./hua/packages/client/ui-hello/src"],
+      "@hua/ui-layout": ["./hua/packages/client/ui-layout/src"]
       // END generated package aliases
     }
   }

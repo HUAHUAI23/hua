@@ -4,7 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
-import { apply, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
+import { apply, CanvasSessionRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
 const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000 }
 const origin = { author: 'person', clientId: 'client-1' } as const
@@ -41,6 +41,36 @@ describe('@hua/canvas-yjs', () => {
       'SELECT name FROM sqlite_master WHERE type = ? AND name = ?',
       ['table', 'canvas_updates'],
     ))?.name).toBe('canvas_updates')
+  })
+
+  it('binds before creation, shares concurrent opens and recovers a failed creation with the same ID', async () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const canvas = new CanvasServiceController(context, provider)
+    const attempts: SessionId[] = []
+    let exists = false
+    context.provide('sessionController', {
+      resolveAgent: async () => exists ? { agent: {} } : { error: { code: 'session/not-found' } },
+      create: async ({ sessionId }: { sessionId: SessionId }) => {
+        expect(canvas.list()[0]?.sessionId).toBe(sessionId)
+        attempts.push(sessionId)
+        if (attempts.length === 1) throw new Error('Creation failed')
+        exists = true
+        return { sessionId }
+      },
+    })
+    const remote = new CanvasSessionRemoteController(context)
+    const { id } = remote.create({ title: 'Session' })
+    const open = () => remote.ensureMainSession({ canvasId: id }, new AbortController().signal)
+    expect(remote.list().items[0]?.sessionId).toBeUndefined()
+    await expect(open()).rejects.toThrow('Creation failed')
+    const bound = canvas.list()[0]?.sessionId
+    expect(bound).toBeDefined()
+    expect(await Promise.all([open(), open()])).toEqual([{ sessionId: bound }, { sessionId: bound }])
+    expect(await open()).toEqual({ sessionId: bound })
+    expect(attempts).toEqual([bound, bound])
   })
 
   it('applies text-node add, update and move operations through the Host service and restores them', () => {

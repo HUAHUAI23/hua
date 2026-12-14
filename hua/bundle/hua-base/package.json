@@ -16,6 +16,8 @@
     "@hua/db": "workspace:^",
     "@hua/media-store": "workspace:^",
     "@hua/hello": "workspace:*",
-    "@hua/ui-hello": "workspace:*"
+    "@hua/ui-hello": "workspace:*",
+    "@hua/canvas-yjs": "workspace:^",
+    "@hua/ui-layout": "workspace:^"
   }
 }

@@ -8,7 +8,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
-import type { ApplyResult, CanvasMeta, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type { ApplyResult, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
+import type { CanvasMeta } from '@hua/canvas/types'
+import type { CanvasCreateRequest, CanvasListValue, EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema,
@@ -16,7 +20,7 @@ import {
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId, newNodeId, uuidv7 } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow } from '@hua/db'
 import * as Y from 'yjs'
 
@@ -36,6 +40,9 @@ export const Config = Schema.object({
 
 /** Plugin name used by the Host profile. */
 export const name = 'hua-canvas-yjs'
+
+/** Canvas migrations require the database service. */
+export const inject = ['huaDb']
 
 /** Forward-only schema owned by the canvas module. */
 export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
@@ -92,6 +99,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   new CanvasServiceController(ctx, provider)
   new CanvasYjsService(ctx, provider)
+  ctx.plugin(CanvasSessionRemoteController)
   ctx.effect(() => {
     const timer = setInterval(() => { provider.compactIdle() }, config.snapshotIdleMs)
     timer.unref()
@@ -101,6 +109,55 @@ export function apply(ctx: Context, config: Config): void {
       disposeMigrations()
     }
   }, 'canvas-yjs.lifecycle')
+}
+
+/** Remote command that creates or opens the Session bound to one canvas. */
+export class CanvasSessionRemoteController extends TypertRemoteService {
+  static inject = ['canvas', 'remoteAccess', 'sessionController', 'typert', 'typertGateway']
+  private readonly opening = new Map<SessionId, Promise<void>>()
+
+  constructor(ctx: Context) {
+    super(ctx, 'canvasSessionRemote', { namespace: 'canvas' })
+  }
+
+  /** List visible canvas metadata for the Home view. */
+  @Remote('list')
+  list(): CanvasListValue {
+    return { items: this.ctx.canvas.list() }
+  }
+
+  /** Create one canvas from the Home view. */
+  @Remote('create')
+  create(input: CanvasCreateRequest): CanvasMeta {
+    return this.ctx.canvas.create(input)
+  }
+
+  /** Bind a candidate Session identity before creating it, making concurrent calls idempotent. */
+  @Remote('ensureMainSession')
+  async ensureMainSession(request: EnsureCanvasMainSessionRequest, signal: AbortSignal): Promise<EnsureCanvasMainSessionValue> {
+    signal.throwIfAborted()
+    const meta = this.ctx.canvas.list().find(canvas => canvas.id === request.canvasId)
+    if (meta === undefined) throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
+    const sessionId = meta.sessionId ?? this.ctx.canvas.bindSession(request.canvasId, SessionId(uuidv7()))
+    let pending = this.opening.get(sessionId)
+    if (pending === undefined) {
+      pending = this.openSession(sessionId).finally(() => { this.opening.delete(sessionId) })
+      this.opening.set(sessionId, pending)
+    }
+    await pending
+    signal.throwIfAborted()
+    return { sessionId }
+  }
+
+  private async openSession(sessionId: SessionId): Promise<void> {
+    const resolved = await this.ctx.sessionController.resolveAgent(sessionId)
+    if (!('error' in resolved)) return
+    if (resolved.error.code !== 'session/not-found') throw resolved.error
+    const created = await this.ctx.sessionController.create({ sessionId })
+    if (created.sessionId !== sessionId) {
+      throw new CanvasError('Session binding does not match the created Session', 'HUA_CANVAS_STORAGE_FAILED')
+    }
+  }
 }
 
 /** Public Host Canvas Service that validates operations before using the Y.Doc writer. */

@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { SubmitEvent } from 'react'
+import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { CanvasMeta } from '@hua/canvas/types'
+import type { CanvasId } from '@hua/ids'
+import css from './panel.module.css'
+
+type Translate = PropsLocale<'huaCanvas'>['t']
+type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.conversation'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
+
+/** Client actions that coordinate the Canvas service and Session Controller. */
+export interface CanvasPanelInjected {
+  readonly listCanvases: () => Promise<{ readonly items: readonly CanvasMeta[] }>
+  readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>
+  readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
+  readonly retain: (sessionId: SessionId) => SessionReference
+  readonly openConversation: () => void
+}
+
+/** Home list and canvas-first workspace with an embedded Conversation. */
+export function CanvasHome(props: Props) {
+  const { actions, t } = props
+  const [canvases, setCanvases] = useState<readonly CanvasMeta[]>([])
+  const [loading, setLoading] = useState(true)
+  const [failure, setFailure] = useState(false)
+  const [activeId, setActiveId] = useState<CanvasId | null>(null)
+  const activeCanvas = canvases.find(canvas => canvas.id === activeId) ?? null
+
+  const reload = useCallback(async (): Promise<void> => {
+    setLoading(true)
+    setFailure(false)
+    try {
+      setCanvases((await actions.listCanvases()).items)
+    } catch {
+      setFailure(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [actions])
+  const refresh = useCallback(() => { void reload() }, [reload])
+  const goHome = useCallback(() => { setActiveId(null); void reload() }, [reload])
+  useEffect(refresh, [refresh])
+
+  const open = (canvas: CanvasMeta): void => {
+    setActiveId(canvas.id)
+    setFailure(false)
+  }
+
+  const createCanvas = async (): Promise<void> => {
+    try {
+      const created = await actions.createCanvas(t('title'))
+      await reload()
+      setActiveId(created.id)
+    } catch {
+      setFailure(true)
+    }
+  }
+
+  if (activeCanvas === null) return <main className={css.home}>
+    <header className={css.homeHeader}><h1>{t('home')}</h1><button onClick={() => { void createCanvas() }}>{t('newCanvas')}</button></header>
+    {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} retry={refresh} /> : null}
+    {!loading && canvases.length === 0 ? <p>{t('empty')}</p> : null}
+    <ul className={css.canvasList}>{canvases.map(canvas => <li key={canvas.id}>
+      <button className={css.canvasCard} onClick={() => { open(canvas) }}><span>{canvas.title}</span><small>{t('open')}</small></button>
+    </li>)}</ul>
+  </main>
+
+  return <Workspace key={activeCanvas.id} {...props} canvas={activeCanvas} home={goHome} />
+}
+
+function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home }: Props & { canvas: CanvasMeta; home: () => void }) {
+  const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+  const [conversationWidth, setConversationWidth] = useState(360)
+  const retainRef = useRef<ReturnType<CanvasPanelInjected['retain']> | null>(null)
+  const [failure, setFailure] = useState(false)
+  const [restoring, setRestoring] = useState(canvas.sessionId !== undefined)
+  const [retry, setRetry] = useState(0)
+  const [full, setFull] = useState(false)
+  const drag = useRef<{ x: number; width: number } | null>(null)
+  const mounted = useRef(false)
+  const isMounted = () => mounted.current
+  const form = useRef<HTMLFormElement>(null)
+  const retrySession = useCallback(() => {
+    if (form.current) {
+      form.current.requestSubmit()
+      return
+    }
+    setFailure(false)
+    setRetry(value => value + 1)
+  }, [])
+  const empty = useCallback(() => <div className={css.conversationEmpty}>{t('conversation')}</div>, [t])
+  const resize = (width: number) => { setConversationWidth(Math.max(280, Math.min(640, width))) }
+
+  useEffect(() => {
+    mounted.current = true
+    let disposed = false
+    if (canvas.sessionId !== undefined) {
+      setRestoring(true)
+      void actions.ensureMainSession(canvas.id).then(async ({ sessionId }) => {
+        if (disposed) return
+        const reference = actions.retain(sessionId)
+        retainRef.current = reference
+        await reference.ready
+        if (retainRef.current === reference) setActiveSession(reference)
+      }).catch(() => {
+        if (!disposed) setFailure(true)
+      }).finally(() => {
+        if (!disposed) setRestoring(false)
+      })
+    }
+    return () => {
+      disposed = true
+      mounted.current = false
+      retainRef.current?.release()
+      retainRef.current = null
+    }
+  }, [canvas.id, retry])
+
+  const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    if (draft.trim() === '' || sending) return
+    setSending(true)
+    setFailure(false)
+    try {
+      const { sessionId } = await actions.ensureMainSession(canvas.id)
+      if (!isMounted()) return
+      const reference = actions.retain(sessionId)
+      retainRef.current = reference
+      const binding = await reference.ready
+      if (!isMounted()) return
+      await binding.ctx.conversation.send(draft)
+      if (!isMounted()) return
+      setActiveSession(reference)
+      setDraft('')
+    } catch {
+      if (!isMounted()) return
+      retainRef.current?.release()
+      retainRef.current = null
+      setFailure(true)
+    } finally {
+      if (mounted.current) setSending(false)
+    }
+  }
+
+  return <main className={css.workspace} data-collapsed={collapsed} data-full={full} onKeyDown={event => { if (event.key === 'Escape') setFull(false) }} style={{ '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties}>
+    <section className={css.canvasArea}>
+      <header className={css.canvasHeader}>
+        <button disabled={sending} onClick={home}>{t('home')}</button>
+        <h1>{canvas.title}</h1>
+        <button aria-expanded={!collapsed} onClick={() => { setCollapsed(value => !value) }}>{t(collapsed ? 'expand' : 'collapse')}</button>
+        <button disabled={sending} onClick={actions.openConversation}>{t('conversation')}</button>
+      </header>
+      <div className={css.canvasPlaceholder} aria-label={canvas.title}><span>{canvas.title}</span></div>
+      {restoring && <p role="status">{t('loading')}</p>}
+      {failure && <Failure t={t} retry={retrySession} />}
+      {activeSession === null && canvas.sessionId === undefined ? <form ref={form} className={css.draft} onSubmit={event => { void submit(event) }}>
+        <textarea disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
+        <button disabled={sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
+      </form> : null}
+    </section>
+    {!collapsed ? <>
+      <button className={css.resize} aria-label={t('conversation')} onPointerDown={event => {
+        event.currentTarget.setPointerCapture(event.pointerId)
+        drag.current = { x: event.clientX, width: conversationWidth }
+      }} onLostPointerCapture={() => { drag.current = null }} onPointerMove={event => {
+        if (drag.current) resize(drag.current.width + drag.current.x - event.clientX)
+      }} onKeyDown={event => {
+        if (event.key === 'ArrowLeft') resize(conversationWidth + 20)
+        if (event.key === 'ArrowRight') resize(conversationWidth - 20)
+      }} />
+      <aside className={css.conversation}>
+        <button aria-pressed={full} onClick={() => { setFull(value => !value) }}>{t(full ? 'restore' : 'fullscreen')}</button>
+        <SessionProvider session={activeSession ?? undefined} empty={empty}>
+          {renderSlot('hua.canvas.conversation', {})}
+        </SessionProvider>
+      </aside>
+    </> : null}
+  </main>
+}
+
+function Failure({ t, retry }: { readonly t: Translate; readonly retry: () => void }) {
+  return <p role="alert">{t('error')} <button onClick={retry}>{t('retry')}</button></p>
+}

@@ -1,0 +1,71 @@
+import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { CanvasLocaleKey } from './locales.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import { CanvasHome, type CanvasPanelInjected } from './panel.tsx'
+import { en, zh } from './locales.ts'
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap { huaCanvas: CanvasLocaleKey }
+  interface SlotMap {
+    'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
+  }
+}
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap { huaCanvas: unknown }
+}
+
+/** Services used by the main panel and its embedded conversation. */
+export const inject = ['slots', 'locale', 'remote', 'remote.canvas', 'layout', 'sessions']
+
+function unwrap<T>(result: RemoteResult<T>): T {
+  if (!result.ok) throw new Error(result.error.message)
+  return result.value
+}
+
+const PANEL_ID = 'hua-canvas' as MainPanelId
+const NS = 'huaCanvas'
+
+/** Install canvas navigation and the keyed Canvas Home/main panel. */
+export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-layout: locales')
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main',
+    key: PANEL_ID,
+    children: { 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    locale: NS,
+    inject: (): { actions: CanvasPanelInjected } => ({
+      actions: {
+        listCanvases: () => ctx.remote.canvas.list().then(unwrap),
+        createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
+        ensureMainSession: (canvasId) => ctx.remote.canvas.ensureMainSession({ canvasId }).then(unwrap),
+        retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {
+          source: 'huaCanvas',
+          facets: { conversation: true },
+        }),
+        openConversation: () => { ctx.layout.selectPanel(null) },
+      },
+    }),
+  }, CanvasHome))
+  ctx.slots.inject('hua.canvas.conversation', () => ctx.slots.register({
+    name: 'hua.canvas.conversation',
+  }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', {
+    variant: 'embedded', phase: 'active', hero: false, onWorkspaceSelected: async () => {},
+  })))
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist',
+    id: PANEL_ID,
+    order: 5,
+    locale: NS,
+    label: () => ctx.locale.bind(NS)('panel'),
+  }, () => null))
+}

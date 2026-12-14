@@ -1,0 +1,33 @@
+.home, .workspace { box-sizing: border-box; width: 100%; height: 100%; min-width: 0; min-height: 0; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); }
+.home { overflow: auto; padding: 32px; }
+.homeHeader, .canvasHeader { display: flex; align-items: center; gap: 12px; }
+.homeHeader h1 { flex: 1; }
+.canvasList { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; padding: 0; list-style: none; }
+.canvasCard { display: flex; width: 100%; min-height: 88px; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 16px; text-align: left; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 6px var(--conversation-width); overflow: hidden; }
+.canvasArea { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+.canvasHeader { min-height: 48px; padding: 0 16px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+.canvasHeader h1 { flex: 1; overflow: hidden; margin: 0; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.canvasPlaceholder { display: grid; flex: 1; place-items: center; color: var(--dsw-alias-label-secondary); }
+.draft { display: flex; gap: 8px; width: min(760px, calc(100% - 32px)); margin: 16px auto; }
+.draft textarea { flex: 1; min-height: 72px; resize: vertical; }
+.resize { cursor: col-resize; border: 0; background: transparent; touch-action: none; }
+.resize:hover, .resize:focus-visible { background: var(--dsw-alias-label-primary); }
+.conversation { min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--dsw-alias-border-l3); }
+.conversation > * { width: 100%; height: 100%; }
+.conversationEmpty { display: grid; height: 100%; place-items: center; color: var(--dsw-alias-label-secondary); }
+.workspace { position: relative; container-type: inline-size; }
+.workspace[data-collapsed=true] { grid-template-columns: 1fr; }
+.conversation { display: flex; flex-direction: column; }
+.conversation > button { width: auto; height: auto; align-self: flex-end; margin: 8px; }
+.workspace[data-full=true] .conversation { position: absolute; inset: 0; background: var(--dsw-alias-bg-base); }
+.canvasPlaceholder { background: radial-gradient(var(--dsw-alias-border-l3) 1px, transparent 1px) 0 0 / 20px 20px; }
+.home button, .canvasArea button, .conversation > button { padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-base); color: inherit; cursor: pointer; }
+.home button:hover, .canvasArea button:hover, .conversation > button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.draft textarea { background: var(--dsw-alias-bg-base); color: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--dsw-alias-border-l3); }
+@container (max-width: 760px) {
+  .canvasArea { grid-column: 1 / -1; grid-row: 1; }
+  .canvasHeader { flex-wrap: wrap; }
+  .resize { display: none; }
+  .conversation { position: absolute; inset: 52px 0 120px; background: var(--dsw-alias-bg-base); }
+}
