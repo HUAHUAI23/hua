@@ -53,7 +53,18 @@ export class PreviewHost implements NodeActions {
     this.nodes = this.nodes.map(node => node.id === id ? { ...node, data } : node)
     this.publish(this.nodes)
   }
-  save(id: NodeId, value: NodeData) { this.patch(id, { value }) }
+  save(id: NodeId, value: NodeData) {
+    const previous = this.nodes.find(node => node.id === id)?.data.value
+    if (previous?.nodeType === 'local_upload' && value.nodeType === 'local_upload') {
+      const oldId = previous.media?.mediaObjectId
+      if (oldId && oldId !== value.media?.mediaObjectId) {
+        const oldUrl = this.urls.get(oldId)
+        if (oldUrl) URL.revokeObjectURL(oldUrl)
+        this.urls.delete(oldId)
+      }
+    }
+    this.patch(id, { value })
+  }
   url(id: MediaObjectId) { return this.urls.get(id) }
   async run(id: NodeId, key: string) {
     const data = this.nodes.find(node => node.id === id)?.data
@@ -88,6 +99,7 @@ export class PreviewHost implements NodeActions {
       this.patch(id, { value, progress: 0 })
       const bitmap = await createImageBitmap(file)
       bitmap.close()
+      signal.throwIfAborted()
       this.patch(id, { value, progress: 75 })
       await wait()
       signal.throwIfAborted()

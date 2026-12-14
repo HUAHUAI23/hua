@@ -50,6 +50,18 @@ it('rejects unsupported uploads and releases cancelled imports without changing 
   await vi.runAllTimersAsync()
   await retry
   expect(host.urls.size).toBe(1)
+  const original = host.nodes[1]?.data.value
+  if (original?.nodeType !== 'local_upload' || !original.media) throw new Error('Missing upload')
+  const oldId = original.media.mediaObjectId
+  await expect(host.upload(id, file, controller.signal)).rejects.toThrow()
+  expect(host.url(oldId)).toBeDefined()
+  const replacement = host.upload(id, file, new AbortController().signal)
+  await vi.runAllTimersAsync()
+  await replacement
+  expect(host.url(oldId)).toBeUndefined()
+  expect(host.urls.size).toBe(1)
+  host.save(id, { nodeType: 'local_upload', title: original.title })
+  expect(host.urls.size).toBe(0)
   expect(host.nodes[0]).toBe(text)
   host.dispose()
 })
