@@ -25,6 +25,8 @@ export const HUA_CANVAS_ERROR_CODES = [
   'HUA_CANVAS_STORAGE_FAILED',
   'HUA_CANVAS_TEXT_CONFLICT',
   'HUA_CANVAS_SYNC_INVALID',
+  'HUA_CANVAS_CHANGE_CURSOR_EXPIRED',
+  'HUA_CANVAS_CHANGE_HISTORY_UNAVAILABLE',
 ] as const
 
 /** Stable Canvas Service failure code. */
@@ -104,6 +106,8 @@ export interface CanvasChange {
   readonly kind: 'node_added' | 'node_removed' | 'field_changed' | 'edge_changed' | 'output_selected'
   readonly nodeId?: NodeId
   readonly field?: string
+  /** Bounded human-readable new-state detail for facts and diagnostics. */
+  readonly summary?: string
 }
 
 /** Options for filtering a canvas change summary. */
@@ -131,6 +135,8 @@ export interface CanvasService {
    * @returns the current node and edge values with their persisted sequence.
    */
   read(id: CanvasId): CanvasSnapshot
+  /** Reads persisted metadata for one canvas. */
+  get(id: CanvasId): CanvasMeta
   /**
    * Binds a Session to an unbound canvas without replacing an existing binding.
    * @param id - canvas identity.
@@ -152,6 +158,10 @@ export interface CanvasService {
    * @returns the committed sequence and IDs assigned to new entities.
    */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
+  /** Returns a stable fingerprint of the current canvas content. */
+  fingerprint(id: CanvasId): string
+  /** Returns persisted changes after a sequence, excluding an optional origin. */
+  describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): readonly CanvasChange[]
 }
 
 declare module '@deepseek-ai/cordis' {

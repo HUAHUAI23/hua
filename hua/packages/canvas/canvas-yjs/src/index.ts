@@ -6,10 +6,11 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
+import { createHash } from 'node:crypto'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
 import { type RemoteStream, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { ApplyResult, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
+import type { ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot, ChangeOptions } from '@hua/canvas'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
@@ -69,6 +70,11 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
       mode TEXT NOT NULL CHECK(mode IN ('docked','floating','conversation','canvas','collapsed'))
     )`)
   },
+}, {
+  version: 3,
+  up(session) {
+    session.exec("ALTER TABLE canvas_updates ADD COLUMN changes_json TEXT NOT NULL DEFAULT '[]'")
+  },
 }]
 
 /** Internal methods shared by the Canvas service and sync implementation. */
@@ -79,10 +85,16 @@ export interface CanvasYjsProvider {
   list(filter?: { readonly projectId?: ProjectId }): readonly CanvasMeta[]
   /** Reads and validates the current canvas projection. */
   read(id: CanvasId): CanvasSnapshot
+  /** Reads persisted metadata for one canvas. */
+  get(id: CanvasId): CanvasMeta
   /** Atomically binds a Session unless the canvas already has one. */
   bindSession(id: CanvasId, sessionId: SessionId): SessionId
   /** Looks up a live canvas by its main Session. */
   canvasForSession(sessionId: SessionId): CanvasId | undefined
+  /** Returns a stable fingerprint of the current canvas content. */
+  fingerprint(id: CanvasId): string
+  /** Returns persisted changes after a sequence, excluding an optional origin. */
+  describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): readonly CanvasChange[]
   /** Returns a full state or differential update and its durable sequence. */
   snapshot(id: CanvasId, stateVector?: Uint8Array): { readonly seq: number; readonly update: Uint8Array }
   /** Return the next durable transaction or request a snapshot after compaction. */
@@ -263,6 +275,11 @@ export class CanvasServiceController extends Service implements CanvasService {
     return this.provider.read(id)
   }
 
+  /** Reads persisted metadata for one canvas. */
+  get(id: CanvasId): CanvasMeta {
+    return this.provider.get(id)
+  }
+
   /** Binds a Session once and returns the winning identity. */
   bindSession(id: CanvasId, sessionId: SessionId): SessionId {
     return this.provider.bindSession(id, sessionId)
@@ -271,6 +288,16 @@ export class CanvasServiceController extends Service implements CanvasService {
   /** Looks up a live canvas by its main Session. */
   canvasForSession(sessionId: SessionId): CanvasId | undefined {
     return this.provider.canvasForSession(sessionId)
+  }
+
+  /** Returns a stable fingerprint of the current canvas content. */
+  fingerprint(id: CanvasId): string {
+    return this.provider.fingerprint(id)
+  }
+
+  /** Returns persisted changes after a sequence, excluding an optional origin. */
+  describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): readonly CanvasChange[] {
+    return this.provider.describeChanges(id, sinceSeq, options)
   }
 
   /** Validates the M0 text-node operation subset before committing one Host transaction. */
@@ -408,6 +435,11 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
     return this.provider.read(id)
   }
 
+  /** Reads persisted metadata for one canvas. */
+  get(id: CanvasId): CanvasMeta {
+    return this.provider.get(id)
+  }
+
   /** Atomically binds a Session unless the canvas already has one. */
   bindSession(id: CanvasId, sessionId: SessionId): SessionId {
     return this.provider.bindSession(id, sessionId)
@@ -416,6 +448,16 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   /** Looks up a live canvas by its main Session. */
   canvasForSession(sessionId: SessionId): CanvasId | undefined {
     return this.provider.canvasForSession(sessionId)
+  }
+
+  /** Returns a stable fingerprint of the current canvas content. */
+  fingerprint(id: CanvasId): string {
+    return this.provider.fingerprint(id)
+  }
+
+  /** Returns persisted changes after a sequence, excluding an optional origin. */
+  describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): readonly CanvasChange[] {
+    return this.provider.describeChanges(id, sinceSeq, options)
   }
 
   /** Returns a full state or differential update and its durable sequence. */
@@ -493,6 +535,20 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return readSnapshot(id, this.getRoom(id))
   }
 
+  /** Reads persisted metadata for one canvas. */
+  get(id: CanvasId): CanvasMeta {
+    try {
+      const row = this.#database.read(session => session.get(
+        'SELECT id, title, project_id, session_id, created_at, updated_at FROM canvases WHERE id = ? AND deleted_at IS NULL', [id],
+      ))
+      if (row === undefined) throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
+      return readCanvasRow(row)
+    } catch (error) {
+      if (error instanceof CanvasError) throw error
+      throw storageError('Canvas metadata could not be read', error)
+    }
+  }
+
   /** Looks up a live canvas by its main Session. */
   canvasForSession(sessionId: SessionId): CanvasId | undefined {
     try {
@@ -502,6 +558,48 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       return row === undefined ? undefined : CanvasIdSchema.parse(row.id)
     } catch (error) {
       throw storageError('Canvas Session binding could not be resolved', error)
+    }
+  }
+
+  /** Returns a stable fingerprint of the current canvas content. */
+  fingerprint(id: CanvasId): string {
+    const snapshot = this.read(id)
+    return fingerprintSnapshot(snapshot)
+  }
+
+  /** Returns persisted changes after a sequence, excluding an optional origin. */
+  describeChanges(id: CanvasId, sinceSeq: number, options: ChangeOptions = {}): readonly CanvasChange[] {
+    if (!Number.isSafeInteger(sinceSeq) || sinceSeq < 0) {
+      throw new CanvasError('Canvas change cursor is invalid', 'HUA_CANVAS_SYNC_INVALID')
+    }
+    const room = this.getRoom(id)
+    if (sinceSeq > room.seq) {
+      throw new CanvasError('Canvas change cursor is ahead of the current sequence', 'HUA_CANVAS_SYNC_INVALID')
+    }
+    try {
+      const rows = this.#database.read(session => {
+        const snapshot = session.get('SELECT last_seq FROM canvas_snapshots WHERE canvas_id = ?', [id])
+        const lastSnapshotSeq = snapshot === undefined ? 0 : readInteger(snapshot.last_seq, 'snapshot sequence')
+        if (sinceSeq < lastSnapshotSeq) {
+          throw new CanvasError('Canvas change history was compacted before this cursor', 'HUA_CANVAS_CHANGE_CURSOR_EXPIRED')
+        }
+        return session.all('SELECT seq, changes_json FROM canvas_updates WHERE canvas_id = ? AND seq > ? ORDER BY seq', [id, sinceSeq])
+      })
+      const changes: CanvasChange[] = []
+      for (const row of rows) {
+        const parsed = parseStoredChanges(row.changes_json)
+        if (parsed.length === 0) {
+          throw new CanvasError('Canvas change history is unavailable for this cursor', 'HUA_CANVAS_CHANGE_HISTORY_UNAVAILABLE')
+        }
+        for (const change of parsed) {
+          if (options.excludeOrigin !== undefined && change.origin.author === options.excludeOrigin) continue
+          changes.push(change)
+        }
+      }
+      return changes
+    } catch (error) {
+      if (error instanceof CanvasError) throw error
+      throw storageError('Canvas change history could not be read', error)
     }
   }
 
@@ -588,11 +686,12 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       return room.seq
     }
     const seq = room.seq + 1
+    const changes = deriveChanges(room.doc, writes, seq, canonicalOrigin)
     const timestamp = Date.now()
     try {
       this.#database.transaction(session => {
-        session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, created_at) VALUES (?, ?, ?, ?, ?)', [
-          id, seq, update, JSON.stringify(canonicalOrigin), timestamp,
+        session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, changes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
+          id, seq, update, JSON.stringify(canonicalOrigin), JSON.stringify(changes), timestamp,
         ])
         session.run('UPDATE canvases SET updated_at = ? WHERE id = ?', [timestamp, id])
       })
@@ -686,7 +785,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
           validateDocument(doc)
           seq = readInteger(snapshot.last_seq, 'snapshot sequence')
         }
-        const rows = session.all('SELECT seq, "update" AS "update", origin_json FROM canvas_updates WHERE canvas_id = ? AND seq > ? ORDER BY seq', [id, seq])
+        const rows = session.all('SELECT seq, "update" AS "update", origin_json, changes_json FROM canvas_updates WHERE canvas_id = ? AND seq > ? ORDER BY seq', [id, seq])
         for (const row of rows) {
           const updateSeq = readInteger(row.seq, 'update sequence')
           if (updateSeq !== seq + 1) {
@@ -694,6 +793,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
           }
           try {
             parseStoredOrigin(row.origin_json)
+            if (row.changes_json !== '[]') parseStoredChanges(row.changes_json)
           } catch (error) {
             this.#warn(error)
             throw storageError('Canvas update log contains an invalid origin', error)
@@ -971,6 +1071,140 @@ function parseStoredOrigin(value: unknown): CanvasOrigin {
   const origin = normalizeOrigin(parsed)
   if (origin === null) throw storageError('Canvas update origin has invalid fields', new TypeError('Invalid origin fields'))
   return origin
+}
+
+function parseStoredChanges(value: unknown): readonly CanvasChange[] {
+  if (typeof value !== 'string') throw storageError('Canvas change record is not text', new TypeError('Expected a string'))
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch (error) {
+    throw storageError('Canvas change record is invalid JSON', error)
+  }
+  if (!Array.isArray(parsed)) throw storageError('Canvas change record is not an array', new TypeError('Expected an array'))
+  return parsed.map((entry, index) => parseStoredChange(entry, index))
+}
+
+function parseStoredChange(value: unknown, index: number): CanvasChange {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw storageError(`Canvas change ${index} is not an object`, new TypeError('Expected an object'))
+  }
+  const seq = getOwnProperty(value, 'seq')
+  const origin = normalizeOrigin(getOwnProperty(value, 'origin'))
+  const kind = getOwnProperty(value, 'kind')
+  const nodeId = getOwnProperty(value, 'nodeId')
+  const field = getOwnProperty(value, 'field')
+  const summary = getOwnProperty(value, 'summary')
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1 || origin === null ||
+      !isCanvasChangeKind(kind) || (nodeId !== undefined && !NodeIdSchema.safeParse(nodeId).success) ||
+      (field !== undefined && typeof field !== 'string') ||
+      (summary !== undefined && typeof summary !== 'string')) {
+    throw storageError(`Canvas change ${index} has invalid fields`, new TypeError('Invalid change fields'))
+  }
+  return {
+    seq,
+    origin,
+    kind,
+    ...(nodeId === undefined ? {} : { nodeId: NodeIdSchema.parse(nodeId) }),
+    ...(field === undefined ? {} : { field }),
+    ...(summary === undefined ? {} : { summary }),
+  }
+}
+
+function isCanvasChangeKind(value: unknown): value is CanvasChange['kind'] {
+  return value === 'node_added' || value === 'node_removed' || value === 'field_changed' ||
+    value === 'edge_changed' || value === 'output_selected'
+}
+
+function deriveChanges(doc: Y.Doc, writes: readonly CanvasWrite[], seq: number, origin: CanvasOrigin): readonly CanvasChange[] {
+  const before = readDocument(doc)
+  const nodes = new Map(before.nodes.map(node => [node.id, node]))
+  const edges = new Map(before.edges.map(edge => [edge.id, edge]))
+  const changes: CanvasChange[] = []
+  const seen = new Set<string>()
+  const add = (change: Omit<CanvasChange, 'seq' | 'origin'>): void => {
+    const key = `${change.kind}:${change.nodeId ?? ''}:${change.field ?? ''}`
+    if (seen.has(key)) return
+    seen.add(key)
+    changes.push({ seq, origin, ...change })
+  }
+  for (const write of writes) {
+    if (write.kind === 'write_node') {
+      const prior = nodes.get(write.node.id)
+      if (prior === undefined) {
+        add({ kind: 'node_added', nodeId: write.node.id, summary: `${write.node.data.nodeType} ${boundSummary(write.node.data.title)}` })
+      } else {
+        const fields = new Set([...Object.keys(prior.data), ...Object.keys(write.node.data)].sort())
+        for (const field of fields) {
+          if (jsonEqual(prior.data[field as keyof typeof prior.data], write.node.data[field as keyof typeof write.node.data])) continue
+          const summary = summarizeField(write.node, field)
+          add({ kind: 'field_changed', nodeId: write.node.id, field, ...(summary === undefined ? {} : { summary }) })
+        }
+        if (!jsonEqual(prior.frame, write.node.frame)) {
+          add({ kind: 'field_changed', nodeId: write.node.id, field: 'frame', summary: summarizeFrame(write.node) })
+        }
+      }
+      nodes.set(write.node.id, write.node)
+    } else if (write.kind === 'remove_node') {
+      if (nodes.has(write.nodeId)) add({ kind: 'node_removed', nodeId: write.nodeId })
+      nodes.delete(write.nodeId)
+    } else if (write.kind === 'write_edge') {
+      const prior = edges.get(write.edge.id)
+      if (prior === undefined || !jsonEqual(prior, write.edge)) add({ kind: 'edge_changed', field: write.edge.id })
+      edges.set(write.edge.id, write.edge)
+    } else {
+      if (edges.has(write.edgeId)) add({ kind: 'edge_changed', field: write.edgeId })
+      edges.delete(write.edgeId)
+    }
+  }
+  return changes
+}
+
+function jsonEqual(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function summarizeField(node: CanvasNode, field: string): string | undefined {
+  const value = readDataField(node.data, field)
+  if (typeof value === 'string') return boundSummary(value)
+  if (value === undefined) return undefined
+  return boundSummary(JSON.stringify(value))
+}
+
+function readDataField(data: CanvasNode['data'], field: string): string | number | boolean | object | undefined {
+  if (field === 'nodeType') return data.nodeType
+  if (field === 'title') return data.title
+  switch (data.nodeType) {
+    case 'image_generation':
+      if (field === 'prompt') return data.prompt
+      if (field === 'model') return data.model
+      if (field === 'params') return data.params
+      if (field === 'mediaSlots') return data.mediaSlots
+      if (field === 'mediaView') return data.mediaView
+      return undefined
+    case 'text':
+      return field === 'text' ? data.text : undefined
+    case 'local_upload':
+      return field === 'media' ? data.media : undefined
+  }
+}
+
+function summarizeFrame(node: CanvasNode): string {
+  const { x, y } = node.frame.position
+  return `position (${x}, ${y})`
+}
+
+function boundSummary(value: string): string {
+  const text = value.replaceAll(/\s+/gu, ' ').trim()
+  return text.length <= 120 ? text : `${text.slice(0, 117)}…`
+}
+
+function fingerprintSnapshot(snapshot: CanvasSnapshot): string {
+  const value = {
+    nodes: [...snapshot.nodes].sort((left, right) => left.id.localeCompare(right.id)),
+    edges: [...snapshot.edges].sort((left, right) => left.id.localeCompare(right.id)),
+  }
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
 function getOwnProperty(value: object, key: string): unknown {
