@@ -14,7 +14,8 @@
 #       在独立的 tmux 会话中运行（日志放在仓库外的 $HUA_LOG_DIR，默认 ~/pro/hua-mina/.hua-logs）：
 #       tmux new-session -d -s hua-keepalive 'hua/scripts/notify-engineer.sh keepalive 2>&1 | tee -a ~/pro/hua-mina/.hua-logs/keepalive.log'
 # 按窗格的当前目录（~/pro/hua-mina/E?/hua）找会话，不依赖 tmux 会话编号。
-# 只在会话空闲（输入框为空、没有任务在运行）时发送，正在工作的会话会跳过，不打断。
+# 空闲的会话直接发送；正在工作的会话按 Tab 排队（Codex 的 queued follow-up），当前回合结束后才处理，不打断。
+# keepalive 的通用督促只发给空闲会话，不排队。
 set -euo pipefail
 
 root="${HUA_MINA_ROOT:-$HOME/pro/hua-mina}"
@@ -37,7 +38,8 @@ pane_of() {
 state_of() {
   local screen
   screen=$(tmux capture-pane -p -t "$1" | grep -v '^[[:space:]]*$' | tail -8)
-  if grep -qi 'esc to interrupt' <<<"$screen"; then echo busy
+  # 排队的消息会把状态行挤出最后 8 行，busy 多看几行
+  if tmux capture-pane -p -t "$1" | grep -v '^[[:space:]]*$' | tail -20 | grep -qi 'esc to interrupt'; then echo busy
   elif grep -qiE 'usage limit|try again at' <<<"$screen"; then echo limited
   elif grep -q '429 Too Many Requests' <<<"$screen" && grep -q 'Ask Codex to do anything' <<<"$screen"; then echo throttled
   elif grep -q 'Ask Codex to do anything' <<<"$screen"; then echo idle
@@ -47,6 +49,17 @@ state_of() {
 
 # 发送一行消息并确认提交。输入框里出现占位文字「Ask Codex…」或会话进入 busy 即视为已提交；
 # 只有确认文字仍留在输入框（占位文字不在、也不 busy）时才补按一次回车，不会重复提交。
+# 给正在工作的会话排队一条消息：输入后按 Tab，出现「Queued follow-up inputs」即视为成功。
+queue_to() {
+  local pane="$1" text="$2"
+  tmux send-keys -t "$pane" -l "$text"
+  sleep 2
+  tmux send-keys -t "$pane" Tab
+  sleep 3
+  if tmux capture-pane -p -t "$pane" | grep -q 'Queued follow-up inputs'; then echo "已排队，当前回合结束后处理"
+  else echo "排队状态不明，请人工确认"; fi
+}
+
 send_to() {
   local pane="$1" text="$2" state
   tmux send-keys -t "$pane" -l "$text"
@@ -84,6 +97,7 @@ case "${1:-}" in
       if [ "$pane" = ambiguous ]; then echo "$role: 找到多个 Codex 会话，未发送"; continue; fi
       state=$(state_of "$pane")
       # 额度用尽的会话只在 FORCE_LIMITED=1（keepalive 额度恢复重试）时发送
+      if [ "$state" = busy ]; then echo "$role: $(queue_to "$pane" "【B0 通知】$message")"; continue; fi
       if [ "$state" != idle ] && [ "$state" != throttled ] && ! { [ "$state" = limited ] && [ "${FORCE_LIMITED:-0}" = 1 ]; }; then
         echo "$role: 会话状态为 $state，未发送"; continue
       fi
