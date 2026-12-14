@@ -118,7 +118,7 @@ jobs:
           config.test.forceRerunTriggers = ['**/{vitest,vite}.config.*', 'tsconfig*.json']
           export default config
           EOF
-          pnpm exec vitest run --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --shard "${{ matrix.shard }}/3" --exclude scripts/ci-workflow.spec.ts --passWithNoTests
+          pnpm exec vitest run --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --shard "${{ matrix.shard }}/3" --passWithNoTests
           }
 
   ci:

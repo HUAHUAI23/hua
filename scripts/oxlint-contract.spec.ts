@@ -19,7 +19,7 @@ let repositoryCopy: Promise<void> | undefined
 
 const copiedPathspecs = [
   'tsconfig*.json', '.oxlintrc.json', '.oxlintrc.staged.json', 'package.json', 'lefthook.yml',
-  'apps', 'native', 'packages', 'python', 'scripts', 'vendor', 'website',
+  'apps', 'hua', 'native', 'packages', 'python', 'scripts', 'vendor', 'website',
 ]
 // Keeps more copies queued than libuv's four default file-system threads run at once.
 const copyConcurrency = 16

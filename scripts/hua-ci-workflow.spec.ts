@@ -76,7 +76,7 @@ describe('Hua CI workflows', () => {
     const testText = testSteps.map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
     expect(testText).toContain('vitest run --config "$config" --changed "$PR_BASE_SHA"')
     expect(testText).toContain('--shard "${{ matrix.shard }}/3"')
-    expect(testText).toContain('--exclude scripts/ci-workflow.spec.ts')
+    expect(testText).not.toContain('scripts/ci-workflow.spec.ts')
     expect(testText).toContain('--passWithNoTests')
     expect(testText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(testSteps.some(step => step.uses === 'actions/download-artifact@v4')).toBe(true)
