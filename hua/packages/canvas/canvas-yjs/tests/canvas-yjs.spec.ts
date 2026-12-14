@@ -76,7 +76,7 @@ describe('@hua/canvas-yjs', () => {
       kind: 'media' as const,
       source: newNodeId(),
       target: newNodeId(),
-      targetSlot: 'inputImages',
+      targetSlot: 'inputImages' as const,
       targetSlotItemId: newSlotItemId(),
     }
 
@@ -183,7 +183,7 @@ describe('@hua/canvas-yjs', () => {
     const restored = createProvider(database, providers, error => warnings.push(error))
 
     expect(() => restored.read(canvas.id)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
-    expect(() => restored.compact(canvas.id)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(() => { restored.compact(canvas.id) }).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
     expect(warnings).toHaveLength(2)
     expect(database.database.read(session => session.all('SELECT seq FROM canvas_updates WHERE canvas_id = ? ORDER BY seq', [canvas.id])))
       .toEqual([{ seq: 1 }, { seq: 2 }, { seq: 3 }])

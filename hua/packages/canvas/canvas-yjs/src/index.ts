@@ -84,7 +84,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   new CanvasYjsService(ctx, provider)
   ctx.effect(() => {
-    const timer = setInterval(() => provider.compactIdle(), config.snapshotIdleMs)
+    const timer = setInterval(() => { provider.compactIdle() }, config.snapshotIdleMs)
     timer.unref()
     return () => {
       clearInterval(timer)
@@ -215,7 +215,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const nextDoc = cloneDocument(room.doc)
     const beforeVector = Y.encodeStateVector(nextDoc)
     try {
-      nextDoc.transact(() => applyWrites(nextDoc, writes), canonicalOrigin)
+      nextDoc.transact(() => { applyWrites(nextDoc, writes) }, canonicalOrigin)
       readSnapshot(id, { doc: nextDoc, seq: room.seq, lastActivityAt: room.lastActivityAt })
     } catch (error) {
       nextDoc.destroy()
@@ -430,9 +430,9 @@ function writeNodeData(stored: Y.Map<unknown>, data: CanvasNode['data']): void {
     if (!(field in data)) stored.delete(field)
   }
   for (const [field, value] of Object.entries(data)) {
-    if (field === 'prompt' || field === 'text') {
+    if ((field === 'prompt' || field === 'text') && typeof value === 'string') {
       const text = stored.get(field) instanceof Y.Text ? stored.get(field) as Y.Text : new Y.Text()
-      if (text.toString() !== value) {
+      if (text.toJSON() !== value) {
         if (text.length > 0) text.delete(0, text.length)
         if (value.length > 0) text.insert(0, value)
       }
@@ -454,9 +454,13 @@ function writeEdge(doc: Y.Doc, edgeOrId: CanvasEdge | CanvasEdge['id']): void {
   doc.getMap('edges').set(edge.id, stored)
 }
 
+function isYMap(value: unknown): value is Y.Map<unknown> {
+  return value instanceof Y.Map
+}
+
 function getStoredNodeType(node: Y.Map<unknown>): unknown {
   const data = node.get('data')
-  return data instanceof Y.Map ? data.get('nodeType') : undefined
+  return isYMap(data) ? data.get('nodeType') : undefined
 }
 
 function readSnapshot(id: CanvasId, room: CanvasRoom): CanvasSnapshot {
@@ -483,11 +487,11 @@ function validateDocument(doc: Y.Doc): void {
 }
 
 function readNode(key: string, value: unknown, frameValue: unknown): CanvasNode {
-  if (!(value instanceof Y.Map) || !(frameValue instanceof Y.Map)) {
+  if (!(isYMap(value)) || !(isYMap(frameValue))) {
     throw graphError('Canvas nodes and frames must use nested Y.Maps')
   }
   const data = value.get('data')
-  if (!(data instanceof Y.Map)) throw graphError('Canvas node data must use a nested Y.Map')
+  if (!(isYMap(data))) throw graphError('Canvas node data must use a nested Y.Map')
   const nodeType = data.get('nodeType')
   const textField = nodeType === 'image_generation' ? 'prompt' : nodeType === 'text' ? 'text' : undefined
   if (textField !== undefined && !(data.get(textField) instanceof Y.Text)) {
@@ -508,7 +512,7 @@ function readNode(key: string, value: unknown, frameValue: unknown): CanvasNode 
 }
 
 function readEdge(key: string, value: unknown): CanvasEdge {
-  if (!(value instanceof Y.Map)) throw graphError('Canvas edges must use nested Y.Maps')
+  if (!(isYMap(value))) throw graphError('Canvas edges must use nested Y.Maps')
   const parsed = CanvasEdgeSchema.safeParse(Object.fromEntries(value.entries()))
   if (!parsed.success) throw new CanvasError('Stored canvas edge is invalid', 'HUA_CANVAS_GRAPH_INVALID', { cause: parsed.error })
   if (parsed.data.id !== key) throw graphError('Canvas edge key and id differ')
@@ -516,7 +520,7 @@ function readEdge(key: string, value: unknown): CanvasEdge {
 }
 
 function readText(value: unknown): unknown {
-  return value instanceof Y.Text ? value.toString() : value
+  return value instanceof Y.Text ? value.toJSON() : value
 }
 
 function validateGraph(nodes: readonly CanvasNode[], edges: readonly CanvasEdge[]): void {
@@ -543,7 +547,7 @@ function validateGraph(nodes: readonly CanvasNode[], edges: readonly CanvasEdge[
   for (const node of nodes) {
     if (node.data.nodeType !== 'image_generation') continue
     for (const [slotName, items] of Object.entries(node.data.mediaSlots)) {
-      for (const item of items ?? []) {
+      for (const item of items) {
         if (item.source.type !== 'node_output') continue
         const edge = edgeBySlot.get(item.id)
         if (edge === undefined || edge.target !== node.id || edge.targetSlot !== slotName || edge.source !== item.source.nodeId) {
