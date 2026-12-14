@@ -1,4 +1,4 @@
-import type {} from '@hua/canvas-yjs/remote'
+import canvasRemote from '@hua/canvas-yjs/remote'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -25,7 +25,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 }
 
 /** Services used by the main panel and its embedded conversation. */
-export const inject = ['slots', 'locale', 'remote', 'remote.canvas', 'layout', 'sessions']
+export const inject = ['slots', 'locale', 'remote', 'layout', 'sessions']
 
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) throw new Error(result.error.message)
@@ -36,7 +36,8 @@ const PANEL_ID = 'hua-canvas' as MainPanelId
 const NS = 'huaCanvas'
 
 /** Install canvas navigation and the keyed Canvas Home/main panel. */
-export function apply(ctx: Context): void {
+export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  const dispose = await ctx.remote.$mount(canvasRemote)
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-layout: locales')
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
@@ -68,4 +69,5 @@ export function apply(ctx: Context): void {
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
   }, () => null))
+  return dispose
 }
