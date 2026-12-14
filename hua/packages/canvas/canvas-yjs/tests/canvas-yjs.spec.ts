@@ -4,7 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
-import { apply, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
+import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
 const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000 }
 const origin = { author: 'person', clientId: 'client-1' } as const
@@ -41,6 +41,24 @@ describe('@hua/canvas-yjs', () => {
       'SELECT name FROM sqlite_master WHERE type = ? AND name = ?',
       ['table', 'canvas_updates'],
     ))?.name).toBe('canvas_updates')
+  })
+
+  it('saves validated layout preferences separately from the canvas', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    context.provide('huaDb', database.database)
+    const remote = new CanvasRemoteController(context)
+    const { id } = remote.create({ title: 'Layout' })
+    const view = { canvasId: id, width: 400, mode: 'floating' } as const
+    expect(remote.list().views).toEqual([])
+    remote.saveView(view)
+    expect(remote.list().views).toEqual([view])
+    expect(() => remote.saveView({ ...view, width: 650 })).toThrow()
+    remote.saveView({ ...view, mode: 'collapsed' })
+    expect(remote.list().views[0]?.mode).toBe('collapsed')
   })
 
   it('applies text-node add, update and move operations through the Host service and restores them', () => {

@@ -8,7 +8,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
-import type { ApplyResult, CanvasMeta, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type { ApplyResult, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
+import type { CanvasMeta } from '@hua/canvas/types'
+import type { CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema,
@@ -37,6 +40,9 @@ export const Config = Schema.object({
 /** Plugin name used by the Host profile. */
 export const name = 'hua-canvas-yjs'
 
+/** Canvas migrations require the database service. */
+export const inject = ['huaDb']
+
 /** Forward-only schema owned by the canvas module. */
 export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
   version: 1,
@@ -47,6 +53,15 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
       'CREATE TABLE canvas_snapshots (canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id), state BLOB NOT NULL, state_vector BLOB NOT NULL, last_seq INTEGER NOT NULL, created_at INTEGER NOT NULL);' +
       'CREATE INDEX canvases_project_updated ON canvases(project_id, updated_at DESC);',
     )
+  },
+}, {
+  version: 2,
+  up(session) {
+    session.exec(`CREATE TABLE canvas_view_state (
+      canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+      width INTEGER NOT NULL CHECK(width BETWEEN 280 AND 640),
+      mode TEXT NOT NULL CHECK(mode IN ('docked','floating','conversation','canvas','collapsed'))
+    )`)
   },
 }]
 
@@ -92,6 +107,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   new CanvasServiceController(ctx, provider)
   new CanvasYjsService(ctx, provider)
+  ctx.plugin(CanvasRemoteController)
   ctx.effect(() => {
     const timer = setInterval(() => { provider.compactIdle() }, config.snapshotIdleMs)
     timer.unref()
@@ -101,6 +117,55 @@ export function apply(ctx: Context, config: Config): void {
       disposeMigrations()
     }
   }, 'canvas-yjs.lifecycle')
+}
+
+/** Canvas metadata and view preferences for Home. */
+export class CanvasRemoteController extends TypertRemoteService {
+  static inject = ['huaDb', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
+
+  constructor(ctx: Context) {
+    super(ctx, 'canvasRemote', { namespace: 'canvas' })
+  }
+
+  /** List visible canvas metadata for the Home view. */
+  @Remote('list')
+  list(): CanvasListValue {
+    const items = this.ctx.canvas.list()
+    const rows = this.ctx.huaDb.read(db => db.all('SELECT canvas_id, width, mode FROM canvas_view_state'))
+    const byId = new Map(rows.map(row => [row.canvas_id, row]))
+    const views: CanvasView[] = []
+    for (const { id } of items) {
+      const row = byId.get(id)
+      if (!row) continue
+      const { width, mode } = row
+      if (typeof width !== 'number' || !Number.isInteger(width) || width < 280 || width > 640 ||
+        !(mode === 'docked' || mode === 'floating' || mode === 'conversation' || mode === 'canvas' || mode === 'collapsed')) {
+        throw new CanvasError('Invalid saved canvas layout', 'HUA_CANVAS_STORAGE_FAILED')
+      }
+      views.push({ canvasId: id, width, mode })
+    }
+    return { items, views }
+  }
+
+  /** Save the layout without changing the canvas modification date. */
+  @Remote('saveView')
+  saveView(view: CanvasView): CanvasView {
+    if (!Number.isInteger(view.width) || view.width < 280 || view.width > 640) throw invalidOperation('Invalid panel width')
+    this.ctx.huaDb.transaction(db => {
+      if (!db.get('SELECT id FROM canvases WHERE id = ? AND deleted_at IS NULL', [view.canvasId])) {
+        throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
+      }
+      db.run(`INSERT INTO canvas_view_state (canvas_id, width, mode) VALUES (?, ?, ?)
+        ON CONFLICT(canvas_id) DO UPDATE SET width = excluded.width, mode = excluded.mode`, [view.canvasId, view.width, view.mode])
+    })
+    return view
+  }
+
+  /** Create one canvas from the Home view. */
+  @Remote('create')
+  create(input: CanvasCreateRequest): CanvasMeta {
+    return this.ctx.canvas.create(input)
+  }
 }
 
 /** Public Host Canvas Service that validates operations before using the Y.Doc writer. */

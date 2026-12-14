@@ -1,0 +1,100 @@
+import layoutRemote from '@hua/ui-layout-host/remote'
+import canvasRemote from '@hua/canvas-yjs/remote'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { CanvasLocaleKey } from './locales.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import { CanvasHome, type CanvasPanelInjected } from './panel.tsx'
+import { en, zh } from './locales.ts'
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap { huaCanvas: CanvasLocaleKey }
+  interface SlotMap {
+    'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
+  }
+}
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap { huaCanvas: unknown }
+}
+
+/** Services used by the main panel and its embedded conversation. */
+export const inject = ['slots', 'locale', 'remote', 'layout', 'sessions']
+
+function unwrap<T>(result: RemoteResult<T>): T {
+  if (!result.ok) throw new Error(result.error.message)
+  return result.value
+}
+
+const PANEL_ID = 'hua-canvas' as MainPanelId
+const NS = 'huaCanvas'
+
+/** Install canvas navigation and the keyed Canvas Home/main panel. */
+export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  const dispose = await ctx.remote.$mount(canvasRemote)
+  try {
+    const release = await ctx.remote.$mount(layoutRemote)
+    ctx.inject(['remote.canvas', 'remote.canvasLayout'], registerCanvas)
+    return async () => { await Promise.all([dispose(), release()]) }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
+}
+
+function registerCanvas(ctx: Context): void {
+  ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-layout: locales')
+  const listeners = new Set<() => void>()
+  ctx.on('connection/reset', () => {
+    for (const refresh of listeners) refresh()
+  })
+  let pending = Promise.resolve()
+  const actions: CanvasPanelInjected = {
+    onReset: refresh => {
+      listeners.add(refresh)
+      return () => { listeners.delete(refresh) }
+    },
+    listCanvases: async () => {
+      await pending
+      return ctx.remote.canvas.list().then(unwrap)
+    },
+    saveView: view => {
+      const saved = pending.then(async () => { unwrap(await ctx.remote.canvas.saveView(view)) })
+      pending = saved.catch(() => { /* The panel reports the failed write and allows retry. */ })
+      return saved
+    },
+    createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
+    ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
+    retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {
+      source: 'huaCanvas',
+      facets: { conversation: true },
+    }),
+    openConversation: () => { ctx.layout.selectPanel(null) },
+  }
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main',
+    key: PANEL_ID,
+    children: { 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    locale: NS,
+    inject: () => ({ actions }),
+  }, CanvasHome))
+  ctx.slots.inject('hua.canvas.conversation', () => ctx.slots.register({
+    name: 'hua.canvas.conversation',
+  }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', {
+    variant: 'embedded', phase: 'active', hero: false, onWorkspaceSelected: async () => {},
+  })))
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist',
+    id: PANEL_ID,
+    order: 5,
+    locale: NS,
+    label: () => ctx.locale.bind(NS)('panel'),
+  }, () => null))
+}

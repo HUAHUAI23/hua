@@ -1,0 +1,17 @@
+{
+  "extends": "../../../../tsconfig.base.client.json",
+  "compilerOptions": { "composite": true, "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../packages/client/ui-sidebar" },
+    { "path": "../../../../packages/api/session-controller/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-layout/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-renderer/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-session/tsconfig.json" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../canvas/canvas-yjs" },
+    { "path": "../ui-layout-host" },
+    { "path": "../../foundation/ids" }
+  ]
+}

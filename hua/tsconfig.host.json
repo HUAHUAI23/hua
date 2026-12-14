@@ -4,6 +4,7 @@
   },
   "files": [],
   "references": [
+    { "path": "packages/client/ui-layout-host" },
     {
       "path": "packages/media/media-store"
     },

@@ -8,26 +8,29 @@
 
 ## 1. 职责与边界
 
-UI-LAYOUT 提供画布为主的 Hua Client 页面组合。main 显示当前画布或首页，右侧显示与当前画布关联的 harness Conversation，左侧沿用 harness 导航。UI-LAYOUT 不保存画布业务数据，不替代 harness root frame 或会话管理。
+UI-LAYOUT 负责画布页面组合及主会话的首次打开与创建。main 显示当前画布或首页，右侧显示与当前画布关联的 harness Conversation，左侧沿用 harness 导航。UI-LAYOUT 不保存画布业务数据，不替代 harness root frame 或会话管理。
 
 ## 2. 包与角色
 
 | 包 | 角色 | ctx 键 |
 |---|---|---|
+| `@hua/ui-layout-host` | Host 插件，提供主会话 Remote，协调画布绑定与会话打开 | `ctx.canvas`、`ctx.sessionController`、`ctx.canvasSessionRemote` |
 | `@hua/ui-layout` | Client 插件，导航与画布/会话组合 | `ctx.layout`、`ctx.slots`、`ctx.remote`、`ctx.uiWorkspace` |
 
 插件注册 keyed `main` 面板，通过 `ctx.layout.selectPanel()` 选择画布或首页。画布 main 内部并排组合画布和 harness `ui-conversation`，通过 SessionProvider 绑定画布主会话。
 
 ## 3. 服务接口
 
-UI-LAYOUT 不新增 Host Service Definition。Client 导航使用 harness 的 `ctx.layout.selectPanel(panelId)`，数据读取使用 B4 的 canvas Remote 与 harness workspace/session API。
+`@hua/ui-layout-host` 注册 `canvasLayout.ensureMainSession({ canvasId }, signal?)`。Client 通过 `ctx.remote.canvasLayout` 调用，结果为 `RemoteResult<{ sessionId: SessionId }>`。Host 通过 CNV 读取和原子绑定会话 ID，使用 harness 的 `sessionController.resolveAgent` 打开会话。仅当返回 `session/not-found` 时调用 `sessionController.create`，其他错误直接返回给调用方。
+
+Client 导航使用 harness 的 `ctx.layout.selectPanel(panelId)`，数据读取使用 B4 的 canvas Remote 与 harness workspace/session API。
 
 | 操作 | 行为 |
 |---|---|
 | `openCanvas(canvasId)` | 加载元信息，选择画布 keyed main panel，恢复已有主会话或显示未发消息的输入区 |
 | `openHome()` | 选择首页 main panel |
 | `openConversation()` | `ctx.layout.selectPanel(null)` |
-| 首次发送消息 | Client 唯一调用 Host Remote `ensureMainSession(canvasId)`；Host 先读 `canvases.session_id`，为空时生成 UUIDv7 候选 ID 并调用 CNV `bindSession`，随后用最终绑定 ID 打开或创建 Session，再调用 harness 消息入口 |
+| 首次发送消息 | Client 调用 `canvasLayout.ensureMainSession({ canvasId })`；Host 先读 `canvases.session_id`，为空时生成 UUIDv7 候选 ID 并调用 CNV `bindSession`，随后用最终绑定 ID 打开或创建 Session。Client 取得该会话引用后调用 `session.prompt` 发送消息 |
 
 M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建。`ensureMainSession` 可并发重试；CNV `bindSession` 在单个 SQLite 事务中只设置空绑定并返回最终绑定值。绑定可能指向尚未创建的 Session。并发调用和创建失败后的重试复用同一绑定 ID，已存在时直接打开。导航参数不放进 Session 历史。
 

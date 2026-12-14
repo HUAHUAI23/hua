@@ -30,3 +30,12 @@
 
     - id: hua-ui-hello
       name: '@hua/ui-hello'
+
+    - id: hua-canvas-yjs
+      name: '@hua/canvas-yjs'
+
+    - id: hua-ui-layout-host
+      name: '@hua/ui-layout-host'
+
+    - id: hua-ui-layout
+      name: '@hua/ui-layout'
