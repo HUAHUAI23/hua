@@ -1,4 +1,4 @@
-# STATUS（2026-W50，更新于 2026-12-14 18:25，B0：B0-claude）
+# STATUS（2026-W50，更新于 2026-12-14 18:55，B0：B0-claude）
 
 > B0 每周一更新。每次开始工作前先读这一页。
 
@@ -65,7 +65,8 @@
 - 17:25 巡检：无新合并。E1 在为 #99 重跑 build:check 后推送（仍与 main 冲突，需 rebase）；E2 在 GEN-1 与 #101 修复；E3 在 #95。**E4 完成 TOOL-M0 后空出来，开 #102（TOOL-CNV：canvas_read、canvas_update_node，审查人 E3）**，之后 FCT-1、TOOL-GEN。
 - 17:55 巡检：无新合并，审查都在进行。**#95（UI-CANVAS-2）转 Ready**，三类节点、生成成功与失败保留旧版本、上传预览已在 Electron mock 复验，等 E4 复审。#99（CLD-0）修了取消与令牌持久化竞态，E1 rebase 中（暂回 draft）。#101（F5）E1 第二次 /changes：im 边界测试缺 `readFileSync` 导入，E2 修。
 - 18:25 巡检：无新合并。**#99（CLD-0）已 rebase、`ci` 绿、可合并，等 E2 复审**（E2 在 GEN-1 长回合中，复审提醒已排队）。#95 E4 /changes（ui-canvas 样式问题），E3 修。#101 已补导入，等本轮 CI 与 E1 复审。
-- **进度**：M0 约 99%，M1 约 54%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
+- 18:55 巡检：无新合并，四个 PR 都在审查往返中。**E4 已提交 #103（TOOL-CNV：canvas_read、canvas_update_node）**，`ci` 失败待修，审查人 E3。#99 E2 /changes（主进程在账号通道建立前收到回调 URL 的时序问题），E1 修。#101 E1 第三次 /changes（pwsh 测试失败与删包残留），E2 修。#95 等 E3 修样式。
+- **进度**：M0 约 99%，M1 约 55%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
 
