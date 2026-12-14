@@ -229,6 +229,12 @@ describe('Cloud API routes', () => {
       body: JSON.stringify({ refresh_token: rotatedTokens.refresh_token }),
     })
     expect(repeatedLogout.status).toBe(204)
+    const refreshAfterLogout = await app.request('/v1/auth/refresh', {
+      method: 'POST',
+      headers: { ...clientHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: rotatedTokens.refresh_token }),
+    })
+    expect(refreshAfterLogout.status).toBe(401)
     const unknownLogout = await app.request('/v1/auth/logout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
