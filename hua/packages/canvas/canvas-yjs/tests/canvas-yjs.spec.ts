@@ -1,3 +1,4 @@
+import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
@@ -6,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
 import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
-const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000 }
+const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576 }
 const origin = { author: 'person', clientId: 'client-1' } as const
 
 describe('@hua/canvas-yjs', () => {
@@ -50,7 +51,7 @@ describe('@hua/canvas-yjs', () => {
     contexts.push(context)
     new CanvasServiceController(context, provider)
     context.provide('huaDb', database.database)
-    const remote = new CanvasRemoteController(context)
+    const remote = new CanvasRemoteController(context, config)
     const { id } = remote.create({ title: 'Layout' })
     const view = { canvasId: id, width: 400, mode: 'floating' } as const
     expect(remote.list().views).toEqual([])
@@ -59,6 +60,51 @@ describe('@hua/canvas-yjs', () => {
     expect(() => remote.saveView({ ...view, width: 650 })).toThrow()
     remote.saveView({ ...view, mode: 'collapsed' })
     expect(remote.list().views[0]?.mode).toBe('collapsed')
+  })
+
+  it('counts the complete encoded item and recovers oversized edits through a differential snapshot', async () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const context = Object.assign(new Context(), { huaDb: database.database })
+    contexts.push(context)
+    apply(context, config)
+    const { id } = context.canvas.create({ title: 'Budget' })
+    const signal = new AbortController().signal
+    const invocation: RemoteInvocation = {
+      request: { namespace: 'canvas', method: 'follow', args: {} }, service: 'canvasRemote', signal,
+      peer: { id: 'peer' as PeerId, ctx: context, principal: { kind: 'owner' }, interactions: 'answer', signal, dispose: async () => {} },
+      uplinkWindow: { maxBytes: 256, frameOverheadBytes: 54 },
+      uplink: () => (async function* () {})(),
+    }
+    const limits = { maxFrameBytes: config.maxFrameBytes }
+    const remote = new CanvasRemoteController(context.extend({ invocation }), limits)
+    const target = { canvasId: id }
+    const follow = (seq: number) => remote.follow(target, seq, signal)[Symbol.asyncIterator]().next()
+    const add = (text: string) => context.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: 'Note', text } }], origin)
+    const replica = new Y.Doc()
+    try {
+      add('first')
+      const delta = await context.canvasYjs.nextDelta(id, 0, signal)
+      const frame = { seq: 1, update: Buffer.from(delta!.update).toString('base64') }
+      limits.maxFrameBytes = 54 + Buffer.byteLength(JSON.stringify(frame))
+      expect(await follow(0)).toEqual({ done: false, value: frame })
+      limits.maxFrameBytes--
+      expect((await follow(0)).done).toBe(true)
+      Y.applyUpdate(replica, Buffer.from(frame.update, 'base64'))
+      limits.maxFrameBytes = config.maxFrameBytes
+      add('字'.repeat(280_000))
+      expect((await follow(1)).done).toBe(true)
+      const vector = Buffer.from(Y.encodeStateVector(replica)).toString('base64')
+      const recovered = remote.snapshot(target, vector)
+      expect(recovered.seq).toBe(2)
+      Y.applyUpdate(replica, recovered.update)
+      expect(replica.getMap('nodes').size).toBe(2)
+      expect(Buffer.from(Y.encodeStateAsUpdate(replica)).equals(remote.snapshot(target, '').update)).toBe(true)
+      add('resumed')
+      expect((await follow(2)).done).toBe(false)
+    } finally {
+      replica.destroy()
+    }
   })
 
   it('replays durable frames, wakes readers and requests a snapshot after compaction', async () => {

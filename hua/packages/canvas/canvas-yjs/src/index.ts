@@ -29,11 +29,14 @@ export interface Config {
   readonly snapshotUpdateThreshold: number
   /** Time without room activity before a snapshot is written. */
   readonly snapshotIdleMs: number
+  /** Maximum uncompressed JSON bytes per canvas downlink item, including the envelope. */
+  readonly maxFrameBytes: number
 }
 
 /** Schemastery configuration for the Host canvas provider. */
 export const Config = Schema.object({
   snapshotUpdateThreshold: Schema.natural().min(1).default(500),
+  maxFrameBytes: Schema.natural().min(1).default(1_048_576),
   snapshotIdleMs: Schema.natural().min(1_000).default(30_000),
 })
 
@@ -109,7 +112,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   new CanvasServiceController(ctx, provider)
   new CanvasYjsService(ctx, provider)
-  ctx.plugin(CanvasRemoteController)
+  ctx.plugin(CanvasRemoteController, { maxFrameBytes: config.maxFrameBytes })
   ctx.effect(() => {
     const timer = setInterval(() => { provider.compactIdle() }, config.snapshotIdleMs)
     timer.unref()
@@ -125,7 +128,7 @@ export function apply(ctx: Context, config: Config): void {
 export class CanvasRemoteController extends TypertRemoteService {
   static inject = ['huaDb', 'canvasYjs', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly limits: Pick<Config, 'maxFrameBytes'>) {
     super(ctx, 'canvasRemote', { namespace: 'canvas' })
   }
 
@@ -167,6 +170,10 @@ export class CanvasRemoteController extends TypertRemoteService {
     while (!signal.aborted) {
       const delta = await this.ctx.canvasYjs.nextDelta(id, cursor, signal)
       if (!delta) return
+      // Both directions use the same JSON item envelope. The uplink capacity only applies to acknowledgements.
+      const envelope = invocation.uplinkWindow?.frameOverheadBytes ?? 0
+      const metadata = Buffer.byteLength(JSON.stringify({ seq: delta.seq, update: '' }))
+      if (envelope + metadata + 4 * Math.ceil(delta.update.byteLength / 3) > this.limits.maxFrameBytes) return
       yield { seq: delta.seq, update: Buffer.from(delta.update).toString('base64') }
       const ack = await acknowledgements.next()
       if (ack.done || ack.value.appliedSeq !== delta.seq) return

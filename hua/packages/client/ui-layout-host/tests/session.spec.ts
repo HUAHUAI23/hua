@@ -12,7 +12,7 @@ it('binds before creation, shares concurrent opens and recovers a failed creatio
     await context.fiber.dispose()
     database.cleanup()
   })
-  apply(context, { snapshotUpdateThreshold: 50, snapshotIdleMs: 30000 })
+  apply(context, { snapshotUpdateThreshold: 50, snapshotIdleMs: 30000, maxFrameBytes: 1_048_576 })
   const canvas = context.canvas
   const attempts: SessionId[] = []
   let exists = false

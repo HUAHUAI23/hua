@@ -56,3 +56,34 @@ it('ignores late snapshots after leaving a canvas', async () => {
   expect(follow).not.toHaveBeenCalled()
   expect(status).not.toHaveBeenCalled()
 })
+
+it('resumes from the mirror vector when a large transaction ends the stream before delivery', async () => {
+  const host = new Y.Doc()
+  const mirror = new Mirror()
+  onTestFinished(() => { host.destroy(); mirror.dispose() })
+  const abort = new AbortController()
+  const send = vi.fn()
+  const cursors: number[] = []
+  const vectors: string[] = []
+  const state = host.getText('content')
+  state.insert(0, 'first')
+  const vector = () => Buffer.from(Y.encodeStateVector(host)).toString('base64')
+  const initial = vector()
+  await synchronize({
+    snapshot: (_id, encoded) => {
+      vectors.push(encoded)
+      const update = Y.encodeStateAsUpdate(host, Buffer.from(encoded, 'base64'))
+      return Promise.resolve({ ok: true, value: { seq: vectors.length, update } })
+    },
+    follow: (_id, seq) => {
+      cursors.push(seq)
+      if (seq === 1) state.insert(state.length, '字'.repeat(280_000))
+      else abort.abort()
+      return { send, dispose: vi.fn(), end: vi.fn(), async *[Symbol.asyncIterator]() {} }
+    },
+  }, newCanvasId(), mirror, abort.signal, vi.fn(), vi.fn())
+  expect(vectors[1]).toBe(initial)
+  expect(cursors).toEqual([1, 2])
+  expect(send).not.toHaveBeenCalled()
+  expect(mirror.vector()).toBe(vector())
+})
