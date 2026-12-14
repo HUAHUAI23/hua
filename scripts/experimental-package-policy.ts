@@ -35,13 +35,6 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/deepseek-chat-import': '@deepseek-ai/dsh-deepseek-chat-import',
   'packages/experimental/session-auto-resume': '@deepseek-ai/dsh-session-auto-resume',
   'packages/experimental/im': '@deepseek-ai/dsh-im',
-  'packages/experimental/im-connector': '@deepseek-ai/dsh-im-connector',
-  'packages/experimental/im-connector-lark': '@deepseek-ai/dsh-im-connector-lark',
-  'packages/experimental/im-connector-qq': '@deepseek-ai/dsh-im-connector-qq',
-  'packages/experimental/client-ui-im-connector': '@deepseek-ai/dsh-client-ui-im-connector',
-  'packages/experimental/im-bundle': '@deepseek-ai/dsh-im-bundle',
-  'packages/experimental/im-session-commands': '@deepseek-ai/dsh-im-session-commands',
-  'packages/experimental/im-telegram-store': '@deepseek-ai/dsh-im-telegram-store',
   'packages/experimental/speech-to-text-deepseek': '@deepseek-ai/dsh-speech-to-text-deepseek',
   'packages/experimental/sandbox-policy-git': '@deepseek-ai/dsh-sandbox-policy-git',
   'packages/experimental/client-ui-connectors': '@deepseek-ai/dsh-client-ui-connectors',
@@ -51,8 +44,6 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/read-aloud': '@deepseek-ai/dsh-read-aloud',
   'packages/experimental/client-ui-read-aloud': '@deepseek-ai/dsh-client-ui-read-aloud',
   'packages/experimental/read-aloud-bundle': '@deepseek-ai/dsh-read-aloud-bundle',
-  'packages/experimental/client-ui-sidechat': '@deepseek-ai/dsh-client-ui-sidechat',
-  'packages/experimental/llm-mock': '@deepseek-ai/dsh-llm-mock',
 } satisfies Record<`packages/experimental/${string}`, `@deepseek-ai/dsh-${string}`>
 
 /** Legacy npm namespace, allowed only in `LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES`. */
@@ -68,7 +59,6 @@ export const LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES: readonly string[]
   'packages/experimental/browser-use-runtime',
   'packages/experimental/browser-use-stagehand-native',
   'packages/experimental/claude-code-mods',
-  'packages/experimental/client-ui-claude-code-mods',
   'packages/experimental/client-ui-cot-translation',
   'packages/experimental/client-ui-forge',
   'packages/experimental/client-ui-stats',
@@ -90,7 +80,6 @@ export const LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES: readonly string[]
   'packages/experimental/session-titles-bundle',
   'packages/experimental/speech-to-text',
   'packages/experimental/speech-to-text-sensevoice',
-  'packages/experimental/subagent-oar',
   'packages/experimental/terminal-bundle',
   'packages/experimental/tool-subagent-oar',
   'packages/experimental/tool-worktree',
