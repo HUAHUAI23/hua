@@ -39,7 +39,7 @@ class FakePlatform implements AccountPlatform {
   }
 }
 
-function createAccount(platform: FakePlatform, events: string[], apiBaseUrl = 'https://cloud.example.test') {
+function createAccount(platform: FakePlatform, apiBaseUrl = 'https://cloud.example.test') {
   const context = new Context()
   const account = new HuaAccountService(context, { apiBaseUrl, requestTimeoutMs: 1000 }, platform, deviceId)
   onTestFinished(async () => { await context.fiber.dispose() })
@@ -71,7 +71,7 @@ it('completes browser PKCE login and exposes no token fields', async () => {
   const events: string[] = []
   mockCloud(events)
   const platform = new FakePlatform(events)
-  const account = createAccount(platform, events)
+  const account = createAccount(platform)
   expect(await account.startSignIn()).toMatchObject({ phase: 'authorizing', login: { userCode: 'ABCD-EFGH' } })
   expect(platform.callback).not.toBeNull()
   expect(events.indexOf('platform:wait-callback')).toBeLessThan(events.indexOf('platform:open:cloud.example.test'))
@@ -96,7 +96,7 @@ it('deletes local refresh token before best-effort logout', async () => {
   mockCloud(events)
   const platform = new FakePlatform(events)
   platform.stored = tokenSet.refresh_token
-  const account = createAccount(platform, events)
+  const account = createAccount(platform)
   await account.signOut()
   expect(events.indexOf('platform:delete')).toBeLessThan(events.indexOf('fetch:/v1/auth/logout'))
   expect(account.state().phase).toBe('signed-out')
@@ -109,7 +109,7 @@ it('does not send logout when secure deletion fails', async () => {
   const platform = new FakePlatform(events)
   platform.stored = tokenSet.refresh_token
   platform.failDelete = true
-  const account = createAccount(platform, events)
+  const account = createAccount(platform)
   await expect(account.signOut()).rejects.toMatchObject({ code: 'HUA_ACCOUNT_KEYCHAIN_ERROR' })
   expect(account.state()).toMatchObject({ phase: 'error', error: 'keychain' })
   expect(events).not.toContain('fetch:/v1/auth/logout')
@@ -120,7 +120,7 @@ it('keeps the keychain refresh token when the service is offline', async () => {
   mockCloud(events, { offlineRefresh: true })
   const platform = new FakePlatform(events)
   platform.stored = tokenSet.refresh_token
-  const account = createAccount(platform, events)
+  const account = createAccount(platform)
   await vi.waitFor(() => { expect(account.state().phase).toBe('offline') })
   expect(platform.stored).toBe(tokenSet.refresh_token)
 })
@@ -129,7 +129,7 @@ it('cancels a browser attempt without exchanging a late callback', async () => {
   const events: string[] = []
   mockCloud(events)
   const platform = new FakePlatform(events)
-  const account = createAccount(platform, events)
+  const account = createAccount(platform)
   const state = await account.startSignIn()
   const callback = platform.callback
   if (callback === null || state.login === null) throw new Error('Expected pending authorization')
@@ -144,7 +144,7 @@ it('keeps one active authorization attempt and does not publish a late cancellat
   const events: string[] = []
   mockCloud(events)
   const platform = new FakePlatform(events)
-  const account = createAccount(platform, events)
+  const account = createAccount(platform)
   const first = await account.startSignIn()
   await expect(account.startSignIn()).resolves.toEqual(first)
   expect(events.filter(event => event === 'fetch:/v1/auth/device')).toHaveLength(1)
@@ -155,9 +155,9 @@ it('keeps one active authorization attempt and does not publish a late cancellat
 
 it('rejects insecure API origins and credential-bearing URLs', () => {
   const events: string[] = []
-  expect(() => createAccount(new FakePlatform(events), events, 'http://cloud.example.test')).toThrow(/HTTPS/u)
-  expect(() => createAccount(new FakePlatform(events), events, 'https://user:pass@cloud.example.test')).toThrow(/query/u)
-  expect(() => createAccount(new FakePlatform(events), events, 'https://cloud.example.test/?secret=1')).toThrow(/query/u)
+  expect(() => createAccount(new FakePlatform(events), 'http://cloud.example.test')).toThrow(/HTTPS/u)
+  expect(() => createAccount(new FakePlatform(events), 'https://user:pass@cloud.example.test')).toThrow(/query/u)
+  expect(() => createAccount(new FakePlatform(events), 'https://cloud.example.test/?secret=1')).toThrow(/query/u)
 })
 
 it.each([
@@ -170,7 +170,7 @@ it.each([
   vi.mocked(fetch).mockImplementationOnce(async () => Response.json({
     device_code: 'd'.repeat(48), ...authorization,
   }, { status: 201 }))
-  const account = createAccount(new FakePlatform(events), events)
+  const account = createAccount(new FakePlatform(events))
   await expect(account.startSignIn()).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
   expect(account.state()).toMatchObject({ phase: 'error', error: 'protocol' })
 })

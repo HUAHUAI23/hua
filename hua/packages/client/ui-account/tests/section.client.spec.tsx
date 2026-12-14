@@ -16,7 +16,7 @@ function setup(state: AccountSnapshot, operations: Partial<AccountSectionInjecte
   }
   const update = (next: AccountSnapshot): void => { current = next; for (const listener of listeners) listener() }
   const t = (key: keyof typeof en): string => en[key]
-  const view = render(<AccountSection close={() => {}} actions={actions} t={t} />)
+  const view = render(<AccountSection actions={actions} t={t} />)
   return { view, actions, update }
 }
 

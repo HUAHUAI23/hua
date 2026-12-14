@@ -1,7 +1,6 @@
 /** Account status and browser-login controls for Hua Settings. */
 
 import { useSyncExternalStore, useState } from 'react'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountSnapshot } from '@hua/account/types'
 import type { en } from './locales.ts'
 
@@ -18,10 +17,8 @@ export interface AccountSectionInjected {
   readonly t: (key: keyof typeof en) => string
 }
 
-type Props = PropsRuntime<'settings.section'> & AccountSectionInjected
-
 /** Render account details and the active sign-in action. */
-export function AccountSection({ actions, t }: Props) {
+export function AccountSection({ actions, t }: AccountSectionInjected) {
   const state = useSyncExternalStore(actions.subscribe, actions.getSnapshot, actions.getSnapshot)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
