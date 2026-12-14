@@ -6698,6 +6698,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
   },
   {
+    name: 'hua/media/availability-changed',
+    mode: 'emit',
+    signature: '\'hua/media/availability-changed\'(id: MediaObjectId, state: Availability): void',
+    summary: 'Recovery changed the recorded availability of an original file.',
+    description: 'Recovery changed the recorded availability of an original file.',
+    parameters: [{ name: 'id', description: 'Media object whose original was checked.' }, { name: 'state', description: 'Availability recorded after the check.' }],
+  },
+  {
+    name: 'hua/media/imported',
+    mode: 'emit',
+    signature: '\'hua/media/imported\'(object: Pick<MediaObject, \'id\' | \'sha256\' | \'mime\' | \'bytes\' | \'purpose\'>): void',
+    summary: 'A media import committed.',
+    description: 'A media import committed. Listeners can refresh the library entry.',
+    parameters: [{ name: 'object', description: 'Stored media identity, content metadata and import purpose.' }],
+  },
+  {
     name: 'im/activity',
     mode: 'emit',
     signature: '\'im/activity\'(activity: ImActivity, change: ImActivityChange): void',

@@ -291,6 +291,7 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'credentials': 'credentials.md',
   'deepseek-account': 'account.md',
   'domain': 'storage.md',
+  hua: 'storage.md',
   'environments': 'environment.md',
   'forge': 'forge.md',
   'fs': 'filesystem.md',
@@ -1246,6 +1247,9 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  Availability: 'hua/packages/media/media-store/README.md',
+  MediaObject: 'hua/packages/media/media-store/README.md',
+  MediaObjectId: 'hua/packages/foundation/ids/README.md',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',
   AnyConnectorAccountView: 'generic connector account view is owned by packages/client/ui-connector-account/README.md',
   ConnectorAccountRegistration: 'Plugins page account registration is owned by packages/client/ui-connector-account/README.md',
@@ -1637,6 +1641,11 @@ export function computeOutputs(): [string, string][] {
     for (const key of contextKeyMap(body, sf).keys()) {
       if (!declaredKeys.has(key)) declaredKeys.set(key, rel)
     }
+    for (const name of eventNameList(body, sf)) {
+      if (!declaredEvents.has(name)) declaredEvents.set(name, rel)
+    }
+  }
+  for (const { rel, sf, body } of contextMergeFiles(root, ['hua/packages/*/*/src/**/*.ts', 'hua/packages/*/*/src/**/*.tsx'])) {
     for (const name of eventNameList(body, sf)) {
       if (!declaredEvents.has(name)) declaredEvents.set(name, rel)
     }
