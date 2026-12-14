@@ -135,6 +135,9 @@ const pendingAccountCallbackUrls: string[] = []
 function receiveAccountCallbackUrl(value: string): boolean {
   const channel = accountPlatformChannel
   if (channel === undefined) {
+    let callbackUrl: URL
+    try { callbackUrl = new URL(value) } catch (_invalidUrl) { return false }
+    if (callbackUrl.protocol !== `${brand.protocol}:` || callbackUrl.hostname !== 'auth' || callbackUrl.pathname !== '/callback') return false
     if (pendingAccountCallbackUrls.length < 8) pendingAccountCallbackUrls.push(value)
     return true
   }
