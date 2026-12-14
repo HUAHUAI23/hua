@@ -273,4 +273,43 @@ A domain record or the global singleton changed, emitted once per write strictly
 ```
 
 Source: [`packages/storage/storage-domain/src/events.ts`](../../packages/storage/storage-domain/src/events.ts)
+
+<a id="hua-events"></a>
+
+### `hua/*` events
+
+<a id="huamediaavailability-changed--emit"></a>
+
+#### `hua/media/availability-changed` — emit
+
+Recovery changed the recorded availability of an original file.
+
+```ts cordis-catalog
+/**
+ * Recovery changed the recorded availability of an original file.
+ * @mode emit
+ * @param id Media object whose original was checked.
+ * @param state Availability recorded after the check.
+ */
+'hua/media/availability-changed'(id: MediaObjectId, state: Availability): void
+```
+
+Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
+
+<a id="huamediaimported--emit"></a>
+
+#### `hua/media/imported` — emit
+
+A media import committed. Listeners can refresh the library entry.
+
+```ts cordis-catalog
+/**
+ * A media import committed. Listeners can refresh the library entry.
+ * @mode emit
+ * @param object Stored media identity, content metadata and import purpose.
+ */
+'hua/media/imported'(object: Pick<MediaObject, 'id' | 'sha256' | 'mime' | 'bytes' | 'purpose'>): void
+```
+
+Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
 <!-- END GENERATED cordis-surface -->

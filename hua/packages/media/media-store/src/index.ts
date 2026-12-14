@@ -19,7 +19,18 @@ declare module '@deepseek-ai/cordis' {
     ffmpeg: FfmpegProbe
   }
   interface Events {
+    /**
+     * A media import committed. Listeners can refresh the library entry.
+     * @mode emit
+     * @param object Stored media identity, content metadata and import purpose.
+     */
     'hua/media/imported'(object: Pick<MediaObject, 'id' | 'sha256' | 'mime' | 'bytes' | 'purpose'>): void
+    /**
+     * Recovery changed the recorded availability of an original file.
+     * @mode emit
+     * @param id Media object whose original was checked.
+     * @param state Availability recorded after the check.
+     */
     'hua/media/availability-changed'(id: MediaObjectId, state: Availability): void
   }
 }
