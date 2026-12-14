@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ReactFlow, type NodeProps } from '@xyflow/react'
 import { ModelKeySchema, type NodeData } from '@hua/contracts'
 import { newGenTaskId, type CanvasId, type NodeId } from '@hua/ids'
@@ -22,18 +22,50 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
   const [invalid, setInvalid] = useState(false)
   const [view, setView] = useState(false)
   const opener = useRef<HTMLButtonElement>(null)
-  const viewer = useRef<HTMLDivElement>(null)
+  const viewer = useRef<HTMLDialogElement>(null)
+  const viewerClose = useRef<HTMLButtonElement>(null)
   useEffect(() => () => { abort.current?.abort() }, [])
   useEffect(() => {
     if (!view) return
-    viewer.current?.focus()
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setView(false) }
-    window.addEventListener('keydown', escape)
+    const dialog = viewer.current
+    if (!dialog) return
+    if (!dialog.open) dialog.showModal()
+    viewerClose.current?.focus()
     return () => {
-      window.removeEventListener('keydown', escape)
+      if (dialog.open) dialog.close()
       opener.current?.focus()
     }
   }, [view])
+  const handleViewerKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      setView(false)
+      return
+    }
+    if (event.key !== 'Tab') return
+    const dialog = event.currentTarget
+    const focusable = [...dialog.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+    )]
+    const first = focusable[0]
+    const last = focusable.at(-1)
+    if (!first || !last) {
+      event.preventDefault()
+      dialog.focus()
+      return
+    }
+    if (!dialog.contains(document.activeElement)) {
+      event.preventDefault()
+      const target = event.shiftKey ? last : first
+      target.focus()
+    } else if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
   const save = (next: NodeData) => { actions.save(node.id, next) }
   const url = thumbnail(value, actions)
   const busy = status === 'running' || status === 'queued'
@@ -58,10 +90,14 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
   return <aside className={css.inspector}>
     <strong>{value.title}</strong>
     {url && <button ref={opener} aria-haspopup="dialog" onClick={() => { setView(true) }}><img src={url} alt={value.title} /></button>}
-    {view && url && <div ref={viewer} className={css.viewer} role="dialog" aria-modal="true" aria-label={value.title} tabIndex={-1}
+    {view && url && <dialog ref={viewer} className={css.viewer} aria-modal="true" aria-label={value.title}
+      onCancel={event => { event.preventDefault(); setView(false) }} onKeyDown={handleViewerKeyDown}
       onClick={event => { if (event.target === event.currentTarget) setView(false) }}>
-      <button aria-label={t('close')} onClick={() => { setView(false) }}><img src={url} alt={value.title} /></button>
-    </div>}
+      <button ref={viewerClose} className={css.viewerClose} type="button" aria-label={t('close')} onClick={() => { setView(false) }}>
+        {t('close')}
+      </button>
+      <img src={url} alt={value.title} />
+    </dialog>}
     {value.nodeType === 'text' && <label>{t('body')}<textarea value={value.text} onChange={e => { save({ ...value, text: e.target.value }) }} /></label>}
     {image && status && <p role={status === 'failed' ? 'alert' : 'status'}>{status === 'failed' ? t('taskError') : t(status)}</p>}
     {image && <form onSubmit={event => {
@@ -105,12 +141,14 @@ export function Preview({ canvasId, close, t }: { canvasId: CanvasId; close: () 
   const [nodes, setNodes] = useState<PreviewNode[]>([])
   const [selected, select] = useState<NodeId>()
   const [host, setHost] = useState<PreviewHost>()
+  const currentT = useRef(t)
+  useEffect(() => { currentT.current = t }, [t])
   useEffect(() => {
     const service = new PreviewHost(canvasId, setNodes)
     setHost(service)
-    select(service.add('image_generation', t('image')))
+    select(service.add('image_generation', currentT.current('image')))
     return () => { service.dispose() }
-  }, [canvasId, t])
+  }, [canvasId])
   const types = useMemo(() => ({ preview: ({ data: { value, status }, selected: active }: Pick<NodeProps<PreviewNode>, 'data' | 'selected'>) => {
     const url = host && thumbnail(value, host)
     return <article className={css.card} data-selected={active}>
