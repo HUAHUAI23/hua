@@ -1,5 +1,7 @@
-import { CanvasIdSchema, NodeIdSchema } from '@hua/contracts'
+import { CanvasIdSchema, NodeIdSchema, NodeTypeSchema } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
+import type { NodeType } from '@hua/contracts'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 /** One text node created by a recorded canvas tool call. */
 export interface AddedCanvasNode {
@@ -16,6 +18,123 @@ export interface CanvasNodesAddedPresentation {
   readonly canvasId: CanvasId
   readonly seq: number
   readonly nodes: readonly AddedCanvasNode[]
+}
+
+/** A compact node row returned by a summary canvas read. */
+export interface CanvasNodeSummary {
+  readonly [key: string]: JsonValue
+  readonly id: NodeId
+  readonly type: NodeType
+  readonly title: string
+}
+
+/** A JSON-compatible full node projection returned by a selected canvas read. */
+export interface CanvasNodeDetail {
+  readonly [key: string]: JsonValue
+  readonly id: NodeId
+  readonly type: NodeType
+  readonly title: string
+  readonly createdBy: string
+  readonly data: JsonValue
+  readonly frame: JsonValue
+}
+
+/** The model-facing node union returned by canvas_read. */
+export type CanvasReadNode = CanvasNodeDetail | CanvasNodeSummary
+
+/** A versioned display projection for a canvas_read result. */
+export interface CanvasReadPresentation {
+  readonly schema: 'hua.canvas.read.v1'
+  readonly version: 1
+  readonly canvasId: CanvasId
+  readonly seq: number
+  readonly depth: 'summary' | 'full'
+  readonly offset: number
+  readonly limit: number
+  readonly totalNodes: number
+  readonly returnedNodes: number
+  readonly nodes: readonly CanvasNodeSummary[]
+  readonly nextOffset?: number
+}
+
+/** The model-facing value returned by canvas_read. */
+export interface CanvasReadResult {
+  readonly canvasId: string
+  readonly seq: number
+  readonly depth: 'summary' | 'full'
+  readonly totalNodes: number
+  readonly returnedNodes: number
+  readonly edgeCount: number
+  readonly typeCounts: { readonly image_generation: number; readonly text: number; readonly local_upload: number }
+  readonly nodes: CanvasReadNode[]
+  readonly nextOffset?: number
+}
+
+/** The model-facing value returned by canvas_update_node. */
+export interface CanvasUpdateNodeResult {
+  readonly canvasId: string
+  readonly seq: number
+  readonly nodeId: string
+  readonly fields: ('title' | 'text' | 'frame')[]
+}
+
+/** A versioned display projection for a canvas_update_node result. */
+export interface CanvasUpdateNodePresentation {
+  readonly schema: 'hua.canvas.node-updated.v1'
+  readonly version: 1
+  readonly canvasId: CanvasId
+  readonly seq: number
+  readonly nodeId: NodeId
+  readonly fields: readonly ('title' | 'text' | 'frame')[]
+}
+
+/** Read a versioned canvas_read result from direct metadata or a tool event envelope. */
+export function readCanvasReadPresentation(value: unknown): CanvasReadPresentation | null {
+  if (!isRecord(value)) return null
+  const raw = 'presentationMeta' in value ? value.presentationMeta : value
+  if (!isRecord(raw) || raw.schema !== 'hua.canvas.read.v1' || raw.version !== 1
+    || !CanvasIdSchema.safeParse(raw.canvasId).success || !isNonnegativeInteger(raw.seq)
+    || (raw.depth !== 'summary' && raw.depth !== 'full') || !isNonnegativeInteger(raw.offset)
+    || !isPositiveInteger(raw.limit) || !isNonnegativeInteger(raw.totalNodes)
+    || !isNonnegativeInteger(raw.returnedNodes) || !Array.isArray(raw.nodes)) return null
+  const nodes: CanvasNodeSummary[] = []
+  for (const entry of raw.nodes) {
+    if (!isRecord(entry) || !NodeIdSchema.safeParse(entry.id).success || !NodeTypeSchema.safeParse(entry.type).success
+      || typeof entry.title !== 'string') return null
+    nodes.push({ id: NodeIdSchema.parse(entry.id), type: NodeTypeSchema.parse(entry.type), title: entry.title })
+  }
+  if (raw.nextOffset !== undefined && !isNonnegativeInteger(raw.nextOffset)) return null
+  return {
+    schema: raw.schema,
+    version: 1,
+    canvasId: CanvasIdSchema.parse(raw.canvasId),
+    seq: raw.seq,
+    depth: raw.depth,
+    offset: raw.offset,
+    limit: raw.limit,
+    totalNodes: raw.totalNodes,
+    returnedNodes: raw.returnedNodes,
+    nodes,
+    ...(raw.nextOffset === undefined ? {} : { nextOffset: raw.nextOffset }),
+  }
+}
+
+/** Read a versioned canvas_update_node result from direct metadata or an event envelope. */
+export function readCanvasUpdateNodePresentation(value: unknown): CanvasUpdateNodePresentation | null {
+  if (!isRecord(value)) return null
+  const raw = 'presentationMeta' in value ? value.presentationMeta : value
+  if (!isRecord(raw) || raw.schema !== 'hua.canvas.node-updated.v1' || raw.version !== 1
+    || !CanvasIdSchema.safeParse(raw.canvasId).success || !NodeIdSchema.safeParse(raw.nodeId).success
+    || !isNonnegativeInteger(raw.seq) || !Array.isArray(raw.fields) || raw.fields.length === 0
+    || raw.fields.some(field => field !== 'title' && field !== 'text' && field !== 'frame')) return null
+  return {
+    schema: raw.schema,
+    version: 1,
+    canvasId: CanvasIdSchema.parse(raw.canvasId),
+    seq: raw.seq,
+    nodeId: NodeIdSchema.parse(raw.nodeId),
+    fields: raw.fields,
+  }
 }
 
 /** Read a versioned Canvas result from either direct metadata or a tool event envelope. */
@@ -36,4 +155,12 @@ export function readCanvasNodesAddedPresentation(value: unknown): CanvasNodesAdd
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isNonnegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return isNonnegativeInteger(value) && value > 0
 }

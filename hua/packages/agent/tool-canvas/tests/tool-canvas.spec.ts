@@ -8,9 +8,10 @@ import { newCanvasId, newNodeId } from '@hua/ids'
 import { CanvasError } from '@hua/canvas'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { ApplyResult, CanvasOp, CanvasService } from '@hua/canvas'
+import type { CanvasNode } from '@hua/contracts'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { canvasToolMetadata, createCanvasAddNodesTool } from '../src/index.ts'
-import { readCanvasNodesAddedPresentation } from '../src/types.ts'
+import { canvasToolMetadata, createCanvasAddNodesTool, createCanvasReadTool, createCanvasUpdateNodeTool } from '../src/index.ts'
+import { readCanvasNodesAddedPresentation, readCanvasReadPresentation, readCanvasUpdateNodePresentation } from '../src/types.ts'
 import type { CanvasNodesAddedPresentation } from '../src/types.ts'
 
 const sessionId = SessionId('canvas-tool-test')
@@ -58,8 +59,8 @@ function presentationJson(presentation: CanvasNodesAddedPresentation) {
 
 describe('canvas_add_nodes', () => {
   it('registers as a non-spend draft action', () => {
-    expect(canvasToolMetadata).toEqual({
-      canvas_add_nodes: { sideEffect: 'draft', kind: 'instant', requires: ['canvas'], produces: ['canvas-node', 'canvas-change'] },
+    expect(canvasToolMetadata.canvas_add_nodes).toEqual({
+      sideEffect: 'draft', kind: 'instant', requires: ['canvas'], produces: ['canvas-node', 'canvas-change'],
     })
   })
 
@@ -183,8 +184,25 @@ describe('canvas_add_nodes', () => {
     expect(result.isError).toBe(true)
     if (!result.isError) throw new Error('Expected a rejected call')
     expect(result.error.info).toMatchObject({ name: 'CanvasToolError', code: 'HUA_CANVAS_OP_INVALID' })
-    expect(result.error.message).toContain('Correct the text-node content')
+    expect(result.error.message).toContain('requested node fields or frame')
     expect(apply).toHaveBeenCalledOnce()
+  })
+
+  it('logs unknown Host failures with a stable code while keeping details out of the result', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const failure = new Error('private storage detail')
+    const warn = vi.fn()
+    const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => { throw failure })
+    const tool = createCanvasAddNodesTool({ canvasForSession: () => newCanvasId(), apply }, { warn })
+    const result = await invoke(ctx, tool, { nodes: [{ title: 'Scene', text: 'Morning' }] }, agent)
+
+    expect(result.isError).toBe(true)
+    if (!result.isError) throw new Error('Expected a rejected call')
+    expect(result.error.info).toMatchObject({ code: 'HUA_CANVAS_UNAVAILABLE' })
+    expect(result.error.message).not.toContain('private storage detail')
+    expect(warn).toHaveBeenCalledWith('Canvas tool operation failed', {
+      tool: 'canvas_add_nodes', code: 'HUA_CANVAS_UNAVAILABLE', cause: failure,
+    })
   })
 
   it('records metadata that can be reconstructed from a Session tool-result event', () => {
@@ -200,5 +218,127 @@ describe('canvas_add_nodes', () => {
     expect(readCanvasNodesAddedPresentation({ ...presentation, schema: 'other' })).toBeNull()
     expect(readCanvasNodesAddedPresentation({ ...presentation, version: 2 })).toBeNull()
     expect(readCanvasNodesAddedPresentation({ ...presentation, nodes: [{ ...presentation.nodes[0], id: 'bad' }] })).toBeNull()
+  })
+})
+
+function textNode(id: NodeId, title: string, text: string, x: number): CanvasNode {
+  return {
+    id,
+    createdBy: 'agent',
+    data: { nodeType: 'text', title, text },
+    frame: { position: { x, y: 20 } },
+  }
+}
+
+describe('canvas_read', () => {
+  it('reads paged summaries and selected full node data from one Host snapshot', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const canvasId = newCanvasId()
+    const first = textNode(newNodeId(), 'Scene', 'Morning light', 0)
+    const second = textNode(newNodeId(), 'Dialogue', 'We begin here.', 320)
+    const read = vi.fn(() => ({ id: canvasId, seq: 7, nodes: [first, second], edges: [] }))
+    const tool = createCanvasReadTool({ canvasForSession: () => canvasId, read })
+
+    const page = await invoke(ctx, tool, { limit: 1 }, agent)
+    expect(page.isError).toBe(false)
+    if (page.isError) throw new Error(page.error.message)
+    expect(page.value).toMatchObject({ canvasId, seq: 7, depth: 'summary', totalNodes: 2, returnedNodes: 1, nextOffset: 1 })
+    expect(page.value).toMatchObject({ nodes: [{ id: first.id, type: 'text', title: 'Scene' }] })
+    expect(read).toHaveBeenCalledOnce()
+    if (page.meta === undefined) throw new Error('Missing read presentation metadata')
+    expect(readCanvasReadPresentation(page.meta)).toMatchObject({
+      schema: 'hua.canvas.read.v1', canvasId, seq: 7, totalNodes: 2, returnedNodes: 1, nextOffset: 1,
+    })
+
+    const full = await invoke(ctx, tool, { nodeIds: [second.id], depth: 'full' }, agent)
+    expect(full.isError).toBe(false)
+    if (full.isError) throw new Error(full.error.message)
+    expect(full.value).toMatchObject({ nodes: [{
+      id: second.id,
+      type: 'text',
+      title: 'Dialogue',
+      createdBy: 'agent',
+      data: { nodeType: 'text', title: 'Dialogue', text: 'We begin here.' },
+      frame: { position: { x: 320, y: 20 } },
+    }] })
+  })
+
+  it('returns a corrective error for full reads without IDs and missing nodes', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const canvasId = newCanvasId()
+    const read = vi.fn(() => ({ id: canvasId, seq: 0, nodes: [], edges: [] }))
+    const tool = createCanvasReadTool({ canvasForSession: () => canvasId, read })
+
+    const missingScope = await invoke(ctx, tool, { depth: 'full' }, agent)
+    expect(missingScope.isError).toBe(true)
+    if (!missingScope.isError) throw new Error('Expected a rejected full read')
+    expect(missingScope.error.info).toMatchObject({ code: 'HUA_CANVAS_INVALID_ARGS' })
+    expect(read).not.toHaveBeenCalled()
+
+    const missingNode = await invoke(ctx, tool, { nodeIds: [newNodeId()] }, agent)
+    expect(missingNode.isError).toBe(true)
+    if (!missingNode.isError) throw new Error('Expected a missing-node error')
+    expect(missingNode.error.info).toMatchObject({ code: 'HUA_CANVAS_NODE_NOT_FOUND' })
+  })
+})
+
+describe('canvas_update_node', () => {
+  it('passes text and frame changes in one atomic apply with the root origin', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => ({ seq: 8, created: {} }))
+    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, apply })
+    const result = await invoke(ctx, tool, {
+      nodeId,
+      patch: { nodeType: 'text', text: 'Updated text' },
+      frame: { position: { x: 100, y: 200 } },
+    }, agent)
+
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error(result.error.message)
+    expect(apply).toHaveBeenCalledOnce()
+    expect(apply.mock.calls[0]?.[0]).toBe(canvasId)
+    expect(apply.mock.calls[0]?.[1]).toEqual([
+      { op: 'update_node', nodeId, patch: { nodeType: 'text', text: 'Updated text' } },
+      { op: 'move', frames: { [nodeId]: { position: { x: 100, y: 200 } } } },
+    ])
+    expect(apply.mock.calls[0]?.[2]).toEqual({ author: 'agent', sessionId: agent.session.id, callId: 'root-call' })
+    expect(result.value).toEqual({ canvasId, seq: 8, nodeId, fields: ['text', 'frame'] })
+    if (result.meta === undefined) throw new Error('Missing update presentation metadata')
+    expect(readCanvasUpdateNodePresentation(result.meta)).toEqual({
+      schema: 'hua.canvas.node-updated.v1', version: 1, canvasId, seq: 8, nodeId, fields: ['text', 'frame'],
+    })
+  })
+
+  it('rejects identity fields and empty updates before calling Canvas Service', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const canvasId = newCanvasId()
+    const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => ({ seq: 1, created: {} }))
+    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, apply })
+
+    for (const args of [
+      { nodeId: newNodeId() },
+      { nodeId: newNodeId(), patch: { nodeType: 'text', createdBy: 'person' } },
+    ]) {
+      const result = await invoke(ctx, tool, args, agent)
+      expect(result.isError).toBe(true)
+      if (!result.isError) throw new Error('Expected a rejected update')
+      expect(result.error.info?.code).toMatch(/INVALID/)
+    }
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('uses operation guidance when CNV rejects a text update or move', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const failure = new CanvasError('M0 supports text nodes only', 'HUA_CANVAS_OP_INVALID')
+    const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => { throw failure })
+    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => newCanvasId(), apply })
+    const result = await invoke(ctx, tool, { nodeId: newNodeId(), frame: { position: { x: 10, y: 20 } } }, agent)
+
+    expect(result.isError).toBe(true)
+    if (!result.isError) throw new Error('Expected a rejected update')
+    expect(result.error.info).toMatchObject({ code: 'HUA_CANVAS_OP_INVALID' })
+    expect(result.error.message).toContain('requested node fields or frame')
   })
 })

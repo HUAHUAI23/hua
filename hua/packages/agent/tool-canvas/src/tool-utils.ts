@@ -1,0 +1,68 @@
+import type { Logger } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import { CanvasError } from '@hua/canvas'
+import type { CanvasService } from '@hua/canvas'
+import type { CanvasId } from '@hua/ids'
+
+/** Canvas Service methods used by the read tool. */
+export type CanvasToolService = Pick<CanvasService, 'canvasForSession' | 'read'>
+
+/** Canvas Service methods used by tools that write through apply. */
+export type CanvasToolWriter = Pick<CanvasService, 'canvasForSession' | 'apply'>
+
+/** Logger used to keep Host failures out of model-facing tool results. */
+export type CanvasToolLogger = Pick<Logger, 'warn'>
+
+/** Stable failures that guide a model to a safe correction. */
+export class CanvasToolError extends HarnessError {
+  /** @param code - stable tool or Canvas Service error code. @param message - correction guidance safe for the model. @param options - optional internal cause for diagnostics. */
+  constructor(code: string, message: string, options?: ErrorOptions) {
+    super(message, code, options)
+    this.name = 'CanvasToolError'
+  }
+}
+
+/** Require an active Agent so the tool can resolve its main Session canvas. */
+export function requireAgent(agent: Agent | undefined): Agent {
+  if (agent !== undefined) return agent
+  throw new CanvasToolError('HUA_CANVAS_AGENT_REQUIRED', 'Call this tool from an active Hua conversation so its main canvas can be resolved.')
+}
+
+/** Resolve the active canvas for an Agent Session or return a corrective error. */
+export function canvasForAgent(
+  service: Pick<CanvasService, 'canvasForSession'>,
+  agent: Agent,
+  logger?: CanvasToolLogger,
+  operation = 'canvas operation',
+): CanvasId {
+  let canvasId: CanvasId | undefined
+  try {
+    canvasId = service.canvasForSession(agent.session.id)
+  } catch (error) {
+    throw canvasFailure(error, logger, operation)
+  }
+  if (canvasId !== undefined) return canvasId
+  throw new CanvasToolError('HUA_CANVAS_NOT_BOUND', 'This conversation has no main canvas. Open or select a conversation with a bound canvas, then try again.')
+}
+
+/** Convert a Host Canvas failure into a stable model-facing correction. */
+export function canvasFailure(error: unknown, logger?: CanvasToolLogger, operation = 'canvas operation'): CanvasToolError {
+  const code = error instanceof CanvasError ? error.code : 'HUA_CANVAS_UNAVAILABLE'
+  logger?.warn('Canvas tool operation failed', { tool: operation, code, cause: error })
+  if (!(error instanceof CanvasError)) {
+    return new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Canvas unavailable. Check the canvas before retrying.', { cause: error })
+  }
+  const guidance = error.code === 'HUA_CANVAS_STORAGE_FAILED'
+    ? 'The canvas could not confirm this operation. Read the canvas before trying again.'
+    : error.code === 'HUA_CANVAS_NOT_FOUND'
+      ? 'The canvas is no longer available. Open a conversation with an active canvas and try again.'
+      : error.code === 'HUA_CANVAS_NODE_NOT_FOUND'
+        ? 'That node no longer exists. Use canvas_read to refresh the node IDs, then try again.'
+        : error.code === 'HUA_CANVAS_TEXT_CONFLICT'
+          ? 'The node changed while this operation was prepared. Use canvas_read to refresh it before trying again.'
+          : error.code === 'HUA_CANVAS_OP_INVALID'
+            ? 'The canvas rejected this operation. Check the requested node fields or frame, then try again.'
+          : 'The canvas rejected this operation. Check the requested node fields or frame, then try again.'
+  return new CanvasToolError(error.code, guidance, { cause: error })
+}
