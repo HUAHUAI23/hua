@@ -51,22 +51,20 @@ jobs:
               pnpm exec tsx "$check"
             done
           }
+      - name: Archive built workspace outputs
+        shell: bash
+        run: |
+          find packages apps hua vendor -type d \( -name lib -o -name dist \) -print0 > "$RUNNER_TEMP/hua-ci-build-paths"
+          find native/system/packages -type d -name bin -print0 >> "$RUNNER_TEMP/hua-ci-build-paths"
+          tar --create --gzip --file "$RUNNER_TEMP/hua-ci-build.tar.gz" --null --files-from "$RUNNER_TEMP/hua-ci-build-paths"
       - name: Upload built workspace outputs
         uses: actions/upload-artifact@v4
         with:
           name: hua-ci-build-${{ github.run_id }}
-          path: |
-            packages/**/lib/**
-            packages/**/dist/**
-            apps/**/lib/**
-            apps/**/dist/**
-            hua/**/lib/**
-            hua/**/dist/**
-            vendor/**/lib/**
-            native/system/packages/**/bin/**
+          path: ${{ runner.temp }}/hua-ci-build.tar.gz
           overwrite: true
           if-no-files-found: error
-          compression-level: 6
+          compression-level: 0
           retention-days: 1
 
   test-changed-files:
@@ -104,7 +102,9 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: hua-ci-build-${{ github.run_id }}
-          path: .
+          path: ${{ runner.temp }}/hua-ci-build
+      - name: Restore built workspace outputs
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && tar --extract --gzip --file "$RUNNER_TEMP/hua-ci-build/hua-ci-build.tar.gz" --directory .
       - name: Verify restored vendored package imports
         run: source hua/scripts/engineer-env.sh CI >/dev/null && node --input-type=module -e "await import('./vendor/cordis/lib/index.js')"
       - name: Test changed files
