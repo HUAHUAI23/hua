@@ -1,3 +1,4 @@
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
@@ -28,8 +29,13 @@ describe('@hua/canvas-yjs', () => {
 
     const canvas = context.canvasYjs.create({ title: 'Plugin canvas' })
     expect(canvas.title).toBe('Plugin canvas')
-    expect(context.canvas.bindSession(canvas.id, 'session-first')).toBe('session-first')
-    expect(context.canvas.bindSession(canvas.id, 'session-racing')).toBe('session-first')
+    const first = SessionId('session-first')
+    const competing = SessionId('session-racing')
+    expect(context.canvas.canvasForSession(first)).toBeUndefined()
+    expect(context.canvas.bindSession(canvas.id, first)).toBe('session-first')
+    expect(context.canvas.bindSession(canvas.id, competing)).toBe('session-first')
+    expect(context.canvas.canvasForSession(first)).toBe(canvas.id)
+    expect(context.canvas.canvasForSession(competing)).toBeUndefined()
     expect(context.canvas.list()[0]?.sessionId).toBe('session-first')
     expect(database.database.read(session => session.get(
       'SELECT name FROM sqlite_master WHERE type = ? AND name = ?',
@@ -50,12 +56,12 @@ describe('@hua/canvas-yjs', () => {
       tempId: 'draft',
       node: { nodeType: 'text', title: 'Draft', text: 'first' },
     }], origin)
-    const nodeId = added.nodeIds.draft
-    expect(nodeId).toBeDefined()
+    const nodeId = added.created.draft
+    if (nodeId === undefined) throw new Error('Missing draft ID')
 
     service.apply(canvas.id, [
-      { op: 'update_node', nodeId: nodeId!, patch: { nodeType: 'text', title: 'Final', text: 'second' } },
-      { op: 'move', frames: { [nodeId!]: { position: { x: 140, y: 220 } } } },
+      { op: 'update_node', nodeId, patch: { nodeType: 'text', title: 'Final', text: 'second' } },
+      { op: 'move', frames: { [nodeId]: { position: { x: 140, y: 220 } } } },
     ], origin)
     expect(service.read(canvas.id)).toMatchObject({
       seq: 2,
@@ -68,6 +74,38 @@ describe('@hua/canvas-yjs', () => {
       seq: 2,
       nodes: [{ id: nodeId, data: { nodeType: 'text', title: 'Final', text: 'second' }, frame: { position: { x: 140, y: 220 } } }],
     })
+  })
+
+  it('places each new text node to the right of the current bounds and maps only supplied temporary IDs', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const service = new CanvasServiceController(context, provider)
+    const { id } = service.create({ title: 'Bounds' })
+    const node = { nodeType: 'text', title: 'Text' } as const
+    expect(service.apply(id, [
+      { op: 'add_node', node, frame: { position: { x: -600, y: -70 } } },
+      { op: 'add_node', node, frame: { position: { x: 1200, y: 80 }, size: { width: 540, height: 100 } } },
+    ], origin)).toEqual({ seq: 1, created: {} })
+
+    const result = service.apply(id, [
+      { op: 'add_node', node, tempId: 'first' },
+      { op: 'add_node', node },
+      { op: 'add_node', node, tempId: 'last' },
+    ], origin)
+    const nodes = service.read(id).nodes
+    const first = nodes.find(entry => entry.frame.position.x === 1780)
+    const last = nodes.find(entry => entry.frame.position.x === 2420)
+    expect(first?.frame.position.y).toBe(-70)
+    expect(last?.frame.position.y).toBe(-70)
+    expect(nodes).toHaveLength(5)
+    expect(result).toEqual({ seq: 2, created: { first: first?.id, last: last?.id } })
+    expect(() => service.apply(id, [
+      { op: 'add_node', node, tempId: 'same' },
+      { op: 'add_node', node, tempId: 'same' },
+    ], origin)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_OP_INVALID' }))
+    expect(service.read(id).seq).toBe(2)
   })
 
   it('rejects an invalid CanvasOp batch before persisting any valid prefix', () => {

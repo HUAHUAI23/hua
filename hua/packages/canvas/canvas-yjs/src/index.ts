@@ -6,6 +6,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
 import type { ApplyResult, CanvasMeta, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
 import { CanvasError } from '@hua/canvas'
@@ -58,7 +59,9 @@ export interface CanvasYjsProvider {
   /** Reads and validates the current canvas projection. */
   read(id: CanvasId): CanvasSnapshot
   /** Atomically binds a Session unless the canvas already has one. */
-  bindSession(id: CanvasId, sessionId: string): string
+  bindSession(id: CanvasId, sessionId: SessionId): SessionId
+  /** Looks up a live canvas by its main Session. */
+  canvasForSession(sessionId: SessionId): CanvasId | undefined
   /** Returns a full state or differential update and its durable sequence. */
   snapshot(id: CanvasId, stateVector?: Uint8Array): { readonly seq: number; readonly update: Uint8Array }
   /** Persists a validated Host transaction before publishing it to the room. */
@@ -125,8 +128,13 @@ export class CanvasServiceController extends Service implements CanvasService {
   }
 
   /** Binds a Session once and returns the winning identity. */
-  bindSession(id: CanvasId, sessionId: string): string {
+  bindSession(id: CanvasId, sessionId: SessionId): SessionId {
     return this.provider.bindSession(id, sessionId)
+  }
+
+  /** Looks up a live canvas by its main Session. */
+  canvasForSession(sessionId: SessionId): CanvasId | undefined {
+    return this.provider.canvasForSession(sessionId)
   }
 
   /** Validates the M0 text-node operation subset before committing one Host transaction. */
@@ -135,8 +143,7 @@ export class CanvasServiceController extends Service implements CanvasService {
     if (ops.length === 0) throw invalidOperation('Canvas operation batch cannot be empty')
     const nodes = new Map(snapshot.nodes.map(node => [node.id, node]))
     const changedNodes = new Map<NodeId, CanvasNode>()
-    const resultNodeIds = new Map<string, NodeId>()
-    const tempIds = new Set<string>()
+    const created = new Map<string, NodeId>()
 
     for (const op of ops) {
       switch (op.op) {
@@ -148,20 +155,19 @@ export class CanvasServiceController extends Service implements CanvasService {
           if (frame !== undefined && !frame.success) {
             throw invalidOperation('Canvas node frame is invalid', frame.error)
           }
-          if (op.tempId !== undefined && (typeof op.tempId !== 'string' || op.tempId.trim() === '' || tempIds.has(op.tempId))) {
+          if (op.tempId !== undefined && (typeof op.tempId !== 'string' || op.tempId.trim() === '' || created.has(op.tempId))) {
             throw invalidOperation('Canvas temporary node id is empty or repeated')
           }
-          if (op.tempId !== undefined) tempIds.add(op.tempId)
           const nodeId = newNodeId()
           const node: CanvasNode = {
             id: nodeId,
             createdBy: origin.author,
             data: { nodeType: 'text', title: init.data.title, text: init.data.text ?? '' },
-            frame: frame === undefined ? defaultTextFrame(nodes.size) : frame.data,
+            frame: frame === undefined ? defaultTextFrame(nodes.values()) : frame.data,
           }
           nodes.set(nodeId, node)
           changedNodes.set(nodeId, node)
-          resultNodeIds.set(op.tempId ?? nodeId, nodeId)
+          if (op.tempId !== undefined) created.set(op.tempId, nodeId)
           break
         }
         case 'update_node': {
@@ -212,7 +218,7 @@ export class CanvasServiceController extends Service implements CanvasService {
       origin,
       [...changedNodes.values()].map(node => ({ kind: 'write_node' as const, node })),
     )
-    return { seq, nodeIds: Object.fromEntries(resultNodeIds), edgeIds: [] }
+    return { seq, created: Object.fromEntries(created) }
   }
 }
 
@@ -220,9 +226,19 @@ function invalidOperation(message: string, cause?: unknown): CanvasError {
   return new CanvasError(message, 'HUA_CANVAS_OP_INVALID', cause === undefined ? undefined : { cause })
 }
 
-function defaultTextFrame(index: number): NodeFrame {
-  const columns = 5
-  return { position: { x: (index % columns) * 320, y: Math.floor(index / columns) * 240 } }
+function defaultTextFrame(nodes: Iterable<CanvasNode>): NodeFrame {
+  const defaultWidth = 280
+  const gap = 40
+  let right = -Infinity
+  let top = Infinity
+  for (const { frame } of nodes) {
+    right = Math.max(right, frame.position.x + (frame.size?.width ?? defaultWidth))
+    top = Math.min(top, frame.position.y)
+  }
+  if (right === -Infinity) return { position: { x: 0, y: 0 } }
+  const x = right + gap
+  if (!Number.isFinite(x) || x <= right) throw invalidOperation('Canvas layout exceeds the coordinate range')
+  return { position: { x, y: top } }
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -257,8 +273,13 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   }
 
   /** Atomically binds a Session unless the canvas already has one. */
-  bindSession(id: CanvasId, sessionId: string): string {
+  bindSession(id: CanvasId, sessionId: SessionId): SessionId {
     return this.provider.bindSession(id, sessionId)
+  }
+
+  /** Looks up a live canvas by its main Session. */
+  canvasForSession(sessionId: SessionId): CanvasId | undefined {
+    return this.provider.canvasForSession(sessionId)
   }
 
   /** Returns a full state or differential update and its durable sequence. */
@@ -331,13 +352,25 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return readSnapshot(id, this.getRoom(id))
   }
 
+  /** Looks up a live canvas by its main Session. */
+  canvasForSession(sessionId: SessionId): CanvasId | undefined {
+    try {
+      const row = this.#database.read(session => session.get(
+        'SELECT id FROM canvases WHERE session_id = ? AND deleted_at IS NULL', [sessionId],
+      ))
+      return row === undefined ? undefined : CanvasIdSchema.parse(row.id)
+    } catch (error) {
+      throw storageError('Canvas Session binding could not be resolved', error)
+    }
+  }
+
   /** Atomically stores the first Session identity associated with a canvas. */
-  bindSession(id: CanvasId, sessionId: string): string {
+  bindSession(id: CanvasId, sessionId: SessionId): SessionId {
     try {
       return this.#database.transaction(session => {
         const row = session.get('SELECT session_id FROM canvases WHERE id = ? AND deleted_at IS NULL', [id])
         if (row === undefined) throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
-        if (typeof row.session_id === 'string') return row.session_id
+        if (typeof row.session_id === 'string') return SessionId(row.session_id)
         session.run('UPDATE canvases SET session_id = ?, updated_at = ? WHERE id = ? AND session_id IS NULL', [
           sessionId, Date.now(), id,
         ])
@@ -345,7 +378,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
         if (typeof bound?.session_id !== 'string') {
           throw new CanvasError('Canvas Session binding could not be read', 'HUA_CANVAS_STORAGE_FAILED')
         }
-        return bound.session_id
+        return SessionId(bound.session_id)
       })
     } catch (error) {
       if (error instanceof CanvasError) throw error
@@ -789,7 +822,7 @@ function readCanvasRow(row: SqliteRow): CanvasMeta {
     id: id.data,
     title: row.title,
     ...(projectId === undefined ? {} : { projectId: projectId.data }),
-    ...(typeof row.session_id === 'string' ? { sessionId: row.session_id } : {}),
+    ...(typeof row.session_id === 'string' ? { sessionId: SessionId(row.session_id) } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }

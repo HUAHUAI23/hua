@@ -4,6 +4,7 @@
  * @module @hua/canvas
  */
 
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { CanvasId, EdgeId, NodeId, ProjectId } from '@hua/ids'
 import type {
@@ -79,7 +80,7 @@ export interface CanvasMeta {
   readonly id: CanvasId
   readonly title: string
   readonly projectId?: ProjectId
-  readonly sessionId?: string
+  readonly sessionId?: SessionId
   readonly createdAt: number
   readonly updatedAt: number
 }
@@ -92,8 +93,8 @@ export interface CanvasFilter {
 /** Successful atomic application of a batch of Canvas Operations. */
 export interface ApplyResult {
   readonly seq: number
-  readonly nodeIds: Readonly<Record<string, NodeId>>
-  readonly edgeIds: readonly EdgeId[]
+  /** Only caller-supplied temporary IDs are included. */
+  readonly created: Readonly<Record<string, NodeId>>
 }
 
 /** A compact change record reconstructed from one persisted update. */
@@ -136,7 +137,13 @@ export interface CanvasService {
    * @param sessionId - candidate Session identity.
    * @returns the existing or newly bound Session identity.
    */
-  bindSession(id: CanvasId, sessionId: string): string
+  bindSession(id: CanvasId, sessionId: SessionId): SessionId
+  /**
+   * Resolves the executing Agent's main canvas on the Host.
+   * @param sessionId - current Session identity.
+   * @returns the active canvas ID or undefined when unbound.
+   */
+  canvasForSession(sessionId: SessionId): CanvasId | undefined
   /**
    * Validates and applies an atomic operation batch.
    * @param id - canvas identity.
