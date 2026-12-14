@@ -1,0 +1,350 @@
+/** Host account service definition and browser authorization flow for Hua. */
+
+import { randomBytes, createHash } from 'node:crypto'
+import { Context } from '@deepseek-ai/cordis'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import Schema from '@deepseek-ai/schemastery'
+import type {} from '@hua/db'
+
+export type { AccountErrorCode, AccountPhase, AccountSnapshot } from './types.ts'
+import type { AccountErrorCode, AccountSnapshot } from './types.ts'
+
+/** Stable account failure with a localizable code. */
+export class AccountError extends HarnessError {
+  override readonly code: AccountErrorCode
+  constructor(code: AccountErrorCode, message: string, options?: ErrorOptions) {
+    super(message, code, options)
+    this.name = 'AccountError'
+    this.code = code
+  }
+}
+
+interface AccountTokens { readonly access_token: string; readonly expires_in: number; readonly refresh_token: string; readonly refresh_expires_in: number }
+interface MeResponse { readonly user: { readonly id: string; readonly display_name: string }; readonly account: { readonly id: string }; readonly membership: { readonly tier: string } }
+
+/** Only the Desktop Main process can read or write the encrypted refresh-token record. */
+export interface AccountPlatform {
+  readRefreshToken(): Promise<string | null>
+  writeRefreshToken(token: string): Promise<void>
+  deleteRefreshToken(): Promise<void>
+  openExternal(url: string): Promise<void>
+  waitForAuthorization(attemptId: string, expiresAt: number, signal: AbortSignal): Promise<string>
+}
+
+/** Validated Cloud API location. */
+export interface Config { readonly apiBaseUrl: string; readonly requestTimeoutMs: number }
+export const Config = Schema.object({
+  apiBaseUrl: Schema.string().default('http://127.0.0.1:3110'),
+  requestTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(10_000),
+})
+export const name = 'hua-account'
+/** Account plugin requires the Desktop platform provider and persistent device identity. */
+export const inject = ['huaAccountPlatform', 'huaDb']
+
+/** Provides account state and login operations to the Client over Typert Remote. */
+export function apply(ctx: Context, config: Config): void {
+  new HuaAccountService(ctx, config, ctx.huaAccountPlatform, ctx.huaDb.deviceId)
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context { huaAccount: HuaAccountService; huaAccountPlatform: AccountPlatform }
+}
+
+/** Host account service with memory-only access tokens and encrypted refresh-token persistence. */
+export class HuaAccountService extends TypertRemoteService {
+  readonly #platform: AccountPlatform
+  readonly #apiBaseUrl: string
+  readonly #requestTimeoutMs: number
+  readonly #deviceId: string
+  #snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
+  #accessToken: string | null = null
+  #attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number } | null = null
+  #listeners = new Set<(snapshot: AccountSnapshot) => void>()
+  #closed = false
+  #restorePromise: Promise<void> | null = null
+  #lifecycleAbort = new AbortController()
+
+  constructor(ctx: Context, config: Config, platform: AccountPlatform, deviceId: string) {
+    super(ctx, 'huaAccount', { namespace: 'huaAccount' })
+    this.#platform = platform
+    this.#deviceId = deviceId
+    this.#apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
+    this.#requestTimeoutMs = config.requestTimeoutMs
+    ctx.effect(() => {
+      this.#closed = false
+      this.#lifecycleAbort = new AbortController()
+      this.#restorePromise = this.restore(this.#lifecycleAbort.signal)
+      return async () => {
+        this.#closed = true
+        this.#lifecycleAbort.abort()
+        this.#attempt?.controller.abort()
+        await this.#restorePromise
+        this.#listeners.clear()
+      }
+    }, 'hua-account.lifecycle')
+  }
+
+  /** Current account state without performing I/O. */
+  @Remote('state')
+  state(): AccountSnapshot { return this.#snapshot }
+
+  /** Begin a browser login and return the short user code. */
+  @Remote
+  async startSignIn(): Promise<AccountSnapshot> {
+    await this.#restorePromise
+    if (this.#attempt !== null) return this.#snapshot
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const id = randomBytes(16).toString('hex')
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, this.#lifecycleAbort.signal])
+    const attempt = { id, verifier, controller, expiresAt: Date.now() + 600_000 }
+    this.#attempt = attempt
+    try {
+      const response = await this.request('/v1/auth/device', {
+        method: 'POST', body: JSON.stringify({ pkce_challenge: challenge }),
+      }, signal)
+      const authorization = parseDeviceAuthorization(response, this.#apiBaseUrl)
+      const verifyUrl = new URL(authorization.verify_url)
+      verifyUrl.searchParams.set('user_code', authorization.user_code)
+      attempt.expiresAt = Date.now() + authorization.expires_in * 1000
+      this.publish({ phase: 'authorizing', user: null, accountId: null, tier: null,
+        login: { id, userCode: authorization.user_code, verifyUrl: verifyUrl.toString(), expiresAt: attempt.expiresAt }, error: null })
+      const callback = this.#platform.waitForAuthorization(id, attempt.expiresAt, signal)
+      const completion = this.finishAuthorization(id, callback)
+      await this.#platform.openExternal(verifyUrl.toString())
+      void completion
+      return this.#snapshot
+    } catch (error) {
+      const cancelled = controller.signal.aborted
+      controller.abort()
+      if (this.#attempt === attempt) {
+        this.#attempt = null
+        if (!cancelled) this.publish({ ...signedOut(), phase: 'error', error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : 'network' })
+      }
+      throw error
+    }
+  }
+
+  /** Cancel the active browser login when its id matches. */
+  @Remote
+  cancelSignIn(id: string): AccountSnapshot {
+    if (this.#attempt?.id === id) { this.#attempt.controller.abort(); this.#attempt = null; this.publish(signedOut()) }
+    return this.#snapshot
+  }
+
+  /** Restore or refresh the saved session. */
+  @Remote
+  async retry(): Promise<AccountSnapshot> { await this.restore(this.#lifecycleAbort.signal); return this.#snapshot }
+
+  /** Delete local credentials first, then best-effort revoke the server session. */
+  @Remote
+  async signOut(): Promise<AccountSnapshot> {
+    await this.#restorePromise
+    this.#attempt?.controller.abort()
+    this.#attempt = null
+    this.#accessToken = null
+    let refreshToken: string | null
+    try { refreshToken = await this.#platform.readRefreshToken() } catch (error) {
+      const failure = keychainError(error)
+      this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
+      throw failure
+    }
+    try { await this.#platform.deleteRefreshToken() } catch (error) {
+      this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
+      throw keychainError(error)
+    }
+    this.publish(signedOut())
+    if (refreshToken !== null) {
+      await this.request('/v1/auth/logout', {
+        method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
+      }, this.#lifecycleAbort.signal, false).catch((_logoutFailed: unknown) => {
+        // Local sign-out is complete; the server expires a session that could not be revoked.
+      })
+    }
+    return this.#snapshot
+  }
+
+  /** Stream the current snapshot followed by account changes. */
+  @Remote({ mode: 'stream' })
+  async *watch(signal: AbortSignal): AsyncIterable<AccountSnapshot> {
+    let wake: (() => void) | undefined
+    let version = -1
+    const listener = (): void => { wake?.() }
+    this.#listeners.add(listener)
+    const abort = (): void => { wake?.() }
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      while (!signal.aborted) {
+        if (version !== this.#revision) { version = this.#revision; yield this.#snapshot; continue }
+        await new Promise<void>(resolve => { wake = resolve })
+      }
+    } finally { signal.removeEventListener('abort', abort); this.#listeners.delete(listener) }
+  }
+
+  #revision = 0
+  #publish(snapshot: AccountSnapshot): void { this.#snapshot = snapshot; this.#revision += 1; for (const listener of this.#listeners) listener(snapshot) }
+  private publish(snapshot: AccountSnapshot): void { this.#publish(snapshot) }
+
+  private async finishAuthorization(id: string, callback: Promise<string>): Promise<void> {
+    const attempt = this.#attempt
+    if (attempt?.id !== id) return
+    try {
+      const code = await callback.catch((error: unknown) => {
+        if (error instanceof Error && error.message === 'Account authorization expired') {
+          throw new AccountError('HUA_ACCOUNT_LOGIN_EXPIRED', 'The account authorization expired', { cause: error })
+        }
+        throw error
+      })
+      if (attempt.controller.signal.aborted || this.#attempt !== attempt) return
+      const tokens = parseTokenSet(await this.request('/v1/auth/token', {
+        method: 'POST', body: JSON.stringify({ code, pkce_verifier: attempt.verifier, device_info: deviceInfo(this.#deviceId) }),
+      }, attempt.controller.signal))
+      try { await this.#platform.writeRefreshToken(tokens.refresh_token) } catch (error) {
+        await this.request('/v1/auth/logout', {
+          method: 'POST', body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+        }, attempt.controller.signal, false).catch((_logoutFailed: unknown) => {
+          // The returned refresh token cannot be recovered after the keychain write failed.
+        })
+        throw keychainError(error)
+      }
+      this.#accessToken = tokens.access_token
+      await this.loadMe(attempt.controller.signal)
+    } catch (error) {
+      if (!attempt.controller.signal.aborted && this.#attempt === attempt) this.publish({ ...this.#snapshot,
+        phase: isNetworkError(error) ? 'offline' : 'error',
+        error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : isExpiredToken(error) ? 'expired' : 'network' })
+    } finally { if (this.#attempt === attempt) this.#attempt = null }
+  }
+
+  private restore(signal: AbortSignal): Promise<void> {
+    if (this.#restorePromise !== null) return this.#restorePromise
+    const operation = this.restoreSession(signal)
+    this.#restorePromise = operation
+    void operation.finally(() => { if (this.#restorePromise === operation) this.#restorePromise = null })
+    return operation
+  }
+
+  private async restoreSession(signal: AbortSignal): Promise<void> {
+    try {
+      const refresh = await this.readRefreshToken()
+      if (refresh === null) { if (!this.#closed) this.publish(signedOut()); return }
+      let tokens: AccountTokens
+      try { tokens = parseTokenSet(await this.request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: refresh }) }, signal)) }
+      catch (error) {
+        if (isExpiredToken(error)) { await this.deleteRefreshToken(); this.#accessToken = null; if (!this.#closed) this.publish(signedOut()); return }
+        throw error
+      }
+      try { await this.writeRefreshToken(tokens.refresh_token) } catch (error) {
+        await this.request('/v1/auth/logout', {
+          method: 'POST', body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+        }, signal, false).catch((_logoutFailed: unknown) => {
+          // The rotated refresh token cannot be recovered after the keychain write failed.
+        })
+        throw keychainError(error)
+      }
+      this.#accessToken = tokens.access_token
+      await this.loadMe(signal)
+    } catch (error) {
+      if (this.#closed) return
+      this.publish({ ...this.#snapshot, phase: isNetworkError(error) ? 'offline' : 'error',
+        error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : 'network' })
+    }
+  }
+
+  private async loadMe(signal?: AbortSignal): Promise<void> {
+    const response = await this.request('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${this.#accessToken}` } }, signal)
+    const me = parseMe(response)
+    this.publish({ phase: 'signed-in', user: { id: me.user.id, displayName: me.user.display_name }, accountId: me.account.id,
+      tier: me.membership.tier, login: null, error: null })
+  }
+
+  private async readRefreshToken(): Promise<string | null> {
+    try { return await this.#platform.readRefreshToken() } catch (error) { throw keychainError(error) }
+  }
+
+  private async writeRefreshToken(token: string): Promise<void> {
+    try { await this.#platform.writeRefreshToken(token) } catch (error) { throw keychainError(error) }
+  }
+
+  private async deleteRefreshToken(): Promise<void> {
+    try { await this.#platform.deleteRefreshToken() } catch (error) { throw keychainError(error) }
+  }
+
+  private async request(path: string, init: RequestInit, signal?: AbortSignal, jsonResponse = true): Promise<unknown> {
+    const headers = new Headers(init.headers)
+    headers.set('Content-Type', 'application/json')
+    headers.set('X-Hua-Device-Id', this.#deviceId)
+    headers.set('X-Client-Platform', platformName())
+    headers.set('X-Client-Version', '0.2.3-alpha.4')
+    let response: Response
+    const timeout = AbortSignal.timeout(this.#requestTimeoutMs)
+    const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+    try { response = await fetch(new URL(path, this.#apiBaseUrl), { ...init, headers, signal: requestSignal }) }
+    catch (error) { throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account service unavailable', { cause: error }) }
+    if (!response.ok) {
+      if (response.status === 401) throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'The account session has expired')
+      throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', `Account service returned ${response.status}`)
+    }
+    if (!jsonResponse && response.status === 204) return null
+    try { return await response.json() } catch (error) { throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account response', { cause: error }) }
+  }
+}
+
+function validateApiBaseUrl(value: string): string {
+  const url = new URL(value)
+  if (url.username || url.password || url.search || url.hash) throw new TypeError('apiBaseUrl must not contain credentials, a query, or a fragment')
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new TypeError('apiBaseUrl must use HTTPS outside loopback development')
+  return url.toString().replace(/\/$/u, '')
+}
+function parseDeviceAuthorization(value: unknown, apiBaseUrl: string): { device_code: string; user_code: string; verify_url: string; expires_in: number } {
+  if (!isRecord(value) || typeof value.device_code !== 'string' || value.device_code.length < 32
+    || typeof value.user_code !== 'string' || !/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/u.test(value.user_code)
+    || typeof value.verify_url !== 'string' || typeof value.expires_in !== 'number'
+    || !Number.isSafeInteger(value.expires_in) || value.expires_in < 1 || value.expires_in > 600) {
+    throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid device authorization response')
+  }
+  const url = new URL(value.verify_url)
+  const api = new URL(apiBaseUrl)
+  if (url.origin !== api.origin || !['https:', 'http:'].includes(url.protocol)
+    || (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
+    throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Untrusted account verification URL')
+  }
+  return value as { device_code: string; user_code: string; verify_url: string; expires_in: number }
+}
+function parseTokenSet(value: unknown): AccountTokens {
+  if (!isRecord(value) || value.token_type !== 'Bearer' || typeof value.access_token !== 'string' || value.access_token.length < 32
+    || !Number.isSafeInteger(value.expires_in) || typeof value.refresh_token !== 'string' || value.refresh_token.length < 32
+    || !Number.isSafeInteger(value.refresh_expires_in)) {
+    throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account token response')
+  }
+  return {
+    access_token: value.access_token,
+    expires_in: value.expires_in as number,
+    refresh_token: value.refresh_token,
+    refresh_expires_in: value.refresh_expires_in as number,
+  }
+}
+function parseMe(value: unknown): MeResponse {
+  if (!isRecord(value) || !isRecord(value.user) || typeof value.user.id !== 'string' || typeof value.user.display_name !== 'string'
+    || !isRecord(value.account) || typeof value.account.id !== 'string' || !isRecord(value.membership) || typeof value.membership.tier !== 'string') throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account profile response')
+  const user = value.user
+  const account = value.account
+  const membership = value.membership
+  if (typeof user === 'string' || typeof account === 'string' || typeof membership === 'string') throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account profile response')
+  return {
+    user: { id: user.id as string, display_name: user.display_name as string },
+    account: { id: account.id as string },
+    membership: { tier: membership.tier as string },
+  }
+}
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+function signedOut(): AccountSnapshot { return { phase: 'signed-out', user: null, accountId: null, tier: null, login: null, error: null } }
+function keychainError(error: unknown): AccountError { return new AccountError('HUA_ACCOUNT_KEYCHAIN_ERROR', 'The account credential store is unavailable', { cause: error }) }
+function isNetworkError(error: unknown): boolean { return error instanceof AccountError && error.code === 'HUA_ACCOUNT_UNAVAILABLE' }
+function isProtocolError(error: unknown): boolean { return error instanceof AccountError && error.code === 'HUA_ACCOUNT_PROTOCOL_ERROR' }
+function isKeychainError(error: unknown): boolean { return error instanceof AccountError && error.code === 'HUA_ACCOUNT_KEYCHAIN_ERROR' }
+function isExpiredToken(error: unknown): boolean { return error instanceof AccountError && (error.code === 'HUA_ACCOUNT_NOT_SIGNED_IN' || error.code === 'HUA_ACCOUNT_LOGIN_EXPIRED') }
+function platformName(): 'macos' | 'windows' | 'linux' { return process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux' }
+function deviceInfo(deviceId: string) { return { device_id: deviceId, platform: platformName(), arch: process.arch === 'arm64' ? 'arm64' : 'x64', client_version: '0.2.3-alpha.4', name: 'Hua desktop' } }

@@ -34,6 +34,20 @@
     - id: hua-hello
       name: '@hua/hello'
 
+    - id: hua-account-typert
+      name: '@hua/account/typert'
+
+    - id: hua-account-platform
+      name: '@hua/account-platform'
+
+    - id: hua-account
+      name: '@hua/account'
+      config:
+        apiBaseUrl: !!js "process.env.HUA_ACCOUNT_API_BASE_URL ?? 'http://127.0.0.1:3110'"
+
+    - id: hua-ui-account
+      name: '@hua/ui-account'
+
     - id: hua-ui-hello
       name: '@hua/ui-hello'
 

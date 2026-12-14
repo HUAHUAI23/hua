@@ -15,6 +15,9 @@
   "dependencies": {
     "@hua/db": "workspace:^",
     "@hua/media-store": "workspace:^",
+    "@hua/account": "workspace:^",
+    "@hua/account-platform": "workspace:^",
+    "@hua/ui-account": "workspace:^",
     "@hua/hello": "workspace:*",
     "@hua/ui-hello": "workspace:*",
     "@hua/ui-layout-host": "workspace:~",

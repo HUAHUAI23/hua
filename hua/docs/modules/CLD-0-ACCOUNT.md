@@ -19,7 +19,7 @@
 | 包或模块 | 角色 | 服务或位置 |
 |---|---|---|
 | `@hua/account` | Host 服务定义与实现 | `ctx.huaAccount` |
-| `apps/desktop-host` | Desktop Host 的 IPC 客户端与服务 provider | `ctx.huaAccountPlatform` |
+| `@hua/account-platform` | Desktop Host 的 IPC 客户端与服务 provider | `ctx.huaAccountPlatform` |
 | `apps/desktop` | `safeStorage`、系统浏览器与 `hua://auth/callback` 的主进程 provider | 主进程私有 IPC；密文位于 `$HUA_HOME/account-refresh-token.enc` |
 | `@hua/ui-account` | Client consumer | Settings 的 `account` section |
 
@@ -99,7 +99,7 @@ Settings 的账号页显示登录按钮，授权期间显示短码、打开网�
 - 契约测试让真实 Host provider 与 fake keychain、fake Desktop bridge 通过相同的服务断言。
 - Host 集成测试使用 mock HTTP 验证 device → callback → token → `/v1/me`、启动恢复 refresh、token 轮换、重试与 offline 保留刷新令牌。
 - 退出测试验证钥匙串删除先于 HTTP logout；服务端失败仍保持已退出；钥匙串删除失败时不发送 logout。
-- IPC 测试拒绝非 Desktop sender、未知操作、非授权协议、错误 path、缺失/重复 code 和不可信 URL，并确认 Renderer 看不到令牌字段。
+- IPC 测试拒绝未知操作、非授权协议、错误 path、缺失/重复 code 和不可信 URL，并确认 Renderer 看不到令牌字段。账号模块使用独立的 `huaAccount` Typert 命名空间，避免和 Harness 账号服务的 `account` 命名空间冲突。
 - Client 组件测试覆盖已登录、未登录、授权中、离线、失败、取消与退出状态；手动验收通过 mock API 完成浏览器回调与账号显示。
 
 ## 11. 拆分与估时

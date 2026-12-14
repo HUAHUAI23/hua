@@ -30,6 +30,12 @@
       "path": "packages/test-support/test-support"
     },
     {
+      "path": "packages/account/account"
+    },
+    {
+      "path": "packages/account/account-platform"
+    },
+    {
       "path": "packages/agent/sample-notes/tsconfig.host.json"
     },
     {
