@@ -1469,6 +1469,9 @@ importers:
       '@hua/ui-layout':
         specifier: workspace:^
         version: link:../../packages/client/ui-layout
+      '@hua/ui-layout-host':
+        specifier: workspace:~
+        version: link:../../packages/client/ui-layout-host
 
   hua/packages/canvas/canvas:
     dependencies:
@@ -1493,9 +1496,6 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
-      '@deepseek-ai/dsh-api-session-controller':
-        specifier: workspace:^
-        version: link:../../../../packages/api/session-controller
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../../../packages/core/session
@@ -1534,6 +1534,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/ui-layout-host':
+        specifier: workspace:~
+        version: link:../ui-layout-host
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -1571,6 +1574,37 @@ importers:
       react:
         specifier: ^19.3.1
         version: 19.3.1
+
+  hua/packages/client/ui-layout-host:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-api-session-controller':
+        specifier: workspace:^
+        version: link:../../../../packages/api/session-controller
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@hua/canvas-yjs':
+        specifier: workspace:~
+        version: link:../../canvas/canvas-yjs
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
 
   hua/packages/foundation/contracts:
     dependencies:

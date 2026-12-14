@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@hua/canvas": "workspace:~",
+    "@hua/ui-layout-host": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
     "@hua/ids": "workspace:~"
   },

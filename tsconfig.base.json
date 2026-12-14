@@ -29,6 +29,8 @@
     // under its own tsconfig boundary.
     "paths": {
       "@hua/ui-layout/client": ["./hua/packages/client/ui-layout/src/client/index.ts"],
+      "@hua/ui-layout-host": ["./hua/packages/client/ui-layout-host/src"],
+      "@hua/ui-layout-host/types": ["./hua/packages/client/ui-layout-host/src/types.ts"],
       "@hua/canvas-yjs/types": ["./hua/packages/canvas/canvas-yjs/src/types.ts"],
       "@hua/canvas/types": ["./hua/packages/canvas/canvas/src/types.ts"],
       "@hua/ui-hello/client": ["./hua/packages/client/ui-hello/src/client/index.ts"],

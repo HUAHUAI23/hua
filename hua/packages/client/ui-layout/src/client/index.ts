@@ -1,3 +1,4 @@
+import layoutRemote from '@hua/ui-layout-host/remote'
 import canvasRemote from '@hua/canvas-yjs/remote'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -38,8 +39,14 @@ const NS = 'huaCanvas'
 /** Install canvas navigation and the keyed Canvas Home/main panel. */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const dispose = await ctx.remote.$mount(canvasRemote)
-  ctx.inject(['remote.canvas'], registerCanvas)
-  return dispose
+  try {
+    const release = await ctx.remote.$mount(layoutRemote)
+    ctx.inject(['remote.canvas', 'remote.canvasLayout'], registerCanvas)
+    return async () => { await Promise.all([dispose(), release()]) }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
 }
 
 function registerCanvas(ctx: Context): void {
@@ -64,7 +71,7 @@ function registerCanvas(ctx: Context): void {
       return saved
     },
     createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
-    ensureMainSession: (canvasId) => ctx.remote.canvas.ensureMainSession({ canvasId }).then(unwrap),
+    ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
     retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {
       source: 'huaCanvas',
       facets: { conversation: true },
