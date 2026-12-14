@@ -1,7 +1,7 @@
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import type { CloudDatabase } from '../db/client.ts'
 import { accounts, authSessions, deviceAuthorizations, devices, passwordCredentials, users } from '../db/schema.ts'
-import type { AuthRepository, NewAuthorization, NewSession } from './repository.ts'
+import type { AuthRepository, NewAuthorization, NewAuthorizedSession } from './repository.ts'
 
 /** PostgreSQL implementation with row-locked, single-use auth-code and token updates. */
 export class PostgresAuthRepository implements AuthRepository {
@@ -65,41 +65,20 @@ export class PostgresAuthRepository implements AuthRepository {
     return { ...row, userId: row.userId, authorizationCodeExpiresAt: row.authorizationCodeExpiresAt }
   }
 
-  async consumeAuthorizationCode(codeHash: string, deviceId: string, now: Date) {
-    const [row] = await this.#db.update(deviceAuthorizations).set({
-      status: 'consumed',
-      authorizationCodeUsedAt: now,
-    }).where(and(
-      eq(deviceAuthorizations.authorizationCodeHash, codeHash),
-      eq(deviceAuthorizations.deviceId, deviceId),
-      eq(deviceAuthorizations.status, 'approved'),
-      isNull(deviceAuthorizations.authorizationCodeUsedAt),
-      gt(deviceAuthorizations.authorizationCodeExpiresAt, now),
-    )).returning({
-      id: deviceAuthorizations.id,
-      userId: deviceAuthorizations.userId,
-      deviceId: deviceAuthorizations.deviceId,
-      pkceChallenge: deviceAuthorizations.pkceChallenge,
-      expiresAt: deviceAuthorizations.expiresAt,
-      authorizationCodeExpiresAt: deviceAuthorizations.authorizationCodeExpiresAt,
-      authorizationCodeUsedAt: deviceAuthorizations.authorizationCodeUsedAt,
-    })
-    if (!row?.userId || !row.authorizationCodeExpiresAt) return null
-    return { ...row, userId: row.userId, authorizationCodeExpiresAt: row.authorizationCodeExpiresAt }
-  }
-
-  async findCredential(username: string) {
-    const [row] = await this.#db.select({
-      userId: passwordCredentials.userId,
-      passwordHash: passwordCredentials.passwordHash,
-    }).from(passwordCredentials)
-      .innerJoin(users, eq(users.id, passwordCredentials.userId))
-      .where(eq(users.email, username)).limit(1)
-    return row ?? null
-  }
-
-  async createSession(input: NewSession): Promise<void> {
-    await this.#db.transaction(async (tx) => {
+  async consumeAuthorizationCodeAndCreateSession(input: NewAuthorizedSession): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      const [authorization] = await tx.update(deviceAuthorizations).set({
+        status: 'consumed',
+        authorizationCodeUsedAt: input.codeNow,
+      }).where(and(
+        eq(deviceAuthorizations.authorizationCodeHash, input.codeHash),
+        eq(deviceAuthorizations.deviceId, input.device.device_id),
+        eq(deviceAuthorizations.userId, input.userId),
+        eq(deviceAuthorizations.status, 'approved'),
+        isNull(deviceAuthorizations.authorizationCodeUsedAt),
+        gt(deviceAuthorizations.authorizationCodeExpiresAt, input.codeNow),
+      )).returning({ userId: deviceAuthorizations.userId })
+      if (!authorization?.userId) return false
       await tx.insert(devices).values({
         id: input.device.device_id,
         userId: input.userId,
@@ -134,7 +113,18 @@ export class PostgresAuthRepository implements AuthRepository {
         createdAt: input.now,
         updatedAt: input.now,
       })
+      return true
     })
+  }
+
+  async findCredential(username: string) {
+    const [row] = await this.#db.select({
+      userId: passwordCredentials.userId,
+      passwordHash: passwordCredentials.passwordHash,
+    }).from(passwordCredentials)
+      .innerJoin(users, eq(users.id, passwordCredentials.userId))
+      .where(eq(users.email, username)).limit(1)
+    return row ?? null
   }
 
   async rotateRefreshToken(oldHash: string, deviceId: string, nextHash: string, expiresAt: Date, now: Date) {
@@ -161,6 +151,20 @@ export class PostgresAuthRepository implements AuthRepository {
       await tx.update(devices).set({ lastSeenAt: now }).where(eq(devices.id, deviceId))
       return { id: session.id, userId: session.userId, deviceId: session.deviceId }
     })
+  }
+
+  async findRefreshSession(refreshTokenHash: string, deviceId: string, now: Date) {
+    const [session] = await this.#db.select({
+      id: authSessions.id,
+      userId: authSessions.userId,
+      deviceId: authSessions.deviceId,
+    }).from(authSessions).where(and(
+      eq(authSessions.refreshTokenHash, refreshTokenHash),
+      eq(authSessions.deviceId, deviceId),
+      isNull(authSessions.revokedAt),
+      gt(authSessions.expiresAt, now),
+    )).limit(1)
+    return session ?? null
   }
 
   async revokeRefreshToken(refreshTokenHash: string, now: Date): Promise<void> {

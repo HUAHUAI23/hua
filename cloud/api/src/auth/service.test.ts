@@ -7,6 +7,7 @@ import type {
   AuthRepository,
   AuthorizationCodeRecord,
   NewAuthorization,
+  NewAuthorizedSession,
   NewSession,
   PasswordHasher,
   RefreshSession,
@@ -39,6 +40,7 @@ class MemoryAuthRepository implements AuthRepository {
   readonly sessions = new Map<string, { id: string; userId: string; deviceId: string; expiresAt: Date; revokedAt?: Date }>()
   readonly credentials = new Map<string, UserCredential>()
   currentTime = new Date(startTime)
+  profileError: Error | null = null
 
   async createAuthorization(input: NewAuthorization): Promise<boolean> {
     if ([...this.attempts.values()].some((attempt) => attempt.userCode === input.userCode)) return false
@@ -72,12 +74,19 @@ class MemoryAuthRepository implements AuthRepository {
     }
   }
 
-  async consumeAuthorizationCode(codeHash: string, requestedDeviceId: string, now: Date): Promise<AuthorizationCodeRecord | null> {
+  async consumeAuthorizationCodeAndCreateSession(input: NewAuthorizedSession): Promise<boolean> {
+    const { codeHash, codeNow: now } = input
     const row = [...this.attempts.values()].find((attempt) => attempt.codeHash === codeHash)
-    if (!row?.userId || !row.codeExpiresAt || row.deviceId !== requestedDeviceId || row.status !== 'approved' || row.usedAt || row.codeExpiresAt <= now) return null
+    if (!row?.userId || !row.codeExpiresAt || row.deviceId !== input.device.device_id || row.status !== 'approved' || row.usedAt || row.codeExpiresAt <= now) return false
     row.status = 'consumed'
     row.usedAt = now
-    return this.findAuthorizationByCodeHash(codeHash)
+    this.sessions.set(input.refreshTokenHash, {
+      id: input.id,
+      userId: row.userId,
+      deviceId: input.device.device_id,
+      expiresAt: input.expiresAt,
+    })
+    return true
   }
 
   async findCredential(username: string): Promise<UserCredential | null> {
@@ -102,12 +111,23 @@ class MemoryAuthRepository implements AuthRepository {
     return { id: session.id, userId: session.userId, deviceId: session.deviceId }
   }
 
+  async findRefreshSession(refreshTokenHash: string, requestedDeviceId: string, now: Date): Promise<RefreshSession | null> {
+    const session = this.sessions.get(refreshTokenHash)
+    if (!session || session.deviceId !== requestedDeviceId || session.revokedAt || session.expiresAt <= now) return null
+    return { id: session.id, userId: session.userId, deviceId: session.deviceId }
+  }
+
   async revokeRefreshToken(refreshTokenHash: string, now: Date): Promise<void> {
     const session = this.sessions.get(refreshTokenHash)
     if (session) session.revokedAt = now
   }
 
   async findProfile(requestedUserId: string): Promise<AccountProfile | null> {
+    if (this.profileError) {
+      const error = this.profileError
+      this.profileError = null
+      throw error
+    }
     return requestedUserId === profile.userId ? profile : null
   }
 
@@ -124,7 +144,7 @@ const passwordHasher: PasswordHasher = {
   verify: async (password, hash) => password === 'correct-password' && hash === 'hashed-password',
 }
 
-function createHarness() {
+function createHarness(jwtSecret: Uint8Array = new TextEncoder().encode('an-example-secret-that-is-at-least-32-bytes-long')) {
   const repository = new MemoryAuthRepository()
   repository.credentials.set('test@example.com', { userId, passwordHash: 'hashed-password' })
   let now = new Date(startTime)
@@ -132,7 +152,7 @@ function createHarness() {
     publicBaseUrl: 'https://cloud.example.test',
     issuer: 'https://cloud.example.test',
     audience: 'hua-desktop',
-    jwtSecret: new TextEncoder().encode('an-example-secret-that-is-at-least-32-bytes-long'),
+    jwtSecret,
   }, () => new Date(now))
   return { auth, repository, advance: (ms: number) => { now = new Date(now.getTime() + ms) } }
 }
@@ -199,6 +219,47 @@ describe('CLD-0 authentication service', () => {
     advance(600_000)
     await expect(auth.assertPendingDevice(authorization.user_code)).rejects.toMatchObject({ code: 'HUA_AUTH_DEVICE_EXPIRED' })
     await expect(auth.approveDevice(authorization.user_code, userId)).rejects.toMatchObject({ code: 'HUA_AUTH_DEVICE_EXPIRED' })
+  })
+
+  it('keeps an authorization code usable when profile lookup fails before session creation', async () => {
+    const { auth, repository } = createHarness()
+    const authorization = await auth.createDeviceAuthorization({ pkceChallenge: pkceS256(verifier), client })
+    const callbackCode = await auth.approveDevice(authorization.user_code, userId)
+    repository.profileError = new Error('temporary profile lookup failure')
+
+    await expect(auth.exchangeAuthorizationCode({ code: callbackCode, verifier, device, client })).rejects.toThrow('temporary profile lookup failure')
+    const attempt = [...repository.attempts.values()][0]
+    expect(attempt?.usedAt).toBeUndefined()
+    expect(repository.sessions.size).toBe(0)
+    await expect(auth.exchangeAuthorizationCode({ code: callbackCode, verifier, device, client })).resolves.toMatchObject({ token_type: 'Bearer' })
+  })
+
+  it('does not consume an authorization code when access-token signing fails', async () => {
+    const signingFailure = new Proxy(new TextEncoder().encode('an-example-secret-that-is-at-least-32-bytes-long'), {
+      get() { throw new Error('temporary signing failure') },
+    })
+    const { auth, repository } = createHarness(signingFailure)
+    const authorization = await auth.createDeviceAuthorization({ pkceChallenge: pkceS256(verifier), client })
+    const callbackCode = await auth.approveDevice(authorization.user_code, userId)
+
+    await expect(auth.exchangeAuthorizationCode({ code: callbackCode, verifier, device, client })).rejects.toThrow('temporary signing failure')
+    const attempt = [...repository.attempts.values()][0]
+    expect(attempt?.usedAt).toBeUndefined()
+    expect(repository.sessions.size).toBe(0)
+  })
+
+  it('keeps the previous refresh token usable when profile lookup fails before rotation', async () => {
+    const { auth, repository } = createHarness()
+    const authorization = await auth.createDeviceAuthorization({ pkceChallenge: pkceS256(verifier), client })
+    const callbackCode = await auth.approveDevice(authorization.user_code, userId)
+    const tokens = await auth.exchangeAuthorizationCode({ code: callbackCode, verifier, device, client })
+    const oldHash = hashOpaqueToken(tokens.refresh_token)
+    repository.profileError = new Error('temporary profile lookup failure')
+
+    await expect(auth.rotateRefreshToken(tokens.refresh_token, client)).rejects.toThrow('temporary profile lookup failure')
+    expect(repository.sessions.has(oldHash)).toBe(true)
+    const rotated = await auth.rotateRefreshToken(tokens.refresh_token, client)
+    expect(rotated.refresh_token).not.toBe(tokens.refresh_token)
   })
 
   it('signs short browser sessions for one-use consent', async () => {

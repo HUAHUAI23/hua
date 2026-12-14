@@ -172,27 +172,45 @@ export class AuthService {
     if (!matchesPkceChallenge(input.verifier, record.pkceChallenge)) {
       throw new AuthError('HUA_AUTH_PKCE_INVALID', 401, 'The PKCE verifier does not match this authorization')
     }
-    const consumed = await this.#repository.consumeAuthorizationCode(codeHash, input.device.device_id, now)
-    if (!consumed) throw new AuthError('HUA_AUTH_CODE_USED', 401, 'The authorization code has already been exchanged')
-    return this.#createSessionTokens(consumed.userId, consumed.deviceId, input.device, now)
+    const sessionId = uuidv7(now.getTime())
+    const refreshToken = createOpaqueToken()
+    const profile = await this.#repository.findProfile(record.userId)
+    if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
+    const tokens = await this.#tokenSet(profile, record.deviceId, sessionId, refreshToken, now)
+    const created = await this.#repository.consumeAuthorizationCodeAndCreateSession({
+      codeHash,
+      codeNow: now,
+      id: sessionId,
+      userId: record.userId,
+      device: input.device,
+      refreshTokenHash: hashOpaqueToken(refreshToken),
+      expiresAt: new Date(now.getTime() + REFRESH_TOKEN_LIFETIME_MS),
+      now,
+    })
+    if (!created) throw new AuthError('HUA_AUTH_CODE_USED', 401, 'The authorization code has already been exchanged')
+    return tokens
   }
 
   /** Rotates the presented refresh token and immediately invalidates the old token. */
   async rotateRefreshToken(refreshToken: string, client: ClientMetadata): Promise<TokenSet> {
     const now = this.#now()
+    const oldHash = hashOpaqueToken(refreshToken)
+    const current = await this.#repository.findRefreshSession(oldHash, client.deviceId, now)
+    if (!current) throw new AuthError('HUA_AUTH_REFRESH_INVALID', 401, 'The refresh token is invalid or expired')
+    const profile = await this.#repository.findProfile(current.userId)
+    if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
     const nextRefreshToken = createOpaqueToken()
     const refreshExpiresAt = new Date(now.getTime() + REFRESH_TOKEN_LIFETIME_MS)
+    const tokens = await this.#tokenSet(profile, current.deviceId, current.id, nextRefreshToken, now)
     const session = await this.#repository.rotateRefreshToken(
-      hashOpaqueToken(refreshToken),
+      oldHash,
       client.deviceId,
       hashOpaqueToken(nextRefreshToken),
       refreshExpiresAt,
       now,
     )
     if (!session) throw new AuthError('HUA_AUTH_REFRESH_INVALID', 401, 'The refresh token is invalid or expired')
-    const profile = await this.#repository.findProfile(session.userId)
-    if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
-    return this.#tokenSet(profile, session.deviceId, session.id, nextRefreshToken, now)
+    return tokens
   }
 
   /** Revokes the current refresh session so its access tokens also fail account checks. */
@@ -224,22 +242,6 @@ export class AuthService {
     const profile = await this.#repository.findProfile(claims.userId)
     if (!profile) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The account is no longer available')
     return profile
-  }
-
-  async #createSessionTokens(userId: string, deviceId: string, device: DeviceInfo, now: Date): Promise<TokenSet> {
-    const profile = await this.#repository.findProfile(userId)
-    if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
-    const sessionId = uuidv7(now.getTime())
-    const refreshToken = createOpaqueToken()
-    await this.#repository.createSession({
-      id: sessionId,
-      userId,
-      device,
-      refreshTokenHash: hashOpaqueToken(refreshToken),
-      expiresAt: new Date(now.getTime() + REFRESH_TOKEN_LIFETIME_MS),
-      now,
-    })
-    return this.#tokenSet(profile, deviceId, sessionId, refreshToken, now)
   }
 
   async #tokenSet(profile: AccountProfile, deviceId: string, sessionId: string, refreshToken: string, now: Date): Promise<TokenSet> {

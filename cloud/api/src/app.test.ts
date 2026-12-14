@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { DeviceInfo } from './auth/contracts.ts'
 import { pkceS256 } from './auth/crypto.ts'
-import type { AuthRepository, NewAuthorization, NewSession } from './auth/repository.ts'
+import type { AuthRepository, NewAuthorization, NewAuthorizedSession, NewSession } from './auth/repository.ts'
 import { AuthService } from './auth/service.ts'
 import { createApiApp } from './app.ts'
 import type { RateLimiter } from './rate-limit.ts'
@@ -64,12 +64,14 @@ class RouteRepository implements AuthRepository {
     }
   }
 
-  async consumeAuthorizationCode(codeHash: string, requestedDeviceId: string, now: Date) {
+  async consumeAuthorizationCodeAndCreateSession(input: NewAuthorizedSession): Promise<boolean> {
+    const { codeHash, codeNow: now } = input
     const row = [...this.attempts.values()].find((attempt) => attempt.codeHash === codeHash)
-    if (!row?.userId || !row.codeExpiresAt || row.deviceId !== requestedDeviceId || row.status !== 'approved' || row.usedAt || row.codeExpiresAt <= now) return null
+    if (!row?.userId || !row.codeExpiresAt || row.deviceId !== input.device.device_id || row.status !== 'approved' || row.usedAt || row.codeExpiresAt <= now) return false
     row.status = 'consumed'
     row.usedAt = now
-    return this.findAuthorizationByCodeHash(codeHash)
+    await this.createSession(input)
+    return true
   }
 
   async findCredential(username: string) {
@@ -91,6 +93,12 @@ class RouteRepository implements AuthRepository {
     this.sessions.delete(oldHash)
     session.expiresAt = expiresAt
     this.sessions.set(nextHash, session)
+    return { id: session.id, userId: session.userId, deviceId: session.deviceId }
+  }
+
+  async findRefreshSession(refreshTokenHash: string, requestedDeviceId: string, now: Date) {
+    const session = this.sessions.get(refreshTokenHash)
+    if (!session || session.deviceId !== requestedDeviceId || session.revokedAt || session.expiresAt <= now) return null
     return { id: session.id, userId: session.userId, deviceId: session.deviceId }
   }
 

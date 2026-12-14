@@ -49,6 +49,11 @@ export interface RefreshSession {
   deviceId: string
 }
 
+export interface NewAuthorizedSession extends NewSession {
+  codeHash: string
+  codeNow: Date
+}
+
 /** Owns identity persistence and atomic single-use code and refresh-token transitions. */
 export interface AuthRepository {
   /** Inserts an authorization attempt, returning false when its short user code collides. */
@@ -59,14 +64,14 @@ export interface AuthRepository {
   approveAuthorization(userCode: string, userId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean>
   /** Looks up the code and its PKCE challenge before the atomic consume step. */
   findAuthorizationByCodeHash(codeHash: string): Promise<AuthorizationCodeRecord | null>
-  /** Consumes an approved callback code once for the device that started the flow. */
-  consumeAuthorizationCode(codeHash: string, deviceId: string, now: Date): Promise<AuthorizationCodeRecord | null>
+  /** Consumes an approved code and creates its session atomically. */
+  consumeAuthorizationCodeAndCreateSession(input: NewAuthorizedSession): Promise<boolean>
   /** Finds a user password digest by normalized login name. */
   findCredential(username: string): Promise<UserCredential | null>
-  /** Persists the device and refresh session in one transaction. */
-  createSession(input: NewSession): Promise<void>
   /** Rotates an unexpired refresh token only when it belongs to the requested device. */
   rotateRefreshToken(oldHash: string, deviceId: string, nextHash: string, expiresAt: Date, now: Date): Promise<RefreshSession | null>
+  /** Finds an active refresh session without changing its token. */
+  findRefreshSession(refreshTokenHash: string, deviceId: string, now: Date): Promise<RefreshSession | null>
   /** Revokes the session matching the current refresh-token digest, and does nothing when absent. */
   revokeRefreshToken(refreshTokenHash: string, now: Date): Promise<void>
   /** Returns the current account profile for a verified user id. */
