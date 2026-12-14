@@ -1,0 +1,227 @@
+import { Socket } from 'node:net'
+import { IncomingMessage, type RequestOptions } from 'node:http'
+import { createHash } from 'node:crypto'
+import { readFile, writeFile, readdir, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { ReadableStream } from 'node:stream/web'
+import sharp from 'sharp'
+import { createTestEnvironment } from '@hua/test-support'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { Config, MEDIA_MIGRATIONS } from '../src/index.ts'
+import { Store } from '../src/store.ts'
+import { recover } from '../src/recovery.ts'
+
+const http = vi.hoisted(() => vi.fn())
+vi.mock('node:http', async importOriginal => ({ ...await importOriginal<typeof import('node:http')>(), request: http }))
+
+const upload = { purpose: 'upload' } as const
+const owner = { kind: 'canvas', id: 'one', role: 'source' }
+const local = { ...owner, kind: 'task' }
+const stream = (data: Buffer) => new ReadableStream<Buffer>({
+  start(controller) {
+    controller.enqueue(data.subarray(0, 10))
+    controller.enqueue(data.subarray(10))
+    controller.close()
+  },
+})
+
+async function fixture() {
+  const env = await createTestEnvironment()
+  const { home, database } = env
+  onTestFinished(() => env.cleanup())
+  database.registerMigrations('media', MEDIA_MIGRATIONS)
+  database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
+  database.registerBackupTable({ table: 'media_refs', entityType: 'media_ref' })
+  const imported = vi.fn()
+  const store = new Store(database, home, Config({}), undefined, imported)
+  store.registerOwnerKind('canvas', 'backup')
+  store.registerOwnerKind('task', 'local')
+  const bytes = await sharp({ create: { width: 23, height: 17, channels: 3, background: 'red' } }).png().toBuffer()
+  const file = join(home, 'wrong.jpg')
+  await writeFile(file, bytes)
+  return { home, database, store, file, bytes, imported }
+}
+
+it('publishes one immutable original across concurrent sources, reads inclusive ranges and moves only after commit', async () => {
+  const { home, database, store, file, bytes, imported } = await fixture()
+  const [a,b] = await Promise.all([store.importFile(file, { ...upload, owner }), store.importStream(stream(bytes), { ...upload, owner })])
+  expect(a).toEqual(b)
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  expect(a).toMatchObject({ sha256: hash, width: 23, height: 17, mime: 'image/png', bytes: bytes.length })
+  expect(store.pathFor(a.id)).toBe(join(home,'media',hash.slice(0,2),hash.slice(2,4),hash + '.png'))
+  expect(await readFile(file)).toEqual(bytes)
+  expect(await store.importFile(file, { purpose: 'generation_output', move: true })).toEqual(a)
+  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(database.read(db => db.all('SELECT * FROM media_objects'))).toHaveLength(1)
+  expect(database.read(db => db.all('SELECT * FROM cloud_outbox'))).toHaveLength(2)
+  const opened = await store.open(a.id, { start: 1, end: 7 })
+  const chunks: Uint8Array[] = []
+  for await (const chunk of opened.stream) chunks.push(chunk)
+  expect(Buffer.concat(chunks)).toEqual(bytes.subarray(1,8))
+  expect(imported).toHaveBeenCalledTimes(3)
+  expect(await readdir(join(home,'tmp','media-imports'))).toEqual([])
+})
+
+it('joins the owner transaction and leaves runtime references out of backup', async () => {
+  const { store, database, file } = await fixture()
+  const { id } = await store.importFile(file, upload)
+  expect(() => database.transaction(db => {
+    store.ref(id,owner,db)
+    throw new Error('rollback')
+  })).toThrow()
+  expect(database.read(db => db.all('SELECT * FROM media_refs'))).toHaveLength(0)
+  store.ref(id,owner)
+  store.ref(id,local)
+  store.unref(id,owner)
+  store.unref(id,owner)
+  expect(database.read(db => db.get('SELECT unreferenced_since FROM media_local_state'))?.unreferenced_since).toBeNull()
+  store.unref(id,local)
+  expect(database.read(db => db.get('SELECT unreferenced_since FROM media_local_state'))?.unreferenced_since).toBeTypeOf('number')
+  store.ref(id,owner)
+  expect(database.read(db => db.get('SELECT rev FROM media_refs'))?.rev).toBe(3)
+  expect(database.read(db => db.all('SELECT * FROM cloud_outbox'))).toHaveLength(4)
+})
+
+it('retains the input and rolls back on reference failure, recovers a missing original by reimport', async () => {
+  const { store, home, database, file, bytes } = await fixture()
+  await expect(store.importFile(file, { ...upload, move: true, owner: { ...owner, kind: 'unknown' } })).rejects.toMatchObject({ code: 'HUA_MEDIA_REFERENCE_CONFLICT' })
+  expect(await readFile(file)).toEqual(bytes)
+  expect(database.read(db => db.all('SELECT * FROM media_objects'))).toHaveLength(0)
+  const { id } = await store.importFile(file,upload)
+  await unlink(store.pathFor(id))
+  const changed = vi.fn()
+  await recover(database,home,86400000,changed)
+  expect(changed).toHaveBeenCalledWith(id,'missing')
+  expect(() => store.get(id)).toThrow('HUA_MEDIA_FILE_MISSING')
+  expect((await store.importFile(file,upload)).id).toBe(id)
+})
+
+it('cleans up a stalled stream, rejected MIME and over-limit data without publishing', async () => {
+  const { database, home, bytes, store, imported } = await fixture()
+  const cancel = vi.fn()
+  const abort = new AbortController()
+  const stalled = store.importStream(new ReadableStream({ cancel }), { ...upload, signal: abort.signal })
+  abort.abort()
+  await expect(stalled).rejects.toMatchObject({ code: 'HUA_MEDIA_IMPORT_FAILED' })
+  expect(cancel).toHaveBeenCalledOnce()
+  const small = new Store(database,home,Config({ maxImportBytes: 10 }))
+  await expect(small.importStream(stream(bytes),upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_TOO_LARGE' })
+  await expect(store.importStream(stream(bytes),{ ...upload, mimeHint: 'image/jpeg' })).rejects.toMatchObject({ code: 'HUA_MEDIA_UNSUPPORTED_TYPE' })
+  await expect(store.importStream(stream(Buffer.from('invalid')), upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_UNSUPPORTED_TYPE' })
+  expect(imported).not.toHaveBeenCalled()
+  expect(await readdir(join(home,'tmp','media-imports'))).toEqual([])
+})
+
+it('requires the bundled probe for video and validates its metadata', async () => {
+  const { database, home, store } = await fixture()
+  const bytes = Buffer.from('000000186674797069736f6d0000020069736f6d69736f32','hex')
+  await expect(store.importStream(stream(bytes), upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_UNAVAILABLE' })
+  const probe = vi.fn(async () => ({
+    format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2', duration: '1.125' },
+    streams: [{ codec_type: 'video', width: 1280, height: 720 }, { codec_type: 'audio' }],
+  }))
+  const video = new Store(database,home,Config({}),{ probe })
+  expect(await video.importStream(stream(bytes),upload)).toMatchObject({
+    mime: 'video/mp4', width: 1280, height: 720, durationMs: 1125, hasAudio: true,
+  })
+  expect(probe).toHaveBeenCalledOnce()
+})
+
+it('blocks unsupported and local URL targets without contacting a server', async () => {
+  const { store } = await fixture()
+  for (const input of ['file:///image.png','http://127.0.0.1','http://[::1]','http://[::ffff:127.0.0.1]','http://10.0.0.1']) {
+    await expect(store.importUrl(input,upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_REMOTE_URL_BLOCKED' })
+  }
+})
+
+it('never overwrites a conflicting original with the same byte length', async () => {
+  const { store, home, database, file, bytes } = await fixture()
+  const { id } = await store.importFile(file, upload)
+  const path = store.pathFor(id)
+  const bad = Buffer.alloc(bytes.length)
+  await writeFile(path,bad)
+  const changed = vi.fn()
+  await recover(database, home, 86400000, changed)
+  expect(changed).toHaveBeenCalledWith(id,'corrupt')
+  expect(() => store.get(id)).toThrow('HUA_MEDIA_UNAVAILABLE')
+  await expect(store.importFile(file,upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_UNAVAILABLE' })
+  expect(await readFile(path)).toEqual(bad)
+})
+
+it('restores a trashed object but never reuses a purged identity', async () => {
+  const { store, database, file } = await fixture()
+  const { id } = await store.importFile(file, upload)
+  const status = (value: string) => database.transaction(db => db.run('UPDATE media_objects SET status=? WHERE id=?',[value,id]))
+  status('trashed')
+  expect(store.restore(id,owner)).toMatchObject({ id,status: 'ready' })
+  store.unref(id,owner)
+  status('purging')
+  await expect(store.importFile(file,upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_REFERENCE_CONFLICT' })
+  status('purged')
+  expect((await store.importFile(file,upload)).id).not.toBe(id)
+})
+
+it('imports a redirected image without forwarding private headers or persisting the URL', async () => {
+  const { store, database, bytes } = await fixture()
+  const requests: RequestOptions[] = []
+  http.mockImplementation((_url: URL, options: RequestOptions, respond: (input: IncomingMessage) => void) => {
+    requests.push(options)
+    const response = new IncomingMessage(new Socket())
+    if (requests.length === 1) {
+      response.statusCode = 302
+      response.headers.location = 'http://cdn.example.test/media'
+    } else {
+      response.statusCode = 200
+      response.headers['content-type'] = 'image/png'
+      response.push(bytes)
+      response.push(null)
+    }
+    return { on: vi.fn(), end: () => { respond(response) } }
+  })
+  const object = await store.importUrl('http://provider.example.test/result', { ...upload, headers: { 'X-Private': 'fixture' } })
+  expect(object.sourceKind).toBe('url')
+  expect(requests.map(req => req.headers)).toEqual([{ 'X-Private': 'fixture' },{}])
+  expect(database.read(db => db.get('SELECT source_ref FROM media_objects'))?.source_ref).toBeNull()
+})
+
+it('mounts the Host store without a video service and emits only committed metadata', async () => {
+  const env = await createTestEnvironment()
+  const { Context } = await import('@deepseek-ai/cordis')
+  const media = await import('../src/index.ts')
+  const ctx = new Context()
+  vi.stubEnv('HUA_HOME', env.home)
+  onTestFinished(async () => {
+    vi.unstubAllEnvs()
+    await ctx.fiber.dispose()
+    await env.cleanup()
+  })
+  ctx.provide('huaDb', env.database)
+  const listener = vi.fn()
+  ctx.on('hua/media/imported', listener)
+  await ctx.plugin(media, Config({}))
+  const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).jpeg().toBuffer()
+  const object = await ctx.mediaStore.importStream(stream(bytes), upload)
+  expect(listener).toHaveBeenCalledWith({ id: object.id, bytes: bytes.length, sha256: object.sha256, mime: 'image/jpeg', purpose: 'upload' })
+})
+
+it('bounds remote bodies with and without a declared size and cancels a stalled response', async () => {
+  const { home, database, bytes } = await fixture()
+  const store = new Store(database, home, Config({ remoteFetchMaxBytes: 20, remoteFetchTimeoutMs: 500 }))
+  for (const mode of ['declared', 'chunked', 'stalled']) {
+    http.mockImplementationOnce((_url: URL, _options: RequestOptions, respond: (input: IncomingMessage) => void) => {
+      const response = new IncomingMessage(new Socket())
+      response.statusCode = 200
+      if (mode === 'declared') response.headers['content-length'] = String(bytes.length)
+      if (mode !== 'stalled') {
+        response.push(bytes)
+        response.push(null)
+      }
+      return { on: vi.fn(), end: () => { respond(response) } }
+    })
+    await expect(store.importUrl('http://cdn.example.test/media', upload)).rejects.toMatchObject({
+      code: mode === 'stalled' ? 'HUA_MEDIA_REMOTE_FETCH_FAILED' : 'HUA_MEDIA_TOO_LARGE',
+    })
+  }
+  expect(await readdir(join(home, 'tmp', 'media-imports'))).toEqual([])
+  expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+})

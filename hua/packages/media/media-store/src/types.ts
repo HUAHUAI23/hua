@@ -1,0 +1,75 @@
+import type { ReadableStream } from 'node:stream/web'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import { MediaObjectIdSchema } from '@hua/contracts'
+import type { MediaObjectId } from '@hua/ids'
+import type { SqliteSession } from '@hua/db'
+import Schema from '@deepseek-ai/schemastery'
+import { z } from 'zod'
+
+/** Import and recovery limits for the Host. */
+export const Config = Schema.object({
+  maxImportBytes: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(1024 ** 3),
+  remoteFetchMaxBytes: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(512 * 1024 ** 2),
+  remoteFetchTimeoutMs: Schema.natural().min(1).max(2147483647).default(120_000),
+  maxRedirects: Schema.natural().max(20).default(5),
+  deriveConcurrency: Schema.natural().min(1).max(64).default(2),
+  deriveTimeoutMs: Schema.natural().min(1).max(2147483647).default(30_000),
+  tempFileRetentionMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(86400000),
+  gcBatchSize: Schema.natural().min(1).max(10000).default(100),
+})
+export type Config = ReturnType<typeof Config>
+
+export const extensions = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+  'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/wav': 'wav',
+  'audio/mp4': 'm4a', 'audio/ogg': 'ogg',
+} as const
+
+/** SQLite projection, validated before using a stored digest as a path. */
+export const objectSchema = z.object({
+  id: MediaObjectIdSchema, sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  mime: z.enum(extensionsKeys()), bytes: z.int().nonnegative(),
+  width: z.int().positive().nullable(), height: z.int().positive().nullable(),
+  durationMs: z.int().nonnegative().nullable(), hasAudio: z.union([z.literal(0), z.literal(1)]).nullable()
+    .transform(value => value === null ? null : value === 1),
+  purpose: z.enum(['upload', 'generation_output', 'derived', 'chat_attachment', 'compose_output']),
+  sourceKind: z.enum(['file', 'stream', 'url']), status: z.enum(['ready', 'trashed', 'purging', 'purged']),
+})
+function extensionsKeys() { return Object.keys(extensions) as (keyof typeof extensions)[] }
+
+export type MediaObject = Readonly<z.output<typeof objectSchema>>
+export type MediaPurpose = MediaObject['purpose']
+export interface MediaOwnerRef { readonly kind: string; readonly id: string; readonly role: string }
+export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal }
+/** Inclusive byte offsets. */
+export interface ByteRange { start: number; end: number }
+export interface OpenedMedia { object: MediaObject; range: ByteRange; stream: ReadableStream<Uint8Array> }
+export type MediaVariant = 'original' | 'thumb' | 'poster' | 'tail_frame'
+
+/** Host-only media API. Reference mutations can join the caller's transaction. */
+export interface MediaStore {
+  importFile(path: string, options: ImportOptions & { move?: boolean }): Promise<MediaObject>
+  importStream(stream: ReadableStream<Uint8Array>, options: ImportOptions & { mimeHint?: string }): Promise<MediaObject>
+  importUrl(url: string, options: ImportOptions & { headers?: Readonly<Record<string, string>> }): Promise<MediaObject>
+  get(id: MediaObjectId): MediaObject | undefined
+  open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia>
+  ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
+  unref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
+  restore(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): MediaObject
+  urlFor(id: MediaObjectId, variant?: MediaVariant): string
+  registerOwnerKind(kind: string, persistence: 'backup' | 'local'): () => void
+}
+export interface MediaStoreHost extends MediaStore { pathFor(id: MediaObjectId): string }
+
+export type MediaErrorCode = 'HUA_MEDIA_NOT_FOUND' | 'HUA_MEDIA_UNAVAILABLE' | 'HUA_MEDIA_FILE_MISSING'
+  | 'HUA_MEDIA_UNSUPPORTED_TYPE' | 'HUA_MEDIA_TOO_LARGE' | 'HUA_MEDIA_IMPORT_FAILED'
+  | 'HUA_MEDIA_REFERENCE_CONFLICT' | 'HUA_MEDIA_IN_USE' | 'HUA_MEDIA_REMOTE_URL_BLOCKED'
+  | 'HUA_MEDIA_REMOTE_FETCH_FAILED' | 'HUA_MEDIA_DERIVE_FAILED'
+
+/** Foreign error messages may contain paths, signed URLs or HTTP headers. */
+export class MediaError extends HarnessError {
+  constructor(override readonly code: MediaErrorCode) {
+    super(code, code)
+    this.name = 'MediaError'
+  }
+}

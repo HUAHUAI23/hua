@@ -776,6 +776,7 @@
       "@hua/canvas-yjs": ["./hua/packages/canvas/canvas-yjs/src"],
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
       "@hua/db": ["./hua/packages/foundation/db/src"],
+      "@hua/media-store": ["./hua/packages/media/media-store/src"],
       "@hua/hello": ["./hua/packages/foundation/hello/src"],
       "@hua/ids": ["./hua/packages/foundation/ids/src"],
       "@hua/test-support": ["./hua/packages/test-support/test-support/src"],
