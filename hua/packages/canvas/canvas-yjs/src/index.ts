@@ -31,11 +31,14 @@ export interface Config {
   readonly snapshotIdleMs: number
   /** Maximum uncompressed JSON bytes per canvas downlink item, including the envelope. */
   readonly maxFrameBytes: number
+  /** Maximum wait for a receiver to acknowledge a delivered delta. */
+  readonly ackTimeoutMs: number
 }
 
 /** Schemastery configuration for the Host canvas provider. */
 export const Config = Schema.object({
   snapshotUpdateThreshold: Schema.natural().min(1).default(500),
+  ackTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(30_000),
   maxFrameBytes: Schema.natural().min(1).default(1_048_576),
   snapshotIdleMs: Schema.natural().min(1_000).default(30_000),
 })
@@ -112,7 +115,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   new CanvasServiceController(ctx, provider)
   new CanvasYjsService(ctx, provider)
-  ctx.plugin(CanvasRemoteController, { maxFrameBytes: config.maxFrameBytes })
+  ctx.plugin(CanvasRemoteController, { maxFrameBytes: config.maxFrameBytes, ackTimeoutMs: config.ackTimeoutMs })
   ctx.effect(() => {
     const timer = setInterval(() => { provider.compactIdle() }, config.snapshotIdleMs)
     timer.unref()
@@ -124,11 +127,26 @@ export function apply(ctx: Context, config: Config): void {
   }, 'canvas-yjs.lifecycle')
 }
 
+async function acknowledged(acknowledgements: AsyncIterator<CanvasAck>, seq: number, signal: AbortSignal, timeoutMs: number): Promise<boolean> {
+  if (signal.aborted) return false
+  const deadline = Promise.withResolvers<null>()
+  const stop = () => { deadline.resolve(null) }
+  const timer = setTimeout(stop, timeoutMs)
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    const ack = await Promise.race([acknowledgements.next(), deadline.promise])
+    return ack !== null && !ack.done && ack.value.appliedSeq === seq
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', stop)
+  }
+}
+
 /** Canvas metadata and view preferences for Home. */
 export class CanvasRemoteController extends TypertRemoteService {
   static inject = ['huaDb', 'canvasYjs', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
 
-  constructor(ctx: Context, private readonly limits: Pick<Config, 'maxFrameBytes'>) {
+  constructor(ctx: Context, private readonly limits: Pick<Config, 'maxFrameBytes' | 'ackTimeoutMs'>) {
     super(ctx, 'canvasRemote', { namespace: 'canvas' })
   }
 
@@ -175,8 +193,7 @@ export class CanvasRemoteController extends TypertRemoteService {
       const metadata = Buffer.byteLength(JSON.stringify({ seq: delta.seq, update: '' }))
       if (envelope + metadata + 4 * Math.ceil(delta.update.byteLength / 3) > this.limits.maxFrameBytes) return
       yield { seq: delta.seq, update: Buffer.from(delta.update).toString('base64') }
-      const ack = await acknowledgements.next()
-      if (ack.done || ack.value.appliedSeq !== delta.seq) return
+      if (!await acknowledged(acknowledgements, delta.seq, signal, this.limits.ackTimeoutMs)) return
       cursor = delta.seq
     }
   }
