@@ -76,6 +76,18 @@ B0 是架构负责人（由 Claude 担任），负责接口与契约、模块规
 已读完必读文档；git 身份与签名已配置；对你负责的工程块有哪些疑问（列出来）。
 ```
 
+### 1.1 已入职工程师换新会话时（接续上下文）
+
+产品负责人为 E1–E4 开了新的 Codex 会话（换模型、会话卡死等）后，告诉 B0 即可。B0 用 `hua/scripts/notify-engineer.sh <角色> "…"` 给每个新会话发一条接续消息（不重发上面的入职提示词，签名与 git 身份已在克隆中配置好），格式如下，第 4 步由 B0 按 STATUS §3.4 和该工程师克隆中的分支、未提交改动、stash 填写具体下一步：
+
+```text
+你是 hua 的 <角色>（工程师 ID <ID>，<工程块>）。这是新会话，之前的上下文已经没有了，请按下面步骤接续工作。
+1) 只在 ~/pro/hua-mina/<角色>/hua 中工作，凡是构建、测试、运行 dsh 的命令都以 source hua/scripts/engineer-env.sh <角色> >/dev/null && 开头；先 git fetch，不要丢弃本地未提交的改动和 stash。
+2) 读 hua/AGENTS.md、hua/docs/STATUS.md（先读 §3.4 最新交接）、hua/docs/14-onboarding-prompts.md 的通用部分与你的角色部分、hua/docs/12-github-conventions.md。
+3) 用 gh 查看 owner:<角色> 的 Issue（包括 [通知] Issue）、你自己的 PR 及其评论、请你审查的 PR（gh pr list --search "Reviewed-by: <ID> in:body"）。
+4) 接下来要做的：<当前分支与本地改动；按优先级列出的 PR/Issue 与下一步>
+```
+
 ## 2. E1 平台与本地数据（B1 + B2）
 
 ```text

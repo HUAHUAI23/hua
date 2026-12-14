@@ -1,4 +1,4 @@
-# STATUS（2026-W50，更新于 2026-12-14 02:45，B0：B0-claude）
+# STATUS（2026-W50，更新于 2026-12-14 03:30，B0：B0-claude）
 
 > B0 每周一更新。每次开始工作前先读这一页。
 
@@ -31,9 +31,10 @@
 - **常驻进程**：tmux 会话 `hua-keepalive`（不依赖 B0 会话）每 5 分钟检查 E1–E4、自动合并已满足条件的 PR、把新的 B0 待办写入 `~/pro/hua-mina/.hua-logs/b0-alerts.log`。日志在 `~/pro/hua-mina/.hua-logs/`。
 - **新会话要做的**：按 13 §1.3 启动 `/loop` 巡检；挂上 B0 待办提醒的 Monitor（15 §4.4：`tail -n0 -F ~/pro/hua-mina/.hua-logs/b0-alerts.log | grep --line-buffered "B0 待办"`，30 分钟到期后重挂）。
 - **当前阻塞 1：aiproxy 429**。自 12-13 约 17:00 起，四个 Codex 会话的请求几乎全部被代理返回 429 Too Many Requests（状态 `throttled`），开发停摆。keepalive 每 15 分钟轮流试探一个会话。等产品负责人处理代理/上游账号。
-- **当前阻塞 2：main 红**。#68 留下 `canvas-yjs.spec.ts` 的类型与 4 处 `no-confusing-void-expression` lint 错误，所有 PR 的 `ci` 失败。修复 #80（E3，E4 已批准）只差这 4 处 lint；合并后各 PR 重跑 `ci`。
+- **当前阻塞 2：main 红**。#68 留下的 canvas-yjs lint 错误共 **14 处**（`src/index.ts` 13 处、spec 1 处，见 #80 的 B0 评论），所有 PR 的 `ci` 失败。由 E3 在 #80 修完（E4 已批准）；E3 仍 429 而 E4 先空下来时，由 E4 另开修复 PR。
 - **排队的 PR**：#73 F4（E1，需用 `gh pr comment --attach` 真正上传截图后请 E2 复审）；#78 CLD-0 OpenAPI（B0 已批准，等 E2，TokenResponse 两个 const 在实现 PR 改）；#77 CNV-2（E3，按 E4 意见改为从包围盒右侧布局）；#74 F7d（E4，草稿）；E2 的 F5 删包在本地未提交。
 - **已定的方向**（Issue 中）：#43 `ensureMainSession` 顺序为候选 id → `bindSession` → 用 boundId 创建或打开 Session；#75 `canvasForSession`、`apply` 返回 `{ seq, created }`、省略 frame 由 CNV 自动布局；#61 界面变更用 mock 模式截图，不录屏。
+- **12-14 03:20 起 E1–E4 换成新的 Codex 会话**（模型 GPT-6.3-Astra）：B0 已按 14 §1.1 给每人发了接续消息（角色、要读的文档、本地分支与未提交改动、下一步）。E2 收到后立即 429，其余三人已开始工作。E4 的 F7d 改动未提交（在 e4/F7d-sample-notes），E2 的 F5 删包在 e2/F5-remove-packages 的 stash 中。
 - **进度**：M0 约 87%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
