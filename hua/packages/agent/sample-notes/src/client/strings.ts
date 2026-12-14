@@ -1,5 +1,6 @@
 export const zh = {
   'panel.title': '会话便笺',
+  'panel.guideDescription': '查看此会话中保存的便笺',
   'panel.empty': '还没有便笺',
   'panel.error': '便笺未能加载',
   'panel.retry': '重试',
@@ -11,6 +12,7 @@ export const zh = {
 
 export const en = {
   'panel.title': 'Session notes',
+  'panel.guideDescription': 'View notes saved in this Session',
   'panel.empty': 'No notes yet',
   'panel.error': 'Notes could not be loaded',
   'panel.retry': 'Retry',

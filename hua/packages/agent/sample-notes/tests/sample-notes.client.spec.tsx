@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { allowAllAccess, contextMenuHook, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-client-test-runtime'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { allowAllAccess, contextMenuHook, responsiveHooks, SlotTestRuntime, themeHooks } from '@deepseek-ai/dsh-client-test-runtime'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type {} from '../src/client/index.ts'
+import { apply, inject } from '../src/client/index.ts'
 import type { SampleNote } from '../src/types.ts'
 import { readPresentation } from '../src/client/presentation.ts'
 import { NotesPanel } from '../src/client/notes-panel.tsx'
@@ -105,5 +106,57 @@ describe('sample-notes panel', () => {
 
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'panel.retry' })).toBeTruthy()
+  })
+})
+
+describe('sample-notes Client plugin', () => {
+  it('registers the panel only after mounting and injecting its generated Remote service', async () => {
+    const runtime = await SlotTestRuntime.create()
+    onTestFinished(() => runtime.dispose())
+    const { ctx, remote, slots } = runtime
+    await runtime.root.declare({
+      'sidebar.right.pane.tab': {
+        kind: 'keyed', scope: 'session',
+        inject: { hooks: { tabInfo: () => () => { throw new Error('The test root does not render sidebar tab bodies') } } },
+      },
+    }, () => null)
+    const list = vi.fn(async () => success([{ id: 'note-1', text: 'Injected note' }]))
+    const sampleNotes = { list }
+    const mountRemote = vi.spyOn(remote, '$mount').mockImplementation(async () => {
+      remote.provideNamespaces({ sampleNotes })
+      return async () => {}
+    })
+    const unregisterTab = vi.fn()
+    const registerTab = vi.fn((_definition: {
+      readonly id: string
+      readonly kind: string
+      readonly guide?: readonly { readonly id: string; readonly order: number; readonly title: () => string; readonly description?: () => string }[]
+    }) => unregisterTab)
+    ctx.provide('sidebarRightTabs', { register: registerTab } as never)
+    const locale = new LocaleRuntime(ctx)
+    ctx.provide('locale', locale)
+    slots.installLocale(locale)
+
+    const feature = await runtime.mount({ inject: [...inject], apply })
+    expect(mountRemote).toHaveBeenCalledOnce()
+    expect(registerTab.mock.calls[0]?.[0].guide?.map(entry => ({
+      id: entry.id, order: entry.order, title: entry.title(), description: entry.description?.(),
+    }))).toEqual([{
+      id: 'notes', order: 30, title: 'Session notes', description: 'View notes saved in this Session',
+    }])
+    const entry = slots.entries('sidebar.right.pane.tab').find(value => value.options.key === '@hua/sample-notes')
+    if (entry === undefined) throw new Error('Missing sample notes panel slot')
+    const injectFace = entry.inject as NonNullable<typeof entry.inject> & ((sessionId: SessionId) => {
+      list: () => Promise<RemoteResult<readonly SampleNote[]>>
+    })
+    const face = injectFace(SessionId('client-sample-notes'))
+    expect(await face.list()).toEqual(success([{ id: 'note-1', text: 'Injected note' }]))
+    expect(list).toHaveBeenCalledOnce()
+
+    await feature.dispose()
+    expect(slots.entries('sidebar.right.pane.tab')).toEqual([])
+    expect(unregisterTab).toHaveBeenCalledOnce()
+    expect(mountRemote).toHaveBeenCalledOnce()
+    await runtime.dispose()
   })
 })

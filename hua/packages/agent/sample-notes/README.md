@@ -20,7 +20,7 @@ The tools make no LLM calls, create no background jobs, and incur no monetary co
 
 ## Host and Client composition
 
-The Host package export installs the service and registers its tools in each Agent's scoped registry. Its plugin owns the registrations and releases them on Agent disposal or plugin unload. The Client entry registers a read-only Session notes panel and a tool card for each of the three tool names through existing slots. The card reads recorded result metadata and never calls the Host, including during Session replay. The panel reads notes through `ctx.remote.sampleNotes`.
+The Host package export installs the service and registers its tools in each Agent's scoped registry. Its plugin owns the registrations and releases them on Agent disposal or plugin unload. The Client entry mounts the generated Remote contribution before registering the read-only Session notes panel and its localized right-sidebar guide entry, then injects `remote.sampleNotes` into the panel's slot scope. The tool card reads recorded result metadata and never calls the Host, including during Session replay.
 
 ## Model Experience
 

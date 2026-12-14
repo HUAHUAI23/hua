@@ -29,15 +29,18 @@ export async function apply(ctx: Context): Promise<void> {
     kind: 'sample-notes',
     priority: 'builtin' as const,
     title: () => t('panel.title'),
+    guide: [{ id: 'notes', order: 30, title: () => t('panel.title'), description: () => t('panel.guideDescription') }],
   }
   ctx.effect(() => ctx.sidebarRightTabs.register(definition), 'sample-notes: panel type')
-  ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
-    {
-      name: 'sidebar.right.pane.tab', key: definition.id, locale: 'sampleNotes',
-      inject: (sessionId) => ({ list: () => ctx.remote.sampleNotes.list(sessionId) }),
-    },
-    NotesPanel,
-  )), 'sample-notes: panel slot')
+  ctx.inject(['remote.sampleNotes'], (scope) => {
+    scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register(
+      {
+        name: 'sidebar.right.pane.tab', key: definition.id, locale: 'sampleNotes',
+        inject: (sessionId) => ({ list: () => scope.remote.sampleNotes.list(sessionId) }),
+      },
+      NotesPanel,
+    )), 'sample-notes: panel slot')
+  })
   for (const name of TOOL_NAMES) {
     ctx.effect(() => ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(
       { name: 'tool.call.toolview', key: name, locale: 'sampleNotes' },
