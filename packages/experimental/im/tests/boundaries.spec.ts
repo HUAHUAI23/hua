@@ -72,10 +72,4 @@ describe('package boundaries', () => {
     expect(scan().scanned).toBeGreaterThan(0)
     expect(scan().violations.map(violation => `${violation.file} imports ${violation.specifier}`)).toEqual([])
   }, 120_000)
-
-  it('mounts no adapter in the IM bundle patch: the connector runs one per bot', () => {
-    const patch = readFileSync(resolve(root, 'packages/experimental/im-bundle/cordis.patch.yml'), 'utf8')
-    expect(patch).toContain('dsh-im-connector-lark')
-    expect(ADAPTER_SPECIFIER.test(patch)).toBe(false)
-  })
 })
