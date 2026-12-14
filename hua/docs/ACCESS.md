@@ -9,6 +9,6 @@
 | 开发服务器 `x1`（`~/pro/hua-mina/`） | 共用开发机 | 产品负责人 | B0、E1–E4 | 每人只在自己的目录工作 |
 | 模型 API key（对话、生图、生视频） | 灰度阶段的真实测试（开发阶段只用 mock） | 产品负责人 | 灰度时由产品负责人放入环境文件 | 设置消费上限 |
 | 云厂商账号（D6 待定） | M4 云端 | 产品负责人 | 待定 | |
-| Sealos（杭州）PostgreSQL、Redis、对象存储 | 云端开发 | 产品负责人 | B0、E2 | 已放入 `~/pro/hua-mina/.hua-env/cloud-dev.env`；staging 另备 |
+| Sealos（杭州）PostgreSQL、Redis、对象存储 | 云端开发 | 产品负责人 | B0、E2（管理员连接）；E1（只有应用角色 `hua_e1_app`，12-14 起，CLD-0） | 已放入 `~/pro/hua-mina/.hua-env/cloud-dev.env`；staging 另备 |
 | Apple Developer、Windows 签名证书（公开发布前） | 安装包签名 | 产品负责人 | CI | D4：开发阶段不签名 |
 | 域名、短信、支付商户 | 云端 | 产品负责人 | — | |

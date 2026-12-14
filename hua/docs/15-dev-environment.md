@@ -97,6 +97,8 @@ source hua/scripts/engineer-env.sh E2
   | `cloud-dev.env` | 云端开发资源：PG 管理员连接、Redis、对象存储 | 角色文件中写了 `HUA_ENV_INCLUDE="cloud-dev"` 的人（B0、E2） |
   | `<角色>.env` | 个人配置，例如 `HUA_CLOUD_DATABASE_URL`（指向自己的库）、`HUA_ENV_INCLUDE` | 本人 |
 
+  做云端实现的工程师不加载 `cloud-dev.env`：由 B0 用管理员连接为他建一个只拥有自己开发库的应用角色（如 E1 的 `hua_e1_app` / `hua_dev_e1`），把应用连接、Redis 库号（按角色 B0=0 … E4=4）、JWT 密钥等写进他的 `<角色>.env`。服务与迁移都用应用角色运行。
+
 - 仓库里只放变量**名字**的清单（`hua/docs/env.example`，F1 时由 E1 建立）。
 - B0 不需要看到任何值；检查与测试只读取环境变量。
 - 云端多人共用一个开发实例时，按人区分：
