@@ -39,3 +39,6 @@
 
     - id: hua-ui-layout
       name: '@hua/ui-layout'
+
+    - id: sample-notes
+      name: '@hua/sample-notes'

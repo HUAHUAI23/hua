@@ -28,6 +28,9 @@
     },
     {
       "path": "packages/test-support/test-support"
+    },
+    {
+      "path": "packages/agent/sample-notes/tsconfig.host.json"
     }
   ]
 }
