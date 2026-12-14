@@ -14,12 +14,13 @@ try {
     await route.fulfill({ contentType, body: await readFile(new URL('./dist' + filename, import.meta.url)) })
   })
   const dense = process.argv.includes('--dense')
+  const baseline = process.argv.includes('--baseline')
   const samples = []
   for (let trial = 0; trial < 21; trial++) {
-    await page.goto(dense ? 'http://canvas.fixture/?dense' : 'http://canvas.fixture/')
+    await page.goto(dense ? 'http://canvas.fixture/?dense' + (baseline ? '&baseline' : '') : 'http://canvas.fixture/')
     await page.evaluate(() => window.startCanvas())
-    await page.waitForFunction(() => window.bench.ready && window.flow?.getNodes().length === 1000 && window.flow?.getEdges().length === 999 && document.querySelector('.react-flow__node'))
-    const result = await page.evaluate(() => ({ ...window.bench, visible: document.querySelectorAll('.react-flow__node').length }))
+    await page.waitForFunction(() => window.bench.ready && (document.querySelector('canvas[data-nodes="1000"][data-edges="999"]') || window.flow?.getNodes().length === 1000 && window.flow?.getEdges().length === 999 && document.querySelector('.react-flow__node')))
+    const result = await page.evaluate(() => ({ ...window.bench, visible: Number(document.querySelector('canvas[data-nodes]')?.dataset.nodes) || document.querySelectorAll('.react-flow__node').length }))
     if (trial > 0) samples.push(result)
   }
   const gestures = await page.evaluate(async dense => {
@@ -50,7 +51,7 @@ try {
   }, dense)
   const percentile = (values, p) => values.toSorted((a,b) => a-b)[Math.ceil(values.length * p) - 1]
   const opens = samples.map(result => result.openMs)
-  console.log(JSON.stringify({ dense, browser: browser.version(), trials: opens.length, bytes: samples[0].bytes, visible: samples[0].visible,
+  console.log(JSON.stringify({ dense, baseline, browser: browser.version(), trials: opens.length, bytes: samples[0].bytes, visible: samples[0].visible,
     openMs: { median: percentile(opens, 0.5), p95: percentile(opens, 0.95), max: Math.max(...opens) },
     gestures: gestures.map(({mode,durations}) => ({ mode, frames: durations.length, fps: 1000 * durations.length / durations.reduce((a,b) => a+b,0), frameP95Ms: percentile(durations,0.95) })),
   }, null, 2))

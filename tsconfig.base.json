@@ -28,6 +28,7 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@hua/ui-canvas/client": ["./hua/packages/client/ui-canvas/src/client/index.ts"],
       "@hua/ui-layout/client": ["./hua/packages/client/ui-layout/src/client/index.ts"],
       "@hua/ui-layout-host": ["./hua/packages/client/ui-layout-host/src"],
       "@hua/ui-layout-host/types": ["./hua/packages/client/ui-layout-host/src/types.ts"],

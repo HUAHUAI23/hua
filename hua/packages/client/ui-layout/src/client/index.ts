@@ -17,6 +17,7 @@ import { en, zh } from './locales.ts'
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaCanvas: CanvasLocaleKey }
   interface SlotMap {
+    'hua.canvas.surface': { kind: 'single'; scope: 'root'; owner: { canvasId: import('@hua/ids').CanvasId } }
     'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
   }
 }
@@ -81,7 +82,7 @@ function registerCanvas(ctx: Context): void {
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: PANEL_ID,
-    children: { 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     locale: NS,
     inject: () => ({ actions }),
   }, CanvasHome))
