@@ -49,7 +49,12 @@ describe('Hua CI workflows', () => {
       expect(buildText).toContain(script)
     }
     expect(buildText).not.toContain('--changed')
-    expect(steps(ci, 'ci-build').some(step => step.uses === 'actions/upload-artifact@v4')).toBe(true)
+    const upload = steps(ci, 'ci-build').find(step => step.uses === 'actions/upload-artifact@v4')
+    expect(upload).toBeDefined()
+    const uploadConfig = record(upload?.with, 'build artifact settings')
+    expect(uploadConfig.name).toBe('hua-ci-build-${{ github.run_id }}')
+    expect(uploadConfig.overwrite).toBe(true)
+    expect(uploadConfig.path).toContain('vendor/**/lib/**')
     expect(buildText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(build['timeout-minutes']).toBe(30)
     expect(steps(ci, 'ci-build').some(step => step.uses === 'actions/checkout@v4'
@@ -71,6 +76,7 @@ describe('Hua CI workflows', () => {
     expect(testText).toContain('--passWithNoTests')
     expect(testText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(testSteps.some(step => step.uses === 'actions/download-artifact@v4')).toBe(true)
+    expect(testSteps.some(step => step.name === 'Verify restored vendored package imports')).toBe(true)
     expect(testText).not.toContain('build:artifacts')
     expect(testText).not.toContain('run lint')
   })

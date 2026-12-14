@@ -54,7 +54,7 @@ jobs:
       - name: Upload built workspace outputs
         uses: actions/upload-artifact@v4
         with:
-          name: hua-ci-build-${{ github.run_id }}-${{ github.run_attempt }}
+          name: hua-ci-build-${{ github.run_id }}
           path: |
             packages/**/lib/**
             packages/**/dist/**
@@ -62,7 +62,9 @@ jobs:
             apps/**/dist/**
             hua/**/lib/**
             hua/**/dist/**
+            vendor/**/lib/**
             native/system/packages/**/bin/**
+          overwrite: true
           if-no-files-found: error
           compression-level: 6
           retention-days: 1
@@ -101,8 +103,10 @@ jobs:
       - name: Download built workspace outputs
         uses: actions/download-artifact@v4
         with:
-          name: hua-ci-build-${{ github.run_id }}-${{ github.run_attempt }}
+          name: hua-ci-build-${{ github.run_id }}
           path: .
+      - name: Verify restored vendored package imports
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && node --input-type=module -e "await import('./vendor/cordis/lib/index.js')"
       - name: Test changed files
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && {
