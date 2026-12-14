@@ -29,7 +29,7 @@ export function readSampleNotesPresentation(value: unknown): SampleNotesPresenta
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
   const record = value as { readonly presentationMeta?: unknown }
   const raw = record.presentationMeta ?? value
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  if (Array.isArray(raw)) return null
   const metadata = raw as Partial<SampleNotesPresentation>
   if (metadata.version !== 1 || !['added', 'listed', 'removed'].includes(metadata.action ?? '') || !Array.isArray(metadata.notes)) return null
   if (!metadata.notes.every(isSampleNote)) return null

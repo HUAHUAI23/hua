@@ -98,7 +98,7 @@ describe('sample-notes panel', () => {
 
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByText('Existing note')).toBeTruthy()
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    await waitFor(() => { expect(screen.queryByRole('status')).toBeNull() })
   })
 
   it('shows a failure when Remote assembly rejects', async () => {
@@ -137,7 +137,9 @@ describe('sample-notes Client plugin', () => {
     ctx.provide('locale', locale)
     slots.installLocale(locale)
 
-    const feature = await runtime.mount({ inject: [...inject], apply })
+    let mounted = Promise.resolve()
+    const feature = await runtime.mount({ inject: [...inject], apply: context => { mounted = apply(context) } })
+    await mounted
     expect(mountRemote).toHaveBeenCalledOnce()
     expect(registerTab.mock.calls[0]?.[0].guide?.map(entry => ({
       id: entry.id, order: entry.order, title: entry.title(), description: entry.description?.(),

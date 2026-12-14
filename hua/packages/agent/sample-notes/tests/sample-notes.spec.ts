@@ -79,8 +79,8 @@ describe('sample-notes Host capability', () => {
   it('validates and normalizes notes before the tool result records them', () => {
     const service = new SampleNotesService(new Context())
     expect(service.add('call-1', '  A remembered detail  ')).toEqual({ id: 'call-1', text: 'A remembered detail' })
-    expect(() => service.add('call-2', '   ')).toThrowError(SampleNotesError)
-    expect(() => service.add('call-3', 'x'.repeat(281))).toThrowError(SampleNotesError)
+    expect(() => service.add('call-2', '   ')).toThrow(SampleNotesError)
+    expect(() => service.add('call-3', 'x'.repeat(281))).toThrow(SampleNotesError)
   })
 
   it('routes add, list, and remove Agent calls through the Host service', async () => {
@@ -108,14 +108,10 @@ describe('sample-notes Host capability', () => {
     const service = new SampleNotesService(new Context())
     const [add, , remove] = createSampleNotesTools(service)
 
-    await expect(invoke(ctx, agent, add!, 'error-add', { text: '  ' })).rejects.toMatchObject({
-      code: 'HUA_SAMPLE_NOTE_INVALID',
-      message: expect.stringContaining('1 and 280 characters'),
-    })
-    await expect(invoke(ctx, agent, remove!, 'error-remove', { note_id: 'stale' })).rejects.toMatchObject({
-      code: 'HUA_SAMPLE_NOTE_NOT_FOUND',
-      message: expect.stringContaining('sample_note_list'),
-    })
+    await expect(invoke(ctx, agent, add!, 'error-add', { text: '  ' })).rejects.toHaveProperty('code', 'HUA_SAMPLE_NOTE_INVALID')
+    await expect(invoke(ctx, agent, add!, 'error-add-message', { text: '  ' })).rejects.toThrow('1 and 280 characters')
+    await expect(invoke(ctx, agent, remove!, 'error-remove', { note_id: 'stale' })).rejects.toHaveProperty('code', 'HUA_SAMPLE_NOTE_NOT_FOUND')
+    await expect(invoke(ctx, agent, remove!, 'error-remove-message', { note_id: 'stale' })).rejects.toThrow('sample_note_list')
   })
 
   it('ignores failed tool calls while rebuilding Session state', async () => {

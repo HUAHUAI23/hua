@@ -136,10 +136,10 @@ export function createSampleNotesTools(service: SampleNotesService): readonly To
         text: { type: 'string', required: true, description: 'Note text, 1–280 characters.' },
       },
       output,
-      async execute(args, exec) {
+      execute(args, exec) {
         requireAgent(exec.agent)
         const note = service.add(exec.callId, args.text)
-        return { action: 'added' as const, notes: [note] }
+        return Promise.resolve({ action: 'added' as const, notes: [note] })
       },
     }),
     defineTool({
@@ -172,10 +172,11 @@ export function createSampleNotesTools(service: SampleNotesService): readonly To
 export function apply(ctx: Context): void {
   const service = new SampleNotesService(ctx)
   const tools = createSampleNotesTools(service)
-  const registrations = new Map<Agent, () => void>()
-  ctx.effect(() => () => {
-    for (const dispose of registrations.values()) dispose()
+  const registrations = new Map<Agent, () => void | Promise<void>>()
+  ctx.effect(() => async () => {
+    const disposals = [...registrations.values()]
     registrations.clear()
+    await Promise.all(disposals.map(dispose => Promise.resolve(dispose())))
   }, 'sample-notes: Agent tool registrations')
   ctx.inject(['agents'], scoped => {
     scoped.on('agent/created', ({ agent }) => {
@@ -186,8 +187,13 @@ export function apply(ctx: Context): void {
       registrations.set(agent, dispose)
     })
     scoped.on('agent/disposed', ({ agent }) => {
-      registrations.get(agent)?.()
+      const dispose = registrations.get(agent)
       registrations.delete(agent)
+      if (dispose) {
+        void Promise.resolve(dispose()).catch((error: unknown) => {
+          ctx.logger('sample-notes').warn('Failed to unregister Agent tools', { error })
+        })
+      }
     })
   })
 }
