@@ -16,6 +16,23 @@ describe('ModelCatalog', () => {
     expect(() => { catalog.merge([entry]) }).toThrow(expect.objectContaining({ code: 'HUA_GEN_DUPLICATE_MODEL' }))
   })
 
+  it('keeps a failed batch out of the catalog', () => {
+    const existing = BUILT_IN_CATALOG[0]
+    if (existing === undefined) throw new Error('built-in catalog is empty')
+    const existingKey = ModelKeySchema.parse(existing.key)
+    const pending = { ...existing, key: ModelKeySchema.parse('image/openai/gpt-image-2'), displayName: 'GPT image 2' }
+    const catalog = new ModelCatalog([existing])
+
+    expect(() => { catalog.merge([pending, existing]) })
+      .toThrow(expect.objectContaining({ code: 'HUA_GEN_DUPLICATE_MODEL' }))
+    expect(catalog.has(pending.key)).toBe(false)
+    expect(catalog.get(existingKey)).toEqual(existing)
+
+    expect(() => { catalog.merge([pending, { ...pending, version: -1 }]) }).toThrow()
+    expect(catalog.has(pending.key)).toBe(false)
+    expect(catalog.get(existingKey)).toEqual(existing)
+  })
+
   it('returns defensive public views', () => {
     const catalog = new ModelCatalog(BUILT_IN_CATALOG)
     const view = catalog.publicView()

@@ -71,3 +71,12 @@
 
     - id: hua-tool-canvas
       name: '@hua/tool-canvas'
+
+    - id: hua-generation
+      name: '@hua/generation'
+
+    - id: hua-model-catalog
+      name: '@hua/model-catalog'
+
+    - id: hua-connections
+      name: '@hua/connections'

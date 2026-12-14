@@ -52,6 +52,7 @@ export class ModelCatalog {
   /** Merge entries and reject duplicate keys in the input or existing catalog. */
   merge(entries: readonly CatalogInput[]): void {
     const seen = new Set<string>()
+    const pending = new Map<string, CatalogEntry>()
     for (const raw of entries) {
       const entry = normalizeEntry(CatalogEntrySchema.parse(raw))
       const key = String(entry.key)
@@ -59,8 +60,9 @@ export class ModelCatalog {
         throw new GenerationError(`Model catalog contains a duplicate key: ${key}`, 'HUA_GEN_DUPLICATE_MODEL')
       }
       seen.add(key)
-      this.#entries.set(key, entry)
+      pending.set(key, entry)
     }
+    for (const [key, entry] of pending) this.#entries.set(key, entry)
   }
 
   /** Return catalog entries in key order. */

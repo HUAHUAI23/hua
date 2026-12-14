@@ -1491,15 +1491,24 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../packages/connections/connections
       '@hua/db':
         specifier: workspace:^
         version: link:../../packages/foundation/db
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../packages/generation/generation
       '@hua/hello':
         specifier: workspace:*
         version: link:../../packages/foundation/hello
       '@hua/media-store':
         specifier: workspace:^
         version: link:../../packages/media/media-store
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../packages/model-catalog/model-catalog
       '@hua/sample-notes':
         specifier: workspace:~
         version: link:../../packages/agent/sample-notes
