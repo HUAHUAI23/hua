@@ -1,7 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeDefinitionFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -18,7 +17,7 @@ function resultEvent(meta: SampleNotesPresentation, isError = false): SessionEve
       turn: 0,
       step: 0,
       message: createToolResultMessage({ callId: ToolCallId('call'), content: [], isError }),
-      meta,
+      meta: presentationJson(meta),
     },
     surfaceOp: 'append',
   }
@@ -29,7 +28,7 @@ async function createTestAgent(): Promise<{ ctx: Context; agent: Agent }> {
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { tools: { mode: 'native' } })
   const harness = await mountAgentLoopTestHarness(ctx)
-  const agent = await harness.create(brandString('sample-notes-test'))
+  const agent = await harness.create(SessionId('sample-notes-test'))
   return { ctx, agent }
 }
 
@@ -56,8 +55,16 @@ function recordResult(session: Session, callId: string, presentation: SampleNote
     turn: 0,
     step: 0,
     message: createToolResultMessage({ callId: ToolCallId(callId), content: [], isError }),
-    meta: presentation,
+    meta: presentationJson(presentation),
   }, { surfaceOp: 'append' })
+}
+
+function presentationJson(presentation: SampleNotesPresentation) {
+  return {
+    version: presentation.version,
+    action: presentation.action,
+    notes: presentation.notes.map(note => ({ id: note.id, text: note.text })),
+  }
 }
 
 describe('sample-notes Host capability', () => {

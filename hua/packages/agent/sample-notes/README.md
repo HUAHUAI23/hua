@@ -6,7 +6,7 @@
 
 `SampleNotes` is the Service Definition used by Agent tools. `SampleNotesService` is its Host implementation and provides `add(callId, text)`, `list(session)`, and `remove(session, noteId)`. Notes are scoped to the calling Session. The list is reconstructed from successful `sample_note_add` and `sample_note_remove` tool results in the Session log. Removal is represented by its own recorded tool result, so a restored Session produces the same list. The service rejects blank or over-280-character notes and removal of a note that is no longer present with stable `HUA_SAMPLE_NOTE_*` error codes.
 
-The Host plugin constructs the service and exposes `list` over the Typert Remote. The Client mounts that generated contribution before it calls the endpoint. Agent tools and the Client panel call the same service methods. The sample does not use a second Client-side note store.
+The Host plugin constructs the service and exposes `list` over the Typert Remote. The generated Client method resolves to `RemoteResult<readonly SampleNote[]>`. The panel renders its `value` only for an `ok` result, shows retry for a Remote error, and keeps previously loaded notes visible while reporting that error. The Client mounts the generated contribution before it calls the endpoint. Agent tools and the Client panel call the same service methods. The sample does not use a second Client-side note store.
 
 ## Agent tools
 
@@ -30,4 +30,4 @@ Add `@hua/sample-notes` to the Host bundle and its Client entry to the bundle's 
 
 ## Tests
 
-Run the focused package tests with `source hua/scripts/engineer-env.sh E4 >/dev/null && pnpm exec vitest run hua/packages/agent/sample-notes/tests/sample-notes.spec.ts hua/packages/agent/sample-notes/tests/sample-notes.client.spec.ts hua/packages/agent/sample-notes/tests/sample-notes-card.client.spec.tsx`.
+Run the focused package tests with `source hua/scripts/engineer-env.sh E4 >/dev/null && pnpm exec vitest run hua/packages/agent/sample-notes/tests/sample-notes.spec.ts hua/packages/agent/sample-notes/tests/sample-notes.client.spec.tsx hua/packages/agent/sample-notes/tests/sample-notes-card.client.spec.tsx`.
