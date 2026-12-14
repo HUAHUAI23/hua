@@ -27,7 +27,7 @@ function addRoot(name, reason, sections = fullSections) {
   const existing = roots.get(name)
   if (existing) {
     existing.sections = [...new Set([...existing.sections, ...sections])]
-    existing.reason = `${existing.reason}; ${reason}`
+    existing.reason = [...new Set([...existing.reason.split('; '), reason])].join('; ')
     return
   }
   roots.set(name, { name, sections: [...sections], reason })
@@ -44,6 +44,11 @@ for (const entry of packages.values()) {
   if (entry.path.startsWith('hua/')) addRoot(entry.manifest.name, `${entry.path} is a Hua workspace package`)
   if (/^packages\/test-support\/[^/]+$/.test(entry.path)) addRoot(entry.manifest.name, `${entry.path} is used by retained tests`)
   if (/^packages\/bundle\/[^/]+$/.test(entry.path)) addRoot(entry.manifest.name, `${entry.path} is a shipped profile bundle`)
+}
+
+const officialBundleSource = readFileSync(resolve(repositoryRoot, 'packages/util/official-bundles/src/bundles.ts'), 'utf8')
+for (const match of officialBundleSource.matchAll(/'(@deepseek-ai\/dsh-[^']+)'/g)) {
+  addRoot(match[1], 'Named by an official bundle or installation catalog')
 }
 
 const sourceGlobs = ['scripts/**/*.{ts,mjs,js,cjs}', 'snapshots/**/*.{ts,mjs,js,cjs}']

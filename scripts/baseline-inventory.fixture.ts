@@ -39,7 +39,7 @@ export function createInventoryRepo(baselinePath: string, seed: string): string 
   const root = mkdtempSync(join(tmpdir(), 'dsh-inventory-'))
   roots.push(root)
   gitFixture(root, 'init', '--quiet')
-  for (const area of ['packages', 'apps', 'scripts', 'website']) {
+  for (const area of ['packages', 'apps', 'scripts']) {
     writeFixture(root, `${area}/seed.ts`, seed)
   }
   writeFixture(root, baselinePath, '{}\n')

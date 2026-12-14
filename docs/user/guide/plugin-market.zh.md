@@ -84,7 +84,7 @@ DSH 不内置任何索引源。选择**发现**，点击**添加索引源**，�
 <a id="generate-an-index"></a>
 ## 用参考生成器生成索引
 
-仓库包含一个[参考生成器](../../../apps/plugin-market-generator/README.zh.md)，可以从一份纯文本列表构建索引。每行写一个 npm 包名或 https Git 仓库 URL；空行和以 `#` 开头的行会被忽略：
+仓库包含一个参考生成器，可以从一份纯文本列表构建索引。每行写一个 npm 包名或 https Git 仓库 URL；空行和以 `#` 开头的行会被忽略：
 
 ```text
 @team/dsh-foo

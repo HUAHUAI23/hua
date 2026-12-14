@@ -113,7 +113,7 @@ kind: "package-reference"
 - [环境注册表](../environment/README.zh.md)——执行与生命周期语义。
 - [SSH 配置提供方](../environment-ssh-config/README.zh.md)——通过本提供方使用多个别名。
 - [本地提供方](../environment-local/README.zh.md)——受管理的本地执行。
-- [SSH 提供方系列](../../ssh/README.zh.md)——Session 范围的文件系统与子进程服务。
+- SSH 提供方系列——Session 范围的文件系统与子进程服务。
 
 -----
 

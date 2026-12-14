@@ -57,7 +57,7 @@ kind: "package-reference"
 - [共享 CUA 库](../../experimental/cua/README.zh.md)：应用与窗口对象、工具执行和应用授权。
 - [macOS CUA 提供方](../../experimental/cua-macos/README.zh.md)：DSH 的 Swift 实现和原生辅助进程生命周期。
 - [Windows CUA 提供方](../../experimental/cua-windows/README.zh.md)：通过 Windows UI Automation 查看应用和窗口。
-- [Cua Driver MCP 提供方](../../experimental/computer-use-cua-driver-mcp/README.zh.md) — 使用已安装的驱动。
+- Cua Driver MCP 提供方 — 使用已安装的驱动。
 - [Cua Driver 原生提供方](../../experimental/computer-use-cua-driver-native/README.zh.md) — 使用 npm 运行时。
 
 -----

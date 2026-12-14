@@ -224,11 +224,11 @@ describe('empty catch source discovery', () => {
       'packages/example/src/input.ts',
       'apps/example/input.tsx',
       'scripts/input.mts',
-      'website/input.cts',
+      'apps/example/input.cts',
       'packages/example/tests/input.js',
       'apps/example/input.jsx',
       'scripts/input.mjs',
-      'website/input.cjs',
+      'apps/example/input.cjs',
       'config.ts',
     ]
     for (const file of files) write(root, file, broken)
@@ -251,7 +251,7 @@ describe('empty catch source discovery', () => {
     expect(verifyEmptyCatch(root)).toBe(0)
   })
 
-  it.each(['packages', 'apps', 'scripts', 'website'])('rejects discovery missing %s', (area) => {
+  it.each(['packages', 'apps', 'scripts'])('rejects discovery missing %s', (area) => {
     const root = fixture()
     unlinkSync(join(root, `${area}/seed.ts`))
     expect(() => verifyEmptyCatch(root)).toThrow(`source discovery omitted ${area}/`)
@@ -259,7 +259,7 @@ describe('empty catch source discovery', () => {
 
   it('rejects a corpus without any catch clause', () => {
     const root = fixture()
-    for (const area of ['packages', 'apps', 'scripts', 'website']) write(root, `${area}/seed.ts`, 'export {}\n')
+    for (const area of ['packages', 'apps', 'scripts']) write(root, `${area}/seed.ts`, 'export {}\n')
     expect(() => verifyEmptyCatch(root)).toThrow(/found no catch clause/u)
   })
 

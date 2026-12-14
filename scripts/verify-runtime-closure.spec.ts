@@ -45,7 +45,7 @@ describe('verifyRuntimeClosure', () => {
   })
 
   it('checks a private worker closure without requiring application presets', async () => {
-    const manifestPath = 'packages/ssh/ssh-helper-runtime/package.json'
+    const manifestPath = 'packages/runtime-helper/package.json'
     const root = fixture({ [manifestPath]: { name: 'helper', dependencies: { '@scope/worker': 'workspace:^' } } })
     workspace(root, '@scope/worker', { peerDependencies: { '@scope/peer': 'workspace:^' } })
     workspace(root, '@scope/peer', {})
@@ -56,8 +56,8 @@ describe('verifyRuntimeClosure', () => {
 
   it('requires only plugins active for each published target', async () => {
     const root = fixture({
-      'python/sdk-runtime/package.json': { name: 'runtime', dependencies: { '@scope/shared': 'workspace:^' } },
-      'python/sdk-runtime/platforms.json': platforms,
+      'runtime/package.json': { name: 'runtime', dependencies: { '@scope/shared': 'workspace:^' } },
+      'runtime/platforms.json': platforms,
       'preset:standard': `
 - id: tools
   name: cordis:group
@@ -77,7 +77,7 @@ describe('verifyRuntimeClosure', () => {
 `,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, 'runtime/package.json', true)
 
     expect(result.presetCount).toBe(1)
     expect(result.failures).toEqual([
@@ -89,8 +89,8 @@ describe('verifyRuntimeClosure', () => {
 
   it('treats an unsupported disabled expression as active on every target', async () => {
     const root = fixture({
-      'python/sdk-runtime/package.json': { name: 'runtime', dependencies: {} },
-      'python/sdk-runtime/platforms.json': platforms,
+      'runtime/package.json': { name: 'runtime', dependencies: {} },
+      'runtime/platforms.json': platforms,
       'preset:standard': `
 - id: conditional
   name: '@scope/conditional'
@@ -98,7 +98,7 @@ describe('verifyRuntimeClosure', () => {
 `,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, 'runtime/package.json', true)
 
     expect(result.failures).toEqual([
       'standard preset -> @scope/conditional (linux-arm64, linux-x64, macos-arm64, macos-x64, win-x64)',
@@ -107,8 +107,8 @@ describe('verifyRuntimeClosure', () => {
 
   it('does not interpret an ordinary plugin array config as nested Loader entries', async () => {
     const root = fixture({
-      'python/sdk-runtime/package.json': { name: 'runtime', dependencies: { '@scope/plugin': 'workspace:^' } },
-      'python/sdk-runtime/platforms.json': platforms,
+      'runtime/package.json': { name: 'runtime', dependencies: { '@scope/plugin': 'workspace:^' } },
+      'runtime/platforms.json': platforms,
       'preset:standard': `
 - id: plugin
   name: '@scope/plugin'
@@ -117,22 +117,22 @@ describe('verifyRuntimeClosure', () => {
 `,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, 'runtime/package.json', true)
 
     expect(result.failures).toEqual([])
   })
 
   it('requires preset plugins to be linked from the workspace', async () => {
     const root = fixture({
-      'python/sdk-runtime/package.json': { name: 'runtime', dependencies: { '@scope/plugin': '1.2.3' } },
-      'python/sdk-runtime/platforms.json': platforms,
+      'runtime/package.json': { name: 'runtime', dependencies: { '@scope/plugin': '1.2.3' } },
+      'runtime/platforms.json': platforms,
       'preset:standard': `
 - id: plugin
   name: '@scope/plugin'
 `,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, 'runtime/package.json', true)
 
     expect(result.failures).toEqual([
       'standard preset -> @scope/plugin [runtime dependency is "1.2.3"; expected workspace:] (linux-arm64, linux-x64, macos-arm64, macos-x64, win-x64)',
@@ -141,11 +141,11 @@ describe('verifyRuntimeClosure', () => {
 
   it('fails when no shipped preset is discovered', async () => {
     const root = fixture({
-      'python/sdk-runtime/package.json': { name: 'runtime', dependencies: {} },
-      'python/sdk-runtime/platforms.json': platforms,
+      'runtime/package.json': { name: 'runtime', dependencies: {} },
+      'runtime/platforms.json': platforms,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, 'runtime/package.json', true)
 
     expect(result.presetCount).toBe(0)
     expect(result.failures).toEqual([
@@ -155,22 +155,22 @@ describe('verifyRuntimeClosure', () => {
 
   it('fails when the runtime platform manifest has no targets', async () => {
     const root = fixture({
-      'python/sdk-runtime/package.json': { name: 'runtime', dependencies: {} },
-      'python/sdk-runtime/platforms.json': {},
+      'runtime/package.json': { name: 'runtime', dependencies: {} },
+      'runtime/platforms.json': {},
       'preset:standard': '[]\n',
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, 'runtime/package.json', true)
 
     expect(result.failures).toEqual([
-      'python/sdk-runtime/platforms.json defines no runtime targets',
+      'runtime platform manifest defines no targets',
     ])
   })
 
   it('retains the required workspace-peer closure check', async () => {
     const root = fixture({
-      'python/sdk-runtime/package.json': { name: 'runtime', dependencies: { '@scope/root': 'workspace:^' } },
-      'python/sdk-runtime/platforms.json': platforms,
+      'runtime/package.json': { name: 'runtime', dependencies: { '@scope/root': 'workspace:^' } },
+      'runtime/platforms.json': platforms,
       'preset:minimal': '[]\n',
     })
     workspace(root, '@scope/root', {
@@ -180,7 +180,7 @@ describe('verifyRuntimeClosure', () => {
     workspace(root, '@scope/required', {})
     workspace(root, '@scope/optional', {})
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, 'runtime/package.json', true)
 
     expect(result.workspacePackageCount).toBe(1)
     expect(result.failures).toEqual(['runtime -> @scope/root -> @scope/required'])

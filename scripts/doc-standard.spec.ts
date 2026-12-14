@@ -65,15 +65,12 @@ const PACKAGE_LIBRARIES: Readonly<Record<string, string>> = {
   'packages/core/scope': 'Scoped-context primitives; exports functions and types without a plugin entry.',
   'packages/core/session': 'Session types, type guards, validators, and pure log functions; dsh-session-store provides ctx.sessions.',
   'packages/core/session-data': 'Session data interfaces, the array-backed implementation, and the abstract ctx.sessionData service; dsh-session-store and the provider plugins register everything.',
-  'packages/experimental/webworker-packer': 'Build-time VFS image packer and command library.',
-  'packages/experimental/webworker-runtime': 'Browser worker runtime library with explicit host entry points.',
   'packages/experimental/hook-protocol': 'Shared wire-protocol library between the hook bridges.',
   'packages/experimental/liveshare-protocol': 'Shared wire frames and identity contract; plain module exports with no plugin entry.',
   'packages/identity/anonymous-user-id': 'Harness-home identity helper with no plugin registration.',
   'packages/sandbox/sandbox-windows-acl': 'Windows ACL sandbox library consumed by sandbox-local.',
   'packages/sdk/client': 'Client-process library; the spawned runtime owns plugin behavior.',
   'packages/sdk/protocol': 'Wire-protocol library with type declarations only.',
-  'packages/ssh/ssh-helper-runtime': 'Private executable entry consumed by the packaging pipeline; no Cordis plugin export.',
   'packages/session/session-format': 'Pure Session format planning, codec dispatch, and lossless JSON library.',
   'packages/session/session-format-catalog': 'Generated build-static Session format inventory with no plugin registration.',
   'packages/session/session-format-v0-to-v1': 'Pure released-v0 codec and adjacent migration library.',
@@ -317,18 +314,11 @@ describe('dsh-doc-writing skill consolidation', () => {
       '.agents/skills/dsh-doc-writing/references/structure-hierarchy.md',
       '.agents/skills/dsh-doc-writing/references/style.md',
       '.agents/skills/dsh-doc-writing/references/review.md',
-      '.agents/skills/dsh-doc-writing/references/website-sync.md',
     ]
     for (const file of files) {
       const source = readFileSync(resolve(root, file), 'utf8')
       expect(source, file).not.toMatch(/\bprototype\b/i)
     }
-  })
-
-  it('copies no stale website sidebar or section-owner values', () => {
-    const source = readFileSync(resolve(root, '.agents/skills/dsh-doc-writing/references/website-sync.md'), 'utf8')
-    expect(source).not.toContain('en-docs')
-    expect(source).not.toContain('sectionOrder')
   })
 
   it('keeps the reference example linked from the skill', () => {

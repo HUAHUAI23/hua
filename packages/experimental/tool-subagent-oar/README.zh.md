@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在已配置的外部提供方旁挂载此工具，例如 [OAR 提供方实例](../subagent-oar/README.zh.md)。在组合中将工具包和提供方包声明为依赖。
+在已配置的外部提供方旁挂载此工具，例如 OAR 提供方实例。在组合中将工具包和提供方包声明为依赖。
 
 ### 适用场景
 
@@ -68,7 +68,7 @@ kind: "package-reference"
 ## 延伸阅读
 
 - [子智能体服务](../../subagent/subagent/README.zh.md) — 提供方注册和激活所有权。
-- [OAR 提供方](../subagent-oar/README.zh.md) — 原生运行时配置和权限配置。
+- OAR 提供方 — 原生运行时配置和权限配置。
 - [子智能体子系统](../../../docs/subsystems/subagent.zh.md) — 父智能体完成通知和保留结果。
 
 -----

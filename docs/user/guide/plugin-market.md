@@ -84,7 +84,7 @@ DSH rejects the whole index when any rule below is violated and shows the reason
 <a id="generate-an-index"></a>
 ## Generate an index with the reference generator
 
-The repository includes a [reference generator](../../../apps/plugin-market-generator/README.md) that builds an index from a plain list. Write one npm package name or https Git repository URL per line; blank lines and lines starting with `#` are ignored:
+The repository includes a reference generator that builds an index from a plain list. Write one npm package name or https Git repository URL per line; blank lines and lines starting with `#` are ignored:
 
 ```text
 @team/dsh-foo

@@ -79,7 +79,7 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "packages/bundle/acp-app is a shipped profile bundle"
+      "reason": "packages/bundle/acp-app is a shipped profile bundle; Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-agent",
@@ -149,7 +149,7 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "packages/bundle/base is a shipped profile bundle"
+      "reason": "packages/bundle/base is a shipped profile bundle; Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-bash-local",
@@ -202,6 +202,26 @@
       "reason": "packages/test-support/client-runtime is used by retained tests"
     },
     {
+      "name": "@deepseek-ai/dsh-client-ui-connectors",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-environment",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
       "name": "@deepseek-ai/dsh-client-ui-slots",
       "sections": [
         "dependencies",
@@ -232,6 +252,26 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@deepseek-ai/dsh-cua-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-mcp",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
       "name": "@deepseek-ai/dsh-deepseek-auth",
       "sections": [
         "dependencies",
@@ -240,6 +280,16 @@
         "devDependencies"
       ],
       "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-chat-import",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-desktop",
@@ -272,6 +322,16 @@
       "reason": "M0 explicitly retained desktop publisher"
     },
     {
+      "name": "@deepseek-ai/dsh-dingtalk",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
       "name": "@deepseek-ai/dsh-environment",
       "sections": [
         "dependencies",
@@ -280,6 +340,26 @@
         "devDependencies"
       ],
       "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-auto-review",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp",
@@ -332,6 +412,96 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-inspector-profile",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-ralph-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-search",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-titles-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-terminal-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
       "name": "@deepseek-ai/dsh-experimental-tool-subagent-oar",
       "sections": [
         "dependencies",
@@ -349,7 +519,27 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "Imported by scripts or snapshot sources"
+      "reason": "Named by an official bundle or installation catalog; Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-feishu",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-fs",
@@ -399,7 +589,7 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "packages/bundle/headless is a shipped profile bundle"
+      "reason": "packages/bundle/headless is a shipped profile bundle; Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-hmr",
@@ -440,6 +630,16 @@
         "devDependencies"
       ],
       "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-linear",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-llm",
@@ -510,6 +710,26 @@
         "devDependencies"
       ],
       "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-notion",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-office-frame-forwarding-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-office-kit",
@@ -592,6 +812,16 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@deepseek-ai/dsh-read-aloud-bundle",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
       "name": "@deepseek-ai/dsh-remote-mock",
       "sections": [
         "dependencies",
@@ -659,7 +889,7 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "packages/bundle/sdk-app is a shipped profile bundle"
+      "reason": "packages/bundle/sdk-app is a shipped profile bundle; Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-sdk-client",
@@ -679,7 +909,7 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "packages/bundle/sdk-minimal is a shipped profile bundle"
+      "reason": "packages/bundle/sdk-minimal is a shipped profile bundle; Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-session",
@@ -690,6 +920,16 @@
         "devDependencies"
       ],
       "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-auto-resume",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-session-data-persisted",
@@ -912,6 +1152,26 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@deepseek-ai/dsh-subagent-claude-code",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-codex",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
       "name": "@deepseek-ai/dsh-subagent-spawn-in-process",
       "sections": [
         "dependencies",
@@ -942,6 +1202,26 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@deepseek-ai/dsh-tencent-docs",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tencent-meeting",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
+    },
+    {
       "name": "@deepseek-ai/dsh-terminal",
       "sections": [
         "dependencies",
@@ -960,6 +1240,16 @@
         "devDependencies"
       ],
       "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeline",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-tool-agent-team",
@@ -1329,7 +1619,7 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "packages/bundle/web-app is a shipped profile bundle"
+      "reason": "packages/bundle/web-app is a shipped profile bundle; Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-web-deepseek-api",
@@ -1350,6 +1640,16 @@
         "devDependencies"
       ],
       "reason": "Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@deepseek-ai/dsh-wecom",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Named by an official bundle or installation catalog"
     },
     {
       "name": "@deepseek-ai/dsh-workflow",
@@ -1392,6 +1692,36 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@hua/canvas",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/canvas/canvas is a Hua workspace package"
+    },
+    {
+      "name": "@hua/canvas-yjs",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/canvas/canvas-yjs is a Hua workspace package"
+    },
+    {
+      "name": "@hua/contracts",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/foundation/contracts is a Hua workspace package"
+    },
+    {
       "name": "@hua/db",
       "sections": [
         "dependencies",
@@ -1422,6 +1752,56 @@
       "reason": "hua/bundle/hua-base is a Hua workspace package"
     },
     {
+      "name": "@hua/ids",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/foundation/ids is a Hua workspace package"
+    },
+    {
+      "name": "@hua/media-store",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/media/media-store is a Hua workspace package"
+    },
+    {
+      "name": "@hua/sample-notes",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/sample-notes is a Hua workspace package"
+    },
+    {
+      "name": "@hua/test-support",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/test-support/test-support is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-canvas",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-canvas is a Hua workspace package"
+    },
+    {
       "name": "@hua/ui-hello",
       "sections": [
         "dependencies",
@@ -1430,11 +1810,31 @@
         "devDependencies"
       ],
       "reason": "hua/packages/client/ui-hello is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-layout",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-layout is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-layout-host",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-layout-host is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 472,
-  "reachablePackageCount": 431,
-  "removablePackageCount": 31,
+  "workspacePackageCount": 483,
+  "reachablePackageCount": 450,
+  "removablePackageCount": 22,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
     {
@@ -1462,8 +1862,36 @@
       "path": "hua/bundle/hua-base"
     },
     {
+      "name": "@hua/sample-notes",
+      "path": "hua/packages/agent/sample-notes"
+    },
+    {
+      "name": "@hua/canvas",
+      "path": "hua/packages/canvas/canvas"
+    },
+    {
+      "name": "@hua/canvas-yjs",
+      "path": "hua/packages/canvas/canvas-yjs"
+    },
+    {
+      "name": "@hua/ui-canvas",
+      "path": "hua/packages/client/ui-canvas"
+    },
+    {
       "name": "@hua/ui-hello",
       "path": "hua/packages/client/ui-hello"
+    },
+    {
+      "name": "@hua/ui-layout",
+      "path": "hua/packages/client/ui-layout"
+    },
+    {
+      "name": "@hua/ui-layout-host",
+      "path": "hua/packages/client/ui-layout-host"
+    },
+    {
+      "name": "@hua/contracts",
+      "path": "hua/packages/foundation/contracts"
     },
     {
       "name": "@hua/db",
@@ -1472,6 +1900,18 @@
     {
       "name": "@hua/hello",
       "path": "hua/packages/foundation/hello"
+    },
+    {
+      "name": "@hua/ids",
+      "path": "hua/packages/foundation/ids"
+    },
+    {
+      "name": "@hua/media-store",
+      "path": "hua/packages/media/media-store"
+    },
+    {
+      "name": "@hua/test-support",
+      "path": "hua/packages/test-support/test-support"
     },
     {
       "name": "@deepseek-ai/node-addon-system-darwin-arm64",
@@ -1958,8 +2398,36 @@
       "path": "packages/connector/cli-account"
     },
     {
+      "name": "@deepseek-ai/dsh-dingtalk",
+      "path": "packages/connector/dingtalk"
+    },
+    {
+      "name": "@deepseek-ai/dsh-feishu",
+      "path": "packages/connector/feishu"
+    },
+    {
+      "name": "@deepseek-ai/dsh-linear",
+      "path": "packages/connector/linear"
+    },
+    {
+      "name": "@deepseek-ai/dsh-notion",
+      "path": "packages/connector/notion"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tencent-docs",
+      "path": "packages/connector/tencent-docs"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tencent-meeting",
+      "path": "packages/connector/tencent-meeting"
+    },
+    {
       "name": "@deepseek-ai/dsh-upstream-skills",
       "path": "packages/connector/upstream-skills"
+    },
+    {
+      "name": "@deepseek-ai/dsh-wecom",
+      "path": "packages/connector/wecom"
     },
     {
       "name": "@deepseek-ai/dsh-agent-instructions",
@@ -2870,6 +3338,14 @@
       "path": "packages/subagent/subagent"
     },
     {
+      "name": "@deepseek-ai/dsh-subagent-claude-code",
+      "path": "packages/subagent/subagent-claude-code"
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-codex",
+      "path": "packages/subagent/subagent-codex"
+    },
+    {
       "name": "@deepseek-ai/dsh-subagent-fork-in-process",
       "path": "packages/subagent/subagent-fork-in-process"
     },
@@ -3164,41 +3640,6 @@
   ],
   "removablePackages": [
     {
-      "name": "@deepseek-ai/dsh-dingtalk",
-      "path": "packages/connector/dingtalk",
-      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
-    },
-    {
-      "name": "@deepseek-ai/dsh-feishu",
-      "path": "packages/connector/feishu",
-      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
-    },
-    {
-      "name": "@deepseek-ai/dsh-linear",
-      "path": "packages/connector/linear",
-      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
-    },
-    {
-      "name": "@deepseek-ai/dsh-notion",
-      "path": "packages/connector/notion",
-      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
-    },
-    {
-      "name": "@deepseek-ai/dsh-tencent-docs",
-      "path": "packages/connector/tencent-docs",
-      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
-    },
-    {
-      "name": "@deepseek-ai/dsh-tencent-meeting",
-      "path": "packages/connector/tencent-meeting",
-      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
-    },
-    {
-      "name": "@deepseek-ai/dsh-wecom",
-      "path": "packages/connector/wecom",
-      "reason": "Optional external-service connector, not mounted by a retained desktop profile."
-    },
-    {
       "name": "@deepseek-ai/dsh-experimental-client-ui-claude-code-mods",
       "path": "packages/experimental/client-ui-claude-code-mods",
       "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
@@ -3304,16 +3745,6 @@
       "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
     },
     {
-      "name": "@deepseek-ai/dsh-subagent-claude-code",
-      "path": "packages/subagent/subagent-claude-code",
-      "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
-    },
-    {
-      "name": "@deepseek-ai/dsh-subagent-codex",
-      "path": "packages/subagent/subagent-codex",
-      "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
-    },
-    {
       "name": "@deepseek-ai/dsh-subagent-dsh-sdk",
       "path": "packages/subagent/subagent-dsh-sdk",
       "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
@@ -3323,17 +3754,17 @@
     {
       "name": "@deepseek-ai/dsh-experimental-api-speech-to-text",
       "path": "packages/experimental/api-speech-to-text",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-api-speech-to-text"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-api-speech-to-text"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-auto-review",
       "path": "packages/experimental/auto-review",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-auto-review"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-auto-review"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-badge-skill-bundle",
       "path": "packages/experimental/badge-skill-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-badge-skill-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-badge-skill-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp",
@@ -3363,42 +3794,42 @@
     {
       "name": "@deepseek-ai/dsh-client-ui-connectors",
       "path": "packages/experimental/client-ui-connectors",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-client-ui-connectors"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-client-ui-connectors"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-client-ui-cot-translation",
       "path": "packages/experimental/client-ui-cot-translation",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-cot-translation-bundle → @deepseek-ai/dsh-experimental-client-ui-cot-translation"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-cot-translation-bundle → @deepseek-ai/dsh-experimental-client-ui-cot-translation"
     },
     {
       "name": "@deepseek-ai/dsh-client-ui-environment",
       "path": "packages/experimental/client-ui-environment",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-client-ui-environment"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-client-ui-environment"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-client-ui-forge",
       "path": "packages/experimental/client-ui-forge",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-client-ui-forge"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-client-ui-forge"
     },
     {
       "name": "@deepseek-ai/dsh-client-ui-office-frame-forwarding",
       "path": "packages/experimental/client-ui-office-frame-forwarding",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-office-frame-forwarding-bundle → @deepseek-ai/dsh-client-ui-office-frame-forwarding"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-office-frame-forwarding-bundle → @deepseek-ai/dsh-client-ui-office-frame-forwarding"
     },
     {
       "name": "@deepseek-ai/dsh-client-ui-read-aloud",
       "path": "packages/experimental/client-ui-read-aloud",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-client-ui-read-aloud"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-client-ui-read-aloud"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-client-ui-stats",
       "path": "packages/experimental/client-ui-stats",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-client-ui-stats"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-client-ui-stats"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-client-ui-voice-input",
       "path": "packages/experimental/client-ui-voice-input",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-client-ui-voice-input"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-client-ui-voice-input"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-computer-use-cua-driver-native",
@@ -3408,7 +3839,7 @@
     {
       "name": "@deepseek-ai/dsh-experimental-cot-translation-bundle",
       "path": "packages/experimental/cot-translation-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-cot-translation-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-cot-translation-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-cua",
@@ -3418,27 +3849,27 @@
     {
       "name": "@deepseek-ai/dsh-cua-bundle",
       "path": "packages/experimental/cua-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-cua-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-cua-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-cua-macos",
       "path": "packages/experimental/cua-macos",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-cua-bundle → @deepseek-ai/dsh-cua-macos"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-cua-bundle → @deepseek-ai/dsh-cua-macos"
     },
     {
       "name": "@deepseek-ai/dsh-cua-mcp",
       "path": "packages/experimental/cua-mcp",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-cua-mcp"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-cua-mcp"
     },
     {
       "name": "@deepseek-ai/dsh-cua-windows",
       "path": "packages/experimental/cua-windows",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-cua-bundle → @deepseek-ai/dsh-cua-windows"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-cua-bundle → @deepseek-ai/dsh-cua-windows"
     },
     {
       "name": "@deepseek-ai/dsh-deepseek-chat-import",
       "path": "packages/experimental/deepseek-chat-import",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-deepseek-chat-import"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-deepseek-chat-import"
     },
     {
       "name": "@deepseek-ai/dsh-environment",
@@ -3453,42 +3884,42 @@
     {
       "name": "@deepseek-ai/dsh-environment-ssh",
       "path": "packages/experimental/environment-ssh",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-client-ui-environment → @deepseek-ai/dsh-environment-ssh"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-client-ui-environment → @deepseek-ai/dsh-environment-ssh"
     },
     {
       "name": "@deepseek-ai/dsh-environment-ssh-config",
       "path": "packages/experimental/environment-ssh-config",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-client-ui-environment → @deepseek-ai/dsh-environment-ssh-config"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-client-ui-environment → @deepseek-ai/dsh-environment-ssh-config"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-forge",
       "path": "packages/experimental/forge",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-forge-bundle",
       "path": "packages/experimental/forge-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-forge-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-forge-github",
       "path": "packages/experimental/forge-github",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge-github"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge-github"
     },
     {
       "name": "@deepseek-ai/dsh-forge-gitlab",
       "path": "packages/experimental/forge-gitlab",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-forge-gitlab"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-forge-gitlab"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-forge-session",
       "path": "packages/experimental/forge-session",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge-session"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-forge-bundle → @deepseek-ai/dsh-experimental-forge-session"
     },
     {
       "name": "@deepseek-ai/dsh-frame-forwarding",
       "path": "packages/experimental/frame-forwarding",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-office-frame-forwarding-bundle → @deepseek-ai/dsh-frame-forwarding"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-office-frame-forwarding-bundle → @deepseek-ai/dsh-frame-forwarding"
     },
     {
       "name": "@deepseek-ai/dsh-hook-protocol",
@@ -3513,47 +3944,47 @@
     {
       "name": "@deepseek-ai/dsh-experimental-inspector",
       "path": "packages/experimental/inspector",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-inspector"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-inspector"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-inspector-profile",
       "path": "packages/experimental/inspector-profile",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-inspector-profile"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-inspector-profile"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-liveshare",
       "path": "packages/experimental/liveshare",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-liveshare"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-liveshare"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-liveshare-protocol",
       "path": "packages/experimental/liveshare-protocol",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-liveshare → @deepseek-ai/dsh-experimental-liveshare-protocol"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-liveshare → @deepseek-ai/dsh-experimental-liveshare-protocol"
     },
     {
       "name": "@deepseek-ai/dsh-office-frame-forwarding-bundle",
       "path": "packages/experimental/office-frame-forwarding-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-office-frame-forwarding-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-office-frame-forwarding-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-plugin-market-bundle",
       "path": "packages/experimental/plugin-market-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-plugin-market-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-plugin-market-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-ralph-bundle",
       "path": "packages/experimental/ralph-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-ralph-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-ralph-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-read-aloud",
       "path": "packages/experimental/read-aloud",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-read-aloud"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-read-aloud"
     },
     {
       "name": "@deepseek-ai/dsh-read-aloud-bundle",
       "path": "packages/experimental/read-aloud-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-read-aloud-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-sandbox-policy-git",
@@ -3563,27 +3994,27 @@
     {
       "name": "@deepseek-ai/dsh-session-auto-resume",
       "path": "packages/experimental/session-auto-resume",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-session-auto-resume"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-session-auto-resume"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-session-inspector",
       "path": "packages/experimental/session-inspector",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-session-inspector"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-inspector-profile → @deepseek-ai/dsh-experimental-session-inspector"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-session-search",
       "path": "packages/experimental/session-search",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-session-search"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-session-search"
     },
     {
       "name": "@deepseek-ai/dsh-session-title-all-prompts-llm",
       "path": "packages/experimental/session-title-all-prompts-llm",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-session-titles-bundle → @deepseek-ai/dsh-session-title-all-prompts-llm"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-session-titles-bundle → @deepseek-ai/dsh-session-title-all-prompts-llm"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-session-titles-bundle",
       "path": "packages/experimental/session-titles-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-session-titles-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-session-titles-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-skill-badge",
@@ -3593,22 +4024,22 @@
     {
       "name": "@deepseek-ai/dsh-experimental-speech-to-text",
       "path": "packages/experimental/speech-to-text",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-speech-to-text"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-speech-to-text"
     },
     {
       "name": "@deepseek-ai/dsh-speech-to-text-deepseek",
       "path": "packages/experimental/speech-to-text-deepseek",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-speech-to-text-deepseek"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-speech-to-text-deepseek"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-speech-to-text-sensevoice",
       "path": "packages/experimental/speech-to-text-sensevoice",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-speech-to-text-sensevoice"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-voice-input-bundle → @deepseek-ai/dsh-experimental-speech-to-text-sensevoice"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-terminal-bundle",
       "path": "packages/experimental/terminal-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-terminal-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-terminal-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-terminal-panel",
@@ -3618,17 +4049,17 @@
     {
       "name": "@deepseek-ai/dsh-text-to-speech",
       "path": "packages/experimental/text-to-speech",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-text-to-speech"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-text-to-speech"
     },
     {
       "name": "@deepseek-ai/dsh-text-to-speech-deepseek",
       "path": "packages/experimental/text-to-speech-deepseek",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-text-to-speech-deepseek"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-read-aloud-bundle → @deepseek-ai/dsh-text-to-speech-deepseek"
     },
     {
       "name": "@deepseek-ai/dsh-timeline",
       "path": "packages/experimental/timeline",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-timeline"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-timeline"
     },
     {
       "name": "@deepseek-ai/dsh-tool-environment",
@@ -3663,12 +4094,12 @@
     {
       "name": "@deepseek-ai/dsh-experimental-translator",
       "path": "packages/experimental/translator",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-sdk-client → @deepseek-ai/dsh-experimental-translator"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-cot-translation-bundle → @deepseek-ai/dsh-experimental-translator"
     },
     {
       "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
       "path": "packages/experimental/voice-input-bundle",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh → @deepseek-ai/dsh-experimental-voice-input-bundle"
+      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-experimental-voice-input-bundle"
     },
     {
       "name": "@deepseek-ai/dsh-webhook",

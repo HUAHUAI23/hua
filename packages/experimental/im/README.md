@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Admit IM chats by rule, store every admitted message with a per-chat sequence number, and dispatch messages on the `im/message` waterfall so mounted plugins can route them to hosted agent sessions. The package manages session records, bindings, durable inbox deliveries, outbound publication receipts, message formatting, history queries, the `im_*` tools, and per-turn activity snapshots for output renderers. It also gives each admission rule an optional dispatcher session for the addressed messages that no routing plugin claims. Use the [IM profile](../im-bundle/README.md) for a complete deployment, or mount this package directly when composing custom IM automation.
+Admit IM chats by rule, store every admitted message with a per-chat sequence number, and dispatch messages on the `im/message` waterfall so mounted plugins can route them to hosted agent sessions. The package manages session records, bindings, durable inbox deliveries, outbound publication receipts, message formatting, history queries, the `im_*` tools, and per-turn activity snapshots for output renderers. It also gives each admission rule an optional dispatcher session for the addressed messages that no routing plugin claims. Use the IM profile for a complete deployment, or mount this package directly when composing custom IM automation.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Admit IM chats by rule, store every admitted message with a per-chat sequence nu
 <a id="use-this-package"></a>
 ## Use this package
 
-The [IM bundle](../im-bundle/README.md) adds `@deepseek-ai/dsh-im`, [`session-commands`](../im-session-commands/README.md) and the [IM connector](../im-connector/README.md) with its Feishu/Lark and QQ platforms to an existing profile, whose base layer supplies persistence, agent presets, and compaction; each connector bot provides its own admission rule and dispatcher session. In a custom composition, mount `@deepseek-ai/dsh-im` together with a plugin that provides admission rules through `ctx.im.sources.provide`, and either mount a plugin that listens on `im/message` or give the rules a dispatcher (`dispatch`); without one of those, admitted messages are stored and marked `ignored` without reaching any agent.
+The IM bundle adds `@deepseek-ai/dsh-im`, `session-commands` and the IM connector with its Feishu/Lark and QQ platforms to an existing profile, whose base layer supplies persistence, agent presets, and compaction; each connector bot provides its own admission rule and dispatcher session. In a custom composition, mount `@deepseek-ai/dsh-im` together with a plugin that provides admission rules through `ctx.im.sources.provide`, and either mount a plugin that listens on `im/message` or give the rules a dispatcher (`dispatch`); without one of those, admitted messages are stored and marked `ignored` without reaching any agent.
 
 ### Responsibilities across packages
 
@@ -37,7 +37,7 @@ The [IM bundle](../im-bundle/README.md) adds `@deepseek-ai/dsh-im`, [`session-co
 | Hosted sessions (`im_sessions`), outbound publication (`im_receipts`), formatting, history | `@deepseek-ai/dsh-im` |
 | Turn activity tracking (`im/activity`) and output renderer registry (`ctx.im.outputs`) | `@deepseek-ai/dsh-im` |
 | `im_read`, `im_history`, `im_members`, `im_read_image`, `im_read_file`, `im_send`, `im_reply`, `im_send_file` | `@deepseek-ai/dsh-im` (when `tools` and `systemPrompt` are present) |
-| Chat slash commands (`/stop`, `/clear`, `/new`, `/status`, `/help`, passthrough) | [`session-commands`](../im-session-commands/README.md) |
+| Chat slash commands (`/stop`, `/clear`, `/new`, `/status`, `/help`, passthrough) | `session-commands` |
 | Platform protocol, element normalization, mode selection, and transport adapters | `@deepseek-ai/cordis-plugin-im-core` and the Lark/QQ adapters |
 
 ### Sources and admission
@@ -143,7 +143,7 @@ The dispatcher sessions also receive the `im:dispatcher` system prompt section (
 
 ### The plugin layer
 
-`im/message` is a Cordis waterfall. Plugins registered with `{ prepend: true }`—such as [`session-commands`](../im-session-commands/README.md)—run before other listeners so commands like `/stop` and `/clear` are handled immediately instead of becoming model input. A deployment's own routing plugins run in registration order and call `next()` when a message does not match their rules; if no listener claims the message, the waterfall falls back to the dispatcher of its rule (if configured), or returns `{ kind: 'ignored' }`.
+`im/message` is a Cordis waterfall. Plugins registered with `{ prepend: true }`—such as `session-commands`—run before other listeners so commands like `/stop` and `/clear` are handled immediately instead of becoming model input. A deployment's own routing plugins run in registration order and call `next()` when a message does not match their rules; if no listener claims the message, the waterfall falls back to the dispatcher of its rule (if configured), or returns `{ kind: 'ignored' }`.
 
 Below `@deepseek-ai/dsh-im`, `@deepseek-ai/cordis-plugin-im-core` and `@deepseek-ai/satori-element` implement the element model, the `<fallback>` alternatives a renderer uses to adapt content, mode selection, degradation scoring, resource preparation, and stream scheduling, while the Lark and QQ adapters implement the platform modes.
 
@@ -182,7 +182,7 @@ Below `@deepseek-ai/dsh-im`, `@deepseek-ai/cordis-plugin-im-core` and `@deepseek
 ## Further Exploration
 
 - [IM subsystem](../../../docs/subsystems/im.md) — public types, storage domains, and Cordis API catalog.
-- [IM bundle](../im-bundle/README.md) — installation, bot creation, and bundle patch rows.
+- IM bundle — installation, bot creation, and bundle patch rows.
 - [Architecture](../../../docs/architecture.md) — profile composition and agent lifecycle.
 
 -----
@@ -288,7 +288,7 @@ The following constraints apply to `@deepseek-ai/dsh-im`:
 - **A rule's `writable` gates session publications only** — a publication without a session (an event's `reply`/`send`, the session command plugin's answers) is gated by the chat's admission, not by a binding, so a read-only chat still receives command replies.
 - **A dispatcher serves every chat of its rule from one history** — a command from any sender the rule admits acts on that shared session, and its tool results are common to all its chats; restrict the rule's `users`, and pass `dispatch.restrict` to withdraw tools that must not act for every chat at once.
 - **Listeners must supply idempotency keys** — a throwing listener leaves the message `pending` for re-dispatch; plugins must pass deterministic delivery ids and `operationId` values to avoid duplicate actions on retry.
-- **Rules provided after an adapter connects miss its first messages** — during the start-up wait (`sourceWaitMs`) the host keeps waiting messages whose rule is not provided yet, but a frame that arrives before any rule admits its chat is recorded as not admitted and acknowledged, so the platform does not deliver it again. A plugin that provides rules for an adapter row it does not start itself must provide them before that adapter connects; the [IM connector](../im-connector/README.md) provides every rule before it starts any adapter.
+- **Rules provided after an adapter connects miss its first messages** — during the start-up wait (`sourceWaitMs`) the host keeps waiting messages whose rule is not provided yet, but a frame that arrives before any rule admits its chat is recorded as not admitted and acknowledged, so the platform does not deliver it again. A plugin that provides rules for an adapter row it does not start itself must provide them before that adapter connects; the IM connector provides every rule before it starts any adapter.
 - **Platform ACK precedes model execution** — intake acknowledges the platform event as soon as the message record is persisted; model turns and tool calls run asynchronously afterwards.
 - **Recovery scans session logs linearly** — reconciling a pending delivery reads the target session's log events to check for prior inbox insertion.
 - **Bounded retention is not an archive** — settled messages expire after `retentionMs` or when a chat exceeds `maxRecords`, and event digests expire after `retentionMs`; there is no automatic export.

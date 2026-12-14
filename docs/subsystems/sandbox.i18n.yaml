@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/sandbox.md
 /process-sandbox:
-  en: e0d4876306b192c3
-  zh: 63baaa0c79e87deb
+  en: d10be1ed86afbe61
+  zh: 685e101878459088
 /process-sandbox/modes-and-enforcement:
   en: 3e518b62c9bbcd6e
   zh: d59d4a3830ce7cf6

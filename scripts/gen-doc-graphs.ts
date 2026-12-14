@@ -81,7 +81,6 @@ const GROUP_ORDER = [
   'bash',
   'pty',
   'sandbox',
-  'ssh',
   'fs',
   'skill',
   'compact',
@@ -165,24 +164,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'im',
     title: 'Persistent IM automation',
     mode: 'service',
-    consumers: ['im-session-commands', 'im-connector', 'client-ui-im-connector'],
-    note: 'Owns durable intake, the hosted sessions of every admitted chat, and explicitly authorized reads and publications.',
-  },
-  {
-    key: 'imConnector',
-    pkg: 'im-connector',
-    title: 'Run-time IM bots',
-    mode: 'service',
-    consumers: ['im-connector-lark', 'im-connector-qq', 'client-ui-im-connector'],
-    note: 'Owns bot records and secrets, runs each enabled bot as an adapter under its platform plugin, and provides its admission rule.',
-  },
-  {
-    key: 'imConnectorController',
-    pkg: 'client-ui-im-connector',
-    title: 'IM bot page Remote',
-    mode: 'service',
     consumers: [],
-    note: 'Serves the IM bundle\'s bot page: bots without their secrets, mutations, readiness checks and QR-code provisioning streams.',
+    note: 'Owns durable intake, the hosted sessions of admitted chats, and explicitly authorized reads and publications.',
   },
   {
     key: 'cotTranslation',
@@ -367,8 +350,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'computer-use',
     title: 'Computer-use provider registration',
     mode: 'seam',
-    implementations: ['experimental-computer-use-cua-driver-mcp', 'experimental-computer-use-cua-driver-native'],
-    consumers: ['experimental-computer-use-cua-driver-mcp', 'experimental-computer-use-cua-driver-native'],
+    implementations: ['experimental-computer-use-cua-driver-native'],
+    consumers: ['experimental-computer-use-cua-driver-native'],
     note: 'One provider-owned name per service instance. Each provider also owns its model tools; the service has no common action API, runtime selection, or Session workflow lock.',
   },
   {
@@ -481,14 +464,6 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Experimental read-aloud Remote',
     mode: 'core',
     note: 'Plans a stored reply as segments and synthesizes one segment per call, so the browser paces what is submitted.',
-  },
-  {
-    key: 'sidechat',
-    pkg: 'client-ui-sidechat',
-    title: 'Side conversation Remote and records',
-    mode: 'core',
-    consumers: ['client-ui-sidechat'],
-    note: 'Forks a side conversation at its source\'s latest event with the inherited queue canceled, records it on its source, and projects the source\'s list; its Client half calls the fork from `/side` and lists the records in the Session panel.',
   },
   {
     key: 'sessionStatus',
@@ -723,7 +698,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'storage',
     title: 'Non-session storage hub',
     mode: 'seam',
-    implementations: ['storage-json', 'storage-sqlite'],
+    implementations: ['storage-json'],
     consumers: ['storage-domain'],
     note: 'Backends register side by side under names; data forms (domain first) mount on the hub and translate typed operations into opaque KV-unit primitives.',
   },
@@ -928,20 +903,12 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Folds revisioned objective state from the session log and keeps live continuation activation process-local.',
   },
   {
-    key: 'ssh',
-    pkg: 'ssh',
-    title: 'POSIX SSH connection owner',
-    mode: 'core',
-    consumers: ['fs-ssh', 'subprocess-ssh', 'sandbox-ssh'],
-    note: 'Owns one authenticated OpenSSH connection, installed helper identity, independent program streams and disconnect cleanup for the paired remote providers.',
-  },
-  {
     key: 'subprocess',
     pkg: 'subprocess',
     title: 'Subprocess seam',
     mode: 'seam',
-    implementations: ['subprocess-local', 'subprocess-ssh'],
-    consumers: ['bash-local', 'bash-sandbox', 'terminal-bash', 'lsp-stdio', 'subagent-acp', 'subagent-codex', 'subagent-claude-code'],
+    implementations: ['subprocess-local'],
+    consumers: ['bash-local', 'bash-sandbox', 'terminal-bash', 'lsp-stdio', 'subagent-codex', 'subagent-claude-code'],
     note: 'The bash executors, the PTY shell backend, the LSP host, and the out-of-process ACP, Codex, and Claude Code subagent backends spawn through ctx.subprocess; the service owns process coordinates, tree/session lifetime, stdio dispositions, terminal mechanics, and kill escalation.',
   },
   {
@@ -975,7 +942,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'sandbox',
     title: 'Process-sandbox seam',
     mode: 'seam',
-    implementations: ['sandbox-local', 'sandbox-ssh'],
+    implementations: ['sandbox-local'],
     consumers: ['bash-sandbox', 'terminal-bash', 'api-terminal-controller'],
     note: 'Consumers hand over the exact argv they are about to spawn; same-world backends wrap it under a per-call policy and report enforcement.',
   },
@@ -1019,7 +986,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'fs',
     title: 'Filesystem provider seam',
     mode: 'seam',
-    implementations: ['fs-local', 'fs-sandbox', 'fs-ssh'],
+    implementations: ['fs-local', 'fs-sandbox'],
     consumers: ['tool-fs'],
     companions: ['fs-observation-policy'],
     note: 'tool-fs executes read/write/edit through ctx.fs; fs-sandbox fences mutations by the shared sandbox mode; fs-observation-policy contributes observed-state checks through the fs/* event gate.',
@@ -1038,7 +1005,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'subagent',
     title: 'Subagent provider and continuation service',
     mode: 'seam',
-    implementations: ['subagent-spawn-in-process', 'subagent-fork-in-process', 'subagent-acp', 'subagent-codex', 'subagent-claude-code', 'subagent-dsh-sdk'],
+    implementations: ['subagent-spawn-in-process', 'subagent-fork-in-process', 'subagent-codex', 'subagent-claude-code'],
     consumers: ['tool-subagent', 'tool-subagent-control', 'tool-ralph'],
     note: 'Providers prepare local children or execute external tasks; one activation manager owns both lifecycles. The delegation tool selects a backend, control tools deliver local follow-ups, and workflows await activation results.',
   },
@@ -1756,7 +1723,7 @@ function unionSets<T>(left: ReadonlySet<T>, right: ReadonlySet<T>): Set<T> {
 export function collectPackageSources(project: TypeScriptProject): PackageSource[] {
   return project.sourceFiles().flatMap((sourceFile): PackageSource[] => {
     const rel = project.relativePath(sourceFile)
-    const match = /^packages\/[^/]+\/([^/]+)\/src\/.+\.ts$/.exec(rel)
+    const match = /^(?:hua\/)?packages\/[^/]+\/([^/]+)\/src\/.+\.ts$/.exec(rel)
     return match?.[1] ? [{ rel, pkg: match[1], sourceFile }] : []
   }).sort((left, right) => left.rel.localeCompare(right.rel))
 }

@@ -10,7 +10,7 @@ IM 同时包含延迟输入、多个参与者、消息引用和平台重投。�
 
 ## Decision
 
-IM 通过现有 agent 工厂、收件箱、预设和持久化 API 托管持久化会话，并由插件决定被接纳的消息进入哪个会话。agent-loop 与核心 Session 类别保持不变。[IM 服务](../../../../packages/experimental/im/README.zh.md) 接纳外部上下文并提供用于读取和发布的[显式工具](../../../../packages/experimental/im/src/tools.ts)；[IM 组合包](../../../../packages/experimental/im-bundle/README.zh.md) 把服务与各适配器作为 Host 条目插入已有的 profile。
+IM 通过现有 agent 工厂、收件箱、预设和持久化 API 托管持久化会话，并由插件决定被接纳的消息进入哪个会话。agent-loop 与核心 Session 类别保持不变。[IM 服务](../../../../packages/experimental/im/README.zh.md) 接纳外部上下文并提供用于读取和发布的[显式工具](../../../../packages/experimental/im/src/tools.ts)；IM 组合包 把服务与各适配器作为 Host 条目插入已有的 profile。
 
 来源接纳、写权限、投递模式、模型路由、工作目录和预设均由部署显式配置：插件通过 `ctx.im.sources.provide` 提供的接纳规则决定哪些聊天可以进入宿主以及其消息如何入库，规则可选的 `dispatch` 组合出该规则下所有未被处理且提及机器人的消息都会进入的那个会话。同一规则的所有聊天共享该会话的历史，因此需要按聊天隔离历史或后台 worker 的部署，改为在 `im/message` 事件链上挂载自己的插件。
 

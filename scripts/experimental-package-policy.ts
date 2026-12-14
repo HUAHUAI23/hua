@@ -73,7 +73,6 @@ export const LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES: readonly string[]
   'packages/experimental/client-ui-forge',
   'packages/experimental/client-ui-stats',
   'packages/experimental/client-ui-voice-input',
-  'packages/experimental/computer-use-cua-driver-mcp',
   'packages/experimental/computer-use-cua-driver-native',
   'packages/experimental/cot-translation-bundle',
   'packages/experimental/forge',
@@ -97,8 +96,6 @@ export const LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES: readonly string[]
   'packages/experimental/tool-worktree',
   'packages/experimental/translator',
   'packages/experimental/voice-input-bundle',
-  'packages/experimental/webworker-packer',
-  'packages/experimental/webworker-runtime',
   'packages/experimental/worktree',
 ]
 const unprefixedNames = new Set(Object.values(EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS))

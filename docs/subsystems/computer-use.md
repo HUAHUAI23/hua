@@ -31,7 +31,7 @@ Mount [`dsh-computer-use`](../../packages/computer-use/computer-use/README.md) a
 |---|---|
 | [macOS CUA](../../packages/experimental/cua-macos/README.md) | Swift helper using macOS Accessibility |
 | [Windows CUA](../../packages/experimental/cua-windows/README.md) | .NET helper using Windows UI Automation |
-| [Cua Driver MCP](../../packages/experimental/computer-use-cua-driver-mcp/README.md) | An already installed `cua-driver` executable connected through MCP |
+| Cua Driver MCP | An already installed `cua-driver` executable connected through MCP |
 | [Cua Driver native](../../packages/experimental/computer-use-cua-driver-native/README.md) | The platform-native runtime installed with the npm dependency |
 
 The two Cua Driver providers are public experimental npm packages. Mount one explicitly to expose its upstream tool catalog. The shared service registers only a name and rejects any second provider, including another instance with the same name. It has no common desktop-operation methods or model-controlled selector.
