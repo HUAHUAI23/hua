@@ -13,6 +13,8 @@
     }
   },
   "dependencies": {
+    "@hua/db": "workspace:^",
+    "@hua/media-store": "workspace:^",
     "@hua/hello": "workspace:*",
     "@hua/ui-hello": "workspace:*"
   }

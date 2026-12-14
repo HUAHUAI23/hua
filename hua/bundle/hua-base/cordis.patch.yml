@@ -19,6 +19,12 @@
   disabled: true
 
 - insert:
+    - id: hua-db
+      name: '@hua/db'
+
+    - id: hua-media-store
+      name: '@hua/media-store'
+
     - id: hua-hello
       name: '@hua/hello'
 

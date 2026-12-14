@@ -1,0 +1,46 @@
+import type { ModuleMigration } from '@hua/db'
+
+const timestamps = 'created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL'
+const backup = timestamps + ', deleted_at INTEGER, rev INTEGER NOT NULL CHECK(rev > 0), origin_device_id TEXT NOT NULL'
+const media = 'media_id TEXT NOT NULL REFERENCES media_objects(id)'
+const owner = 'owner_kind TEXT NOT NULL, owner_id TEXT NOT NULL, role TEXT NOT NULL'
+const uniqueOwner = 'UNIQUE(media_id, owner_kind, owner_id, role)'
+
+/** Only immutable originals and durable references participate in backup. */
+export const MEDIA_MIGRATIONS: readonly ModuleMigration[] = [{
+  version: 1,
+  up(db) {
+    db.exec(`
+      CREATE TABLE media_objects (
+        id TEXT PRIMARY KEY NOT NULL,
+        sha256 TEXT NOT NULL CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+        mime TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>=0),
+        width INTEGER CHECK(width>0), height INTEGER CHECK(height>0),
+        duration_ms INTEGER CHECK(duration_ms>=0), has_audio INTEGER CHECK(has_audio IN (0,1)),
+        purpose TEXT NOT NULL, source_kind TEXT NOT NULL CHECK(source_kind IN ('file','stream','url')),
+        source_ref TEXT, status TEXT NOT NULL CHECK(status IN ('ready','trashed','purging','purged')),
+        ${backup}
+      ) STRICT;
+      CREATE UNIQUE INDEX media_live_hash ON media_objects(sha256) WHERE status!='purged';
+      CREATE TABLE media_refs (
+        id TEXT PRIMARY KEY NOT NULL, ${media}, ${owner}, ${backup}, ${uniqueOwner}
+      ) STRICT;
+      CREATE INDEX media_active ON media_refs(media_id) WHERE deleted_at IS NULL;
+      CREATE INDEX media_owners ON media_refs(owner_kind,owner_id);
+      CREATE TABLE media_runtime_refs (
+        id TEXT PRIMARY KEY NOT NULL, ${media}, ${owner}, ${timestamps}, ${uniqueOwner}
+      ) STRICT;
+      CREATE INDEX media_runtime_owners ON media_runtime_refs(owner_kind,owner_id);
+      CREATE TABLE media_local_state (
+        ${media} PRIMARY KEY, availability TEXT NOT NULL CHECK(availability IN ('available','missing','corrupt','quarantined')),
+        last_verified_at INTEGER, unreferenced_since INTEGER, ${timestamps}
+      ) STRICT;
+      CREATE TABLE media_derivations (
+        id TEXT PRIMARY KEY NOT NULL, ${media}, kind TEXT NOT NULL, params_hash TEXT NOT NULL,
+        generator_version TEXT NOT NULL, output_sha256 TEXT,
+        status TEXT NOT NULL CHECK(status IN ('pending','running','ready','failed')),
+        error_code TEXT, ${timestamps}, UNIQUE(media_id,kind,params_hash,generator_version)
+      ) STRICT;
+    `)
+  },
+}]
