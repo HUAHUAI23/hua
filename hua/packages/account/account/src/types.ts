@@ -1,0 +1,12 @@
+/** Stable account failures safe for the Client. */
+export type AccountErrorCode = 'HUA_ACCOUNT_UNAVAILABLE' | 'HUA_ACCOUNT_PROTOCOL_ERROR' | 'HUA_ACCOUNT_KEYCHAIN_ERROR' | 'HUA_ACCOUNT_LOGIN_EXPIRED' | 'HUA_ACCOUNT_NOT_SIGNED_IN'
+
+export type AccountPhase = 'loading' | 'signed-out' | 'authorizing' | 'signed-in' | 'offline' | 'error'
+export interface AccountSnapshot {
+  readonly phase: AccountPhase
+  readonly user: { readonly id: string; readonly displayName: string } | null
+  readonly accountId: string | null
+  readonly tier: string | null
+  readonly login: { readonly id: string; readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number } | null
+  readonly error: 'network' | 'protocol' | 'keychain' | 'expired' | null
+}

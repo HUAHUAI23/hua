@@ -73,6 +73,7 @@ import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
+import { DesktopAccountPlatformChannel } from './account-platform-channel.ts'
 
 app.setName(brand.productName)
 process.env.HUA_HOME = resolveHuaHome()
@@ -128,6 +129,20 @@ let operationReportJob: Promise<OperationReportJobResult> | undefined
 let operationReportAbort: AbortController | undefined
 let operationReportsStopping = false
 let operationReportStop: Promise<void> | undefined
+let accountPlatformChannel: DesktopAccountPlatformChannel | undefined
+const pendingAccountCallbackUrls: string[] = []
+
+function receiveAccountCallbackUrl(value: string): boolean {
+  const channel = accountPlatformChannel
+  if (channel === undefined) {
+    let callbackUrl: URL
+    try { callbackUrl = new URL(value) } catch (_invalidUrl) { return false }
+    if (callbackUrl.protocol !== `${brand.protocol}:` || callbackUrl.hostname !== 'auth' || callbackUrl.pathname !== '/callback') return false
+    if (pendingAccountCallbackUrls.length < 8) pendingAccountCallbackUrls.push(value)
+    return true
+  }
+  return channel.receiveAuthorizationUrl(value)
+}
 
 /** Bound application shutdown waiting without claiming that an unresponsive Worker has exited. */
 function stopOperationReports(): Promise<void> {
@@ -404,6 +419,8 @@ async function main(): Promise<void> {
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
   const resources = runtimeResources()
   const paths = desktopPaths()
+  accountPlatformChannel = new DesktopAccountPlatformChannel(resolveHuaHome())
+  for (const callbackUrl of pendingAccountCallbackUrls.splice(0)) accountPlatformChannel.receiveAuthorizationUrl(callbackUrl)
   const huaDevelopment = !app.isPackaged && process.env.HUA_MODEL_MODE === 'mock'
   const accountEnabled = !brand.byokOnly
   const development = !app.isPackaged
@@ -561,6 +578,7 @@ async function main(): Promise<void> {
   const platformView = new DesktopPlatformView(join(app.getAppPath(), 'lib', 'preload-platform-account.cjs'),
     () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin',
     owner => isMandatory() || updateOverlays.input(owner).blocked)
+  const accountChannel = accountPlatformChannel
   const backend = new DesktopBackendController((onFailure) => {
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
       inspectPort: developmentHostInspectPort(development),
@@ -568,7 +586,7 @@ async function main(): Promise<void> {
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [textures.channel],
+      channels: [textures.channel, accountChannel],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
@@ -1616,11 +1634,6 @@ async function main(): Promise<void> {
   }
 
   if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient(brand.protocol)
-  app.on('open-url', (event, url) => {
-    event.preventDefault()
-    if (url === `${brand.protocol}://open` || url === `${brand.protocol}://open/`) focusPrimaryWindow()
-  })
-
   app.on('activate', (_event, hasVisibleWindows) => {
     if (!hasVisibleWindows) focusPrimaryWindow()
   })
@@ -1734,7 +1747,18 @@ async function main(): Promise<void> {
   publishUpdate(updateState)
 }
 
-const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
+app.on('open-url', (event, url) => {
+  event.preventDefault()
+  if (receiveAccountCallbackUrl(url)) { focusPrimaryWindow(); return }
+  if (url === `${brand.protocol}://open` || url === `${brand.protocol}://open/`) focusPrimaryWindow()
+})
+
+const ownsDesktopInstance = claimDesktopSingleInstance(app, (commandLine) => {
+  for (const argument of commandLine ?? []) {
+    if (argument.startsWith(`${brand.protocol}://auth/callback`)) receiveAccountCallbackUrl(argument)
+  }
+  focusPrimaryWindow()
+})
 
 if (ownsDesktopInstance) void app.whenReady().then(main).catch(async (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)

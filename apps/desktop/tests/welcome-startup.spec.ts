@@ -19,6 +19,9 @@ const state = vi.hoisted(() => ({
   copy: vi.fn(),
   expiryListener: undefined as (() => void) | undefined,
   accountListener: undefined as ((value: AccountView) => void) | undefined,
+  accountCallbackUrls: [] as string[],
+  accountHome: '',
+  settingsReadStarted: vi.fn(),
   accountState: vi.fn<() => Promise<AccountView>>().mockResolvedValue({
     status: 'signed-out', attempt: null, links: { usageUrl: '', topUpUrl: '' },
   }),
@@ -177,11 +180,51 @@ vi.mock('../src/welcome-window.ts', () => ({
 }))
 
 afterEach(() => {
+  vi.doUnmock('../src/account-platform-channel.ts')
+  vi.doUnmock('../src/settings.ts')
   vi.clearAllTimers()
   vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('queues only authorization callbacks received before desktop account startup', async () => {
+  vi.resetModules()
+  vi.clearAllMocks()
+  state.accountCallbackUrls.length = 0
+  state.settingsReadStarted.mockClear()
+  vi.stubEnv('HUA_DESKTOP_PROFILE_DIR', '/development/profiles/hua')
+  vi.stubEnv('DSH_DESKTOP_PRIMARY_RUNTIME_DIR', '/runtime/primary-runtime')
+  vi.stubEnv('DSH_DESKTOP_HOST_INSPECT_PORT', undefined)
+  vi.stubEnv('DSH_DESKTOP_OPEN_DEVTOOLS', '0')
+  vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
+  vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', undefined)
+  vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
+  let releaseSettings: ((settings: { updates: { allowTestAuthPopupWindow: boolean } }) => void) | undefined
+  const settingsGate = new Promise<{ updates: { allowTestAuthPopupWindow: boolean } }>((resolve) => { releaseSettings = resolve })
+  vi.doMock('../src/settings.ts', () => ({
+    readDesktopSettings: () => { state.settingsReadStarted(); return settingsGate },
+  }))
+  vi.doMock('../src/account-platform-channel.ts', () => ({
+    DesktopAccountPlatformChannel: class {
+      constructor(home: string) { state.accountHome = home }
+      receiveAuthorizationUrl(value: string): boolean {
+        state.accountCallbackUrls.push(value)
+        return true
+      }
+    },
+  }))
+
+  await import('../src/main.ts')
+  await vi.waitFor(() => { expect(state.settingsReadStarted).toHaveBeenCalledOnce() })
+  const openUrl = state.appListeners.get('open-url')!
+  const event = { preventDefault: vi.fn() }
+  openUrl(event, 'hua://auth/callback?code=single-use-code')
+  openUrl(event, 'hua://open')
+  releaseSettings?.({ updates: { allowTestAuthPopupWindow: false } })
+  await vi.waitFor(() => { expect(state.showWorkspace).toHaveBeenCalledOnce() })
+  expect(state.accountCallbackUrls).toEqual(['hua://auth/callback?code=single-use-code'])
 })
 
 it('opens the Hua development workspace without reading account onboarding state', async () => {

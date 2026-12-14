@@ -4,7 +4,7 @@
 export interface DesktopSingleInstanceApplication {
   requestSingleInstanceLock(): boolean
   quit(): void
-  on(event: 'second-instance', listener: () => void): unknown
+  on(event: 'second-instance', listener: (_event: unknown, commandLine: readonly string[]) => void): unknown
 }
 
 /**
@@ -15,12 +15,12 @@ export interface DesktopSingleInstanceApplication {
  */
 export function claimDesktopSingleInstance(
   application: DesktopSingleInstanceApplication,
-  focusOwner: () => void,
+  focusOwner: (commandLine?: readonly string[]) => void,
 ): boolean {
   if (!application.requestSingleInstanceLock()) {
     application.quit()
     return false
   }
-  application.on('second-instance', focusOwner)
+  application.on('second-instance', (_event, commandLine) => { focusOwner(commandLine) })
   return true
 }

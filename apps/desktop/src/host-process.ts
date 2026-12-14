@@ -14,6 +14,8 @@ export interface DesktopHostChild {
   readonly connected: boolean
   send(message: Serializable, callback?: (error: Error | null) => void): boolean
   kill(signal?: NodeJS.Signals): boolean
+  on?(event: 'exit', listener: () => void): unknown
+  off?(event: 'exit', listener: () => void): unknown
 }
 
 /**
