@@ -38,24 +38,45 @@ const NS = 'huaCanvas'
 /** Install canvas navigation and the keyed Canvas Home/main panel. */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const dispose = await ctx.remote.$mount(canvasRemote)
+  ctx.inject(['remote.canvas'], registerCanvas)
+  return dispose
+}
+
+function registerCanvas(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-layout: locales')
+  const listeners = new Set<() => void>()
+  ctx.on('connection/reset', () => {
+    for (const refresh of listeners) refresh()
+  })
+  let pending = Promise.resolve()
+  const actions: CanvasPanelInjected = {
+    onReset: refresh => {
+      listeners.add(refresh)
+      return () => { listeners.delete(refresh) }
+    },
+    listCanvases: async () => {
+      await pending
+      return ctx.remote.canvas.list().then(unwrap)
+    },
+    saveView: view => {
+      const saved = pending.then(async () => { unwrap(await ctx.remote.canvas.saveView(view)) })
+      pending = saved.catch(() => { /* The panel reports the failed write and allows retry. */ })
+      return saved
+    },
+    createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
+    ensureMainSession: (canvasId) => ctx.remote.canvas.ensureMainSession({ canvasId }).then(unwrap),
+    retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {
+      source: 'huaCanvas',
+      facets: { conversation: true },
+    }),
+    openConversation: () => { ctx.layout.selectPanel(null) },
+  }
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: PANEL_ID,
     children: { 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     locale: NS,
-    inject: (): { actions: CanvasPanelInjected } => ({
-      actions: {
-        listCanvases: () => ctx.remote.canvas.list().then(unwrap),
-        createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
-        ensureMainSession: (canvasId) => ctx.remote.canvas.ensureMainSession({ canvasId }).then(unwrap),
-        retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {
-          source: 'huaCanvas',
-          facets: { conversation: true },
-        }),
-        openConversation: () => { ctx.layout.selectPanel(null) },
-      },
-    }),
+    inject: () => ({ actions }),
   }, CanvasHome))
   ctx.slots.inject('hua.canvas.conversation', () => ctx.slots.register({
     name: 'hua.canvas.conversation',
@@ -69,5 +90,4 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
   }, () => null))
-  return dispose
 }

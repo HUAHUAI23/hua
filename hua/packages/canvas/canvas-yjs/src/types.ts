@@ -10,6 +10,7 @@ export interface CanvasCreateRequest {
 
 /** Canvas metadata returned from the Home canvas list. */
 export interface CanvasListValue {
+  readonly views: readonly CanvasView[]
   readonly items: readonly CanvasMeta[]
 }
 
@@ -21,4 +22,11 @@ export interface EnsureCanvasMainSessionRequest {
 /** Bound Session identity ready for the caller to retain and open. */
 export interface EnsureCanvasMainSessionValue {
   readonly sessionId: SessionId
+}
+
+/** Window layout saved separately from canvas content and undo history. */
+export interface CanvasView {
+  readonly canvasId: CanvasId
+  readonly width: number
+  readonly mode: 'docked' | 'floating' | 'conversation' | 'canvas' | 'collapsed'
 }

@@ -13,17 +13,22 @@ it('retains the first draft on failure and releases the bound Session on return 
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('canvas-test')
-  await runtime.sessions.add({ id: sessionId })
-  const send = vi.fn(async () => {})
-  runtime.ctx.provide('conversation', { send })
+  const send = vi.fn(async () => ({ ok: true, value: { accepted: true } } as const))
+  send.mockRejectedValueOnce(new Error('Prompt refused'))
+  await runtime.sessions.add({ id: sessionId, session: { prompt: send } })
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
   runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
   const id = newCanvasId()
   const ensure = vi.fn(async () => ({ sessionId })).mockRejectedValueOnce(new Error('Offline'))
+  const saveView = vi.fn(async () => {})
+  const listCanvases = vi.fn(async () => ({ views: [], items: [{ id, title: 'Storyboard', createdAt: 0, updatedAt: 0 }] }))
+    .mockRejectedValueOnce(new Error('Offline'))
   const actions: CanvasPanelInjected = {
-    listCanvases: async () => ({ items: [{ id, title: 'Storyboard', createdAt: 0, updatedAt: 0 }] }),
+    onReset: () => vi.fn(),
+    saveView,
+    listCanvases,
     createCanvas: async () => ({ id }),
     ensureMainSession: ensure,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
@@ -38,7 +43,15 @@ it('retains the first draft on failure and releases the bound Session on return 
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <span>{props.sessionId}</span>)
   const view = runtime.renderRoot()
+  await view.findByRole('alert')
+  expect(view.queryByText(/Create a canvas to begin|新建画布以开始创作/)).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   fireEvent.click(await view.findByText('Storyboard'))
+  fireEvent.keyDown(view.getByRole('button', { name: /Resize conversation|调整对话宽度/ }), { key: 'ArrowLeft' })
+  expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'docked', width: 380 })
+  fireEvent.click(view.getByRole('button', { name: /Hide conversation|收起对话/ }))
+  expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'collapsed', width: 380 })
+  fireEvent.click(view.getByRole('button', { name: /Show conversation|展开对话/ }))
   expect(ensure).not.toHaveBeenCalled()
   const input = view.getByRole('textbox')
   fireEvent.change(input, { target: { value: 'Draw a cat' } })
@@ -46,8 +59,12 @@ it('retains the first draft on failure and releases the bound Session on return 
   await view.findByRole('alert')
   expect(view.getByDisplayValue('Draw a cat')).toBe(input)
   fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
+  await view.findByRole('alert')
+  expect(view.getByDisplayValue('Draw a cat')).toBe(input)
+  expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
+  fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   await view.findByText(sessionId)
-  expect(send).toHaveBeenCalledWith('Draw a cat')
+  expect(send).toHaveBeenCalledWith([{ type: 'text', text: 'Draw a cat' }], 'queue')
   fireEvent.click(view.getByRole('button', { name: /Your canvases|你的画布/ }))
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
 })

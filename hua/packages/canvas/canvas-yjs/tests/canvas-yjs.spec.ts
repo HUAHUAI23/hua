@@ -61,8 +61,16 @@ describe('@hua/canvas-yjs', () => {
         return { sessionId }
       },
     })
+    context.provide('huaDb', database.database)
     const remote = new CanvasSessionRemoteController(context)
     const { id } = remote.create({ title: 'Session' })
+    const view = { canvasId: id, width: 400, mode: 'floating' } as const
+    expect(remote.list().views).toEqual([])
+    remote.saveView(view)
+    expect(remote.list().views).toEqual([view])
+    expect(() => remote.saveView({ ...view, width: 650 })).toThrow()
+    remote.saveView({ ...view, mode: 'collapsed' })
+    expect(remote.list().views[0]?.mode).toBe('collapsed')
     const open = () => remote.ensureMainSession({ canvasId: id }, new AbortController().signal)
     expect(remote.list().items[0]?.sessionId).toBeUndefined()
     await expect(open()).rejects.toThrow('Creation failed')

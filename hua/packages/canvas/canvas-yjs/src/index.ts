@@ -12,7 +12,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { ApplyResult, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot } from '@hua/canvas'
 import type { CanvasMeta } from '@hua/canvas/types'
-import type { CanvasCreateRequest, CanvasListValue, EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue } from './types.ts'
+import type { CanvasCreateRequest, CanvasView, CanvasListValue, EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema,
@@ -54,6 +54,15 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
       'CREATE TABLE canvas_snapshots (canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id), state BLOB NOT NULL, state_vector BLOB NOT NULL, last_seq INTEGER NOT NULL, created_at INTEGER NOT NULL);' +
       'CREATE INDEX canvases_project_updated ON canvases(project_id, updated_at DESC);',
     )
+  },
+}, {
+  version: 2,
+  up(session) {
+    session.exec(`CREATE TABLE canvas_view_state (
+      canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+      width INTEGER NOT NULL CHECK(width BETWEEN 280 AND 640),
+      mode TEXT NOT NULL CHECK(mode IN ('docked','floating','conversation','canvas','collapsed'))
+    )`)
   },
 }]
 
@@ -113,7 +122,7 @@ export function apply(ctx: Context, config: Config): void {
 
 /** Remote command that creates or opens the Session bound to one canvas. */
 export class CanvasSessionRemoteController extends TypertRemoteService {
-  static inject = ['canvas', 'remoteAccess', 'sessionController', 'typert', 'typertGateway']
+  static inject = ['huaDb', 'canvas', 'remoteAccess', 'sessionController', 'typert', 'typertGateway']
   private readonly opening = new Map<SessionId, Promise<void>>()
 
   constructor(ctx: Context) {
@@ -123,7 +132,35 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
   /** List visible canvas metadata for the Home view. */
   @Remote('list')
   list(): CanvasListValue {
-    return { items: this.ctx.canvas.list() }
+    const items = this.ctx.canvas.list()
+    const rows = this.ctx.huaDb.read(db => db.all('SELECT canvas_id, width, mode FROM canvas_view_state'))
+    const byId = new Map(rows.map(row => [row.canvas_id, row]))
+    const views: CanvasView[] = []
+    for (const { id } of items) {
+      const row = byId.get(id)
+      if (!row) continue
+      const { width, mode } = row
+      if (typeof width !== 'number' || !Number.isInteger(width) || width < 280 || width > 640 ||
+        !(mode === 'docked' || mode === 'floating' || mode === 'conversation' || mode === 'canvas' || mode === 'collapsed')) {
+        throw new CanvasError('Invalid saved canvas layout', 'HUA_CANVAS_STORAGE_FAILED')
+      }
+      views.push({ canvasId: id, width, mode })
+    }
+    return { items, views }
+  }
+
+  /** Save the layout without changing the canvas modification date. */
+  @Remote('saveView')
+  saveView(view: CanvasView): CanvasView {
+    if (!Number.isInteger(view.width) || view.width < 280 || view.width > 640) throw invalidOperation('Invalid panel width')
+    this.ctx.huaDb.transaction(db => {
+      if (!db.get('SELECT id FROM canvases WHERE id = ? AND deleted_at IS NULL', [view.canvasId])) {
+        throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
+      }
+      db.run(`INSERT INTO canvas_view_state (canvas_id, width, mode) VALUES (?, ?, ?)
+        ON CONFLICT(canvas_id) DO UPDATE SET width = excluded.width, mode = excluded.mode`, [view.canvasId, view.width, view.mode])
+    })
+    return view
   }
 
   /** Create one canvas from the Home view. */

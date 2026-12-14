@@ -1,5 +1,5 @@
 # @hua/ui-layout
 
-画布首页通过 Hua profile 的 main 面板打开。画布列表、创建和首次消息会话绑定使用 canvas Remote。打开未绑定画布时只保留本地草稿，发送时由 Host 确认唯一绑定，Client 持有对应的会话引用，通过会话作用域内的 Conversation 发送消息。退出画布后释放引用。
+Hua 侧栏的画布入口打开首页。打开未绑定画布时，草稿只保存在当前面板，发送时 Host 先绑定候选会话 ID，再打开或创建最终绑定的会话。Client 用该会话的 `session.prompt` 排队提交文本，失败保留草稿。面板通过局部 SessionProvider 复用公开的 Conversation，离开时释放引用，切回对话恢复原有全局会话。
 
-画布内容区域由 UI-CANVAS-1 接入。当前面板支持收起对话、拖动分隔条、用左右方向键调宽和全屏对话，按 Escape 返回并排布局。
+拖动分隔条或用左右方向键调宽。对话可收起、浮动或全屏，画布也可全屏，按 Escape 返回并排布局。宽度和显示模式按画布写入 hua.db 的 `canvas_view_state`，不改变画布更新时间和撤销历史。画布内容区域由 UI-CANVAS-1 接入。
