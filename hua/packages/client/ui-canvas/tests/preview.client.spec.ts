@@ -11,6 +11,10 @@ it('deduplicates runs and keeps the last successful output after failure', async
   const id = host.add('image_generation', 'Image')
   const value = host.nodes[0]?.data.value
   if (value?.nodeType !== 'image_generation') throw new Error('Missing node')
+  host.save(id, { ...value, prompt: 'Sea', params: { steps: 51 } })
+  await host.run(id, 'invalid')
+  expect(host.nodes[0]?.data.status).toBeUndefined()
+  expect(host.tasks.has('invalid')).toBe(false)
   host.save(id, { ...value, prompt: 'Sea' })
   const first = host.run(id, 'one')
   await vi.runAllTimersAsync()

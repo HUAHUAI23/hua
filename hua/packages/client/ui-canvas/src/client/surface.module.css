@@ -24,8 +24,9 @@
 .inspector img, .thumb { display: block; width: 100%; max-height: 160px; object-fit: contain; border-radius: 8px; }
 .thumb { max-height: 85px; margin-block: 6px; }
 .inspector .run { padding: 10px; width: 100%; color: white; background: #385fb3; }
-.inspector .viewer { position: fixed; inset: 0; background: #000b; z-index: 12; }
-.viewer img { max-height: 90vh; }
+.viewer { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; background: #000b; z-index: 12; }
+.viewer button { max-width: 100%; max-height: 100%; background: transparent; cursor: zoom-out; }
+.viewer img { width: auto; max-width: 100%; max-height: 90vh; object-fit: contain; }
 @media (max-width: 640px) {
   .preview { grid-template: auto minmax(100px, 1fr) 48% / 1fr; }
   .inspector { border-top: 1px solid var(--dsw-alias-border-l3); }

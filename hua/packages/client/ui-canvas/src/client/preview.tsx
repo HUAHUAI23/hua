@@ -21,7 +21,19 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
   const abort = useRef<AbortController | null>(null)
   const [invalid, setInvalid] = useState(false)
   const [view, setView] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const viewer = useRef<HTMLDivElement>(null)
   useEffect(() => () => { abort.current?.abort() }, [])
+  useEffect(() => {
+    if (!view) return
+    viewer.current?.focus()
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setView(false) }
+    window.addEventListener('keydown', escape)
+    return () => {
+      window.removeEventListener('keydown', escape)
+      opener.current?.focus()
+    }
+  }, [view])
   const save = (next: NodeData) => { actions.save(node.id, next) }
   const url = thumbnail(value, actions)
   const busy = status === 'running' || status === 'queued'
@@ -31,21 +43,27 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
     const param = image.params[field.key]
     const current = typeof param === 'string' || typeof param === 'number' || typeof param === 'boolean' ? param : field.initial
     const change = (next: string | number | boolean) => { save({ ...image, params: { ...image.params, [field.key]: next } }) }
+    const fieldValid = actions.validField(field, current)
     return <label key={field.key}>{t(field.key)}
       {field.kind === 'select' ? <select value={String(current)} onChange={e => { change(e.target.value) }}>
         {field.options.map(option => <option key={option}>{option}</option>)}</select>
         : field.kind === 'boolean' ? <input type="checkbox" checked={current === true} onChange={e => { change(e.target.checked) }} />
         : field.kind === 'text' ? <input value={String(current)} onChange={e => { change(e.target.value) }} />
-        : <><input type={field.kind === 'slider' ? 'range' : 'number'} min={field.min} max={field.max}
+        : <><input aria-invalid={!fieldValid} type={field.kind === 'slider' ? 'range' : 'number'} min={field.min} max={field.max}
           value={String(current)} onChange={e => { change(e.target.value === '' ? '' : e.target.valueAsNumber) }} />
           {field.kind === 'slider' && <output>{String(current)}</output>}</>}
+      {!fieldValid && <small role="alert">{t('invalidParameter')}</small>}
     </label>
   })
   return <aside className={css.inspector}>
     <strong>{value.title}</strong>
-    {url && <button onClick={() => { setView(true) }}><img src={url} alt={value.title} /></button>}
-    {view && url && <button className={css.viewer} aria-label={t('close')} onClick={() => { setView(false) }}><img src={url} alt={value.title} /></button>}
+    {url && <button ref={opener} aria-haspopup="dialog" onClick={() => { setView(true) }}><img src={url} alt={value.title} /></button>}
+    {view && url && <div ref={viewer} className={css.viewer} role="dialog" aria-modal="true" aria-label={value.title} tabIndex={-1}
+      onClick={event => { if (event.target === event.currentTarget) setView(false) }}>
+      <button aria-label={t('close')} onClick={() => { setView(false) }}><img src={url} alt={value.title} /></button>
+    </div>}
     {value.nodeType === 'text' && <label>{t('body')}<textarea value={value.text} onChange={e => { save({ ...value, text: e.target.value }) }} /></label>}
+    {image && status && <p role={status === 'failed' ? 'alert' : 'status'}>{status === 'failed' ? t('taskError') : t(status)}</p>}
     {image && <form onSubmit={event => {
       event.preventDefault()
       if (!busy && image.prompt.trim()) void actions.run(node.id, newGenTaskId())
@@ -57,9 +75,8 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
           {actions.models.map(model => <option key={model.key}>{model.key}</option>)}</select></label>
         {fields(false)}
         <details><summary>{t('advanced')}</summary>{fields(true)}</details>
-        <button className={css.run} disabled={!image.prompt.trim() || spec?.fields.some(f => f.kind === 'number' && image.params[f.key] === '')}>{t('run')}</button>
+        <button className={css.run} disabled={!image.prompt.trim() || !actions.validParams(image.model, image.params)}>{t('run')}</button>
       </fieldset>
-      {status === 'failed' && <p role="alert">{t('taskError')}</p>}
       {image.mediaView.versions.length > 0 && <label>{t('versions')}
         <select disabled={busy} value={image.mediaView.selected?.taskId} onChange={event => {
           const version = image.mediaView.versions.find(v => v.taskId === event.target.value)

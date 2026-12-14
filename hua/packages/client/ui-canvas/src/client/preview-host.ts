@@ -8,8 +8,12 @@ export type Field = { key: 'ratio' | 'steps' | 'seed' | 'enhance' | 'negative'; 
   | { key: 'ratio' | 'steps' | 'seed' | 'enhance' | 'negative'; kind: 'boolean'; initial: boolean; advanced?: boolean }
   | { key: 'ratio' | 'steps' | 'seed' | 'enhance' | 'negative'; kind: 'text'; initial: string; advanced?: boolean }
 export interface Spec { key: string; fields: Field[] }
+type ImageParams = Extract<NodeData, { nodeType: 'image_generation' }>['params']
+
 export interface NodeActions {
   models: Spec[]
+  validField(field: Field, value: unknown): boolean
+  validParams(model: string | undefined, params: ImageParams): boolean
   save(id: NodeId, value: NodeData): void
   run(id: NodeId, key: string): Promise<void>
   upload(id: NodeId, file: File, signal: AbortSignal): Promise<void>
@@ -65,11 +69,23 @@ export class PreviewHost implements NodeActions {
     }
     this.patch(id, { value })
   }
+  validField(field: Field, value: unknown): boolean {
+    if (field.kind === 'number' || field.kind === 'slider') {
+      return typeof value === 'number' && Number.isFinite(value) && value >= field.min && value <= field.max
+    }
+    if (field.kind === 'select') return typeof value === 'string' && field.options.includes(value)
+    if (field.kind === 'boolean') return typeof value === 'boolean'
+    return typeof value === 'string'
+  }
+  validParams(model: string | undefined, params: ImageParams): boolean {
+    const spec = this.models.find(item => item.key === model)
+    return spec !== undefined && spec.fields.every(field => this.validField(field, params[field.key] ?? field.initial))
+  }
   url(id: MediaObjectId) { return this.urls.get(id) }
   async run(id: NodeId, key: string) {
     const data = this.nodes.find(node => node.id === id)?.data
     if (!data || data.value.nodeType !== 'image_generation' || !data.value.prompt.trim() || this.tasks.has(key)
-      || data.status === 'running' || data.status === 'queued') return
+      || data.status === 'running' || data.status === 'queued' || !this.validParams(data.value.model, data.value.params)) return
     const value = data.value
     this.tasks.set(key, TaskOriginSchema.parse({ kind: 'canvas_node', canvasId: this.canvasId, nodeId: id, initiator: { author: 'person' } }))
     const fail = this.failNext
