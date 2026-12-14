@@ -123,7 +123,7 @@ components:
         minLength: 1
         maxLength: 64
     ClientDeviceId:
-      name: X-Client-Device-Id
+      name: X-Hua-Device-Id
       in: header
       required: true
       description: Stable local UUIDv7 from the desktop database, retained before and after account authorization.
@@ -268,8 +268,13 @@ components:
     DeviceInfo:
       type: object
       additionalProperties: false
-      required: [platform, arch, client_version]
+      required: [device_id, platform, arch, client_version]
       properties:
+        device_id:
+          type: string
+          format: uuid
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: Stable UUIDv7 from the desktop database, matching X-Hua-Device-Id.
         platform:
           type: string
           enum: [macos, windows, linux]
