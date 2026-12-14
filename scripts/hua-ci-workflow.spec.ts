@@ -36,23 +36,60 @@ describe('Hua CI workflows', () => {
     const ci = workflow('.github/workflows/hua-pr-checks.yml')
     const triggers = record(ci.on, 'Hua CI triggers')
     expect(triggers).toHaveProperty('pull_request')
-    expect(job(ci, 'ci')['runs-on']).toBe('ubuntu-latest')
-    expect(job(ci, 'ci').concurrency).toEqual({
-      group: "${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('ci-{0}', github.event.pull_request.number) || format('ci-skipped-{0}', github.run_id) }}",
+    const build = job(ci, 'ci-build')
+    expect(build['runs-on']).toBe('ubuntu-latest')
+    expect(build.concurrency).toEqual({
+      group: "${{ github.event_name == 'pull_request' && format('ci-{0}-build', github.event.pull_request.number) || format('ci-skipped-build-{0}', github.run_id) }}",
       'cancel-in-progress': true,
     })
 
-    const commands = steps(ci, 'ci').map(step => step.run).filter((run): run is string => typeof run === 'string')
-    const commandText = commands.join(' ')
-    for (const script of ['build:artifacts', 'build:check', 'run lint', 'run test --changed "$PR_BASE_SHA"', 'verify-']) {
-      expect(commandText).toContain(script)
+    const buildCommands = steps(ci, 'ci-build').map(step => step.run).filter((run): run is string => typeof run === 'string')
+    const buildText = buildCommands.join(' ')
+    for (const script of ['build:artifacts', 'build:check', 'build:native-system', 'run lint', 'verify-']) {
+      expect(buildText).toContain(script)
     }
-    expect(commandText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
-    expect(commandText).not.toContain('test:snapshot')
-    expect(commandText).not.toContain('ci-smoke-desktop.sh')
-    expect(job(ci, 'ci')['timeout-minutes']).toBe(30)
-    expect(steps(ci, 'ci').some(step => step.uses === 'actions/checkout@v4'
+    expect(buildText).not.toContain('--changed')
+    const upload = steps(ci, 'ci-build').find(step => step.uses === 'actions/upload-artifact@v4')
+    expect(upload).toBeDefined()
+    const uploadConfig = record(upload?.with, 'build artifact settings')
+    expect(uploadConfig.name).toBe('hua-ci-build-${{ github.run_id }}')
+    expect(uploadConfig.overwrite).toBe(true)
+    expect(uploadConfig.path).toContain('vendor/**/lib/**')
+    expect(buildText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
+    expect(build['timeout-minutes']).toBe(30)
+    expect(steps(ci, 'ci-build').some(step => step.uses === 'actions/checkout@v4'
       && record(step.with, 'checkout settings')['fetch-depth'] === 0)).toBe(true)
+
+    const tests = job(ci, 'test-changed-files')
+    expect(tests.needs).toBe('ci-build')
+    expect(tests['timeout-minutes']).toBe(20)
+    expect(tests.strategy).toEqual({
+      'fail-fast': false,
+      'max-parallel': 3,
+      matrix: { shard: [1, 2, 3] },
+    })
+    const testSteps = steps(ci, 'test-changed-files')
+    const testText = testSteps.map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
+    expect(testText).toContain('vitest run --config "$config" --changed "$PR_BASE_SHA"')
+    expect(testText).toContain('--shard "${{ matrix.shard }}/3"')
+    expect(testText).toContain('--exclude scripts/ci-workflow.spec.ts')
+    expect(testText).toContain('--passWithNoTests')
+    expect(testText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
+    expect(testSteps.some(step => step.uses === 'actions/download-artifact@v4')).toBe(true)
+    expect(testSteps.some(step => step.name === 'Verify restored vendored package imports')).toBe(true)
+    expect(testText).not.toContain('build:artifacts')
+    expect(testText).not.toContain('run lint')
+  })
+
+  it('keeps ci as the aggregate check for build and all changed-file shards', () => {
+    const ci = workflow('.github/workflows/hua-pr-checks.yml')
+    const summary = job(ci, 'ci')
+    expect(summary.needs).toEqual(['ci-build', 'test-changed-files'])
+    expect(summary.if).toContain('always()')
+    const command = steps(ci, 'ci').map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
+    expect(command).toContain('BUILD_RESULT')
+    expect(command).toContain('TEST_RESULT')
+    expect(command).toContain('exit 1')
   })
 
   it('runs full tests, replay, and the Electron smoke on main and nightly', () => {

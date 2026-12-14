@@ -11,10 +11,10 @@ permissions:
   statuses: write
 
 jobs:
-  ci:
+  ci-build:
     if: github.event_name == 'pull_request' && github.event.action != 'edited'
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('ci-{0}', github.event.pull_request.number) || format('ci-skipped-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && format('ci-{0}-build', github.event.pull_request.number) || format('ci-skipped-build-{0}', github.run_id) }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -38,11 +38,76 @@ jobs:
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:check
+      - name: Build native test dependency
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:native-system
       - name: Lint
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run lint
+      - name: Hua verification scripts
+        shell: bash
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && {
+            shopt -s nullglob
+            for check in hua/scripts/verify-*.{ts,mjs}; do
+              pnpm exec tsx "$check"
+            done
+          }
+      - name: Upload built workspace outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: hua-ci-build-${{ github.run_id }}
+          path: |
+            packages/**/lib/**
+            packages/**/dist/**
+            apps/**/lib/**
+            apps/**/dist/**
+            hua/**/lib/**
+            hua/**/dist/**
+            vendor/**/lib/**
+            native/system/packages/**/bin/**
+          overwrite: true
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 1
+
+  test-changed-files:
+    if: github.event_name == 'pull_request' && github.event.action != 'edited'
+    needs: ci-build
+    name: Test changed files (${{ matrix.shard }}/3)
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('ci-{0}-tests-{1}', github.event.pull_request.number, matrix.shard) || format('ci-skipped-tests-{0}-{1}', github.run_id, matrix.shard) }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      DSH_GATE_CONCURRENCY: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Download built workspace outputs
+        uses: actions/download-artifact@v4
+        with:
+          name: hua-ci-build-${{ github.run_id }}
+          path: .
+      - name: Verify restored vendored package imports
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && node --input-type=module -e "await import('./vendor/cordis/lib/index.js')"
       - name: Test changed files
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && {
           # Vitest 4 has no CLI flag for forceRerunTriggers. Keep the override local to PRs.
@@ -53,17 +118,29 @@ jobs:
           config.test.forceRerunTriggers = ['**/{vitest,vite}.config.*', 'tsconfig*.json']
           export default config
           EOF
-          pnpm run test --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --exclude scripts/ci-workflow.spec.ts
+          pnpm exec vitest run --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --shard "${{ matrix.shard }}/3" --exclude scripts/ci-workflow.spec.ts --passWithNoTests
           }
-      - name: Hua verification scripts
-        shell: bash
+
+  ci:
+    if: always() && github.event_name == 'pull_request' && github.event.action != 'edited'
+    needs: [ci-build, test-changed-files]
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('ci-{0}-summary', github.event.pull_request.number) || format('ci-skipped-summary-{0}', github.run_id) }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report PR CI result
+        env:
+          BUILD_RESULT: ${{ needs.ci-build.result }}
+          TEST_RESULT: ${{ needs.test-changed-files.result }}
         run: |
-          source hua/scripts/engineer-env.sh CI >/dev/null && {
-            shopt -s nullglob
-            for check in hua/scripts/verify-*.{ts,mjs}; do
-              pnpm exec tsx "$check"
-            done
-          }
+          if [[ "$BUILD_RESULT" != success || "$TEST_RESULT" != success ]]; then
+            echo "CI failed: build=$BUILD_RESULT changed-tests=$TEST_RESULT"
+            exit 1
+          fi
+          echo 'Build, lint, Hua verification, and all changed-file test shards passed.'
 
   commit-check:
     if: github.event_name == 'pull_request'
