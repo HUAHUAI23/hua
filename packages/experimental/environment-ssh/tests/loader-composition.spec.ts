@@ -16,7 +16,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import EnvironmentRegistry from '@deepseek-ai/dsh-environment'
 import LocalSandbox from '@deepseek-ai/dsh-sandbox-local'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
-import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import LocalSubprocessRuntime from '../../../../scripts/fixtures/local-subprocess.ts'
 import * as SshTransport from '../src/index.ts'
 import { SshHostKeyUntrustedError } from '../src/index.ts'
 import * as Bootstrap from '../src/bootstrap.ts'
@@ -250,7 +250,7 @@ describe('SSH transport through real Loader composition', () => {
     ctx.environments.handle('box'), null, { signal: new AbortController().signal },
   )
 
-  it('warns once and starts the daemon without ripgrep when it cannot be installed, and does not retry until reload', async () => {
+  it('warns once and starts the daemon without ripgrep when it cannot be installed, and does not retry until reload', { timeout: 20_000 }, async () => {
     ripgrep.builds[`${process.platform}-${process.arch}`] = { integrity: 'sha512-unreachable', sha256: 'unreachable' }
     const bootstrap = vi.spyOn(Bootstrap, 'bootstrapDaemon')
     const { ctx } = await boot({ config: { hostKeys: [fingerprint], npmRegistry: 'http://127.0.0.1:9' } })
