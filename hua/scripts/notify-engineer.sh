@@ -56,8 +56,12 @@ queue_to() {
   sleep 2
   tmux send-keys -t "$pane" Tab
   sleep 3
-  if tmux capture-pane -p -t "$pane" | grep -q 'Queued follow-up inputs'; then echo "已排队，当前回合结束后处理"
-  else echo "排队状态不明，请人工确认"; fi
+  local screen; screen=$(tmux capture-pane -p -t "$pane")
+  # 只有输入框已清空（占位文字回来）且消息出现在排队列表里，才算排队成功；
+  # 只看「Queued follow-up inputs」会被之前排队的消息误判
+  if grep -q '› Ask Codex to do anything' <<<"$screen" && grep -qF -- "${text:0:24}" <<<"$screen"; then
+    echo "已排队，当前回合结束后处理"
+  else echo "排队状态不明（文字可能仍在输入框），请人工确认"; fi
 }
 
 send_to() {
@@ -91,6 +95,7 @@ case "${1:-}" in
   E1|E2|E3|E4|all)
     message="${2:?缺少消息}"
     message=${message//$'\n'/ }   # Codex 输入框中回车即发送，换行改为空格
+    message=${message//@/＠}        # 「@」会弹出文件引用选择框并吞掉随后的 Tab/回车，换成全角
     for role in $(roles "$1"); do
       pane=$(pane_of "$role")
       if [ -z "$pane" ]; then echo "$role: 没有找到 Codex 会话，未发送"; continue; fi
