@@ -3,7 +3,7 @@
  * platform only through the Satori contracts, never by importing an adapter, except the IM connector platform package
  * of that adapter, which runs it for each bot. No composition patch mounts an adapter.
  */
-import { existsSync, globSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
