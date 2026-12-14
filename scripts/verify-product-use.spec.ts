@@ -29,7 +29,7 @@ function pkg(root: string, directory: string, name: string, fields: Record<strin
 
 function profiles(root: string, optional: string[] = [], onDemand: string[] = []): void {
   write(root, profile, `export const PROFILE_TEMPLATES = ${JSON.stringify(Object.fromEntries(
-    ['web', 'acp', 'headless', 'sdk', 'sdk-minimal'].map(name => [name, { bundles: [base] }]),
+    ['web', 'acp', 'hua', 'headless', 'sdk', 'sdk-minimal'].map(name => [name, { bundles: [base] }]),
   ))}\nexport const DEFAULT_PROFILE_BUNDLES = ['${base}']\nexport const OPTIONAL_BUNDLES = ${JSON.stringify(optional)}\n`
     + `export const ON_DEMAND_BUNDLES = ${JSON.stringify(onDemand)}\n`)
 }
@@ -135,6 +135,25 @@ describe('product package use', () => {
     const source = readFileSync(join(root, profile), 'utf8')
     write(root, profile, source.replace(`"${name}":{"bundles":["${base}"]}`, `"${name}":{"bundles":["${base}","${candidate}"]}`))
     expect(failures(root)).toBe('')
+  })
+
+  it('resolves Hua bundles and packages in the Hua profile', () => {
+    const root = fixture()
+    const huaBase = '@hua/hua-base'
+    const tool = '@hua/tool-canvas'
+    pkg(root, 'hua/bundle/hua-base', huaBase, { dsh: { bundle: { patch: './cordis.patch.yml' } } })
+    pkg(root, 'hua/packages/agent/tool-canvas', tool, { dsh: { client: { platform: 'web' } } })
+    write(root, 'hua/packages/agent/tool-canvas/src/client.ts', 'export {}\n')
+    write(root, 'hua/bundle/hua-base/cordis.patch.yml', [{ insert: [{ name: tool }] }])
+    write(root, profile, readFileSync(join(root, profile), 'utf8').replace(
+      `"hua":{"bundles":["${base}"]}`,
+      `"hua":{"bundles":["${base}","${huaBase}"]}`,
+    ))
+
+    const result = verifyProductUse(root, {})
+    expect(result.failures).toEqual([])
+    expect(result.defaultPackages).toContain('hua/bundle/hua-base')
+    expect(result.defaultPackages).toContain('hua/packages/agent/tool-canvas')
   })
 
   it.each([true, false])('excludes disabled Include children with initial=%s', (initial) => {

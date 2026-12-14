@@ -54,3 +54,6 @@
 
     - id: hua-ui-brand
       name: '@hua/ui-brand'
+
+    - id: hua-tool-canvas
+      name: '@hua/tool-canvas'

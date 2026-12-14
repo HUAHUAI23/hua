@@ -22,6 +22,7 @@
     "@hua/ui-canvas": "workspace:^",
     "@hua/ui-layout": "workspace:^",
     "@hua/sample-notes": "workspace:~",
-    "@hua/ui-brand": "workspace:~"
+    "@hua/ui-brand": "workspace:~",
+    "@hua/tool-canvas": "workspace:~"
   }
 }

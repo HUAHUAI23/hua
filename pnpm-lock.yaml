@@ -1497,6 +1497,9 @@ importers:
       '@hua/sample-notes':
         specifier: workspace:~
         version: link:../../packages/agent/sample-notes
+      '@hua/tool-canvas':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-canvas
       '@hua/ui-brand':
         specifier: workspace:~
         version: link:../../packages/client/ui-brand
@@ -1567,6 +1570,67 @@ importers:
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:~
         version: link:../../../../packages/util/values
+      '@testing-library/react':
+        specifier: ^16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/react':
+        specifier: ~19.3.2
+        version: 19.3.2
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+
+  hua/packages/agent/tool-canvas:
+    dependencies:
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:~
+        version: link:../../../../packages/core/agent
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-client-locale':
+        specifier: workspace:~
+        version: link:../../../../packages/client/locale
+      '@deepseek-ai/dsh-client-ui-renderer':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-renderer
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-slots
+      '@deepseek-ai/dsh-client-ui-tool':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-tool
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@deepseek-ai/dsh-util-values':
+        specifier: workspace:~
+        version: link:../../../../packages/util/values
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
