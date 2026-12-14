@@ -6,6 +6,7 @@
     { "path": "packages/client/ui-layout" },
     { "path": "packages/client/ui-hello" },
     { "path": "packages/agent/sample-notes/tsconfig.client.json" },
-    { "path": "packages/client/ui-brand" }
+    { "path": "packages/client/ui-brand" },
+    { "path": "packages/agent/tool-canvas/tsconfig.client.json" }
   ]
 }
