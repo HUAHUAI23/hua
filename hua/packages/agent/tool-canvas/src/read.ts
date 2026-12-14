@@ -1,0 +1,194 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { CanvasNode } from '@hua/contracts'
+import { NodeIdSchema } from '@hua/contracts'
+import type { NodeId } from '@hua/ids'
+import type { CanvasNodeDetail, CanvasReadNode, CanvasReadPresentation, CanvasReadResult } from './types.ts'
+import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
+import type { CanvasToolService } from './tool-utils.ts'
+
+const DEFAULT_PAGE_SIZE = 100
+const MAX_PAGE_SIZE = 100
+
+const output = {
+  schema: {
+    type: 'object',
+    properties: {
+      canvasId: { type: 'string', required: true },
+      seq: { type: 'integer', required: true },
+      depth: { type: 'string', required: true, enum: ['summary', 'full'] },
+      totalNodes: { type: 'integer', required: true },
+      returnedNodes: { type: 'integer', required: true },
+      edgeCount: { type: 'integer', required: true },
+      typeCounts: {
+        type: 'object', required: true,
+        properties: {
+          image_generation: { type: 'integer', required: true },
+          text: { type: 'integer', required: true },
+          local_upload: { type: 'integer', required: true },
+        },
+        additionalProperties: false,
+      },
+      nodes: { type: 'array', required: true, items: { type: 'json' } },
+      nextOffset: { type: 'integer' },
+    },
+    additionalProperties: false,
+  } as const,
+  render: (_args: unknown, value: CanvasReadResult) => [{
+    type: 'text' as const,
+    text: JSON.stringify(value),
+  }],
+  presentationMeta: (args: ReadCanvasArgs, value: CanvasReadResult): JsonValue => ({
+    schema: 'hua.canvas.read.v1',
+    version: 1,
+    canvasId: value.canvasId,
+    seq: value.seq,
+    depth: value.depth,
+    offset: args.offset ?? 0,
+    limit: args.limit ?? DEFAULT_PAGE_SIZE,
+    totalNodes: value.totalNodes,
+    returnedNodes: value.returnedNodes,
+    nodes: value.nodes.map(toPresentationNode),
+    ...(value.nextOffset === undefined ? {} : { nextOffset: value.nextOffset }),
+  }),
+}
+
+interface ReadCanvasArgs {
+  readonly nodeIds?: readonly string[]
+  readonly depth?: 'summary' | 'full'
+  readonly offset?: number
+  readonly limit?: number
+}
+
+/** Define a bounded, replayable read over the Agent's main-session canvas. */
+export function createCanvasReadTool(canvas: CanvasToolService): ToolDefinition {
+  return defineTool({
+    name: 'canvas_read',
+    description: 'Read the current main-session canvas summary or selected node details. Read a summary first to obtain stable node IDs, then request specific nodes with depth full. This only reads the canvas and has no monetary cost.',
+    parameters: {
+      nodeIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional node IDs to inspect. Omit this for a paged canvas summary.',
+      },
+      depth: {
+        type: 'string',
+        enum: ['summary', 'full'],
+        description: 'Summary returns IDs, types, and titles. Full requires nodeIds and returns complete selected node data.',
+      },
+      offset: {
+        type: 'integer',
+        description: 'Optional zero-based summary page offset. Defaults to 0.',
+      },
+      limit: {
+        type: 'integer',
+        description: 'Optional page size from 1 to 100. Defaults to 100.',
+      },
+    },
+    output,
+    execute(args, exec): Promise<CanvasReadResult> {
+      const agent = requireAgent(exec.agent)
+      const nodeIds = parseNodeIds(args.nodeIds)
+      const depth = args.depth ?? 'summary'
+      const offset = parseOffset(args.offset)
+      const limit = parseLimit(args.limit)
+      if (depth === 'full' && nodeIds === undefined) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Specify one or more node IDs when requesting full node details.')
+      }
+      const canvasId = canvasForAgent(canvas, agent)
+      let snapshot
+      try {
+        snapshot = canvas.read(canvasId)
+      } catch (error) {
+        throw canvasFailure(error)
+      }
+      const candidates = nodeIds === undefined
+        ? [...snapshot.nodes]
+        : nodeIds.map(nodeId => {
+          const node = snapshot.nodes.find(candidate => candidate.id === nodeId)
+          if (node === undefined) {
+            throw new CanvasToolError('HUA_CANVAS_NODE_NOT_FOUND', `Node ${nodeId} was not found. Use canvas_read to refresh the node IDs, then try again.`)
+          }
+          return node
+        })
+      const page = candidates.slice(offset, offset + limit)
+      const nextOffset = offset + page.length < candidates.length ? offset + page.length : undefined
+      const nodes: CanvasReadNode[] = depth === 'full'
+        ? page.map(toFullNode)
+        : page.map(toSummaryNode)
+      return Promise.resolve({
+        canvasId,
+        seq: snapshot.seq,
+        depth,
+        totalNodes: snapshot.nodes.length,
+        returnedNodes: nodes.length,
+        edgeCount: snapshot.edges.length,
+        typeCounts: countNodeTypes(snapshot.nodes),
+        nodes,
+        ...(nextOffset === undefined ? {} : { nextOffset }),
+      })
+    },
+  })
+}
+
+function parseNodeIds(values: readonly string[] | undefined): readonly NodeId[] | undefined {
+  if (values === undefined) return undefined
+  if (values.length === 0) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one node ID or omit nodeIds for a canvas summary.')
+  const ids: NodeId[] = []
+  const seen = new Set<string>()
+  for (const value of values) {
+    const parsed = NodeIdSchema.safeParse(value)
+    if (!parsed.success) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Each node ID must be a lowercase UUIDv7.')
+    if (seen.has(value)) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Do not repeat a node ID in one canvas_read request.')
+    seen.add(value)
+    ids.push(parsed.data)
+  }
+  return ids
+}
+
+function parseOffset(value: number | undefined): number {
+  if (value === undefined) return 0
+  if (!Number.isSafeInteger(value) || value < 0) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'offset must be a non-negative integer.')
+  return value
+}
+
+function parseLimit(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_PAGE_SIZE
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_PAGE_SIZE) {
+    throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `limit must be an integer from 1 to ${MAX_PAGE_SIZE}.`)
+  }
+  return value
+}
+
+function countNodeTypes(nodes: readonly CanvasNode[]): { image_generation: number; text: number; local_upload: number } {
+  const counts = { image_generation: 0, text: 0, local_upload: 0 }
+  for (const node of nodes) counts[node.data.nodeType]++
+  return counts
+}
+
+function toSummaryNode(node: CanvasNode): CanvasReadNode {
+  return { id: node.id, type: node.data.nodeType, title: node.data.title }
+}
+
+function toFullNode(node: CanvasNode): CanvasNodeDetail {
+  return {
+    id: node.id,
+    type: node.data.nodeType,
+    title: node.data.title,
+    createdBy: node.createdBy,
+    data: toJson(node.data),
+    frame: toJson(node.frame),
+  }
+}
+
+function toPresentationNode(node: CanvasReadNode): CanvasReadPresentation['nodes'][number] {
+  return { id: node.id, type: node.type, title: node.title }
+}
+
+function toJson(value: unknown): JsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value
+  if (Array.isArray(value)) return value.map(toJson)
+  if (typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, toJson(entry)]))
+  throw new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Canvas returned a value that cannot be represented safely.')
+}

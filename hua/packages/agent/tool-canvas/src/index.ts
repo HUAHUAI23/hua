@@ -1,31 +1,34 @@
 /** Agent tool for adding explicit text nodes through the Host Canvas Service. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { CanvasError } from '@hua/canvas'
 import type { ApplyResult, CanvasService } from '@hua/canvas'
 import type { CanvasId, NodeId } from '@hua/ids'
+import { createCanvasReadTool } from './read.ts'
 import type { AddedCanvasNode } from './types.ts'
+import { createCanvasUpdateNodeTool } from './update.ts'
+import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
+import type { CanvasToolWriter } from './tool-utils.ts'
 
 export const name = 'hua-tool-canvas'
 export const inject = ['agents', 'canvas']
 
 export type { AddedCanvasNode, CanvasNodesAddedPresentation } from './types.ts'
 export { canvasToolMetadata } from './metadata.ts'
-
-type CanvasWriter = Pick<CanvasService, 'canvasForSession' | 'apply'>
-
-/** Stable failures that guide a model to a safe correction. */
-export class CanvasToolError extends HarnessError {
-  constructor(code: string, message: string, options?: ErrorOptions) {
-    super(message, code, options)
-    this.name = 'CanvasToolError'
-  }
-}
+export type {
+  CanvasNodeSummary,
+  CanvasReadNode,
+  CanvasReadPresentation,
+  CanvasReadResult,
+  CanvasUpdateNodePresentation,
+  CanvasUpdateNodeResult,
+} from './types.ts'
+export { CanvasToolError } from './tool-utils.ts'
+export { createCanvasReadTool } from './read.ts'
+export { createCanvasUpdateNodeTool } from './update.ts'
 
 interface CanvasAddResult {
   readonly canvasId: CanvasId
@@ -69,7 +72,7 @@ const output = {
 }
 
 /** Define one batched text-node action over the Host Canvas Service. */
-export function createCanvasAddNodesTool(canvas: CanvasWriter): ToolDefinition {
+export function createCanvasAddNodesTool(canvas: CanvasToolWriter): ToolDefinition {
   return defineTool({
     name: 'canvas_add_nodes',
     description: 'Add one or more text nodes to the current main-session canvas when the user has clearly specified their content. The canvas must already be bound to this conversation. Hua assigns node IDs and positions, and this action has no monetary cost.',
@@ -93,13 +96,7 @@ export function createCanvasAddNodesTool(canvas: CanvasWriter): ToolDefinition {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add. Hua assigns author, Session, call ID, node IDs, and positions.')
       }
       validateNodes(args.nodes)
-      let bound: CanvasId | undefined
-      try {
-        bound = canvas.canvasForSession(agent.session.id)
-      } catch (error) {
-        throw canvasFailure(error)
-      }
-      const canvasId = requireCanvas(bound)
+      const canvasId = canvasForAgent(canvas, agent)
       const origin = {
         author: 'agent',
         sessionId: agent.session.id,
@@ -112,14 +109,9 @@ export function createCanvasAddNodesTool(canvas: CanvasWriter): ToolDefinition {
   })
 }
 
-function requireCanvas(canvasId: CanvasId | undefined): CanvasId {
-  if (canvasId !== undefined) return canvasId
-  throw new CanvasToolError('HUA_CANVAS_NOT_BOUND', 'This conversation has no main canvas. Open or select a conversation with a bound canvas, then call canvas_add_nodes again.')
-}
-
 /** Register the batched canvas action in every Agent's scoped tool registry. */
 export function apply(ctx: Context): void {
-  const tool = createCanvasAddNodesTool(ctx.canvas)
+  const tools = [createCanvasReadTool(ctx.canvas), createCanvasAddNodesTool(ctx.canvas), createCanvasUpdateNodeTool(ctx.canvas)]
   const registrations = new Map<Agent, () => void | Promise<void>>()
   ctx.effect(() => async () => {
     const disposals = [...registrations.values()]
@@ -128,7 +120,10 @@ export function apply(ctx: Context): void {
   }, 'hua-tool-canvas: Agent tool registrations')
   ctx.inject(['agents'], scoped => {
     scoped.on('agent/created', ({ agent }) => {
-      const dispose = agent.ctx.effect(() => agent.ctx.tools.register(tool), 'canvas_add_nodes: Agent tool')
+      const dispose = agent.ctx.effect(() => {
+        const unregister = tools.map(tool => agent.ctx.tools.register(tool))
+        return () => { for (const unregisterTool of unregister) unregisterTool() }
+      }, 'hua-tool-canvas: Agent tools')
       registrations.set(agent, dispose)
     })
     scoped.on('agent/disposed', ({ agent }) => {
@@ -143,11 +138,6 @@ export function apply(ctx: Context): void {
   })
 }
 
-function requireAgent(agent: Agent | undefined): Agent {
-  if (agent !== undefined) return agent
-  throw new CanvasToolError('HUA_CANVAS_AGENT_REQUIRED', 'Call canvas_add_nodes from an active Hua conversation so its main canvas can be resolved.')
-}
-
 function validateNodes(nodes: readonly { readonly title: string; readonly text: string }[]): void {
   if (nodes.length === 0) {
     throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one text node with a title and complete text.')
@@ -160,7 +150,7 @@ function validateNodes(nodes: readonly { readonly title: string; readonly text: 
 }
 
 function applyNodes(
-  canvas: CanvasWriter,
+  canvas: CanvasToolWriter,
   canvasId: CanvasId,
   nodes: readonly { readonly title: string; readonly text: string }[],
   origin: Extract<Parameters<CanvasService['apply']>[2], { author: 'agent' }>,
@@ -174,18 +164,6 @@ function applyNodes(
   } catch (error) {
     throw canvasFailure(error)
   }
-}
-
-function canvasFailure(error: unknown): CanvasToolError {
-  if (!(error instanceof CanvasError)) {
-    return new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Canvas unavailable. Check the canvas before retrying.', { cause: error })
-  }
-  const guidance = error.code === 'HUA_CANVAS_STORAGE_FAILED'
-    ? 'The canvas could not confirm this write. Read the canvas state before trying again.'
-    : error.code === 'HUA_CANVAS_NOT_FOUND'
-      ? 'The main canvas is no longer available. Open a conversation with an active canvas and try again.'
-      : 'The canvas rejected this batch. Correct the text-node content and submit the batch again.'
-  return new CanvasToolError(error.code, guidance, { cause: error })
 }
 
 function toToolResult(
