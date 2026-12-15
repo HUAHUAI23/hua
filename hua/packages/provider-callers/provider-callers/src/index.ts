@@ -30,6 +30,7 @@ export interface ProviderCallContext {
   readonly taskId?: GenTaskId
   /** Stable for the lifetime of one paid submission. */
   readonly submissionToken?: string
+  readonly providerTaskId?: string
   readonly signal?: AbortSignal
   readonly headers?: Readonly<Record<string, string>>
 }
@@ -38,6 +39,9 @@ export interface ProviderCallContext {
 export interface ProviderOutput {
   readonly url?: string
   readonly mediaObjectId?: string
+  /** Expiration of the download URL in Unix milliseconds. */
+  readonly expiresAt?: number
+  readonly bytes?: number
   readonly mimeType?: string
 }
 

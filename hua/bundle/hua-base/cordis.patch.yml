@@ -91,3 +91,6 @@
 
     - id: hua-generation-route
       name: '@hua/generation-route'
+
+    - id: hua-gen-tasks
+      name: '@hua/gen-tasks'
