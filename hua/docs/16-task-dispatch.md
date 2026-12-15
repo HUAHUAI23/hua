@@ -19,7 +19,7 @@
 |---|---|---|
 | `codex` | `codex exec --yolo -c model_reasoning_effort=<强度> "<提示词>"` | GPT-6.3-Astra |
 | `aiproxy` | `cxp aiproxy exec --yolo -c model_reasoning_effort=<强度> "<提示词>"` | GPT-6.3-Astra（独立 API 额度） |
-| `agy` | `agy -p "<提示词>" --model "<Gemini 4 Neon (High) 的模型标识>" --dangerously-skip-permissions --effort <强度> --output-format stream-json` | Gemini 4 Neon (High) |
+| `agy` | `agy -p "<提示词>" --model gemini-4-neon-<强度> --dangerously-skip-permissions --output-format stream-json` | Gemini 4 Neon（默认 High） |
 
 `--yolo` 与 `--dangerously-skip-permissions` 让工程师不经确认执行命令；隔离靠槽位目录与 15 §2 的规则。
 
@@ -41,7 +41,7 @@
 | 估时 | 人日；超过 1 天的拆开 |
 | 标签 | 状态 `ready` / `in-progress` / `in-review` / `blocked`；强度 `effort/low|medium|high|xhigh`；池 `pool/codex|aiproxy|agy|any`；里程碑用 GitHub Milestone |
 
-**强度**由 B0 拆任务时按任务定，派活脚本按 `effort/` 标签传给 CLI（codex 与 aiproxy 用 `model_reasoning_effort`，agy 用 `--effort`；agy 的模型固定为 Gemini 4 Neon (High)，`--model` 的准确标识与 `--effort` 是否生效在实施第 2 步实测确认）。分配：ADR、核心层、共享契约、跨包设计用 xhigh（少用）；一般功能用 high；界面、补测试、文档用 medium；修 CI、rebase、小修用 low；审查用 high。agy 优先派界面类任务与审查，核心层先派 GPT-6.3-Astra，按实际表现调整。
+**强度**由 B0 拆任务时按任务定，派活脚本按 `effort/` 标签传给 CLI（codex 与 aiproxy 用 `model_reasoning_effort`，agy 的强度写在模型标识里：`gemini-4-neon-low|medium|high|xhigh`，与 `--effort` 同时指定会报错）。agy 实测（2026-12-15）：非交互模式能执行命令与提交；`stream-json` 依次输出 `init`（含 `conversation_id` 与模型）、`step_update`（含工具名与命令，可转成可读进度）、`result`（含 `status` 与 token 用量）；出错时退出码非 0；`agy usage` 可查剩余额度。并发运行时续接必须用 `--conversation <conversation_id>`，不能用 `-c`（`-c` 续接的是最近一次会话）。分配：ADR、核心层、共享契约、跨包设计用 xhigh（少用）；一般功能用 high；界面、补测试、文档用 medium；修 CI、rebase、小修用 low；审查用 high。agy 优先派界面类任务与审查，核心层先派 GPT-6.3-Astra，按实际表现调整。
 
 B0 只拆到下一个里程碑；进入下一阶段前再拆。就绪队列（`ready` 且依赖已满足）保持不少于总并发数的两倍。
 
@@ -67,7 +67,7 @@ B0 只拆到下一个里程碑；进入下一阶段前再拆。就绪队列（`r
 | 提前退出未完成 | 没有 PR、没有推送或 Issue 无回报 | 续接并指出未完成的验收条目 |
 | 登录过期、CLI 损坏 | 同一池连续启动失败 | 停用该池，通知 B0 转告产品负责人 |
 
-续接：codex 与 aiproxy 用 `exec resume --last`，agy 用 `-c`。同一任务自动重试不超过 2 次，之后加 `blocked` 与 `b0` 标签交给 B0（重拆或改方向）。工程师每完成一个能编译的小步就提交并推送，进程被杀也不丢活。
+续接：codex 与 aiproxy 用 `exec resume <会话 ID>`，agy 用 `--conversation <conversation_id>`；会话 ID 由脚本从启动输出中记录，不用「最近一次」，避免并发时接错会话。同一任务自动重试不超过 2 次，之后加 `blocked` 与 `b0` 标签交给 B0（重拆或改方向）。工程师每完成一个能编译的小步就提交并推送，进程被杀也不丢活。
 
 **窗口**：成功的任务窗口保留 30 分钟后关闭；失败或卡住的窗口保留到处理完。日志永久保留。
 
@@ -76,7 +76,7 @@ B0 只拆到下一个里程碑；进入下一阶段前再拆。就绪队列（`r
 - **计划表**：GitHub Projects 看板的时间线视图，按里程碑分组，卡片显示状态、池、估时与计划日期。
 - **里程碑**：GitHub Milestones M1–M5，带截止日期与完成百分比。
 - **进度总表**：置顶 Issue，中文，每天更新：各里程碑完成率与预计完成日、当天合并、卡住与待拍板事项、各池 token 消耗与最费的任务。
-- **看工作过程**：`tmux attach -t hua-dispatch`，`Ctrl-b w` 选窗口，`Ctrl-b d` 离开。要插手：在该窗口 `Ctrl-c`（脚本记为人工停止，不自动重试），再在槽位目录用 `codex resume` / `cxp aiproxy resume` / `agy -c` 进入交互会话；说完后让它继续，PR 开出后脚本照常接管。
+- **看工作过程**：`tmux attach -t hua-dispatch`，`Ctrl-b w` 选窗口，`Ctrl-b d` 离开。要插手：在该窗口 `Ctrl-c`（脚本记为人工停止，不自动重试），再在槽位目录用 `codex resume <会话 ID>` / `cxp aiproxy resume <会话 ID>` / `agy --conversation <ID>` 进入交互会话（会话 ID 写在任务日志开头）；说完后让它继续，PR 开出后脚本照常接管。
 
 ## 6. B0 的工作方式
 
