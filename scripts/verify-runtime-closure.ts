@@ -1,12 +1,11 @@
 /**
- * Verify that the executable deploy manifest supplies every plugin referenced
- * by a shipped agent preset and every required workspace peer in its dependency
+ * Verify that the application manifest supplies every workspace peer in its dependency
  * graph. Frozen deployment preserves the locked peer graph; this check also
  * requires explicit workspace peers so omissions fail before plugin loading.
  */
 import { globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isCordisGroupEntry, loadCordisYaml, presetDefinitions } from './cordis-yaml.ts'
 
@@ -40,21 +39,21 @@ export interface RuntimeClosureResult {
 
 /**
  * Check that the runtime manifest contains every shipped-preset plugin and workspace peer.
- * @param root repository root containing the runtime manifest and shipped presets.
- * @param manifestPath runtime manifest path relative to {@link root}.
+ * @param root repository root containing the application manifest and shipped presets.
+ * @param manifestPath application manifest path relative to {@link root}.
  * @param includePresets whether this carrier includes the shipped application presets.
  * @returns the discovered preset count, reachable workspace package count, and violations.
  */
 export async function verifyRuntimeClosure(
   root: string,
-  manifestPath = 'python/sdk-runtime/package.json',
-  includePresets = true,
+  manifestPath = 'apps/desktop/package.json',
+  includePresets = false,
 ): Promise<RuntimeClosureResult> {
   const runtimeManifest = await loadManifest(resolve(root, manifestPath))
   const runtimeName = runtimeManifest.name ?? manifestPath
   const workspace = await loadWorkspacePackages(root)
   const runtimeDependencies = runtimeManifest.dependencies ?? {}
-  const platforms = includePresets ? await loadJson<RuntimePlatformManifest>(resolve(root, 'python/sdk-runtime/platforms.json')) : {}
+  const platforms = includePresets ? await loadJson<RuntimePlatformManifest>(resolve(root, dirname(manifestPath), 'platforms.json')) : {}
   const presetPaths = includePresets ? globSync(AGENT_PRESET_GLOB, { cwd: root }).sort() : []
   const targets = Object.keys(platforms).sort()
   const parents = new Map<string, string | undefined>()
@@ -68,7 +67,7 @@ export async function verifyRuntimeClosure(
 
   const failures: string[] = []
   if (includePresets && presetPaths.length === 0) failures.push(`no agent presets matched ${AGENT_PRESET_GLOB}`)
-  if (includePresets && targets.length === 0) failures.push('python/sdk-runtime/platforms.json defines no runtime targets')
+  if (includePresets && targets.length === 0) failures.push('runtime platform manifest defines no targets')
   failures.push(...await missingPresetPlugins(root, runtimeDependencies, presetPaths, targets))
   for (let index = 0; index < queue.length; index += 1) {
     const packageName = queue[index]
@@ -108,7 +107,7 @@ if (import.meta.main) {
   })
   const result = await verifyRuntimeClosure(root, values.manifest)
   if (result.failures.length > 0) {
-    console.error('verify-runtime-closure: preset plugins or required workspace peers are missing from python/sdk-runtime dependencies:')
+    console.error('verify-runtime-closure: preset plugins or workspace peers are missing from the application dependencies:')
     for (const failure of result.failures) console.error(`  ${failure}`)
     process.exitCode = 1
   } else {

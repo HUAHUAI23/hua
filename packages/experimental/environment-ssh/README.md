@@ -113,7 +113,7 @@ The provider contributes metadata and a transport; it implements no function-exe
 - [Environment registry](../environment/README.md) — execution and lifecycle semantics.
 - [SSH configuration provider](../environment-ssh-config/README.md) — multiple aliases using this provider.
 - [Local provider](../environment-local/README.md) — managed local execution.
-- [SSH provider family](../../ssh/README.md) — Session-wide filesystem and subprocess services.
+- SSH provider family — Session-wide filesystem and subprocess services.
 
 -----
 

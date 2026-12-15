@@ -25,7 +25,7 @@ Use one `subagent_oar` tool to choose a configured external agent for each stand
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this tool beside configured external providers, such as [OAR provider instances](../subagent-oar/README.md). Declare the tool and provider packages as dependencies of your composition.
+Mount this tool beside configured external providers, such as OAR provider instances. Declare the tool and provider packages as dependencies of your composition.
 
 ### When to choose it
 
@@ -68,7 +68,7 @@ The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-exper
 ## Further Exploration
 
 - [Subagent service](../../subagent/subagent/README.md) — provider registration and activation ownership.
-- [OAR provider](../subagent-oar/README.md) — native runtime setup and permission configuration.
+- OAR provider — native runtime setup and permission configuration.
 - [Subagent subsystem](../../../docs/subsystems/subagent.md) — parent completion notices and retained results.
 
 -----

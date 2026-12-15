@@ -44,7 +44,7 @@ describe('workspace dependency ranges', () => {
 
   describe.each([
     '.', 'packages/core/probe', 'packages/experimental/probe', 'apps/cli', 'apps/web',
-    'apps/desktop', 'apps/desktop-host', 'benchmarks', 'website', 'python/sdk-runtime', 'tools/probe',
+    'apps/desktop', 'apps/desktop-host', 'benchmarks', 'tools/probe',
     'vendor/loader', 'native/system', 'native/system/packages/entry',
   ])('consumer %s', (dir) => {
     it.each(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const)(
@@ -87,10 +87,10 @@ describe('workspace manifest discovery', () => {
   it('checks root, app, runtime, tooling, and newly declared members while honoring exclusions', () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-workspace-ranges-'))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
-    const consumers = ['.', 'apps/cli', 'apps/web', 'apps/desktop', 'apps/desktop-host', 'benchmarks', 'website', 'python/sdk-runtime', 'tools/probe']
+    const consumers = ['.', 'apps/cli', 'apps/web', 'apps/desktop', 'apps/desktop-host', 'benchmarks', 'tools/probe']
     writeFileSync(join(root, 'pnpm-workspace.yaml'), [
       'packages:', '  - packages/*/*', '  - apps/*', '  - apps/cli', '  - benchmarks',
-      '  - website', '  - python/sdk-runtime', '  - tools/*', '  - "!tools/excluded"',
+      '  - tools/*', '  - "!tools/excluded"',
     ].join('\n'))
     for (const dir of [...consumers, 'tools/excluded', 'unlisted/probe', 'packages/core/runtime']) {
       mkdirSync(join(root, dir), { recursive: true })
@@ -248,7 +248,7 @@ describe('experimental workspace constraints', () => {
     ])
   })
 
-  it('allows development and experimental consumers but rejects the Python release runtime', () => {
+  it('allows development and experimental consumers but rejects published app dependencies', () => {
     const manifests: WorkspaceManifest[] = [experimental, {
       dir: 'packages/core/test-only',
       manifest: {
@@ -262,15 +262,15 @@ describe('experimental workspace constraints', () => {
         dependencies: { '@deepseek-ai/dsh-experimental-prototype': 'workspace:^' },
       },
     }, {
-      dir: 'python/sdk-runtime',
+      dir: 'apps/desktop-helper',
       manifest: {
-        name: '@deepseek-ai/dsh-python-runtime',
+        name: '@deepseek-ai/dsh-desktop-helper',
         dependencies: { '@deepseek-ai/dsh-experimental-prototype': 'workspace:^' },
       },
     }]
 
     expect(checkExperimentalDependencyIsolation(manifests)).toEqual([
-      '@deepseek-ai/dsh-python-runtime: dependencies.@deepseek-ai/dsh-experimental-prototype must not reference an experimental package',
+      '@deepseek-ai/dsh-desktop-helper: dependencies.@deepseek-ai/dsh-experimental-prototype must not reference an experimental package',
     ])
   })
 })
@@ -475,7 +475,7 @@ describe('package payload constraints', () => {
     },
   )
 
-  it.each(['apps/plugin-market-generator', 'apps/desktop-publisher'])('exempts private tool %s from release rules in its own directory only', (dir) => {
+  it.each(['apps/desktop-publisher'])('exempts private tool %s from release rules in its own directory only', (dir) => {
     const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
     expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
     expect(checkWorkspaceManifest({ dir: 'apps/other-tool', manifest })).not.toEqual([])
@@ -690,24 +690,6 @@ it('requires the standalone shortcut protocol and rejects unrelated runtime file
     ['lib/index.js', 'lib/client.js', 'lib/protocol.js', 'lib/extra.js', 'lib/types/**/*.d.ts'],
   ]) {
     expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
-      .toEqual([expect.stringContaining('package.json files must be')])
-  }
-})
-
-it('requires the OAR license while rejecting unrelated payload files', () => {
-  const dir = 'packages/experimental/subagent-oar'
-  const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-  const files = [
-    'icon.svg', 'locale/*.json', 'lib/index.js',
-    'LICENSE-OAR', 'lib/types/**/*.d.ts', 'lib/types/**/*.d.ts.map', 'lib/**/*.js.map', 'src',
-  ]
-  expect(expectedDshPackageFiles(manifest)).toEqual(files)
-  expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-  for (const invalidFiles of [
-    files.filter(file => file !== 'LICENSE-OAR'),
-    [...files, 'lib/unrelated.js'],
-  ]) {
-    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files: invalidFiles } }))
       .toEqual([expect.stringContaining('package.json files must be')])
   }
 })

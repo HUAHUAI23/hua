@@ -10,7 +10,7 @@ A chat participant who wants to cancel a running turn or reset a conversation ne
 
 ## Decision
 
-The [`@deepseek-ai/dsh-experimental-im-session-commands`](../../../../packages/experimental/im-session-commands/README.md) plugin registers on the `im/message` waterfall with `{ prepend: true }`, ahead of routing strategies. When an addressed message starts with a recognized slash command (`/stop`, `/clear`, `/new`, `/status`, `/help`, or a configured `passthrough` command name registered in `ctx.commands`), the plugin executes the command, replies in the chat with `event.reply`, and returns `handled by session-commands` so no routing strategy delivers the message to an agent.
+The `@deepseek-ai/dsh-experimental-im-session-commands` plugin registers on the `im/message` waterfall with `{ prepend: true }`, ahead of routing strategies. When an addressed message starts with a recognized slash command (`/stop`, `/clear`, `/new`, `/status`, `/help`, or a configured `passthrough` command name registered in `ctx.commands`), the plugin executes the command, replies in the chat with `event.reply`, and returns `handled by session-commands` so no routing strategy delivers the message to an agent.
 
 Intake strips leading self-mentions (`@bot`) before parsing `/name` and `rawInput`. `session-commands` acts only when `message.addressed` is `true` (direct chats, or group messages that mention the bot), passing unaddressed group messages and unknown command names to `next()`.
 

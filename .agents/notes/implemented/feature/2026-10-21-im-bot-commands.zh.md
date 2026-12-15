@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-[`@deepseek-ai/dsh-experimental-im-session-commands`](../../../../packages/experimental/im-session-commands/README.zh.md) 插件以 `{ prepend: true }` 注册在 `im/message` 事件链最前端，先于所有路由策略运行。当提及机器人的消息以受支持的斜杠命令（`/stop`、`/clear`、`/new`、`/status`、`/help`，或已在 `ctx.commands` 中注册的 `passthrough` 命令名）开头时，插件直接执行该命令，通过 `event.reply` 在聊天中回复，并返回 `handled by session-commands`，使后续路由策略不会将该消息交给模型。
+`@deepseek-ai/dsh-experimental-im-session-commands` 插件以 `{ prepend: true }` 注册在 `im/message` 事件链最前端，先于所有路由策略运行。当提及机器人的消息以受支持的斜杠命令（`/stop`、`/clear`、`/new`、`/status`、`/help`，或已在 `ctx.commands` 中注册的 `passthrough` 命令名）开头时，插件直接执行该命令，通过 `event.reply` 在聊天中回复，并返回 `handled by session-commands`，使后续路由策略不会将该消息交给模型。
 
 接收层在解析 `/name` 与 `rawInput` 前会先去除消息开头的机器人自身提及（`@bot`）。`session-commands` 仅在 `message.addressed` 为 `true`（单聊消息，或提及了机器人的群聊消息）时生效，将未提及机器人的群消息与未知命令名通过 `next()` 向后传递。
 

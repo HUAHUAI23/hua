@@ -17,5 +17,3 @@
       name: './examples/replay-theater/index.ts'
     - id: claude-code-mod-token-weather
       name: './examples/token-weather/index.ts'
-    - id: client-ui-claude-code-mods
-      name: '../client-ui-claude-code-mods/src/index.ts'

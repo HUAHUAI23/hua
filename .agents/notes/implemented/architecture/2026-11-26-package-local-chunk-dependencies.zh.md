@@ -45,5 +45,5 @@ Status: implemented
 
 - [chunk-deps.client.spec.ts](../../../../packages/client/modules/tests/chunk-deps.client.spec.ts) 覆盖逐层到达、带提示时一轮下载、由同一脚本登记或在预加载登记后补齐的入口依赖、分片下载期间失效导致的入口到达重启、共用与成环的依赖、带或不带提示时的失败链、提示中无登记依赖的分片下载失败、失效后重新开始、重试前等待旧代次的提示下载及失败依赖的同批到达全部结束、失效后重新执行入口脚本、被拒绝的 `deps` 项，以及同步请求未登记分片。
 - [client-bundle-chunk-deps.client.spec.ts](../../../../scripts/client-bundle-chunk-deps.client.spec.ts) 构建一个入口与懒加载分片共用模块和 CommonJS 包的夹具，断言被移入的登记、被删除的文件、登记信息里的 `deps`、提示、对入口携带分片的动态导入保持同步形式以及偏移后的 map，拒绝静态或动态导入入口的分片，并用真实模块系统运行写出的产物。
-- [lazy-chunks.spec.ts](../../../../packages/experimental/webworker-packer/tests/lazy-chunks.spec.ts) 把带提示的分片移出 WebWorker 基础镜像。
+- lazy-chunks.spec.ts 把带提示的分片移出 WebWorker 基础镜像。
 - [publint-all.spec.ts](../../../../scripts/publint-all.spec.ts) 接受 factory 中由入口文件登记过的分片请求，拒绝只有分片文件登记、无处提供、或来自 ESM import 及 factory 之外代码的请求。

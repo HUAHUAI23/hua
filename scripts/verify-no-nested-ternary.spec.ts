@@ -197,7 +197,7 @@ describe('nested conditional source discovery', () => {
       'packages/example/src/input.ts',
       'apps/example/input.tsx',
       'scripts/input.mts',
-      'website/input.cts',
+      'apps/example/input.cts',
       'packages/example/tests/input.js',
       'scripts/input.mjs',
       'config.ts',

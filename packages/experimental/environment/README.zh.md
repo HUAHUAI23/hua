@@ -168,7 +168,7 @@ export function apply(ctx: Context): void {
 - [SSH 提供方](../environment-ssh/README.zh.md) — 单个配置的目标机器。
 - [SSH 配置提供方](../environment-ssh-config/README.zh.md) — 具体的 OpenSSH 别名。
 - [本地提供方](../environment-local/README.zh.md) — 受管理的本地执行进程。
-- [SSH 文件系统与进程提供方](../../ssh/README.zh.md) — 替换整个 Session 的执行提供方。
+- SSH 文件系统与进程提供方 — 替换整个 Session 的执行提供方。
 
 -----
 

@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-按规则接纳 IM 聊天，为每条入库消息分配聊天内递增序号，并通过 `im/message` 事件链将消息派发给已挂载的插件，由插件将消息路由到托管的 agent 会话。本包负责管理会话记录、聊天绑定、持久化收件箱投递、发送回执、消息格式化、历史查询、`im_*` 工具，以及供输出渲染器使用的单轮活动快照；还可为每条接纳规则配置分派会话，用于处理未被任何路由插件接手但提及了机器人的消息。完整部署请使用 [IM profile](../im-bundle/README.zh.md)，自定义组装 IM 自动化时也可直接挂载本包。
+按规则接纳 IM 聊天，为每条入库消息分配聊天内递增序号，并通过 `im/message` 事件链将消息派发给已挂载的插件，由插件将消息路由到托管的 agent 会话。本包负责管理会话记录、聊天绑定、持久化收件箱投递、发送回执、消息格式化、历史查询、`im_*` 工具，以及供输出渲染器使用的单轮活动快照；还可为每条接纳规则配置分派会话，用于处理未被任何路由插件接手但提及了机器人的消息。完整部署请使用 IM profile，自定义组装 IM 自动化时也可直接挂载本包。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用方式
 
-[IM 组合包](../im-bundle/README.zh.md) 把 `@deepseek-ai/dsh-im`、[`session-commands`](../im-session-commands/README.zh.md) 以及 [IM 接入](../im-connector/README.zh.md)和它的飞书/Lark 与 QQ 平台加入已有的 profile，持久化、agent 预设与上下文压缩由该 profile 的 base 层提供；每个 IM 接入机器人都提供自己的接纳规则与分派会话。在自定义组合中挂载 `@deepseek-ai/dsh-im` 时，需同时挂载通过 `ctx.im.sources.provide` 提供接纳规则的插件，并挂载至少一个监听 `im/message` 的插件或为规则指定分派会话（`dispatch`）；若两者都未配置，被接纳的消息只会入库并标记为 `ignored`，不会触发任何 agent。
+IM 组合包 把 `@deepseek-ai/dsh-im`、`session-commands` 以及 IM 接入和它的飞书/Lark 与 QQ 平台加入已有的 profile，持久化、agent 预设与上下文压缩由该 profile 的 base 层提供；每个 IM 接入机器人都提供自己的接纳规则与分派会话。在自定义组合中挂载 `@deepseek-ai/dsh-im` 时，需同时挂载通过 `ctx.im.sources.provide` 提供接纳规则的插件，并挂载至少一个监听 `im/message` 的插件或为规则指定分派会话（`dispatch`）；若两者都未配置，被接纳的消息只会入库并标记为 `ignored`，不会触发任何 agent。
 
 ### 各包职责划分
 
@@ -37,7 +37,7 @@ kind: "package-reference"
 | 托管会话（`im_sessions`）、消息发送（`im_receipts`）、格式化、历史查询 | `@deepseek-ai/dsh-im` |
 | 轮次活动跟踪（`im/activity`）与输出渲染器注册表（`ctx.im.outputs`） | `@deepseek-ai/dsh-im` |
 | `im_read`、`im_history`、`im_members`、`im_read_image`、`im_read_file`、`im_send`、`im_reply`、`im_send_file` | `@deepseek-ai/dsh-im`（当 `tools` 与 `systemPrompt` 存在时注册） |
-| 聊天斜杠命令（`/stop`、`/clear`、`/new`、`/status`、`/help` 及透传命令） | [`session-commands`](../im-session-commands/README.zh.md) |
+| 聊天斜杠命令（`/stop`、`/clear`、`/new`、`/status`、`/help` 及透传命令） | `session-commands` |
 | 平台协议、元素规范化、模式选择与平台传输适配器 | `@deepseek-ai/cordis-plugin-im-core` 及飞书/QQ 适配器 |
 
 ### 来源与接纳规则
@@ -144,7 +144,7 @@ kind: "package-reference"
 
 ### 插件层
 
-`im/message` 是一条按顺序执行的 Cordis 事件链。使用 `{ prepend: true }` 注册的插件（如 [`session-commands`](../im-session-commands/README.zh.md)）在其他监听器之前运行，使 `/stop`、`/clear` 等命令直接执行而不会变成模型输入。部署自行挂载的路由插件按常规顺序注册，遇到不属于自己处理范围的消息时调用 `next()` 向后传递；若所有插件都未接手，则交由其规则的分派会话（若已配置）处理，否则返回 `{ kind: 'ignored' }`。
+`im/message` 是一条按顺序执行的 Cordis 事件链。使用 `{ prepend: true }` 注册的插件（如 `session-commands`）在其他监听器之前运行，使 `/stop`、`/clear` 等命令直接执行而不会变成模型输入。部署自行挂载的路由插件按常规顺序注册，遇到不属于自己处理范围的消息时调用 `next()` 向后传递；若所有插件都未接手，则交由其规则的分派会话（若已配置）处理，否则返回 `{ kind: 'ignored' }`。
 
 在 `@deepseek-ai/dsh-im` 之下，`@deepseek-ai/cordis-plugin-im-core` 与 `@deepseek-ai/satori-element` 提供元素模型、渲染器用来适配内容的 `<fallback>` 备选、模式选择、降级计分、资源上传准备与流式调度，飞书与 QQ 适配器则负责具体平台模式的实现。
 
@@ -183,7 +183,7 @@ kind: "package-reference"
 ## 进一步阅读
 
 - [IM 子系统](../../../docs/subsystems/im.zh.md) — 公开类型、存储域与 Cordis API 目录。
-- [IM 组合包](../im-bundle/README.zh.md) — 安装方式、创建机器人与组合包条目。
+- IM 组合包 — 安装方式、创建机器人与组合包条目。
 - [系统架构](../../../docs/architecture.zh.md) — profile 组装与 agent 生命周期。
 
 -----
@@ -289,7 +289,7 @@ You are the IM session of a bot: you receive every message that addresses the bo
 - **规则的 `writable` 只约束会话发起的发送** — 不携带会话的发送（事件的 `reply`/`send`、会话命令插件的应答）只受聊天是否被接纳约束，不受绑定约束，因此只读聊天仍会收到命令回复。
 - **分派会话用同一份历史服务其规则的所有聊天** — 该规则接纳的任一发送者的命令都会作用于该共享会话，其工具结果对所有聊天可见；请限制规则的 `users`，并通过 `dispatch.restrict` 收回不应跨聊天生效的工具。
 - **监听器必须自行保证幂等键** — 监听器抛错会让消息保持 `pending` 并在后续重试；插件在投递或发送时必须传入稳定的幂等 id，否则重试时会重复执行。
-- **在适配器连接之后才提供的规则会错过它最先收到的消息** — 启动等待期（`sourceWaitMs`）内，宿主会保留规则尚未提供的待派发消息，但在任何规则接纳其聊天之前到达的帧会被记为未接纳并向平台 ACK，平台不会再次投递。若插件为一个并非由它自己启动的适配器条目提供规则，必须在该适配器连接之前提供；[IM 接入服务](../im-connector/README.zh.md)会在启动任何适配器之前提供全部规则。
+- **在适配器连接之后才提供的规则会错过它最先收到的消息** — 启动等待期（`sourceWaitMs`）内，宿主会保留规则尚未提供的待派发消息，但在任何规则接纳其聊天之前到达的帧会被记为未接纳并向平台 ACK，平台不会再次投递。若插件为一个并非由它自己启动的适配器条目提供规则，必须在该适配器连接之前提供；IM 接入服务会在启动任何适配器之前提供全部规则。
 - **平台 ACK 不代表模型处理完成** — 接收层在消息记录持久化后立即向平台返回 ACK，模型的轮次推理与工具调用在后台异步进行。
 - **恢复投递需线性扫描会话日志** — 核对待恢复投递是否已写入收件箱时，需要读取目标会话的日志事件。
 - **有限保留策略不是历史归档** — 已完成的消息在超过 `retentionMs` 或超出每聊 `maxRecords` 上限时会被清理，事件摘要在超过 `retentionMs` 后过期，不提供自动归档导出。

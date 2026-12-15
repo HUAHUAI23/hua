@@ -168,7 +168,7 @@ Requests have per-peer identifiers and cancellation accounting. A request cancel
 - [SSH provider](../environment-ssh/README.md) — one configured destination.
 - [SSH config provider](../environment-ssh-config/README.md) — concrete OpenSSH aliases.
 - [Local provider](../environment-local/README.md) — a managed local execution process.
-- [SSH filesystem/process providers](../../ssh/README.md) — Session-wide execution-provider replacement.
+- SSH filesystem/process providers — Session-wide execution-provider replacement.
 
 -----
 

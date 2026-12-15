@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/storage.md
 /storage:
-  en: ca316310c10348c3
-  zh: 066885a031d283cc
+  en: e0d351073b20a60c
+  zh: 1900fd944ed70fc2
 /storage/the-hub-ctx-storage:
   en: b11e06e7c0e0fd13
   zh: 4585f26ff416cb41
 /storage/the-backend-contract:
-  en: 50afeec4e9fd3e08
-  zh: e8d2892c83ad3441
+  en: 3ec9d71f6b38fb68
+  zh: 49f62c2bc2120c82
 /storage/declaring-a-domain:
   en: fa4613279da360c5
   zh: 09e7a7d63bd1774a
 /storage/domain-versioning:
-  en: 37e40cc29f3bb898
-  zh: bbd55e732bd4b83b
+  en: 69be6db3b3bee14a
+  zh: 94444c40a32ce355
 /storage/the-open-domain:
   en: c0787f6a496b4c46
   zh: f219b16ec96d6cb6

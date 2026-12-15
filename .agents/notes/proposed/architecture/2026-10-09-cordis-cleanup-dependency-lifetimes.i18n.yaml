@@ -18,14 +18,14 @@
   en: 347916370af3b6b2
   zh: 39b1da819efc1ef9
 /agent-note-keep-cleanup-dependencies-usable-until-consumers-finish/p0-findings/storage-closes-before-schedule-commits-accepted-delivery:
-  en: 8a9578bbc700c0bf
-  zh: 8ee46e5ef1cf3972
+  en: 4cde714c5d594c66
+  zh: 6459392ff46477ea
 /agent-note-keep-cleanup-dependencies-usable-until-consumers-finish/p0-findings/authorization-loses-required-observation-or-an-accepted-credential-write:
   en: 0532e871788d6ef7
   zh: 75131f43216bd05f
 /agent-note-keep-cleanup-dependencies-usable-until-consumers-finish/p0-findings/ssh-disables-cleanup-requests-before-dependent-process-cleanup-finishes:
-  en: 85fb2b564bc40230
-  zh: 97c3e794124f8044
+  en: f4afa7ab1fb18c15
+  zh: 9c604d989f1fee50
 /agent-note-keep-cleanup-dependencies-usable-until-consumers-finish/p0-findings/windows-sandbox-releases-temporary-process-resources-during-consumer-cleanup:
   en: faa50d48dca589c5
   zh: a9e651ccff96ae31

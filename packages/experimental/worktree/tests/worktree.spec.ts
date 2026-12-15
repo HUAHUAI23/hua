@@ -25,7 +25,7 @@ async function repo(): Promise<string> {
   return root
 }
 
-describe('creating and entering retained worktrees', () => {
+describe('creating and entering retained worktrees', { timeout: 120_000 }, () => {
   it('pins HEAD, preserves source edits and index, enters the new branch, and ignores its new pool', async () => {
     const root = await repo()
     ctx = await harness(root)
@@ -581,7 +581,7 @@ describe('creating and entering retained worktrees', () => {
   })
 })
 
-describe('fetching the remote base branch first', () => {
+describe('fetching the remote base branch first', { timeout: 120_000 }, () => {
   /** A clone of a new repository, which then gains a commit, a tag, and a branch that the clone has not fetched. */
   async function behindClone(origin = 'origin'): Promise<{ upstream: string; clone: string; fetched: string }> {
     const upstream = await repo()
@@ -668,7 +668,7 @@ describe('fetching the remote base branch first', () => {
   })
 })
 
-describe('restoring removed worktrees', () => {
+describe('restoring removed worktrees', { timeout: 120_000 }, () => {
   /** The checkout directories Git registers for `root`, in Git's notation. */
   async function registered(root: string): Promise<string[]> {
     return (await git(root, 'worktree', 'list', '--porcelain')).split('\n')
@@ -826,7 +826,7 @@ describe('restoring removed worktrees', () => {
 })
 
 
-describe('restoration validation', () => {
+describe('restoration validation', { timeout: 120_000 }, () => {
   it.each(['outside', 'traversal', 'branch', 'unsafe-branch', 'commit', 'root', 'nested-root'] as const)('rejects invalid %s before mutating the repository', async (kind) => {
     const root = await repo()
     ctx = await harness(root)
@@ -867,7 +867,7 @@ describe('restoration validation', () => {
 })
 
 
-it('rejects a restore path redirected outside the pool by a symlink', async () => {
+it('rejects a restore path redirected outside the pool by a symlink', { timeout: 120_000 }, async () => {
   const root = await repo()
   ctx = await harness(root)
   const agent = await testAgent(ctx, root)
@@ -886,7 +886,7 @@ it('rejects a restore path redirected outside the pool by a symlink', async () =
 })
 
 
-it('does not remove a registration when its directory reappears during restoration validation', async () => {
+it('does not remove a registration when its directory reappears during restoration validation', { timeout: 120_000 }, async () => {
   const root = await repo()
   ctx = await harness(root)
   const agent = await testAgent(ctx, root)

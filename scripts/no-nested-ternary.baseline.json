@@ -1,14 +1,4 @@
 {
-  ".github/issue-management/policy.test.mjs": {
-    "f779ef0ca7d42717705a2c8c77877bea3c4b0664bf6597d2d250b58c0b2d2395": 1
-  },
-  ".github/review-ownership/check-approval.test.mjs": {
-    "2305804952a13cff9d19f106bb5945502fe354f41c090e9167bbbdd8f7767c88": 1
-  },
-  ".github/review-ownership/publish-approval.mjs": {
-    "050a7343115f2fc761d9dea965a1464258ed3ded5aeb560426f52da68f8d3ca2": 1,
-    "e11c3095581b5515e68283fca9fbfee46b7100787c59ee844011520262d7480a": 1
-  },
   "apps/cli/tests/github-webhook-real.e2e.ts": {
     "3a3a0deaef172f512ed1315840bdc0126c326c2a13aa87b869aa2e3da7801e66": 1
   },
@@ -206,20 +196,6 @@
   },
   "apps/desktop/tests/windows-signing-concurrency.perf.ts": {
     "7829bd690e73a8c9ec9e1e4eaf0cac09f6b3c5d4f011991beb9588e02eb14ea9": 1
-  },
-  "apps/plugin-market-generator/src/generate.ts": {
-    "73a6ac2f962338b9a0909c438b4456f9bd5038dcdb2a6fe7d8f1828f329491df": 1
-  },
-  "apps/plugin-market-generator/src/metadata.ts": {
-    "82bed8cb308dc8de30542dd092f08309df0e8dae949a41de6cff66410cdf5d4c": 1,
-    "9a36e6b0d3281b22c0f392cdb9f2d1c51dab487db96e639ebd03142aa67fecb8": 1
-  },
-  "apps/plugin-market-generator/src/packages.ts": {
-    "8257d45791c8a8ff296d26e047a67c9c5d7d2ac10cc1efd06ea0e0959adf40d5": 1,
-    "9fdd7748567c2fabfacf0e2240150dbf4184b92b881c32d9796ebc635332845f": 1
-  },
-  "apps/plugin-market-generator/tests/metrics.spec.ts": {
-    "0016106a13c3782e3ecf25c2d24ed63e3abc9911a486347a2b9f72e503287ec7": 1
   },
   "apps/web/stress-tests/reasoning-chunks.stress.ts": {
     "1776719f09f0da74ae3eecb57a5ea9504c6f83c75549cf7aa1ac3115b8ec1b97": 1
@@ -1969,12 +1945,6 @@
   "packages/experimental/client-ui-office-frame-forwarding/tests/viewport-sizing.client.spec.tsx": {
     "c81646d56dfce2a9f44a5927e722120667750f79d1b7c01862b2d8e490e47586": 1
   },
-  "packages/experimental/client-ui-sidechat/src/client/views.tsx": {
-    "e4388a429e389c2bbc7a982904c0b0519d2fb9e70e9c7f30d0fceb6aa084376f": 1
-  },
-  "packages/experimental/client-ui-sidechat/tests/section.client.spec.tsx": {
-    "f3016505b2b208481c80aa0ac7a4fbd7b5a0febce4318d6669c8a92f2f4dcd8f": 1
-  },
   "packages/experimental/client-ui-stats/src/client/stats-event.ts": {
     "0594a9c6896503e86c4d687240f072eb91e49adc0d56c9f3d1322821d3a57132": 1
   },
@@ -2025,10 +1995,6 @@
   },
   "packages/experimental/client-ui-voice-input/tests/preparation.client.spec.tsx": {
     "a8383d7849abb6d8a105a105f5635087afaa27799fe8e2b62f60ccde0972523f": 1
-  },
-  "packages/experimental/computer-use-cua-driver-mcp/tests/composition.spec.ts": {
-    "2509b52d356c27b951f4171d06a0a880cb00ef2ba4c6da20d7d818b10c61d1e2": 1,
-    "3c18f176689dca468962c4e9a6aa9f02266ba76d3613b1efe0fd7cacb332e5d7": 1
   },
   "packages/experimental/cua-macos/src/recent-activity.ts": {
     "ca19d366c4900e9e2cd5eb775a59e8716a820759f8ec581ff8118d70e46b1213": 1
@@ -2360,10 +2326,6 @@
   "packages/experimental/speech-to-text-sensevoice/tests/installer.spec.ts": {
     "f08f31ec2e0e52306cce6c42778b0280519f78acf727f9aad4c1e30bcab2e7d9": 1
   },
-  "packages/experimental/subagent-oar/tests/subagent-oar.spec.ts": {
-    "0b3aceb898b8bca50f25a608f5e9815575643504223a12efae2ad3f525b0e801": 1,
-    "612978ac93dc4c79cde3450d4f67749fcd6d13124fdc0a0d8d35c22182b81898": 1
-  },
   "packages/experimental/terminal-panel/src/tools.ts": {
     "372f2f7e2a2eac9a41b6eed360011c083ff54d6e973efa1c77bf6fd609b767e3": 1
   },
@@ -2472,52 +2434,6 @@
   },
   "packages/experimental/translator/tests/storage-fixture.ts": {
     "8b3d05fbc4371a19d5bd51dd3db3b898a1a5898c4dd21a82a5a7012b4aed25d6": 1
-  },
-  "packages/experimental/webworker-packer/tests/preview.spec.ts": {
-    "12997d480a73c66132b90f42bca69e2f644bb5f06733067a8f811ff43a73dd28": 1,
-    "1b65f200327c88e4944581255a8a5b9ff13588c85832927e3f951f94952570d6": 1
-  },
-  "packages/experimental/webworker-runtime/src/node/builtin_modules/implemented/fs-watch.ts": {
-    "59dfb156dc8a3eb354bee907b171ec8e4bdfd7a2649de547316b75ad7f7e0bf1": 1,
-    "bd7dcf2288763bbbdd878cb4bf16b15302de301255d9611f8e1c06fd8658594e": 1
-  },
-  "packages/experimental/webworker-runtime/src/node/builtin_modules/implemented/fs.ts": {
-    "22ceda2e3383922b5d38c73cb765d76a6637d43e92f7a07411bd5c1ac2d4fcfe": 1,
-    "e1891e95455ae9a9e2aed231c7e500d89df300a559cbd52a65e6ed23d79a036b": 2
-  },
-  "packages/experimental/webworker-runtime/src/node/builtin_modules/implemented/path.ts": {
-    "585229eecd9ca5c4b7ed94951c9eb828e819ec44482a978e1ec4af6a29f29eea": 1,
-    "76f35c695332767aaf64c0741acfdbfba46f29e7ad229dac009af08731f02bc5": 1
-  },
-  "packages/experimental/webworker-runtime/src/package-assets.ts": {
-    "b39cb75dd405085ef95467ad799125c01654f60479519a4cc762f1506f09dfc5": 1
-  },
-  "packages/experimental/webworker-runtime/src/shell/fs-access.ts": {
-    "0e0afba21166b17b0ea676c3e3aa90035504c68d7031812499851f82836ff668": 1,
-    "5384e85d49ce43152f139781e52d0e21969d7041027775b6745e95aa05e3eb65": 1,
-    "6375392f4c1ea9864591e65eca352a4dc056d6d87f5a087ad3839bc6dbc33301": 1,
-    "6db6f326436cfd3b3b68ef9dfb184ac5f400123b18d2a1c2f11585e1314be14c": 1,
-    "940088dd3bbe9cd3569bd08f25122db8c0986f3bf4d93d4ce6f627e550492437": 1
-  },
-  "packages/experimental/webworker-runtime/src/shell/interpret.ts": {
-    "e4be6e1cc7b254343ee11fe6df0db340f1cc70f29cf098a0360bc17777749c79": 1
-  },
-  "packages/experimental/webworker-runtime/src/shell/programs/builtins.ts": {
-    "0ba0d4d0ad232e68ccbfe072d047c3b1e00a3f607e0506754c7db9141ba0fc92": 1,
-    "c6b1eb11ee83d6cb98451a3ccc5d16517fd759b3fb37d27ade793ea36affd5c9": 1
-  },
-  "packages/experimental/webworker-runtime/src/shell/programs/text.ts": {
-    "52aa97fb3e0c155ae3c827ee32ce0dc2350fc94bf392b8493b6c40c845218d2b": 1,
-    "76b1ae71385a799fec32596431c5f00a9c0f319bfbe89268502c02d0f6419384": 1,
-    "a63f3d5d338d66c1cfa5bb11e654a482ef58ddbf2602f8b54a6d6e2ddf8c9e62": 1
-  },
-  "packages/experimental/webworker-runtime/src/storage/memory.ts": {
-    "05e1d4192ff559d85bd6d00d0c2fc079040e34dd839139160007209e6016854a": 1,
-    "1f50ba01d3c00dd10fdb36f160ca765dfb315bfc0c517ff0ec31fc562a72f1a0": 1,
-    "296e1c73698213fc7224e6b72e7cf98bc8ae1d35d99476c5840c334bcc9a6b3e": 1
-  },
-  "packages/experimental/webworker-runtime/src/transport/synthetic-http.ts": {
-    "7d0a4ad2e24ceac285363e8d858ffd874408e3a585fd57e2ac715897bc3c74fe": 1
   },
   "packages/extensions/cordis-client-runner/src/client/inspect-registry.ts": {
     "9d24d0a77684e70f18316b735f04737c02e6b1ea94a2610c8b7e11a8933d2767": 1
@@ -2939,30 +2855,14 @@
     "68e886be4714a5e1a84486c9e5db440ebbf450fd95729b307d8eb22219da915c": 1,
     "f07773de54a2364a0990dbceb86636790024fd387eb4fe4e54458cc4899635d5": 1
   },
-  "packages/ssh/ssh/src/helper-processes.ts": {
-    "e7357e9263b90cd2d4b50a87274b63a1f70c42726cde5e43c15acf21e37cbd93": 1
-  },
-  "packages/ssh/ssh/src/helper.ts": {
-    "372f2f7e2a2eac9a41b6eed360011c083ff54d6e973efa1c77bf6fd609b767e3": 1,
-    "c83bd9ffa20de567eec57b9dad02a08c1a6001a8654179cd28a7e862fe651f13": 1
-  },
-  "packages/ssh/ssh/src/index.ts": {
-    "1da882965fb4762bb9483cea29fb3c0808f5c36745d59b5374d30bbf87ff41c9": 1
-  },
   "packages/storage/storage-domain/src/index.ts": {
     "e4b486017de45a98f7ae770d4e8d27e56079400979e4d4a6ed1a7e7c98e85561": 1
   },
   "packages/storage/storage/tests/contract.ts": {
     "6695671456872194ba5d6804f68bf4accf19a869ba9c16d6b48d2462b7cae15a": 1
   },
-  "packages/subagent/subagent-acp/src/run.ts": {
-    "b735fa287534ccdd228a2e360d42092fed19614dca29934a2c90c220cc993c1c": 1
-  },
   "packages/subagent/subagent-codex/src/run.ts": {
     "5978b4164e446b44163468407042be8069807cf71a55857047e1159a71aeaf60": 1
-  },
-  "packages/subagent/subagent-dsh-sdk/src/run.ts": {
-    "7b6aff0d9094a2e725f27c568ac3caafd8cc499086400620470a31f85594144e": 1
   },
   "packages/subagent/subagent/src/continuation-messages.ts": {
     "f091b395c80038338702aef28d4628be97072f23020cfdce591fd089c14b353b": 1
@@ -3105,14 +3005,6 @@
   "packages/workflow/workflow-ptc/src/host.ts": {
     "1a2e4a1cdac549ab1cb0835396e94edbd2ecfbe95cfe83b14d4f08fe71633139": 1
   },
-  "python/sdk-runtime/runtime-bootstrap.mjs": {
-    "a8383d7849abb6d8a105a105f5635087afaa27799fe8e2b62f60ccde0972523f": 1
-  },
-  "scripts/build-exe-for-python-sdk.ts": {
-    "511c8e996cb757b2ff8e7b46037f2e630c54449d1273cab9065169af4db3f867": 1,
-    "a8383d7849abb6d8a105a105f5635087afaa27799fe8e2b62f60ccde0972523f": 3,
-    "df95ba07be30778d0deca83c12ca9a7f9ae3eeb3f427a581cb5ddfc981c4bd5b": 1
-  },
   "scripts/build.ts": {
     "43fe6e6489431e2501c0558b2c351859665a74a47200ad77abd70ac12b980f2f": 1
   },
@@ -3201,17 +3093,6 @@
   },
   "scripts/primary-runtime/prepare.ts": {
     "06b567daa92a1014eaa4b76c69cf0839c8569ccade3732b4bd331118872d8614": 1
-  },
-  "scripts/project-doc-site.ts": {
-    "f14fe1e364de60fec871c12d11169108533d82ab7e9047028497be3e047f96fd": 1,
-    "f1afdb9384ebb88e367db4cde072e3ff25d46c3922c1a700efdfd7d0e9cae5db": 1
-  },
-  "scripts/python-runtime-download.spec.ts": {
-    "a8383d7849abb6d8a105a105f5635087afaa27799fe8e2b62f60ccde0972523f": 1
-  },
-  "scripts/python-snapshot-workflow-order.spec.ts": {
-    "2ff802d6e844030073a48ccbbbde9e27e953decceee064a31711004e8879cb84": 1,
-    "480b3dc3ece56cdb30fc5d81672bde264dac468aefd83fdaa07cc0a5d59947b1": 1
   },
   "scripts/render-persistence-schema.spec.ts": {
     "7299a6117f70d1893087a45c4b1f36f21c5e531255fc6ec7f8650ad22e611b8e": 1
@@ -3335,17 +3216,5 @@
   },
   "vitest.config.ts": {
     "3446fd64d5358258e00766855200ab47256eeeb4e86cabc1bffdbd2d2d102efb": 1
-  },
-  "website/.vitepress/theme/media-viewer.ts": {
-    "0708fe10231f46d7984b89b9a3dbfb4373053ad761857b78fa4d91efd2589565": 1
-  },
-  "website/docs.ts": {
-    "5eb713dbcb1ca948a79a05955a06c15ebf9846537f8c5d99dfd4220bae88bef4": 1
-  },
-  "website/raw-markdown.ts": {
-    "11a7e4521282948b7ce717a00e42a7e326b20c809d0d124b9d628b157c5938db": 1
-  },
-  "website/tests/page-markdown-actions.spec.ts": {
-    "bc80afe52f0909fa9c8d3242e529498395d6339f465e68a94e10d62bb5ccf432": 1
   }
 }

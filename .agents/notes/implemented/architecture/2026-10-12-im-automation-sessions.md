@@ -10,7 +10,7 @@ IM combines delayed input, multiple participants, quoted messages, and platform 
 
 ## Decision
 
-IM hosts persistent sessions through the existing agent factory, inbox, presets, and persistence APIs, and lets a plugin decide which session an admitted message reaches. The agent loop and core Session categories are unchanged. The [IM service](../../../../packages/experimental/im/README.md) admits external context and provides [explicit tools](../../../../packages/experimental/im/src/tools.ts) for reading and publishing; the [IM bundle](../../../../packages/experimental/im-bundle/README.md) mounts the service and the adapters as Host rows of an existing profile.
+IM hosts persistent sessions through the existing agent factory, inbox, presets, and persistence APIs, and lets a plugin decide which session an admitted message reaches. The agent loop and core Session categories are unchanged. The [IM service](../../../../packages/experimental/im/README.md) admits external context and provides [explicit tools](../../../../packages/experimental/im/src/tools.ts) for reading and publishing; the IM bundle mounts the service and the adapters as Host rows of an existing profile.
 
 Source admission, write grants, delivery mode, model route, working directory, and preset are explicit deployment choices: an admission rule that a plugin provides through `ctx.im.sources.provide` decides which chats may reach the host and how their messages are stored, and the rule's optional `dispatch` composes the one session every unhandled addressed message of that rule reaches. Every chat of a rule shares that session's history, so a deployment that needs per-chat history or background workers mounts its own plugin on the `im/message` waterfall.
 

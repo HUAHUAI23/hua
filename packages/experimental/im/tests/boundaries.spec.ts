@@ -1,8 +1,4 @@
-/**
- * Package-boundary guard: the platform adapter packages are vendor-tier leaves. A `packages/**` module reaches a
- * platform only through the Satori contracts, never by importing an adapter, except the IM connector platform package
- * of that adapter, which runs it for each bot. No composition patch mounts an adapter.
- */
+/** Package-boundary guard: a `packages/**` module reaches a platform only through the Satori contracts. */
 import { existsSync, globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -15,11 +11,8 @@ const root = process.cwd()
  */
 const ADAPTER_SPECIFIER = new RegExp(`${['@deepseek-ai', 'cordis-plugin-im-adapter'].join('/')}-[a-z0-9-]+`)
 
-/** The package directories allowed to import an adapter, each limited to its own platform's adapter. */
-const ALLOWED: Readonly<Record<string, string>> = {
-  'packages/experimental/im-connector-lark/': `${['@deepseek-ai', 'cordis-plugin-im-adapter'].join('/')}-lark`,
-  'packages/experimental/im-connector-qq/': `${['@deepseek-ai', 'cordis-plugin-im-adapter'].join('/')}-qq`,
-}
+/** No retained package is allowed to import a platform adapter. */
+const ALLOWED: Readonly<Record<string, string>> = {}
 
 /** One import, re-export or dynamic import, capturing its module specifier. */
 const IMPORT_STATEMENT = /\b(?:from\s*|import\s*\(\s*|import\s+|require\s*\(\s*)['"`]([^'"`]+)['"`]/u
@@ -72,10 +65,4 @@ describe('package boundaries', () => {
     expect(scan().scanned).toBeGreaterThan(0)
     expect(scan().violations.map(violation => `${violation.file} imports ${violation.specifier}`)).toEqual([])
   }, 120_000)
-
-  it('mounts no adapter in the IM bundle patch: the connector runs one per bot', () => {
-    const patch = readFileSync(resolve(root, 'packages/experimental/im-bundle/cordis.patch.yml'), 'utf8')
-    expect(patch).toContain('dsh-im-connector-lark')
-    expect(ADAPTER_SPECIFIER.test(patch)).toBe(false)
-  })
 })

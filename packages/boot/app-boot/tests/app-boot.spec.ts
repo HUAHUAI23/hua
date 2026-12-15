@@ -661,7 +661,7 @@ describe('installFailLoud', () => {
     expect(proc.exits).toEqual([1])
   })
 
-  // Desktop and the Python SDK keep only the tail of stderr, so the labelled
+  // Desktop keeps only the tail of stderr, so the labelled
   // summary is written last and the stacks before it are bounded.
   it('lists at most 50 failures and 16 KiB of stacks before the summary, then says output was omitted', () => {
     const omitted = `${NAME}: further failure output omitted\n`

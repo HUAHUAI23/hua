@@ -126,7 +126,7 @@ describe('documentation staging', () => {
     for (const excluded of ['AGENTS.md', 'postmortem', 'persistence-changes', 'i18n', 'testing.md']) expect(existsSync(join(destination, excluded)), excluded).toBe(false)
   })
 
-  it('publishes the website manifest pages and no internal document', () => {
+  it('publishes the CLI manifest pages and no internal document', () => {
     const published = publishedDocuments()
 
     expect(published.has('architecture.md')).toBe(true)
