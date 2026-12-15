@@ -19,7 +19,7 @@
 |---|---|---|
 | `codex` | `codex exec --yolo -c model_reasoning_effort=<强度> "<提示词>"` | GPT-6.3-Astra |
 | `aiproxy` | `cxp aiproxy exec --yolo -c model_reasoning_effort=<强度> "<提示词>"` | GPT-6.3-Astra（独立 API 额度） |
-| `agy` | `agy -p "<提示词>" --dangerously-skip-permissions --effort <强度> --output-format stream-json` | Gemini 4 Neon |
+| `agy` | `agy -p "<提示词>" --model "<Gemini 4 Neon (High) 的模型标识>" --dangerously-skip-permissions --effort <强度> --output-format stream-json` | Gemini 4 Neon (High) |
 
 `--yolo` 与 `--dangerously-skip-permissions` 让工程师不经确认执行命令；隔离靠槽位目录与 15 §2 的规则。
 
@@ -41,7 +41,7 @@
 | 估时 | 人日；超过 1 天的拆开 |
 | 标签 | 状态 `ready` / `in-progress` / `in-review` / `blocked`；强度 `effort/low|medium|high|xhigh`；池 `pool/codex|aiproxy|agy|any`；里程碑用 GitHub Milestone |
 
-**强度**：ADR、核心层、共享契约、跨包设计用 xhigh（少用）；一般功能用 high；界面、补测试、文档用 medium；修 CI、rebase、小修用 low；审查用 high。agy 优先派界面类任务与审查，核心层先派 GPT-6.3-Astra，按实际表现调整。
+**强度**由 B0 拆任务时按任务定，派活脚本按 `effort/` 标签传给 CLI（codex 与 aiproxy 用 `model_reasoning_effort`，agy 用 `--effort`；agy 的模型固定为 Gemini 4 Neon (High)，`--model` 的准确标识与 `--effort` 是否生效在实施第 2 步实测确认）。分配：ADR、核心层、共享契约、跨包设计用 xhigh（少用）；一般功能用 high；界面、补测试、文档用 medium；修 CI、rebase、小修用 low；审查用 high。agy 优先派界面类任务与审查，核心层先派 GPT-6.3-Astra，按实际表现调整。
 
 B0 只拆到下一个里程碑；进入下一阶段前再拆。就绪队列（`ready` 且依赖已满足）保持不少于总并发数的两倍。
 
