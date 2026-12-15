@@ -45,6 +45,7 @@ B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的�
 /loop 30m 作为 hua 的 B0 巡检一次：在 ~/pro/hua-mina/hua 执行 git fetch；用 gh 查看打开的 PR 与带 b0 标签的 Issue。B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR、不审查代码细节（由工程师互审并由审查人合并）。只审需要 B0 的 PR（review-gate 提示需要 B0 的 /approve：ADR、共享契约、核心层、云端 API、.github），看方向、架构边界与验收标准，合格评论 /approve B0-claude，不合格写方向性意见并 /changes B0-claude；事后通读新合并的模块规格，方向有问题开 Issue。按 00 §4 的 AI 速度排期把控节奏，开发阶段不做多余的检查。回答 b0 Issue。对照 03/07 检查里程碑进度与卡住的工作（长时间无人审查、检查失败、已批准未合并的 PR，阻塞的 Issue），在 PR/Issue 中督促相关工程师。确认 tmux 会话 hua-keepalive 在运行（不在就按 15 §4.4 启动），并确认 B0 待办提醒的 Monitor 在运行（不在就按 15 §4.4 重新挂上）；运行 hua/scripts/notify-engineer.sh status，对空闲而有待办的工程师用该脚本发一条写明下一步的消息（只发给空闲会话）。更新 STATUS。事项与结论记在 PR/Issue 中，不修改工程师的目录。需要产品负责人拍板的事项汇总告诉用户；没有新变化时简短报告。
 ```
 
+- **派活脚本上线后**（[16](16-task-dispatch.md)），把上面命令中「确认 tmux 会话 hua-keepalive 在运行……（只发给空闲会话）。」一段换成：「确认 tmux 会话 hua-dispatch 在运行（不在就按 16 §6 启动），并确认 B0 待办提醒的 Monitor 在运行；运行 hua/scripts/dispatch.sh status，处理带 blocked 或 b0 标签的 Issue（重拆、改方向或回答），就绪队列少于总并发数两倍时按 16 §3 从 07 拆新任务；产品负责人要求调整并发时改 pools.conf。」
 - 循环只存在于这个 B0 会话的内存中（最长 30 天后自动到期）。**退出会话、恢复会话（`--resume`/`--continue`）、机器重启后都不会保留**，需要重新启动；新 B0 接手的第一件事就是启动它（[14 §6](14-onboarding-prompts.md)）。
 - **日常重启 B0**（同一个 B0 换了新会话或恢复会话时）：在 `~/pro/hua-mina/hua` 中启动 Claude Code，发送：
 
@@ -114,6 +115,8 @@ B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的�
 **离任的 B0**：写交接说明（[模板](templates/handover.md)，放到 `hua/docs/handover/`）；尽量安排一周重叠期。可以直接使用的提示词与转移清单见 [14](14-onboarding-prompts.md)。
 
 ## 4. 更换工程师
+
+派活模式（[16](16-task-dispatch.md)）下没有长期的工程师会话，换工具或账号按 [14 §9](14-onboarding-prompts.md#9-产品负责人用的提示词派活模式) 调整额度池即可；下面的流程适用于人类工程师或长期会话。
 
 1. 离任者填写本块的交接说明（[模板](templates/handover.md)）：进行中的 Issue 与分支、未合并的 PR、已知的坑、下一步。
 2. 新人沿用角色 ID，只换工程师 ID（`E2-zhangsan` → `E2-lisi`）；按 [12 §2](12-github-conventions.md#2-身份工程师-id) 配置本机与签名密钥。

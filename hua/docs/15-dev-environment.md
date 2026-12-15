@@ -141,6 +141,8 @@ B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR�
 
 ### 4.4 工程师是 AI 编程会话时
 
+> 派活脚本上线后改为「一个任务一个会话」，见 [16](16-task-dispatch.md)；本节的 keepalive 与 `notify-engineer.sh` 只在过渡期使用。
+
 当前 E1–E4 是运行在本机 tmux 中、各自目录（`~/pro/hua-mina/E?/hua`）下的 Codex 会话。**事项与结论都记在 GitHub 的 PR 与 Issue 中**。Codex 会话做完一轮就停下等待输入，所以 B0 用 `hua/scripts/notify-engineer.sh` 直接往会话里发消息：发通知、在会话空闲时督促继续。产品负责人不需要传话：
 
 | 工程师要做的 | 方式 |
