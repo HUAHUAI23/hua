@@ -71,6 +71,9 @@
     - id: hua-canvas-yjs
       name: '@hua/canvas-yjs'
 
+    - id: hua-facts
+      name: '@hua/facts'
+
     - id: hua-ui-layout-host
       name: '@hua/ui-layout-host'
 

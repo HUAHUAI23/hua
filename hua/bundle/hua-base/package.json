@@ -25,6 +25,7 @@
     "@hua/ui-hello": "workspace:*",
     "@hua/ui-layout-host": "workspace:~",
     "@hua/canvas-yjs": "workspace:^",
+    "@hua/facts": "workspace:~",
     "@hua/ui-canvas": "workspace:^",
     "@hua/ui-cards": "workspace:^",
     "@hua/ui-media": "workspace:^",

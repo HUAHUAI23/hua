@@ -469,9 +469,17 @@ export type SurfaceIntent<T extends SurfaceEventType = SurfaceEventType> = {
   sourceEventSeqs?: SessionSeq[]
 })
 
+/** Options for appending an event, including safe omission by older readers. */
+export type SessionAppendOptions<T extends SessionEventType = SessionEventType> =
+  (T extends SurfaceEventType ? SurfaceIntent<T> : { surfaceOp?: never; sourceEventSeqs?: never }) & { ignorable?: true }
+
 /** One positional event call proposed for append, without assigned sequence or time. */
 export type SessionEventInput = {
-  [K in SessionEventType]: readonly [type: K, data: SessionEventMap[K], ...opts: K extends SurfaceEventType ? [opts: SurfaceIntent<K>] : []]
+  [K in SessionEventType]: readonly [
+    type: K,
+    data: SessionEventMap[K],
+    ...opts: K extends SurfaceEventType ? [opts: SessionAppendOptions<K>] : [opts?: SessionAppendOptions<K>],
+  ]
 }[SessionEventType]
 
 /**

@@ -12,13 +12,13 @@ import type {
   SessionEvent,
   SessionEventInput,
   SessionEventMap,
+  SessionAppendOptions,
   SessionEventType,
   SessionHeader,
   SessionId,
   SessionLogOffset,
   SessionSeq,
   SurfaceEventType,
-  SurfaceIntent,
 } from './types.ts'
 
 /**
@@ -124,7 +124,7 @@ export interface Session {
    * Observers read the complete committed log and final message surface.
    * Listener registration changes during publication take effect on the next append.
    * Persistence listeners retain their own durability rules.
-   * @param inputs - event payloads and surface intents in commit order. An empty array records no events.
+   * @param inputs - event payloads, surface intents, and optional ignorable markers in commit order. An empty array records no events.
    * @returns immutable committed events in the same order.
    * @throws if the Session cannot accept writes, including an empty append, or any candidate or synchronous dispatch validation fails.
    */
@@ -143,15 +143,16 @@ export interface Session {
    *
    * @param type - The event type (key of {@link SessionEventMap}).
    * @param data - The event payload; must be JSON-serializable.
-   * @param opts - Surface metadata: `surfaceOp` controls how the event enters
+   * @param opts - Optional `ignorable: true` marker for informational events
+   *   that older readers may safely skip. Surface events also require surface
+   *   metadata: `surfaceOp` controls how the event enters
    *   the ordered surface; `sourceEventSeqs` lists the seq numbers of earlier
    *   events this one derives from. REQUIRED for
    *   {@link SurfaceEventType} events (every message-producing event must
    *   declare how it joins the surface, the sole source of derived model
-   *   history) and
-   *   rejected by the compiler for non-surface types like `turn/start` or
-   *   `assistant/attempt`. Assistant messages embed their exact provider
-   *   stream and cannot cite top-level source events.
+   *   history). Surface metadata is rejected by the compiler for non-surface
+   *   types like `turn/start` or `assistant/attempt`. Assistant messages embed
+   *   their exact provider stream and cannot cite top-level source events.
    * @returns the logged event — its assigned `seq`/`time` plus the SNAPSHOT of
    *   `data` that entered the log, so reading `event.data` back sees the logged
    *   value, never the caller's still-mutable input.
@@ -175,7 +176,7 @@ export interface Session {
   append<T extends SessionEventType>(
     type: T,
     data: SessionEventMap[T],
-    ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent<T>] : []
+    ...opts: T extends SurfaceEventType ? [opts: SessionAppendOptions<T>] : [opts?: SessionAppendOptions<T>]
   ): SessionEvent<T>
 
   /**

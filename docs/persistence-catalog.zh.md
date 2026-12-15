@@ -46,6 +46,9 @@
 | `event:goal/change` | event | `763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d` | [`{ type: "goal/change" }`](#persistence-type-sha256-763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d) |
 | `event:hook/invoked` | event | `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0` | [`{ type: "hook/invoked" }`](#persistence-type-sha256-8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0) |
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
+| `event:hua/facts-injected` | event | `d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6` | [`{ type: "hua/facts-injected" }`](#persistence-type-sha256-d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6) |
+| `event:hua/facts-read-failed` | event | `353f00007eb06532ec03b6462613cb35323cad9eb80d94aafd7272a7684c5ccd` | [`{ type: "hua/facts-read-failed" }`](#persistence-type-sha256-353f00007eb06532ec03b6462613cb35323cad9eb80d94aafd7272a7684c5ccd) |
+| `event:hua/facts-watermark` | event | `e779ed5ea9b0123defc9cfd1848a05741958809296bf12d114dea34bbe176bcf` | [`{ type: "hua/facts-watermark" }`](#persistence-type-sha256-e779ed5ea9b0123defc9cfd1848a05741958809296bf12d114dea34bbe176bcf) |
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
 | `event:job/registered` | event | `f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1` | [`{ type: "job/registered" }`](#persistence-type-sha256-f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1) |
 | `event:job/settled` | event | `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf` | [`{ type: "job/settled" }`](#persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf) |
@@ -165,7 +168,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-来源：[`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:431`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:454`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:490`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:431`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:454`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:498`](../packages/core/session/src/types.ts)
 
 ## 事件
 
@@ -629,6 +632,60 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 ```
 
 来源：[`packages/experimental/hook-protocol/src/types.ts:31`](../packages/experimental/hook-protocol/src/types.ts)
+
+### `hua/*`
+
+<a id="huafacts-injected--log-only"></a>
+
+#### `hua/facts-injected` — log-only
+
+```ts persistence-catalog
+/** Records a facts message after its user/message event was accepted. */
+'hua/facts-injected': {
+  sessionId: SessionId
+  canvasId: CanvasId
+  seq: number
+  fingerprint: string
+  messageId: MessageId
+  factKind: 'overview' | 'changes'
+  includedCount: number
+  collapsedCount: number
+}
+```
+
+来源：[`hua/packages/agent/facts/src/types.ts:50`](../hua/packages/agent/facts/src/types.ts)
+
+<a id="huafacts-read-failed--log-only"></a>
+
+#### `hua/facts-read-failed` — log-only
+
+```ts persistence-catalog
+/** Records a facts read failure after its corrective user message was accepted. */
+'hua/facts-read-failed': {
+  sessionId: SessionId
+  canvasId?: CanvasId
+  errorCode: string
+  messageId: MessageId
+}
+```
+
+来源：[`hua/packages/agent/facts/src/types.ts:68`](../hua/packages/agent/facts/src/types.ts)
+
+<a id="huafacts-watermark--log-only"></a>
+
+#### `hua/facts-watermark` — log-only
+
+```ts persistence-catalog
+/** Advances the facts cursor across changes made only by Agent or plan work. */
+'hua/facts-watermark': {
+  sessionId: SessionId
+  canvasId: CanvasId
+  seq: number
+  fingerprint: string
+}
+```
+
+来源：[`hua/packages/agent/facts/src/types.ts:61`](../hua/packages/agent/facts/src/types.ts)
 
 ### `image/*`
 
@@ -1633,6 +1690,14 @@ SHA-256: `f789af5ab844827eb5a4f357c0afae1eeed108c6c22d8ca1a56e586b349a7c85`
 
 `"change"`
 
+<a id="persistence-type-sha256-92ebccc6336ef28504fc9de0a81b762174cfff727734a16a3d82606eea3312dd"></a>
+
+### `"changes"`
+
+SHA-256: `92ebccc6336ef28504fc9de0a81b762174cfff727734a16a3d82606eea3312dd`
+
+`"changes"`
+
 <a id="persistence-type-sha256-14230f9b8b5797bb7e8c621fa636531cfbde2ffba1ef5f1fd058216ff21952a0"></a>
 
 ### `"chunk"`
@@ -2041,6 +2106,30 @@ SHA-256: `bb94f3217aa56c8876bbff0b8460d6a73cbead545659abb29e76cd0cf2cb92d6`
 
 `"hooks-codex"`
 
+<a id="persistence-type-sha256-b901ca06b9349db5e1fe07bc413934d9f64942ce4c3978f3687a3a979b4094f1"></a>
+
+### `"hua/facts-injected"`
+
+SHA-256: `b901ca06b9349db5e1fe07bc413934d9f64942ce4c3978f3687a3a979b4094f1`
+
+`"hua/facts-injected"`
+
+<a id="persistence-type-sha256-a79831968abdafae2e21cc3f5019bd57fb665c05202a89dc9eecdeaa5b3179fd"></a>
+
+### `"hua/facts-read-failed"`
+
+SHA-256: `a79831968abdafae2e21cc3f5019bd57fb665c05202a89dc9eecdeaa5b3179fd`
+
+`"hua/facts-read-failed"`
+
+<a id="persistence-type-sha256-542c48a8232c3f581043bdf9e589da19bbc31936f6e57aacabe36db3111ffafa"></a>
+
+### `"hua/facts-watermark"`
+
+SHA-256: `542c48a8232c3f581043bdf9e589da19bbc31936f6e57aacabe36db3111ffafa`
+
+`"hua/facts-watermark"`
+
 <a id="persistence-type-sha256-b8cce99008f6354056db88916f496253e5a85a151339eccba55a87fc07430fbe"></a>
 
 ### `"im"`
@@ -2302,6 +2391,14 @@ SHA-256: `d28765f87d6b6ab408e0b2f3e7e297791b004b806d8e302c49903ebae815feb2`
 SHA-256: `9d80129e13edfb6feb03ed327e6085c6ef60b97ad074244b2f5fd4667424a6a4`
 
 `"other"`
+
+<a id="persistence-type-sha256-2602cc04d23691ff577bf853578e3aaddf5bec9a207ac1c74bc370a6a10a986f"></a>
+
+### `"overview"`
+
+SHA-256: `2602cc04d23691ff577bf853578e3aaddf5bec9a207ac1c74bc370a6a10a986f`
+
+`"overview"`
 
 <a id="persistence-type-sha256-95a3ffccbf3c8afcf9a2f3b355f724da8e07e98dc47ee741166dde7f9ea058bd"></a>
 
@@ -5970,6 +6067,17 @@ SHA-256: `1ab2ef1296f157ba96998f179bb5daa9d21a82480da2901127aeab2730797c92`
 - `"error"`
 - `"success"`
 
+<a id="persistence-type-sha256-1b1a1976e4beb433e6e42ca5a4d322a0322b618bd070c285a90bdbf0b1861d99"></a>
+
+### `union (2 variants)`
+
+SHA-256: `1b1a1976e4beb433e6e42ca5a4d322a0322b618bd070c285a90bdbf0b1861d99`
+
+以下类型之一：
+
+- `"changes"`
+- `"overview"`
+
 <a id="persistence-type-sha256-408c748a4653a35622cc843d46171fc22f62e369488fee36cc92247a3ebf8c4f"></a>
 
 ### `union (2 variants)`
@@ -6220,6 +6328,49 @@ SHA-256: `45f2a07ea94573123b6ae14db787a40062dec3834f36d8be92c523d40ba28448`
 | `id` | 必需 | `string` |
 | `reason` | 可选 | `string` |
 | `toolName` | 必需 | `string` |
+
+<a id="persistence-type-sha256-677d894cc20052a39ad181d5a409596dd2d9df0d51fbc0d6ba0a528cff1a2efc"></a>
+
+### `{ canvasId, collapsedCount, factKind, fingerprint, … }`
+
+SHA-256: `677d894cc20052a39ad181d5a409596dd2d9df0d51fbc0d6ba0a528cff1a2efc`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `canvasId` | 必需 | `string` |
+| `collapsedCount` | 必需 | `number` |
+| `factKind` | 必需 | [`union (2 variants)`](#persistence-type-sha256-1b1a1976e4beb433e6e42ca5a4d322a0322b618bd070c285a90bdbf0b1861d99) |
+| `fingerprint` | 必需 | `string` |
+| `includedCount` | 必需 | `number` |
+| `messageId` | 必需 | `string` |
+| `seq` | 必需 | `number` |
+| `sessionId` | 必需 | `string` |
+
+<a id="persistence-type-sha256-aabf8569a6c8c01c26dbbf78217fa581ba4bbaf00217f794691c3f985536abdb"></a>
+
+### `{ canvasId, fingerprint, seq, sessionId }`
+
+SHA-256: `aabf8569a6c8c01c26dbbf78217fa581ba4bbaf00217f794691c3f985536abdb`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `canvasId` | 必需 | `string` |
+| `fingerprint` | 必需 | `string` |
+| `seq` | 必需 | `number` |
+| `sessionId` | 必需 | `string` |
+
+<a id="persistence-type-sha256-066542b28f8c765c9aba62ae6e0187e908510f7a3bbdc685ad29faecf063d2bd"></a>
+
+### `{ canvasId?, errorCode, messageId, sessionId }`
+
+SHA-256: `066542b28f8c765c9aba62ae6e0187e908510f7a3bbdc685ad29faecf063d2bd`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `canvasId` | 可选 | `string` |
+| `errorCode` | 必需 | `string` |
+| `messageId` | 必需 | `string` |
+| `sessionId` | 必需 | `string` |
 
 <a id="persistence-type-sha256-4f91f187baeabef5c7950c4780d31bbe39f3345dff591a6cf26ac7e135ac1cf4"></a>
 
@@ -9186,6 +9337,54 @@ SHA-256: `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4`
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"hook/result"` |
+
+<a id="persistence-type-sha256-d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6"></a>
+
+<a id="persistence-type-eventhuafacts-injected"></a>
+
+### `{ type: "hua/facts-injected" }`
+
+SHA-256: `d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ canvasId, collapsedCount, factKind, fingerprint, … }`](#persistence-type-sha256-677d894cc20052a39ad181d5a409596dd2d9df0d51fbc0d6ba0a528cff1a2efc) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"hua/facts-injected"` |
+
+<a id="persistence-type-sha256-353f00007eb06532ec03b6462613cb35323cad9eb80d94aafd7272a7684c5ccd"></a>
+
+<a id="persistence-type-eventhuafacts-read-failed"></a>
+
+### `{ type: "hua/facts-read-failed" }`
+
+SHA-256: `353f00007eb06532ec03b6462613cb35323cad9eb80d94aafd7272a7684c5ccd`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ canvasId?, errorCode, messageId, sessionId }`](#persistence-type-sha256-066542b28f8c765c9aba62ae6e0187e908510f7a3bbdc685ad29faecf063d2bd) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"hua/facts-read-failed"` |
+
+<a id="persistence-type-sha256-e779ed5ea9b0123defc9cfd1848a05741958809296bf12d114dea34bbe176bcf"></a>
+
+<a id="persistence-type-eventhuafacts-watermark"></a>
+
+### `{ type: "hua/facts-watermark" }`
+
+SHA-256: `e779ed5ea9b0123defc9cfd1848a05741958809296bf12d114dea34bbe176bcf`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ canvasId, fingerprint, seq, sessionId }`](#persistence-type-sha256-aabf8569a6c8c01c26dbbf78217fa581ba4bbaf00217f794691c3f985536abdb) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"hua/facts-watermark"` |
 
 <a id="persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e"></a>
 

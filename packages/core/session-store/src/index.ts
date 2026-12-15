@@ -26,6 +26,7 @@ import type {
   SessionEvent,
   SessionEventInput,
   SessionEventMap,
+  SessionAppendOptions,
   SessionEventType,
   SessionConstructionOptions,
   SessionHeader,
@@ -33,7 +34,6 @@ import type {
   SessionMessageProjection,
   SessionSurface,
   SurfaceEventType,
-  SurfaceIntent,
 } from '@deepseek-ai/dsh-session'
 import type { Session as SessionInterface, SessionStore as SessionStoreInterface } from '@deepseek-ai/dsh-session'
 import type { ReadonlySessionData, SessionData } from '@deepseek-ai/dsh-session-data'
@@ -176,7 +176,7 @@ export function pluginRecordOf(event: SessionEvent): PluginRecord | undefined {
 function snapshotAppend(
   type: SessionEventType,
   data: SessionEventMap[SessionEventType] | undefined,
-  opts: SurfaceIntent | undefined,
+  opts: SessionAppendOptions | undefined,
   subject: string,
 ) {
   const surfaceOp = opts?.surfaceOp
@@ -188,13 +188,16 @@ function snapshotAppend(
     ...surfaceOp === undefined ? {} : { surfaceOp },
   })
   if (surface === undefined) throw new Error(`${subject} carries non-JSON-serializable surface metadata`)
-  return { type, data: dataSnapshot, surface }
+  return { type, data: dataSnapshot, surface, ...(opts?.ignorable === true ? { ignorable: true } : {}) }
 }
 
 /** Construct and validate one live event from detached inputs. */
 function createAppendEvent(snapshot: ReturnType<typeof snapshotAppend>, seq: SessionSeq): SessionEvent {
-  const { type, data, surface } = snapshot
-  const event = deepFreeze({ type, seq, time: Date.now(), data, ...surface } as SessionEvent)
+  const { type, data, surface, ignorable } = snapshot
+  const event = deepFreeze({
+    type, seq, time: Date.now(), data, ...surface,
+    ...(ignorable === true ? { ignorable: true } : {}),
+  } as SessionEvent)
   validateSessionEventData(event, `session event "${type}" at seq ${seq}`)
   return event
 }
@@ -356,12 +359,12 @@ export class Session implements SessionInterface {
   append<T extends SessionEventType>(
     type: T,
     data: SessionEventMap[T],
-    ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent<T>] : []
+    ...opts: T extends SurfaceEventType ? [opts: SessionAppendOptions<T>] : [opts?: SessionAppendOptions<T>]
   ): SessionEvent<T>
   append(
     type: SessionEventType | readonly SessionEventInput[],
     data?: SessionEventMap[SessionEventType],
-    ...opts: [opts?: SurfaceIntent]
+    ...opts: [opts?: SessionAppendOptions]
   ): SessionEvent | readonly SessionEvent[] {
     if (typeof type !== 'string') return this.#appendEvents(type)
     this.publicationEntry()
