@@ -25,7 +25,7 @@
 
 **槽位**：一个槽位是一个工作目录 `~/pro/hua-mina/E<n>/hua`，带自己的签名密钥、git 身份、`engineer-env.sh E<n>` 环境与数据库权限（例如 E1 不拿管理员连接串）。**工程师 ID 跟着槽位走**（E1…E6 沿用 `.github/engineers.yml` 与 `allowed_signers`），提交与 PR 另写 `Agent: <池>`。一个槽位同时只跑一个任务；接手前确认旧进程已退出、工作树干净。
 
-**并发**：每个池同时运行的任务数，配置在 `~/pro/hua-mina/.hua-dispatch/pools.conf`（不进仓库），派活脚本每轮重新读取，改完即生效。产品负责人随时可以让 B0 调整。当前：codex 2、aiproxy 2、agy 2（共 6，需要槽位 E1–E6）。槽位不够时脚本按 15 §1 新建槽位。
+**并发**：每个池同时运行的任务数，配置在 `~/pro/hua-mina/.hua-dispatch/pools.conf`（不进仓库），派活脚本每轮重新读取，改完即生效。产品负责人随时可以让 B0 调整。当前：codex 2、aiproxy 3、agy 2（共 7，需要槽位 E1–E7）。槽位不够时脚本按 15 §1 新建槽位。
 
 **交叉审查**：审查人必须来自另一个池和另一个槽位；review-gate 只要求「非作者」，跨池由派活脚本保证。
 

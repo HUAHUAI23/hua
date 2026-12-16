@@ -85,6 +85,7 @@
 - **11:18 换额度收尾（产品负责人决定）**：额度已恢复，但现有 Codex 额度将用尽，产品负责人将换新工程师会话。B0 已通知 E1–E4 只收尾手上的活、不开新任务：E1 收尾 LOOP-0 演示（#70，Secret Service 无桌面环境不可用则记为环境限制），E2 完成 #101 夹具修复并请 E1 复审，E3 把 TSK-1 现状推成 draft PR（#107），E4 把 FCT-1 现状推成 draft PR；各自在 Issue 写交接评论。keepalive 不重启（避免唤醒后开新任务），收尾完成后由新会话按 14 §1.1 交接。
 - **收尾完成**：E1–E4 均已收尾、工作树干净。#101（F5）已合并（e66a6b92）。草稿 PR：#108（TSK-1，交接见 #107）、#109（FCT-1，交接见 #105；含 ADR-0015 待 B0 方向审查）。LOOP-0（#70）本轮验收**未通过**：第 2 步 mock 未调用 `canvas_add_nodes`，第 4 步无桌面 Linux 无 Secret Service；第 1、3、5 步通过，结论见 #70。等新工程师会话接替，按 14 §1.1 交接。
 - **派活模式（产品负责人决定）**：模型 codex 与 aiproxy 用 GPT-6.3-Astra、agy 用 Gemini 4 Neon (High)，思考强度由 B0 按任务定。产品负责人要求全部对齐后再开始实施。方案写入 [16](16-task-dispatch.md)，提示词见 14 §8、§9。并发 codex 2、aiproxy 2、agy 2。待产品负责人授权 gh `project` 与签名密钥权限、确认 agy 默认模型后，B0 拆任务表，再由一个 codex 工程师实现看板与派活脚本。
+- **12-16 14:03 派活模式启动（过渡期手动派活）**：并发 codex 2、aiproxy 3、agy 2。旧 E1–E4 交互会话已关。B0 用 `~/pro/hua-mina/.hua-dispatch/launch.sh` 在 tmux 会话 `hua-dispatch` 启动：#110 DISPATCH-0（E1/codex/high，槽位 E5–E7、看板、派活脚本）、#111 GEN-OAI（E2/codex/high）、#107 TSK-1 续做 #108（E3/aiproxy/high）、#105 FCT-1 续做 #109（E4/aiproxy/high）。待槽位 E5–E7 就绪后派 #112 MED-2（aiproxy）、#113 LOOP-0-FIX（agy）。B0 已批准 #109 的 ADR-0015 方向。codex 14:04 自动升级导致两个 aiproxy 会话首次启动失败，已重派。
 - **进度**：M0 功能完成，待 F5（#101）合并与 LOOP-0 验收；M1 约 53%；整体约 18%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
