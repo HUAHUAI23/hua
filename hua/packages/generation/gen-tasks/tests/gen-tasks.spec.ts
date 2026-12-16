@@ -609,10 +609,12 @@ describe('@hua/gen-tasks', () => {
     pending.resolve({ status: 'running', providerTaskId: 'remote' })
     await vi.advanceTimersByTimeAsync(100)
     expect(poll).toHaveBeenCalledOnce()
-    expect(service.get(id)).toMatchObject({
-      status: 'cancelled', providerTaskId: 'remote', errorCode: 'HUA_TASK_CANCELLED', errorDetail: expect.stringContaining('可能仍会计费'),
+    const cancelled = service.get(id)
+    expect(cancelled).toMatchObject({
+      status: 'cancelled', providerTaskId: 'remote', errorCode: 'HUA_TASK_CANCELLED',
     })
-    expect(service.get(id)?.nextPollAt).toBeUndefined()
+    expect(cancelled?.errorDetail).toContain('可能仍会计费')
+    expect(cancelled?.nextPollAt).toBeUndefined()
     expect(env.database.read(db => db.all('SELECT * FROM gen_task_deliveries'))).toHaveLength(1)
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -627,7 +629,9 @@ describe('@hua/gen-tasks', () => {
     await vi.advanceTimersByTimeAsync(10)
     await service.cancel(waiting.id)
     expect(cancel).toHaveBeenCalledWith(expect.objectContaining({ mode: 'async' }), expect.objectContaining({ taskId: waiting.id }))
-    expect(service.get(waiting.id)).toMatchObject({ status: 'cancelled', errorDetail: expect.stringContaining('可能仍会计费') })
+    const cancelled = service.get(waiting.id)
+    expect(cancelled?.status).toBe('cancelled')
+    expect(cancelled?.errorDetail).toContain('可能仍会计费')
     cancel.mockResolvedValue(undefined)
     await service.cancel(id)
     await vi.advanceTimersByTimeAsync(100)

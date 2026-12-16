@@ -660,16 +660,25 @@ export class GenTasksService implements GenTasks {
       let poll: ProviderPoll | undefined
       try {
         signal.throwIfAborted()
-        if (this.#now() >= task.deadlineAt) return this.#expire(id)
+        if (this.#now() >= task.deadlineAt) {
+          this.#expire(id)
+          return
+        }
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
-        if (this.#now() >= task.deadlineAt) return this.#expire(id)
+        if (this.#now() >= task.deadlineAt) {
+          this.#expire(id)
+          return
+        }
         const caller = this.dependencies.resolveCaller(route.format, attempt.validated.model)
         if (!caller.poll) throw new GenerationError('Polling unsupported', 'HUA_GEN_UNSUPPORTED')
         poll = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
-        if (this.#now() >= task.deadlineAt) return this.#expire(id)
+        if (this.#now() >= task.deadlineAt) {
+          this.#expire(id)
+          return
+        }
         if (error instanceof GenTaskError || isPermanentGenerationError(error)) {
           this.#transition(task, 'failed', { errorCode: error.code })
           return
