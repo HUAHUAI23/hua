@@ -1,6 +1,6 @@
 # 16 · 任务派发：一个任务一个会话
 
-> 状态：2026-12-15 产品负责人确定，实施中。派活脚本上线前仍按 [15 §4.4](15-dev-environment.md#44-工程师是-ai-编程会话时) 的 keepalive 方式工作；上线后以本文为准，keepalive 停用。
+> 状态：2026-12-15 产品负责人确定；2026-12-16 19:30 起由 `dispatch.sh` 派活（运行在 `~/pro/hua-mina/P4/hua`，tmux `hua-dispatch:0`），旧 keepalive 已停用。
 
 ## 1. 为什么改
 
