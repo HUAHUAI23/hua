@@ -883,7 +883,10 @@ describe('@hua/gen-tasks', () => {
     const resolve = vi.fn(async () => ({ source: 'keychain', value: 'fixture' }))
     const submit = vi.fn(deps.submit)
     context.provide('generation', { validate: deps.validate, estimate: deps.estimate, submit })
-    context.provide('connections', { select: () => binding, list: () => [binding] })
+    context.provide('connections', {
+      select: () => binding, list: () => [binding],
+      selector: { reportSuccess: () => {}, reportFailure: () => {} },
+    })
     context.provide('credentials', { resolve })
     context.provide('mediaStore', store)
     context.provide('jobs', { start: deps.startJob })
