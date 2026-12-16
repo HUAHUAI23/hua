@@ -56,11 +56,19 @@ export type GenerationKind = 'image' | 'video' | 'audio'
 /** Media kind accepted as a model input. */
 export type MediaInputKind = GenerationKind
 
+/** Optional metadata about a media input used by model-specific capability checks. */
+export interface MediaInputMetadata {
+  readonly mimeType?: string
+  readonly hasAlpha?: boolean
+  readonly durationSeconds?: number
+}
+
 /** A media object reference supplied to a generation model. */
 export interface MediaInput {
   readonly mediaObjectId: MediaObjectId
   readonly kind: MediaInputKind
   readonly role?: 'reference' | 'first_frame' | 'last_frame' | 'input'
+  readonly metadata?: MediaInputMetadata
 }
 
 /** Input and output limits declared by one model. */
@@ -68,14 +76,56 @@ export interface ModelCapabilities {
   readonly maxInputImages?: number
   readonly maxInputVideos?: number
   readonly maxInputAudio?: number
+  readonly maxReferenceImages?: number
+  readonly maxReferenceVideos?: number
+  readonly maxReferenceAudio?: number
   readonly supportsFirstFrame?: boolean
   readonly supportsLastFrame?: boolean
   readonly supportsReferenceImages?: boolean
   readonly supportsReferenceVideos?: boolean
   readonly supportsReferenceAudio?: boolean
+  readonly supportsLastFrameOutput?: boolean
   readonly outputKind: GenerationKind
   readonly maxOutputs?: number
 }
+
+/** Selectable option used by parameter fields and frame selectors. */
+export interface ModelParamOption {
+  readonly label: string
+  readonly value: string
+}
+
+/** Public UI description for one model parameter field. */
+export interface ModelParamField {
+  readonly key: string
+  readonly label: string
+  readonly kind: 'select' | 'number' | 'integer' | 'boolean' | 'slider' | 'text'
+  readonly section: 'basic' | 'advanced'
+  readonly defaultValue?: string | number | boolean
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly options?: readonly ModelParamOption[]
+}
+
+/** Output frame picker metadata across resolution and aspect-ratio axes. */
+export interface ModelFrameSelector {
+  readonly ratioKey?: string
+  readonly ratios: readonly ModelParamOption[]
+  readonly resolutionKey: string
+  readonly resolutions: readonly ModelParamOption[]
+  readonly sizes?: Readonly<Record<string, Readonly<Record<string, string>>>>
+}
+
+/** Public parameter UI metadata exposed by a model without executable code. */
+export interface ModelParamsUi {
+  readonly defaults: Readonly<Record<string, string | number | boolean>>
+  readonly fields: readonly ModelParamField[]
+  readonly frame?: ModelFrameSelector
+}
+
+/** Pricing metric unit billed by a model. */
+export type PricingBillingMetric = 'image' | 'duration_second' | 'token'
 
 /** A model's pricing dimensions after config parsing. */
 export type PricingInput = Readonly<Record<string, number | string | boolean>>
@@ -90,12 +140,16 @@ export interface CostEstimate {
 /** Pricing implementation owned by a ModelSpec. */
 export interface PricingProfile {
   readonly currency: string
+  readonly billingMetric?: PricingBillingMetric
+  readonly tiers?: readonly string[]
   readonly estimate: (input: PricingInput) => CostEstimate
 }
 
 /** Public pricing metadata with executable code removed. */
 export interface PricingProfileView {
   readonly currency: string
+  readonly billingMetric?: PricingBillingMetric
+  readonly tiers?: readonly string[]
 }
 
 /** Input used when a ModelSpec prepares its provider configuration. */
@@ -123,6 +177,7 @@ export interface ModelSpec {
   readonly paramsSchema: z.ZodType<Readonly<Record<string, unknown>>>
   readonly capabilities: ModelCapabilities
   readonly pricingProfile: PricingProfile
+  readonly ui?: ModelParamsUi
   /**
    * @param input - Defaults-resolved parameters and validated media references.
    * @returns Provider configuration that can be persisted by TSK.
@@ -159,6 +214,7 @@ export interface ModelInfo {
   readonly apiFormats: readonly ApiFormat[]
   readonly capabilities: ModelCapabilities
   readonly pricing: PricingProfileView
+  readonly ui?: ModelParamsUi
 }
 
 /** Public view of a ModelSpec. Executable schemas and functions are omitted. */
@@ -179,6 +235,11 @@ export const GenerationTaskDraftSchema = z.strictObject({
     mediaObjectId: MediaObjectIdSchema,
     kind: z.enum(['image', 'video', 'audio']),
     role: z.enum(['reference', 'first_frame', 'last_frame', 'input']).optional(),
+    metadata: z.strictObject({
+      mimeType: z.string().trim().min(1).max(200).optional(),
+      hasAlpha: z.boolean().optional(),
+      durationSeconds: z.number().optional(),
+    }).optional(),
   })).default([]),
 })
 
@@ -234,6 +295,9 @@ export class ModelRegistry {
       if (this.#models.get(key) === spec) this.#models.delete(key)
     }
   }
+
+  /** Check whether a model key is currently registered. */
+  has(key: ModelKey): boolean { return this.#models.has(String(key)) }
 
   /** Return a registered spec or fail before a provider call. */
   get(key: ModelKey): ModelSpec {
@@ -431,33 +495,63 @@ function parseDraft(value: GenerationTaskDraft): {
 }
 
 function normalizeMediaInput(input: z.output<typeof GenerationTaskDraftSchema>['media'][number]): MediaInput {
-  const { role, ...base } = input
-  return role === undefined ? base : { ...base, role }
+  const { role, metadata, ...base } = input
+  const cleanMetadata = metadata === undefined ? undefined : {
+    ...(metadata.mimeType === undefined ? {} : { mimeType: metadata.mimeType }),
+    ...(metadata.hasAlpha === undefined ? {} : { hasAlpha: metadata.hasAlpha }),
+    ...(metadata.durationSeconds === undefined ? {} : { durationSeconds: metadata.durationSeconds }),
+  }
+  return {
+    ...base,
+    ...(role === undefined ? {} : { role }),
+    ...(cleanMetadata === undefined || Object.keys(cleanMetadata).length === 0 ? {} : { metadata: cleanMetadata }),
+  }
 }
 
 function validateMedia(capabilities: ModelCapabilities, media: readonly MediaInput[]): void {
   const counts = { image: 0, video: 0, audio: 0 }
+  const references = { image: 0, video: 0, audio: 0 }
+  let firstFrames = 0
+  let lastFrames = 0
   for (const input of media) {
     counts[input.kind] += 1
-    if (input.role === 'first_frame' && capabilities.supportsFirstFrame !== true) {
-      throw new GenerationError('The selected model does not support first-frame input', 'HUA_GEN_UNSUPPORTED')
+    if (input.role === 'first_frame') {
+      if (capabilities.supportsFirstFrame !== true || input.kind !== 'image') {
+        throw new GenerationError('The selected model does not support first-frame input', 'HUA_GEN_UNSUPPORTED')
+      }
+      firstFrames += 1
     }
-    if (input.role === 'last_frame' && capabilities.supportsLastFrame !== true) {
-      throw new GenerationError('The selected model does not support last-frame input', 'HUA_GEN_UNSUPPORTED')
+    if (input.role === 'last_frame') {
+      if (capabilities.supportsLastFrame !== true || input.kind !== 'image') {
+        throw new GenerationError('The selected model does not support last-frame input', 'HUA_GEN_UNSUPPORTED')
+      }
+      lastFrames += 1
     }
-    if (input.role === 'reference' && input.kind === 'image' && capabilities.supportsReferenceImages !== true) {
-      throw new GenerationError('The selected model does not support reference images', 'HUA_GEN_UNSUPPORTED')
+    if (input.role === 'reference') {
+      references[input.kind] += 1
+      if (input.kind === 'image' && capabilities.supportsReferenceImages !== true) {
+        throw new GenerationError('The selected model does not support reference images', 'HUA_GEN_UNSUPPORTED')
+      }
+      if (input.kind === 'video' && capabilities.supportsReferenceVideos !== true) {
+        throw new GenerationError('The selected model does not support reference videos', 'HUA_GEN_UNSUPPORTED')
+      }
+      if (input.kind === 'audio' && capabilities.supportsReferenceAudio !== true) {
+        throw new GenerationError('The selected model does not support reference audio', 'HUA_GEN_UNSUPPORTED')
+      }
     }
-    if (input.role === 'reference' && input.kind === 'video' && capabilities.supportsReferenceVideos !== true) {
-      throw new GenerationError('The selected model does not support reference videos', 'HUA_GEN_UNSUPPORTED')
-    }
-    if (input.role === 'reference' && input.kind === 'audio' && capabilities.supportsReferenceAudio !== true) {
-      throw new GenerationError('The selected model does not support reference audio', 'HUA_GEN_UNSUPPORTED')
-    }
+  }
+  if (firstFrames > 1) {
+    throw new GenerationError('The selected model accepts at most 1 first-frame image', 'HUA_GEN_UNSUPPORTED')
+  }
+  if (lastFrames > 1) {
+    throw new GenerationError('The selected model accepts at most 1 last-frame image', 'HUA_GEN_UNSUPPORTED')
   }
   ensureLimit(counts.image, capabilities.maxInputImages, 'images')
   ensureLimit(counts.video, capabilities.maxInputVideos, 'videos')
   ensureLimit(counts.audio, capabilities.maxInputAudio, 'audio')
+  if (capabilities.maxReferenceImages !== undefined) ensureLimit(references.image, capabilities.maxReferenceImages, 'reference images')
+  if (capabilities.maxReferenceVideos !== undefined) ensureLimit(references.video, capabilities.maxReferenceVideos, 'reference videos')
+  if (capabilities.maxReferenceAudio !== undefined) ensureLimit(references.audio, capabilities.maxReferenceAudio, 'reference audio')
 }
 
 function ensureLimit(count: number, limit: number | undefined, label: string): void {
@@ -467,15 +561,43 @@ function ensureLimit(count: number, limit: number | undefined, label: string): v
   }
 }
 
+function cloneParamsUi(ui: ModelParamsUi): ModelParamsUi {
+  return {
+    defaults: { ...ui.defaults },
+    fields: ui.fields.map(field => ({
+      ...field,
+      ...(field.options === undefined ? {} : { options: field.options.map(option => ({ ...option })) }),
+    })),
+    ...(ui.frame === undefined ? {} : {
+      frame: {
+        ...(ui.frame.ratioKey === undefined ? {} : { ratioKey: ui.frame.ratioKey }),
+        ratios: ui.frame.ratios.map(option => ({ ...option })),
+        resolutionKey: ui.frame.resolutionKey,
+        resolutions: ui.frame.resolutions.map(option => ({ ...option })),
+        ...(ui.frame.sizes === undefined ? {} : {
+          sizes: Object.fromEntries(
+            Object.entries(ui.frame.sizes).map(([resolution, row]) => [resolution, { ...row }]),
+          ),
+        }),
+      },
+    }),
+  }
+}
+
 function modelView(spec: ModelSpec): ModelInfo {
   return {
     key: spec.key,
     kind: spec.kind,
     displayName: spec.displayName,
     ...(spec.description === undefined ? {} : { description: spec.description }),
-    apiFormats: spec.apiFormats ?? [],
-    capabilities: spec.capabilities,
-    pricing: { currency: spec.pricingProfile.currency },
+    apiFormats: [...(spec.apiFormats ?? [])],
+    capabilities: { ...spec.capabilities },
+    pricing: {
+      currency: spec.pricingProfile.currency,
+      ...(spec.pricingProfile.billingMetric === undefined ? {} : { billingMetric: spec.pricingProfile.billingMetric }),
+      ...(spec.pricingProfile.tiers === undefined ? {} : { tiers: [...spec.pricingProfile.tiers] }),
+    },
+    ...(spec.ui === undefined ? {} : { ui: cloneParamsUi(spec.ui) }),
   }
 }
 
