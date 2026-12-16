@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { fireEvent } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { newCanvasId } from '@hua/ids'
+import { newCanvasId, newNodeId } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type {} from '../src/client/index.ts'
 import { CanvasHome, type CanvasPanelInjected } from '../src/client/panel.tsx'
@@ -25,7 +25,9 @@ it('retains the first draft on failure and releases the bound Session on return 
   const saveView = vi.fn(async () => {})
   const listCanvases = vi.fn(async () => ({ views: [], items: [{ id, title: 'Storyboard', createdAt: 0, updatedAt: 0 }] }))
     .mockRejectedValueOnce(new Error('Offline'))
+  let navigate: Parameters<CanvasPanelInjected['onNavigate']>[0]
   const actions: CanvasPanelInjected = {
+    onNavigate: listener => { navigate = listener; return vi.fn() },
     onReset: () => vi.fn(),
     saveView,
     listCanvases,
@@ -42,11 +44,15 @@ it('retains the first draft on failure and releases the bound Session on return 
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <span>{props.sessionId}</span>)
+  runtime.slots.register({ name: 'hua.canvas.surface' }, ({ focus }) => <span>{focus?.nodeId}</span>)
   const view = runtime.renderRoot()
   await view.findByRole('alert')
   expect(view.queryByText(/Create a canvas to begin|新建画布以开始创作/)).toBeNull()
   fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   fireEvent.click(await view.findByText('Storyboard'))
+  const nodeId = newNodeId()
+  act(() => { navigate({ canvasId: id, nodeId }) })
+  await view.findByText(nodeId)
   fireEvent.keyDown(view.getByRole('button', { name: /Resize conversation|调整对话宽度/ }), { key: 'ArrowLeft' })
   expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'docked', width: 380 })
   fireEvent.click(view.getByRole('button', { name: /Hide conversation|收起对话/ }))

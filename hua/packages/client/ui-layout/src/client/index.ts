@@ -11,13 +11,31 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import { CanvasHome, type CanvasPanelInjected } from './panel.tsx'
+import type { CanvasId } from '@hua/ids'
+import { CanvasHome, type CanvasPanelInjected, type CanvasFocus } from './panel.tsx'
 import { en, zh } from './locales.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Open the canvas panel at an existing node.
+     * @mode emit
+     * @param target - Host-checked canvas and node.
+     */
+    'hua/canvas/navigate'(target: CanvasFocus): void
+    /**
+     * Refresh undo availability after a confirmed canvas update.
+     * @mode emit
+     * @param id - updated canvas.
+     */
+    'hua/canvas/changed'(id: CanvasId): void
+  }
+}
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaCanvas: CanvasLocaleKey }
   interface SlotMap {
-    'hua.canvas.surface': { kind: 'single'; scope: 'root'; owner: { canvasId: import('@hua/ids').CanvasId } }
+    'hua.canvas.surface': { kind: 'single'; scope: 'root'; owner: { canvasId: CanvasId; focus?: CanvasFocus } }
     'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
   }
 }
@@ -56,8 +74,21 @@ function registerCanvas(ctx: Context): void {
   ctx.on('connection/reset', () => {
     for (const refresh of listeners) refresh()
   })
+  let queued: CanvasFocus | undefined
+  let navigate: ((target: CanvasFocus) => void) | undefined
+  ctx.on('hua/canvas/navigate', target => {
+    if (navigate) navigate(target)
+    else queued = target
+    ctx.layout.selectPanel(PANEL_ID)
+  })
   let pending = Promise.resolve()
   const actions: CanvasPanelInjected = {
+    onNavigate: listener => {
+      navigate = listener
+      if (queued) listener(queued)
+      queued = undefined
+      return () => { navigate = undefined }
+    },
     onReset: refresh => {
       listeners.add(refresh)
       return () => { listeners.delete(refresh) }
