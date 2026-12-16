@@ -71,6 +71,9 @@
     - id: hua-ui-canvas
       name: '@hua/ui-canvas'
 
+    - id: hua-ui-cards
+      name: '@hua/ui-cards'
+
     - id: sample-notes
       name: '@hua/sample-notes'
 

@@ -6,7 +6,7 @@
 
 `canvas_update_node` updates the explicitly provided text fields and/or frame of one existing text node. It resolves the Agent Session, validates the patch with the shared contracts, and makes one `canvas.apply` transaction. The origin uses the root tool call so the Host can group the change for undo. The tool never fills omitted fields or accepts identity, runtime, or output-version fields.
 
-All three tools record the Agent Session and root call in the Host origin for writes. Successful results contain stable IDs, sequence numbers, and concise summaries. Versioned `presentationMeta` stores only display data for Client cards. Session replay renders the recorded metadata without querying the Host.
+All three tools record the Agent Session and root call in the Host origin for writes. Successful results contain stable IDs, sequence numbers, and concise summaries. Versioned `presentationMeta` stores only display data for Client cards. Session replay renders the recorded metadata without repeating tool execution.
 
 Missing canvas bindings, unknown node IDs, invalid ranges, and rejected operations return stable `HUA_CANVAS_*` errors with corrective guidance. Internal failures do not expose storage paths, SQL, or stack traces.
 
@@ -14,7 +14,7 @@ Missing canvas bindings, unknown node IDs, invalid ranges, and rejected operatio
 
 The model sees three tool definitions. `canvas_read` is the read-only entry point for summaries and selected full nodes. `canvas_add_nodes` accepts a list of text nodes with concise titles and complete text. `canvas_update_node` accepts a stable node ID and only the text fields or frame that should change. Descriptions state the main-session prerequisite and that these actions have no monetary cost. The declarations add tool-header tokens and no system-prompt text, so the system-prompt KV-cache prefix is unchanged.
 
-Result cards are rebuilt from persisted `presentationMeta`. The read card displays the page and node IDs, the add card displays each created ID, title, type, and summary, and the update card displays the changed node and fields. Cards never query current Host state during replay.
+工具卡片由 `@hua/ui-cards` 注册，通过 `@hua/tool-canvas/types` 解析历史结果。撤销可用性由 Host 查询提供。
 
 ## Limits
 
