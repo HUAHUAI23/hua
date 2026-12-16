@@ -10,6 +10,7 @@ import { z } from 'zod'
 export const Config = Schema.object({
   maxImportBytes: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(1024 ** 3),
   remoteFetchMaxBytes: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(512 * 1024 ** 2),
+  remoteCheckpointBytes: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(4 * 1024 ** 2),
   remoteFetchTimeoutMs: Schema.natural().min(1).max(2147483647).default(120_000),
   maxRedirects: Schema.natural().max(20).default(5),
   deriveConcurrency: Schema.natural().min(1).max(64).default(2),

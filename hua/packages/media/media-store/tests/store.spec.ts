@@ -1,7 +1,7 @@
 import { Socket } from 'node:net'
 import { IncomingMessage, type RequestOptions } from 'node:http'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile, readdir, rename, symlink, unlink } from 'node:fs/promises'
+import { appendFile, readFile, writeFile, readdir, rename, symlink, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -376,4 +376,174 @@ it('limits active frame extraction and advances the queue after a deadline', asy
   await expect(second).resolves.toMatchObject({ mediaId: b.id })
   expect(thumbnail).toHaveBeenCalledTimes(2)
   await service.dispose()
+})
+
+const remoteUrl = 'http://provider.example.test/result?signature=private-value'
+const interrupted = { code: 'HUA_MEDIA_REMOTE_FETCH_FAILED' }
+const etag = '"version-1"'
+const modified = 'Wed, 21 Oct 2015 07:28:00 GMT'
+
+function reply(status: number, headers: Record<string, string>, body?: Buffer, stalled = false) {
+  const response = new IncomingMessage(new Socket())
+  response.statusCode = status
+  Object.assign(response.headers, headers)
+  if (body) response.push(body)
+  if (!stalled) response.push(null)
+  const sent = vi.fn<(headers: RequestOptions['headers']) => void>()
+  http.mockImplementationOnce((_url: URL, options: RequestOptions, respond: (input: IncomingMessage) => void) => {
+    sent(options.headers)
+    return { on: vi.fn(), end: () => { respond(response) } }
+  })
+  return { sent, response }
+}
+
+function suffix(bytes: Buffer, offset: number) {
+  return { 'content-range': `bytes ${offset}-${bytes.length - 1}/${bytes.length}`,
+    'content-length': String(bytes.length - offset) }
+}
+
+async function partialImport() {
+  const env = await fixture()
+  reply(200, { etag, 'content-length': String(env.bytes.length) }, env.bytes.subarray(0, 23))
+  await expect(env.store.importUrl(remoteUrl, upload)).rejects.toMatchObject(interrupted)
+  return { ...env, folder: join(env.home, 'tmp', 'media-imports') }
+}
+
+async function savedOffset(folder: string, offset: number) {
+  return vi.waitFor(async () => {
+    const files = (await readdir(folder)).filter(file => file.endsWith('.json'))
+    expect(files).toHaveLength(1)
+    const [name] = files
+    if (!name) throw new Error('Waiting for the durable offset')
+    const record = await readFile(join(folder, name), 'utf8')
+    expect(JSON.parse(record)).toMatchObject({ offset })
+    return { record, part: join(folder, name.slice(0, -5) + '.part') }
+  })
+}
+
+it.each([etag, modified])('resumes a disconnected stream after restart with If-Range %s and verifies the whole file', async validator => {
+  const { home, store, database, bytes, imported } = await fixture()
+  const folder = join(home, 'tmp', 'media-imports')
+  const headers = { Authorization: 'private-header', Range: 'bytes=1-', 'IF-RANGE': 'untrusted' }
+  const options = { ...upload, headers }
+  const checks = validator === etag ? { etag } : { 'last-modified': modified }
+  const redirect = { location: 'http://cdn.example.test/media' }
+  const first = reply(302, redirect)
+  const start = reply(200, { ...checks, 'content-type': 'image/png' }, bytes.subarray(0, 37), true)
+  const request = expect(store.importUrl(remoteUrl, options)).rejects.toMatchObject(interrupted)
+  const { record } = await savedOffset(folder, 37)
+  start.response.destroy(new Error('socket closed'))
+  await request
+  expect(first.sent).toHaveBeenCalledWith({ Authorization: headers.Authorization })
+  expect(start.sent).toHaveBeenCalledWith({})
+  expect(record).not.toMatch(/private-value|private-header|example\.test/)
+  expect(JSON.parse(record)).toMatchObject({ validator, offset: 37 })
+  expect(imported).not.toHaveBeenCalled()
+  expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+
+  await recover(database, home, 86400000, vi.fn())
+  const restarted = new Store(database, home, Config({}))
+  const retry = reply(302, redirect)
+  const resumed = reply(206, { ...checks, ...suffix(bytes, 37) }, bytes.subarray(37))
+  const result = await restarted.importUrl(remoteUrl, options)
+  expect(retry.sent).toHaveBeenCalledWith({ Authorization: headers.Authorization })
+  expect(resumed.sent).toHaveBeenCalledWith({ range: 'bytes=37-', 'if-range': validator })
+  expect(result).toMatchObject({ bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+  expect(await readFile(restarted.pathFor(result.id))).toEqual(bytes)
+  expect(await readdir(folder)).toEqual([])
+})
+
+it.each(['changed ETag', 'wrong offset', 'ignored range', '416'])('restarts a download on %s without splicing representations', async mode => {
+  const { store, bytes, folder } = await partialImport()
+  const fresh = await sharp(bytes).resize(8, 8).png().toBuffer()
+  if (mode === '416') reply(416, {})
+  else if (mode !== 'ignored range') {
+    reply(206, { etag: mode === 'changed ETag' ? '"version-2"' : etag,
+      ...suffix(bytes, mode === 'wrong offset' ? 24 : 23) }, bytes.subarray(23))
+  }
+  const full = reply(200, { etag: '"version-2"' }, fresh)
+  const object = await store.importUrl(remoteUrl, upload)
+  expect(full.sent).toHaveBeenCalledWith(mode === 'ignored range' ? { range: 'bytes=23-', 'if-range': etag } : {})
+  expect(await readFile(store.pathFor(object.id))).toEqual(fresh)
+  expect(await readdir(folder)).toEqual([])
+})
+
+it('discards a corrupt checkpoint prefix before making a new request', async () => {
+  const { store, bytes, folder } = await partialImport()
+  const part = (await readdir(folder)).find(file => file.endsWith('.part'))
+  if (!part) throw new Error('Missing transfer file')
+  await writeFile(join(folder, part), Buffer.alloc(23))
+  const full = reply(200, { etag }, bytes)
+  const object = await store.importUrl(remoteUrl, upload)
+  expect(full.sent).toHaveBeenCalledWith({})
+  expect(await readFile(store.pathFor(object.id))).toEqual(bytes)
+  expect(await readdir(folder)).toEqual([])
+})
+
+it('rejects a private redirect on resume, truncated suffixes and bytes beyond the advertised range', async () => {
+  const { store, bytes, database } = await partialImport()
+  reply(302, { location: 'http://127.0.0.1/media' })
+  await expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_REMOTE_URL_BLOCKED' })
+  const resume = reply(206, { etag, ...suffix(bytes, 23) }, bytes.subarray(23, 30), true)
+  const request = expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject(interrupted)
+  const folder = join(store.home, 'tmp', 'media-imports')
+  await savedOffset(folder, 30)
+  resume.response.destroy()
+  await request
+  const next = reply(206, { etag, ...suffix(bytes, 30) }, bytes.subarray(29))
+  await expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject(interrupted)
+  expect(next.sent).toHaveBeenCalledWith({ range: 'bytes=30-', 'if-range': etag })
+  expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+})
+
+it('applies the byte limit to the entire object when the initial stream had no length', async () => {
+  const { home, database, bytes } = await fixture()
+  const store = new Store(database, home, Config({ remoteFetchMaxBytes: bytes.length - 1 }))
+  const start = reply(200, { etag }, bytes.subarray(0, 23), true)
+  const request = expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject(interrupted)
+  const folder = join(home, 'tmp', 'media-imports')
+  await savedOffset(folder, 23)
+  start.response.destroy()
+  await request
+  reply(206, { etag, ...suffix(bytes, 23) }, bytes.subarray(23))
+  await expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_TOO_LARGE' })
+  expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+})
+
+it('advances the video checkpoint, ignores an unsynced tail and publishes only the full digest', async () => {
+  const { store, home } = await fixture()
+  const folder = join(home, 'tmp', 'media-imports')
+  const bytes = Buffer.alloc(5 * 1024 ** 2, 23)
+  bytes.write('0000ftypmp42')
+  const offset = 16 + 4 * 1024 ** 2
+  const { response } = reply(200, { etag, 'content-type': 'video/mp4' }, bytes.subarray(0, 16), true)
+  const request = expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject(interrupted)
+  await savedOffset(folder, 16)
+  response.push(bytes.subarray(16, offset))
+  const { part } = await savedOffset(folder, offset)
+  response.destroy()
+  await request
+  await appendFile(part, 'uncommitted tail')
+  const resume = reply(206, { etag, ...suffix(bytes, offset) }, bytes.subarray(offset))
+  store.ffmpeg = { async probe() {
+    return { format: { format_name: 'mp4', duration: '10' }, streams: [{ codec_type: 'video', width: 1280, height: 720 }] }
+  } }
+  const video = await store.importUrl(remoteUrl, upload)
+  expect(resume.sent).toHaveBeenCalledWith({ range: `bytes=${offset}-`, 'if-range': etag })
+  expect(video).toMatchObject({ mime: 'video/mp4', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+  expect(await readdir(folder)).toEqual([])
+})
+
+it('rejects a staged file changed after the streamed digest was computed', async () => {
+  const { store, home, bytes, database } = await fixture()
+  const folder = join(home, 'tmp', 'media-imports')
+  const { response } = reply(200, { etag }, bytes.subarray(0, 23), true)
+  const request = expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_UNAVAILABLE' })
+  const { part } = await savedOffset(folder, 23)
+  await writeFile(part, Buffer.alloc(23))
+  response.push(bytes.subarray(23))
+  response.push(null)
+  await request
+  expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+  expect(await readdir(folder)).toEqual([])
 })

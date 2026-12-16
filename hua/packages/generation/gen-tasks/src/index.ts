@@ -702,7 +702,10 @@ export class GenTasksService implements GenTasks {
     } catch (error) {
       if (signal.aborted) return
       const code = error instanceof GenTaskError ? error.code : 'HUA_TASK_DOWNLOAD_FAILED'
-      this.#transition(task, 'failed', { errorCode: code, errorDetail: safeError(error) })
+      this.#transition(task, 'failed', {
+        errorCode: code, errorDetail: safeError(error),
+        ...(code === 'HUA_TASK_RESULT_EXPIRED' && { providerResultJson: null }),
+      })
       return
     } finally {
       if (this.#downloads.get(id) === controller) this.#downloads.delete(id)
@@ -714,17 +717,28 @@ export class GenTasksService implements GenTasks {
     const { mediaStore } = this.dependencies
     if (output.mediaObjectId) return mediaStore.get(MediaObjectIdSchema.parse(output.mediaObjectId))
     if (!output.url) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+    const expiresAt = output.expiresAt ?? Infinity
     for (let retry = 0; ; retry++) {
       signal.throwIfAborted()
-      const remaining = (output.expiresAt ?? Infinity) - this.#now()
+      const remaining = expiresAt - this.#now()
       if (remaining <= 0) throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
+      // MED's own timeout is bounded by the maximum Node timer delay.
+      const expiry = new AbortController()
+      const timer = remaining <= 2147483647 ? setTimeout(() => { expiry.abort() }, remaining) : undefined
       try {
-        return await mediaStore.importUrl(output.url, { purpose: 'generation_output', signal })
+        const media = await mediaStore.importUrl(output.url, {
+          purpose: 'generation_output', signal: AbortSignal.any([signal, expiry.signal]),
+        })
+        expiry.signal.throwIfAborted()
+        return media
       } catch (error) {
         signal.throwIfAborted()
+        if (expiry.signal.aborted || expiresAt <= this.#now()) throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
         if (retry >= this.#config.downloadRetryLimit || (error instanceof MediaError && error.code !== 'HUA_MEDIA_REMOTE_FETCH_FAILED')) throw error
-        await wait(Math.min(this.#delay(retry), (output.expiresAt ?? Infinity) - this.#now()), signal)
+      } finally {
+        clearTimeout(timer)
       }
+      await wait(Math.min(this.#delay(retry), expiresAt - this.#now()), signal)
     }
   }
 

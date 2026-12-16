@@ -4,7 +4,7 @@ import { unlink, lstat, open } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { newMediaObjectId, type MediaObjectId } from '@hua/ids'
-import { download } from './download.ts'
+import { transfer } from './transfer.ts'
 import { byteStream, checkLocation, errno, original, publish, stage } from './files.ts'
 import { probe, type FfmpegProbe } from './probe.ts'
 import { byHash, lookup, ready, References } from './records.ts'
@@ -49,53 +49,58 @@ export class Store extends References implements MediaStoreHost {
     const timeout = AbortSignal.timeout(this.config.remoteFetchTimeoutMs)
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
     try {
-      const response = await download(url, options.headers, this.config, signal)
-      return await this.ingest(byteStream(response), { ...options, signal }, 'url', response.headers['content-type'])
+      const result = await transfer(this.home, url, options.headers, this.config, signal,
+        (path, sha256, bytes, hint) => this.commit(path, sha256, bytes, options, 'url', signal, hint))
+      this.imported?.(result)
+      return result
     } catch (error) { return failure(error, true) }
   }
 
-  private async ingest(stream: ReadableStream<Uint8Array>, options: ImportOptions, source: MediaObject['sourceKind'], hint?: string) {
+  private async ingest(stream: ReadableStream<Uint8Array>, options: ImportOptions, source: 'file' | 'stream', hint?: string) {
     const signal = options.signal ?? new AbortController().signal
-    const limit = source === 'url' ? Math.min(this.config.maxImportBytes, this.config.remoteFetchMaxBytes) : this.config.maxImportBytes
-    const result = await stage(this.home, stream, limit, signal, async (path, sha256, bytes) => {
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.deriveTimeoutMs)])
-      const meta = await probe(path, hint, this.ffmpeg, deadline)
-      const identity = { ...meta, sha256, bytes }
-      const target = original(this.home, identity)
-      const existing = this.database.read(db => byHash(db, sha256))
-      if (existing && existing.mime !== meta.mime) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
-      if (existing?.status === 'purging') throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
-      let pending = this.#pending.get(sha256)
-      if (!pending) {
-        pending = publish(path, target, identity, signal).finally(() => { this.#pending.delete(sha256) })
-        this.#pending.set(sha256, pending)
-      }
-      await pending
-      signal.throwIfAborted()
-      return this.database.transaction(db => {
-        const prior = byHash(db, sha256)
-        const id = prior?.id ?? newMediaObjectId()
-        if (!prior) {
-          db.writeSyncable('media_objects', { id, sha256, bytes, mime: meta.mime, width: meta.width,
-            height: meta.height, fps: meta.fps, duration_ms: meta.durationMs, has_audio: Number(meta.hasAudio),
-            purpose: options.purpose, source_kind: source, status: 'ready' })
-        } else {
-          if (prior.status === 'purging') throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
-          if (prior.mime !== meta.mime || prior.bytes !== bytes) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
-          if (prior.status === 'trashed' || (prior.fps === null && meta.fps !== null)) {
-            db.writeSyncable('media_objects', { id, status: 'ready', fps: prior.fps ?? meta.fps })
-          }
-        }
-        const now = Date.now()
-        db.run(`INSERT INTO media_local_state(media_id,availability,last_verified_at,unreferenced_since,created_at,updated_at)
-          VALUES(?,'available',?,?,?,?) ON CONFLICT(media_id) DO UPDATE SET availability='available',
-          last_verified_at=excluded.last_verified_at, updated_at=excluded.updated_at`, [id,now,now,now,now])
-        if (options.owner) this.ref(id, options.owner, db)
-        return ready(db, id)
-      })
-    })
+    const result = await stage(this.home, stream, this.config.maxImportBytes, signal,
+      (path, sha256, bytes) => this.commit(path, sha256, bytes, options, source, signal, hint))
     this.imported?.(result)
     return result
+  }
+
+  private async commit(path: string, sha256: string, bytes: number, options: ImportOptions,
+    source: MediaObject['sourceKind'], signal: AbortSignal, hint?: string) {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.deriveTimeoutMs)])
+    const meta = await probe(path, hint, this.ffmpeg, deadline)
+    const identity = { ...meta, sha256, bytes }
+    const target = original(this.home, identity)
+    const existing = this.database.read(db => byHash(db, sha256))
+    if (existing && existing.mime !== meta.mime) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+    if (existing?.status === 'purging') throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
+    let pending = this.#pending.get(sha256)
+    if (!pending) {
+      pending = publish(path, target, identity, signal).finally(() => { this.#pending.delete(sha256) })
+      this.#pending.set(sha256, pending)
+    }
+    await pending
+    signal.throwIfAborted()
+    return this.database.transaction(db => {
+      const prior = byHash(db, sha256)
+      const id = prior?.id ?? newMediaObjectId()
+      if (!prior) {
+        db.writeSyncable('media_objects', { id, sha256, bytes, mime: meta.mime, width: meta.width,
+          height: meta.height, fps: meta.fps, duration_ms: meta.durationMs, has_audio: Number(meta.hasAudio),
+          purpose: options.purpose, source_kind: source, status: 'ready' })
+      } else {
+        if (prior.status === 'purging') throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
+        if (prior.mime !== meta.mime || prior.bytes !== bytes) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+        if (prior.status === 'trashed' || (prior.fps === null && meta.fps !== null)) {
+          db.writeSyncable('media_objects', { id, status: 'ready', fps: prior.fps ?? meta.fps })
+        }
+      }
+      const now = Date.now()
+      db.run(`INSERT INTO media_local_state(media_id,availability,last_verified_at,unreferenced_since,created_at,updated_at)
+        VALUES(?,'available',?,?,?,?) ON CONFLICT(media_id) DO UPDATE SET availability='available',
+        last_verified_at=excluded.last_verified_at, updated_at=excluded.updated_at`, [id,now,now,now,now])
+      if (options.owner) this.ref(id, options.owner, db)
+      return ready(db, id)
+    })
   }
 
   private check(object: MediaObject) {
