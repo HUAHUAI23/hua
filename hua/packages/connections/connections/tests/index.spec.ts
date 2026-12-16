@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import * as connections from '../src/index.ts'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ConnectionSelector } from '../src/index.ts'
 import { ConnectionIdSchema, ModelKeySchema } from '@hua/contracts'
 
@@ -69,5 +71,98 @@ describe('ConnectionSelector', () => {
     const listed = selector.list()
     expect(listed[0]?.models).not.toBe(selector.list()[0]?.models)
     expect(listed[0]?.models).toEqual([model])
+  })
+})
+
+describe('connection health', () => {
+  const errorCode = 'HUA_GEN_PROVIDER_RETRYABLE'
+  const missing = expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' })
+
+  it('validates positive integer limits and supplies defaults for an omitted profile', () => {
+    expect(connections.Config.parse(undefined)).toEqual({ failureThreshold: 3, cooldownMs: 30_000 })
+    for (const invalid of [0, -1, 1.5, Infinity, '3']) {
+      expect(() => connections.Config.parse({ failureThreshold: invalid })).toThrow()
+      expect(() => connections.Config.parse({ cooldownMs: invalid })).toThrow()
+    }
+    expect(() => connections.Config.parse({ coolDownMs: 100 })).toThrow()
+  })
+
+  it('emits only state changes and admits a single probe after each full cooldown', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const events: connections.ConnectionHealthEvent[] = []
+    ctx.on('hua/generation/connection-health', event => { events.push(event) })
+    await ctx.plugin(connections, { failureThreshold: 3, cooldownMs: 100 })
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    onTestFinished(() => { clock.mockRestore() })
+    const { selector, select } = ctx.connections
+    const connectionId = id('001')
+    selector.register(connection('001', 'byok', { secretRef: 'TEST_KEY' }))
+    selector.register(connection('002', 'cloud'))
+    const late = select(request)
+    const first = select(request)
+    selector.reportFailure(first, errorCode)
+    selector.reportFailure(first, errorCode)
+    selector.reportFailure(select(request), errorCode)
+    expect(selector.list()[0]?.health).toBe('degraded')
+    selector.reportFailure(select(request), errorCode)
+    expect(ctx.connections.list()[0]?.health).toBe('open')
+    clock.mockReturnValue(1099)
+    expect(() => select(request)).toThrow(missing)
+    clock.mockReturnValue(1100)
+    expect(selector.candidates(request).map(item => item.health)).toEqual(['half_open'])
+    expect(events).toHaveLength(2)
+    const probe = select(request)
+    expect(probe.health).toBe('half_open')
+    selector.reportSuccess(late)
+    expect(() => select(request)).toThrow(missing)
+    selector.reportFailure(probe, errorCode)
+    clock.mockReturnValue(1199)
+    expect(() => select(request)).toThrow(missing)
+    clock.mockReturnValue(1200)
+    selector.reportSuccess(select(request))
+    expect(select(request)).toMatchObject({ id: connectionId, health: 'healthy' })
+    expect(events).toStrictEqual([
+      { connectionId, state: 'degraded', errorCode },
+      { connectionId, state: 'open', errorCode },
+      { connectionId, state: 'half_open' },
+      { connectionId, state: 'open', errorCode },
+      { connectionId, state: 'half_open' },
+      { connectionId, state: 'healthy' },
+    ])
+  })
+
+  it('breaks a failure streak on success and retires outstanding results on replacement', () => {
+    const selector = new ConnectionSelector({ failureThreshold: 2 })
+    const record = connection('001', 'byok')
+    const dispose = selector.register(record)
+    selector.reportFailure(selector.select(request), errorCode)
+    selector.reportSuccess(selector.select(request))
+    selector.reportFailure(selector.select(request), errorCode)
+    const late = selector.select(request)
+    expect(late.health).toBe('degraded')
+    selector.replace({ ...record, baseUrl: 'https://replacement.test' })
+    selector.reportFailure(late, errorCode)
+    expect(selector.select(request).health).toBe('healthy')
+    dispose()
+    expect(selector.list()).toEqual([])
+  })
+
+  it('shares the circuit across models and gives a due probe priority over healthy peers', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+    onTestFinished(() => { clock.mockRestore() })
+    const selector = new ConnectionSelector({ failureThreshold: 1, cooldownMs: 50 })
+    const other = { ...request, model: 'other' }
+    selector.register(connection('001', 'byok', { models: [model, other.model] }))
+    selector.register(connection('002', 'byok', { weight: 100 }))
+    selector.reportFailure(selector.select(other), errorCode)
+    expect(selector.select(request).id).toBe(id('002'))
+    clock.mockReturnValue(50)
+    const probe = selector.select(request)
+    expect(probe).toMatchObject({ id: id('001'), health: 'half_open' })
+    expect(() => selector.select(other)).toThrow(missing)
+    expect(selector.select(request).id).toBe(id('002'))
+    selector.reportSuccess(probe)
+    expect(selector.select(other).health).toBe('healthy')
   })
 })
