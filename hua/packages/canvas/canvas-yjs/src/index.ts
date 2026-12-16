@@ -15,14 +15,15 @@ import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema,
-  NodePatchSchema, ProjectIdSchema,
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow } from '@hua/db'
 import * as Y from 'yjs'
+import { invalidOperation, stageOperations } from './operations.ts'
+import { validateCanvas } from './validate.ts'
 
 /** Provider settings for update-log compaction. */
 export interface Config {
@@ -89,6 +90,11 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
       SELECT canvas_id, json_extract(origin_json, '$.sessionId'), json_extract(origin_json, '$.callId')
       FROM canvas_updates WHERE json_valid(origin_json) AND json_extract(origin_json, '$.author') = 'agent'
       AND json_type(origin_json, '$.sessionId') = 'text' AND json_type(origin_json, '$.callId') = 'text'`)
+  },
+}, {
+  version: 5,
+  up() {
+    // Existing Yjs records already decode. The module version fences readers without M2 support.
   },
 }]
 
@@ -376,113 +382,16 @@ export class CanvasServiceController extends Service implements CanvasService {
     return this.provider.describeChanges(id, sinceSeq, options)
   }
 
-  /** Validates the M0 text-node operation subset before committing one Host transaction. */
+  /** Stages the whole batch against one snapshot before committing its validated projection. */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult {
-    const snapshot = this.provider.read(id)
-    if (ops.length === 0) throw invalidOperation('Canvas operation batch cannot be empty')
-    const nodes = new Map(snapshot.nodes.map(node => [node.id, node]))
-    const changedNodes = new Map<NodeId, CanvasNode>()
-    const created = new Map<string, NodeId>()
-
-    for (const op of ops) {
-      switch (op.op) {
-        case 'add_node': {
-          const init = NodeInitSchema.safeParse(op.node)
-          const frame = op.frame === undefined ? undefined : NodeFrameSchema.safeParse(op.frame)
-          if (!init.success) throw invalidOperation('Canvas node initialization is invalid', init.error)
-          if (init.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
-          if (frame !== undefined && !frame.success) {
-            throw invalidOperation('Canvas node frame is invalid', frame.error)
-          }
-          if (op.tempId !== undefined && (typeof op.tempId !== 'string' || op.tempId.trim() === '' || created.has(op.tempId))) {
-            throw invalidOperation('Canvas temporary node id is empty or repeated')
-          }
-          const nodeId = newNodeId()
-          const node: CanvasNode = {
-            id: nodeId,
-            createdBy: origin.author,
-            data: { nodeType: 'text', title: init.data.title, text: init.data.text ?? '' },
-            frame: frame === undefined ? defaultTextFrame(nodes.values()) : frame.data,
-          }
-          nodes.set(nodeId, node)
-          changedNodes.set(nodeId, node)
-          if (op.tempId !== undefined) created.set(op.tempId, nodeId)
-          break
-        }
-        case 'update_node': {
-          const nodeId = NodeIdSchema.safeParse(op.nodeId)
-          const patch = NodePatchSchema.safeParse(op.patch)
-          if (!nodeId.success) throw invalidOperation('Canvas node id is invalid', nodeId.error)
-          if (!patch.success) throw invalidOperation('Canvas node patch is invalid', patch.error)
-          if (patch.data.nodeType !== 'text') throw invalidOperation('M0 supports text-node updates only')
-          const current = nodes.get(nodeId.data)
-          if (current === undefined) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
-          if (current.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
-          const updated: CanvasNode = {
-            ...current,
-            data: {
-              ...current.data,
-              ...(patch.data.title === undefined ? {} : { title: patch.data.title }),
-              ...(patch.data.text === undefined ? {} : { text: patch.data.text }),
-            },
-          }
-          nodes.set(nodeId.data, updated)
-          changedNodes.set(nodeId.data, updated)
-          break
-        }
-        case 'move': {
-          const entries = Object.entries(op.frames)
-          if (entries.length === 0) throw invalidOperation('Canvas move batch cannot be empty')
-          for (const [rawId, rawFrame] of entries) {
-            const nodeId = NodeIdSchema.safeParse(rawId)
-            const frame = NodeFrameSchema.safeParse(rawFrame)
-            if (!nodeId.success) throw invalidOperation('Canvas node id is invalid', nodeId.error)
-            if (!frame.success) throw invalidOperation('Canvas node frame is invalid', frame.error)
-            const current = nodes.get(nodeId.data)
-            if (current === undefined) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
-            if (current.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
-            const moved: CanvasNode = { ...current, frame: frame.data }
-            nodes.set(nodeId.data, moved)
-            changedNodes.set(nodeId.data, moved)
-          }
-          break
-        }
-        default:
-          throw invalidOperation('Canvas operation is not available in the M0 text-node slice')
-      }
-    }
-
-    const seq = this.provider.transact(
-      id,
-      origin,
-      [...changedNodes.values()].map(node => ({ kind: 'write_node' as const, node })),
-    )
-    return { seq, created: Object.fromEntries(created) }
+    const { writes, created } = stageOperations(this.provider.read(id), ops, origin)
+    return { seq: this.provider.transact(id, origin, writes), created }
   }
 }
 
 function undoTarget(target: CanvasTarget): CanvasId {
   if (Object.keys(target).some(key => key !== 'canvasId')) throw invalidOperation('Unexpected canvas undo parameters')
   return target.canvasId
-}
-
-function invalidOperation(message: string, cause?: unknown): CanvasError {
-  return new CanvasError(message, 'HUA_CANVAS_OP_INVALID', cause === undefined ? undefined : { cause })
-}
-
-function defaultTextFrame(nodes: Iterable<CanvasNode>): NodeFrame {
-  const defaultWidth = 280
-  const gap = 40
-  let right = -Infinity
-  let top = Infinity
-  for (const { frame } of nodes) {
-    right = Math.max(right, frame.position.x + (frame.size?.width ?? defaultWidth))
-    top = Math.min(top, frame.position.y)
-  }
-  if (right === -Infinity) return { position: { x: 0, y: 0 } }
-  const x = right + gap
-  if (!Number.isFinite(x) || x <= right) throw invalidOperation('Canvas layout exceeds the coordinate range')
-  return { position: { x, y: top } }
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -1084,6 +993,8 @@ function writeNode(doc: Y.Doc, nodeOrId: CanvasNode | NodeId): void {
   if (!existingFrame || !jsonEqual(frame.get('position'), node.frame.position)) frame.set('position', node.frame.position)
   if (node.frame.size === undefined) frame.delete('size')
   else if (!existingFrame || !jsonEqual(frame.get('size'), node.frame.size)) frame.set('size', node.frame.size)
+  if (node.frame.parentId === undefined) frame.delete('parentId')
+  else if (!existingFrame || frame.get('parentId') !== node.frame.parentId) frame.set('parentId', node.frame.parentId)
   if (existingFrame === undefined) frames.set(node.id, frame)
 }
 
@@ -1141,7 +1052,7 @@ function readDocument(doc: Y.Doc): { readonly nodes: readonly CanvasNode[]; read
   }
   const nodes = Array.from(nodesMap.entries(), ([key, node]) => readNode(key, node, framesMap.get(key)))
   const edges = Array.from(edgesMap.entries(), ([key, edge]) => readEdge(key, edge))
-  validateGraph(nodes, edges)
+  validateCanvas(nodes, edges)
   return { nodes, edges }
 }
 
@@ -1153,21 +1064,18 @@ function readNode(key: string, value: unknown, frameValue: unknown): CanvasNode 
   if (!(isYMap(value)) || !(isYMap(frameValue))) {
     throw graphError('Canvas nodes and frames must use nested Y.Maps')
   }
+  if (value.size !== 3) throw graphError('Unexpected stored canvas node fields')
   const data = value.get('data')
   if (!(isYMap(data))) throw graphError('Canvas node data must use a nested Y.Map')
   const nodeType = data.get('nodeType')
-  const textField = nodeType === 'image_generation' ? 'prompt' : nodeType === 'text' ? 'text' : undefined
+  const textField = nodeType === 'image_generation' || nodeType === 'video_generation' ? 'prompt' : nodeType === 'text' ? 'text' : undefined
   if (textField !== undefined && !(data.get(textField) instanceof Y.Text)) {
     throw graphError('Canvas prompt and text fields must use Y.Text')
   }
   const parsed = CanvasNodeSchema.safeParse({
-    id: value.get('id'),
-    createdBy: value.get('createdBy'),
+    ...Object.fromEntries(value.entries()),
     data: Object.fromEntries(Array.from(data.entries(), ([field, entry]) => [field, readText(entry)])),
-    frame: {
-      position: frameValue.get('position'),
-      ...(frameValue.get('size') === undefined ? {} : { size: frameValue.get('size') }),
-    },
+    frame: Object.fromEntries(frameValue.entries()),
   })
   if (!parsed.success) throw new CanvasError('Stored canvas node is invalid', 'HUA_CANVAS_GRAPH_INVALID', { cause: parsed.error })
   if (parsed.data.id !== key) throw graphError('Canvas node key and id differ')
@@ -1184,53 +1092,6 @@ function readEdge(key: string, value: unknown): CanvasEdge {
 
 function readText(value: unknown): unknown {
   return value instanceof Y.Text ? value.toJSON() : value
-}
-
-function validateGraph(nodes: readonly CanvasNode[], edges: readonly CanvasEdge[]): void {
-  const nodeById = new Map(nodes.map(node => [node.id, node]))
-  const edgeBySlot = new Map<string, CanvasEdge>()
-  const downstream = new Map<string, string[]>()
-
-  for (const edge of edges) {
-    const source = nodeById.get(edge.source)
-    const target = nodeById.get(edge.target)
-    if (source === undefined || target === undefined) throw graphError('Canvas edge references a missing node')
-    if (edgeBySlot.has(edge.targetSlotItemId)) throw graphError('Canvas edges reuse a media-slot item')
-    edgeBySlot.set(edge.targetSlotItemId, edge)
-    const items = target.data.nodeType === 'image_generation' ? target.data.mediaSlots[edge.targetSlot] : undefined
-    const item = items?.find(candidate => candidate.id === edge.targetSlotItemId)
-    if (item?.source.type !== 'node_output' || item.source.nodeId !== edge.source) {
-      throw graphError('Canvas edge and target media-slot item differ')
-    }
-    const neighbours = downstream.get(edge.source) ?? []
-    neighbours.push(edge.target)
-    downstream.set(edge.source, neighbours)
-  }
-
-  for (const node of nodes) {
-    if (node.data.nodeType !== 'image_generation') continue
-    for (const [slotName, items] of Object.entries(node.data.mediaSlots)) {
-      for (const item of items) {
-        if (item.source.type !== 'node_output') continue
-        const edge = edgeBySlot.get(item.id)
-        if (edge === undefined || edge.target !== node.id || edge.targetSlot !== slotName || edge.source !== item.source.nodeId) {
-          throw graphError('Node output slot has no matching canvas edge')
-        }
-      }
-    }
-  }
-
-  const visiting = new Set<string>()
-  const visited = new Set<string>()
-  const visit = (nodeId: string): void => {
-    if (visiting.has(nodeId)) throw graphError('Canvas media edges contain a cycle')
-    if (visited.has(nodeId)) return
-    visiting.add(nodeId)
-    for (const next of downstream.get(nodeId) ?? []) visit(next)
-    visiting.delete(nodeId)
-    visited.add(nodeId)
-  }
-  for (const node of nodes) visit(node.id)
 }
 
 function normalizeOrigin(value: unknown): CanvasOrigin | null {
@@ -1369,6 +1230,12 @@ function readDataField(data: CanvasNode['data'], field: string): string | number
   if (field === 'nodeType') return data.nodeType
   if (field === 'title') return data.title
   switch (data.nodeType) {
+    case 'flow_group':
+    case 'node_group':
+      return undefined
+    case 'document_ref':
+      return field === 'documentId' ? data.documentId : undefined
+    case 'video_generation':
     case 'image_generation':
       if (field === 'prompt') return data.prompt
       if (field === 'model') return data.model

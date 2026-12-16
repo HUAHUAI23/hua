@@ -57,8 +57,20 @@ describe('canvas nodes', () => {
     expect(CanvasNodeSchema.parse({ ...imageNode, data: { nodeType: 'local_upload', title: 'Upload' } }).data.nodeType).toBe('local_upload')
   })
 
-  it.each(['video_generation', 'flow_group', 'node_group', 'document_ref'])('rejects M2 node type %s', (nodeType) => {
+  it.each(['video_generation', 'flow_group', 'node_group', 'document_ref'])('rejects image slots or fields on %s', (nodeType) => {
     expect(CanvasNodeSchema.safeParse({ ...imageNode, data: { ...imageNode.data, nodeType } }).success).toBe(false)
+  })
+
+  it('reads strict video, group and document records and limits frame slots', () => {
+    const video = { ...imageNode.data, nodeType: 'video_generation', mediaSlots: { firstFrame: [mediaSlotItem] } }
+    const document = { nodeType: 'document_ref', title: 'Script', documentId: newNodeId() }
+    for (const data of [video, document, ...['node_group', 'flow_group'].map(nodeType => ({ nodeType, title: 'Group' }))]) {
+      expect(CanvasNodeSchema.parse({ ...imageNode, data }).data).toEqual(data)
+      expect(CanvasNodeSchema.safeParse({ ...imageNode, data: { ...data, state: 'running' } }).success).toBe(false)
+    }
+    expect(NodeInitSchema.safeParse({ ...document, documentId: 'bad' }).success).toBe(false)
+    expect(NodePatchSchema.safeParse({ nodeType: 'video_generation', mediaView: video.mediaView }).success).toBe(false)
+    expect(NodeMediaSlotsSchema.safeParse({ lastFrame: [mediaSlotItem, { ...mediaSlotItem, id: newSlotItemId() }] }).success).toBe(false)
   })
 
   it('rejects blank titles and non-finite positions', () => {
@@ -130,7 +142,14 @@ describe('canvas edges', () => {
     expect(CanvasEdgeSchema.safeParse({ ...edge, state: 'running' }).success).toBe(false)
   })
 
-  it('rejects self loops and M2 edge kinds', () => {
+  it.each(['continuation', 'reference'])('reads %s without media fields', kind => {
+    const edge = { id: newEdgeId(), kind, source, target }
+    expect(CanvasEdgeSchema.parse(edge)).toEqual(edge)
+    expect(CanvasEdgeSchema.safeParse({ ...edge, target: source }).success).toBe(false)
+    expect(CanvasEdgeSchema.safeParse({ ...edge, targetSlotItemId: newSlotItemId() }).success).toBe(false)
+  })
+
+  it('rejects self loops and slots on continuation edges', () => {
     expect(EdgeInitSchema.safeParse({ kind: 'media', source, target: source, targetSlot: 'inputImages' }).success).toBe(false)
     expect(EdgeInitSchema.safeParse({ kind: 'continuation', source, target, targetSlot: 'inputImages' }).success).toBe(false)
   })

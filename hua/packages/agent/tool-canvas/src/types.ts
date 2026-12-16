@@ -65,7 +65,7 @@ export interface CanvasReadResult {
   readonly totalNodes: number
   readonly returnedNodes: number
   readonly edgeCount: number
-  readonly typeCounts: { readonly image_generation: number; readonly text: number; readonly local_upload: number }
+  readonly typeCounts: Readonly<Record<'image_generation' | 'text' | 'local_upload', number> & Partial<Record<NodeType, number>>>
   readonly nodes: CanvasReadNode[]
   readonly nextOffset?: number
 }
