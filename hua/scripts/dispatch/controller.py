@@ -4,6 +4,7 @@ import argparse
 import datetime as dt
 import fcntl
 import os
+import re
 import subprocess
 import time
 import traceback
@@ -28,6 +29,11 @@ def alert(key, text):
 
 
 def merged(number):
+    ref = gh("api", f"repos/{{owner}}/{{repo}}/issues/{number}")
+    if "pull_request" in ref:
+        return bool(ref["pull_request"].get("merged_at"))
+    if ref["state"] != "closed":
+        return False
     item = gh("issue", "view", str(number), "--json", "closedByPullRequestsReferences,state")
     return item["state"] == "CLOSED" and any(
         gh("pr", "view", str(pr["number"]), "--json", "state")["state"] == "MERGED"
@@ -63,11 +69,23 @@ def block(job, issue):
 def pull(job):
     if job.get("pr"):
         return gh("pr", "view", str(job["pr"]), "--json", PR_FIELDS)
-    prs = gh("pr", "list", "--limit", "200", "--json", "number,closingIssuesReferences,body")
+    prs = gh("pr", "list", "--limit", "200", "--json",
+             "number,closingIssuesReferences,headRefName,isCrossRepository")
     for pr in prs:
+        if pr["isCrossRepository"] or not pr["headRefName"].startswith(job["author"].lower() + "/"):
+            continue
         if any(i["number"] == job["number"] for i in pr["closingIssuesReferences"]):
             job["pr"] = pr["number"]
             return pull(job)
+
+
+def work_missing(job, pr):
+    if not re.search(rf"(?m)^Reviewed-by:[ \t]*{re.escape(job['reviewer'])}[ \t]*$", pr["body"]):
+        return f"请将 PR #{pr['number']} 的 Reviewed-by 改为 {job['reviewer']}"
+    comments = gh("issue", "view", str(job["number"]), "--json", "comments")["comments"]
+    if not any(re.search(rf"(?:#|/pull/){pr['number']}\b", c["body"]) for c in comments):
+        return f"请在 Issue 回报结果并附 PR #{pr['number']}"
+    return ""
 
 
 def stage(job, issue, pr):
@@ -80,10 +98,10 @@ def stage(job, issue, pr):
         block(job, issue)
         return
     vote = decision(pr, job["reviewer"])
+    job["head"] = pr["headRefOid"]
     failed = any(c.get("conclusion") in ("FAILURE", "TIMED_OUT", "CANCELLED")
                  for c in pr["statusCheckRollup"] if c.get("name") not in ("review-gate",))
     if vote == "changes" or failed:
-        job["head"] = pr["headRefOid"]
         next_stage(job, "fix")
         set_label(issue, "in-progress")
     elif vote == "approve":
@@ -145,6 +163,8 @@ def reconcile(job, issue, health, now):
             error = "hang" if reason.startswith("日志") else "idle"
         if not pr or pr["isDraft"]:
             reason = reason or "尚无可审查的 PR，请核实验收、推送并回报 Issue"
+        elif job["kind"] == "work" and (missing := work_missing(job, pr)):
+            reason = reason or missing
         elif job["kind"] == "review" and not decision(pr, job["reviewer"]):
             reason = reason or "缺少审查结论"
         elif job["kind"] == "fix" and job["head"] == pr["headRefOid"]:
@@ -156,6 +176,9 @@ def reconcile(job, issue, health, now):
             return
         retry(job, pool, error or "early", now, reason or f"进程退出 {error or result['code']}")
         if job["state"] == "blocked":
+            block(job, issue)
+        elif job["state"] == "queued" and run("git", "status", "--porcelain", cwd=job["directory"]):
+            job["reason"] = "槽位有未提交改动，保留现场，请确认后续做"
             block(job, issue)
     store(job)
 
@@ -180,12 +203,17 @@ def cycle():
         i["labels"] = {x["name"] for x in i["labels"]}
         issues[i["number"]] = i
     for job in tasks:
-        reconcile(job, issues.get(job["number"]), health, now)
+        try:
+            reconcile(job, issues.get(job["number"]), health, now)
+        except (OSError, subprocess.SubprocessError):
+            traceback.print_exc()
+            # GitHub 结果不确定时，本轮既不重派也不复用对应槽位。
+            job["state"] = "running"
         save(HEALTH, health)
     roster = slots()
     busy = {j["slot"] for j in tasks if j["state"] in ("running", "manual")}
     for j in tasks:
-        if j["state"] == "running":
+        if j["state"] == "running" and j["pool"]:
             config[j["pool"]] -= 1
     free = [s for s in roster if s not in busy and idle(s)]
 
@@ -246,11 +274,14 @@ def cycle():
 
 
 def maintenance():
-    print(run(HERE.parent / "auto-merge.sh", timeout=240))
+    try:
+        print(run(HERE.parent / "auto-merge.sh", timeout=240))
+    except (OSError, subprocess.SubprocessError):
+        traceback.print_exc()
     for line in run(HERE.parent / "b0-pending.sh").splitlines():
         key, _, text = line.partition(" ")
         alert(key, text)
-    today = dt.date.today().isoformat()
+    today = dt.datetime.now(dt.UTC).date().isoformat()
     if read(STATE / "reported", "") != today:
         print(run(HERE.parent / "progress-report.sh", timeout=240))
         save(STATE / "reported", today)
@@ -292,7 +323,7 @@ def main():
             if args.pool:
                 (STATE / f"reset-{args.pool}").touch()
         return status()
-    if run("tmux", "display-message", "-p", "-t", os.environ["TMUX_PANE"],
+    if "TMUX_PANE" not in os.environ or run("tmux", "display-message", "-p", "-t", os.environ["TMUX_PANE"],
            "#{session_name}:#{window_index}") != SESSION + ":0":
         parser.error("请在 hua-dispatch:0 运行")
     TASKS.mkdir(exist_ok=True, parents=True)

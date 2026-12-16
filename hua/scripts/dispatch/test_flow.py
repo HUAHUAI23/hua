@@ -46,10 +46,11 @@ touch "$HOME/approved"
             script(home / "gh", r'''
 case "$1 $2" in
   "issue list") echo '[{"number":42,"body":"估时 1 人日","title":"[TEST] 演练","labels":[{"name":"ready"},{"name":"pool/codex"},{"name":"effort/low"}]}]' ;;
+  "issue view") echo '{"comments":[{"body":"完成 #51"}]}' ;;
   "issue edit") echo "$*" >> "$HOME/labels" ;;
   "pr list")
     if [[ "$*" == *closingIssuesReferences* ]]; then
-      if [[ -e "$HOME/pr" ]]; then echo '[{"number":51,"closingIssuesReferences":[{"number":42}]}]'; else echo '[]'; fi
+      if [[ -e "$HOME/pr" ]]; then echo '[{"number":51,"isCrossRepository":false,"headRefName":"e1/TEST-1-flow","closingIssuesReferences":[{"number":42}]}]'; else echo '[]'; fi
     else echo 51; fi ;;
   "pr view")
     vote='[]'; state=OPEN
