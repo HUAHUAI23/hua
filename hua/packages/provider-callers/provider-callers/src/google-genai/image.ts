@@ -1,0 +1,297 @@
+/** Google GenAI synchronous Imagen and Gemini image callers. */
+
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import { ModelKeySchema } from '@hua/contracts'
+import {
+  ProviderCallerError,
+  assertNotCancelled,
+  parseRetryAfterMs,
+  sanitizeProviderCode,
+  sanitizeRequestId,
+} from '../errors.ts'
+import type { ModelCaller, ProviderCallContext, ProviderOutput, ProviderStart, ProviderTask } from '../index.ts'
+
+/** Google GenAI API format for image-generation models. */
+export const GOOGLE_GENAI_FORMAT = 'google-genai'
+
+/** Official Google GenAI API base URL. */
+export const GOOGLE_GENAI_OFFICIAL_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
+
+/** Built-in Imagen and Gemini image model keys. */
+export const GOOGLE_GENAI_IMAGE_MODELS = [
+  'image/google/imagen-4.0-generate-001',
+  'image/google/gemini-3.1-flash-image-preview',
+  'image/google/gemini-3-pro-image-preview',
+] as const
+
+type GoogleImageModel = typeof GOOGLE_GENAI_IMAGE_MODELS[number]
+type JsonRecord = Record<string, unknown>
+
+const MAX_REQUEST_BYTES = 16 * 1024 * 1024
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function providerFailure(
+  message: string,
+  code: 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PROVIDER_RETRYABLE',
+  options: ConstructorParameters<typeof ProviderCallerError>[2] = {},
+): ProviderCallerError {
+  return new ProviderCallerError(message, code, options)
+}
+
+function endpoint(baseUrl: string | undefined, model: GoogleImageModel, operation: 'predict' | 'generateContent'): URL {
+  let url: URL
+  try {
+    url = new URL(baseUrl ?? GOOGLE_GENAI_OFFICIAL_BASE_URL)
+  } catch {
+    throw new ProviderCallerError('Invalid Google GenAI endpoint', 'HUA_GEN_CONNECTION_MISSING')
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new ProviderCallerError('Invalid Google GenAI endpoint', 'HUA_GEN_CONNECTION_MISSING')
+  }
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/models/${encodeURIComponent(model.split('/').at(-1) ?? '')}:${operation}`
+  return url
+}
+
+function mimeType(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^image\/[a-z0-9.+-]+$/i.test(value)) return undefined
+  return value.toLowerCase()
+}
+
+function validBase64(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.length % 4 !== 0) return false
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) return false
+  try {
+    atob(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function output(data: unknown, type: unknown): ProviderOutput | undefined {
+  const imageType = mimeType(type)
+  if (!imageType || !validBase64(data)) return undefined
+  return { url: `data:${imageType};base64,${data}`, mimeType: imageType }
+}
+
+function readGeminiOutputs(payload: JsonRecord): ProviderOutput[] {
+  const result: ProviderOutput[] = []
+  if (!Array.isArray(payload.candidates)) return result
+  for (const candidate of payload.candidates) {
+    if (!isRecord(candidate) || !isRecord(candidate.content) || !Array.isArray(candidate.content.parts)) continue
+    for (const part of candidate.content.parts) {
+      if (!isRecord(part) || part.thought === true || !isRecord(part.inlineData)) continue
+      const image = output(part.inlineData.data, part.inlineData.mimeType)
+      if (image) result.push(image)
+    }
+  }
+  return result
+}
+
+function readImagenOutputs(payload: JsonRecord): ProviderOutput[] {
+  const result: ProviderOutput[] = []
+  if (!Array.isArray(payload.predictions)) return result
+  for (const prediction of payload.predictions) {
+    if (!isRecord(prediction)) continue
+    const image = output(prediction.bytesBase64Encoded, prediction.mimeType)
+    if (image) result.push(image)
+  }
+  return result
+}
+
+async function readText(response: Response, signal?: AbortSignal): Promise<string> {
+  if (response.body === null) return ''
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  try {
+    for (;;) {
+      assertNotCancelled(signal)
+      const part = await reader.read()
+      assertNotCancelled(signal)
+      if (part.done) break
+      length += part.value.byteLength
+      if (length > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => undefined)
+        throw providerFailure('Google GenAI response exceeded maximum size', 'HUA_GEN_PROVIDER_FAILED', {
+          statusCode: response.status,
+        })
+      }
+      chunks.push(part.value)
+    }
+  } catch (error) {
+    assertNotCancelled(signal, error)
+    if (error instanceof ProviderCallerError) throw error
+    throw providerFailure('Google GenAI response interrupted', 'HUA_GEN_PROVIDER_RETRYABLE', {
+      statusCode: response.status,
+    })
+  } finally {
+    reader.releaseLock()
+  }
+  const bytes = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return decoder.decode(bytes)
+}
+
+function classifyStatus(status: number): 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PROVIDER_RETRYABLE' {
+  return status === 408 || status === 429 || status >= 500
+    ? 'HUA_GEN_PROVIDER_RETRYABLE'
+    : 'HUA_GEN_PROVIDER_FAILED'
+}
+
+function requestBody(task: ProviderTask, model: GoogleImageModel): JsonRecord {
+  const config = task.config
+  const params = isRecord(config.params) ? config.params : config
+  if (typeof params.prompt !== 'string' || !params.prompt.trim()) {
+    throw new ProviderCallerError('Google GenAI prompt is invalid', 'HUA_GEN_INVALID_CONFIG')
+  }
+  const count = typeof params.count === 'number' && Number.isInteger(params.count) && params.count > 0
+    ? params.count
+    : 1
+  if (model === GOOGLE_GENAI_IMAGE_MODELS[0]) {
+    const parameters: JsonRecord = { sampleCount: count }
+    if (typeof params.aspectRatio === 'string') parameters.aspectRatio = params.aspectRatio
+    if (typeof params.personGeneration === 'string') parameters.personGeneration = params.personGeneration
+    return { instances: [{ prompt: params.prompt }], parameters }
+  }
+
+  const parts: JsonRecord[] = [{ text: params.prompt }]
+  if (isRecord(config.media) && Array.isArray(config.media.inputImages)) {
+    for (const media of config.media.inputImages) {
+      if (!isRecord(media) || typeof media.url !== 'string') {
+        throw new ProviderCallerError('Google GenAI input image is invalid', 'HUA_GEN_INVALID_CONFIG')
+      }
+      const match = /^data:([^;,]+);base64,(.+)$/s.exec(media.url)
+      if (!match?.[1] || !validBase64(match[2])) {
+        throw new ProviderCallerError('Google GenAI input image must be a valid base64 data URL', 'HUA_GEN_INVALID_CONFIG')
+      }
+      parts.push({ inlineData: { mimeType: match[1], data: match[2] } })
+    }
+  }
+  const generationConfig: JsonRecord = {
+    candidateCount: count,
+    responseModalities: ['IMAGE'],
+    imageConfig: {
+      ...(typeof params.aspectRatio === 'string' ? { aspectRatio: params.aspectRatio } : {}),
+      ...(typeof params.imageSize === 'string' ? { imageSize: params.imageSize } : {}),
+    },
+  }
+  if (typeof params.thinkingLevel === 'string' || params.includeThoughts === true) {
+    generationConfig.thinkingConfig = {
+      ...(typeof params.thinkingLevel === 'string' ? { thinkingLevel: params.thinkingLevel } : {}),
+      ...(params.includeThoughts === true ? { includeThoughts: true } : {}),
+    }
+  }
+  const body: JsonRecord = { contents: [{ parts }], generationConfig }
+  const searchTypes: JsonRecord = {}
+  if (params.webSearch === true) searchTypes.webSearch = {}
+  if (params.imageSearch === true) searchTypes.imageSearch = {}
+  if (Object.keys(searchTypes).length > 0) body.tools = [{ google_search: { searchTypes } }]
+  return body
+}
+
+async function submit(task: ProviderTask, context: ProviderCallContext, model: GoogleImageModel): Promise<ProviderStart> {
+  assertNotCancelled(context.signal)
+  if (context.source !== 'byok' && context.source !== 'cloud') {
+    throw new ProviderCallerError('Google GenAI connection is unavailable', 'HUA_GEN_CONNECTION_MISSING')
+  }
+  if (task.mode !== 'sync' || task.model !== model) {
+    throw new ProviderCallerError('Google GenAI caller received an unsupported task', 'HUA_GEN_UNSUPPORTED')
+  }
+  const body = requestBody(task, model)
+  const serialized = JSON.stringify(body)
+  if (encoder.encode(serialized).byteLength > MAX_REQUEST_BYTES) {
+    throw new ProviderCallerError('Google GenAI request exceeded maximum size', 'HUA_GEN_INVALID_CONFIG')
+  }
+  const imagen = model === GOOGLE_GENAI_IMAGE_MODELS[0]
+  const url = endpoint(context.baseUrl, model, imagen ? 'predict' : 'generateContent')
+  const headers = new Headers(context.headers)
+  headers.set('content-type', 'application/json')
+  headers.set('accept', 'application/json')
+
+  let response: Response
+  try {
+    response = await context.transport.request(url, {
+      method: 'POST',
+      redirect: 'error',
+      headers,
+      body: serialized,
+      ...(context.signal === undefined ? {} : { signal: context.signal }),
+    })
+  } catch (error) {
+    assertNotCancelled(context.signal, error)
+    if (error instanceof HarnessError && error.code === 'HUA_GEN_CONNECTION_MISSING') {
+      throw new ProviderCallerError('Google GenAI connection is unavailable', 'HUA_GEN_CONNECTION_MISSING')
+    }
+    throw providerFailure('Google GenAI request failed', 'HUA_GEN_PROVIDER_RETRYABLE')
+  }
+  assertNotCancelled(context.signal)
+  const requestId = sanitizeRequestId(response.headers)
+  const retryAfterMs = parseRetryAfterMs(response.headers)
+  const raw = await readText(response, context.signal)
+  let payload: unknown
+  try {
+    payload = raw ? JSON.parse(raw) : undefined
+  } catch {
+    payload = undefined
+  }
+  const record = isRecord(payload) ? payload : undefined
+  const error = record && isRecord(record.error) ? record.error : undefined
+  const providerCode = sanitizeProviderCode(error?.status ?? error?.code)
+  if (!response.ok || error) {
+    const statusCode = response.status
+    const code = classifyStatus(statusCode)
+    throw providerFailure(
+      `Google GenAI returned HTTP ${statusCode}${providerCode === undefined ? '' : ` (${providerCode})`}`,
+      code,
+      {
+        statusCode,
+        ...(providerCode === undefined ? {} : { providerCode }),
+        ...(requestId === undefined ? {} : { requestId }),
+        ...(code === 'HUA_GEN_PROVIDER_RETRYABLE' && retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      },
+    )
+  }
+  if (!record) {
+    throw providerFailure('Google GenAI returned an invalid response', 'HUA_GEN_PROVIDER_FAILED', {
+      statusCode: response.status,
+      ...(requestId === undefined ? {} : { requestId }),
+    })
+  }
+  const outputs = imagen ? readImagenOutputs(record) : readGeminiOutputs(record)
+  if (outputs.length === 0) {
+    const promptFeedback = isRecord(record.promptFeedback) ? record.promptFeedback : undefined
+    const blockReason = sanitizeProviderCode(promptFeedback?.blockReason)
+    const safetyFiltered = blockReason !== undefined || (Array.isArray(record.candidates)
+      && record.candidates.some(candidate => isRecord(candidate) && candidate.finishReason === 'SAFETY'))
+    throw providerFailure(
+      safetyFiltered ? 'Google GenAI blocked the image request' : 'Google GenAI returned no valid image output',
+      'HUA_GEN_PROVIDER_FAILED',
+      {
+        statusCode: response.status,
+        ...(blockReason === undefined ? {} : { providerCode: blockReason }),
+        ...(requestId === undefined ? {} : { requestId }),
+      },
+    )
+  }
+  return { status: 'succeeded', outputs, usage: { images: outputs.length } }
+}
+
+/** Create callers for Imagen 4 and the Gemini image-generation models. */
+export function createGoogleGenaiImageCallers(): readonly ModelCaller[] {
+  return GOOGLE_GENAI_IMAGE_MODELS.map(key => ({
+    format: GOOGLE_GENAI_FORMAT,
+    key: ModelKeySchema.parse(key),
+    start: (task: ProviderTask, context: ProviderCallContext) => submit(task, context, key),
+  }))
+}
