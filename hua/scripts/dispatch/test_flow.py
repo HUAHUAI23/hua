@@ -59,12 +59,7 @@ case "$1 $2" in
     echo '{"number":51,"title":"test","state":"'"$state"'","body":"Task: TEST\nEngineer: E1-test\nReviewed-by: E2-test","isDraft":false,"headRefOid":"abc","mergeable":"MERGEABLE","commits":[{"committedDate":"2026-01-01"}],"comments":'"$vote"',"statusCheckRollup":[]}' ;;
   "repo view") echo local/test ;;
   "api "*/status) echo success ;;
-  "api "*/check-runs*)
-    if [[ -e "$HOME/build" ]]; then
-      echo '{"check_runs":[{"name":"commit-check","conclusion":"success","status":"completed"},{"name":"ci-build","status":"completed","conclusion":"success"}]}'
-      exit 0
-    fi
-    echo '{"check_runs":[{"name":"commit-check","conclusion":"success","status":"completed"},{"name":"ci-build","status":"completed","conclusion":"success","completed_at":"2026-01-01"},{"name":"ci","status":"completed","conclusion":"success","started_at":"2026-01-02"}]}' ;;
+  "api "*/check-runs*) cat "$HOME/check-runs.json" ;;
   "pr merge") touch "$HOME/merged" ;;
   "pr comment") exit 0 ;;
   *) echo "未预期 gh $*" >&2; exit 1 ;;
@@ -80,7 +75,7 @@ esac
 def exercise():
     import signal
     import time
-    from common import ROOT, STATE, TASKS, read, run
+    from common import ROOT, STATE, TASKS, read, run, save
     from controller import cycle, maintenance
     from runtime import jobs
 
@@ -130,11 +125,21 @@ def exercise():
     cycle()
     assert jobs()[0]["state"] == "waiting"
     assert not run("env", "HUA_MERGE_ONLY_PR=52", HERE.parent / "auto-merge.sh")
-    build = Path.home() / "build"
-    build.touch()
-    assert not run("env", "HUA_MERGE_ONLY_PR=51", HERE.parent / "auto-merge.sh")
-    assert not (Path.home() / "merged").exists()
-    build.unlink()
+    checks = Path.home() / "check-runs.json"
+    commit = dict(name="commit-check", status="completed", conclusion="success")
+    build = dict(name="ci-build", status="completed", conclusion="success", check_suite={"id": 2},
+                 started_at="2026-01-01T00:00:00Z", completed_at="2026-01-01T00:01:00Z")
+    summary = dict(name="ci", status="completed", conclusion="success", check_suite={"id": 2},
+                   started_at="2026-01-01T00:03:00Z")
+    late = dict(summary, check_suite={"id": 1}, started_at="2026-01-01T00:02:00Z")
+    shard = dict(name="Test changed files (1/3)", status="in_progress", check_suite={"id": 2})
+    for runs in ([build], [build, shard, late], [build, late, dict(summary, conclusion="failure")],
+                 [build, dict(summary, started_at="2025-12-31T23:59:00Z")],
+                 [dict(build, check_suite=None), summary]):
+        save(checks, {"check_runs": [commit, *runs]})
+        assert not run("env", "HUA_MERGE_ONLY_PR=51", HERE.parent / "auto-merge.sh"), runs
+        assert not (Path.home() / "merged").exists()
+    save(checks, {"check_runs": [commit, build, summary, late]})
     assert "已合并 #51" in run("env", "HUA_MERGE_ONLY_PR=51", HERE.parent / "auto-merge.sh")
     cycle()
     assert jobs()[0]["state"] == "done"

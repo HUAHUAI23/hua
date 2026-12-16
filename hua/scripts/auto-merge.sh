@@ -32,19 +32,20 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
   runs=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" 2>/dev/null) || continue
   latest() { jq -r --arg n "$1" '[.check_runs[] | select(.name == $n)] | sort_by(.started_at) | last | if . == null then "" else (.conclusion // .status) end' <<<"$runs"; }
   [ "$(latest commit-check)" = success ] || continue
-  # ci 在构建和分片测试结束后才出现，必须等本轮构建对应的汇总。
+  # 旧工作流的汇总可能延迟启动。只认最新构建所属的检查套件，同套件重跑时还要排除上次汇总。
   jq -e '
-    [.check_runs[] | select(.name == "ci-build" and .conclusion != "skipped")] as $builds
-    | ($builds | sort_by(.started_at) | last) as $build
-    | ($build == null or (
-        ($builds | all(.status == "completed")) and $build.conclusion == "success" and
-        any(.check_runs[]; .name == "ci" and .conclusion == "success" and .started_at >= $build.completed_at)
-      ))
+    def checks($name): [.check_runs[] | select(.name == $name and .conclusion != "skipped")];
+    def passed: .status == "completed" and .conclusion == "success";
+    checks("ci-build") as $builds
+    | ($builds | max_by(.started_at, .id)) as $build
+    | (checks("ci") | map(select($build == null or .check_suite.id == $build.check_suite.id))) as $summaries
+    | ($summaries | max_by(.started_at, .id)) as $ci
+    | ($builds + $summaries | all(.status == "completed")) and
+      (if $build == null then $ci == null or ($ci | passed)
+       else $build.check_suite.id != null and ($build | passed) and ($ci | passed)
+            and $ci.started_at >= $build.completed_at
+       end)
   ' <<<"$runs" >/dev/null || continue
-  ci_active=$(jq '[.check_runs[] | select(.name == "ci" and .status != "completed")] | length' <<<"$runs")
-  ci_done=$(jq -r '[.check_runs[] | select(.name == "ci" and .status == "completed" and .conclusion != "skipped")] | sort_by(.started_at) | last | .conclusion // ""' <<<"$runs")
-  [ "$ci_active" = 0 ] || continue
-  [ -z "$ci_done" ] || [ "$ci_done" = success ] || continue
 
   head_at=$(jq -r '.commits | last | .committedDate' <<<"$pr")
   approved=$(jq -r --arg who "$reviewer" --arg since "$head_at" '
