@@ -103,14 +103,28 @@ def failed_checks(pr):
             if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
 
 
-def fix_slot(job, issue, pr):
-    branch = pr["headRefName"]
+def recorded_branch(issue):
+    """只认当前任务的分支，避免把正文或评论引用的其他任务当作续做目标。"""
+    task = re.match(r"\[([^\]]+)\]", issue["title"])
+    if not task:
+        return None
+    pattern = re.compile(rf"(?<![a-zA-Z0-9_-])([a-zA-Z0-9_-]+/{re.escape(task[1])}-[^\s`，。；）)]+)")
+    comments = gh("issue", "view", str(issue["number"]), "--json", "comments")["comments"]
+    for entry in [*reversed(comments), issue]:
+        if match := pattern.search(entry["body"]):
+            return match[1]
+
+
+def branch_slot(issue, branch, job=None):
     match = re.fullmatch(r"(e[1-7])/.+", branch)
     if not match:
-        job["reason"] = f"无法从 PR #{pr['number']} 分支 {branch} 确定修复槽位"
+        if job is None:
+            job = new_task(issue, "未知", None, None)
+        job["reason"] = f"无法从分支 {branch} 确定所属槽位"
         block(job, issue)
         return None
-    job["branch"] = branch
+    if job is not None:
+        job["branch"] = branch
     return match.group(1).upper()
 
 
@@ -126,7 +140,7 @@ def stage(job, issue, pr):
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
     if vote == "changes" or failed_checks(pr):
-        slot = fix_slot(job, issue, pr)
+        slot = branch_slot(issue, pr["headRefName"], job)
         if not slot:
             return
         next_stage(job, "fix", slot)
@@ -233,12 +247,16 @@ def cycle(only=None):
         try:
             issue = issues.get(job["number"])
             reconcile(job, issue, health, now)
-            # 旧版修复任务可能刚退出并在本轮重试，分配空位前先核对所属分支。
-            if issue and job["state"] == "queued" and job["kind"] == "fix" and not job.get("branch"):
-                slot = fix_slot(job, issue, pull(job))
-                if slot:
+            if issue and job["state"] == "queued" and job["kind"] != "review":
+                if job["kind"] == "fix":
+                    branch = job.get("branch") or pull(job)["headRefName"]
+                else:
+                    branch = recorded_branch(issue) or job.get("branch")
+                if branch and (slot := branch_slot(issue, branch, job)):
                     if slot != job["slot"]:
                         job.update(slot=slot, sid=None)
+                    if job["kind"] == "work":
+                        job["author"] = slot
                     store(job)
         except (OSError, subprocess.SubprocessError):
             traceback.print_exc()
@@ -296,6 +314,10 @@ def cycle(only=None):
         if job["number"] not in issues or job["state"] != "queued" or job["slot"] not in free or job.get("after", 0) > now:
             continue
         review = job["kind"] == "review"
+        if not review and job["reviewer"].startswith(job["slot"] + "-"):
+            if len(roster) < 2:
+                continue
+            job["reviewer"] = next(name for s, name in roster.items() if s != job["slot"])
         pool = choose(job["pool"], review, job["original"] if review else None)
         if pool:
             launch(job, pool)
@@ -307,11 +329,16 @@ def cycle(only=None):
             continue
         if issue["number"] in known or not ready(issue, merged):
             continue
+        branch = recorded_branch(issue)
+        slot = branch_slot(issue, branch) if branch else free[0]
+        if slot not in free:
+            continue
         pool = choose(label(issue, "pool/", "any"), "block:B5" in issue["labels"])
         if pool:
-            slot = free[0]
             reviewer = next(roster[s] for s in [*free, *roster] if s != slot)
             job = new_task(issue, slot, pool, reviewer)
+            if branch:
+                job["branch"] = branch
             store(job)
             launch(job, pool)
 
