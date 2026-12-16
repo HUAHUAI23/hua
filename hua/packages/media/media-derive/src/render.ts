@@ -30,19 +30,19 @@ export async function render(run: Ffmpeg['run'], path: string, source: VideoSour
       const startMs = Math.max(0, source.durationMs - 1000)
       const samples = join(staging, 'tail.gray')
       await decode(startMs, [
-        '-t', '1', '-vf', 'scale=' + edge + ':' + edge + ':out_range=full,format=gray',
+        '-t', '1', '-vf', 'scale=' + String(edge) + ':' + String(edge) + ':out_range=full,format=gray',
         '-frames:v', String(maxTailFrames + 1), '-f', 'rawvideo', samples,
       ])
       const { index, tailEndsFlat } = selectTail(await readFile(samples, { signal }))
       await rm(samples)
-      await png(tailEndsFlat ? 'flat.png' : '0.png', startMs, ['-vf', 'select=eq(n\\,' + index + ')'])
+      await png(tailEndsFlat ? 'flat.png' : '0.png', startMs, ['-vf', 'select=eq(n\\,' + String(index) + ')'])
       break
     }
     case 'frames':
       // Keep decoder preroll so time zero after seeking still has the frame displayed at the
       // requested millisecond, including the gap between the last PTS and the end of the video.
       for (const [index, timeMs] of recipe.timesMs.entries()) {
-        await png(index + '.png', timeMs, ['-vf', 'settb=AVTB,fps=fps=1000:start_time=0:round=up'])
+        await png(String(index) + '.png', timeMs, ['-vf', 'settb=AVTB,fps=fps=1000:start_time=0:round=up'])
       }
       break
   }

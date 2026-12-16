@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import sharp from 'sharp'
@@ -25,14 +25,14 @@ function missing(error: unknown) {
 export class VideoFiles {
   private readonly destination: string
 
-  constructor(private readonly directory: string, private readonly source: VideoSource,
+  constructor(directory: string, private readonly source: VideoSource,
     private readonly recipe: VideoRecipe, private readonly maxBytes: number) {
     this.destination = join(directory, recipe.kind + '-' + recipe.paramsHash + '-v' + recipe.generatorVersion)
   }
 
   /** Recheck every PNG against the committed digest, including frame order. */
   async cached(hash: string, signal: AbortSignal) {
-    const folder = await lstat(this.destination).catch(error => {
+    const folder = await lstat(this.destination).catch((error: unknown) => {
       if (!missing(error)) throw error
     })
     if (!folder?.isDirectory()) return
@@ -46,7 +46,7 @@ export class VideoFiles {
             return false
           })
         }
-        const name = flat ? 'flat.png' : index + '.png'
+        const name = flat ? 'flat.png' : String(index) + '.png'
         const image = await this.read(join(this.destination, name), images, signal)
         if (!image) return
         images.push(image)
@@ -61,7 +61,6 @@ export class VideoFiles {
 
   /** Publish the entire set in one rename only after decoding and validating each temporary PNG. */
   async generate(run: Ffmpeg['run'], path: string, signal: AbortSignal) {
-    await mkdir(this.directory, { recursive: true })
     const staging = await mkdtemp(this.destination + '.tmp-')
     const images: Png[] = []
     let flat = false
