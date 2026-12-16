@@ -6,14 +6,15 @@ import type { ModelKey } from '@hua/contracts'
 import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
-import type {
-  ApiFormat,
-  ConnectionSource,
-  HttpTransport,
-  ModelCaller as ProviderModelCaller,
-  ProviderCallContext,
-  ProviderPoll,
-  ProviderStart,
+import {
+  ProviderCallerError,
+  type ApiFormat,
+  type ConnectionSource,
+  type HttpTransport,
+  type ModelCaller as ProviderModelCaller,
+  type ProviderCallContext,
+  type ProviderPoll,
+  type ProviderStart,
 } from '@hua/provider-callers'
 
 /** Stable errors raised before or during a generation call. */
@@ -443,7 +444,11 @@ export class HuaGenerationService implements GenerationService {
       ...(route.taskId === undefined ? {} : { taskId: route.taskId }),
       ...(route.baseUrl === undefined ? {} : { baseUrl: route.baseUrl }),
     }
-    return caller.start(parsed, context)
+    try {
+      return Promise.resolve(caller.start(parsed, context)).catch(normalizeCallerError)
+    } catch (error) {
+      normalizeCallerError(error)
+    }
   }
 
   registerCaller(format: ApiFormat, model: ModelKey | '*', caller: ModelCaller): () => void {
@@ -478,6 +483,13 @@ export function apply(ctx: Context): void {
 
 function parseModelKey(value: ModelKey): ModelKey {
   return ModelKeySchema.parse(String(value))
+}
+
+function normalizeCallerError(error: unknown): never {
+  if (error instanceof ProviderCallerError) {
+    throw new GenerationError(error.message, error.code, { cause: error })
+  }
+  throw error
 }
 
 function parseDraft(value: GenerationTaskDraft): {

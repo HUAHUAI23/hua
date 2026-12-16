@@ -2050,6 +2050,9 @@ importers:
       '@deepseek-ai/dsh-jobs-local':
         specifier: workspace:~
         version: link:../../../../packages/jobs/jobs-local
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
       '@hua/test-support':
         specifier: workspace:~
         version: link:../../test-support/test-support

@@ -12,9 +12,18 @@ import { binding, connectionId, model, origin, reopen, validate } from './fixtur
 import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
-import { GenerationError } from '@hua/generation'
-import type { ModelCaller, ProviderPoll, ProviderStart } from '@hua/provider-callers'
+import { GenerationError, HuaGenerationService } from '@hua/generation'
+import { volcengineSeedreamProSpec } from '@hua/model-catalog'
+import {
+  ProviderCallerError,
+  VOLCENGINE_ARK_FORMAT,
+  createVolcengineArkSeedreamProCaller,
+  type ModelCaller,
+  type ProviderPoll,
+  type ProviderStart,
+} from '@hua/provider-callers'
 import type { ConnectionRoute, ValidatedGeneration } from '@hua/generation'
+import { replaySeedreamResponse, seedreamRecordings } from '../../../provider-callers/provider-callers/tests/fixtures/volcengine-ark-seedream.ts'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
 import * as genTasksPlugin from '../src/index.ts'
 
@@ -719,5 +728,90 @@ describe('@hua/gen-tasks', () => {
     expect(env.database.read(db => db.all('SELECT * FROM gen_task_resources'))).toHaveLength(0)
     expect(env.database.read(db => db.all("SELECT * FROM media_runtime_refs WHERE owner_kind='task'"))).toHaveLength(0)
     expect(env.database.read(db => db.get('SELECT status FROM gen_tasks WHERE id=?', [task.id])?.status)).toBe('failed')
+  })
+
+  it('records permanent Ark Seedream 400 rejections as failed while keeping retryable 500 submissions unknown', async () => {
+    const { deps, service: baseService } = await fixture()
+    baseService.dispose()
+    const generation = new HuaGenerationService()
+    generation.models.register(volcengineSeedreamProSpec)
+    const caller = createVolcengineArkSeedreamProCaller()
+    generation.registerCaller(VOLCENGINE_ARK_FORMAT, volcengineSeedreamProSpec.key, caller)
+
+    const arkBinding = {
+      ...binding,
+      upstream: 'volcengine-ark',
+      format: VOLCENGINE_ARK_FORMAT,
+      baseUrl: seedreamRecordings.baseUrl,
+      models: [String(volcengineSeedreamProSpec.key)],
+    } as const
+    const request = vi.fn<ConnectionRoute['transport']['request']>()
+      .mockResolvedValueOnce(replaySeedreamResponse('invalidParameter400'))
+      .mockResolvedValueOnce(replaySeedreamResponse('serverError500'))
+
+    let token = 0
+    const service = new GenTasksService({
+      ...deps,
+      createToken: () => `ark-submission-${++token}`,
+      validate: draft => generation.validate(draft),
+      estimate: task => generation.estimate(task),
+      selectConnection: () => arkBinding,
+      listConnections: () => [arkBinding],
+      resolveRoute: async (connection, taskId, submissionToken, signal) => ({
+        taskId,
+        submissionToken,
+        connectionId: connection.id,
+        source: connection.source,
+        format: connection.format,
+        baseUrl: connection.baseUrl,
+        transport: { request },
+        signal,
+      }),
+      submit: (task, route) => generation.submit(task, route),
+      resolveCaller: (format, key) => generation.callers.resolve(format, key),
+    })
+    try {
+      const draft = {
+        model: volcengineSeedreamProSpec.key,
+        params: { prompt: seedreamRecordings.requests.proTextToImage.prompt },
+      }
+      const rejected = service.create({ draft, origin, source: 'byok', idempotencyKey: 'ark-400' })
+      await vi.waitFor(() => {
+        expect(service.get(rejected.id)?.status).toBe('failed')
+      })
+      expect(service.get(rejected.id)).toMatchObject({
+        status: 'failed',
+        errorCode: 'HUA_GEN_PROVIDER_FAILED',
+        errorDetail: 'HUA_GEN_PROVIDER_FAILED',
+      })
+
+      const retryable = service.create({ draft, origin, source: 'byok', idempotencyKey: 'ark-500' })
+      await vi.waitFor(() => {
+        expect(service.get(retryable.id)?.status).toBe('unknown')
+      })
+      expect(service.get(retryable.id)).toMatchObject({
+        status: 'unknown',
+        errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN',
+        errorDetail: 'HUA_GEN_PROVIDER_RETRYABLE',
+      })
+      expect(request).toHaveBeenCalledTimes(2)
+    } finally {
+      service.dispose()
+      generation.dispose()
+    }
+  })
+
+  it('fails a polling task immediately when a caller throws a permanent ProviderCallerError', async () => {
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockRejectedValue(
+      new ProviderCallerError('Volcengine Ark returned HTTP 404', 'HUA_GEN_PROVIDER_FAILED', { statusCode: 404 }),
+    )
+    const { service, id } = await remote({ poll })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(service.get(id)).toMatchObject({
+      status: 'failed',
+      errorCode: 'HUA_GEN_PROVIDER_FAILED',
+    })
+    expect(poll).toHaveBeenCalledOnce()
+    service.dispose()
   })
 })
