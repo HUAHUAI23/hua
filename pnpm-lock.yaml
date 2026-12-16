@@ -2270,24 +2270,21 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
-      '@deepseek-ai/dsh-agent-loop-testkit':
-        specifier: workspace:~
-        version: link:../../../../packages/test-support/agent-loop-testkit
       '@deepseek-ai/dsh-llm':
         specifier: workspace:~
         version: link:../../../../packages/llm/llm
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-session-data-persisted':
+        specifier: workspace:~
+        version: link:../../../../packages/session/session-data-persisted
       '@deepseek-ai/dsh-session-persistence-sqlite':
         specifier: workspace:~
         version: link:../../../../packages/session/session-persistence-sqlite
       '@deepseek-ai/dsh-session-store':
         specifier: workspace:~
         version: link:../../../../packages/core/session-store
-      '@hua/test-support':
-        specifier: workspace:~
-        version: link:../../test-support/test-support
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@22.20.1)
