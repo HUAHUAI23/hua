@@ -97,6 +97,25 @@ describe('@hua/keychain', () => {
     expect(await reopened.describeRecord(key)).toEqual({ configured: true, kind: 'api-key', writable: true })
   })
 
+  it.each(['constructor', 'toString', '__proto__'])('stores %s as an own name in refs and env', async name => {
+    const { provider } = await fixture()
+    const ref = credentialRef(name)
+    const key = credentialKey('hua-test-plugin', 'env')
+    expect(await provider.resolve(ref)).toBeUndefined()
+    expect(await provider.describe(ref)).toEqual({ configured: false, writable: true })
+
+    await provider.set(ref, 'test-value')
+    await provider.modifyRecord(key, async () => ({ kind: 'api-key', env: { [name]: 'test-env' } }))
+    await provider.set(credentialRef('OTHER'), 'other-value')
+    expect(await provider.resolve(ref)).toEqual({ value: 'test-value', source: 'keychain' })
+    expect(await provider.readRecord(key)).toEqual({ kind: 'api-key', env: { [name]: 'test-env' } })
+
+    await provider.unset(ref)
+    expect(await provider.resolve(ref)).toBeUndefined()
+    expect(await provider.describe(ref)).toEqual({ configured: false, writable: true })
+    expect(await provider.resolve(credentialRef('OTHER'))).toEqual({ value: 'other-value', source: 'keychain' })
+  })
+
   it('preserves concurrent writes to independent references', async () => {
     const { provider, path } = await fixture()
     const otherProvider = await mount(path, new TestStorage())

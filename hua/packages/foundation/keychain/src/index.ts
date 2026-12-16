@@ -214,7 +214,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
 
   override async unset(ref: CredentialRef): Promise<void> {
     const changed = await this.mutate(async current => {
-      if (!(ref in current.refs)) return current
+      if (!Object.hasOwn(current.refs, ref)) return current
       const refs = Object.fromEntries(Object.entries(current.refs).filter(([storedRef]) => storedRef !== ref))
       return { ...current, refs }
     })
@@ -261,7 +261,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
 
   override async deleteRecord(key: CredentialKey): Promise<void> {
     const changed = await this.mutate(async current => {
-      if (!(key in current.records)) return current
+      if (!Object.hasOwn(current.records, key)) return current
       const records = Object.fromEntries(Object.entries(current.records).filter(([storedKey]) => storedKey !== key))
       return { ...current, records }
     })
@@ -329,7 +329,7 @@ export function apply(ctx: Context, config: Config): void {
 }
 
 function emptyDocument(): KeychainDocument {
-  return { version: DOCUMENT_VERSION, refs: {}, records: {} }
+  return { version: DOCUMENT_VERSION, refs: Object.create(null), records: Object.create(null) }
 }
 
 function parseDocument(text: string): KeychainDocument {
@@ -338,14 +338,13 @@ function parseDocument(text: string): KeychainDocument {
     || value.version !== DOCUMENT_VERSION || !isObject(value.refs) || !isObject(value.records)) {
     throw new TypeError('Invalid encrypted credential document')
   }
-  const refs: Record<string, string> = {}
+  const { refs, records } = emptyDocument()
   for (const [key, secret] of Object.entries(value.refs)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof secret !== 'string' || secret.length === 0) {
       throw new TypeError('Invalid encrypted credential document')
     }
     refs[key] = secret
   }
-  const records: Record<string, CredentialRecord> = {}
   for (const [key, record] of Object.entries(value.records)) {
     parseCredentialKey(key)
     records[key] = parseRecord(record)
@@ -389,11 +388,12 @@ function parseRecord(value: unknown): CredentialRecord {
   let env: Record<string, string> | undefined
   if (value.env !== undefined) {
     if (!isObject(value.env)) throw new TypeError('Invalid encrypted credential document')
-    env = {}
+    const entries: Record<string, string> = Object.create(null)
     for (const [key, entry] of Object.entries(value.env)) {
       if (typeof entry !== 'string') throw new TypeError('Invalid encrypted credential document')
-      env[key] = entry
+      entries[key] = entry
     }
+    env = entries
   }
   const record: ApiKeyRecord = {
     kind: 'api-key',
