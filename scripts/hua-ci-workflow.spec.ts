@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { matchesGlob, resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
@@ -132,15 +132,26 @@ describe('Hua CI workflows', () => {
     expect(commandText).not.toContain('--changed')
   })
 
-  it('builds each unsigned platform package on dispatch, nightly, and desktop changes', () => {
+  it('builds each unsigned platform package on dispatch, nightly, and packaging changes', () => {
     const packages = workflow('.github/workflows/hua-desktop-packages.yml')
     const triggers = record(packages.on, 'desktop package triggers')
     expect(triggers).toHaveProperty('workflow_dispatch')
     expect(triggers).toHaveProperty('schedule')
     const pullRequest = record(triggers.pull_request, 'desktop package pull request trigger')
-    expect(pullRequest.paths).toEqual(expect.arrayContaining([
-      'apps/desktop/**', 'apps/desktop-host/**', 'package.json', 'pnpm-lock.yaml',
-    ]))
+    const paths = pullRequest.paths
+    if (!Array.isArray(paths)) throw new TypeError('package paths must be a sequence')
+    const triggersPackage = (file: string) => paths.some(pattern => matchesGlob(file, pattern))
+    for (const file of [
+      'apps/desktop/package.json', 'apps/desktop/electron-builder.config.mjs',
+      'apps/desktop/config/macos-packaging/production.env.example',
+      'apps/desktop/scripts/windows-sign.mjs', 'apps/desktop/scripts/package-target.ts',
+      'apps/desktop/installer/drawing.nsh', '.github/workflows/hua-desktop-packages.yml',
+    ]) expect(triggersPackage(file), file).toBe(true)
+    for (const file of [
+      'apps/desktop/src/index.ts', 'apps/desktop/scripts/dev.ts', 'apps/desktop-host/src/index.ts',
+      'package.json', 'pnpm-lock.yaml', 'packages/bundle/index.ts', 'native/system/index.ts',
+      'hua/brand/icon.png', 'hua/profiles/web.yml', 'hua/bundle/index.ts',
+    ]) expect(triggersPackage(file), file).toBe(false)
 
     const strategy = record(job(packages, 'package').strategy, 'package strategy')
     const matrix = record(strategy.matrix, 'package matrix')
