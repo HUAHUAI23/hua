@@ -132,7 +132,9 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
       '  config:',
       '    shellDialect: pwsh',
       '    pollIntervalMs: 10',
-      '    exactProbeAfterMs: 20',
+      // PSReadLine can read stdin before the previous prompt reaches the PTY.
+      // Keep the syscall fallback outside this test so only the prompt can settle a send as stdin_read.
+      '    exactProbeAfterMs: 300000',
       // The silence tier keeps its product default; the case body records each
       // send's wait reason, which pins the controlled-prompt fast path directly
       // instead of relying on how long silence would take to settle.
