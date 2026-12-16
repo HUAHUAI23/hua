@@ -72,6 +72,8 @@ export type CanvasOp =
   | { readonly op: 'remove_node'; readonly nodeId: NodeId }
   | { readonly op: 'connect'; readonly edge: EdgeInit }
   | { readonly op: 'disconnect'; readonly edgeId: EdgeId }
+  | { readonly op: 'group'; readonly nodeIds: readonly NodeId[]; readonly kind: 'flow_group' | 'node_group' }
+  | { readonly op: 'ungroup'; readonly groupId: NodeId }
   | { readonly op: 'move'; readonly frames: Readonly<Record<string, NodeFrame>> }
   | { readonly op: 'replace_text_range'; readonly range: ReplaceTextRange }
 

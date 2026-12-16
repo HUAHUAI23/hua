@@ -15,14 +15,14 @@ import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema,
-  NodePatchSchema, ProjectIdSchema,
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow } from '@hua/db'
 import * as Y from 'yjs'
+import { invalidOperation, stageOperations } from './operations.ts'
 import { validateCanvas } from './validate.ts'
 
 /** Provider settings for update-log compaction. */
@@ -382,113 +382,16 @@ export class CanvasServiceController extends Service implements CanvasService {
     return this.provider.describeChanges(id, sinceSeq, options)
   }
 
-  /** Validates the M0 text-node operation subset before committing one Host transaction. */
+  /** Stages the whole batch against one snapshot before committing its validated projection. */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult {
-    const snapshot = this.provider.read(id)
-    if (ops.length === 0) throw invalidOperation('Canvas operation batch cannot be empty')
-    const nodes = new Map(snapshot.nodes.map(node => [node.id, node]))
-    const changedNodes = new Map<NodeId, CanvasNode>()
-    const created = new Map<string, NodeId>()
-
-    for (const op of ops) {
-      switch (op.op) {
-        case 'add_node': {
-          const init = NodeInitSchema.safeParse(op.node)
-          const frame = op.frame === undefined ? undefined : NodeFrameSchema.safeParse(op.frame)
-          if (!init.success) throw invalidOperation('Canvas node initialization is invalid', init.error)
-          if (init.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
-          if (frame !== undefined && !frame.success) {
-            throw invalidOperation('Canvas node frame is invalid', frame.error)
-          }
-          if (op.tempId !== undefined && (typeof op.tempId !== 'string' || op.tempId.trim() === '' || created.has(op.tempId))) {
-            throw invalidOperation('Canvas temporary node id is empty or repeated')
-          }
-          const nodeId = newNodeId()
-          const node: CanvasNode = {
-            id: nodeId,
-            createdBy: origin.author,
-            data: { nodeType: 'text', title: init.data.title, text: init.data.text ?? '' },
-            frame: frame === undefined ? defaultTextFrame(nodes.values()) : frame.data,
-          }
-          nodes.set(nodeId, node)
-          changedNodes.set(nodeId, node)
-          if (op.tempId !== undefined) created.set(op.tempId, nodeId)
-          break
-        }
-        case 'update_node': {
-          const nodeId = NodeIdSchema.safeParse(op.nodeId)
-          const patch = NodePatchSchema.safeParse(op.patch)
-          if (!nodeId.success) throw invalidOperation('Canvas node id is invalid', nodeId.error)
-          if (!patch.success) throw invalidOperation('Canvas node patch is invalid', patch.error)
-          if (patch.data.nodeType !== 'text') throw invalidOperation('M0 supports text-node updates only')
-          const current = nodes.get(nodeId.data)
-          if (current === undefined) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
-          if (current.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
-          const updated: CanvasNode = {
-            ...current,
-            data: {
-              ...current.data,
-              ...(patch.data.title === undefined ? {} : { title: patch.data.title }),
-              ...(patch.data.text === undefined ? {} : { text: patch.data.text }),
-            },
-          }
-          nodes.set(nodeId.data, updated)
-          changedNodes.set(nodeId.data, updated)
-          break
-        }
-        case 'move': {
-          const entries = Object.entries(op.frames)
-          if (entries.length === 0) throw invalidOperation('Canvas move batch cannot be empty')
-          for (const [rawId, rawFrame] of entries) {
-            const nodeId = NodeIdSchema.safeParse(rawId)
-            const frame = NodeFrameSchema.safeParse(rawFrame)
-            if (!nodeId.success) throw invalidOperation('Canvas node id is invalid', nodeId.error)
-            if (!frame.success) throw invalidOperation('Canvas node frame is invalid', frame.error)
-            const current = nodes.get(nodeId.data)
-            if (current === undefined) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
-            if (current.data.nodeType !== 'text') throw invalidOperation('M0 supports text nodes only')
-            const moved: CanvasNode = { ...current, frame: frame.data }
-            nodes.set(nodeId.data, moved)
-            changedNodes.set(nodeId.data, moved)
-          }
-          break
-        }
-        default:
-          throw invalidOperation('Canvas operation is not available in the M0 text-node slice')
-      }
-    }
-
-    const seq = this.provider.transact(
-      id,
-      origin,
-      [...changedNodes.values()].map(node => ({ kind: 'write_node' as const, node })),
-    )
-    return { seq, created: Object.fromEntries(created) }
+    const { writes, created } = stageOperations(this.provider.read(id), ops, origin)
+    return { seq: this.provider.transact(id, origin, writes), created }
   }
 }
 
 function undoTarget(target: CanvasTarget): CanvasId {
   if (Object.keys(target).some(key => key !== 'canvasId')) throw invalidOperation('Unexpected canvas undo parameters')
   return target.canvasId
-}
-
-function invalidOperation(message: string, cause?: unknown): CanvasError {
-  return new CanvasError(message, 'HUA_CANVAS_OP_INVALID', cause === undefined ? undefined : { cause })
-}
-
-function defaultTextFrame(nodes: Iterable<CanvasNode>): NodeFrame {
-  const defaultWidth = 280
-  const gap = 40
-  let right = -Infinity
-  let top = Infinity
-  for (const { frame } of nodes) {
-    right = Math.max(right, frame.position.x + (frame.size?.width ?? defaultWidth))
-    top = Math.min(top, frame.position.y)
-  }
-  if (right === -Infinity) return { position: { x: 0, y: 0 } }
-  const x = right + gap
-  if (!Number.isFinite(x) || x <= right) throw invalidOperation('Canvas layout exceeds the coordinate range')
-  return { position: { x, y: top } }
 }
 
 declare module '@deepseek-ai/cordis' {
