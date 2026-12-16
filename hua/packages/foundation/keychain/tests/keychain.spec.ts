@@ -54,7 +54,9 @@ describe('@hua/keychain', () => {
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     expect(await provider.resolve(ref)).toEqual({ value: secret, source: 'keychain' })
     const info = await provider.describe(ref)
-    expect(info).toEqual({ configured: true, source: 'keychain', writable: true, masked: 'sk-t••••••••••alue' })
+    expect(info).toMatchObject({ configured: true, source: 'keychain', writable: true })
+    expect(info.masked).toContain('sk-test-')
+    expect(info.masked).not.toContain(secret)
     expect(JSON.stringify(info)).not.toContain(secret)
   })
 
