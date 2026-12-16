@@ -296,6 +296,23 @@ Recovery changed the recorded availability of an original file.
 
 Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
 
+<a id="huamediaderived--emit"></a>
+
+#### `hua/media/derived` — emit
+
+A thumbnail generation attempt finished and committed.
+
+```ts cordis-catalog
+/**
+ * A thumbnail generation attempt finished and committed.
+ * @mode emit
+ * @param event Media and derivative IDs with the committed result.
+ */
+'hua/media/derived'(event: DerivedEvent): void
+```
+
+Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
+
 <a id="huamediaimported--emit"></a>
 
 #### `hua/media/imported` — emit
@@ -312,4 +329,40 @@ A media import committed. Listeners can refresh the library entry.
 ```
 
 Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
+
+<a id="huatasksettled--emit"></a>
+
+#### `hua/task/settled` — emit
+
+A task settled into success, failure, cancellation, or an unknown provider outcome.
+
+```ts cordis-catalog
+/**
+ * A task settled into success, failure, cancellation, or an unknown provider outcome.
+ * @mode emit
+ * @param task Settled task projection.
+ * @param previousStatus Prior state, if any.
+ */
+'hua/task/settled'(task: GenTask, previousStatus?: GenTaskStatus): void
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/index.ts`](../../hua/packages/generation/gen-tasks/src/index.ts)
+
+<a id="huataskupdated--emit"></a>
+
+#### `hua/task/updated` — emit
+
+A task state transaction committed.
+
+```ts cordis-catalog
+/**
+ * A task state transaction committed.
+ * @mode emit
+ * @param task Task projection after the transition.
+ * @param previousStatus Prior state, if any.
+ */
+'hua/task/updated'(task: GenTask, previousStatus?: GenTaskStatus): void
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/index.ts`](../../hua/packages/generation/gen-tasks/src/index.ts)
 <!-- END GENERATED cordis-surface -->
