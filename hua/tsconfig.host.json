@@ -48,6 +48,9 @@
       "path": "packages/generation/generation"
     },
     {
+      "path": "packages/generation/generation-openai-images"
+    },
+    {
       "path": "packages/model-catalog/model-catalog"
     },
     {
