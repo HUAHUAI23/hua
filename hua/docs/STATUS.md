@@ -97,6 +97,7 @@
 - **18:26 巡检**：合并 #214 UI-CARDS-1a、#217 TSK-2a。新 PR #218 TOOL-GENa。#109 FCT-1 已获 E1 批准，待 main 检查转绿后 rebase。定规则：PR 后续提交在拥有分支的槽位中进行（16 §2，#110 答复；E5 中错槽位的 #155 改动已存为补丁并复位 E5）。派出：修复 #155（E1/aiproxy）、#210（E2/codex）；新任务 #119 TSK-2b（codex）、#124 UI-CARDS-1b（aiproxy）；审查 #218、#213（agy）；#127 E2E-M1a 运行中。main 全量检查重跑中。
 - **18:56 巡检**：合并 #213 GEN-POOLa。main 全量检查在 #216 后仍失败（3 个全局一致性测试：客户端目录、tsconfig 路径、Hua profile 装配），开 #222 MAIN-RED-2（codex），并要求 PR 的 ci 始终跑这三类检查防复发。新 PR #219 UI-CARDS-1b、#220 E2E-M1a、#221 TSK-2b。派出：修复 #218（codex）；审查 #210、#221（aiproxy）、#155、#220（agy）；新任务 #149 GEN-GOOGLEa（aiproxy）。待下轮：审查 #219、#109 rebase（等 main 转绿）。
 - **19:30 切换到 dispatch.sh**：#155 合并，派活脚本在 `hua-dispatch:0`（P4 克隆）运行，已自动派 #132 PLT-CREDa、#136 MED-3b、#143 GEN-POOLb。旧 keepalive 停用，B0 巡检改为 13 §1.3 派活版本。过渡期遗留 PR（#109、#218、#219、#221、#223、#224）由 B0 手动推进，pools.conf 暂设 codex 1、aiproxy 2、agy 1 让出名额，遗留 PR 合并后恢复 2/3/2。合并 #210 GEN-ARKa、#220 E2E-M1a；#223 MAIN-RED-2 B0 已批准 workflow 改动，agy 审查中。
+- **19:45 巡检**：dispatch.sh 正常（#132、#137、#143、#146 运行，#136 排队审查）；#143 GEN-POOLb 范围问题已答复（允许改 gen-tasks，限发送前失败的同来源切换）。新 PR #225 PLT-CREDa、#226 MED-3b（脚本管）。遗留 PR：#223 修复后派 codex 复审；#218 派 agy 复审；#221 修复中（aiproxy）；#219 待修复（E4 槽位忙）；#224 待审查；#109 待 main 转绿后 rebase。
 - **进度**：M0 完成（12-16 LOOP-0 验收通过）；M1 约 53%；整体约 18%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
