@@ -1949,6 +1949,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../generation
+      '@hua/generation-route':
+        specifier: workspace:~
+        version: link:../generation-route
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids

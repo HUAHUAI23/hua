@@ -6,6 +6,7 @@ import type { JobHandle, JobHooks, JobId, JobOutcome, JobSpec } from '@deepseek-
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
 import { GenerationError, HUA_GEN_ERROR_CODES } from '@hua/generation'
+import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type GenTaskId, newGenTaskId } from '@hua/ids'
 import { GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
@@ -75,21 +76,13 @@ export interface GenTaskFilter {
   readonly limit?: number
 }
 
-/** Build a transport from a selected connection without exposing credentials to TSK. */
-export type GenTaskRouteResolver = (
-  connection: ConnectionRecord,
-  taskId: GenTaskId,
-  submissionToken: string,
-  signal: AbortSignal,
-) => ConnectionRoute | Promise<ConnectionRoute>
-
 /** Services owned by the Host composition that TSK consumes. */
 export interface GenTaskDependencies {
   readonly database: HuaDb
   readonly validate: (draft: GenerationTaskDraft) => ValidatedGeneration
   readonly estimate: (task: ValidatedGeneration) => CostEstimate
   readonly selectConnection: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource }) => ConnectionRecord
-  readonly resolveRoute: GenTaskRouteResolver
+  readonly resolveRoute: GenerationRouteResolver['resolve']
   readonly submit: (task: ValidatedGeneration, route: ConnectionRoute) => Promise<ProviderStart>
   readonly resolveCaller: (format: string, model: ValidatedGeneration['model']) => ModelCaller
   readonly startJob: (spec: JobSpec) => JobId
@@ -420,7 +413,7 @@ export class GenTasksService implements GenTasks {
     if (route.connectionId !== connection.id || route.source !== connection.source || route.format !== connection.format) {
       throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
     }
-    return { ...route, submissionToken: token, signal: route.signal ?? signal }
+    return route
   }
 
   #nextPoll(task: GenTask, step: number, hint = 0): number {
@@ -584,7 +577,7 @@ export class GenTasksService implements GenTasks {
 
 /** The TSK plugin name used by Hua's Host profile. */
 export const name = 'hua-gen-tasks'
-export const inject = ['huaDb', 'generation', 'connections', 'mediaStore', 'jobs']
+export const inject = ['huaDb', 'generation', 'generationRouteResolver', 'connections', 'mediaStore', 'jobs']
 
 declare module '@deepseek-ai/dsh-jobs' {
   interface JobKindMap {
@@ -611,10 +604,7 @@ export function apply(ctx: Context, config: Config): void {
     validate: draft => ctx.generation.validate(draft),
     estimate: task => ctx.generation.estimate(task),
     selectConnection: request => ctx.connections.select(request),
-    resolveRoute: (connection, _task, _token, signal) => ({
-      connectionId: connection.id, source: connection.source, format: connection.format,
-      transport: { request: (input, init) => fetch(input, { ...init, signal }) }, signal,
-    }),
+    resolveRoute: (connection, taskId, token, signal) => ctx.generationRouteResolver.resolve(connection, taskId, token, signal),
     submit: (task, route) => ctx.generation.submit(task, route),
     resolveCaller: (format, model) => ctx.generation.callers.resolve(format, model),
     startJob: spec => ctx.jobs.start(spec),

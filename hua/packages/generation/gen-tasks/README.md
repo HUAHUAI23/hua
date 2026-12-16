@@ -6,6 +6,6 @@ TSK-1b 已用真实 SQLite、真实媒体存储和假路由覆盖插件装卸、
 
 异步任务固定提交时选定的连接，每次轮询或取消重新解析路由。轮询使用 `pollBackoffMs` 配置（默认 2、4、8、16、30 秒，随后保持 30 秒），厂商给出更长的 `retryAfterMs` 时以厂商要求为准。`defaultDeadlineMs` 默认 900000。已发送但尚无回执时超时记为 unknown，running 超时记为 failed 并保留远端任务 ID。仅在厂商确认取消后将 running 改为 cancelled，取消失败时继续轮询。
 
-Host 重启恢复与 Session 投递由 TSK-2 负责。正式连接凭据解析待接入 #117。
+Host 重启恢复与 Session 投递由 TSK-2 负责。Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库只记录连接 ID 和来源。
 
 只有任务发起 Agent 的 Session 能通过 `attachJob` 绑定 Job，个人任务不能绑定。相同尝试复用 Job，显式重试后需重新绑定。取消成功对应 `killed`，服务释放会结束仍在监听的 Job，持久任务状态独立保留。

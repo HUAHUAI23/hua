@@ -10,6 +10,7 @@ import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
 import { HuaDatabase } from '@hua/db'
 import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
+import * as generationRoute from '@hua/generation-route'
 import { GenerationError } from '@hua/generation'
 import type { ModelCaller, ProviderPoll } from '@hua/provider-callers'
 import type { ConnectionRoute, ValidatedGeneration } from '@hua/generation'
@@ -46,9 +47,9 @@ describe('@hua/gen-tasks', () => {
       validate: draft => ({ model: draft.model, kind: 'image', params: {}, media: [], config: {}, parsedConfig: {}, mode: 'sync', pricingInput: {} }),
       estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
       selectConnection: () => ({ id: connectionId, kind: 'image', source: 'byok', upstream: 'fake', format: 'fake', baseUrl: 'https://fake.invalid', models: [String(model)], weight: 1, enabled: true, health: 'healthy', healthScore: 1 }),
-      resolveRoute: (connection, _task, _token, signal) => {
+      resolveRoute: async (connection, taskId, submissionToken, signal) => {
         routeCalls.push(signal)
-        return { connectionId: connection.id, source: connection.source, format: connection.format, transport: { request: async () => new Response('{}') }, signal }
+        return { taskId, submissionToken, connectionId: connection.id, source: connection.source, format: connection.format, transport: { request: async () => new Response('{}') }, signal }
       },
       submit: async (task, route) => {
         expect(route.connectionId).toBe(connectionId)
@@ -280,13 +281,24 @@ describe('@hua/gen-tasks', () => {
     const { env, store, deps } = await fixture(undefined, false)
     const context = new Context()
     context.provide('huaDb', env.database)
-    context.provide('generation', { validate: deps.validate, estimate: deps.estimate, submit: deps.submit })
-    context.provide('connections', { select: deps.selectConnection })
+    const binding = { ...deps.selectConnection({ kind: 'image', model, source: 'byok' }), secretRef: 'TEST_KEY' }
+    const resolve = vi.fn(async () => ({ source: 'keychain', value: 'fixture' }))
+    const submit = vi.fn(deps.submit)
+    context.provide('generation', { validate: deps.validate, estimate: deps.estimate, submit })
+    context.provide('connections', { select: () => binding, list: () => [binding] })
+    context.provide('credentials', { resolve })
     context.provide('mediaStore', store)
     context.provide('jobs', { start: deps.startJob })
     try {
+      await context.plugin(generationRoute)
       await context.plugin(genTasksPlugin)
-      expect(context.genTasks).toBeDefined()
+      const { id } = context.genTasks.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'host' })
+      await vi.waitFor(() => { expect(submit).toHaveBeenCalledOnce() })
+      expect(resolve).toHaveBeenCalledOnce()
+      expect(submit.mock.calls[0]?.[1].submissionToken).toBeTypeOf('string')
+      expect(submit.mock.calls[0]?.[1]).toMatchObject({
+        connectionId, taskId: id, baseUrl: binding.baseUrl, source: 'byok',
+      })
       expect(env.database.read(db => db.get("SELECT version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(1)
       await context.fiber.dispose()
       expect(env.database.read(db => db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='gen_tasks'")?.name)).toBe('gen_tasks')

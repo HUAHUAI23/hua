@@ -27,6 +27,9 @@
       "path": "../generation"
     },
     {
+      "path": "../generation-route"
+    },
+    {
       "path": "../../connections/connections"
     },
     {

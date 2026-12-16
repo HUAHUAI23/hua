@@ -20,6 +20,7 @@
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/generation-route": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
     "@hua/provider-callers": "workspace:~",
