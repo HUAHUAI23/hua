@@ -81,7 +81,7 @@ export async function stage<T>(home: string, stream: ReadableStream<Uint8Array>,
   }
 }
 
-export async function verify(path: string, expected: Identity, signal: AbortSignal) {
+export async function verify(path: string, expected: Pick<Identity, 'bytes' | 'sha256'>, signal: AbortSignal) {
   const stat = await lstat(path)
   if (!stat.isFile() || stat.size !== expected.bytes) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
   const hash = createHash('sha256')

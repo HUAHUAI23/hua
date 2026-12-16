@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { HuaDb } from '@hua/db'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { lookup, byHash } from './records.ts'
+import { transferFile } from './transfer.ts'
 import { errno, original, verify } from './files.ts'
 import type { MediaObjectId } from '@hua/ids'
 
@@ -17,7 +18,7 @@ export async function recover(db: HuaDb, home: string, retention: number, change
   await mkdir(temp, { recursive: true })
   await mkdir(media, { recursive: true })
   for (const entry of await readdir(temp, { withFileTypes: true })) {
-    if (!entry.isFile() || !/^(orphan-)?[a-f0-9-]{36}$/.test(entry.name)) continue
+    if (!entry.isFile() || (!/^(orphan-)?[a-f0-9-]{36}$/.test(entry.name) && !transferFile.test(entry.name))) continue
     const path = join(temp, entry.name)
     if ((await lstat(path)).ctimeMs < cutoff) await rm(path, { force: true })
   }

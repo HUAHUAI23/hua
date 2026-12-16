@@ -45,7 +45,7 @@ export interface Resume {
   readonly target: string
   readonly validator: string
   readonly offset: number
-  readonly total?: number
+  readonly total?: number | undefined
 }
 
 export function strongTag(value: string) {
