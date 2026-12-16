@@ -603,7 +603,7 @@ export class GenTasksService implements GenTasks {
         attempt.submission = 'sent'
         start = await this.dependencies.submit(validated, route)
       } catch (error) {
-        if (signal.aborted) return
+        if (this.#active.get(id) !== attempt) return
         const knownUnaccepted = attempt.submission === 'unsent'
           || (error instanceof GenerationError && error.code === 'HUA_GEN_PROVIDER_RETRYABLE')
         if (knownUnaccepted) {
@@ -1005,8 +1005,8 @@ export function apply(ctx: Context, config: Config): void {
     validate: draft => ctx.generation.validate(draft),
     estimate: task => ctx.generation.estimate(task),
     selectConnection: request => ctx.connections.select(request),
-    reportConnectionSuccess: selection => ctx.connections.selector.reportSuccess(selection),
-    reportConnectionFailure: (selection, errorCode) => ctx.connections.selector.reportFailure(selection, errorCode),
+    reportConnectionSuccess: selection => { ctx.connections.selector.reportSuccess(selection) },
+    reportConnectionFailure: (selection, errorCode) => { ctx.connections.selector.reportFailure(selection, errorCode) },
     listConnections: kind => ctx.connections.list(kind),
     resolveRoute: (connection, taskId, token, signal) => ctx.generationRouteResolver.resolve(connection, taskId, token, signal),
     submit: (task, route) => ctx.generation.submit(task, route),
