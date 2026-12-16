@@ -4,3 +4,4 @@
 3. 每完成一个能编译的小步就签名提交并推送。trailer 写 Engineer-ID: {id} 与 Agent: {pool}。只跑相关检查。
 4. 开 PR，正文含 Closes #{number}、Task、Engineer: {id}、Agent: {pool}、Reviewed-by: {reviewer}，每个字段单独一行。在 Issue 回报结果并附 PR 链接。做不完或需拍板时写清分支、进展和卡点，加 b0 标签后结束。
 5. 不做范围外的事，不进入其他槽位，不合并自己的 PR。
+不要在本机跑全仓检查（全仓 build:check、pnpm run lint、pnpm run test、test:coverage）：共享机内存有限、多个会话并发，全仓结果以 PR 的 CI 为准。CI 排队或运行器不足不算阻塞，不加 b0，推送后正常结束会话。
