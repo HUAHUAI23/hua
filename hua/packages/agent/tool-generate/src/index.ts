@@ -93,10 +93,10 @@ export function apply(ctx: Context): void {
     hua: {
       sideEffect: 'spend', kind: 'job',
       requires: ['canvas', 'image-generation-node'], produces: ['gen-task', 'image'],
-      async estimate(args, exec) {
+      estimate(args, exec) {
         const current = quote(ctx, args, exec)
         quotes.set(exec, structuredClone(current))
-        return current.estimate
+        return Promise.resolve(current.estimate)
       },
     },
     output: {
@@ -114,7 +114,7 @@ export function apply(ctx: Context): void {
         return { ...cards.get(args), taskId, jobId, status }
       },
     },
-    async execute(args, exec) {
+    execute(args, exec) {
       const previous = quotes.get(exec)
       quotes.delete(exec)
       if (!previous || !isDeepStrictEqual(previous, quote(ctx, args, exec))) {
@@ -132,7 +132,7 @@ export function apply(ctx: Context): void {
         const jobId = ctx.genTasks.attachJob(task.id, sessionId)
         cards.set(args, card(task, modelName))
         exec.concludeTurn()
-        return { taskId: task.id, jobId, status: task.status, summary: summary(task) }
+        return Promise.resolve({ taskId: task.id, jobId, status: task.status, summary: summary(task) })
       } catch (error) {
         const code = error instanceof HarnessError ? error.code : 'HUA_TASK_SUBMISSION_UNKNOWN'
         ctx.logger(name).warn('生图任务提交或关联失败', { code, taskId: task?.id })
