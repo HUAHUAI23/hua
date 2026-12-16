@@ -21,6 +21,7 @@ import {
   nativeImage,
   nativeTheme,
   protocol,
+  safeStorage,
   session,
   shell,
   type IpcMainEvent,
@@ -74,6 +75,7 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopAccountPlatformChannel } from './account-platform-channel.ts'
+import { createSafeStorageChannel } from './safe-storage-channel.ts'
 
 app.setName(brand.productName)
 process.env.HUA_HOME = resolveHuaHome()
@@ -586,7 +588,7 @@ async function main(): Promise<void> {
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [textures.channel, accountChannel],
+      channels: [textures.channel, accountChannel, createSafeStorageChannel(safeStorage, process.platform)],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
