@@ -59,7 +59,12 @@ it('shares one immutable media object across names, repeated batches and another
   const shared = await ctx.mediaStore.importFile(file, { purpose: 'upload' })
   expect(shared.sha256).toBe(sha256)
   expect(ctx.huaDb.read(db => db.all('SELECT id FROM media_objects'))).toEqual([{ id: shared.id }])
-  expect(ctx.huaDb.read(db => db.all('SELECT media_id FROM media_runtime_refs'))).toEqual([{ media_id: shared.id }])
+  expect(ctx.huaDb.read(db => db.all('SELECT * FROM media_runtime_refs'))).toEqual([])
+  expect(ctx.huaDb.read(db => db.all(`SELECT r.media_id, r.owner_kind, r.owner_id, r.role, r.rev, r.deleted_at, o.op
+    FROM media_refs r JOIN cloud_outbox o ON o.entity_id=r.id AND o.entity_type='media_ref'`))).toEqual([{
+    media_id: shared.id, owner_kind: 'chat_attachment', owner_id: ref.attachmentId, role: 'image',
+    rev: 1, deleted_at: null, op: 'upsert',
+  }])
   const stored = await ctx.attachments.readImage(ref)
   expect(stored.ref).toEqual(ref)
   expect(Buffer.from(stored.data)).toEqual(input.data)
@@ -109,6 +114,8 @@ it('rolls back the retention reference if the attachment index cannot commit', a
       BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
   })
   await expect(ctx.attachments.saveImage(input)).rejects.toMatchObject({ code: 'ATTACHMENT_WRITE_FAILED' })
+  expect(ctx.huaDb.read(db => db.all('SELECT * FROM media_refs'))).toEqual([])
+  expect(ctx.huaDb.read(db => db.all("SELECT * FROM cloud_outbox WHERE entity_type='media_ref'"))).toEqual([])
   expect(ctx.huaDb.read(db => db.all('SELECT * FROM media_runtime_refs'))).toEqual([])
   ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER reject_index') })
   const ref = await ctx.attachments.saveImage(input)

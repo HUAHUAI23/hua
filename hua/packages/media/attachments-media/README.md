@@ -8,4 +8,4 @@
 
 整批图片校验通过后才开始写入。相同的规范化内容在批内只提交一次，跨批及与其他用途的去重交给 `mediaStore.importStream`。导入用途为 `chat_attachment`，复用已有对象时保留其最初用途。保存失败不会返回部分引用。
 
-本地 `attachment_images` 表只保存附件 ID 与媒体对象 ID 的对应关系和时间戳。索引与 `chat_attachment` 类型的本地媒体引用同事务提交，不产生云端备份记录。Session 可共享同一份图片，释放信号确定前保留该引用。冷恢复按附件 ID 查到媒体 ID 后直接调用 `mediaStore.open`，核对摘要、类型、字节数和尺寸，无需重新导入或派生。
+本地 `attachment_images` 表只保存附件 ID 与媒体对象 ID 的对应关系和时间戳。索引与 `chat_attachment` 类型的 `media_refs` 引用及其备份队列记录同事务提交。升级时将已有的本机图片引用转为可备份引用。原 Session、fork 和恢复的 Session 按附件 ID 共享引用。删除单个 Session 不释放引用，须等明确的附件释放信号。冷恢复按附件 ID 查到媒体 ID 后直接调用 `mediaStore.open`，核对摘要、类型、字节数和尺寸，无需重新导入或派生。
