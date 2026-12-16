@@ -8,6 +8,10 @@ Host 通过 ctx.genTasks 创建和查询本机生成任务。SQLite 记录提交
 
 异步任务固定提交时选定的连接，每次轮询或取消重新解析路由。轮询使用 `pollBackoffMs` 配置（默认 2、4、8、16、30 秒，随后保持 30 秒），厂商给出更长的 `retryAfterMs` 时以厂商要求为准。`defaultDeadlineMs` 默认 900000。已发送但尚无回执时超时记为 unknown，running 超时记为 failed 并保留远端任务 ID。仅在厂商确认取消后将 running 改为 cancelled，取消失败时继续轮询。
 
-Host 重启恢复与 Session 投递由 TSK-2 负责。Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库只记录连接 ID 和来源。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与提交时的连接快照一致，否则在请求发出前停止该操作。
+Host 启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。queued 继续提交，running 沿用原轮询时间和期限，downloading 直接复用保存的结果。地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
+
+submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原回执。调用方使用 `context.submissionToken` 做只读查询，返回原 `ProviderStart` 或 `undefined`。不支持查询、查不到回执或查询失败时，任务进入 unknown 并记录 `HUA_TASK_SUBMISSION_UNKNOWN`。只有用户明确确认 `retry(id, { confirmUnknown: true })` 才会再次提交。
+
+Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库只记录连接 ID 和来源。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
 
 只有任务发起 Agent 的 Session 能通过 `attachJob` 绑定 Job，个人任务不能绑定。任务运行期间复用 Job，进入结算状态后释放监听。显式重试后需重新绑定。显式调用 `ctx.jobs.kill` 会请求取消任务，取消成功对应 `killed`。LocalJobRegistry 卸载 Agent 或 jobs 服务时传入的 `owner disposed` 和 `jobs service disposed` 只结束监听。持久任务继续运行，结算后照常写入待投递收据。
