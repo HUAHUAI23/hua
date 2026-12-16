@@ -116,6 +116,7 @@ export interface GenTasks {
   get(id: GenTaskId): GenTask | undefined
   list(filter?: GenTaskFilter): readonly GenTask[]
   retry(id: GenTaskId, options?: { readonly confirmUnknown?: boolean }): GenTask
+  /** Unsupported remote cancellation stops local polling and records a billing warning in errorDetail. */
   cancel(id: GenTaskId): Promise<void>
   /** Monitor a task for its initiating Session. Only an explicit kill requests task cancellation. */
   attachJob(id: GenTaskId, owner: SessionId): JobId
@@ -335,20 +336,30 @@ export class GenTasksService implements GenTasks {
     const interrupted = Promise.withResolvers<never>()
     const abort = () => { interrupted.reject(new GenTaskError('HUA_TASK_STATE_CONFLICT')) }
     signal.addEventListener('abort', abort, { once: true })
+    let cancellation: 'local' | 'remote' = 'local'
     try {
-      const route = await Promise.race([this.#route(task.id, attempt), interrupted.promise])
-      signal.throwIfAborted()
-      const caller = this.dependencies.resolveCaller(route.format, attempt.validated.model)
-      if (!caller.cancel) throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED')
-      await Promise.race([caller.cancel(providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
-      signal.throwIfAborted()
+      const caller = this.dependencies.resolveCaller(attempt.connection.format, attempt.validated.model)
+      if (caller.cancel) {
+        const route = await Promise.race([this.#route(task.id, attempt), interrupted.promise])
+        signal.throwIfAborted()
+        cancellation = 'remote'
+        await Promise.race([caller.cancel(providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
+        signal.throwIfAborted()
+      }
     } catch (error) {
       if (signal.aborted) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
-      throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED', { cause: error })
+      // Some providers only support cancellation while the remote task is queued.
+      if (cancellation !== 'remote' || !(error instanceof GenerationError && error.code === 'HUA_GEN_UNSUPPORTED')) {
+        throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED', { cause: error })
+      }
+      cancellation = 'local'
     } finally {
       signal.removeEventListener('abort', abort)
     }
-    this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
+    this.#transition(task, 'cancelled', {
+      errorCode: 'HUA_TASK_CANCELLED',
+      ...(cancellation === 'local' && { errorDetail: '已停止本地轮询。厂商不支持取消此任务，可能仍会计费。' }),
+    })
   }
 
   attachJob(id: GenTaskId, owner: SessionId): JobId {

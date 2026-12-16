@@ -1,3 +1,5 @@
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -540,6 +542,7 @@ describe('@hua/gen-tasks', () => {
     pending.resolve({ status: 'failed', providerTaskId: 'remote' })
     await vi.advanceTimersByTimeAsync(100)
     expect(service.get(id)).toMatchObject({ status: 'cancelled', providerTaskId: 'remote' })
+    expect(service.get(id)?.errorDetail).toBeUndefined()
     expect(env.database.read(db => db.all('SELECT * FROM gen_task_deliveries'))).toHaveLength(1)
   })
 
@@ -594,7 +597,45 @@ describe('@hua/gen-tasks', () => {
     }
   })
 
-  it('continues polling when cancellation fails or is unsupported', async () => {
+  it('stops a local video poll without resolving another route when the caller lacks cancel', async () => {
+    const pending = Promise.withResolvers<ProviderPoll>()
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockReturnValue(pending.promise)
+    const { service, id, resolveRoute, jobs, env } = await remote({ poll })
+    await vi.advanceTimersByTimeAsync(10)
+    await service.cancel(id)
+    await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'killed' })
+    expect(poll.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    expect(resolveRoute).toHaveBeenCalledTimes(2)
+    pending.resolve({ status: 'running', providerTaskId: 'remote' })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(poll).toHaveBeenCalledOnce()
+    expect(service.get(id)).toMatchObject({
+      status: 'cancelled', providerTaskId: 'remote', errorCode: 'HUA_TASK_CANCELLED', errorDetail: expect.stringContaining('可能仍会计费'),
+    })
+    expect(service.get(id)?.nextPollAt).toBeUndefined()
+    expect(env.database.read(db => db.all('SELECT * FROM gen_task_deliveries'))).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('removes a waiting poll when the provider only allows cancellation before generation starts', async () => {
+    const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockRejectedValue(new GenerationError('not queued', 'HUA_GEN_UNSUPPORTED'))
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockReturnValue(new Promise<never>(() => {}))
+    const { service, id } = await remote({ cancel, poll }, {
+      config: { globalConcurrency: 1, pollBackoffMs: [10] },
+    })
+    const waiting = service.create({ draft: { model: video }, origin, source: 'byok', idempotencyKey: 'waiting' })
+    await vi.advanceTimersByTimeAsync(10)
+    await service.cancel(waiting.id)
+    expect(cancel).toHaveBeenCalledWith(expect.objectContaining({ mode: 'async' }), expect.objectContaining({ taskId: waiting.id }))
+    expect(service.get(waiting.id)).toMatchObject({ status: 'cancelled', errorDetail: expect.stringContaining('可能仍会计费') })
+    cancel.mockResolvedValue(undefined)
+    await service.cancel(id)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(poll).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('continues polling when remote cancellation cannot be confirmed', async () => {
     const caller: Partial<ModelCaller> = {
       cancel: () => Promise.reject(new Error('unconfirmed')),
       poll: async () => ({ status: 'failed', providerTaskId: 'remote', errorCode: 'HUA_GEN_UNSUPPORTED' }),
@@ -603,7 +644,6 @@ describe('@hua/gen-tasks', () => {
     jobs[0]!.cancel()
     await vi.advanceTimersByTimeAsync(0)
     expect(updateProgress).toHaveBeenCalledWith('Cancellation unconfirmed')
-    Reflect.deleteProperty(caller, 'cancel')
     await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_CANCEL_UNCONFIRMED')
     expect(service.get(id)?.status).toBe('running')
     await vi.advanceTimersByTimeAsync(10)
@@ -657,6 +697,25 @@ describe('@hua/gen-tasks', () => {
     pending.resolve(media)
     await vi.advanceTimersByTimeAsync(100)
     expect(service.get(id)).toMatchObject({ status: 'cancelled', resources: [] })
+  })
+
+  it('cleans up an unfinished video download in MED without cancelling a completed provider task', async () => {
+    const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>()
+    const { service, id, store, env } = await remote({
+      cancel,
+      poll: async () => ({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ url: 'https://fake.invalid/video' }] }),
+    })
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array([1])) } })
+    vi.spyOn(store, 'importUrl').mockImplementation((_url, options) => store.importStream(stream, options))
+    await vi.advanceTimersByTimeAsync(10)
+    vi.useRealTimers()
+    const folder = join(env.home, 'tmp', 'media-imports')
+    await vi.waitFor(async () => { expect(await readdir(folder)).toHaveLength(1) })
+    await service.cancel(id)
+    await vi.waitFor(async () => { expect(await readdir(folder)).toEqual([]) })
+    expect(cancel).not.toHaveBeenCalled()
+    expect(service.get(id)).toMatchObject({ status: 'cancelled', errorCode: 'HUA_TASK_CANCELLED', resources: [] })
+    expect(env.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json)).toBeNull()
   })
 
   it('backs off download errors and only retries the persisted URL after exhaustion', async () => {
