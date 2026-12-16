@@ -618,6 +618,27 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED' })
   })
 
+  it('aborts an in-flight resume when the persisted URL expires without repeating generation', async () => {
+    const output = { url: 'https://fake.invalid/video', expiresAt: 1025 }
+    const { service, id, store, submit, env } = await remote({
+      poll: async () => ({ status: 'succeeded', providerTaskId: 'remote', outputs: [output] }),
+    })
+    const download = vi.spyOn(store, 'importUrl').mockRejectedValueOnce(new Error('interrupted'))
+      .mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      }))
+    const persisted = () => env.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(service.get(id)?.status).toBe('downloading')
+    expect(persisted()).toBe(JSON.stringify([output]))
+    expect(download.mock.calls.map(([url]) => url)).toEqual([output.url, output.url])
+    await vi.advanceTimersByTimeAsync(5)
+    expect(download.mock.calls[1]?.[1].signal?.aborted).toBe(true)
+    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', attempt: 1, resources: [] })
+    expect(persisted()).toBeNull()
+    expect(submit).toHaveBeenCalledOnce()
+  })
+
   it('stages inline image results through MED before persisting the download record', async () => {
     const bytes = await sharp({ create: { width: 3, height: 3, channels: 3, background: 'blue' } }).png().toBuffer()
     const { service, env } = await fixture(async () => ({ status: 'succeeded', outputs: [{ url: '  data:image/png;base64,' + bytes.toString('base64') }] }))
