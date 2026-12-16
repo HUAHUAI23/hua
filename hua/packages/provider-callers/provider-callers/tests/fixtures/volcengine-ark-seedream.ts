@@ -415,6 +415,13 @@ export const seedreamRecordings = {
         data: [{ url: 'http://insecure.example.test/out.png' }],
       }),
     },
+    malformedBase64Output: {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        data: [{ b64_json: 'A' }],
+      }),
+    },
     brokenLayerMissingBoundingBox: {
       status: 200,
       headers: { 'content-type': 'application/json' },

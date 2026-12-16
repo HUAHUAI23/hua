@@ -377,7 +377,11 @@ describe('Volcengine Ark Seedream fixture replay (offline)', () => {
       baseUrl: VOLCENGINE_ARK_OFFICIAL_BASE_URL,
       upstreamModel: 'ep-20261216-seedream-pro',
     })
-    await customCaller.start(makeProTask(), makeContext(transport, { baseUrl: undefined }))
+    await customCaller.start(makeProTask(), {
+      connectionId: CONNECTION_ID,
+      source: 'byok',
+      transport,
+    })
     expect((request.mock.calls[0]?.[0] as URL).href).toBe('https://ark.cn-beijing.volces.com/api/v3/images/generations')
     expect(parseSentBody(request.mock.calls[0]?.[1]).model).toBe('ep-20261216-seedream-pro')
 
@@ -493,6 +497,11 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
       code: 'HUA_GEN_PROVIDER_FAILED',
       statusCode: 200,
     },
+    {
+      fixture: 'malformedBase64Output',
+      code: 'HUA_GEN_PROVIDER_FAILED',
+      statusCode: 200,
+    },
   ])('normalizes $fixture to $code without leaking upstream body or secrets', async expected => {
     const { transport, request } = createMockTransport()
     request.mockResolvedValueOnce(replaySeedreamResponse(expected.fixture))
@@ -509,6 +518,44 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     })
     await expect(pending).rejects.not.toThrow(/画一只猫|fixture-only/)
     expect(request).toHaveBeenCalledOnce()
+  })
+
+  it('rejects undecodable base64 image payloads with invalid length or padding', async () => {
+    const { transport, request } = createMockTransport()
+    const pro = createVolcengineArkSeedreamProCaller()
+    const v55 = createVolcengineArkSeedream55Caller()
+
+    for (const badBase64 of ['A', 'AB', 'ABC', 'A===', '====', 'AA=A', 'AAAA=AAA']) {
+      request.mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: badBase64 }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }))
+      await expect(pro.start(makeProTask(), makeContext(transport))).rejects.toMatchObject({
+        code: 'HUA_GEN_PROVIDER_FAILED',
+        statusCode: 200,
+      })
+
+      request.mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: badBase64 }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }))
+      await expect(v55.start(make55Task(), makeContext(transport))).rejects.toMatchObject({
+        code: 'HUA_GEN_PROVIDER_FAILED',
+        statusCode: 200,
+      })
+    }
+
+    request.mockResolvedValueOnce(new Response(JSON.stringify({
+      data: [{ b64_json: `${TINY_PNG_BASE64.slice(0, 20)}\n  ${TINY_PNG_BASE64.slice(20)}` }],
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))
+    const wrapped = await pro.start(makeProTask(), makeContext(transport))
+    expect(wrapped.outputs).toEqual([{
+      url: `data:image/png;base64,${TINY_PNG_BASE64}`,
+      mimeType: 'image/png',
+    }])
   })
 
   it('rejects broken layer decomposition output on Seedream 5.0 Pro and 5.5', async () => {
@@ -710,6 +757,11 @@ describe('Volcengine Ark endpoint and input validation', () => {
     await expect(pro.start(
       makeProTask({ inputImages: [{ mediaObjectId: MEDIA_ID_1 }] }),
       makeContext(transport, { resolveMedia: () => 'file:///tmp/cat.png' }),
+    )).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+
+    await expect(pro.start(
+      makeProTask({ inputImages: [{ mediaObjectId: MEDIA_ID_1 }] }),
+      makeContext(transport, { resolveMedia: () => 'data:image/png;base64,A' }),
     )).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
 
     await expect(v55.start(
