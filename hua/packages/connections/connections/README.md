@@ -4,6 +4,32 @@
 
 BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，失败时不会静默切换到另一来源。TSK 应在首次提交后保存连接 ID，并在后续轮询和取消中复用它。
 
+## 选择与回报
+
+选择器按来源、能力和模型分别维护轮询进度。除到期探测外，优先选择 `healthy` 连接，其次是 `degraded` 连接。在同一健康状态下，只对 `healthScore` 最高的连接按 `weight` 平滑加权轮询。
+
+每次调用 `ctx.connections.select(request)` 后，调用方都要保留返回的原始快照 `selection`，并在请求结束时向同一个选择器回报一次。成功时调用 `ctx.connections.selector.reportSuccess(selection)`，失败时调用 `ctx.connections.selector.reportFailure(selection, errorCode)`。
+
+选择器按对象身份识别快照。副本、`list()` 或 `candidates()` 的结果都不能用于回报。选择器会忽略重复回报，以及连接熔断或替换前发出的请求的迟到回报。
+
+## 熔断与探测
+
+插件和独立的 `ConnectionSelector` 使用同一份 `Config` 校验配置。两个字段均为可选的正整数。
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `failureThreshold` | `3` | 触发熔断的连续失败次数 |
+| `cooldownMs` | `30000` | 熔断后的冷却毫秒数，最大为 `2147483647` |
+
+同一连接支持的所有模型共享健康状态和连续失败次数。
+
+- 失败次数未达阈值时，连接降为 `degraded`。成功会清零计数并恢复 `healthy`。
+- 连续失败达到阈值时，连接进入 `open`，冷却期间跳过该连接。
+- 冷却到期后，下一次匹配的 `select()` 优先选出该连接，进入 `half_open`。只有这一次请求可探测该连接。`candidates()` 仅预览候选，不占用探测机会。
+- 探测成功后恢复 `healthy` 并清零计数，失败则立即回到 `open` 并重新冷却。若调用方漏报探测结果，连接会停留在 `half_open`，后续请求无法选中它。
+
+仅当健康状态改变时，插件才发出 `hua/generation/connection-health` 事件。载荷只含连接 ID `connectionId`、新状态 `state` 和失败时的错误码 `errorCode`。
+
 ## 边界
 
-本包不执行网络请求、不读取钥匙串、不实现熔断计时器，也不拥有连接数据库。持久化 provider 和设置页在后续任务中接入。
+选择器在内存中记录冷却截止时间，在选择时检查是否到期。网络请求由调用方执行。本包不读取钥匙串，也不拥有连接数据库。持久化 provider 和设置页在后续任务中接入。
