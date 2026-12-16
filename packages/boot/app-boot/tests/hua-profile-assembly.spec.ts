@@ -6,6 +6,7 @@ import { afterEach, expect, it } from 'vitest'
 import { composeEntries, loadOverlayPatches } from '../src/index.ts'
 import * as connections from '../../../../hua/packages/connections/connections/src/index.ts'
 import * as generation from '../../../../hua/packages/generation/generation/src/index.ts'
+import * as generationRoute from '../../../../hua/packages/generation/generation-route/src/index.ts'
 import * as modelCatalog from '../../../../hua/packages/model-catalog/model-catalog/src/index.ts'
 
 const HUA_BASE_PATCH = fileURLToPath(new URL('../../../../hua/bundle/hua-base/cordis.patch.yml', import.meta.url))
@@ -36,6 +37,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-generation', '@hua/generation'],
     ['hua-model-catalog', '@hua/model-catalog'],
     ['hua-connections', '@hua/connections'],
+    ['hua-generation-route', '@hua/generation-route'],
   ])
 
   const context = new Context()
@@ -43,6 +45,9 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   await context.plugin(generation)
   await context.plugin(modelCatalog)
   await context.plugin(connections)
+  context.provide('credentials', { resolve: async () => undefined })
+  await context.plugin(generationRoute)
+  expect(context.generationRouteResolver).toBeDefined()
   expect(context.generation).toBeDefined()
   expect(context.modelCatalog.list('image')).toHaveLength(1)
   expect(context.connections.list()).toEqual([])

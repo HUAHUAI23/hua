@@ -1,10 +1,11 @@
 /** Host-only resolution of a pinned generation connection and its authenticated transport. */
 
+import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { ConnectionRecord, ConnectionsService } from '@hua/connections'
 import { GenerationError, type ConnectionRoute } from '@hua/generation'
 import type { GenTaskId } from '@hua/ids'
-import type { HttpTransport } from '@hua/provider-callers'
+import { createHttpTransport, type HttpTransport } from '@hua/provider-callers'
 
 /** Resolves one operation without selecting another connection or reading ambient secrets. */
 export interface GenerationRouteResolver {
@@ -18,6 +19,31 @@ export interface GenerationRouteResolver {
    * @throws The abort reason when the operation or provider is cancelled.
    */
   resolve(connection: ConnectionRecord, taskId: GenTaskId, submissionToken: string, signal: AbortSignal): Promise<ConnectionRoute>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context { generationRouteResolver: GenerationRouteResolver }
+}
+
+/** Host plugin owning the lifetime of resolved routes. */
+export const name = 'hua-generation-route'
+
+/** Require both services so a missing store cannot trigger ambient credential resolution. */
+export const inject = ['connections', 'credentials']
+
+/**
+ * Mount the resolver. Only explicit real mode permits outbound requests.
+ * @param ctx - Host providing the connection registry and credential service.
+ */
+export function apply(ctx: Context): void {
+  const transport = createHttpTransport(process.env.HUA_MODEL_MODE === 'real' ? fetch : () => {
+    return Promise.reject(new GenerationError('Mock mode requires an offline generation fixture', 'HUA_GEN_UNSUPPORTED'))
+  })
+  ctx.effect(() => {
+    const lifetime = new AbortController()
+    ctx.provide('generationRouteResolver', createGenerationRouteResolver(ctx.connections, ctx.credentials, transport, lifetime.signal))
+    return () => { lifetime.abort() }
+  }, 'hua-generation-route.lifecycle')
 }
 
 function unavailable(): GenerationError {

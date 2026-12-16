@@ -1444,6 +1444,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../packages/generation/generation
+      '@hua/generation-route':
+        specifier: workspace:~
+        version: link:../../packages/generation/generation-route
       '@hua/hello':
         specifier: workspace:*
         version: link:../../packages/foundation/hello
