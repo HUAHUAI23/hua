@@ -756,6 +756,7 @@
       "@hua/canvas-yjs": ["./hua/packages/canvas/canvas-yjs/src"],
       "@hua/connections": ["./hua/packages/connections/connections/src"],
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
+      "@hua/credentials-keychain": ["./hua/packages/foundation/credentials-keychain/src"],
       "@hua/db": ["./hua/packages/foundation/db/src"],
       "@hua/ffmpeg": ["./hua/packages/media/ffmpeg/src"],
       "@hua/flows": ["./hua/packages/canvas/flows/src"],
