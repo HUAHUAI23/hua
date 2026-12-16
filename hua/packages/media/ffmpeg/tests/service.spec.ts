@@ -94,6 +94,7 @@ describe.skipIf(process.platform === 'win32')('managed media commands', () => {
     await expect(service.run([], { signal: caller.signal })).rejects.toBe(caller.signal.reason)
     expect(spawn).toHaveBeenCalledTimes(2)
     for (const result of spawn.mock.results) {
+      if (result.type !== 'return') throw new Error('Expected a managed subprocess handle')
       expect(await result.value.waitForExit(AbortSignal.timeout(1000))).toBe(true)
     }
   })

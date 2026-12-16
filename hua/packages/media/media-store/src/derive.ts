@@ -49,7 +49,7 @@ export class Derivatives implements MediaDerive {
     const object = this.store.get(id)
     if (!object) throw new MediaError('HUA_MEDIA_NOT_FOUND')
     const { mime, width, height, fps, durationMs, hasAudio } = object
-    return { mime, width, height, fps, durationMs, hasAudio }
+    return Promise.resolve({ mime, width, height, fps, durationMs, hasAudio })
   }
 
   get(id: DerivationId) {

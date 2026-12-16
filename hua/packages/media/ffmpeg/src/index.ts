@@ -50,7 +50,8 @@ async function binary(root: string, tool: string, expected: string) {
   if (await realpath(path) !== path || !(await stat(path)).isFile()) throw new Error('Invalid binary: ' + tool)
   await access(path, constants.X_OK)
   const digest = createHash('sha256')
-  for await (const chunk of createReadStream(path)) digest.update(chunk)
+  const stream: AsyncIterable<Uint8Array> = createReadStream(path)
+  for await (const chunk of stream) digest.update(chunk)
   if (digest.digest('hex') !== expected.toLowerCase()) throw new Error('SHA-256 mismatch: ' + tool)
   return path
 }
@@ -71,7 +72,7 @@ async function verify(ctx: Context, config: Config, stop: AbortSignal) {
 /** Keep image imports available even on hosts without the media bundle. */
 export async function apply(ctx: Context, config: Config) {
   const stop = new AbortController()
-  ctx.effect(() => () => stop.abort(), 'FFmpeg processes')
+  ctx.effect(() => () => { stop.abort() }, 'FFmpeg processes')
   const paths = await verify(ctx, config, stop.signal).catch((cause: unknown) => {
     const error = new HarnessError(
       `FFmpeg unavailable at ${config.resourceRoot || '(unset)'} (expected ${config.version || '(unset)'})`,
@@ -95,7 +96,8 @@ export async function apply(ctx: Context, config: Config) {
         '-show_entries', 'format=duration,format_name:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
         '-of', 'json', '-i', path,
       ], { signal })
-      return JSON.parse(output)
+      const result: unknown = JSON.parse(output)
+      return result
     },
   } satisfies Ffmpeg)
 }
