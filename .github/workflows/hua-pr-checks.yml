@@ -45,10 +45,12 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null && {
             pnpm run verify-tsconfig-paths
             pnpm run verify-client-catalog
+            pnpm run verify-cordis-catalog
             pnpm exec vitest run --maxWorkers 2 \
               scripts/gen-client-catalog.spec.ts \
               scripts/gen-tsconfig-paths.spec.ts \
-              packages/boot/app-boot/tests/hua-profile-assembly.spec.ts
+              packages/boot/app-boot/tests/hua-profile-assembly.spec.ts \
+              packages/typert/generator/tests/cordis-catalog.spec.ts
           }
       - name: Lint
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run lint
