@@ -31,6 +31,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-account', '@hua/ui-account'],
     ['hua-ui-hello', '@hua/ui-hello'],
     ['hua-canvas-yjs', '@hua/canvas-yjs'],
+    ['hua-facts', '@hua/facts'],
     ['hua-ui-layout-host', '@hua/ui-layout-host'],
     ['hua-ui-layout', '@hua/ui-layout'],
     ['hua-ui-canvas', '@hua/ui-canvas'],
