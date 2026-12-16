@@ -53,10 +53,11 @@ case "$1 $2" in
       if [[ -e "$HOME/pr" ]]; then echo '[{"number":51,"isCrossRepository":false,"headRefName":"e1/TEST-1-flow","closingIssuesReferences":[{"number":42}]}]'; else echo '[]'; fi
     else echo 51; fi ;;
   "pr view")
+    if [[ "$*" == *statusCheckRollup* ]]; then [[ "$*" == *headRefName* ]]; fi
     vote='[]'; state=OPEN
     if [[ -e "$HOME/approved" ]]; then vote='[{"body":"/approve E2-test","createdAt":"2026-01-02"}]'; fi
     if [[ -e "$HOME/merged" ]]; then state=MERGED; fi
-    echo '{"number":51,"title":"test","state":"'"$state"'","body":"Task: TEST\nEngineer: E1-test\nReviewed-by: E2-test","isDraft":false,"headRefOid":"abc","mergeable":"MERGEABLE","commits":[{"committedDate":"2026-01-01"}],"comments":'"$vote"',"statusCheckRollup":[]}' ;;
+    echo '{"number":51,"title":"test","state":"'"$state"'","body":"Task: TEST\nEngineer: E1-test\nReviewed-by: E2-test","isDraft":false,"headRefName":"e1/TEST-1-flow","headRefOid":"abc","mergeable":"MERGEABLE","commits":[{"committedDate":"2026-01-01"}],"comments":'"$vote"',"statusCheckRollup":[]}' ;;
   "repo view") echo local/test ;;
   "api "*/status) echo success ;;
   "api "*/check-runs*) cat "$HOME/check-runs.json" ;;
@@ -77,7 +78,7 @@ def exercise():
     import time
     from common import ROOT, STATE, TASKS, read, run, save
     from controller import cycle, maintenance
-    from runtime import jobs
+    from runtime import jobs, store
 
     STATE.mkdir(parents=True)
     TASKS.mkdir(parents=True)
@@ -123,7 +124,20 @@ def exercise():
     assert jobs()[0]["pool"] == "agy" and jobs()[0]["slot"] == "E2"
     assert wait("end")["tokens"] == 5
     cycle()
-    assert jobs()[0]["state"] == "waiting"
+    waiting = jobs()[0]
+    assert waiting["state"] == "waiting"
+    # 旧版在错误槽位排队的修复不能占用空闲的 E2，也不能在 E1 续接 E2 的会话。
+    with subprocess.Popen(["sleep", "30"], cwd=ROOT / "E1/hua") as busy:
+        try:
+            for state in ("queued", "running"):
+                store(dict(waiting, state=state, kind="fix", slot="E2", pool="codex", sid="wrong-slot"))
+                cycle()
+                queued = jobs()[0]
+                assert queued["state"] == "queued" and queued["slot"] == "E1"
+                assert queued["sid"] is None and queued["branch"] == "e1/TEST-1-flow"
+        finally:
+            busy.terminate()
+    store(waiting)
     assert not run("env", "HUA_MERGE_ONLY_PR=52", HERE.parent / "auto-merge.sh")
     checks = Path.home() / "check-runs.json"
     commit = dict(name="commit-check", status="completed", conclusion="success")

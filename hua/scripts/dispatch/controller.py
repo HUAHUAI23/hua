@@ -15,7 +15,7 @@ from policy import (LABELS, agy_available, decision, label, limits, new_task,
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
 HEALTH = STATE / "health.json"
-PR_FIELDS = "number,body,headRefOid,commits,comments,state,isDraft,statusCheckRollup"
+PR_FIELDS = "number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup"
 
 
 def alert(key, text):
@@ -103,6 +103,17 @@ def failed_checks(pr):
             if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
 
 
+def fix_slot(job, issue, pr):
+    branch = pr["headRefName"]
+    match = re.fullmatch(r"(e[1-7])/.+", branch)
+    if not match:
+        job["reason"] = f"无法从 PR #{pr['number']} 分支 {branch} 确定修复槽位"
+        block(job, issue)
+        return None
+    job["branch"] = branch
+    return match.group(1).upper()
+
+
 def stage(job, issue, pr):
     if pr["state"] == "MERGED":
         job.update(state="done")
@@ -115,13 +126,16 @@ def stage(job, issue, pr):
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
     if vote == "changes" or failed_checks(pr):
-        next_stage(job, "fix")
+        slot = fix_slot(job, issue, pr)
+        if not slot:
+            return
+        next_stage(job, "fix", slot)
         set_label(issue, "in-progress")
     elif vote == "approve":
         job.update(state="waiting")
         set_label(issue, "in-review")
     else:
-        next_stage(job, "review")
+        next_stage(job, "review", job["reviewer"].split("-")[0])
         set_label(issue, "in-review")
 
 
@@ -217,7 +231,15 @@ def cycle(only=None):
         issues[i["number"]] = i
     for job in tasks:
         try:
-            reconcile(job, issues.get(job["number"]), health, now)
+            issue = issues.get(job["number"])
+            reconcile(job, issue, health, now)
+            # 旧版修复任务可能刚退出并在本轮重试，分配空位前先核对所属分支。
+            if issue and job["state"] == "queued" and job["kind"] == "fix" and not job.get("branch"):
+                slot = fix_slot(job, issue, pull(job))
+                if slot:
+                    if slot != job["slot"]:
+                        job.update(slot=slot, sid=None)
+                    store(job)
         except (OSError, subprocess.SubprocessError):
             traceback.print_exc()
             # GitHub 结果不确定时，本轮既不重派也不复用对应槽位。

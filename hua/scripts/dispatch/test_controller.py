@@ -1,8 +1,11 @@
 """控制器处理 PR 检查与审查结论。"""
 
 import unittest
+from unittest.mock import patch
 
 from controller import failed_checks, stage
+from policy import new_task, retry
+from worker import command
 
 
 class FailedChecks(unittest.TestCase):
@@ -54,6 +57,39 @@ class FailedChecks(unittest.TestCase):
         self.assertEqual(job["state"], "waiting")
         self.assertEqual(job["kind"], "review")
         self.assertEqual(job["head"], "current")
+
+
+class FixSlot(unittest.TestCase):
+    def setUp(self):
+        self.issue = dict(number=110, labels={"in-progress"}, body="")
+        self.job = new_task(self.issue, "E5", "aiproxy", "E3-codex")
+        self.job.update(pr=155, kind="review", slot="E3", pool="agy", sid="review-session")
+        self.pr = dict(number=155, state="OPEN", headRefName="e1/DISPATCH-0-runner",
+                       headRefOid="current", commits=[dict(committedDate="1")],
+                       comments=[dict(createdAt="2", body="/changes E3-codex")], statusCheckRollup=[])
+
+    def test_changes_follow_branch_even_after_pool_switch(self):
+        stage(self.job, self.issue, self.pr)
+        self.assertEqual((self.job["kind"], self.job["slot"], self.job["pool"]), ("fix", "E1", "aiproxy"))
+        self.assertIsNone(self.job["sid"])
+        retry(self.job, {}, "quota", 1, "额度耗尽")
+        self.job.update(pool="codex", id="E1-test", directory="checkout")
+        prompt = command(self.job)[-1]
+        self.assertIn("e1/DISPATCH-0-runner", prompt)
+        self.assertIn("engineer-env.sh E1", prompt)
+
+    def test_failed_ci_uses_branch_owner(self):
+        self.pr.update(headRefName="e7/TEST-1", comments=[],
+                       statusCheckRollup=[dict(name="ci", conclusion="FAILURE")])
+        stage(self.job, self.issue, self.pr)
+        self.assertEqual((self.job["kind"], self.job["slot"]), ("fix", "E7"))
+
+    def test_unknown_branch_prefix_blocks_dispatch(self):
+        self.pr["headRefName"] = "e10/TEST-1"
+        with patch("controller.block") as block:
+            stage(self.job, self.issue, self.pr)
+            block.assert_called_once_with(self.job, self.issue)
+        self.assertIn("e10/TEST-1", self.job["reason"])
 
 
 if __name__ == "__main__":

@@ -50,10 +50,9 @@ def new_task(issue, slot, pool, reviewer):
                 windows=[], kind="work", state="queued", pool=pool, slot=slot, effort=effort)
 
 
-def next_stage(job, kind):
+def next_stage(job, kind, slot):
     review = kind == "review"
-    job.update(kind=kind, state="queued", sid=None, reason="", after=0,
-               slot=job["reviewer"].split("-")[0] if review else job["author"],
+    job.update(kind=kind, state="queued", sid=None, reason="", after=0, slot=slot,
                pool=None if review else job["original"], effort="high" if review else job["level"])
 
 

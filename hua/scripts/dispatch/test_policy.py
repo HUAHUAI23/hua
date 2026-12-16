@@ -46,13 +46,13 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.job["state"], "blocked")
 
     def test_review(self):
-        next_stage(self.job, "review")
+        next_stage(self.job, "review", "E3")
         self.assertEqual((self.job["slot"], self.job["effort"]), ("E3", "high"))
         pr = dict(commits=[dict(committedDate="1")], comments=[dict(createdAt="2", body="/changes E3-id")])
         self.assertEqual(decision(pr, "E3-id"), "changes")
         pr["commits"][0]["committedDate"] = "3"
         self.assertIsNone(decision(pr, "E3-id"))
-        next_stage(self.job, "fix")
+        next_stage(self.job, "fix", "E1")
         self.assertEqual((self.job["slot"], self.job["pool"]), ("E1", "codex"))
 
     def test_agy_progress(self):
