@@ -86,6 +86,9 @@
     - id: hua-tool-canvas
       name: '@hua/tool-canvas'
 
+    - id: hua-tool-media
+      name: '@hua/tool-media'
+
     - id: hua-generation
       name: '@hua/generation'
 
