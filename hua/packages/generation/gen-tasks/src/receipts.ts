@@ -11,7 +11,8 @@ export interface TaskNotice {
   readonly statusVersion: number
 }
 
-interface Lease {
+/** 用于续租和写回同一批通知的所有权凭据。 */
+export interface DeliveryLease {
   readonly owner: string
   readonly notices: readonly TaskNotice[]
 }
@@ -24,7 +25,7 @@ export class Receipts {
   constructor(private readonly database: HuaDb, private readonly leaseMs: number) {}
 
   /** 返回有可领取收据的会话及下一次租约到期时间。 */
-  scan(now: number) {
+  scan(now: number): { readonly sessions: ReadonlySet<SessionId>; readonly next: number } {
     const sessions = new Set<SessionId>()
     let next = Infinity
     const rows = this.database.read(db => db.all(`
@@ -41,7 +42,7 @@ export class Receipts {
   }
 
   /** 在单个写事务内领取会话积压的全部可用版本。 */
-  claim(session: SessionId, now: number): Lease | undefined {
+  claim(session: SessionId, now: number): DeliveryLease | undefined {
     const owner = randomUUID()
     return this.database.transaction(db => {
       const rows = db.all(`
@@ -62,7 +63,7 @@ export class Receipts {
   }
 
   /** 恢复会话和读取日志可能耗时，入队前需再次确认整批所有权。 */
-  renew(lease: Lease, now: number): boolean {
+  renew(lease: DeliveryLease, now: number): boolean {
     const result = this.database.transaction(db => db.run(`
       UPDATE gen_task_deliveries SET lease_until=?
       WHERE state='delivering' AND lease_owner=? AND lease_until>?`, [now + this.leaseMs, lease.owner, now]))
@@ -70,7 +71,7 @@ export class Receipts {
   }
 
   /** 仅在存储确认后写入 delivered_at。 */
-  finish(lease: Lease, state: 'pending' | 'unknown' | 'delivered', now: number): void {
+  finish(lease: DeliveryLease, state: 'pending' | 'unknown' | 'delivered', now: number): void {
     this.database.transaction(db => db.run(`
       UPDATE gen_task_deliveries SET state=?, lease_owner=NULL, lease_until=NULL, delivered_at=?
       WHERE state='delivering' AND lease_owner=?`, [state, state === 'delivered' ? now : null, lease.owner]))

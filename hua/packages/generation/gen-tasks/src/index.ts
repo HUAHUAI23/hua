@@ -27,7 +27,7 @@ import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
-export type { DeliveryReceipts, TaskNotice } from './receipts.ts'
+export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
 
 /** Stable errors exposed by the generation-task service. */
 export const HUA_TASK_ERROR_CODES = [

@@ -39,7 +39,9 @@ async function withHost(env: TestEnvironment, run: (ctx: Context, adapter: MockA
     ctx.provide('generationRouteResolver', {
       resolve: (_connection: object, _id: string, _token: string, signal: AbortSignal) =>
         new Promise<never>((_, reject) => {
-          signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
+          signal.addEventListener('abort', () => {
+            reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+          }, { once: true })
         }),
     })
     ctx.provide('generation', { validate, estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }) })
