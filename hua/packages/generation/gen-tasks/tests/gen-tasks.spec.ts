@@ -37,7 +37,8 @@ describe('@hua/gen-tasks', () => {
     env.database.registerMigrations('media', MEDIA_MIGRATIONS)
     env.database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
     env.database.registerBackupTable({ table: 'media_refs', entityType: 'media_ref' })
-    if (registerTaskOwner) env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
+    const unregister = env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
+    if (!registerTaskOwner) unregister()
     const store = new Store(env.database, env.home, MediaConfig({}))
     if (registerTaskOwner) store.registerOwnerKind('task', 'local')
     const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer()
@@ -48,6 +49,7 @@ describe('@hua/gen-tasks', () => {
       validate: draft => ({ model: draft.model, kind: 'image', params: {}, media: [], config: {}, parsedConfig: {}, mode: 'sync', pricingInput: {} }),
       estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
       selectConnection: () => ({ id: connectionId, kind: 'image', source: 'byok', upstream: 'fake', format: 'fake', baseUrl: 'https://fake.invalid', models: [String(model)], weight: 1, enabled: true, health: 'healthy', healthScore: 1 }),
+      listConnections: kind => [deps.selectConnection({ kind, model, source: 'byok' })],
       resolveRoute: async (connection, taskId, submissionToken, signal) => {
         routeCalls.push(signal)
         return { taskId, submissionToken, connectionId: connection.id, source: connection.source, format: connection.format, transport: { request: async () => new Response('{}') }, signal }
