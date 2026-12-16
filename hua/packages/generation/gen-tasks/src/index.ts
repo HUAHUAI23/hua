@@ -12,7 +12,16 @@ import type { ConnectionRecord } from '@hua/connections'
 import { type GenTaskId, newGenTaskId } from '@hua/ids'
 import { GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
-import type { ConnectionSource, ModelCaller, ProviderCallContext, ProviderTask, ProviderOutput, ProviderPoll, ProviderStart } from '@hua/provider-callers'
+import {
+  ProviderCallerError,
+  type ConnectionSource,
+  type ModelCaller,
+  type ProviderCallContext,
+  type ProviderOutput,
+  type ProviderPoll,
+  type ProviderStart,
+  type ProviderTask,
+} from '@hua/provider-callers'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
@@ -508,7 +517,7 @@ export class GenTasksService implements GenTasks {
       start = await this.dependencies.submit(validated, route)
     } catch (error) {
       if (signal.aborted) return
-      const permanent = error instanceof GenerationError && error.code !== 'HUA_GEN_PROVIDER_RETRYABLE'
+      const permanent = isPermanentGenerationError(error)
       const unknown = attempt.submission === 'sent' && !permanent
       this.#transition(submitting, unknown ? 'unknown' : 'failed', {
         errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : permanent ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
@@ -597,7 +606,7 @@ export class GenTasksService implements GenTasks {
         poll = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
-        if (error instanceof GenTaskError || (error instanceof GenerationError && error.code !== 'HUA_GEN_PROVIDER_RETRYABLE')) {
+        if (error instanceof GenTaskError || isPermanentGenerationError(error)) {
           this.#transition(task, 'failed', { errorCode: error.code })
           return
         }
@@ -919,6 +928,10 @@ function readOutputs(value: unknown): readonly ProviderOutput[] {
 function text(value: unknown): string { if (typeof value !== 'string') throw new GenTaskError('HUA_TASK_INVALID_INPUT'); return value }
 function integer(value: unknown): number { if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new GenTaskError('HUA_TASK_INVALID_INPUT'); return value }
 function safeError(error: unknown): string { return error instanceof HarnessError ? error.code : 'Provider operation failed' }
+function isPermanentGenerationError(error: unknown): error is GenerationError | ProviderCallerError {
+  return (error instanceof GenerationError || error instanceof ProviderCallerError)
+    && error.code !== 'HUA_GEN_PROVIDER_RETRYABLE'
+}
 function isSettled(status: GenTaskStatus): boolean { return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'unknown' }
 
 function providerTask({ validated }: Attempt) {

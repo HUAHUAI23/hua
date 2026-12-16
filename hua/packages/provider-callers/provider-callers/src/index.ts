@@ -21,6 +21,19 @@ export interface HttpTransport {
   readonly request: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 }
 
+/** One input media reference attached to a provider task. */
+export interface ProviderTaskMedia {
+  readonly mediaObjectId: string
+  readonly kind: string
+  readonly role?: string
+}
+
+/** Runtime-neutral callback resolving a local media object into a provider-ready HTTPS or data URL. */
+export type ProviderMediaResolver = (
+  media: ProviderTaskMedia,
+  signal?: AbortSignal,
+) => Promise<string> | string
+
 /** Provider request context. No Node or Bun API is reachable from this contract. */
 export interface ProviderCallContext {
   readonly connectionId: ConnectionId
@@ -35,6 +48,8 @@ export interface ProviderCallContext {
   readonly providerTaskId?: string
   readonly signal?: AbortSignal
   readonly headers?: Readonly<Record<string, string>>
+  /** Optional host/gateway callback for resolving input media objects into HTTPS or data URLs. */
+  readonly resolveMedia?: ProviderMediaResolver
 }
 
 /** A successful provider output reference returned by a caller. */
@@ -73,7 +88,7 @@ export interface ProviderPoll {
 export interface ProviderTask {
   readonly model: ModelKey
   readonly config: Readonly<Record<string, unknown>>
-  readonly media: readonly { readonly mediaObjectId: string; readonly kind: string; readonly role?: string }[]
+  readonly media: readonly ProviderTaskMedia[]
   readonly mode: 'sync' | 'async'
   readonly pricingInput: Readonly<Record<string, number | string | boolean>>
 }
@@ -94,3 +109,37 @@ export interface ModelCaller {
 export function createHttpTransport(fetchImpl: typeof fetch): HttpTransport {
   return { request: (input, init) => fetchImpl(input, init) }
 }
+
+export {
+  PROVIDER_ERROR_CODES,
+  ProviderCallerError,
+  assertNotCancelled,
+  parseRetryAfterMs,
+  sanitizeProviderCode,
+  sanitizeRequestId,
+  type ProviderCallerErrorOptions,
+  type ProviderErrorCode,
+} from './errors.ts'
+
+export {
+  VOLCENGINE_ARK_FORMAT,
+  VOLCENGINE_ARK_IMAGE_GENERATION_PATH,
+  VOLCENGINE_ARK_OFFICIAL_BASE_URL,
+  VOLCENGINE_SEEDREAM_5_5_KEY,
+  VOLCENGINE_SEEDREAM_5_5_MODEL,
+  VOLCENGINE_SEEDREAM_5_PRO_KEY,
+  VOLCENGINE_SEEDREAM_5_PRO_MODEL,
+  buildVolcengineSeedream55Request,
+  buildVolcengineSeedreamProRequest,
+  createVolcengineArkSeedream55Caller,
+  createVolcengineArkSeedreamCallers,
+  createVolcengineArkSeedreamProCaller,
+  parseVolcengineSeedream55Response,
+  parseVolcengineSeedreamProResponse,
+  resolveArkEndpoint,
+  sendArkJsonRequest,
+  type ArkJsonResponse,
+  type VolcengineArkSeedreamCallerOptions,
+  type VolcengineSeedream55RequestParams,
+  type VolcengineSeedreamProRequestParams,
+} from './volcengine-ark/index.ts'

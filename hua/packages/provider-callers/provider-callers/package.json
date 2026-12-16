@@ -5,7 +5,9 @@
   "type": "module",
   "exports": { ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" }, "./package.json": "./package.json" },
   "dependencies": {
+    "@deepseek-ai/dsh-error": "workspace:*",
     "@hua/contracts": "workspace:~",
-    "@hua/ids": "workspace:~"
+    "@hua/ids": "workspace:~",
+    "zod": "4.6.6"
   }
 }

@@ -3,6 +3,7 @@ import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
 import type { CanvasNode, MediaSlotSource } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { HuaGenerationService, GenerationError, type ModelSpec } from '../src/index.ts'
+import { ProviderCallerError } from '@hua/provider-callers'
 import { z } from 'zod'
 
 const modelKey = ModelKeySchema.parse('image/test/demo')
@@ -123,6 +124,33 @@ describe('HuaGenerationService', () => {
 
   it('exposes the stable error class', () => {
     expect(new GenerationError('safe', 'HUA_GEN_INVALID_CONFIG')).toBeInstanceOf(Error)
+  })
+
+  it('normalizes ProviderCallerError into GenerationError on submit while preserving non-provider errors', async () => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    const start = vi.fn()
+      .mockRejectedValueOnce(new ProviderCallerError('Volcengine Ark returned HTTP 400 (InvalidParameter)', 'HUA_GEN_PROVIDER_FAILED', { statusCode: 400 }))
+      .mockRejectedValueOnce(new ProviderCallerError('Volcengine Ark returned HTTP 500', 'HUA_GEN_PROVIDER_RETRYABLE', { statusCode: 500 }))
+      .mockRejectedValueOnce(new DOMException('Provider request cancelled', 'AbortError'))
+    service.registerCaller('test-images', modelKey, { format: 'test-images', key: modelKey, start })
+    const task = service.validate({ model: modelKey })
+
+    const permanentErr = await service.submit(task, route()).catch((error: unknown) => error)
+    expect(permanentErr).toBeInstanceOf(GenerationError)
+    expect(permanentErr).toMatchObject({
+      code: 'HUA_GEN_PROVIDER_FAILED',
+      message: 'Volcengine Ark returned HTTP 400 (InvalidParameter)',
+    })
+    expect((permanentErr as GenerationError).cause).toBeInstanceOf(ProviderCallerError)
+
+    const retryableErr = await service.submit(task, route()).catch((error: unknown) => error)
+    expect(retryableErr).toBeInstanceOf(GenerationError)
+    expect(retryableErr).toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
+
+    const abortErr = await service.submit(task, route()).catch((error: unknown) => error)
+    expect(abortErr).not.toBeInstanceOf(GenerationError)
+    expect(abortErr).toMatchObject({ name: 'AbortError' })
   })
 
   it('enforces single first/last image frames, reference caps, and defensive ui views', () => {

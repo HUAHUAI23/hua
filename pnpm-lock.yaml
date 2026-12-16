@@ -2105,6 +2105,9 @@ importers:
       '@deepseek-ai/dsh-jobs-local':
         specifier: workspace:~
         version: link:../../../../packages/jobs/jobs-local
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
       '@hua/test-support':
         specifier: workspace:~
         version: link:../../test-support/test-support
@@ -2273,12 +2276,18 @@ importers:
 
   hua/packages/provider-callers/provider-callers:
     dependencies:
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:*
+        version: link:../../../../packages/util/error
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
 
   hua/packages/test-support/test-support:
     dependencies:
