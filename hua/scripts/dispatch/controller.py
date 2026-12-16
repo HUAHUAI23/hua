@@ -88,6 +88,21 @@ def work_missing(job, pr):
     return ""
 
 
+def failed_checks(pr):
+    """返回每个检查名的最新运行是否失败。"""
+    latest = {}
+    for index, check in enumerate(pr["statusCheckRollup"]):
+        name = check.get("name") or check.get("context")
+        if not name or name == "review-gate":
+            continue
+        key = (check.get("startedAt") or check.get("completedAt") or "",
+               check.get("completedAt") or "", index)
+        if name not in latest or key > latest[name][0]:
+            latest[name] = (key, check.get("conclusion") or check.get("state") or "")
+    return {name for name, (_, outcome) in latest.items()
+            if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
+
+
 def stage(job, issue, pr):
     if pr["state"] == "MERGED":
         job.update(state="done")
@@ -99,9 +114,7 @@ def stage(job, issue, pr):
         return
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
-    failed = any(c.get("conclusion") in ("FAILURE", "TIMED_OUT", "CANCELLED")
-                 for c in pr["statusCheckRollup"] if c.get("name") not in ("review-gate",))
-    if vote == "changes" or failed:
+    if vote == "changes" or failed_checks(pr):
         next_stage(job, "fix")
         set_label(issue, "in-progress")
     elif vote == "approve":
