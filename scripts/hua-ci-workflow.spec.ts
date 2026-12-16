@@ -86,6 +86,22 @@ describe('Hua CI workflows', () => {
     expect(testText).not.toContain('run lint')
   })
 
+  it('checks generated files and Hua profile assembly independently of changed files', () => {
+    const ci = workflow('.github/workflows/hua-pr-checks.yml')
+    const check = steps(ci, 'ci-build').find(step => step.name === 'Check workspace consistency')
+    expect(check).toBeDefined()
+    expect(check?.if).toBeUndefined()
+    expect(check?.['continue-on-error']).toBeUndefined()
+    for (const command of [
+      'pnpm run verify-client-catalog',
+      'pnpm run verify-tsconfig-paths',
+      'pnpm exec vitest run',
+      'scripts/gen-client-catalog.spec.ts',
+      'scripts/gen-tsconfig-paths.spec.ts',
+      'packages/boot/app-boot/tests/hua-profile-assembly.spec.ts',
+    ]) expect(check?.run).toContain(command)
+  })
+
   it('keeps ci as the aggregate check for build and all changed-file shards', () => {
     const ci = workflow('.github/workflows/hua-pr-checks.yml')
     const summary = job(ci, 'ci')

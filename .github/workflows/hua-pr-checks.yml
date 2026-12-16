@@ -40,6 +40,16 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:check
       - name: Build native test dependency
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:native-system
+      - name: Check workspace consistency
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && {
+            pnpm run verify-tsconfig-paths
+            pnpm run verify-client-catalog
+            pnpm exec vitest run --maxWorkers 2 \
+              scripts/gen-client-catalog.spec.ts \
+              scripts/gen-tsconfig-paths.spec.ts \
+              packages/boot/app-boot/tests/hua-profile-assembly.spec.ts
+          }
       - name: Lint
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run lint
       - name: Hua verification scripts
@@ -140,7 +150,7 @@ jobs:
             echo "CI failed: build=$BUILD_RESULT changed-tests=$TEST_RESULT"
             exit 1
           fi
-          echo 'Build, lint, Hua verification, and all changed-file test shards passed.'
+          echo 'Build, workspace consistency, lint, Hua verification, and all changed-file test shards passed.'
 
   commit-check:
     if: github.event_name == 'pull_request'
