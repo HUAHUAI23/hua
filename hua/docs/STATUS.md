@@ -91,6 +91,7 @@
 - **15:13 巡检**：#207 GEN-ROUTE、#208 MED-2 已合并。运行中 7 个 + DISPATCH-0 实机验收窗口（dispatch-128）：codex #110（#155 收尾）、#107 TSK-1c；aiproxy #105 FCT-1（修 /changes）、#123 UI-CARDS-1a、#135 MED-3a；agy #113 LOOP-0-FIX、#145 GEN-ARKa。无 b0/blocked。
 - **15:56 巡检**：TSK-1 #108 转 Ready（含 TSK-1c 与正式路由接入）；新 PR #209 LOOP-0-FIX、#210 GEN-ARKa、#211 MED-3a。已派跨池审查：#108、#211 agy，#210 codex，#209 aiproxy。仍在运行：#110（#155 实机验收）、#105 FCT-1、#123 UI-CARDS-1a。
 - **16:43 巡检**：#155 实机验收通过（#128 → #212 派发、跨池审查、自动合并全链路），正在审查。#211 MED-3a 已合并。修复会话：#108 codex、#210 与 #209 agy、#109 aiproxy（rebase）；新派 #142 GEN-POOLa（codex）。7 个并发满载，无 b0/blocked。#155 合并后停用旧 keepalive，改由 dispatch.sh 接管。
+- **16:56 巡检**：main 的 hua-full-checks 自 15:03 起失败，PR 的 ci-build Lint 也失败，疑为旧 auto-merge 在 ci 汇总前合并所致。开 #215 MAIN-RED（codex，最高优先级），并**停用旧 hua-keepalive**（不再自动合并，B0 待办改由巡检覆盖），直到 #155 合并后由 dispatch.sh 接管。派出：审查 #109（codex）、#213 与 #209（aiproxy）、#108 与 #214（agy）；#155 修复（aiproxy）。新 PR #213 GEN-POOLa、#214 UI-CARDS-1a。
 - **进度**：M0 功能完成，待 F5（#101）合并与 LOOP-0 验收；M1 约 53%；整体约 18%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
