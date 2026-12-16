@@ -41,6 +41,7 @@ interface GoogleModel<P extends Record<string, unknown>> {
   readonly fields: readonly ModelParamField[]
   readonly paramsSchema: z.ZodType<P>
   readonly acceptsMedia: (items: readonly MediaInput[], params: P) => boolean
+  readonly resolveParams?: (params: P, items: readonly MediaInput[]) => P
   readonly unitPrices: GooglePricing['unitPrices']
   readonly usage: (params: P) => { pricingKey: string, usageAmount: number }
 }
@@ -58,7 +59,10 @@ export function googleSpec<P extends Record<string, unknown>>(model: GoogleModel
   const config = z.strictObject({ params: paramsSchema, media }).refine(
     value => model.acceptsMedia(value.media, value.params),
     { message: 'Unsupported Google GenAI media combination', path: ['media'] },
-  )
+  ).transform(value => ({
+    params: model.resolveParams?.(value.params, value.media) ?? value.params,
+    media: value.media,
+  }))
   const pricing = z.strictObject({
     billingMetric: z.literal(billingMetric),
     pricingKey: z.enum(Object.keys(unitPrices)),

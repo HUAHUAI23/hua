@@ -15,7 +15,7 @@ const paramsSchema = z.strictObject({
   prompt,
   aspectRatio: z.enum(aspectRatios).default('16:9'),
   durationSeconds: z.literal(durationSeconds).default(8),
-  personGeneration: z.enum(personGeneration).default('allow_all'),
+  personGeneration: z.enum(personGeneration).optional(),
   resolution: z.enum(resolutions).default('720p'),
 }).refine(params => params.resolution === '720p' || params.durationSeconds === 8, {
   message: 'Veo 1080p and 4k require eight seconds',
@@ -50,6 +50,10 @@ const veo = {
   ],
   paramsSchema,
   acceptsMedia,
+  resolveParams(params: VeoParams, items: readonly MediaInput[]): VeoParams {
+    const expected = items.length === 0 ? 'allow_all' : 'allow_adult'
+    return { ...params, personGeneration: z.literal(expected).parse(params.personGeneration ?? expected) }
+  },
   usage: (params: VeoParams) => ({
     pricingKey: `resolution:${params.resolution}`,
     usageAmount: params.durationSeconds,

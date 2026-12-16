@@ -15,15 +15,26 @@ const ref = { kind: 'image', role: 'reference', mediaObjectId: newMediaObjectId(
 for (const spec of googleVideoSpecs) describe(spec.displayName, () => {
   const model = spec.key
 
-  it('defaults to landscape 720p and validates persisted frame pairs', () => {
-    const task = service.validate({ model, params, media: [first, last] })
+  it.each([
+    ['text', [], 'allow_all', 'allow_adult'],
+    ['first frame', [first], 'allow_adult', 'allow_all'],
+    ['frame pair', [first, last], 'allow_adult', 'allow_all'],
+    ['references', [ref, ref, ref], 'allow_adult', 'allow_all'],
+  ] as const)('resolves and checks person generation for %s on draft and replay', (_, media, allowed, invalid) => {
+    const task = service.validate({ model, params, media })
     expect(task.mode).toBe('async')
-    expect(task.params).toEqual({ ...params, aspectRatio: '16:9', resolution: '720p', durationSeconds: 8, personGeneration: 'allow_all' })
-    expect(task.media).toEqual([first, last])
+    expect(spec.ui?.defaults).not.toHaveProperty('personGeneration')
+    const resolved = { ...params, aspectRatio: '16:9', resolution: '720p', durationSeconds: 8, personGeneration: allowed }
+    expect(task.config).toEqual({ params: resolved, media })
+    expect(spec.parseConfig({ params, media })).toEqual(task.config)
     const persisted = z.record(z.string(), z.unknown()).parse(JSON.parse(JSON.stringify(task.config)))
-    expect(spec.collectInputResources(spec.parseConfig(persisted))).toEqual(task.media)
-    expect(service.validate({ model, params, media: [first] }).media).toEqual([first])
-    expect(service.validate({ model, params, media: [ref, ref, ref] }).media).toHaveLength(3)
+    const parsed = spec.parseConfig(persisted)
+    expect(parsed).toEqual(task.config)
+    expect(spec.collectInputResources(parsed)).toEqual(media)
+    expect(service.validate({ model, params: resolved, media }).parsedConfig).toEqual(parsed)
+    const rejected = { params: { ...params, personGeneration: invalid }, media }
+    expect(() => service.validate({ model, ...rejected })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    expect(() => spec.parseConfig(rejected)).toThrow()
   })
 
   it('rejects unsupported roles, counts, mixed slots and non-images on draft and replay', () => {
@@ -61,7 +72,7 @@ it.each([
 ] as const)('prices video tier %#', (spec, resolution, durationSeconds, amount) => {
   const task = service.validate({
     model: spec.key,
-    params: { ...params, aspectRatio: '9:16', personGeneration: 'allow_adult', resolution, durationSeconds },
+    params: { ...params, aspectRatio: '9:16', personGeneration: 'allow_all', resolution, durationSeconds },
   })
   expect(task.pricingInput).toEqual({ pricingKey: `resolution:${resolution}`, billingMetric: 'duration_second', usageAmount: durationSeconds })
   expect(service.estimate(task)).toEqual({ currency: 'USD', amount, metrics: { durationSeconds } })
