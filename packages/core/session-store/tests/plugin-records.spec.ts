@@ -153,6 +153,7 @@ describe('plugin records', () => {
     for (const copy of [restored, reopened, child]) {
       expect(pluginRecordOf(copy.snapshotEvents()[2] as SessionEvent))
         .toEqual({ type: 'plugin:test/state', seq: 2, time: events[2]?.time, data: { count: 1 } })
+      expect(copy.snapshotEvents()[2]).toMatchObject({ ignorable: true })
       expect(copy.deriveMessages()).toEqual(session.deriveMessages())
     }
   })
