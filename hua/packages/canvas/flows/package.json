@@ -17,8 +17,10 @@
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:^",
     "@hua/canvas": "workspace:~",
+    "@hua/canvas-yjs": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
+    "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",
     "zod": "4.6.6"

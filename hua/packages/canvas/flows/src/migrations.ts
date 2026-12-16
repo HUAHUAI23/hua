@@ -1,6 +1,7 @@
 /** Forward-only schema for local canvas execution state. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import { singleNodeProvider } from './provider.ts'
 
 /** Only the run and its members share a database ownership lifetime. */
 export const FLOW_MIGRATIONS: readonly ModuleMigration[] = [
@@ -55,9 +56,10 @@ export const name = 'hua-flows'
 export const inject = ['huaDb']
 
 /**
- * Registers only local migrations, without enabling cloud-space writes.
+ * Installs local migrations before starting the single-node provider.
  * @param ctx - Host context with the local database.
  */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('flows', FLOW_MIGRATIONS), 'flows migrations')
+  ctx.plugin(singleNodeProvider)
 }

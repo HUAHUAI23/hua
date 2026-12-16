@@ -2032,12 +2032,18 @@ importers:
       '@hua/canvas':
         specifier: workspace:~
         version: link:../canvas
+      '@hua/canvas-yjs':
+        specifier: workspace:~
+        version: link:../canvas-yjs
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation

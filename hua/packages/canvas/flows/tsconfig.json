@@ -10,6 +10,8 @@
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
     { "path": "../canvas" },
+    { "path": "../canvas-yjs" },
+    { "path": "../../generation/gen-tasks" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
