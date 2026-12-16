@@ -1,0 +1,210 @@
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { inspect } from 'node:util'
+import { Context } from '@deepseek-ai/cordis'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { CredentialsController } from '@deepseek-ai/dsh-api-settings-controller'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import * as account from '@hua/account'
+import { DesktopAccountPlatform } from '@hua/account-platform'
+import * as connections from '@hua/connections'
+import { TaskOriginSchema } from '@hua/contracts'
+import * as db from '@hua/db'
+import * as tasks from '@hua/gen-tasks'
+import type { ConnectionRoute } from '@hua/generation'
+import { createGenerationRouteResolver } from '@hua/generation-route'
+import * as media from '@hua/media-store'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { DesktopAccountPlatformChannel } from '../../../../../apps/desktop/src/account-platform-channel.ts'
+import { createSafeStorageChannel } from '../../../../../apps/desktop/src/safe-storage-channel.ts'
+import type { DesktopHostChild } from '../../../../../apps/desktop/src/host-process.ts'
+import { binding, model, origin, validate } from '../../../generation/gen-tasks/tests/fixture.ts'
+import { DesktopSafeStorageClient, KeychainCredentialProvider } from '../src/index.ts'
+
+// Only Electron's native methods are replaced. Opaque handles keep the test keyring in memory.
+const { safeStorage, keyring, electron } = await vi.hoisted(async () => {
+  const { createRequire } = await import('node:module')
+  const electron = createRequire(new URL('../../../../../apps/desktop/package.json', import.meta.url)).resolve('electron')
+  const keyring = new Map<string, string>()
+  const safeStorage = {
+    isEncryptionAvailable: vi.fn(() => true),
+    getSelectedStorageBackend: vi.fn(() => 'kwallet5' as const),
+    encryptString(value: string) {
+      const handle = randomUUID()
+      keyring.set(handle, value)
+      return Buffer.from(handle)
+    },
+    decryptString(bytes: Buffer) {
+      const value = keyring.get(bytes.toString())
+      if (value === undefined) throw new Error('Missing test keyring entry')
+      return value
+    },
+  }
+  return { safeStorage, keyring, electron }
+})
+vi.mock(electron, () => ({ safeStorage }))
+
+afterEach(() => {
+  keyring.clear()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
+
+async function desktop() {
+  const home = await mkdtemp(join(tmpdir(), 'hua-keychain-desktop-'))
+  vi.stubEnv('HUA_HOME', home)
+  const ctx = new Context()
+  const main = new DesktopAccountPlatformChannel(home)
+  const events = new EventEmitter()
+  const child: DesktopHostChild = {
+    connected: true,
+    send(message, callback) {
+      events.emit('message', message)
+      callback?.(null)
+      return true
+    },
+    kill: () => { throw new Error('Unexpected Host shutdown') },
+  }
+  const host = { fail(error: Error) { throw error }, stopping: () => false }
+  const credentials = createSafeStorageChannel(safeStorage, 'linux').attach(child, host)
+  const tokens = main.attach(child, host)
+  const channel = Object.assign(events, {
+    connected: true,
+    send(message: object, callback: (error: Error | null) => void) {
+      callback(null)
+      return credentials(message) || tokens(message)
+    },
+  })
+  const storage = new DesktopSafeStorageClient(channel)
+  const platform = new DesktopAccountPlatform(channel as NodeJS.Process)
+  onTestFinished(async () => {
+    try { await ctx.fiber.dispose() } finally {
+      platform.dispose()
+      storage.dispose()
+      main.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+  const logs: unknown[] = []
+  ctx.logger.exporter({ levels: { default: 3 }, export: message => { logs.push(message) } })
+  ctx.on('credentials/reference-updated', ref => { ctx.logger.info('Credential updated', { ref }) })
+  await ctx.plugin(db)
+  new KeychainCredentialProvider(ctx, {}, storage)
+  ctx.provide('huaAccountPlatform', platform)
+  return { ctx, home, logs, platform, remote: new CredentialsController(ctx) }
+}
+
+function assertRedacted(surface: string, value: unknown, secrets: string[]) {
+  const text = Buffer.isBuffer(value) ? value : Buffer.from(inspect(value, { depth: null, maxArrayLength: null, maxStringLength: null }))
+  for (const secret of secrets) expect(text.includes(secret), surface).toBe(false)
+}
+
+async function checkFiles(home: string, secrets: string[]) {
+  const files = await readdir(home, { recursive: true, withFileTypes: true })
+  for (const file of files.filter(entry => entry.isFile())) {
+    const bytes = await readFile(join(file.parentPath, file.name))
+    assertRedacted(file.name, bytes, secrets)
+    if (file.name.endsWith('.jsonl')) expect(bytes.toString()).toContain('job/settled')
+  }
+  return files.map(file => file.name)
+}
+
+async function runGeneration(ctx: Context, home: string, ref: string, key: string) {
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(jsonl, { root: join(home, 'sessions'), compression: 'none' })
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('keychain') })
+  await ctx.sessionPersistence.create(session.header)
+  const agent = { id: session.id, ctx, session }
+  ctx.provide('agents', { get: (id: string) => id === session.id ? agent : undefined })
+  await ctx.plugin(LocalJobRegistry, {})
+  ctx.jobs.attachController('generation-test')
+  await ctx.plugin(media)
+  await ctx.plugin(connections)
+  ctx.connections.selector.register({ ...binding, models: [...binding.models], secretRef: ref })
+  let authenticated = false
+  const resolver = createGenerationRouteResolver(ctx.connections, ctx.credentials, {
+    async request(input) {
+      const authorization = new Request(input).headers.get('authorization')
+      authenticated = authorization === `Bearer ${key}`
+      // A transport exception can include the request headers.
+      throw new Error(`Rejected ${authorization}`)
+    },
+  }, new AbortController().signal)
+  ctx.provide('generationRouteResolver', resolver)
+  ctx.provide('generation', {
+    validate, estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
+    submit: async (_task: unknown, route: ConnectionRoute) => route.transport.request(binding.baseUrl),
+  })
+  await ctx.plugin(tasks)
+  const task = ctx.genTasks.create({
+    draft: { model }, source: 'byok', idempotencyKey: 'security-test',
+    origin: TaskOriginSchema.parse({ ...origin, initiator: { author: 'agent', sessionId: session.id, callId: 'call' } }),
+  })
+  const job = ctx.genTasks.attachJob(task.id, session.id)
+  await expect(ctx.jobs.wait(job, 3000, session.id)).resolves.toMatchObject({ status: 'failed' })
+  expect(authenticated).toBe(true)
+  await ctx.sessions.flush(session)
+  expect(session.snapshotEvents().map(event => event.type)).toContain('job/settled')
+  const rows = ctx.huaDb.read(sql => sql.all('SELECT * FROM gen_tasks'))
+  expect(rows).toMatchObject([{ connection_id: binding.id, error_code: 'HUA_TASK_SUBMISSION_UNKNOWN' }])
+  return { rows, events: session.snapshotEvents(), connections: ctx.connections.list() }
+}
+
+it('keeps BYOK and rotated desktop tokens out of files, SQLite, Session events, logs and Remote results', async () => {
+  const { ctx, home, logs, platform, remote } = await desktop()
+  const ref = 'HUA_IMAGE_KEY'
+  const key = 'sk-' + randomUUID()
+  const oldRefresh = randomUUID()
+  const refresh = randomUUID()
+  const access = randomUUID()
+  const secrets = [key, oldRefresh, refresh, access]
+  await platform.writeRefreshToken(oldRefresh)
+  const replies: unknown[] = [await remote.set(ref, key)]
+  const preview = await remote.describe([ref])
+  expect(preview[ref]).toMatchObject({ source: 'keychain', configured: true, masked: expect.stringContaining('•') })
+  replies.push(preview)
+  const requests: Request[] = []
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    requests.push(new Request(url, init))
+    switch (url.pathname) {
+      case '/v1/auth/refresh': return Response.json({
+        token_type: 'Bearer', access_token: access, expires_in: 3600, refresh_token: refresh, refresh_expires_in: 86400,
+      })
+      case '/v1/me': return Response.json({
+        user: { id: 'user', display_name: 'Test' }, account: { id: 'account' }, membership: { tier: 'free' },
+      })
+      case '/v1/auth/logout': return new Response(null, { status: 204 })
+      default: throw new Error('Unexpected account request')
+    }
+  })
+  await ctx.plugin(account, { apiBaseUrl: 'https://account.test' })
+  await vi.waitFor(() => { expect(ctx.huaAccount.state().phase).toBe('signed-in') })
+  expect(await requests[0]?.json()).toEqual({ refresh_token: oldRefresh })
+  expect(requests[1]?.headers.get('authorization')).toBe(`Bearer ${access}`)
+  expect(await platform.readRefreshToken()).toBe(refresh)
+  replies.push(ctx.huaAccount.state())
+  const generation = await runGeneration(ctx, home, ref, key)
+  assertRedacted('Generation', generation, secrets)
+  expect(await checkFiles(home, secrets)).toEqual(expect.arrayContaining([
+    'credentials.enc', 'account-refresh-token.enc', 'hua.db', expect.stringMatching(/\.jsonl$/u),
+  ]))
+  replies.push(await ctx.huaAccount.signOut(), await remote.unset(ref))
+  const cleared = await remote.describe([ref])
+  replies.push(cleared)
+  expect(cleared[ref]?.configured).toBe(false)
+  expect(await requests[2]?.json()).toEqual({ refresh_token: refresh })
+  expect(await platform.readRefreshToken()).toBeNull()
+  expect(logs.length).toBeGreaterThan(0)
+  assertRedacted('Structured logs', logs, secrets)
+  assertRedacted('Renderer Remote', replies, secrets)
+  await checkFiles(home, secrets)
+})
