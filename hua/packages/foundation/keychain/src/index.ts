@@ -163,16 +163,19 @@ export class DesktopSafeStorageClient implements SafeStorage {
     const reply = new Promise<unknown>((resolveReply, rejectReply) => {
       this.#pending.set(requestId, { resolve: resolveReply, reject: rejectReply })
     })
-    const timer = setTimeout(() => {
+    const unavailable = (): void => {
       this.#pending.get(requestId)?.reject(new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE'))
-    }, IPC_TIMEOUT_MS)
+    }
+    const timer = setTimeout(unavailable, IPC_TIMEOUT_MS)
     try {
       this.#channel.send({ type: CHANNEL, requestId, request }, error => {
-        if (error !== null) this.#pending.get(requestId)?.reject(new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE'))
+        if (error !== null) unavailable()
       })
-      return await reply
     } catch (_sendFailed) {
-      throw new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE')
+      unavailable()
+    }
+    try {
+      return await reply
     } finally {
       clearTimeout(timer)
       this.#pending.delete(requestId)
