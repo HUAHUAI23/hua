@@ -32,6 +32,15 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
   runs=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" 2>/dev/null) || continue
   latest() { jq -r --arg n "$1" '[.check_runs[] | select(.name == $n)] | sort_by(.started_at) | last | if . == null then "" else (.conclusion // .status) end' <<<"$runs"; }
   [ "$(latest commit-check)" = success ] || continue
+  # ci 在构建和分片测试结束后才出现，必须等本轮构建对应的汇总。
+  jq -e '
+    [.check_runs[] | select(.name == "ci-build" and .conclusion != "skipped")] as $builds
+    | ($builds | sort_by(.started_at) | last) as $build
+    | ($build == null or (
+        ($builds | all(.status == "completed")) and $build.conclusion == "success" and
+        any(.check_runs[]; .name == "ci" and .conclusion == "success" and .started_at >= $build.completed_at)
+      ))
+  ' <<<"$runs" >/dev/null || continue
   ci_active=$(jq '[.check_runs[] | select(.name == "ci" and .status != "completed")] | length' <<<"$runs")
   ci_done=$(jq -r '[.check_runs[] | select(.name == "ci" and .status == "completed" and .conclusion != "skipped")] | sort_by(.started_at) | last | .conclusion // ""' <<<"$runs")
   [ "$ci_active" = 0 ] || continue

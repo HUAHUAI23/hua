@@ -63,7 +63,7 @@ agy 2
 
 
 1. 读 `pools.conf`；对每个有空位、未暂停的池，取优先级最高的就绪 Issue（按里程碑、关键路径、`pool/` 标签），分配空闲槽位，在 `hua-dispatch` 中新开窗口 `#<N>-<池>` 启动任务提示词（[14 §8](14-onboarding-prompts.md#8-派活模式的提示词)），输出同时写入 `~/pro/hua-mina/.hua-logs/tasks/`。
-2. PR 开出后，派另一个池开审查会话；审查要求修改，派原池开修复会话。合并沿用 `hua/scripts/auto-merge.sh`。
+2. PR 开出后，派另一个池开审查会话；审查要求修改，派原池开修复会话。合并沿用 `hua/scripts/auto-merge.sh`。检测到 `ci-build` 后，等待本轮分片测试结束且 `ci` 汇总成功再合并。
 3. 记录每个任务的开始与结束时间、尝试次数、token 用量（codex `--json` 与 agy `stream-json` 输出中都有），写入日志。
 4. 运行 `hua/scripts/b0-pending.sh`，B0 待办照旧追加到 `b0-alerts.log`。
 5. 按 UTC 每天更新一次置顶的[进度总表](https://github.com/HUAHUAI23/hua/issues/116)并执行 `hua/scripts/sync-plan.py`。同步保留手工排期，首次用里程碑起止日期填充。手动预览总表用 `hua/scripts/progress-report.sh --preview`。
