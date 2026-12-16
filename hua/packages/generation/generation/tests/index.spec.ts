@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
-import { newGenTaskId } from '@hua/ids'
+import type { CanvasNode, MediaSlotSource } from '@hua/contracts'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { HuaGenerationService, GenerationError, type ModelSpec } from '../src/index.ts'
 import { z } from 'zod'
 
@@ -204,5 +205,87 @@ describe('HuaGenerationService', () => {
     expect(firstView.ui).not.toBe(secondView.ui)
     expect(firstView.ui?.fields[0]?.options).not.toBe(secondView.ui?.fields[0]?.options)
     expect(firstView.pricing.tiers).not.toBe(secondView.pricing.tiers)
+  })
+})
+
+describe('generation.fromCanvasNode', () => {
+  const canvasId = newCanvasId()
+  const image: Extract<CanvasNode['data'], { nodeType: 'image_generation' }> = {
+    nodeType: 'image_generation', title: 'Test', model: modelKey, prompt: 'sunrise',
+    params: { prompt: 'stale' }, mediaSlots: {}, mediaView: { versions: [] },
+  } as const
+
+  function node(data: CanvasNode['data']): CanvasNode {
+    return { id: newNodeId(), createdBy: 'person', frame: { position: { x: 0, y: 0 } }, data }
+  }
+
+  function slot(order: number, source: MediaSlotSource, required = true) {
+    return { id: newSlotItemId(), order, required, source }
+  }
+
+  function setup(nodes: CanvasNode[], overrides?: Partial<ModelSpec>) {
+    const read = vi.fn((id: typeof canvasId) => ({ id, seq: 1, nodes, edges: [] }))
+    const service = new HuaGenerationService(undefined, undefined, () => ({ read }))
+    service.models.register(spec(overrides))
+    return { service, read }
+  }
+
+  it('reads once and validates the node prompt and ordered reference images with the model', () => {
+    const uploadId = newMediaObjectId()
+    const selectedId = newMediaObjectId()
+    const taskId = newGenTaskId()
+    const upload = node({ nodeType: 'local_upload', title: 'Upload', media: { kind: 'image', mimeType: 'image/png', mediaObjectId: uploadId } })
+    const upstream = node({ ...image, mediaView: {
+      versions: [{ taskId, mediaIds: [mediaId, selectedId] }], selected: { taskId, index: 1 },
+    } })
+    const target = node({ ...image, mediaSlots: { inputImages: [
+      slot(2, { type: 'node_output', nodeId: upstream.id }),
+      slot(0, { type: 'media_object', mediaObjectId: mediaId }),
+      slot(1, { type: 'node_output', nodeId: upload.id }),
+      slot(3, { type: 'node_output', nodeId: newNodeId() }, false),
+    ] } })
+    const prepareConfig = vi.fn(spec().prepareConfig)
+    const { service, read } = setup([upload, target, upstream], {
+      capabilities: { outputKind: 'image', supportsReferenceImages: true, maxInputImages: 3 }, prepareConfig,
+    })
+    const draft = service.fromCanvasNode(canvasId, target.id)
+    expect(read).toHaveBeenCalledExactlyOnceWith(canvasId)
+    const media = [mediaId, uploadId, selectedId].map(mediaObjectId => ({ mediaObjectId, kind: 'image', role: 'reference' }))
+    expect(draft).toEqual({ model: modelKey, params: { prompt: 'sunrise' }, media })
+    expect(prepareConfig).toHaveBeenCalledExactlyOnceWith({ params: { prompt: 'sunrise', count: 1 }, media })
+    expect(service.estimate(service.validate(draft)).amount).toBe(1)
+  })
+
+  it('distinguishes an unavailable canvas, a missing node and an unsupported node', () => {
+    const text = node({ nodeType: 'text', title: 'Text', text: 'test' })
+    const { service } = setup([text])
+    expect(() => new HuaGenerationService().fromCanvasNode(canvasId, text.id)).toThrow(expect.objectContaining({ code: 'HUA_GEN_CANVAS_UNAVAILABLE' }))
+    expect(() => service.fromCanvasNode(canvasId, newNodeId())).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_NODE_NOT_FOUND' }))
+    expect(() => service.fromCanvasNode(canvasId, text.id)).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
+  })
+
+  it('rejects incomplete nodes and propagates model and parameter errors', () => {
+    const missing = node({ ...image, model: undefined })
+    const blank = node({ ...image, prompt: ' ' })
+    const unknown = node({ ...image, model: ModelKeySchema.parse('image/test/unknown') })
+    const target = node({ ...image })
+    const { service } = setup([missing, blank, unknown, target], { paramsSchema: z.strictObject({ count: z.number() }) })
+    for (const item of [missing, blank, target]) {
+      expect(() => service.fromCanvasNode(canvasId, item.id)).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    }
+    expect(() => service.fromCanvasNode(canvasId, unknown.id)).toThrow(expect.objectContaining({ code: 'HUA_GEN_MODEL_NOT_FOUND' }))
+    const video = setup([target], { kind: 'video' })
+    expect(() => video.service.fromCanvasNode(canvasId, target.id)).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
+  })
+
+  it('rejects missing required outputs, video references and unsupported image inputs', () => {
+    const source = node({ ...image })
+    const target = node({ ...image, mediaSlots: { inputImages: [slot(0, { type: 'node_output', nodeId: source.id })] } })
+    const { service } = setup([source, target], { capabilities: { outputKind: 'image' } })
+    expect(() => service.fromCanvasNode(canvasId, target.id)).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    for (const kind of ['video', 'image'] as const) {
+      source.data = { nodeType: 'local_upload', title: 'Upload', media: { kind, mediaObjectId: mediaId, mimeType: kind + '/test' } }
+      expect(() => service.fromCanvasNode(canvasId, target.id)).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
+    }
   })
 })
