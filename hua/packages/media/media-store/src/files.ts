@@ -1,9 +1,9 @@
 import { ReadableStream } from 'node:stream/web'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Readable } from 'node:stream'
-import { createReadStream } from 'node:fs'
+import { createReadStream, realpathSync } from 'node:fs'
 import { link, lstat, mkdir, open, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { extensions, MediaError, type MediaObject } from './types.ts'
 
 export function byteStream(source: Readable): ReadableStream<Uint8Array> {
@@ -28,6 +28,13 @@ export type Identity = Pick<MediaObject, 'sha256' | 'mime' | 'bytes'>
 
 export function original(home: string, { sha256, mime }: Identity) {
   return join(home, 'media', sha256.slice(0, 2), sha256.slice(2, 4), sha256 + '.' + extensions[mime])
+}
+
+/** Only the configured home may resolve through a symlink, never a media shard or file. */
+export function checkLocation(home: string, path: string) {
+  if (relative(realpathSync.native(home), realpathSync.native(path)) !== relative(home, path)) {
+    throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+  }
 }
 
 export function errno(error: unknown, code: string) {

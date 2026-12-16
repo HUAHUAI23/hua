@@ -6,6 +6,8 @@ import { MediaError, type MediaObject } from './types.ts'
 /** B1 owns binary selection, protocol restrictions and subprocess termination. */
 export interface FfmpegProbe {
   probe(path: string, signal: AbortSignal): Promise<unknown>
+  /** One decoded still from the packaged video service. */
+  thumbnail?(path: string, signal: AbortSignal): Promise<Uint8Array>
 }
 
 type Metadata = Pick<MediaObject, 'mime' | 'width' | 'height' | 'durationMs' | 'hasAudio'>

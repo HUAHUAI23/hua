@@ -44,6 +44,7 @@ export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; s
 /** Inclusive byte offsets. */
 export interface ByteRange { start: number; end: number }
 export interface OpenedMedia { object: MediaObject; range: ByteRange; stream: ReadableStream<Uint8Array> }
+export const THUMB_REV = '1'
 export type MediaVariant = 'original' | 'thumb' | 'poster' | 'tail_frame'
 
 /** Host-only media API. Reference mutations can join the caller's transaction. */

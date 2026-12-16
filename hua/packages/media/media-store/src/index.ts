@@ -3,12 +3,15 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { MediaObjectId } from '@hua/ids'
 import type { FfmpegProbe } from './probe.ts'
+import { Derivatives, type DerivedEvent, type MediaDerive } from './derive.ts'
 import { Store } from './store.ts'
+import { mediaRoute } from './route.ts'
 import { MEDIA_MIGRATIONS } from './schema.ts'
 import { recover, type Availability } from './recovery.ts'
 import type { Config, MediaObject, MediaStoreHost } from './types.ts'
 
 export * from './types.ts'
+export type { DerivedEvent, DerivationId, MediaDerive, MediaDerivative } from './derive.ts'
 export { MEDIA_MIGRATIONS }
 export const name = 'hua-media-store'
 export const inject = ['huaDb']
@@ -16,9 +19,16 @@ export const inject = ['huaDb']
 declare module '@deepseek-ai/cordis' {
   interface Context {
     mediaStore: MediaStoreHost
+    mediaDerive: MediaDerive
     ffmpeg: FfmpegProbe
   }
   interface Events {
+    /**
+     * A thumbnail generation attempt finished and committed.
+     * @mode emit
+     * @param event Media and derivative IDs with the committed result.
+     */
+    'hua/media/derived'(event: DerivedEvent): void
     /**
      * A media import committed. Listeners can refresh the library entry.
      * @mode emit
@@ -54,5 +64,13 @@ export async function apply(ctx: Context, config: Config) {
       return () => { store.ffmpeg = undefined }
     }, 'media probe')
   })
+  const derivatives = new Derivatives(store, event => { ctx.emit('hua/media/derived', event) })
+  ctx.effect(() => () => derivatives.dispose(), 'media derivatives')
+  await derivatives.recover()
   ctx.provide('mediaStore', store)
+  ctx.provide('mediaDerive', derivatives)
+  ctx.inject(['webServer'], scope => {
+    const server = scope.webServer
+    scope.effect(() => server.register(mediaRoute(server.host, store, derivatives)), 'local media route')
+  })
 }
