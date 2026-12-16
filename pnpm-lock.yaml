@@ -1965,6 +1965,27 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
 
+  hua/packages/generation/generation-route:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../../../packages/credentials/credentials
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../generation
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
+
   hua/packages/media/media-store:
     dependencies:
       '@deepseek-ai/cordis':
