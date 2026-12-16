@@ -35,7 +35,7 @@ describe('Google images', () => {
     [imagen, '1K', 4, 0.16], [imagen, '2K', 1, 0.04],
     [flash, '512', 16, 0.72], [flash, '1K', 1, 0.067], [flash, '2K', 2, 0.202], [flash, '4K', 3, 0.453],
     [pro, '1K', 1, 0.134], [pro, '2K', 2, 0.268], [pro, '4K', 16, 3.84],
-  ] as const)('prices %s at %s for %i images', (spec, imageSize, count, amount) => {
+  ] as const)('prices image tier %#', (spec, imageSize, count, amount) => {
     const task = service.validate({ model: spec.key, params: { prompt, imageSize, count } })
     expect(task.pricingInput).toEqual({ billingMetric: 'image', pricingKey: `size:${imageSize}`, usageAmount: count })
     expect(service.estimate(task)).toEqual({ currency: 'USD', amount, metrics: { images: count } })

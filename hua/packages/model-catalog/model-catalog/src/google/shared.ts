@@ -4,6 +4,7 @@ import { ModelKeySchema } from '@hua/contracts'
 import { GenerationTaskDraftSchema } from '@hua/generation'
 import type { MediaInput, ModelCapabilities, ModelSpec, PricingProfile } from '@hua/generation'
 import { z } from 'zod'
+import { normalizeMediaInput } from '../media.ts'
 
 /** 目录与估价使用相同的档位和美元单价。 */
 export interface GooglePricing extends PricingProfile {
@@ -26,7 +27,7 @@ export interface GoogleModelSpec extends ModelSpec {
 export const prompt = z.string().trim().min(1).max(32_000)
 
 const media = GenerationTaskDraftSchema.shape.media.unwrap().transform(items =>
-  items.map(({ role, ...item }) => role === undefined ? item : { ...item, role }),
+  items.map(normalizeMediaInput),
 )
 
 interface GoogleModel<P extends Record<string, unknown>> {
@@ -75,10 +76,11 @@ export function googleSpec<P extends Record<string, unknown>>(model: GoogleModel
     pricingProfile: {
       currency: 'USD',
       billingMetric,
+      tiers: Object.keys(unitPrices),
       unitPrices,
       estimate(input) {
         const { pricingKey, usageAmount } = pricing.parse(input)
-        const metrics: Record<string, number> = kind === 'image' ? { images: usageAmount } : { seconds: usageAmount }
+        const metrics: Record<string, number> = kind === 'image' ? { images: usageAmount } : { durationSeconds: usageAmount }
         const rate = z.number().positive().parse(unitPrices[pricingKey])
         const amount = Math.round(rate * usageAmount * 1000) / 1000
         return { currency: 'USD', amount, metrics }
