@@ -23,7 +23,9 @@ function command(file: string, args: readonly string[], niceness: number) {
 /** Run one verified executable and retain only bounded, complete text output. */
 export async function execute(runtime: SubprocessRuntime, config: Config, stop: AbortSignal,
   file: string, args: readonly string[], options: RunOptions): Promise<string> {
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? config.timeoutMs)
+  const timeoutMs = options.timeoutMs ?? config.timeoutMs
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647) throw new RangeError('Invalid timeoutMs')
+  const timeout = AbortSignal.timeout(timeoutMs)
   const signal = AbortSignal.any(options.signal ? [options.signal, stop, timeout] : [stop, timeout])
   const niceness = options.niceness ?? config.niceness
   if (!Number.isInteger(niceness) || niceness < 0 || niceness > 19) throw new RangeError('Invalid niceness')

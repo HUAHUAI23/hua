@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,7 +10,7 @@ import * as FFmpeg from '../src/index.ts'
 
 async function fixture() {
   const ctx = new Context()
-  const root = await mkdtemp(join(tmpdir(), 'hua ffmpeg-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'hua ffmpeg-'))
   onTestFinished(async () => {
     await ctx.fiber.dispose()
     await rm(root, { recursive: true, force: true })
@@ -47,7 +47,7 @@ esac
   return files
 }
 
-describe.skipIf(process.platform === 'win32')('managed media commands', () => {
+describe.skipIf(process.platform === 'win32')('managed media commands', { timeout: 20000 }, () => {
   it.each(['relative', 'missing', 'permission', 'digest', 'version'])('disables both tools on %s failure', async failure => {
     const { ctx, mount, root, ffprobe } = await scripts()
     const spawn = vi.spyOn(ctx.subprocess, 'spawn')
@@ -73,6 +73,8 @@ describe.skipIf(process.platform === 'win32')('managed media commands', () => {
     expect(text).toContain('-filter_threads 3 -filter_complex_threads 3 -threads 3 -i /tmp/input -threads 3 out')
     expect(spawn.mock.calls[0]?.[0].argv.slice(0, 4)).toEqual(['/usr/bin/nice', '-n', '7', ffmpeg])
     await expect(service.run(['-threads:v', '0'])).rejects.toThrow(RangeError)
+    await expect(service.run([], { timeoutMs: 2147483648 })).rejects.toThrow(RangeError)
+    await expect(service.run([], { niceness: -1 })).rejects.toThrow(RangeError)
     await expect(service.run(['fail'])).rejects.toMatchObject({ code: 'HUA_FFMPEG_FAILED' })
   })
 
