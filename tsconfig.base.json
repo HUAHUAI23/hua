@@ -755,11 +755,7 @@
       "@hua/account": ["./hua/packages/account/account/src"],
       "@hua/account-platform": ["./hua/packages/account/account-platform/src"],
       "@hua/agent-kit": ["./hua/packages/agent/agent-kit/src"],
-<<<<<<< HEAD
       "@hua/attachments-media": ["./hua/packages/media/attachments-media/src"],
-=======
-      "@hua/tool-generate": ["./hua/packages/agent/tool-generate/src"],
->>>>>>> c587cff2 (feat(tool-generate): 按会话画布估价并在审批后提交生图任务)
       "@hua/canvas": ["./hua/packages/canvas/canvas/src"],
       "@hua/canvas-yjs": ["./hua/packages/canvas/canvas-yjs/src"],
       "@hua/connections": ["./hua/packages/connections/connections/src"],
@@ -781,6 +777,7 @@
       "@hua/model-catalog": ["./hua/packages/model-catalog/model-catalog/src"],
       "@hua/provider-callers": ["./hua/packages/provider-callers/provider-callers/src"],
       "@hua/test-support": ["./hua/packages/test-support/test-support/src"],
+      "@hua/tool-generate": ["./hua/packages/agent/tool-generate/src"],
       "@hua/tool-media": ["./hua/packages/agent/tool-media/src"],
       "@hua/ui-account": ["./hua/packages/client/ui-account/src"],
       "@hua/ui-brand": ["./hua/packages/client/ui-brand/src"],
