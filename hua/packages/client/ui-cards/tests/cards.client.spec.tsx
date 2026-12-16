@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { newCanvasId, newNodeId } from '@hua/ids'
 import { apply, Card } from '../src/client/index.tsx'
@@ -9,7 +10,12 @@ import { en, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-function fixture() {
+function fixture(language: 'en' | 'zh' = 'en') {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaCards', { en, zh }), 'test: canvas card dictionaries')
+  locale.setLocale(language)
   const canvasId = newCanvasId()
   const id = newNodeId()
   const meta = {
@@ -24,7 +30,7 @@ function fixture() {
   }
   const props = {
     actions, callId: 'call', toolName: 'canvas_add_nodes', phase: 'result',
-    block: { meta }, fallback: <span>Generic result</span>, t: (key: keyof typeof en) => en[key],
+    block: { meta }, fallback: <span>Generic result</span>, t: locale.bind('huaCards'),
   }
   return { actions, canvasId, id, props }
 }
@@ -72,9 +78,9 @@ it.each([
   ['superseded', zh.superseded],
   ['already-undone', zh.alreadyUndone],
 ] as const)('explains %s without submitting an undo', async (value, reason) => {
-  const { actions, props } = fixture()
+  const { actions, props } = fixture('zh')
   actions.canUndo.mockResolvedValueOnce({ ok: true, value })
-  const view = render(<Card {...props as ComponentProps<typeof Card>} t={(key: keyof typeof zh) => zh[key]} />)
+  const view = render(<Card {...props as ComponentProps<typeof Card>} />)
   await view.findByText(reason)
   const undo = view.getByRole('button', { name: zh.undo })
   expect(undo.hasAttribute('disabled')).toBe(true)
