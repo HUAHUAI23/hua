@@ -166,7 +166,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-Sources: [`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:431`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:454`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:498`](../packages/core/session/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:437`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:460`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:505`](../packages/core/session/src/types.ts)
 
 ## Events
 
@@ -651,7 +651,7 @@ Source: [`packages/experimental/hook-protocol/src/types.ts:31`](../packages/expe
 }
 ```
 
-Source: [`hua/packages/agent/facts/src/types.ts:50`](../hua/packages/agent/facts/src/types.ts)
+Source: [`hua/packages/agent/facts/src/types.ts:56`](../hua/packages/agent/facts/src/types.ts)
 
 <a id="huafacts-read-failed--log-only"></a>
 
@@ -667,7 +667,7 @@ Source: [`hua/packages/agent/facts/src/types.ts:50`](../hua/packages/agent/facts
 }
 ```
 
-Source: [`hua/packages/agent/facts/src/types.ts:68`](../hua/packages/agent/facts/src/types.ts)
+Source: [`hua/packages/agent/facts/src/types.ts:74`](../hua/packages/agent/facts/src/types.ts)
 
 <a id="huafacts-watermark--log-only"></a>
 
@@ -683,7 +683,7 @@ Source: [`hua/packages/agent/facts/src/types.ts:68`](../hua/packages/agent/facts
 }
 ```
 
-Source: [`hua/packages/agent/facts/src/types.ts:61`](../hua/packages/agent/facts/src/types.ts)
+Source: [`hua/packages/agent/facts/src/types.ts:67`](../hua/packages/agent/facts/src/types.ts)
 
 ### `image/*`
 
@@ -5275,7 +5275,7 @@ Sources: [`packages/subagent/subagent/src/continuation-messages.ts:29`](../packa
 
 SHA-256: `335e242de1fcc17b6ca920fc420d71bec2d76e53e37955c00948b65ab77f05c5`
 
-Sources: [`packages/core/session/src/types.ts:454`](../packages/core/session/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:460`](../packages/core/session/src/types.ts)
 
 One of:
 
@@ -6835,7 +6835,7 @@ Sources: [`packages/compaction/compaction/src/types.ts:38`](../packages/compacti
 
 SHA-256: `bcf0caf62d964b2fcf5404bd5c909cfa9a21c3f3c96e6b7e36d9e33565223825`
 
-Sources: [`packages/core/session/src/types.ts:456`](../packages/core/session/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:462`](../packages/core/session/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|

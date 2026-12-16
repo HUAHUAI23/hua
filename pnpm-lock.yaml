@@ -1681,6 +1681,9 @@ importers:
       '@deepseek-ai/dsh-token-meter':
         specifier: workspace:~
         version: link:../../../../packages/llm/token-meter
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
 
   hua/packages/agent/knowledge:
     dependencies:

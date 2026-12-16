@@ -12,8 +12,8 @@
   en: 438f647b0e3b8d55
   zh: a6d21bc36e020cc6
 /session-persistence-event-catalog/event-envelope:
-  en: 088b76591a490d84
-  zh: d73b5ed85548127f
+  en: 9a491a93784f6e22
+  zh: 62c377ef931fcf35
 /session-persistence-event-catalog/events:
   en: f4776ba3d0fd53ce
   zh: e86769f50a69055a
@@ -123,14 +123,14 @@
   en: d12ce8aa847c5653
   zh: d12ce8aa847c5653
 /session-persistence-event-catalog/events/hua/hua-facts-injected-log-only:
-  en: 9288bd23cd70a5cf
-  zh: c19f1c659350971f
+  en: 8303f2871eca7320
+  zh: c49c3f878219fd11
 /session-persistence-event-catalog/events/hua/hua-facts-read-failed-log-only:
-  en: 2295abb55f755e58
-  zh: 5d580eb708f317be
+  en: ecd5099f4c19668f
+  zh: 98601b1c36af9597
 /session-persistence-event-catalog/events/hua/hua-facts-watermark-log-only:
-  en: efd3a6f827d15472
-  zh: 527056ed7551ab3b
+  en: 8750abc9aa2f6877
+  zh: 58bec78eafffbb1a
 /session-persistence-event-catalog/events/image:
   en: 4378f94cd30a2ba8
   zh: 4378f94cd30a2ba8
@@ -1341,8 +1341,8 @@
   en: e6d9113dc09f4098
   zh: 3426e4f2f3cc5612
 /session-persistence-event-catalog/resolved-persistence-types/surfaceop:
-  en: 81a3e9829b1e0c51
-  zh: b481a0b4788cd682
+  en: 02915d10c594c3f0
+  zh: a4ac90e5ea3f31e9
 /session-persistence-event-catalog/resolved-persistence-types/systemmessage:
   en: f1bbb8d6f1127c4a
   zh: 755e1725addb8bff
@@ -1644,8 +1644,8 @@
   en: 4b7a8793663d3fef
   zh: 249459c825d330c3
 /session-persistence-event-catalog/resolved-persistence-types/endseq-op-startseq:
-  en: 06974b07e88bba54
-  zh: 9921bdeb5c7ee5b7
+  en: 05eb3c7a2e76b489
+  zh: b02b57df3ce9a5d5
 /session-persistence-event-catalog/resolved-persistence-types/error-kind-error:
   en: 5cbb9aa44cfaf6d1
   zh: a45bb90f401cb74c

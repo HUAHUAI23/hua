@@ -10,7 +10,7 @@ import type { ContextFormed, ContextSnapshotSection, MessageSourceMap, UserMessa
 import type {} from '@deepseek-ai/dsh-token-meter'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { CanvasError } from '@hua/canvas'
-import type { CanvasChange } from '@hua/canvas'
+import type { CanvasChange, CanvasSnapshot } from '@hua/canvas'
 import { isUuidV7 } from '@hua/ids'
 import Schema from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
@@ -99,8 +99,8 @@ export class HuaFactsService extends Service implements HuaFacts {
       const canvasId = this.canvas.canvasForSession(sessionId)
       if (canvasId === undefined) throw new FactsReadError('HUA_FACTS_CANVAS_NOT_BOUND', 'The Session has no bound canvas.')
       const snapshot = this.canvas.read(canvasId)
-      const changes = this.canvas.describeChanges(canvasId, sinceSeq)
-        .filter(change => change.origin.author !== 'agent' && change.origin.author !== 'plan')
+      const changes = coalesceChanges(this.canvas.describeChanges(canvasId, sinceSeq)
+        .filter(isExternalChange))
       return {
         canvasId,
         seq: snapshot.seq,
@@ -114,9 +114,10 @@ export class HuaFactsService extends Service implements HuaFacts {
   install(agent: Agent): () => void {
     return agent.ctx.on(
       'agent/pre-step',
-      async ({ agent: current, signal }, next): Promise<PreStepDecision> => {
+      async ({ agent: current, messages, signal, step }, next): Promise<PreStepDecision> => {
         const decision = await next()
-        if (decision.kind === 'reject' || signal.aborted || decision.messages.length === 0) return decision
+        if (decision.kind === 'reject' || signal.aborted) return decision
+        if (decision.messages.length === 0 && (step === 1 || messages.length > 0)) return decision
         const prepared = await this.prepare(current.session, signal)
         if (prepared === undefined) return decision
         if (prepared.kind === 'watermark') {
@@ -172,39 +173,50 @@ export class HuaFactsService extends Service implements HuaFacts {
     let canvasId: CanvasId | undefined
     try {
       canvasId = this.canvas.canvasForSession(session.id)
-      if (canvasId === undefined) return
-      const current = this.canvas.read(canvasId)
-      const fingerprint = this.canvas.fingerprint(canvasId)
-      signal.throwIfAborted()
-      if (cursor === undefined || cursor.canvasId !== canvasId) {
-        return this.overviewMessage(canvasId, fingerprint, current.seq)
-      }
-      if (current.seq === cursor.seq && fingerprint === cursor.fingerprint) return
-      let changes: readonly CanvasChange[]
-      try {
-        changes = this.canvas.describeChanges(canvasId, cursor.seq)
-      } catch (error) {
-        if (!(error instanceof CanvasError)
-          || (error.code !== 'HUA_CANVAS_CHANGE_CURSOR_EXPIRED' && error.code !== 'HUA_CANVAS_CHANGE_HISTORY_UNAVAILABLE')) throw error
-        return this.overviewMessage(canvasId, fingerprint, current.seq)
-      }
-      const external = changes.filter(change => change.origin.author !== 'agent' && change.origin.author !== 'plan')
-      if (external.length === 0) {
-        return { kind: 'watermark', event: { sessionId: session.id, canvasId, seq: current.seq, fingerprint } }
-      }
-      return this.changesMessage(canvasId, current.seq, fingerprint, external)
     } catch (error) {
-      if (error instanceof FactsReadError) return this.errorMessage(canvasId, error)
+      return this.errorMessage(undefined, toReadError(error))
+    }
+    if (canvasId === undefined) return
+    let current: CanvasSnapshot
+    let fingerprint: string
+    try {
+      current = this.canvas.read(canvasId)
+      fingerprint = this.canvas.fingerprint(canvasId)
+    } catch (error) {
       return this.errorMessage(canvasId, toReadError(error))
     }
+    signal.throwIfAborted()
+    if (cursor === undefined || cursor.canvasId !== canvasId) {
+      return this.overviewMessage(canvasId, fingerprint, current)
+    }
+    if (current.seq === cursor.seq && fingerprint === cursor.fingerprint) return
+    let changes: readonly CanvasChange[]
+    try {
+      changes = this.canvas.describeChanges(canvasId, cursor.seq)
+    } catch (error) {
+      if (error instanceof CanvasError
+        && (error.code === 'HUA_CANVAS_CHANGE_CURSOR_EXPIRED' || error.code === 'HUA_CANVAS_CHANGE_HISTORY_UNAVAILABLE')) {
+        return this.overviewMessage(canvasId, fingerprint, current)
+      }
+      return this.errorMessage(canvasId, toReadError(error))
+    }
+    const external = coalesceChanges(changes.filter(isExternalChange))
+    if (external.length === 0) {
+      return { kind: 'watermark', event: { sessionId: session.id, canvasId, seq: current.seq, fingerprint } }
+    }
+    return this.changesMessage(canvasId, current.seq, fingerprint, external)
   }
 
-  private overviewMessage(canvasId: CanvasId, fingerprint: string, seq: number): PreparedFact {
-    const snapshot = this.canvas.read(canvasId)
-    const meta = this.canvas.get(canvasId)
-    const text = renderOverview(meta.title, snapshot.nodes)
+  private overviewMessage(canvasId: CanvasId, fingerprint: string, snapshot: CanvasSnapshot): PreparedFact {
+    let title: string
+    try {
+      title = this.canvas.get(canvasId).title
+    } catch (error) {
+      return this.errorMessage(canvasId, toReadError(error))
+    }
+    const text = renderOverview(title, snapshot.nodes)
     const message = this.budgetMessage({
-      canvasId, seq, fingerprint, factKind: 'overview', entries: [text], limit: this.config.overviewTokenLimit,
+      canvasId, seq: snapshot.seq, fingerprint, factKind: 'overview', entries: [text], limit: this.config.overviewTokenLimit,
     })
     return { kind: 'message', message }
   }
@@ -218,23 +230,16 @@ export class HuaFactsService extends Service implements HuaFacts {
   }
 
   private budgetMessage(input: BudgetInput): UserMessage {
-    let included = input.entries.length
-    let collapsed = 0
-    let body = renderEntries(input.factKind, input.entries, included, collapsed)
-    let message = createFactsMessage(input.canvasId, input.seq, input.fingerprint, input.factKind, body, included, collapsed)
-    while (included > 0 && this.ctx.tokenMeter.estimateMessage(message) > input.limit) {
-      included -= 1
-      collapsed = input.entries.length - included
-      body = renderEntries(input.factKind, input.entries, included, collapsed)
-      message = createFactsMessage(input.canvasId, input.seq, input.fingerprint, input.factKind, body, included, collapsed)
+    for (let included = input.entries.length; included >= 0; included -= 1) {
+      const collapsed = input.entries.length - included
+      const body = renderEntries(input.factKind, input.entries, included, collapsed)
+      const message = createFactsMessage(input.canvasId, input.seq, input.fingerprint, input.factKind, body, included, collapsed)
+      if (this.ctx.tokenMeter.estimateMessage(message) <= input.limit) return message
     }
-    if (this.ctx.tokenMeter.estimateMessage(message) > input.limit) {
-      collapsed = input.entries.length
-      included = 0
-      body = renderEntries(input.factKind, [], included, collapsed)
-      message = createFactsMessage(input.canvasId, input.seq, input.fingerprint, input.factKind, body, included, collapsed)
-    }
-    return message
+    throw new HarnessError(
+      `The minimum facts message exceeds the configured ${input.factKind} token budget of ${input.limit}.`,
+      'HUA_FACTS_BUDGET_UNSATISFIABLE',
+    )
   }
 
   private errorMessage(canvasId: CanvasId | undefined, error: FactsReadError): PreparedFact {
@@ -291,10 +296,30 @@ function renderChange(change: CanvasChange): string {
 }
 
 function renderEntries(kind: BudgetInput['factKind'], entries: readonly string[], included: number, collapsed: number): string {
+  if (included === 0 && collapsed > 0) {
+    return `${collapsed} fact item${collapsed === 1 ? '' : 's'} omitted. Use canvas_read.`
+  }
   const heading = kind === 'overview' ? 'Canvas overview:' : 'Canvas changes since the last facts update:'
   const lines = entries.slice(0, included)
   const suffix = collapsed === 0 ? 'Use canvas_read to inspect node details.' : `${collapsed} more change${collapsed === 1 ? '' : 's'} are collapsed. Use canvas_read to inspect the current canvas.`
   return [heading, ...lines.map(line => `- ${line}`), suffix].join('\n')
+}
+
+/** Identify changes that belong in model context. */
+function isExternalChange(change: CanvasChange): boolean {
+  return change.origin.author !== 'agent' && change.origin.author !== 'plan'
+}
+
+/** Keep the latest external field value while retaining distinct change entries in sequence order. */
+function coalesceChanges(changes: readonly CanvasChange[]): readonly CanvasChange[] {
+  const latest = new Map<string, CanvasChange>()
+  for (const change of changes) {
+    const key = change.kind === 'field_changed' && change.nodeId !== undefined && change.field !== undefined
+      ? `${change.nodeId}\u0000${change.field}`
+      : `seq:${change.seq}`
+    latest.set(key, change)
+  }
+  return [...latest.values()].sort((left, right) => left.seq - right.seq)
 }
 
 function createFactsMessage(

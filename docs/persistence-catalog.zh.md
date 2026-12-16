@@ -168,7 +168,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-来源：[`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:431`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:454`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:498`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:437`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:460`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:505`](../packages/core/session/src/types.ts)
 
 ## 事件
 
@@ -653,7 +653,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`hua/packages/agent/facts/src/types.ts:50`](../hua/packages/agent/facts/src/types.ts)
+来源：[`hua/packages/agent/facts/src/types.ts:56`](../hua/packages/agent/facts/src/types.ts)
 
 <a id="huafacts-read-failed--log-only"></a>
 
@@ -669,7 +669,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`hua/packages/agent/facts/src/types.ts:68`](../hua/packages/agent/facts/src/types.ts)
+来源：[`hua/packages/agent/facts/src/types.ts:74`](../hua/packages/agent/facts/src/types.ts)
 
 <a id="huafacts-watermark--log-only"></a>
 
@@ -685,7 +685,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`hua/packages/agent/facts/src/types.ts:61`](../hua/packages/agent/facts/src/types.ts)
+来源：[`hua/packages/agent/facts/src/types.ts:67`](../hua/packages/agent/facts/src/types.ts)
 
 ### `image/*`
 
@@ -5277,7 +5277,7 @@ SHA-256: `848639f8787f035b480ec53cb5686850897c5e8006d87ca231cd8a9ee8634936`
 
 SHA-256: `335e242de1fcc17b6ca920fc420d71bec2d76e53e37955c00948b65ab77f05c5`
 
-来源：[`packages/core/session/src/types.ts:454`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:460`](../packages/core/session/src/types.ts)
 
 以下类型之一：
 
@@ -6837,7 +6837,7 @@ SHA-256: `9e41386b3a0c9572b0d63078492ebb3997da7d3a830d44e0259418bd02f4bcb2`
 
 SHA-256: `bcf0caf62d964b2fcf5404bd5c909cfa9a21c3f3c96e6b7e36d9e33565223825`
 
-来源：[`packages/core/session/src/types.ts:456`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:462`](../packages/core/session/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

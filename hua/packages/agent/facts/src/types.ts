@@ -45,6 +45,12 @@ declare module '@deepseek-ai/cordis' {
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
+  interface IgnorableSessionEventMap {
+    'hua/facts-injected': true
+    'hua/facts-watermark': true
+    'hua/facts-read-failed': true
+  }
+
   interface SessionEventMap {
     /** Records a facts message after its user/message event was accepted. */
     'hua/facts-injected': {

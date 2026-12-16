@@ -77,7 +77,7 @@ export function transcriptEvents(events: readonly SessionEvent[]): SessionEvent[
 
 `SessionEventMap` 把每种事件类型映射到其载荷，`SessionEvent` 是一条已提交的日志条目：`type`、`seq`、`time`、`data`，产生消息的事件还带有 `surfaceOp`，并可带有 `sourceEventSeqs`。该映射可通过声明合并扩展：包在 `declare module '@deepseek-ai/dsh-session/types'` 中合并声明自己的事件。读取方必须认识每一种事件类型，除非条目带有 `ignorable: true`。生成的[持久化目录](../../../docs/persistence-catalog.zh.md)列出每个事件及其载荷，声明发生变化时遵循[类型确认流程](../../../docs/cookbook/reviewing-persistence-type-changes.zh.md)。
 
-仅供说明的事件在旧读取方可以安全跳过时，可在 append options 中标记 `ignorable: true`。该标记保存在事件 envelope 中，不改变 Session 格式版本。surface 事件（`system/message`、`developer/message`、`user/message`、`assistant/message`、`tool/result`）在类型化事件与追加输入中都必须带有 `surfaceOp`。替换操作仅接受 `{ op: 'replace', startSeq, endSeq }`，端点为包含边界的 `SessionSeq`，按当前 surface 顺序解释。assistant 消息会嵌入精确、紧凑的提供方流，并禁止 `sourceEventSeqs`。已知仅日志事件禁止 surface 元数据，且从不产生消息。
+仅供说明且可被旧读取方安全跳过的事件，才可在 append options 中标记 `ignorable: true`。只有事件拥有者可通过合并声明到 `IgnorableSessionEventMap` 将自己的事件类型标为可忽略；其他事件类型在 append options 中不能设置该标记。该标记保存在事件 envelope 中，不改变 Session 格式版本。surface 事件（`system/message`、`developer/message`、`user/message`、`assistant/message`、`tool/result`）在类型化事件与追加输入中都必须带有 `surfaceOp`。替换操作仅接受 `{ op: 'replace', startSeq, endSeq }`，端点为包含边界的 `SessionSeq`，按当前 surface 顺序解释。assistant 消息会嵌入精确、紧凑的提供方流，并禁止 `sourceEventSeqs`。已知仅日志事件禁止 surface 元数据，且从不产生消息。
 
 `developer/message` 存储工具添加名称，以及指向更早 `request/header` 的 `headerSeq` 引用。仅在存在添加块时必须携带该引用，每个名称必须在所引用的请求头中恰好对应一个完整模式。移除块仅记录工具名称，不携带请求头引用。重启、fork 和 surface 替换保留历史请求头；较早添加的定义不由当前注册表或最新请求头决定。`sourceEventSeqs` 继续描述派生来源及被替换节点。
 
