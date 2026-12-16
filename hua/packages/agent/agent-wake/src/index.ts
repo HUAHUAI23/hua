@@ -1,9 +1,170 @@
-/** 生成任务通知随 Session 消息持久化，正文不携带收据键。 */
-import type {} from '@deepseek-ai/dsh-llm'
-import type { Notice } from './receipts.ts'
+/** 从持久收据恢复生成任务通知，Session 日志负责跨重启去重。 */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-api-session-controller'
+import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import Schema from '@deepseek-ai/schemastery'
+import type { GenTasks } from '@hua/gen-tasks'
+import { Receipts, type Notice } from './receipts.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'hua-task-notice': { readonly kind: 'hua-task-notice'; readonly notices: readonly Notice[] }
   }
+}
+
+/** Host 插件依赖。genTasks 可用时，任务表迁移已完成。 */
+export const name = 'hua-agent-wake'
+export const inject = ['huaDb', 'genTasks', 'agents', 'sessionController', 'sessions']
+
+/** 投递租约和写入方占用时的重查间隔，单位为毫秒。 */
+export const Config = Schema.object({
+  leaseMs: Schema.natural().min(1).max(2_147_483_647).default(60_000),
+  retryMs: Schema.natural().min(1).max(2_147_483_647).default(30_000),
+})
+
+function key({ taskId, statusVersion }: Notice): string {
+  return `${taskId}:${statusVersion}`
+}
+
+async function missing(session: Session, notices: readonly Notice[]) {
+  const seen = new Set<string>()
+  function collect(source: MessageSource) {
+    if (source.kind === 'hua-task-notice') {
+      for (const notice of source.notices) seen.add(key(notice))
+    }
+  }
+  // 入队后进程就可能退出，此时还没有 user/message。
+  for (const event of await session.readEvents(session.inheritedEventCount)) {
+    if (event.type === 'agent/inbox/spliced') {
+      for (const message of event.data.inserted) collect(message.source)
+    } else if (event.type === 'user/message') {
+      collect(event.data.source)
+    }
+  }
+  return notices.filter(notice => !seen.has(key(notice)))
+}
+
+function describe(tasks: GenTasks, session: SessionId, notice: Notice): string {
+  const task = tasks.get(notice.taskId)
+  if (task?.origin.initiator.author !== 'agent' || task.origin.initiator.sessionId !== session) {
+    throw new Error('Task delivery does not match its initiating session')
+  }
+  // 显式重试会替换任务当前状态，不能将新产物归入旧版本。
+  if (task.statusVersion > notice.statusVersion) return '此前的生成请求已重试。'
+  switch (task.status) {
+    case 'unknown': return '生成请求的提交结果未决，需用户确认，请勿自动重试。'
+    case 'failed': return `生成失败${task.errorCode ? `（${task.errorCode}）` : ''}。`
+    case 'cancelled': return '生成已取消。'
+    case 'succeeded': {
+      const outputs = task.resources.filter(resource => resource.role === 'output')
+      return `生成成功。媒体 ID：${outputs.map(resource => resource.mediaId).join('、')}`
+    }
+    default: throw new Error('Task delivery has no settled result')
+  }
+}
+
+/**
+ * 启动和订阅建立时扫描未完成收据。后续事件只触发扫描，不提供消息内容。
+ * @param ctx - Host 的任务、会话与 Agent 服务。
+ * @param config - 经校验的投递配置。
+ */
+export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
+  const receipts = new Receipts(ctx.huaDb, config.leaseMs)
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let scheduled = Infinity
+  const workers = new Map<SessionId, Promise<void>>()
+  const queued = new Set<SessionId>()
+
+  function schedule(at: number) {
+    if (stopped || at >= scheduled) return
+    clearTimeout(timer)
+    scheduled = at
+    timer = setTimeout(() => {
+      scheduled = Infinity
+      rescan()
+    }, Math.max(0, at - Date.now()))
+  }
+
+  async function deliver(id: SessionId) {
+    const lease = receipts.claim(id, Date.now())
+    if (!lease) return
+    let state: 'pending' | 'unknown' | 'delivered' = 'pending'
+    try {
+      const resolved = await ctx.sessionController.resolveAgent(id)
+      if ('error' in resolved) {
+        const code = resolved.error.code
+        ctx.logger.warn('hua-agent-wake: 会话恢复失败，保留通知', id, code)
+        if (code === 'session/writer-held') schedule(Date.now() + config.retryMs)
+        return
+      }
+      const { agent } = resolved
+      const notices = await missing(agent.session, lease.notices)
+      if (stopped) return
+      if (ctx.agents.get(id) !== agent) {
+        schedule(Date.now() + config.retryMs)
+        return
+      }
+      const text = notices.map(notice => describe(ctx.genTasks, id, notice)).join('\n')
+      if (!receipts.renew(lease, Date.now())) {
+        schedule(Date.now())
+        return
+      }
+      state = 'unknown'
+      if (notices.length) {
+        const message = createUserMessage({
+          source: { kind: 'hua-task-notice', notices },
+          content: [{ type: 'text', text }],
+        })
+        if (agent.status === 'idle') agent.followup(message)
+        else agent.inject(message)
+      }
+      // 日志可能包含尚未刷盘的入队事件，即使全部命中也要确认。
+      if (await ctx.sessions.flush(agent.session)) state = 'delivered'
+      else ctx.logger.warn('hua-agent-wake: 会话存储未确认通知', id)
+    } finally {
+      receipts.finish(lease, state, Date.now())
+    }
+  }
+
+  function scan() {
+    if (stopped) return
+    const { sessions, next } = receipts.scan(Date.now())
+    schedule(next)
+    for (const id of sessions) {
+      queued.add(id)
+      if (workers.has(id)) continue
+      const work = Promise.resolve().then(async () => {
+        while (!stopped && queued.delete(id)) {
+          try {
+            await ctx.agents.withoutInitiator(() => deliver(id))
+          } catch (error) {
+            ctx.logger.warn('hua-agent-wake: 通知投递未确认', id, error)
+          }
+        }
+        workers.delete(id)
+      })
+      workers.set(id, work)
+    }
+  }
+
+  function rescan() {
+    try {
+      scan()
+    } catch (error) {
+      ctx.logger.warn('hua-agent-wake: 收据扫描失败，稍后重试', error)
+      schedule(Date.now() + config.retryMs)
+    }
+  }
+
+  ctx.effect(() => async () => {
+    stopped = true
+    clearTimeout(timer)
+    await Promise.allSettled(workers.values())
+  }, 'hua-agent-wake.lifecycle')
+  scan()
+  ctx.on('hua/task/settled', rescan)
+  scan()
 }
