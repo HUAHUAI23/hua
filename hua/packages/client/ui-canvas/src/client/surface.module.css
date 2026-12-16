@@ -1,8 +1,96 @@
 .surface { position: absolute; inset: 0; color: var(--dsw-alias-label-primary); overflow: hidden; }
 .card, .controls, .entry, .notice { background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: 0 3px 14px #0001; }
-.card { box-sizing: border-box; width: 100%; height: 100%; padding: 16px; overflow: hidden; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; }
-.card[data-selected=true] { outline: 2px solid #6686bd; }
+.card { position: relative; box-sizing: border-box; width: 100%; height: 100%; padding: 16px; overflow: visible; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color 180ms ease, box-shadow 260ms ease; }
+.cardBody { width: 100%; height: 100%; overflow: hidden; }
+.card[data-selected=true] { outline: 2px solid var(--dsw-alias-border-selected, #6686bd); }
+.card[data-agent-highlighted=true] {
+  border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 28%, transparent), 0 8px 24px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 18%, transparent);
+  animation: agentHighlight 2.6s ease-out;
+}
+@keyframes agentHighlight {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 46%, transparent), 0 8px 24px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 24%, transparent);
+  }
+  25% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 32%, transparent), 0 10px 28px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 22%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 14%, transparent), 0 3px 14px #0001;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card[data-agent-highlighted=true] { animation: none; }
+}
 .card p { margin: 10px 0; }
+.badgeAnchor { position: absolute; inset-block-start: -10px; inset-inline-end: 10px; z-index: 4; }
+.surface .agentBadge, .agentBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 45%, var(--dsw-alias-border-l3));
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-brand-text, var(--dsw-alias-button-primary-fill));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  box-shadow: 0 2px 8px #0002;
+  cursor: pointer;
+}
+.surface .agentBadge:hover, .agentBadge:hover {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 12%, var(--dsw-alias-bg-base));
+}
+.surface .agentBadge[data-highlighted=true], .agentBadge[data-highlighted=true] {
+  background: var(--dsw-alias-button-primary-fill);
+  border-color: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+.badgeIcon { flex: none; }
+.badgePopover {
+  position: absolute;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-end: 0;
+  min-width: 210px;
+  max-width: 280px;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 8px 24px #0003;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  z-index: 8;
+}
+.popoverSummary { margin: 0; font-weight: 600; }
+.popoverMeta { display: grid; gap: 4px; margin: 8px 0 0; }
+.popoverMeta div { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.popoverMeta dt { color: var(--dsw-alias-label-secondary); flex: none; }
+.popoverMeta dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popoverMeta code { font-size: 11px; color: var(--dsw-alias-label-primary); }
+.surface .locateAction, .locateAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 7px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.surface .locateAction:hover, .locateAction:hover {
+  border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill));
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 12%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-brand-text, var(--dsw-alias-button-primary-fill));
+}
 .controls, .entry, .notice { display: flex; position: absolute; align-items: center; gap: 6px; padding: 6px; }
 .controls { bottom: 12px; left: 12px; }
 .entry { top: 12px; right: 12px; max-width: calc(100% - 40px); }

@@ -3,12 +3,23 @@ import type { CanvasAck, CanvasDelta, CanvasEdit, CanvasFrame } from '@hua/canva
 import type { CanvasId } from '@hua/ids'
 import type { Mirror, Graph } from './mirror.ts'
 
+/** Target conversation or tool call to focus from a canvas node's Agent badge. */
+export interface ConversationLocateTarget {
+  readonly canvasId: CanvasId
+  readonly nodeId: string
+  readonly author: 'agent' | 'plan'
+  readonly sessionId?: string
+  readonly callId?: string
+  readonly planRunId?: string
+}
+
 export interface Actions {
   changed(id: CanvasId): void
   snapshot(id: CanvasId, vector: string): Promise<RemoteResult<CanvasDelta>>
   follow(id: CanvasId, seq: number, signal: AbortSignal): RemoteStreamHandle<CanvasFrame, CanvasAck>
   edit(id: CanvasId, edit: CanvasEdit): Promise<RemoteResult<number>>
   onReset(listener: () => void): () => void
+  locateConversation?(target: ConversationLocateTarget): void
 }
 
 /** Resume a confirmed mirror after compaction, lost frames or connection reset. */
@@ -31,7 +42,7 @@ export async function synchronize(
           signal.throwIfAborted()
           if (frame.seq !== mirror.seq + 1) break
           const update = Uint8Array.from(atob(frame.update), char => char.charCodeAt(0))
-          publish(mirror.receive({ seq: frame.seq, update }))
+          publish(mirror.receive({ seq: frame.seq, update, ...(frame.origin ? { origin: frame.origin } : {}) }))
           stream.send({ appliedSeq: frame.seq })
         }
       } finally {
