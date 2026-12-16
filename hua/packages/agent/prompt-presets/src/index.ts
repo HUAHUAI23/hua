@@ -6,9 +6,9 @@ import type { SqliteRow, SqliteSession } from '@hua/db'
 import { UUID_V7_PATTERN, uuidv7 } from '@hua/ids'
 import { z } from 'zod'
 import { builtins, preset, PromptPresetError, renderTemplate } from './templates.ts'
-import type { PromptPreset, PromptPresetId, PromptPresetInput, PromptPresets } from './types.ts'
+import type { PromptPreset, PromptPresetId, PromptPresetInput, PromptPresetPatch, PromptPresets } from './types.ts'
 
-export type { PromptPreset, PromptPresetId, PromptPresetInput, PromptPresets } from './types.ts'
+export type { PromptPreset, PromptPresetId, PromptPresetInput, PromptPresetPatch, PromptPresets } from './types.ts'
 export { PromptPresetError } from './templates.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -115,12 +115,16 @@ export class PromptPresetsController extends TypertRemoteService implements Prom
   }
 
   @Remote
-  update(id: PromptPresetId, patch: Partial<PromptPresetInput>): PromptPreset {
+  update(id: PromptPresetId, patch: PromptPresetPatch): PromptPreset {
     if (findBuiltin(id)) throw new PromptPresetError('READ_ONLY', '内置预设只读，请另存为用户预设。')
     const changes = parse(patchSchema, patch)
     return this.ctx.huaDb.transaction(tx => {
-      const { name, category, template } = readUser(tx, id)
-      return save(tx, id, parse(inputSchema, { name, category, template, ...changes }))
+      const current = readUser(tx, id)
+      return save(tx, id, {
+        name: changes.name ?? current.name,
+        category: changes.category ?? current.category,
+        template: changes.template ?? current.template,
+      })
     })
   }
 

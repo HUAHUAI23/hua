@@ -62,6 +62,14 @@ it('部分更新保留其他字段，删除留墓碑，后续写入不能恢复�
   ])
 })
 
+it('部分更新时显式传入 undefined 的字段保留原值', async () => {
+  const { api } = await setup()
+  const item = api.create(input)
+  const updated = api.update(item.id, { name: undefined, category: '新分类', template: undefined })
+  expect(updated).toEqual({ ...item, category: '新分类' })
+  expect(api.get(item.id)).toEqual(updated)
+})
+
 it('无效字段、空补丁和非法模板不改变数据库与备份队列', async () => {
   const { api, database } = await setup()
   const item = api.create(input)
@@ -69,7 +77,8 @@ it('无效字段、空补丁和非法模板不改变数据库与备份队列', a
   for (const action of [
     () => api.list(' '), () => api.create(invalid), () => api.create({ ...input, name: 'a\0b' }), () => api.create({ ...input, name: ' ' }),
     () => api.create({ ...input, template: '\n' }), () => api.create({ ...input, category: 'a'.repeat(65) }),
-    () => api.update(item.id, {}), () => api.update(item.id, { template: '{{' }),
+    () => api.update(item.id, {}), () => api.update(item.id, { category: undefined }),
+    () => api.update(item.id, { template: '{{' }),
     () => api.render(item.id, { 开头: '冬' }),
   ]) {
     expect(action).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_INVALID' }))
