@@ -187,7 +187,7 @@ def paused(pool):
     return any((STATE / f"pause-{p}").exists() for p in ("all", pool))
 
 
-def cycle():
+def cycle(only=None):
     now = int(time.time())
     config = limits((STATE / "pools.conf").read_text())
     health = read(HEALTH, {pool: {} for pool in POOLS})
@@ -197,7 +197,7 @@ def cycle():
             health[pool] = {}
             save(HEALTH, health)
             reset.unlink()
-    tasks = jobs()
+    tasks = [j for j in jobs() if only is None or j["number"] == only]
     issues = {}
     for i in gh("issue", "list", "--limit", "1000", "--json", "number,labels,title,body,milestone"):
         i["labels"] = {x["name"] for x in i["labels"]}
@@ -262,6 +262,8 @@ def cycle():
     for issue in sorted(issues.values(), key=priority):
         if not free or len(roster) < 2:
             break
+        if only is not None and issue["number"] != only:
+            continue
         if issue["number"] in known or not ready(issue, merged):
             continue
         pool = choose(label(issue, "pool/", "any"), "block:B5" in issue["labels"])
@@ -273,7 +275,10 @@ def cycle():
             launch(job, pool)
 
 
-def maintenance():
+def maintenance(only=None):
+    if only is not None:
+        target = read(STATE / f"issue-{only}.json", {})
+        os.environ["HUA_MERGE_ONLY_PR"] = str(target.get("pr", "none"))
     try:
         print(run(HERE.parent / "auto-merge.sh", timeout=240))
     except (OSError, subprocess.SubprocessError):
@@ -284,6 +289,7 @@ def maintenance():
     today = dt.datetime.now(dt.UTC).date().isoformat()
     if read(STATE / "reported", "") != today:
         print(run(HERE.parent / "progress-report.sh", timeout=240))
+        print(run(HERE.parent / "sync-plan.py", timeout=300))
         save(STATE / "reported", today)
 
 
@@ -311,7 +317,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("run", "status", "pause", "resume"))
     parser.add_argument("pool", nargs="?", choices=POOLS)
+    parser.add_argument("--only", type=int, help="仅派发并跟进指定 Issue，供首次验收")
     args = parser.parse_args()
+    if args.only is not None and (args.action != "run" or args.only < 1):
+        parser.error("--only 需要 run 和正整数 Issue 编号")
     if args.action == "status":
         return status()
     if args.action in ("pause", "resume"):
@@ -329,12 +338,17 @@ def main():
     TASKS.mkdir(exist_ok=True, parents=True)
     with (STATE / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.only and any(j["number"] != args.only and j["state"] not in ("done", "blocked")
+                             for j in jobs()):
+            parser.error("已有其他活动任务，不切到单任务模式")
         while True:
             for step in (cycle, maintenance):
                 try:
-                    step()
+                    step(args.only)
                 except Exception:
                     traceback.print_exc()
+            if args.only and read(STATE / f"issue-{args.only}.json", {}).get("state") in ("done", "blocked"):
+                return
             time.sleep(60)
 
 

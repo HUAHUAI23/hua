@@ -87,6 +87,8 @@ def exercise():
         directory.mkdir(parents=True)
         run("git", "init", "-q", cwd=directory)
         run("git", "config", "user.name", f"{slot}-test", cwd=directory)
+    cycle(only=99)
+    assert not jobs()
     run(HERE.parent / "dispatch.sh", "pause", "codex")
     cycle()
     assert not jobs()
@@ -114,7 +116,8 @@ def exercise():
     assert wait("end")["tokens"] == 5
     cycle()
     assert jobs()[0]["state"] == "waiting"
-    assert "已合并 #51" in run(HERE.parent / "auto-merge.sh")
+    assert not run("env", "HUA_MERGE_ONLY_PR=52", HERE.parent / "auto-merge.sh")
+    assert "已合并 #51" in run("env", "HUA_MERGE_ONLY_PR=51", HERE.parent / "auto-merge.sh")
     cycle()
     assert jobs()[0]["state"] == "done"
     for log in TASKS.glob("*.log"):

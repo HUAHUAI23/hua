@@ -13,6 +13,7 @@ repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) || exi
 dry_run="${DRY_RUN:-0}"
 
 for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isDraft | not) | .number' 2>/dev/null); do
+  if [ -n "${HUA_MERGE_ONLY_PR:-}" ] && [ "$n" != "$HUA_MERGE_ONLY_PR" ]; then continue; fi
   pr=$(gh pr view "$n" --json title,body,headRefOid,mergeable,comments,commits 2>/dev/null) || continue
   sha=$(jq -r .headRefOid <<<"$pr")
   # main 刚有新提交时 GitHub 会重新计算，先返回 UNKNOWN：稍等后再查一次
