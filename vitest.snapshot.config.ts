@@ -62,6 +62,7 @@ export default defineConfig({
       // lane whose web snapshot shards already run these files.
       ...(process.env.DSH_EXAMPLE_MODE === 'lib' && !skipWebAdapters ? ['apps/web/tests/**/*.snapshot.ts'] : []),
       'snapshots/**/*.snapshot.ts',
+      'hua/packages/client/ui-cards/tests/cards.snapshot.client.tsx',
     ],
     // Replay never writes committed outputs and every scenario owns its
     // mutable runtime state (the subprocess suites use a unique temp dir and
