@@ -1,0 +1,113 @@
+import { dirname, join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { Config, HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
+import * as documents from '@hua/documents'
+import { newDocumentId, newDocumentVersionId } from '@hua/documents'
+import { newProjectId } from '@hua/ids'
+import { expect, it, onTestFinished } from 'vitest'
+
+async function fixture() {
+  const { database, path, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  const plugin = ctx.plugin(documents)
+  await plugin
+  const document = {
+    id: newDocumentId(), scope_kind: 'project', scope_id: newProjectId(),
+    kind: 'script', title: '初稿', current_version: 1,
+  }
+  const first = {
+    id: newDocumentVersionId(), document_id: document.id, version: 1,
+    content: '开场', author: 'person', basis_refs_json: '[]',
+  }
+  database.transaction(db => {
+    db.writeSyncable('documents', document)
+    db.writeSyncable('document_versions', first)
+  })
+  return { database, path, plugin, document, first }
+}
+
+function outbox(database: HuaDb) {
+  return database.read(db => db.all('SELECT entity_type, entity_id, rev, op FROM cloud_outbox ORDER BY rowid'))
+}
+
+it('backs up each version separately from the document pointer and retains both across reopen', async () => {
+  const { database, path, plugin, document, first } = await fixture()
+  const second = {
+    ...first, id: newDocumentVersionId(), version: 2, author: 'agent', content: '第二幕',
+    basis_refs_json: JSON.stringify([{ documentId: newDocumentId(), version: 3 }]),
+  }
+  database.transaction(db => {
+    db.writeSyncable('documents', { id: document.id, current_version: 2 })
+    db.writeSyncable('document_versions', second)
+  })
+  const device = database.deviceId
+  await plugin.dispose()
+  database.close()
+  const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: join(dirname(path), 'backups') })
+  onTestFinished(() => { reopened.close() })
+  reopened.registerMigrations('documents', documents.DOCUMENT_MIGRATIONS)
+  const common = { created_at: expect.any(Number), updated_at: expect.any(Number), deleted_at: null, origin_device_id: device }
+  reopened.read(db => {
+    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'documents'")).toEqual([{ version: 1 }])
+    expect(db.get('SELECT * FROM documents')).toEqual({ ...document, ...common, rev: 2, current_version: 2 })
+    expect(db.all('SELECT * FROM document_versions ORDER BY version')).toEqual([
+      { ...first, ...common, rev: 1 }, { ...second, ...common, rev: 1 },
+    ])
+  })
+  expect(outbox(reopened)).toEqual([
+    { entity_type: 'document', entity_id: document.id, rev: 1, op: 'upsert' },
+    { entity_type: 'document_version', entity_id: first.id, rev: 1, op: 'upsert' },
+    { entity_type: 'document', entity_id: document.id, rev: 2, op: 'upsert' },
+    { entity_type: 'document_version', entity_id: second.id, rev: 1, op: 'upsert' },
+  ])
+})
+
+it('records tombstones and releases both backup registrations and the migration on unload', async () => {
+  const { database, plugin, document, first } = await fixture()
+  database.transaction(db => {
+    db.writeSyncable('document_versions', { id: first.id, deleted: true })
+    db.writeSyncable('documents', { id: document.id, deleted: true })
+  })
+  expect(outbox(database).slice(2)).toEqual([
+    { entity_type: 'document_version', entity_id: first.id, rev: 2, op: 'delete' },
+    { entity_type: 'document', entity_id: document.id, rev: 2, op: 'delete' },
+  ])
+  await plugin.dispose()
+  database.registerMigrations('documents', documents.DOCUMENT_MIGRATIONS)()
+  for (const table of ['documents', 'document_versions']) {
+    expect(database.read(db => db.get(`SELECT deleted_at, rev FROM ${table}`))).toEqual({ deleted_at: expect.any(Number), rev: 2 })
+    expect(() => database.transaction(db => db.writeSyncable(table, { id: newDocumentId() })))
+      .toThrow(expect.objectContaining({ code: 'HUA_DB_TABLE_NOT_SYNCABLE' }))
+  }
+})
+
+it('rolls back the pointer, new version and outbox together on an incomplete or rejected save', async () => {
+  const { database, document, first } = await fixture()
+  const before = outbox(database)
+  const pointer = { id: document.id, current_version: 2 }
+  expect(() => database.transaction(db => db.writeSyncable('documents', pointer))).toThrow(/FOREIGN KEY/)
+  expect(() => database.transaction(db => {
+    db.writeSyncable('documents', pointer)
+    db.writeSyncable('document_versions', { ...first, id: newDocumentVersionId(), version: 2 })
+    db.writeSyncable('document_versions', { ...first, id: newDocumentVersionId(), version: 2 })
+  })).toThrow(/UNIQUE/)
+  expect(database.read(db => db.get('SELECT current_version, rev FROM documents'))).toEqual({ current_version: 1, rev: 1 })
+  expect(database.read(db => db.all('SELECT id FROM document_versions'))).toEqual([{ id: first.id }])
+  expect(outbox(database)).toEqual(before)
+})
+
+it('rejects invalid identities, kinds, authors, version numbers, basis arrays and orphan versions', async () => {
+  const { database, document, first } = await fixture()
+  for (const patch of [{ id: 'bad' }, { kind: 'other' }, { scope_kind: 'other' }, { current_version: 0 }]) {
+    expect(() => database.transaction(db => db.writeSyncable('documents', { ...document, ...patch }))).toThrow(/CHECK/)
+  }
+  const next = { ...first, id: newDocumentVersionId(), version: 2 }
+  for (const patch of [{ id: 'bad' }, { author: 'other' }, { version: 0 }, { basis_refs_json: '{}' }, { basis_refs_json: '[' }]) {
+    expect(() => database.transaction(db => db.writeSyncable('document_versions', { ...next, ...patch }))).toThrow(/CHECK/)
+  }
+  expect(() => database.transaction(db => db.writeSyncable('document_versions', { ...next, document_id: newDocumentId() })))
+    .toThrow(/FOREIGN KEY/)
+})

@@ -34,7 +34,7 @@
 
 | 表 / 备份实体 | 业务列与约束 |
 |---|---|
-| `documents` / `document` | 文本 `scope_kind`、`scope_id`、`kind`、`title`，正整数 `current_version`。按作用域、更新时间和 ID 建有效行索引。 |
+| `documents` / `document` | 文本 `scope_kind`、`scope_id`、`kind`、`title`，正整数 `current_version`。复合外键在提交时检查当前版本属于该文档且存在。按作用域、更新时间和 ID 建有效行索引。 |
 | `document_versions` / `document_version` | `document_id` 外键、正整数 `version`、文本 `content`、`author`、JSON 数组 `basis_refs_json`。同文档版本号唯一。 |
 
 在一次 `huaDb.transaction` 内核对预期版本，用事务会话的 `writeSyncable` 写入文档指针和新版本。`@hua/db` 管理公共时间字段、墓碑、设备、修订号与 `cloud_outbox`。业务版本号独立于每行的备份修订号。
