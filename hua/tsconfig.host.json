@@ -10,6 +10,7 @@
     { "path": "packages/agent/agent-kit" },
     { "path": "packages/agent/prompt-presets" },
     { "path": "packages/agent/tool-generate" },
+    { "path": "packages/agent/agent-wake" },
     { "path": "packages/agent/tool-media" },
     { "path": "packages/media/media-derive" },
     { "path": "packages/generation/gen-tasks" },
