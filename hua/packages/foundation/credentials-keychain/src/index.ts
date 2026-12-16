@@ -211,12 +211,12 @@ export class KeychainCredentialProvider extends CredentialProvider {
 
   override async set(ref: CredentialRef, value: string): Promise<void> {
     if (value.length === 0) throw new HuaKeychainError('HUA_KEYCHAIN_OPERATION_FAILED')
-    await this.mutate(async current => ({ ...current, refs: { ...current.refs, [ref]: value } }))
+    await this.mutate(current => ({ ...current, refs: { ...current.refs, [ref]: value } }))
     this.notifyUpdated(ref)
   }
 
   override async unset(ref: CredentialRef): Promise<void> {
-    const changed = await this.mutate(async current => {
+    const changed = await this.mutate(current => {
       if (!Object.hasOwn(current.refs, ref)) return current
       const refs = Object.fromEntries(Object.entries(current.refs).filter(([storedRef]) => storedRef !== ref))
       return { ...current, refs }
@@ -243,8 +243,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
     mutate: (current: CredentialRecord | undefined) => Promise<CredentialRecord | undefined>,
   ): Promise<CredentialRecord | undefined> {
     let result: CredentialRecord | undefined
-    let changed = false
-    await this.mutate(async current => {
+    const changed = await this.mutate(async current => {
       const existing = current.records[key]
       let next: CredentialRecord | undefined
       try {
@@ -255,7 +254,6 @@ export class KeychainCredentialProvider extends CredentialProvider {
       if (next === undefined) { result = existing; return current }
       assertSafeRecord(next)
       result = next
-      changed = true
       return { ...current, records: { ...current.records, [key]: next } }
     })
     if (changed) this.notifyRecordUpdated(key)
@@ -263,7 +261,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
   }
 
   override async deleteRecord(key: CredentialKey): Promise<void> {
-    const changed = await this.mutate(async current => {
+    const changed = await this.mutate(current => {
       if (!Object.hasOwn(current.records, key)) return current
       const records = Object.fromEntries(Object.entries(current.records).filter(([storedKey]) => storedKey !== key))
       return { ...current, records }
@@ -271,7 +269,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
     if (changed) this.notifyRecordUpdated(key)
   }
 
-  private async mutate(change: (current: KeychainDocument) => Promise<KeychainDocument>): Promise<boolean> {
+  private async mutate(change: (current: KeychainDocument) => KeychainDocument | Promise<KeychainDocument>): Promise<boolean> {
     let changed = false
     const operation = this.operations.then(async () => {
       await mkdir(dirname(this.config.path), { recursive: true, mode: DIRECTORY_MODE })
@@ -328,11 +326,15 @@ export function apply(ctx: Context, config: Config): void {
   if (!process.connected || process.send === undefined) throw new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE')
   const storage = new DesktopSafeStorageClient()
   new KeychainCredentialProvider(ctx, config, storage)
-  ctx.effect(() => () => storage.dispose(), 'hua-credentials-keychain.safe-storage')
+  ctx.effect(() => () => { storage.dispose() }, 'hua-credentials-keychain.safe-storage')
+}
+
+function dictionary<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>
 }
 
 function emptyDocument(): KeychainDocument {
-  return { version: DOCUMENT_VERSION, refs: Object.create(null), records: Object.create(null) }
+  return { version: DOCUMENT_VERSION, refs: dictionary<string>(), records: dictionary<CredentialRecord>() }
 }
 
 function parseDocument(text: string): KeychainDocument {
@@ -391,12 +393,11 @@ function parseRecord(value: unknown): CredentialRecord {
   let env: Record<string, string> | undefined
   if (value.env !== undefined) {
     if (!isObject(value.env)) throw new TypeError('Invalid encrypted credential document')
-    const entries: Record<string, string> = Object.create(null)
+    env = dictionary<string>()
     for (const [key, entry] of Object.entries(value.env)) {
       if (typeof entry !== 'string') throw new TypeError('Invalid encrypted credential document')
-      entries[key] = entry
+      env[key] = entry
     }
-    env = entries
   }
   const record: ApiKeyRecord = {
     kind: 'api-key',

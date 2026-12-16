@@ -29,7 +29,7 @@ it('preserves sanitized Main failures and distinguishes transport failures', asy
     },
   })
   const client = new DesktopSafeStorageClient(channel)
-  onTestFinished(() => client.dispose())
+  onTestFinished(() => { client.dispose() })
 
   await expect(client.decryptString(Buffer.from('broken'))).rejects.toMatchObject({
     code: 'HUA_KEYCHAIN_CIPHERTEXT_INVALID',
