@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { buildSessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as SqlitePersistence from '@deepseek-ai/dsh-session-persistence-sqlite'
 import { Session } from '@deepseek-ai/dsh-session-store'
@@ -16,7 +16,7 @@ import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import MediaAttachmentStore, { type Config } from '../src/index.ts'
 
-async function fixture(config: Partial<Config> = {}) {
+async function fixture(config: Partial<Config> = {}, initialVersion: 'current' | 'v1' = 'current') {
   const home = await mkdtemp(join(tmpdir(), 'hua-attachments-'))
   const contexts: Context[] = []
   vi.stubEnv('HUA_HOME', home)
@@ -29,18 +29,58 @@ async function fixture(config: Partial<Config> = {}) {
       await rm(home, { recursive: true, force: true })
     }
   })
-  async function start() {
+  async function start(version: 'current' | 'v1' = 'current') {
     const ctx = new Context()
     contexts.push(ctx)
     await ctx.plugin(Database, {}).await()
     await ctx.plugin(Media, {}).await()
-    await ctx.plugin(MediaAttachmentStore, config).await()
+    if (version === 'v1') {
+      ctx.effect(() => ctx.mediaStore.registerOwnerKind('chat_attachment', 'local'))
+      ctx.effect(() => ctx.huaDb.registerMigrations('attachment_images', [{
+        version: 1,
+        up(db) {
+          db.exec(`CREATE TABLE attachment_images (
+            media_id TEXT PRIMARY KEY NOT NULL, attachment_id TEXT UNIQUE NOT NULL,
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+          ) STRICT`)
+        },
+      }]))
+    } else {
+      await ctx.plugin(MediaAttachmentStore, config).await()
+    }
     return ctx
   }
   const data = await sharp({ create: { width: 24, height: 16, channels: 3, background: 'red' } }).png().toBuffer()
   const input = { data, mediaType: 'image/png' as const, name: 'C:\\pictures\\red.png' }
-  return { ctx: await start(), input, home, start }
+  return { ctx: await start(initialVersion), input, home, start }
 }
+
+it('upgrades v1 image owners once and preserves unrelated runtime owners', async () => {
+  const { ctx, input, home, start } = await fixture({}, 'v1')
+  const file = join(home, 'legacy.png')
+  await writeFile(file, input.data)
+  const { id, sha256 } = await ctx.mediaStore.importFile(file, { purpose: 'chat_attachment' })
+  const attachmentId = AttachmentId(`sha256:${sha256}`)
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind('task', 'local'))
+  ctx.huaDb.transaction(db => {
+    ctx.mediaStore.ref(id, { kind: 'chat_attachment', id: attachmentId, role: 'image' }, db)
+    ctx.mediaStore.ref(id, { kind: 'task', id: 'pending', role: 'input' }, db)
+    db.run('INSERT INTO attachment_images VALUES(?,?,1,1)', [id, attachmentId])
+  })
+  await ctx.fiber.dispose()
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const cold = await start()
+    expect(cold.huaDb.read(db => db.all('SELECT owner_kind FROM media_runtime_refs'))).toEqual([{ owner_kind: 'task' }])
+    expect(cold.huaDb.read(db => db.all('SELECT media_id, owner_id, rev FROM media_refs WHERE deleted_at IS NULL')))
+      .toEqual([{ media_id: id, owner_id: attachmentId, rev: 1 }])
+    expect(cold.huaDb.read(db => db.all("SELECT * FROM cloud_outbox WHERE entity_type='media_ref'"))).toHaveLength(1)
+    const stored = await cold.attachments.readImage({ attachmentId, mediaType: input.mediaType,
+      bytes: input.data.length, width: 24, height: 16 })
+    expect(Buffer.from(stored.data)).toEqual(input.data)
+    await cold.fiber.dispose()
+  }
+})
 
 it('shares one immutable media object across names, repeated batches and another media consumer', async () => {
   const { ctx, input, home } = await fixture()
@@ -127,10 +167,32 @@ async function mountSessions(ctx: Context, home: string) {
   await ctx.plugin(PersistedSessionDataService).await()
 }
 
-it('reads the normalized image from a cold SQLite Session without importing or deriving it again', async () => {
+it('keeps the attachment out of GC when another owner releases the same original', async () => {
+  const { ctx, input, home } = await fixture()
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind('task', 'local'))
+  const owner = { kind: 'task', id: 'temporary', role: 'input' }
+  const file = join(home, 'shared.png')
+  await writeFile(file, input.data)
+  const shared = await ctx.mediaStore.importFile(file, { purpose: 'upload', owner })
+  await writeFile(file, await sharp(input.data).resize(4, 4).png().toBuffer())
+  const control = await ctx.mediaStore.importFile(file, { purpose: 'upload', owner })
+
+  const ref = await ctx.attachments.saveImage(input)
+  ctx.mediaStore.unref(shared.id, owner)
+  ctx.mediaStore.unref(control.id, owner)
+  const cutoff = Date.now()
+  expect(ctx.huaDb.read(db => db.all('SELECT media_id FROM media_local_state WHERE unreferenced_since<=?', [cutoff])))
+    .toEqual([{ media_id: control.id }])
+  expect(ctx.huaDb.read(db => db.get('SELECT unreferenced_since FROM media_local_state WHERE media_id=?', [shared.id])))
+    .toEqual({ unreferenced_since: null })
+  expect(Buffer.from((await ctx.attachments.readImage(ref)).data)).toEqual(input.data)
+})
+
+it('reads one normalized image from a cold SQLite fork and its disposed parent without importing or deriving it again', async () => {
   const { ctx, input, home, start } = await fixture({ normalizedImageMaxDimension: 12 })
   await mountSessions(ctx, home)
   const id = SessionId('cold-image')
+  const childId = SessionId('fork-image')
   const ref = await ctx.attachments.saveImage(input)
   expect(ref).toMatchObject({ width: 12, height: 8, originalDimensions: { width: 24, height: 16 } })
   const original = await ctx.attachments.readImage(ref)
@@ -141,6 +203,9 @@ it('reads the normalized image from a cold SQLite Session without importing or d
       content: [{ type: 'image', attachment: ref }], source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     await data.flush()
+    const child = await data.fork(childId, { at: SessionSeq(0) })
+    await child.close()
+    ctx.emit('session/disposed', session)
   } finally {
     await data.close()
   }
@@ -152,17 +217,21 @@ it('reads the normalized image from a cold SQLite Session without importing or d
   cold.on('hua/media/imported', imported)
   cold.on('hua/media/derived', derived)
   await mountSessions(cold, home)
-  const restored = await cold.sessionData.open(id, { mode: 'write' })
-  try {
-    const session = Session.fromData(restored, { mode: 'restore' })
-    const block = session.deriveMessages()[0]?.content[0]
-    if (block?.type !== 'image') throw new Error('Expected a restored image block')
-    expect(block.attachment).toEqual(ref)
-    expect(block.attachment).not.toBe(ref)
-    expect(await cold.attachments.readImage(block.attachment)).toEqual(original)
-    expect(imported).not.toHaveBeenCalled()
-    expect(derived).not.toHaveBeenCalled()
-  } finally {
-    await restored.close()
+  for (const sessionId of [childId, id]) {
+    const restored = await cold.sessionData.open(sessionId, { mode: 'write' })
+    try {
+      const session = Session.fromData(restored, { mode: 'restore' })
+      const block = session.deriveMessages()[0]?.content[0]
+      if (block?.type !== 'image') throw new Error('Expected a restored image block')
+      expect(block.attachment).toEqual(ref)
+      expect(block.attachment).not.toBe(ref)
+      expect(await cold.attachments.readImage(block.attachment)).toEqual(original)
+    } finally {
+      await restored.close()
+    }
   }
+  expect(cold.huaDb.read(db => db.all('SELECT owner_id, rev, deleted_at FROM media_refs')))
+    .toEqual([{ owner_id: ref.attachmentId, rev: 1, deleted_at: null }])
+  expect(imported).not.toHaveBeenCalled()
+  expect(derived).not.toHaveBeenCalled()
 })
