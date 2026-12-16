@@ -84,7 +84,7 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
     signal.addEventListener('abort', cancel, { once: true })
     let offset = partial && prior ? prior.saved.offset : 0
     const hash = partial && prior ? prior.hash : createHash('sha256')
-    const mime = response.headers['content-type'] ?? (partial ? prior?.saved.mime : undefined)
+    const mime = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? (partial ? prior?.saved.mime : undefined)
     try {
       if (prior && !partial) await rm(path)
       const file = await open(path, partial ? 'a' : 'wx', 0o600)
@@ -95,6 +95,8 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
         // The checkpoint link may be removed by another importer without unlinking our open staging path.
         if (!saved) await link(path, base + '.part')
         await persist(base, { target, validator, total, offset, mime, sha256: hash.copy().digest('hex') })
+        // Keep the old prefix through network errors, then retire it once the replacement is durable.
+        if (!saved && partial && prior) await discard(prior.base)
         saved = offset
       }
       try {
@@ -109,7 +111,6 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
           } catch {
             await save()
             keep = saved > 0
-            if (keep && partial && prior) await discard(prior.base)
             throw new MediaError('HUA_MEDIA_REMOTE_FETCH_FAILED')
           }
           if (chunk.done) break
@@ -122,6 +123,7 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
           if (!saved || offset - saved >= config.remoteCheckpointBytes) await save()
         }
         await file.sync()
+        if (!saved && partial && prior) await discard(prior.base)
       } finally {
         await file.close()
       }
@@ -130,7 +132,6 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
       cancel()
       reader.releaseLock()
     }
-    if (partial && prior) await discard(prior.base)
     const sha256 = hash.digest('hex')
     await verify(path, { bytes: offset, sha256 }, signal)
     return await consume(path, sha256, offset, mime)

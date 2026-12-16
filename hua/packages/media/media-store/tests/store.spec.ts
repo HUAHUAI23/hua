@@ -411,8 +411,9 @@ async function partialImport() {
 
 async function savedOffset(folder: string, offset: number) {
   return vi.waitFor(async () => {
-    const files = await readdir(folder)
-    const name = files.find(file => file.endsWith('.json'))
+    const files = (await readdir(folder)).filter(file => file.endsWith('.json'))
+    expect(files).toHaveLength(1)
+    const [name] = files
     if (!name) throw new Error('Waiting for the durable offset')
     const record = await readFile(join(folder, name), 'utf8')
     expect(JSON.parse(record)).toMatchObject({ offset })
@@ -483,8 +484,12 @@ it('rejects a private redirect on resume, truncated suffixes and bytes beyond th
   const { store, bytes, database } = await partialImport()
   reply(302, { location: 'http://127.0.0.1/media' })
   await expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_REMOTE_URL_BLOCKED' })
-  reply(206, { etag, ...suffix(bytes, 23) }, bytes.subarray(23, 30))
-  await expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject(interrupted)
+  const resume = reply(206, { etag, ...suffix(bytes, 23) }, bytes.subarray(23, 30), true)
+  const request = expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject(interrupted)
+  const folder = join(store.home, 'tmp', 'media-imports')
+  await savedOffset(folder, 30)
+  resume.response.destroy()
+  await request
   const next = reply(206, { etag, ...suffix(bytes, 30) }, bytes.subarray(29))
   await expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject(interrupted)
   expect(next.sent).toHaveBeenCalledWith({ range: 'bytes=30-', 'if-range': etag })
