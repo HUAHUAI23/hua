@@ -1,14 +1,14 @@
 import { ReadableStream } from 'node:stream/web'
-import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
-import { TaskOriginSchema, ConnectionIdSchema, ModelKeySchema, CanvasIdSchema, NodeIdSchema } from '@hua/contracts'
+import { newGenTaskId } from '@hua/ids'
+import { TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
-import { HuaDatabase } from '@hua/db'
+import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
@@ -17,15 +17,6 @@ import type { ModelCaller, ProviderPoll, ProviderStart } from '@hua/provider-cal
 import type { ConnectionRoute, ValidatedGeneration } from '@hua/generation'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
 import * as genTasksPlugin from '../src/index.ts'
-
-const model = ModelKeySchema.parse('image/test/demo')
-const connectionId = ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002')
-const origin = {
-  kind: 'canvas_node' as const,
-  canvasId: CanvasIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003'),
-  nodeId: NodeIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b004'),
-  initiator: { author: 'person' as const },
-}
 
 describe('@hua/gen-tasks', () => {
   let cleanup: (() => Promise<void>) | undefined
@@ -37,7 +28,8 @@ describe('@hua/gen-tasks', () => {
     env.database.registerMigrations('media', MEDIA_MIGRATIONS)
     env.database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
     env.database.registerBackupTable({ table: 'media_refs', entityType: 'media_ref' })
-    if (registerTaskOwner) env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
+    const unregister = env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
+    if (!registerTaskOwner) unregister()
     const store = new Store(env.database, env.home, MediaConfig({}))
     if (registerTaskOwner) store.registerOwnerKind('task', 'local')
     const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer()
@@ -45,9 +37,10 @@ describe('@hua/gen-tasks', () => {
     const routeCalls: AbortSignal[] = []
     const deps: GenTaskDependencies = {
       database: env.database,
-      validate: draft => ({ model: draft.model, kind: 'image', params: {}, media: [], config: {}, parsedConfig: {}, mode: 'sync', pricingInput: {} }),
+      validate,
       estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
-      selectConnection: () => ({ id: connectionId, kind: 'image', source: 'byok', upstream: 'fake', format: 'fake', baseUrl: 'https://fake.invalid', models: [String(model)], weight: 1, enabled: true, health: 'healthy', healthScore: 1 }),
+      selectConnection: () => binding,
+      listConnections: () => [binding],
       resolveRoute: async (connection, taskId, submissionToken, signal) => {
         routeCalls.push(signal)
         return { taskId, submissionToken, connectionId: connection.id, source: connection.source, format: connection.format, transport: { request: async () => new Response('{}') }, signal }
@@ -253,6 +246,163 @@ describe('@hua/gen-tasks', () => {
     await vi.advanceTimersByTimeAsync(0)
     return { service, id, jobs, updateProgress, selectConnection, resolveRoute, submit, media, env, store: deps.mediaStore }
   }
+
+  async function interruptedSubmission() {
+    const { service, deps, env, media } = await fixture()
+    const { id } = service.create(agentInput('owner'))
+    await Promise.resolve()
+    service.dispose()
+    expect(service.get(id)?.status).toBe('submitting')
+    return { id, deps, env, media }
+  }
+
+  it.each(['unsupported', 'no match', 'offline'])('records one unknown outcome when token lookup is %s', async mode => {
+    const { deps, env, id } = await interruptedSubmission()
+    const submit = vi.fn(deps.submit)
+    const queryByToken = vi.fn<NonNullable<genTasksPlugin.TaskCaller['queryByToken']>>()
+    if (mode === 'offline') queryByToken.mockRejectedValue(new Error('offline'))
+    const service = new GenTasksService({
+      ...deps, submit,
+      resolveCaller: (format, key) => ({ ...deps.resolveCaller(format, key), ...(mode !== 'unsupported' && { queryByToken }) }),
+    })
+    await vi.waitFor(() => { expect(service.get(id)).toMatchObject({
+      status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN', connectionId, attempt: 1, statusVersion: 3,
+    }) })
+    expect(queryByToken).toHaveBeenCalledTimes(mode === 'unsupported' ? 0 : 1)
+    expect(() => service.retry(id)).toThrow('HUA_TASK_STATE_CONFLICT')
+    expect(env.database.read(db => db.all('SELECT state,submission_token FROM gen_task_attempts'))).toEqual([
+      { state: 'unknown', submission_token: 'submission-token' },
+    ])
+    service.dispose()
+    const recovered = vi.fn()
+    const restart = new GenTasksService({ ...deps, submit, recovered })
+    await Promise.resolve()
+    expect(submit).not.toHaveBeenCalled()
+    expect(recovered).not.toHaveBeenCalled()
+    expect(env.database.read(db => db.all('SELECT status_version,state FROM gen_task_deliveries'))).toEqual([
+      { status_version: 3, state: 'pending' },
+    ])
+    restart.dispose()
+  })
+
+  it('can restart a token lookup, then poll the recovered receipt without sending a new request', async () => {
+    const { id, deps, media } = await interruptedSubmission()
+    const pending = Promise.withResolvers<ProviderStart>()
+    const queryByToken = vi.fn<NonNullable<genTasksPlugin.TaskCaller['queryByToken']>>()
+      .mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'running', providerTaskId: 'matched' })
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({
+      status: 'succeeded', providerTaskId: 'matched', outputs: [{ mediaObjectId: media.id }],
+    })
+    const submit = vi.fn(deps.submit)
+    const restart = () => new GenTasksService({
+      ...deps, submit, config: { pollBackoffMs: [1] },
+      resolveCaller: (format, key) => ({ ...deps.resolveCaller(format, key), queryByToken, poll }),
+    })
+    const first = restart()
+    await vi.waitFor(() => { expect(queryByToken).toHaveBeenCalledOnce() })
+    await expect(first.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')
+    first.dispose()
+    expect(queryByToken.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    const second = restart()
+    pending.resolve({ status: 'running', providerTaskId: 'stale' })
+    await vi.waitFor(() => { expect(second.get(id)).toMatchObject({
+      status: 'succeeded', providerTaskId: 'matched', resources: [{ mediaId: media.id }], attempt: 1,
+    }) })
+    expect(queryByToken).toHaveBeenCalledTimes(2)
+    expect(poll).toHaveBeenCalledOnce()
+    expect(submit).not.toHaveBeenCalled()
+    second.dispose()
+  })
+
+  it('preserves the persisted poll time and expires running tasks at their original deadline', async () => {
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockReturnValue(new Promise<never>(() => {}))
+    const { service, id, submit } = await remote({ poll })
+    service.dispose()
+    const restart = new GenTasksService(service.dependencies)
+    await vi.advanceTimersByTimeAsync(9)
+    expect(poll).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(poll).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(90)
+    expect(restart.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', providerTaskId: 'remote' })
+    expect(submit).toHaveBeenCalledOnce()
+    restart.dispose()
+  })
+
+  it('rejects a different source under the same connection ID without reselecting', async () => {
+    const { service, id, submit, selectConnection, resolveRoute } = await remote({})
+    service.dispose()
+    const restart = new GenTasksService({
+      ...service.dependencies, listConnections: () => [{ ...binding, source: 'cloud' }],
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(restart.get(id)).toMatchObject({ status: 'failed', source: 'byok', connectionId, errorCode: 'HUA_GEN_CONNECTION_MISSING' })
+    expect(selectConnection).toHaveBeenCalledOnce()
+    expect(resolveRoute).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledOnce()
+    restart.dispose()
+  })
+
+  it('fails an expired persisted URL before downloading or generating again', async () => {
+    const { store, deps } = await fixture()
+    const download = vi.spyOn(store, 'importUrl').mockReturnValue(new Promise<never>(() => {}))
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({
+      status: 'succeeded', outputs: [{ url: 'https://fake.invalid/output', expiresAt: 2000 }],
+    })
+    const service = new GenTasksService({ ...deps, submit })
+    const { id } = service.create(agentInput('owner'))
+    await vi.waitFor(() => { expect(download).toHaveBeenCalledOnce() })
+    service.dispose()
+    const restart = new GenTasksService({ ...deps, submit, now: () => 2000 })
+    await vi.waitFor(() => { expect(restart.get(id)).toMatchObject({
+      status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', connectionId, attempt: 1,
+    }) })
+    expect(download).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledOnce()
+    restart.dispose()
+  })
+
+  it('reschedules 1,000 unsettled tasks within two seconds without downloading media', async () => {
+    const { deps, store, env } = await fixture()
+    env.database.transaction(db => {
+      for (let i = 0; i < 1000; i++) {
+        const id = newGenTaskId()
+        const status = i % 3 === 0 ? 'queued' : i % 3 === 1 ? 'submitting' : 'running'
+        db.run(`INSERT INTO gen_tasks(id,origin_json,idempotency_key,model_key,draft_json,config_json,
+          connection_source,connection_id,submission_token,provider_task_id,status,attempt,deadline_at,next_poll_at,
+          cost_estimate_json,created_at,updated_at) VALUES(?,?,?,?,?,'{}','byok',?,?,?,?,?,900000,60000,'{}',0,0)`,
+        [id, JSON.stringify(origin), id, model, JSON.stringify({ model }), connectionId, status === 'queued' ? null : id,
+          status === 'running' ? id : null, status, status === 'queued' ? 0 : 1])
+        if (status !== 'queued') {
+          db.run('INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at) VALUES(?,1,?,?,?,0)',
+            [id, id, connectionId, status])
+        }
+      }
+    })
+    const recovered = vi.fn()
+    const resolveRoute = vi.fn<GenTaskDependencies['resolveRoute']>().mockReturnValue(new Promise<never>(() => {}))
+    const selectConnection = vi.fn(deps.selectConnection)
+    const listConnections = vi.fn(deps.listConnections)
+    const download = vi.spyOn(store, 'importUrl')
+    let token = 0
+    const start = performance.now()
+    const restart = new GenTasksService({
+      ...deps, recovered, resolveRoute, listConnections, selectConnection, createToken: () => String(++token),
+    })
+    try {
+      await Promise.resolve()
+      const elapsed = performance.now() - start
+      expect(recovered).toHaveBeenCalledTimes(1000)
+      expect(listConnections).toHaveBeenCalledTimes(1000)
+      expect(selectConnection).not.toHaveBeenCalled()
+      expect(elapsed).toBeLessThan(2000)
+      expect(resolveRoute).toHaveBeenCalledTimes(334)
+      expect(download).not.toHaveBeenCalled()
+      expect(env.database.read(db => db.get("SELECT count(*) AS n FROM gen_tasks WHERE status='unknown'")?.n)).toBe(333)
+    } finally {
+      restart.dispose()
+    }
+  }, 15_000)
 
   it('backs off on transient polls, respects longer hints and imports the result on the original route', async () => {
     const poll = vi.fn<NonNullable<ModelCaller['poll']>>()
@@ -479,7 +629,7 @@ describe('@hua/gen-tasks', () => {
     expect(env.database.read(db => db.all("SELECT * FROM media_runtime_refs WHERE owner_kind='task'"))).toHaveLength(1)
     expect(service.get(task.id)?.resources[0]?.mediaId).toBe(media.id)
     env.database.close()
-    const reopened = HuaDatabase.open({ path: env.databasePath, backupDirectory: join(env.home, 'backups'), backupRetention: 7, busyTimeoutMs: 5_000, backupCheckIntervalMs: 60_000 })
+    const reopened = reopen(env.databasePath, env.home)
     try {
       reopened.registerMigrations('media', MEDIA_MIGRATIONS)
       reopened.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)

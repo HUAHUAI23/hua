@@ -12,7 +12,7 @@ import type { ConnectionRecord } from '@hua/connections'
 import { type GenTaskId, newGenTaskId } from '@hua/ids'
 import { GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
-import type { ConnectionSource, ModelCaller, ProviderOutput, ProviderPoll, ProviderStart } from '@hua/provider-callers'
+import type { ConnectionSource, ModelCaller, ProviderCallContext, ProviderTask, ProviderOutput, ProviderPoll, ProviderStart } from '@hua/provider-callers'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
@@ -77,18 +77,25 @@ export interface GenTaskFilter {
   readonly limit?: number
 }
 
+/** A read-only lookup returns the original receipt or no conclusive match. It must never start a task. */
+export interface TaskCaller extends ModelCaller {
+  readonly queryByToken?: (task: ProviderTask, context: ProviderCallContext & { readonly submissionToken: string }) => Promise<ProviderStart | undefined>
+}
+
 /** Services owned by the Host composition that TSK consumes. */
 export interface GenTaskDependencies {
   readonly database: HuaDb
   readonly validate: (draft: GenerationTaskDraft) => ValidatedGeneration
   readonly estimate: (task: ValidatedGeneration) => CostEstimate
   readonly selectConnection: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource }) => ConnectionRecord
+  readonly listConnections: (kind: ValidatedGeneration['kind']) => readonly ConnectionRecord[]
   readonly resolveRoute: GenerationRouteResolver['resolve']
   readonly submit: (task: ValidatedGeneration, route: ConnectionRoute) => Promise<ProviderStart>
-  readonly resolveCaller: (format: string, model: ValidatedGeneration['model']) => ModelCaller
+  readonly resolveCaller: (format: string, model: ValidatedGeneration['model']) => TaskCaller
   readonly startJob: (spec: JobSpec) => JobId
   readonly mediaStore: MediaStoreHost
   readonly emit?: (event: 'hua/task/updated' | 'hua/task/settled', task: GenTask, previousStatus?: GenTaskStatus) => void
+  readonly recovered?: (id: GenTaskId, status: GenTaskStatus) => void
   readonly now?: () => number
   readonly createToken?: () => string
   readonly config?: Partial<Config>
@@ -121,7 +128,7 @@ interface Attempt {
   readonly validated: ValidatedGeneration
   readonly controller: AbortController
   readonly deadline: ReturnType<typeof setTimeout>
-  sent: boolean
+  submission: 'unsent' | 'sent' | 'recovering'
   cancellation?: Promise<void>
 }
 
@@ -142,6 +149,17 @@ export class GenTasksService implements GenTasks {
     this.#config = Config(dependencies.config ?? {})
     this.#now = dependencies.now ?? Date.now
     this.#token = dependencies.createToken ?? randomUUID
+    const pending = dependencies.database.read(db => db.all(
+      "SELECT id,status_version,submission_token FROM gen_tasks WHERE status IN ('queued','submitting','running','downloading')",
+    ))
+    for (const row of pending) {
+      const id = GenTaskIdSchema.parse(row.id)
+      const version = integer(row.status_version)
+      queueMicrotask(() => {
+        if (this.#disposed) return
+        void this.#recover(id, version, row.submission_token).catch((error: unknown) => { this.#backgroundFailure(id, error) })
+      })
+    }
   }
 
   create(input: Parameters<GenTasks['create']>[0]): GenTask {
@@ -241,7 +259,7 @@ export class GenTasksService implements GenTasks {
       this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED', providerResultJson: null })
       return
     }
-    if (task.status === 'queued' || (task.status === 'submitting' && attempt && !attempt.sent)) {
+    if (task.status === 'queued' || (task.status === 'submitting' && attempt && attempt.submission === 'unsent')) {
       this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
       return
     }
@@ -337,7 +355,7 @@ export class GenTasksService implements GenTasks {
     this.#downloads.clear()
     for (const [id, attempt] of this.#active) {
       const task = this.requireTask(id)
-      if (task.status === 'submitting' && attempt.sent) {
+      if (task.status === 'submitting' && attempt.submission === 'sent') {
         this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       } else this.#stop(id)
     }
@@ -364,7 +382,7 @@ export class GenTasksService implements GenTasks {
   #backgroundFailure(id: GenTaskId, error: unknown): void {
     const attempt = this.#active.get(id)
     try {
-      if (attempt?.sent && this.get(id)?.status === 'submitting') {
+      if (attempt && attempt.submission !== 'unsent' && this.get(id)?.status === 'submitting') {
         this.#transition(this.requireTask(id), 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       }
     } catch (failure) {
@@ -378,7 +396,72 @@ export class GenTasksService implements GenTasks {
     process.emitWarning(safeError(error), { code: 'HUA_TASK_PERSISTENCE_FAILED' })
   }
 
-  async #submit(id: GenTaskId): Promise<void> {
+  #boundConnection(task: GenTask, validated: ValidatedGeneration): ConnectionRecord {
+    const connection = this.dependencies.listConnections(validated.kind).find(entry => entry.id === task.connectionId)
+    if (!connection?.enabled || connection.source !== task.source || connection.kind !== validated.kind) {
+      throw new GenerationError('Bound connection unavailable', 'HUA_GEN_CONNECTION_MISSING')
+    }
+    return connection
+  }
+
+  async #recover(id: GenTaskId, version: number, token: unknown): Promise<void> {
+    const task = this.get(id)
+    if (!task || task.statusVersion !== version) return
+    const { status } = task
+    this.dependencies.recovered?.(id, status)
+    if (this.#disposed) return
+    if (status === 'queued') return this.#submit(id, true)
+    if (status === 'downloading') return this.#download(id)
+    if (status === 'running' && task.deadlineAt <= this.#now()) {
+      this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+      return
+    }
+    let validated: ValidatedGeneration
+    let connection: ConnectionRecord
+    try {
+      if (typeof token !== 'string' || !token) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+      validated = this.dependencies.validate(task.draft)
+      connection = this.#boundConnection(task, validated)
+    } catch (error) {
+      if (status === 'submitting') this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+      else this.#transition(task, 'failed', {
+        errorCode: error instanceof GenerationError || error instanceof GenTaskError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+      })
+      return
+    }
+    const attempt = this.#activate(task, token, connection, validated, 'recovering')
+    if (status === 'running') {
+      if (!task.providerTaskId) {
+        this.#transition(task, 'failed', { errorCode: 'HUA_TASK_INVALID_INPUT' })
+        return
+      }
+      return this.#poll(task, attempt, task.providerTaskId, task.nextPollAt ?? this.#now())
+    }
+
+    // The prior process may already have paid for this submission, even without a local receipt.
+    let receipt: ProviderStart | undefined
+    try {
+      const caller = this.dependencies.resolveCaller(connection.format, validated.model)
+      if (caller.queryByToken) {
+        const route = await this.#route(id, attempt)
+        attempt.controller.signal.throwIfAborted()
+        receipt = await caller.queryByToken(providerTask(attempt), { ...route, submissionToken: token })
+      }
+    } catch (error) {
+      if (!attempt.controller.signal.aborted) {
+        this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN', errorDetail: safeError(error) })
+      }
+      return
+    }
+    if (attempt.controller.signal.aborted) return
+    if (!receipt) {
+      this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+      return
+    }
+    await this.#acceptReceipt(task, attempt, receipt)
+  }
+
+  async #submit(id: GenTaskId, recovering = false): Promise<void> {
     if (this.#disposed) return
     const task = this.get(id)
     if (!task || task.status !== 'queued') return
@@ -390,7 +473,9 @@ export class GenTasksService implements GenTasks {
     let connection: ConnectionRecord
     try {
       validated = this.dependencies.validate(task.draft)
-      connection = this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source })
+      connection = recovering && task.connectionId !== undefined
+        ? this.#boundConnection(task, validated)
+        : this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source })
       if (connection.source !== task.source) throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
     } catch (error) {
       this.#transition(task, 'failed', { errorCode: error instanceof GenerationError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE' })
@@ -412,47 +497,58 @@ export class GenTasksService implements GenTasks {
     })
     if (!claimed) return
     const submitting = this.requireTask(id)
-    const attempt: Attempt = {
-      token: submissionToken, connection: { ...connection }, validated,
-      controller: new AbortController(), sent: false,
-      deadline: setTimeout(() => {
-        try { this.#expire(id) } catch (error) { this.#backgroundFailure(id, error) }
-      }, Math.max(0, task.deadlineAt - this.#now())),
-    }
-    this.#active.set(id, attempt)
+    const attempt = this.#activate(submitting, submissionToken, connection, validated, 'unsent')
     this.#notify(submitting, 'queued')
     const { signal } = attempt.controller
     let start: ProviderStart
     try {
       const route = await this.#route(id, attempt)
       signal.throwIfAborted()
-      attempt.sent = true
+      attempt.submission = 'sent'
       start = await this.dependencies.submit(validated, route)
     } catch (error) {
       if (signal.aborted) return
       const permanent = error instanceof GenerationError && error.code !== 'HUA_GEN_PROVIDER_RETRYABLE'
-      const unknown = attempt.sent && !permanent
+      const unknown = attempt.submission === 'sent' && !permanent
       this.#transition(submitting, unknown ? 'unknown' : 'failed', {
         errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : permanent ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
         errorDetail: safeError(error),
       })
       return
     }
+    await this.#acceptReceipt(submitting, attempt, start)
+  }
+
+  #activate(task: GenTask, token: string, connection: ConnectionRecord, validated: ValidatedGeneration, submission: Attempt['submission']): Attempt {
+    const { id } = task
+    const attempt: Attempt = {
+      token, connection: { ...connection }, validated,
+      controller: new AbortController(), submission,
+      deadline: setTimeout(() => {
+        try { this.#expire(id) } catch (error) { this.#backgroundFailure(id, error) }
+      }, Math.max(0, task.deadlineAt - this.#now())),
+    }
+    this.#active.set(id, attempt)
+    return attempt
+  }
+
+  async #acceptReceipt(task: GenTask, attempt: Attempt, start: ProviderStart): Promise<void> {
+    const { signal } = attempt.controller
     if (signal.aborted) return
     if (this.#now() >= task.deadlineAt && start.status === 'running' && start.providerTaskId) {
-      this.#transition(submitting, 'failed', { providerTaskId: start.providerTaskId, errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+      this.#transition(task, 'failed', { providerTaskId: start.providerTaskId, errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
     }
     if (start.status === 'succeeded') {
-      await this.#saveProviderResult(submitting, start)
+      await this.#saveProviderResult(task, start)
       return
     }
     if (!start.providerTaskId) {
-      this.#transition(submitting, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+      this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       return
     }
     const nextPollAt = this.#nextPoll(task, 0, start.retryAfterMs)
-    const running = this.#transition(submitting, 'running', {
+    const running = this.#transition(task, 'running', {
       providerTaskId: start.providerTaskId, nextPollAt, ...(start.usage && { usageJson: JSON.stringify(start.usage) }),
     })
     await this.#poll(running, attempt, start.providerTaskId, nextPollAt)
@@ -544,7 +640,7 @@ export class GenTasksService implements GenTasks {
       this.#stop(id)
       return
     }
-    const unknown = task.status === 'submitting' && attempt.sent
+    const unknown = task.status === 'submitting' && attempt.submission !== 'unsent'
     this.#transition(task, unknown ? 'unknown' : 'failed', {
       errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : 'HUA_TASK_DEADLINE_EXCEEDED',
     })
@@ -703,6 +799,13 @@ declare module '@deepseek-ai/cordis' {
   interface Context { genTasks: GenTasks }
   interface Events {
     /**
+     * An unsettled task rejoined scheduling at startup.
+     * @mode emit
+     * @param id Local task ID.
+     * @param status Persisted state before reconciliation.
+     */
+    'hua/task/recovered'(id: GenTaskId, status: GenTaskStatus): void
+    /**
      * A task state transaction committed.
      * @mode emit
      * @param task Task projection after the transition.
@@ -728,11 +831,13 @@ export function apply(ctx: Context, config: Config): void {
     validate: draft => ctx.generation.validate(draft),
     estimate: task => ctx.generation.estimate(task),
     selectConnection: request => ctx.connections.select(request),
+    listConnections: kind => ctx.connections.list(kind),
     resolveRoute: (connection, taskId, token, signal) => ctx.generationRouteResolver.resolve(connection, taskId, token, signal),
     submit: (task, route) => ctx.generation.submit(task, route),
     resolveCaller: (format, model) => ctx.generation.callers.resolve(format, model),
     startJob: spec => ctx.jobs.start(spec),
     mediaStore: ctx.mediaStore,
+    recovered: (id, status) => { ctx.emit('hua/task/recovered', id, status) },
     emit: (event, task, previous) => { ctx.emit(event, task, previous) },
   })
   ctx.effect(() => () => { service.dispose() }, 'hua-gen-tasks.lifecycle')

@@ -6535,6 +6535,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'object', description: 'Stored media identity, content metadata and import purpose.' }],
   },
   {
+    name: 'hua/task/recovered',
+    mode: 'emit',
+    signature: '\'hua/task/recovered\'(id: GenTaskId, status: GenTaskStatus): void',
+    summary: 'An unsettled task rejoined scheduling at startup.',
+    description: 'An unsettled task rejoined scheduling at startup.',
+    parameters: [{ name: 'id', description: 'Local task ID.' }, { name: 'status', description: 'Persisted state before reconciliation.' }],
+  },
+  {
     name: 'hua/task/settled',
     mode: 'emit',
     signature: '\'hua/task/settled\'(task: GenTask, previousStatus?: GenTaskStatus): void',

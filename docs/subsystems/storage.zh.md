@@ -330,6 +330,24 @@ A media import committed. Listeners can refresh the library entry.
 
 Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
 
+<a id="huataskrecovered--emit"></a>
+
+#### `hua/task/recovered` — emit
+
+An unsettled task rejoined scheduling at startup.
+
+```ts cordis-catalog
+/**
+ * An unsettled task rejoined scheduling at startup.
+ * @mode emit
+ * @param id Local task ID.
+ * @param status Persisted state before reconciliation.
+ */
+'hua/task/recovered'(id: GenTaskId, status: GenTaskStatus): void
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/index.ts`](../../hua/packages/generation/gen-tasks/src/index.ts)
+
 <a id="huatasksettled--emit"></a>
 
 #### `hua/task/settled` — emit
