@@ -6511,6 +6511,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
   },
   {
+    name: 'hua/canvas/run-state',
+    mode: 'emit',
+    signature: '\'hua/canvas/run-state\'(view: FlowRunView): void',
+    summary: 'A run was created or its state changed after a successful commit.',
+    description: 'A run was created or its state changed after a successful commit.',
+    parameters: [{ name: 'view', description: 'committed snapshot including member states.' }],
+  },
+  {
+    name: 'hua/generation/connection-health',
+    mode: 'emit',
+    signature: '\'hua/generation/connection-health\'(event: ConnectionHealthEvent): void',
+    summary: 'The connection changed health state.',
+    description: 'The connection changed health state.',
+    parameters: [{ name: 'event', description: 'Connection identity, new state and optional generation error code.' }],
+  },
+  {
     name: 'hua/media/availability-changed',
     mode: 'emit',
     signature: '\'hua/media/availability-changed\'(id: MediaObjectId, state: Availability): void',
