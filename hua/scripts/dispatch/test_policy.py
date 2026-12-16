@@ -4,7 +4,7 @@ import unittest
 
 from policy import (agy_available, decision, limits, new_task, next_stage, priority,
                     ready, retry, timeout_reason)
-from worker import command, error_kind, usage
+from worker import command, error_kind, progress, unpack, usage
 
 
 class Policy(unittest.TestCase):
@@ -54,6 +54,12 @@ class Policy(unittest.TestCase):
         self.assertIsNone(decision(pr, "E3-id"))
         next_stage(self.job, "fix")
         self.assertEqual((self.job["slot"], self.job["pool"]), ("E1", "codex"))
+
+    def test_agy_progress(self):
+        step = dict(state="ACTIVE", tool_name="run_command",
+                    tool_info=dict(parameters=dict(CommandLine="git diff"), output="private"))
+        self.assertEqual(progress(unpack(dict(event="step_update", step_update=step))),
+                         "ACTIVE run_command git diff")
 
     def test_streams(self):
         self.assertFalse(agy_available("Gemini Models 0%\nGemini Models 95%"))

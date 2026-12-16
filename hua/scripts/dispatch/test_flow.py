@@ -38,9 +38,9 @@ touch "$HOME/pr"
 ''')
             script(home / "agy", r'''
 if [[ "$1" == usage ]]; then echo "Gemini Models 90%"; exit 0; fi
-echo '{"type":"init","conversation_id":"review-session"}'
-echo '{"type":"step_update","tool_name":"git","command":"git diff"}'
-echo '{"type":"result","status":"success","usage":{"total_tokens":5}}'
+echo '{"event":"init","conversation_id":"review-session","init":{"model":"test"}}'
+echo '{"event":"step_update","step_update":{"tool_name":"git","tool_info":{"parameters":{"CommandLine":"git diff"}}}}'
+echo '{"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":5}}}'
 touch "$HOME/approved"
 ''')
             script(home / "gh", r'''

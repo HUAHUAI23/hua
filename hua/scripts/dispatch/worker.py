@@ -27,6 +27,14 @@ def command(job):
             "-c", f"model_reasoning_effort={effort}", *([sid] if sid else []), prompt]
 
 
+def unpack(event):
+    """agy 用 event 指定同名载荷，init 的会话 ID 位于外层。"""
+    kind = event.get("event")
+    if kind in ("init", "step_update", "result") and isinstance(event.get(kind), dict):
+        return {**event, **event[kind], "type": kind}
+    return event
+
+
 def usage(event):
     data = event.get("usage") or event.get("token_usage") or event.get("stats") or {}
     return (data.get("total_tokens") or data.get("totalTokens") or
@@ -34,6 +42,11 @@ def usage(event):
 
 
 def progress(event):
+    if event.get("type") == "step_update":
+        params = (event.get("tool_info") or {}).get("parameters") or {}
+        command = params.get("CommandLine") or params.get("Path") if isinstance(params, dict) else ""
+        return " ".join(str(x) for x in (event.get("state"), event.get("tool_name") or
+                                         event.get("step_type"), command or event.get("command")) if x)
     item = event.get("item") or event.get("step") or event
     if not isinstance(item, dict):
         return str(item)
@@ -96,6 +109,7 @@ def execute(key):
                     event = None
                 if not isinstance(event, dict):
                     event = {"message": line.strip()}
+                event = unpack(event)
                 sid = event.get("thread_id") or event.get("conversation_id")
                 if not info["sid"] and isinstance(sid, str) and re.fullmatch(r"[\w.-]{1,128}", sid):
                     info["sid"] = sid
@@ -103,7 +117,7 @@ def execute(key):
                     print("会话", sid)
                 if event.get("type") in ("result", "turn.completed"):
                     info["tokens"] += usage(event)
-                    if event.get("status") in ("error", "failed"):
+                    if str(event.get("status")).lower() in ("error", "failed", "failure"):
                         info["error"] = info["error"] or "failed"
                 if info["error"] not in ("manual", "stopped", "host") and event.get("type") not in (
                         "item.completed", "item.started", "step_update"):
