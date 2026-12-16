@@ -331,11 +331,14 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(id)?.status).toBe('succeeded')
   })
 
-  it('does not contact another source if the resolved poll route changes', async () => {
+  it.each([
+    { source: 'cloud' as const, baseUrl: 'https://fake.invalid' },
+    { source: 'byok' as const, baseUrl: 'https://other.invalid' },
+  ])('rejects poll route drift to $source at $baseUrl before contacting the provider', async ({ source, baseUrl }) => {
     const poll = vi.fn()
     const { service, id, resolveRoute, selectConnection } = await remote({ poll })
     resolveRoute.mockImplementationOnce(async (connection, taskId, submissionToken, signal) => ({
-      connectionId: connection.id, source: 'cloud', format: connection.format, taskId, submissionToken, signal,
+      connectionId: connection.id, source, baseUrl, format: connection.format, taskId, submissionToken, signal,
       transport: { request: vi.fn() },
     }))
     await vi.advanceTimersByTimeAsync(10)
@@ -458,7 +461,7 @@ describe('@hua/gen-tasks', () => {
 
   it('stages inline image results through MED before persisting the download record', async () => {
     const bytes = await sharp({ create: { width: 3, height: 3, channels: 3, background: 'blue' } }).png().toBuffer()
-    const { service, env } = await fixture(async () => ({ status: 'succeeded', outputs: [{ url: 'data:image/png;base64,' + bytes.toString('base64') }] }))
+    const { service, env } = await fixture(async () => ({ status: 'succeeded', outputs: [{ url: '  data:image/png;base64,' + bytes.toString('base64') }] }))
     env.database.transaction(db => {
       db.exec("CREATE TRIGGER no_inline BEFORE UPDATE ON gen_tasks WHEN NEW.provider_result_json LIKE '%base64%' BEGIN SELECT RAISE(ABORT,'inline'); END")
     })
@@ -509,6 +512,8 @@ describe('@hua/gen-tasks', () => {
       expect(env.database.read(db => db.get("SELECT version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(1)
       await context.fiber.dispose()
       expect(env.database.read(db => db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='gen_tasks'")?.name)).toBe('gen_tasks')
+      env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)()
+      store.registerOwnerKind('task', 'local')()
     } finally { await context.fiber.dispose() }
   })
 

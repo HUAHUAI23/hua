@@ -39,7 +39,7 @@
       "path": "../../foundation/db"
     },
     {
-      "path": "../../../../packages/core/agent"
+      "path": "../../../../packages/core/session"
     },
     {
       "path": "../../../../packages/jobs/jobs"

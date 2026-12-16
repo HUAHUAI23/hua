@@ -1934,6 +1934,12 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../../../packages/core/session
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
@@ -1961,9 +1967,6 @@ importers:
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
-      zod:
-        specifier: 4.6.6
-        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -1974,9 +1977,6 @@ importers:
       '@deepseek-ai/dsh-agent-loop-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/agent-loop-testkit
-      '@deepseek-ai/dsh-jobs':
-        specifier: workspace:~
-        version: link:../../../../packages/jobs/jobs
       '@deepseek-ai/dsh-jobs-local':
         specifier: workspace:~
         version: link:../../../../packages/jobs/jobs-local

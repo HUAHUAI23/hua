@@ -464,7 +464,8 @@ export class GenTasksService implements GenTasks {
     const { connection, token } = attempt
     const route = await this.dependencies.resolveRoute(connection, id, token, signal)
     signal.throwIfAborted()
-    if (route.connectionId !== connection.id || route.source !== connection.source || route.format !== connection.format) {
+    if (route.connectionId !== connection.id || route.source !== connection.source || route.format !== connection.format
+      || (route.baseUrl !== undefined && route.baseUrl !== connection.baseUrl)) {
       throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
     }
     return route
@@ -629,14 +630,15 @@ export class GenTasksService implements GenTasks {
     const { signal } = attempt.controller
     // Inline output must pass through MED staging before the result can be persisted.
     for (const output of result.outputs ?? []) {
-      if (!output.url || !/^data:/i.test(output.url.trimStart())) {
+      const url = output.url?.trimStart()
+      if (!url || !/^data:/i.test(url)) {
         outputs.push(output)
         continue
       }
       try {
-        const header = /^data:([\w.+-]+\/[\w.+-]+);base64,/i.exec(output.url)
+        const header = /^data:([\w.+-]+\/[\w.+-]+);base64,/i.exec(url)
         if (!header?.[1]) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
-        const bytes = Buffer.from(output.url.slice(header[0].length), 'base64')
+        const bytes = Buffer.from(url.slice(header[0].length), 'base64')
         const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
         const media = await this.dependencies.mediaStore.importStream(stream, { purpose: 'generation_output', signal, mimeHint: header[1] })
         signal.throwIfAborted()
@@ -709,8 +711,8 @@ declare module '@deepseek-ai/cordis' {
 
 /** Install the persistent service and register TSK-owned local media references. */
 export function apply(ctx: Context, config: Config): void {
-  const migrations = ctx.huaDb.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
-  const ownerKind = ctx.mediaStore.registerOwnerKind('task', 'local')
+  ctx.effect(() => ctx.huaDb.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS), 'gen_tasks migrations')
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind('task', 'local'), 'gen_tasks media owner')
   const service = new GenTasksService({
     database: ctx.huaDb, config,
     validate: draft => ctx.generation.validate(draft),
@@ -723,10 +725,8 @@ export function apply(ctx: Context, config: Config): void {
     mediaStore: ctx.mediaStore,
     emit: (event, task, previous) => { ctx.emit(event, task, previous) },
   })
-  ctx.effect(() => {
-    ctx.provide('genTasks', service)
-    return () => { service.dispose(); ownerKind(); migrations() }
-  }, 'hua-gen-tasks.lifecycle')
+  ctx.effect(() => () => { service.dispose() }, 'hua-gen-tasks.lifecycle')
+  ctx.provide('genTasks', service)
 }
 
 function readTask(db: SqliteSession, id: string): GenTask | undefined {
@@ -812,13 +812,14 @@ function providerTask({ validated }: Attempt) {
 }
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
   return new Promise(resolve => {
     const finish = () => {
       clearTimeout(timer)
       signal.removeEventListener('abort', finish)
       resolve()
     }
-    const timer = setTimeout(finish, ms)
+    const timer = setTimeout(finish, Math.max(0, ms))
     signal.addEventListener('abort', finish, { once: true })
   })
 }
