@@ -35,6 +35,7 @@
     "@hua/tool-media": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/generation-google-genai": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
     "@hua/generation-volcengine-ark": "workspace:~",
     "@hua/generation-route": "workspace:~",

@@ -107,6 +107,9 @@
     - id: hua-connections
       name: '@hua/connections'
 
+    - id: hua-generation-google-genai
+      name: '@hua/generation-google-genai'
+
     - id: hua-generation-openai-images
       name: '@hua/generation-openai-images'
 
