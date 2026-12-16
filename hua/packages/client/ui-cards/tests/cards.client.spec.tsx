@@ -74,7 +74,7 @@ it.each([
 ] as const)('explains %s without submitting an undo', async (value, reason) => {
   const { actions, props } = fixture()
   actions.canUndo.mockResolvedValueOnce({ ok: true, value })
-  const view = render(<Card {...props as ComponentProps<typeof Card>} t={key => zh[key]} />)
+  const view = render(<Card {...props as ComponentProps<typeof Card>} t={(key: keyof typeof zh) => zh[key]} />)
   await view.findByText(reason)
   const undo = view.getByRole('button', { name: zh.undo })
   expect(undo.hasAttribute('disabled')).toBe(true)
@@ -106,11 +106,12 @@ it('only opens the recorded destination after the host confirms both canvas and 
   const canUndoAgentCall = vi.fn(async () => ({ ok: true, value: 'available' }))
   const undoAgentCall = vi.fn(async () => ({ ok: true, value: 'undone' }))
   const events = new Map<string, (id?: string) => void>()
-  const register = vi.fn()
+  type Slot = { key: string; inject(): Pick<ComponentProps<typeof Card>, 'actions'> }
+  const register = vi.fn<(slot: Slot) => void>()
   const ctx = {
     emit, on: (name: string, fn: () => void) => events.set(name, fn),
     remote: { canvas: { hasNode, canUndoAgentCall, undoAgentCall } },
-    effect: vi.fn(), slots: { inject: (_name: string, run: () => void) => run(), register },
+    effect: vi.fn(), slots: { inject: (_name: string, run: () => void) => { run() }, register },
   }
   apply(Object.assign(new Context(), ctx))
   const slot = register.mock.calls.find(([entry]) => entry.key === props.toolName)![0]
@@ -152,7 +153,7 @@ it('reconstructs compact cards from paired Session calls and results without wri
     }],
   ] as const
   const session = JSON.stringify(records.map(([name, meta], index) => ({
-    call: { name, callId: 'call-' + index, arguments: JSON.stringify(name === 'canvas_update_node'
+    call: { name, callId: 'call-' + String(index), arguments: JSON.stringify(name === 'canvas_update_node'
       ? { nodeId: id, patch: { nodeType: 'text', title: 'Daybreak' } } : {}) },
     result: { meta: { presentationMeta: { ...meta, canvasId, version: 1, seq: index + 1 } },
       content: [{ type: 'text', text: 'private node JSON' }] },
@@ -162,7 +163,7 @@ it('reconstructs compact cards from paired Session calls and results without wri
     const view = render(<>{Array.from(JSON.parse(session) as {
       call: { name: string; callId: string; arguments: string }; result: object
     }[], ({ call, result }) => {
-      const block = { ...result, args: { value: (key: string) => JSON.parse(call.arguments)[key] } }
+      const block = { ...result, args: { value: (key: string) => (JSON.parse(call.arguments) as Record<string, unknown>)[key] } }
       const input = { ...props, callId: call.callId, toolName: call.name, block }
       return <Card key={call.callId} {...input as ComponentProps<typeof Card>} />
     })}</>)

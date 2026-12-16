@@ -69,14 +69,14 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
   if (meta.schema === 'hua.canvas.read.v1') return <details className={css.card}>
     <summary>{agent}{t('read')} · {meta.totalNodes === 1 ? t('oneNode') : t('count').replace('{count}', String(meta.totalNodes))}</summary>
     {meta.nodes.length === 0 && <small>{t('empty')}</small>}
-    {meta.nodes.map(node => row(node.id, node.title, t(node.type)))}
+    {meta.nodes.map(node => row(node.id, node.title, t(node.type === 'text' ? 'textNode' : node.type)))}
     {failure}
   </details>
   const added = meta.schema === 'hua.canvas.nodes-added.v1'
   return <section className={css.card}>
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       {agent}</header>
-    {added ? meta.nodes.map(node => row(node.id, node.title, t(node.type)))
+    {added ? meta.nodes.map(node => row(node.id, node.title, t('textNode')))
       : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => t(field)).join(' · '))}
     {failure}
     <Undo canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />
