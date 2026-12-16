@@ -1,14 +1,13 @@
 import { ReadableStream } from 'node:stream/web'
-import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
-import { TaskOriginSchema, ConnectionIdSchema, ModelKeySchema, CanvasIdSchema, NodeIdSchema } from '@hua/contracts'
+import { TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
-import { HuaDatabase } from '@hua/db'
+import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
@@ -17,15 +16,6 @@ import type { ModelCaller, ProviderPoll, ProviderStart } from '@hua/provider-cal
 import type { ConnectionRoute, ValidatedGeneration } from '@hua/generation'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
 import * as genTasksPlugin from '../src/index.ts'
-
-const model = ModelKeySchema.parse('image/test/demo')
-const connectionId = ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002')
-const origin = {
-  kind: 'canvas_node' as const,
-  canvasId: CanvasIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003'),
-  nodeId: NodeIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b004'),
-  initiator: { author: 'person' as const },
-}
 
 describe('@hua/gen-tasks', () => {
   let cleanup: (() => Promise<void>) | undefined
@@ -46,10 +36,10 @@ describe('@hua/gen-tasks', () => {
     const routeCalls: AbortSignal[] = []
     const deps: GenTaskDependencies = {
       database: env.database,
-      validate: draft => ({ model: draft.model, kind: 'image', params: {}, media: [], config: {}, parsedConfig: {}, mode: 'sync', pricingInput: {} }),
+      validate,
       estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
-      selectConnection: () => ({ id: connectionId, kind: 'image', source: 'byok', upstream: 'fake', format: 'fake', baseUrl: 'https://fake.invalid', models: [String(model)], weight: 1, enabled: true, health: 'healthy', healthScore: 1 }),
-      listConnections: kind => [deps.selectConnection({ kind, model, source: 'byok' })],
+      selectConnection: () => binding,
+      listConnections: () => [binding],
       resolveRoute: async (connection, taskId, submissionToken, signal) => {
         routeCalls.push(signal)
         return { taskId, submissionToken, connectionId: connection.id, source: connection.source, format: connection.format, transport: { request: async () => new Response('{}') }, signal }
@@ -481,7 +471,7 @@ describe('@hua/gen-tasks', () => {
     expect(env.database.read(db => db.all("SELECT * FROM media_runtime_refs WHERE owner_kind='task'"))).toHaveLength(1)
     expect(service.get(task.id)?.resources[0]?.mediaId).toBe(media.id)
     env.database.close()
-    const reopened = HuaDatabase.open({ path: env.databasePath, backupDirectory: join(env.home, 'backups'), backupRetention: 7, busyTimeoutMs: 5_000, backupCheckIntervalMs: 60_000 })
+    const reopened = reopen(env.databasePath, env.home)
     try {
       reopened.registerMigrations('media', MEDIA_MIGRATIONS)
       reopened.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
