@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { CredentialsController } from '@deepseek-ai/dsh-api-settings-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -34,8 +35,8 @@ const { safeStorage, keyring, electron } = await vi.hoisted(async () => {
   const electron = createRequire(new URL('../../../../../apps/desktop/package.json', import.meta.url)).resolve('electron')
   const keyring = new Map<string, string>()
   const safeStorage = {
-    isEncryptionAvailable: vi.fn(() => true),
-    getSelectedStorageBackend: vi.fn(() => 'kwallet5' as const),
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'kwallet5' as const,
     encryptString(value: string) {
       const handle = randomUUID()
       keyring.set(handle, value)
@@ -207,4 +208,27 @@ it('keeps BYOK and rotated desktop tokens out of files, SQLite, Session events, 
   assertRedacted('Structured logs', logs, secrets)
   assertRedacted('Renderer Remote', replies, secrets)
   await checkFiles(home, secrets)
+})
+
+it('rejects writes without a keyring and never substitutes an environment key or plaintext file', async () => {
+  const { ctx, home, logs, platform, remote } = await desktop()
+  const ref = 'HUA_IMAGE_KEY'
+  const key = randomUUID()
+  const token = randomUUID()
+  const ambient = randomUUID()
+  vi.stubEnv(ref, ambient)
+  vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(false)
+  const write = remote.set(ref, key)
+  await expect(write).rejects.toMatchObject({ code: 'credential/rejected' })
+  await expect(platform.writeRefreshToken(token)).rejects.toThrow('secure storage is unavailable')
+  await ctx.plugin(account, { apiBaseUrl: 'https://account.test' })
+  await vi.waitFor(() => { expect(ctx.huaAccount.state()).toMatchObject({ phase: 'error', error: 'keychain' }) })
+  const preview = await remote.describe([ref])
+  expect(preview[ref]?.configured).toBe(false)
+  expect(await ctx.credentials.resolve(credentialRef(ref))).toBeUndefined()
+  const secrets = [key, token, ambient]
+  assertRedacted('Keyring failure', [await write.catch(error => error), preview, ctx.huaAccount.state(), logs], secrets)
+  const files = await checkFiles(home, secrets)
+  expect(files).not.toContain('credentials.enc')
+  expect(files).not.toContain('account-refresh-token.enc')
 })
