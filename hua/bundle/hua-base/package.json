@@ -31,6 +31,7 @@
     "@hua/tool-canvas": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/generation-openai-images": "workspace:~",
     "@hua/generation-route": "workspace:~",
     "@hua/model-catalog": "workspace:~",
     "@hua/connections": "workspace:~"

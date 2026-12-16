@@ -92,6 +92,9 @@
     - id: hua-connections
       name: '@hua/connections'
 
+    - id: hua-generation-openai-images
+      name: '@hua/generation-openai-images'
+
     - id: hua-generation-route
       name: '@hua/generation-route'
 

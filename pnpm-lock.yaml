@@ -1450,6 +1450,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../packages/generation/generation
+      '@hua/generation-openai-images':
+        specifier: workspace:~
+        version: link:../../packages/generation/generation-openai-images
       '@hua/generation-route':
         specifier: workspace:~
         version: link:../../packages/generation/generation-route
@@ -1747,6 +1750,9 @@ importers:
 
   hua/packages/client/ui-canvas:
     dependencies:
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
@@ -1756,15 +1762,27 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
       '@xyflow/react':
         specifier: 12.10.0
         version: 12.10.0(@types/react@19.3.2)(immer@10.2.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       yjs:
         specifier: 13.6.27
         version: 13.6.27
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -1778,9 +1796,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots
-      '@deepseek-ai/dsh-typert-protocol':
-        specifier: workspace:^
-        version: link:../../../../packages/typert/protocol
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
