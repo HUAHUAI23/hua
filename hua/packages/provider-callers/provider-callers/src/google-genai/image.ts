@@ -202,9 +202,6 @@ function requestBody(task: ProviderTask, model: GoogleImageModel): JsonRecord {
 
 async function submit(task: ProviderTask, context: ProviderCallContext, model: GoogleImageModel): Promise<ProviderStart> {
   assertNotCancelled(context.signal)
-  if (context.source !== 'byok' && context.source !== 'cloud') {
-    throw new ProviderCallerError('Google GenAI connection is unavailable', 'HUA_GEN_CONNECTION_MISSING')
-  }
   if (task.mode !== 'sync' || task.model !== model) {
     throw new ProviderCallerError('Google GenAI caller received an unsupported task', 'HUA_GEN_UNSUPPORTED')
   }
@@ -272,14 +269,18 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
   if (outputs.length === 0) {
     const promptFeedback = isRecord(record.promptFeedback) ? record.promptFeedback : undefined
     const blockReason = sanitizeProviderCode(promptFeedback?.blockReason)
-    const safetyFiltered = blockReason !== undefined || (Array.isArray(record.candidates)
-      && record.candidates.some(candidate => isRecord(candidate) && candidate.finishReason === 'SAFETY'))
+    const safetyCandidate = Array.isArray(record.candidates)
+      && record.candidates.some(candidate => isRecord(candidate) && candidate.finishReason === 'SAFETY')
+    const safetyImage = Array.isArray(record.predictions)
+      && record.predictions.some(prediction => isRecord(prediction) && typeof prediction.raiFilteredReason === 'string')
+    const safetyFiltered = blockReason !== undefined || safetyCandidate || safetyImage
+    const safetyCode = blockReason ?? (safetyCandidate || safetyImage ? 'SAFETY' : undefined)
     throw providerFailure(
       safetyFiltered ? 'Google GenAI blocked the image request' : 'Google GenAI returned no valid image output',
       'HUA_GEN_PROVIDER_FAILED',
       {
         statusCode: response.status,
-        ...(blockReason === undefined ? {} : { providerCode: blockReason }),
+        ...(safetyCode === undefined ? {} : { providerCode: safetyCode }),
         ...(requestId === undefined ? {} : { requestId }),
       },
     )
