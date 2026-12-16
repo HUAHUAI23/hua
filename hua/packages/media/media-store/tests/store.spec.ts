@@ -308,3 +308,27 @@ it('aborts the last subscriber, never publishes a failed video frame and retries
   expect(await service.derive(source.id, request)).toMatchObject({ width: 23, height: 17 })
   expect(database.read(tx => tx.all('SELECT status FROM media_derivations'))).toEqual([{ status: 'ready' }])
 })
+
+it('limits active frame extraction and advances the queue after a deadline', async () => {
+  const { home, database, bytes } = await fixture()
+  const thumbnail = vi.fn((_path: string, signal: AbortSignal) => new Promise<Uint8Array>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+  const store = new Store(database, home, Config({ deriveConcurrency: 1, deriveTimeoutMs: 250 }), {
+    async probe() {
+      return { format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 23, height: 17 }] }
+    },
+    thumbnail,
+  })
+  const a = await store.importStream(stream(Buffer.from('0000ftypmp42A')), upload)
+  const b = await store.importStream(stream(Buffer.from('0000ftypmp42B')), upload)
+  const service = new Derivatives(store, vi.fn())
+  const first = service.derive(a.id, { kind: 'thumb' })
+  thumbnail.mockResolvedValueOnce(bytes)
+  const second = service.derive(b.id, { kind: 'thumb' })
+  expect(thumbnail).toHaveBeenCalledOnce()
+  await expect(first).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
+  await expect(second).resolves.toMatchObject({ mediaId: b.id })
+  expect(thumbnail).toHaveBeenCalledTimes(2)
+  await service.dispose()
+})

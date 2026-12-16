@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { unlink, writeFile } from 'node:fs/promises'
+import { truncate, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
@@ -12,6 +12,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { forwardWebRequest } from '../../../../../apps/desktop/src/web-document.ts'
 import * as Media from '../src/index.ts'
 import { mediaRoute } from '../src/route.ts'
+import { Store } from '../src/store.ts'
 
 async function fixture(video = false) {
   const env = await createTestEnvironment()
@@ -43,7 +44,7 @@ async function fixture(video = false) {
   const path = ctx.mediaStore.urlFor(object.id)
   const get = (headers: Record<string, string> = {}, method = 'GET', target = path) =>
     fetch(origin + target, { method, headers: { cookie, ...headers } })
-  return { ctx, data, object, origin, path, cookie, get }
+  return { ctx, data, object, origin, path, cookie, get, file }
 }
 
 it('forwards a Desktop video range through Host source checks and private Cookie authentication', async () => {
@@ -134,4 +135,18 @@ it('serves only known IDs and revisions with separate thumbnail cache validators
   await unlink(ctx.mediaStore.pathFor(object.id))
   expect((await get()).status).toBe(404)
   expect((await get({}, 'HEAD', url)).status).toBe(404)
+})
+
+it('aborts the bounded original read when the HTTP client stops consuming a range', async () => {
+  const { ctx, get, file } = await fixture(true)
+  // The response must exceed the socket buffers so the server is still reading on disconnect.
+  await truncate(file, 16 * 1024 * 1024)
+  const large = await ctx.mediaStore.importFile(file, { purpose: 'upload' })
+  const open = vi.spyOn(Store.prototype, 'open')
+  onTestFinished(() => { open.mockRestore() })
+  const response = await get({ range: 'bytes=32-' }, 'GET', ctx.mediaStore.urlFor(large.id))
+  expect(response.status).toBe(206)
+  expect(open).toHaveBeenCalledWith(large.id, { start: 32, end: large.bytes - 1 }, expect.any(AbortSignal))
+  await response.body?.cancel()
+  await vi.waitFor(() => expect(open.mock.calls[0]?.[2]?.aborted).toBe(true))
 })
