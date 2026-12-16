@@ -5,6 +5,7 @@ import { newMediaObjectId } from '@hua/ids'
 import type { GenTask } from '@hua/gen-tasks'
 import { createTestEnvironment } from '@hua/test-support'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { Receipts } from '../../../generation/gen-tasks/src/receipts.ts'
 import { model, origin } from '../../../generation/gen-tasks/tests/fixture.ts'
 import * as wake from '../src/index.ts'
 import { migrate, session, settle } from './fixture.ts'
@@ -28,10 +29,12 @@ async function fixture(status: 'running' | 'idle') {
   ctx.provide('agents', { list: () => [], get: () => agent, withoutInitiator: (run: () => Promise<void>) => run() })
   ctx.provide('sessions', { flush })
   ctx.provide('sessionController', { resolveAgent })
-  ctx.provide('huaDb', env.database)
   const mediaId = newMediaObjectId()
   const tasks = new Map<string, GenTask>()
-  ctx.provide('genTasks', { get: (id: string) => tasks.get(id) })
+  ctx.provide('genTasks', {
+    get: (id: string) => tasks.get(id),
+    deliveryReceipts: (leaseMs: number) => new Receipts(env.database, leaseMs),
+  })
   await ctx.plugin(wake)
   function publish(status: 'unknown' | 'succeeded') {
     const notice = settle(env.database, status)

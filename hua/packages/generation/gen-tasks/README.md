@@ -15,3 +15,5 @@ submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原�
 Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库只记录连接 ID 和来源。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
 
 只有任务发起 Agent 的 Session 能通过 `attachJob` 绑定 Job，个人任务不能绑定。任务运行期间复用 Job，进入结算状态后释放监听。显式重试后需重新绑定。显式调用 `ctx.jobs.kill` 会请求取消任务，取消成功对应 `killed`。LocalJobRegistry 卸载 Agent 或 jobs 服务时传入的 `owner disposed` 和 `jobs service disposed` 只结束监听。持久任务继续运行，结算后照常写入待投递收据。
+
+`ctx.genTasks.deliveryReceipts(leaseMs)` 提供通知收据的扫描、按会话领取、续租和确认操作。每批收据使用独立的租约令牌，过期接管后旧令牌不能写回。只有投递方确认 Session 刷盘成功后才写入送达时间。

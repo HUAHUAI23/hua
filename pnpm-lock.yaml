@@ -1651,18 +1651,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
-      '@hua/contracts':
-        specifier: workspace:~
-        version: link:../../foundation/contracts
-      '@hua/db':
-        specifier: workspace:~
-        version: link:../../foundation/db
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
-      '@hua/ids':
-        specifier: workspace:~
-        version: link:../../foundation/ids
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -1682,6 +1673,15 @@ importers:
       '@deepseek-ai/dsh-typert-registry':
         specifier: workspace:^
         version: link:../../../../packages/typert/registry
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
       '@hua/test-support':
         specifier: workspace:~
         version: link:../../test-support/test-support

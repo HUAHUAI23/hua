@@ -6,15 +6,18 @@ import type { HuaDb } from '@hua/db'
 import type { GenTaskId } from '@hua/ids'
 
 /** 一次任务状态通知的持久键。 */
-export interface Notice {
+export interface TaskNotice {
   readonly taskId: GenTaskId
   readonly statusVersion: number
 }
 
 interface Lease {
   readonly owner: string
-  readonly notices: readonly Notice[]
+  readonly notices: readonly TaskNotice[]
 }
+
+/** 投递方可用的收据操作，租约仅覆盖本次领取的状态版本。 */
+export type DeliveryReceipts = Pick<Receipts, 'scan' | 'claim' | 'renew' | 'finish'>
 
 /** 扫描和领取使用同一到期条件，未到期的租约留给原持有人。 */
 export class Receipts {

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { createTestEnvironment } from '@hua/test-support'
 import { reopen } from '../../../generation/gen-tasks/tests/fixture.ts'
-import { Receipts } from '../src/receipts.ts'
+import { Receipts } from '../../../generation/gen-tasks/src/receipts.ts'
 import { migrate, session, settle } from './fixture.ts'
 
 it('serializes competing writers and rejects late confirmation after takeover', async () => {

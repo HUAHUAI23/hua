@@ -13,9 +13,6 @@
     { "path": "../../../../packages/jobs/jobs" },
     { "path": "../../../../packages/llm/llm" },
     { "path": "../../../../packages/core/session" },
-    { "path": "../../foundation/contracts" },
-    { "path": "../../foundation/db" },
-    { "path": "../../foundation/ids" },
     { "path": "../../generation/gen-tasks" }
   ]
 }

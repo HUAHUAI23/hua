@@ -20,10 +20,7 @@
     "@deepseek-ai/dsh-llm": "workspace:^",
     "@deepseek-ai/dsh-session": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@hua/contracts": "workspace:~",
-    "@hua/db": "workspace:~",
-    "@hua/gen-tasks": "workspace:~",
-    "@hua/ids": "workspace:~"
+    "@hua/gen-tasks": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -32,6 +29,9 @@
     "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:^",
     "@deepseek-ai/dsh-tool-jobs": "workspace:^",
     "@deepseek-ai/dsh-typert-registry": "workspace:^",
+    "@hua/contracts": "workspace:~",
+    "@hua/db": "workspace:~",
+    "@hua/ids": "workspace:~",
     "@hua/test-support": "workspace:~"
   }
 }

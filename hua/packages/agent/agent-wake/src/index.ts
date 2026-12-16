@@ -6,8 +6,7 @@ import type { JobView } from '@deepseek-ai/dsh-jobs'
 import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
-import type { GenTasks } from '@hua/gen-tasks'
-import { Receipts, type Notice } from './receipts.ts'
+import type { GenTasks, TaskNotice as Notice } from '@hua/gen-tasks'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -17,7 +16,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 /** Host 插件依赖。genTasks 可用时，任务表迁移已完成。 */
 export const name = 'hua-agent-wake'
-export const inject = ['huaDb', 'genTasks', 'jobs', 'agents', 'sessionController', 'sessions']
+export const inject = ['genTasks', 'jobs', 'agents', 'sessionController', 'sessions']
 
 /** 投递租约和写入方占用时的重查间隔，单位为毫秒。 */
 export const Config = Schema.object({
@@ -72,7 +71,7 @@ function describe(tasks: GenTasks, session: SessionId, notice: Notice): string {
  * @param config - 经校验的投递配置。
  */
 export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
-  const receipts = new Receipts(ctx.huaDb, config.leaseMs)
+  const receipts = ctx.genTasks.deliveryReceipts(config.leaseMs)
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let scheduled = Infinity
