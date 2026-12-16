@@ -6535,6 +6535,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'object', description: 'Stored media identity, content metadata and import purpose.' }],
   },
   {
+    name: 'hua/task/settled',
+    mode: 'emit',
+    signature: '\'hua/task/settled\'(task: GenTask, previousStatus?: GenTaskStatus): void',
+    summary: 'A task settled into success, failure, cancellation, or an unknown provider outcome.',
+    description: 'A task settled into success, failure, cancellation, or an unknown provider outcome.',
+    parameters: [{ name: 'task', description: 'Settled task projection.' }, { name: 'previousStatus', description: 'Prior state, if any.' }],
+  },
+  {
+    name: 'hua/task/updated',
+    mode: 'emit',
+    signature: '\'hua/task/updated\'(task: GenTask, previousStatus?: GenTaskStatus): void',
+    summary: 'A task state transaction committed.',
+    description: 'A task state transaction committed.',
+    parameters: [{ name: 'task', description: 'Task projection after the transition.' }, { name: 'previousStatus', description: 'Prior state, if any.' }],
+  },
+  {
     name: 'im/activity',
     mode: 'emit',
     signature: '\'im/activity\'(activity: ImActivity, change: ImActivityChange): void',

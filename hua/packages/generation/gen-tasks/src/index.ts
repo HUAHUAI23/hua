@@ -702,9 +702,19 @@ declare module '@deepseek-ai/dsh-jobs' {
 declare module '@deepseek-ai/cordis' {
   interface Context { genTasks: GenTasks }
   interface Events {
-    /** A task state transaction committed. @mode emit @param task Task projection after the transition. @param previousStatus Prior state, if any. */
+    /**
+     * A task state transaction committed.
+     * @mode emit
+     * @param task Task projection after the transition.
+     * @param previousStatus Prior state, if any.
+     */
     'hua/task/updated'(task: GenTask, previousStatus?: GenTaskStatus): void
-    /** A task settled into success, failure, cancellation, or an unknown provider outcome. @mode emit @param task Settled task projection. @param previousStatus Prior state. */
+    /**
+     * A task settled into success, failure, cancellation, or an unknown provider outcome.
+     * @mode emit
+     * @param task Settled task projection.
+     * @param previousStatus Prior state, if any.
+     */
     'hua/task/settled'(task: GenTask, previousStatus?: GenTaskStatus): void
   }
 }

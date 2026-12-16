@@ -1243,6 +1243,8 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   Availability: 'hua/packages/media/media-store/README.md',
   DerivedEvent: 'hua/packages/media/media-store/README.md',
+  GenTask: 'hua/packages/generation/gen-tasks/README.md',
+  GenTaskStatus: 'hua/packages/foundation/contracts/README.md',
   MediaObject: 'hua/packages/media/media-store/README.md',
   MediaObjectId: 'hua/packages/foundation/ids/README.md',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',
