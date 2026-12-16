@@ -79,6 +79,29 @@ it('shares normalized requests, isolates subscribers and repairs a damaged batch
   expect(database.read(db => db.all('SELECT * FROM media_derivations'))).toHaveLength(1)
 })
 
+it('isolates damaged persisted times and restores them on an explicit retry', async () => {
+  const { service, id, database, run } = await synthetic()
+  const request = { kind: 'frames', timesMs: [500] } as const
+  const original = await service.derive(id, request)
+  for (const times of ['[900]', '{']) {
+    database.transaction(tx => tx.run('UPDATE media_derivations SET times_ms=?', [times]))
+    run.mockClear()
+    await service.recover()
+    expect(run).not.toHaveBeenCalled()
+    expect(service.get(original.id)).toMatchObject({ status: 'failed', outputSha256: null })
+    expect(await service.derive(id, request)).toEqual(original)
+    await service.recover()
+    expect(service.get(original.id)).toMatchObject({ status: 'ready' })
+    expect(run).toHaveBeenCalledOnce()
+  }
+})
+
+it('rejects a batch larger than the total PNG byte budget without publishing a prefix', async () => {
+  const { service, id, folder } = await synthetic({ maxFrameBytes: 1 })
+  await expect(service.derive(id, { kind: 'frames', timesMs: [0, 500] })).rejects.toMatchObject(failed)
+  expect(await readdir(folder)).toEqual([])
+})
+
 it('rejects out-of-range times, excessive counts and duration before spawning', async () => {
   const { id, service, run } = await synthetic({ maxFrames: 2 })
   await expect(service.derive(id, { kind: 'frames', timesMs: [2000] })).rejects.toMatchObject(failed)

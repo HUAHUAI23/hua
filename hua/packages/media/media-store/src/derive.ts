@@ -5,8 +5,9 @@ import type { Store } from './store.ts'
 import { VIDEO_REV } from '@hua/media-derive'
 import { paramsHash } from './thumbnail.ts'
 import { resolveRecipe, type DeriveRequest, type Recipe, type Output } from './recipes.ts'
-export type { DeriveRequest } from './recipes.ts'
 import { MediaError, THUMB_REV, type MediaMetadata, type MediaObject } from './types.ts'
+
+export type { DeriveRequest } from './recipes.ts'
 
 const derivationId = z.uuidv7().brand<'DerivationId'>()
 const record = z.object({
@@ -15,8 +16,8 @@ const record = z.object({
   outputSha256: z.string().nullable(), errorCode: z.string().nullable(),
 })
 type RecordRow = z.output<typeof record>
-const select = `SELECT id, media_id AS mediaId, kind, status, output_sha256 AS outputSha256, error_code AS errorCode
-  , times_ms AS timesMs, params_hash AS paramsHash, generator_version AS generatorVersion FROM media_derivations`
+const select = `SELECT id, media_id AS mediaId, kind, status, output_sha256 AS outputSha256, error_code AS errorCode,
+  times_ms AS timesMs, params_hash AS paramsHash FROM media_derivations`
 const current = `((kind='thumb' AND params_hash=? AND generator_version=?)
   OR (kind IN ('poster','tail_frame','frames') AND generator_version=?))`
 const versions = [paramsHash, THUMB_REV, VIDEO_REV]
@@ -69,11 +70,23 @@ export class Derivatives implements MediaDerive {
       WHERE status='running' AND ${current}`, [Date.now(), ...versions]))
     const rows = db.read(tx => tx.all(select + " WHERE status IN ('pending','ready') AND " + current, versions))
     for (const row of rows) {
-      const { mediaId, kind } = record.parse(row)
+      const { id, mediaId, kind } = record.parse(row)
+      const object = this.store.get(mediaId)
+      if (!object) continue
+      let request: DeriveRequest
       try {
-        const request: DeriveRequest = kind === 'frames'
+        request = kind === 'frames'
           ? { kind, timesMs: z.array(z.int()).parse(JSON.parse(z.string().parse(row.timesMs))) }
           : { kind }
+        if (resolveRecipe(this.store, object, request).paramsHash !== row.paramsHash) throw failed()
+      } catch (error) {
+        // Untrusted local parameters must never schedule a different recipe on startup.
+        if (!(error instanceof SyntaxError || error instanceof z.ZodError || error instanceof RangeError
+          || error instanceof MediaError)) throw error
+        this.markFailed(id, mediaId, kind, failed())
+        continue
+      }
+      try {
         await this.derive(mediaId, request)
       } catch (error) {
         // Missing originals stay unavailable. Failed jobs retain their retryable status.
@@ -141,6 +154,12 @@ export class Derivatives implements MediaDerive {
     }
   }
 
+  private markFailed(id: DerivationId, mediaId: MediaObjectId, kind: Recipe['kind'], reason: MediaError) {
+    this.store.database.transaction(tx => tx.run(`UPDATE media_derivations SET status='failed', error_code=?,
+      output_sha256=NULL, updated_at=? WHERE id=?`, [reason.code, Date.now(), id]))
+    this.notify({ id, mediaId, kind, status: 'failed', errorCode: reason.code })
+  }
+
   private async produce(object: MediaObject, recipe: Recipe, signal: AbortSignal): Promise<MediaDerivative> {
     const db = this.store.database
     const mediaId = object.id
@@ -158,15 +177,14 @@ export class Derivatives implements MediaDerive {
     db.transaction(tx => tx.run(`INSERT INTO media_derivations
       (id,media_id,kind,params_hash,generator_version,times_ms,status,created_at,updated_at)
       VALUES(?,?,?,?,?,?,'running',?,?) ON CONFLICT(id) DO UPDATE SET
-      status='running', error_code=NULL, output_sha256=NULL, updated_at=excluded.updated_at`, [id, ...key, kind === 'frames' ? JSON.stringify(timesMs) : null, now, now]))
+      status='running', times_ms=excluded.times_ms, error_code=NULL, output_sha256=NULL, updated_at=excluded.updated_at`,
+      [id, ...key, kind === 'frames' ? JSON.stringify(timesMs) : null, now, now]))
     let result: Output
     try {
       result = await recipe.generate(signal)
     } catch (error) {
       const reason = error instanceof MediaError ? error : failed()
-      db.transaction(tx => tx.run(`UPDATE media_derivations SET status='failed', error_code=?, updated_at=? WHERE id=?`,
-        [reason.code, Date.now(), id]))
-      this.notify({ id, mediaId, kind, status: 'failed', errorCode: reason.code })
+      this.markFailed(id, mediaId, kind, reason)
       throw reason
     }
     db.transaction(tx => tx.run(`UPDATE media_derivations SET status='ready', output_sha256=?, updated_at=? WHERE id=?`,
