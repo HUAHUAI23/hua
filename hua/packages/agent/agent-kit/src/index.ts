@@ -1,0 +1,157 @@
+/** Hua tool declarations, scoped metadata and spend approval on the Host. */
+
+import { Service, type Context } from '@deepseek-ai/cordis'
+import type { ScopeKey } from '@deepseek-ai/dsh-scope'
+import { defineTool, ToolArgsError, validateArgs } from '@deepseek-ai/dsh-tools'
+import type {
+  DefineToolOptions, InferArgs, ParameterSchemaSpec, PreToolDecision,
+  ToolDefinition, ToolExecution, ValueSchemaSpec,
+} from '@deepseek-ai/dsh-tools'
+import type { CostEstimate } from '@hua/generation'
+
+/** Host-only metadata shared by tool policy and preset assembly. */
+export type HuaToolMetadata<Args = unknown> = {
+  readonly kind: 'instant' | 'job'
+  readonly requires?: readonly string[]
+  readonly produces?: readonly string[]
+} & (
+  | { readonly sideEffect: 'read' | 'draft' }
+  | { readonly sideEffect: 'spend'; readonly estimate: (args: Args, exec: ToolExecution) => Promise<CostEstimate> }
+)
+
+/** The metadata travels with the exact definition selected for dispatch. */
+export interface HuaToolDefinition extends ToolDefinition {
+  readonly hua: HuaToolMetadata
+}
+
+/**
+ * Define a tool with the same argument schema for estimation and execution.
+ * @param options - Harness definition plus its Hua metadata.
+ * @returns A scoped registration candidate with a validated estimate callback.
+ */
+export function defineHuaTool<const S extends ParameterSchemaSpec, const O extends ValueSchemaSpec>(
+  options: DefineToolOptions<S, O> & { readonly hua: HuaToolMetadata<InferArgs<S>> },
+): HuaToolDefinition {
+  const { hua, parameters } = options
+  const tool = defineTool<S, O>(options)
+  if (hua.sideEffect !== 'spend') return { ...tool, hua }
+  return {
+    ...tool,
+    hua: {
+      ...hua,
+      async estimate(args, exec) {
+        const violations = validateArgs(parameters, args)
+        if (violations.length) throw new ToolArgsError(violations)
+        return hua.estimate(args as InferArgs<S>, exec)
+      },
+    },
+  }
+}
+
+/**
+ * Render a concise model-facing summary without serializing result metadata.
+ * @param summary - Public tool result text.
+ * @returns Native text content for an output renderer.
+ */
+export function huaToolText(summary: string): { type: 'text'; text: string }[] {
+  return [{ type: 'text', text: summary }]
+}
+
+function isHuaTool(tool: ToolDefinition | undefined): tool is HuaToolDefinition {
+  return tool !== undefined && 'hua' in tool
+}
+
+/** Metadata view over the Harness registry, sharing its scope, shadowing and lifetime. */
+export class HuaToolRegistry extends Service {
+  constructor(ctx: Context) {
+    super(ctx, 'huaTools')
+  }
+
+  /**
+   * @param tool - Tool contributed by the calling plugin or Agent.
+   * @returns Disposer removing both the tool and its metadata.
+   */
+  register(tool: HuaToolDefinition): () => void {
+    return this.ctx.tools.register(tool)
+  }
+
+  /**
+   * @param name - Model-facing tool name.
+   * @param scope - Agent whose visible tools to inspect.
+   * @returns Metadata for the visible Hua definition, if any.
+   */
+  get(name: string, scope?: ScopeKey): HuaToolMetadata | undefined {
+    const tool = this.ctx.tools.get(name, scope)
+    return isHuaTool(tool) ? tool.hua : undefined
+  }
+
+  /**
+   * @param scope - Agent whose visible tools to inspect.
+   * @returns Visible Hua tools for preset assembly.
+   */
+  list(scope?: ScopeKey): readonly HuaToolDefinition[] {
+    return this.ctx.tools.getAll(scope).filter(isHuaTool)
+  }
+}
+
+/**
+ * Optional Host policy for one call. M1 installs no provider.
+ * @param exec - Current invocation, including caller and cancellation.
+ * @param estimate - Estimated cost of the validated arguments.
+ * @returns True only when this invocation is approved.
+ */
+export type HuaSpendPolicy = (exec: ToolExecution, estimate: CostEstimate) => Promise<boolean>
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    huaTools: HuaToolRegistry
+    huaSpendPolicy: HuaSpendPolicy
+  }
+}
+
+export const name = 'hua-agent-kit'
+export const inject = ['tools']
+
+const denied = {
+  kind: 'deny',
+  reason: 'Spend approval is missing or was declined. Do not retry automatically.',
+  info: { name: 'HuaSpendError', code: 'HUA_SPEND_NOT_APPROVED' },
+} as const
+
+/**
+ * Install the Host registry and require explicit approval before spend dispatch.
+ * @param ctx - Plugin context owning the registry, listener and guard.
+ */
+export function apply(ctx: Context): void {
+  new HuaToolRegistry(ctx)
+  const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
+  ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
+    const decision = await next()
+    if (decision.kind === 'deny' || decision.kind === 'cancel') return decision
+    const tool = exec.definition
+    if (!isHuaTool(tool) || tool.hua.sideEffect !== 'spend') return decision
+    const policy = ctx.get('huaSpendPolicy')
+    if (!policy) return denied
+    try {
+      exec.signal.throwIfAborted()
+      const cost = await tool.hua.estimate(exec.arguments, exec)
+      exec.signal.throwIfAborted()
+      if (policy !== ctx.get('huaSpendPolicy') || !await policy(exec, cost)) return denied
+    } catch (error) {
+      if (error instanceof ToolArgsError) throw error
+      if (exec.signal.aborted) return { kind: 'cancel' }
+      ctx.logger(name).warn('Spend estimate or approval failed', { tool: exec.name })
+      return denied
+    }
+    approved.set(exec, policy)
+    return decision
+  }, { prepend: true })
+
+  // A separate waterfall listener can short-circuit or replace the decision.
+  ctx.tools.guard(exec => {
+    const tool = exec.definition
+    if (!isHuaTool(tool) || tool.hua.sideEffect !== 'spend') return undefined
+    const policy = approved.get(exec)
+    return policy && policy === ctx.get('huaSpendPolicy') ? undefined : denied
+  })
+}

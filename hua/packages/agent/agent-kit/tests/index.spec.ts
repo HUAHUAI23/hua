@@ -1,0 +1,157 @@
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeDefinitionFixture, executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as kit from '../src/index.ts'
+
+async function setup() {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(kit)
+  return ctx
+}
+
+const input = {
+  callId: ToolCallId('generate-1'), name: 'test_image',
+  arguments: { count: 2 }, signal: new AbortController().signal,
+}
+
+function fixture(sideEffect: 'read' | 'draft' | 'spend' = 'spend') {
+  const execute = vi.fn(async () => 'ready')
+  const estimate = vi.fn(async (count: number) => ({ amount: count, currency: 'USD', metrics: { count } }))
+  const tool = kit.defineHuaTool({
+    name: input.name, description: 'Test image',
+    parameters: { count: { type: 'integer', required: true } },
+    hua: sideEffect === 'spend'
+      ? { sideEffect, kind: 'job', requires: ['canvas'], produces: ['image'], estimate: args => estimate(args.count) }
+      : { sideEffect, kind: 'instant' },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute,
+  })
+  return { tool, estimate, execute }
+}
+
+describe('Hua tool registry', () => {
+  it('registers metadata with the visible definition and removes both on disposal', async () => {
+    const ctx = await setup()
+    const { tool } = fixture()
+    const unregister = ctx.huaTools.register(tool)
+    expect(ctx.huaTools.get(tool.name)).toMatchObject({
+      sideEffect: 'spend', kind: 'job', requires: ['canvas'], produces: ['image'],
+    })
+    expect(ctx.huaTools.list()).toEqual([tool])
+    expect(() => ctx.huaTools.register(fixture('read').tool)).toThrow()
+    expect(ctx.huaTools.get(tool.name)).toBe(tool.hua)
+    unregister()
+    expect(ctx.huaTools.get(tool.name)).toBeUndefined()
+    expect(ctx.tools.get(tool.name)).toBeUndefined()
+    expect(ctx.huaTools.list()).toEqual([])
+  })
+
+  it('releases the registration on contributor unload', async () => {
+    const ctx = await setup()
+    const { tool } = fixture()
+    const plugin = ctx.plugin({
+      inject: ['huaTools', 'tools'],
+      apply(scoped) { scoped.huaTools.register(tool) },
+    })
+    await plugin
+    expect(ctx.huaTools.get(tool.name)).toBeDefined()
+    await plugin.dispose()
+    expect(ctx.huaTools.get(tool.name)).toBeUndefined()
+  })
+
+  it.each(['read', 'draft'] as const)('delegates %s calls and renders only the summary', async effect => {
+    const ctx = await setup()
+    const { tool } = fixture(effect)
+    ctx.huaTools.register(tool)
+    const result = await executeModelToolFixture(ctx, input)
+    expect(result).toMatchObject({ isError: false, content: [{ type: 'text', text: 'ready' }] })
+  })
+})
+
+describe('spend policy', () => {
+  it('runs downstream checks but denies without a policy before estimation or dispatch', async () => {
+    const ctx = await setup()
+    const { tool, estimate, execute } = fixture()
+    const downstream = vi.fn()
+    ctx.on('tools/pre-execute', (_exec, next) => { downstream(); return next() })
+    ctx.huaTools.register(tool)
+    expect(await executeModelToolFixture(ctx, input)).toMatchObject({
+      isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
+    })
+    expect(downstream).toHaveBeenCalledOnce()
+    expect(estimate).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('checks the captured definition even if a different tool is visible under its name', async () => {
+    const ctx = await setup()
+    ctx.huaTools.register(fixture('read').tool)
+    const { tool, execute } = fixture()
+    expect((await executeDefinitionFixture(ctx, tool, input)).isError).toBe(true)
+    ctx.on('tools/pre-execute', async (_exec, next) => {
+      await next()
+      return { kind: 'allow' as const }
+    }, { prepend: true })
+    expect((await executeDefinitionFixture(ctx, tool, input)).isError).toBe(true)
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('validates arguments before estimation and requires explicit approval for each call', async () => {
+    const ctx = await setup()
+    const { tool, estimate, execute } = fixture()
+    ctx.huaTools.register(tool)
+    const approve = vi.fn(async () => false).mockResolvedValueOnce(true)
+    ctx.provide('huaSpendPolicy', approve)
+    const invalid = await executeModelToolFixture(ctx, { ...input, arguments: { count: 'two' } })
+    expect(invalid).toMatchObject({ isError: true, error: { info: { code: 'INVALID_ARGS' } } })
+    expect(estimate).not.toHaveBeenCalled()
+    expect(approve).not.toHaveBeenCalled()
+    expect((await executeModelToolFixture(ctx, input)).isError).toBe(false)
+    expect(approve).toHaveBeenCalledWith(expect.objectContaining({ name: input.name }), {
+      amount: 2, currency: 'USD', metrics: { count: 2 },
+    })
+    expect((await executeModelToolFixture(ctx, input)).isError).toBe(true)
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  it('discards approval when its provider unloads during the call', async () => {
+    const ctx = await setup()
+    const { tool, execute } = fixture()
+    ctx.huaTools.register(tool)
+    const remove = ctx.provide('huaSpendPolicy', async () => {
+      remove()
+      return true
+    })
+    expect((await executeModelToolFixture(ctx, input)).isError).toBe(true)
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('refuses policy failures without disclosing internal diagnostics', async () => {
+    const ctx = await setup()
+    const { tool, execute } = fixture()
+    ctx.huaTools.register(tool)
+    ctx.provide('huaSpendPolicy', async () => { throw new Error('private details') })
+    const failed = await executeModelToolFixture(ctx, input)
+    expect(failed).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+    expect(JSON.stringify(failed)).not.toContain('private details')
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('preserves downstream refusals without requesting approval', async () => {
+    const ctx = await setup()
+    const { tool, estimate, execute } = fixture()
+    ctx.huaTools.register(tool)
+    ctx.provide('huaSpendPolicy', async () => true)
+    ctx.on('tools/pre-execute', async (_exec, next) => {
+      await next()
+      return { kind: 'deny' as const, reason: 'Blocked by another policy' }
+    })
+    expect(await executeModelToolFixture(ctx, input)).toMatchObject({ error: { message: 'Blocked by another policy' } })
+    expect(estimate).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
+  })
+})

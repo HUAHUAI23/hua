@@ -1432,6 +1432,9 @@ importers:
       '@hua/account-platform':
         specifier: workspace:^
         version: link:../../packages/account/account-platform
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../../packages/agent/agent-kit
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
@@ -1526,6 +1529,30 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
+
+  hua/packages/agent/agent-kit:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-scope':
+        specifier: workspace:~
+        version: link:../../../../packages/core/scope
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
 
   hua/packages/agent/sample-notes:
     dependencies:

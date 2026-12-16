@@ -1,0 +1,25 @@
+{
+  "name": "@hua/agent-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-scope": "workspace:~",
+    "@deepseek-ai/dsh-tools": "workspace:~",
+    "@hua/generation": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-scope": "workspace:~",
+    "@deepseek-ai/dsh-tool-testkit": "workspace:~",
+    "@deepseek-ai/dsh-tools": "workspace:~",
+    "@hua/generation": "workspace:~"
+  }
+}

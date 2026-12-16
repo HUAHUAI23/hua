@@ -751,6 +751,7 @@
       "@deepseek-ai/dsh-workspace-changes": ["./packages/deliverables/workspace-changes/src"],
       "@hua/account": ["./hua/packages/account/account/src"],
       "@hua/account-platform": ["./hua/packages/account/account-platform/src"],
+      "@hua/agent-kit": ["./hua/packages/agent/agent-kit/src"],
       "@hua/canvas": ["./hua/packages/canvas/canvas/src"],
       "@hua/canvas-yjs": ["./hua/packages/canvas/canvas-yjs/src"],
       "@hua/connections": ["./hua/packages/connections/connections/src"],
