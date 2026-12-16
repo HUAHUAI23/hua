@@ -1441,6 +1441,9 @@ importers:
       '@hua/connections':
         specifier: workspace:~
         version: link:../../packages/connections/connections
+      '@hua/credentials-keychain':
+        specifier: workspace:^
+        version: link:../../packages/foundation/credentials-keychain
       '@hua/db':
         specifier: workspace:^
         version: link:../../packages/foundation/db
