@@ -184,23 +184,23 @@ export class DesktopSafeStorageClient implements SafeStorage {
 export class KeychainCredentialProvider extends CredentialProvider {
   static Config = Config
 
-  readonly #config: ResolvedConfig
-  readonly #storage: SafeStorage
-  #operations: Promise<void> = Promise.resolve()
+  private readonly config: ResolvedConfig
+  private readonly storage: SafeStorage
+  private operations: Promise<void> = Promise.resolve()
 
   constructor(ctx: Context, config: Config, storage: SafeStorage = new DesktopSafeStorageClient()) {
     super(ctx)
-    this.#config = resolveConfig(config)
-    this.#storage = storage
+    this.config = resolveConfig(config)
+    this.storage = storage
   }
 
   override async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
-    const value = (await this.#readDocument()).refs[ref]
+    const value = (await this.readDocument()).refs[ref]
     return value === undefined ? undefined : { value, source: 'keychain' }
   }
 
   override async describe(ref: CredentialRef): Promise<CredentialInfo> {
-    const value = (await this.#readDocument()).refs[ref]
+    const value = (await this.readDocument()).refs[ref]
     return value === undefined
       ? { configured: false, writable: true }
       : { configured: true, source: 'keychain', writable: true, masked: maskCredential(value) }
@@ -208,12 +208,12 @@ export class KeychainCredentialProvider extends CredentialProvider {
 
   override async set(ref: CredentialRef, value: string): Promise<void> {
     if (value.length === 0) throw new HuaKeychainError('HUA_KEYCHAIN_OPERATION_FAILED')
-    await this.#mutate(async current => ({ ...current, refs: { ...current.refs, [ref]: value } }))
+    await this.mutate(async current => ({ ...current, refs: { ...current.refs, [ref]: value } }))
     this.notifyUpdated(ref)
   }
 
   override async unset(ref: CredentialRef): Promise<void> {
-    const changed = await this.#mutate(async current => {
+    const changed = await this.mutate(async current => {
       if (!(ref in current.refs)) return current
       const refs = Object.fromEntries(Object.entries(current.refs).filter(([storedRef]) => storedRef !== ref))
       return { ...current, refs }
@@ -222,16 +222,16 @@ export class KeychainCredentialProvider extends CredentialProvider {
   }
 
   override async readRecord(key: CredentialKey): Promise<CredentialRecord | undefined> {
-    return (await this.#readDocument()).records[key]
+    return (await this.readDocument()).records[key]
   }
 
   override async describeRecord(key: CredentialKey): Promise<CredentialRecordInfo> {
-    const record = (await this.#readDocument()).records[key]
+    const record = (await this.readDocument()).records[key]
     return record === undefined ? { configured: false, writable: true } : { configured: true, kind: record.kind, writable: true }
   }
 
   override async listRecords(): Promise<readonly CredentialRecordEntry[]> {
-    const records = (await this.#readDocument()).records
+    const records = (await this.readDocument()).records
     return Object.entries(records).map(([key, record]) => ({ key: parseCredentialKey(key), kind: record.kind }))
   }
 
@@ -241,7 +241,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
   ): Promise<CredentialRecord | undefined> {
     let result: CredentialRecord | undefined
     let changed = false
-    await this.#mutate(async current => {
+    await this.mutate(async current => {
       const existing = current.records[key]
       let next: CredentialRecord | undefined
       try {
@@ -260,7 +260,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
   }
 
   override async deleteRecord(key: CredentialKey): Promise<void> {
-    const changed = await this.#mutate(async current => {
+    const changed = await this.mutate(async current => {
       if (!(key in current.records)) return current
       const records = Object.fromEntries(Object.entries(current.records).filter(([storedKey]) => storedKey !== key))
       return { ...current, records }
@@ -268,35 +268,35 @@ export class KeychainCredentialProvider extends CredentialProvider {
     if (changed) this.notifyRecordUpdated(key)
   }
 
-  async #mutate(change: (current: KeychainDocument) => Promise<KeychainDocument>): Promise<boolean> {
+  private async mutate(change: (current: KeychainDocument) => Promise<KeychainDocument>): Promise<boolean> {
     let changed = false
-    const operation = this.#operations.then(async () => {
-      await mkdir(dirname(this.#config.path), { recursive: true, mode: DIRECTORY_MODE })
-      await withFileLock(this.#config.path, async () => {
-        const current = await this.#readDocument()
+    const operation = this.operations.then(async () => {
+      await mkdir(dirname(this.config.path), { recursive: true, mode: DIRECTORY_MODE })
+      await withFileLock(this.config.path, async () => {
+        const current = await this.readDocument()
         const next = await change(current)
         if (next === current) return
         const plaintext = JSON.stringify(next)
         let ciphertext: Buffer
         try {
-          ciphertext = await this.#storage.encryptString(plaintext)
+          ciphertext = await this.storage.encryptString(plaintext)
         } catch (error) {
           if (error instanceof HuaKeychainError) throw error
           throw new HuaKeychainError('HUA_KEYCHAIN_OPERATION_FAILED')
         }
-        await writeFileAtomic(this.#config.path, ciphertext, { mode: FILE_MODE, dirMode: DIRECTORY_MODE })
+        await writeFileAtomic(this.config.path, ciphertext, { mode: FILE_MODE, dirMode: DIRECTORY_MODE })
         changed = true
       }, { waitMs: LOCK_WAIT_MS })
     })
-    this.#operations = operation.then(() => undefined, () => undefined)
+    this.operations = operation.then(() => undefined, () => undefined)
     await operation
     return changed
   }
 
-  async #readDocument(): Promise<KeychainDocument> {
+  private async readDocument(): Promise<KeychainDocument> {
     let ciphertext: Buffer
     try {
-      ciphertext = await readFile(this.#config.path)
+      ciphertext = await readFile(this.config.path)
     } catch (error) {
       if (isMissing(error)) return emptyDocument()
       throw new HuaKeychainError('HUA_KEYCHAIN_OPERATION_FAILED')
@@ -304,7 +304,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
     if (ciphertext.length === 0) throw new HuaKeychainError('HUA_KEYCHAIN_CIPHERTEXT_INVALID')
     let plaintext: string
     try {
-      plaintext = await this.#storage.decryptString(ciphertext)
+      plaintext = await this.storage.decryptString(ciphertext)
     } catch (error) {
       if (error instanceof HuaKeychainError) throw error
       throw new HuaKeychainError('HUA_KEYCHAIN_CIPHERTEXT_INVALID')
