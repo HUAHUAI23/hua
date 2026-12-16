@@ -1,0 +1,104 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
+import type { SafeStorage } from '../src/index.ts'
+import { HuaKeychainError, KeychainCredentialProvider, resolveConfig } from '../src/index.ts'
+
+class TestStorage implements SafeStorage {
+  failDecrypt = false
+
+  async encryptString(plaintext: string): Promise<Buffer> {
+    return Buffer.from(`encrypted:${Buffer.from(plaintext).toString('base64')}`)
+  }
+
+  async decryptString(ciphertext: Buffer): Promise<string> {
+    if (this.failDecrypt || !ciphertext.toString().startsWith('encrypted:')) throw new Error('failed to decrypt sensitive plaintext')
+    return Buffer.from(ciphertext.toString().slice('encrypted:'.length), 'base64').toString()
+  }
+}
+
+const cleanups: Array<() => Promise<void>> = []
+
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!()
+})
+
+async function fixture(): Promise<{ provider: KeychainCredentialProvider; path: string; storage: TestStorage; ctx: Context }> {
+  const directory = await mkdtemp(join(tmpdir(), 'hua-keychain-'))
+  cleanups.push(() => rm(directory, { recursive: true, force: true }))
+  const path = join(directory, 'credentials.enc')
+  const ctx = new Context()
+  const storage = new TestStorage()
+  const provider = new KeychainCredentialProvider(ctx, { path }, storage)
+  return { provider, path, storage, ctx }
+}
+
+describe('resolveConfig', () => {
+  it('uses HUA_HOME for the encrypted credential filename', () => {
+    expect(resolveConfig({}, { HUA_HOME: '/data/hua' })).toEqual({ path: '/data/hua/credentials.enc' })
+  })
+})
+
+describe('@hua/keychain', () => {
+  it('writes ciphertext with private permissions and resolves the key in Host', async () => {
+    const { provider, path } = await fixture()
+    const ref = credentialRef('HUA_TEST_KEY')
+    const secret = 'sk-test-secret-value'
+    await provider.set(ref, secret)
+
+    const ciphertext = await readFile(path)
+    expect(ciphertext.toString()).not.toContain(secret)
+    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    expect(await provider.resolve(ref)).toEqual({ value: secret, source: 'keychain' })
+    const info = await provider.describe(ref)
+    expect(info).toEqual({ configured: true, source: 'keychain', writable: true, masked: 'sk-t••••••••••alue' })
+    expect(JSON.stringify(info)).not.toContain(secret)
+  })
+
+  it('uses the atomic document for the full credential CRUD path', async () => {
+    const { provider } = await fixture()
+    const ref = credentialRef('HUA_TEST_KEY')
+    const key = credentialKey('hua-test-plugin', 'default')
+    await provider.set(ref, 'first-secret')
+    await provider.set(ref, 'second-secret')
+    expect(await provider.resolve(ref)).toEqual({ value: 'second-secret', source: 'keychain' })
+    await provider.unset(ref)
+    expect(await provider.resolve(ref)).toBeUndefined()
+
+    await provider.modifyRecord(key, async () => ({ kind: 'grant', payload: { token: 'grant-secret' } }))
+    expect(await provider.readRecord(key)).toEqual({ kind: 'grant', payload: { token: 'grant-secret' } })
+    expect(await provider.describeRecord(key)).toEqual({ configured: true, kind: 'grant', writable: true })
+    expect(await provider.listRecords()).toEqual([{ key, kind: 'grant' }])
+    await provider.deleteRecord(key)
+    expect(await provider.readRecord(key)).toBeUndefined()
+  })
+
+  it('preserves concurrent writes to independent references', async () => {
+    const { provider } = await fixture()
+    const first = credentialRef('HUA_FIRST_KEY')
+    const second = credentialRef('HUA_SECOND_KEY')
+    await Promise.all([provider.set(first, 'first-secret'), provider.set(second, 'second-secret')])
+    expect(await provider.resolve(first)).toEqual({ value: 'first-secret', source: 'keychain' })
+    expect(await provider.resolve(second)).toEqual({ value: 'second-secret', source: 'keychain' })
+  })
+
+  it('rejects corrupted ciphertext without returning decrypt details', async () => {
+    const { provider, path, storage } = await fixture()
+    await provider.set(credentialRef('HUA_TEST_KEY'), 'corrupt-test-secret')
+    storage.failDecrypt = true
+    await expect(provider.resolve(credentialRef('HUA_TEST_KEY'))).rejects.toMatchObject({ code: 'HUA_KEYCHAIN_CIPHERTEXT_INVALID' })
+    await expect(provider.resolve(credentialRef('HUA_TEST_KEY'))).rejects.toThrow('The encrypted credential document cannot be decrypted.')
+    const error = await provider.resolve(credentialRef('HUA_TEST_KEY')).catch(value => value as Error)
+    expect(error.message).not.toContain('corrupt-test-secret')
+    expect((await readFile(path)).toString()).not.toContain('corrupt-test-secret')
+  })
+
+  it('rejects empty values without including them in errors', async () => {
+    const { provider } = await fixture()
+    await expect(provider.set(credentialRef('HUA_TEST_KEY'), '')).rejects.toBeInstanceOf(HuaKeychainError)
+    await expect(provider.set(credentialRef('HUA_TEST_KEY'), '')).rejects.toThrow('The credential operation failed.')
+  })
+})

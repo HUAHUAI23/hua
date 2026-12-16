@@ -1999,6 +1999,24 @@ importers:
         specifier: workspace:*
         version: link:../../../../packages/util/brand
 
+  hua/packages/foundation/keychain:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-atomic-write':
+        specifier: workspace:^
+        version: link:../../../../packages/util/atomic-write
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../../../packages/credentials/credentials
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
+
   hua/packages/generation/gen-tasks:
     dependencies:
       '@deepseek-ai/dsh-error':
