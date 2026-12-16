@@ -13,3 +13,23 @@ Desktop Host 侧的 `ctx.credentials` provider。Electron 主进程通过私有 
 provider 通过主进程的 `safeStorage` API 加密一个带版本号的 JSON 文档。密文文件权限为 `0600`，其父目录以 `0700` 创建。写入使用仓库的原子替换与跨进程文件锁，读取者只会看到完整的旧文档或新文档，并发修改会保留其他 credentials。
 
 主进程解密失败返回 `HUA_KEYCHAIN_CIPHERTEXT_INVALID`，加密失败返回 `HUA_KEYCHAIN_OPERATION_FAILED`，IPC 不可用返回 `HUA_KEYCHAIN_STORAGE_UNAVAILABLE`。错误消息不包含 credentials、明文或 safeStorage 原生异常文本。provider 不会把值复制到环境变量或日志。
+
+## 桌面集成与开发机验证
+
+Hua 配置停用基线的 `credentials` 条目并加载 `@hua/credentials-keychain`。`@hua/connections` 只持有 BYOK 的 `secretRef`，`@hua/generation-route` 在解析路由时从钥匙串读取该引用对应的密钥。旧 YAML 和同名环境变量不会自动导入或作为后备来源。若只有旧 YAML 中有密钥，需通过 `credentials.set` 按原引用重新保存，并妥善清理原文件中的明文。
+
+桌面账号继续通过 `@hua/account-platform` 读写主进程的 `account-refresh-token.enc`。它与 BYOK 共用系统 `safeStorage`，刷新令牌不进入可由设置页查询的凭据引用。已有账号会话在启动时读取原密文并轮换刷新令牌，退出时删除本地令牌。
+
+在仓库根目录执行下列命令。其他工程师将 `E3` 换成自己的角色。自动化测试用一次性内存钥匙串替代 Electron 原生加解密，经过两个私有 IPC 通道，检查生成任务、账号恢复与退出、钥匙串不可用和明文泄露。
+
+```bash
+source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm exec vitest run hua/packages/foundation/credentials-keychain/tests
+```
+
+无头 Linux 上验证真实 Electron 加解密需要已构建的桌面产物、Xvfb、`dbus-run-session` 以及带 `dbus` 和 `gi` 模块的 Python 3。用以下命令在独立 D-Bus 会话内启动测试 KWallet 和桌面应用。
+
+```bash
+source hua/scripts/engineer-env.sh E3 >/dev/null && bash hua/scripts/with-dev-keyring.sh xvfb-run -a pnpm run start:desktop
+```
+
+仅使用测试凭据。脚本将测试钱包保存在角色隔离目录的 `$HUA_HOME/dev-keyring.json`，重启验证时沿用同一目录。通过 `credentials.set` 保存 BYOK 测试值后，确认 `credentials.describe` 只返回掩码预览，重启后同一引用仍显示已配置。测试钱包只供开发机使用，禁止用于生产或提交到仓库。后端为 `basic_text` 或系统钥匙串不可用时，检查隔离会话和依赖，保留生产路径的拒绝行为。
