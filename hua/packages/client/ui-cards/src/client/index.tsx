@@ -55,7 +55,7 @@ function CanvasCard({ meta, t, actions, callId }: CardProps) {
   </details>
   const added = meta.schema === 'hua.canvas.nodes-added.v1'
   return <section className={css.card}>
-    <header><strong>{t(added ? 'added' : 'updated')}{added && ' · ' + meta.nodes.length}</strong>
+    <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       <small title={callId}>{t('agent')}</small></header>
     {added ? meta.nodes.map(node => <div key={node.id}>
       <span>{node.title || t('text')}<small>{t('text')} · {node.summary}</small></span>{button(node.id)}
