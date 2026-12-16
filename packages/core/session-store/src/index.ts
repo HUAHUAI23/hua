@@ -172,11 +172,11 @@ export function pluginRecordOf(event: SessionEvent): PluginRecord | undefined {
   return { type, seq: event.seq, time: event.time, data: event.data }
 }
 
-/** Copy live append inputs before sequence assignment. */
+/** Copy event metadata before sequence assignment, including markers declared by downstream plugins. */
 function snapshotAppend(
   type: SessionEventType,
   data: SessionEventMap[SessionEventType] | undefined,
-  opts: SessionAppendOptions | undefined,
+  opts: Pick<SessionEvent, 'surfaceOp' | 'sourceEventSeqs' | 'ignorable'> | undefined,
   subject: string,
 ) {
   const surfaceOp = opts?.surfaceOp
@@ -188,7 +188,7 @@ function snapshotAppend(
     ...surfaceOp === undefined ? {} : { surfaceOp },
   })
   if (surface === undefined) throw new Error(`${subject} carries non-JSON-serializable surface metadata`)
-  return { type, data: dataSnapshot, surface, ...(opts?.ignorable === true ? { ignorable: true } : {}) }
+  return { type, data: dataSnapshot, surface, ignorable: opts?.ignorable }
 }
 
 /** Construct and validate one live event from detached inputs. */
