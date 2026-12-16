@@ -17,3 +17,5 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 同一来源和生成参数共享任务，最后一位调用方取消时停止生成。deriveConcurrency 与 deriveTimeoutMs 控制并行数和单项超时。缓存写入 media-derived，临时文件校验完成后原子发布，索引只写本机 SQLite。启动时恢复中断任务并校验已完成的缓存，缺失或损坏时重新生成。修改生成规则时同步递增 THUMB_REV。
 
 Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `urlFor(id)` 或 `urlFor(id, 'thumb')` 取 URL。Desktop 由主进程注入 Cookie，非回环监听器拒绝访问。只接受单段 bytes Range，支持 If-Range 与 If-None-Match。原件和带 rev 的缩略图允许私有长期缓存，仅有 v=thumb 时每次重验证。不能把文件名、路径或凭据传进 URL。
+
+视频通过同一 `ctx.mediaDerive.derive` 服务请求 [poster、tail_frame 和 frames](../media-derive/README.md)。单图返回 bytes，多图返回 frames。视频抽帧默认最多 32 帧、视频最长 600000 毫秒，单项 PNG 总量最多 64 MiB，分别由 maxFrames、maxFrameDurationMs、maxFrameBytes 配置。媒体库迁移 v3 仅在本地索引保存抽帧时间序列，用于重启校验和重新生成。

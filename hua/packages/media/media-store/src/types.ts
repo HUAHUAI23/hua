@@ -15,6 +15,9 @@ export const Config = Schema.object({
   maxRedirects: Schema.natural().max(20).default(5),
   deriveConcurrency: Schema.natural().min(1).max(64).default(2),
   deriveTimeoutMs: Schema.natural().min(1).max(2147483647).default(30_000),
+  maxFrames: Schema.natural().min(1).max(1024).default(32),
+  maxFrameDurationMs: Schema.natural().min(1).max(2147483647).default(600_000),
+  maxFrameBytes: Schema.natural().min(1).max(2147483647).default(64 * 1024 ** 2),
   tempFileRetentionMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(86400000),
   gcBatchSize: Schema.natural().min(1).max(10000).default(100),
 })

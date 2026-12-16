@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { MediaError, type MediaMetadata } from './types.ts'
 
 /** B1 owns binary selection, protocol restrictions and subprocess termination. */
-export interface FfmpegProbe extends Pick<Ffmpeg, 'probe'> {
+export interface FfmpegProbe extends Pick<Ffmpeg, 'probe'>, Partial<Pick<Ffmpeg, 'run'>> {
   /** One decoded still from the packaged video service. */
   thumbnail?(path: string, signal: AbortSignal): Promise<Uint8Array>
 }
