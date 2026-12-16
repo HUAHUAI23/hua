@@ -49,14 +49,16 @@ it('versions all three entities, records tombstones and releases each backup reg
     expect(isUuidV7(id)).toBe(true)
     const read = () => database.read(db => db.get(`SELECT * FROM ${table} WHERE id = ?`, [id]))
     const initial = read()
-    expect(initial).toMatchObject({
-      created_at: expect.any(Number), updated_at: expect.any(Number), deleted_at: null,
-      origin_device_id: database.deviceId, rev: 1,
-    })
-    database.transaction(db => db.writeSyncable(table, { id, ...patch }))
+    expect(initial?.created_at).toBeTypeOf('number')
+    expect(initial?.updated_at).toBe(initial?.created_at)
+    expect(initial).toMatchObject({ deleted_at: null, origin_device_id: database.deviceId, rev: 1 })
+    database.transaction(db => { db.writeSyncable(table, { id, ...patch }) })
     expect(read()).toMatchObject({ ...patch, created_at: initial?.created_at, rev: 2 })
-    database.transaction(db => db.writeSyncable(table, { id, deleted: true }))
-    expect(read()).toMatchObject({ deleted_at: expect.any(Number), rev: 3 })
+    database.transaction(db => { db.writeSyncable(table, { id, deleted: true }) })
+    const tombstone = read()
+    expect(tombstone?.deleted_at).toBeTypeOf('number')
+    expect(tombstone?.updated_at).toBe(tombstone?.deleted_at)
+    expect(tombstone?.rev).toBe(3)
     expect(database.read(db => db.all(
       'SELECT rev, op FROM cloud_outbox WHERE entity_type = ? AND entity_id = ? ORDER BY rev', [entityType, id],
     ))).toEqual([{ rev: 1, op: 'upsert' }, { rev: 2, op: 'upsert' }, { rev: 3, op: 'delete' }])
@@ -64,8 +66,9 @@ it('versions all three entities, records tombstones and releases each backup reg
 
   await plugin.dispose()
   for (const [table, , id] of rows) {
-    expect(() => database.transaction(db => db.writeSyncable(table, { id })))
-      .toThrow(expect.objectContaining({ code: 'HUA_DB_TABLE_NOT_SYNCABLE' }))
+    expect(() => {
+      database.transaction(db => { db.writeSyncable(table, { id }) })
+    }).toThrow(expect.objectContaining({ code: 'HUA_DB_TABLE_NOT_SYNCABLE' }))
   }
   database.registerMigrations('story_assets', assets.STORY_ASSET_MIGRATIONS)()
 })
@@ -78,7 +81,7 @@ it('reopens the same schema and resumes revisions without replaying inserts', as
   onTestFinished(() => { reopened.close() })
   await install(reopened)
   expect(reopened.deviceId).toBe(database.deviceId)
-  reopened.transaction(db => db.writeSyncable('story_asset_images', { id: image.id, caption: '侧面' }))
+  reopened.transaction(db => { db.writeSyncable('story_asset_images', { id: image.id, caption: '侧面' }) })
   reopened.read(db => {
     expect(db.all("SELECT version FROM hua_migrations WHERE module = 'story_assets'")).toEqual([{ version: 1 }])
     expect(db.all('SELECT * FROM story_asset_images')).toEqual([expect.objectContaining({ ...image, rev: 2, caption: '侧面' })])
@@ -89,17 +92,20 @@ it('reopens the same schema and resumes revisions without replaying inserts', as
 it('enforces scope and parent membership at commit and rolls back the whole outbox batch', async () => {
   const { database, asset, variant, image } = await fixture()
   const other = { ...asset, id: assets.newAssetId(), name: 'Bo', name_key: 'bo', ref_key: 'char_bo' }
-  expect(() => database.transaction(db => {
-    db.writeSyncable('story_assets', other)
-    db.writeSyncable('story_asset_variants', {
-      ...variant, id: assets.newVariantId(), asset_id: other.id, ref_key: 'var_bo-wet',
-      state_key: 'wet', inherits_from_variant_id: variant.id,
+  expect(() => {
+    database.transaction(db => {
+      db.writeSyncable('story_assets', other)
+      db.writeSyncable('story_asset_variants', {
+        ...variant, id: assets.newVariantId(), asset_id: other.id, ref_key: 'var_bo-wet',
+        state_key: 'wet', inherits_from_variant_id: variant.id,
+      })
     })
-  })).toThrow(/FOREIGN KEY/)
+  }).toThrow(/FOREIGN KEY/)
   expect(database.read(db => db.get('SELECT id FROM story_assets WHERE id = ?', [other.id]))).toBeUndefined()
   const scope = { scope_kind: 'project', scope_id: newProjectId() }
-  expect(() => database.transaction(db => db.writeSyncable('story_asset_images', { id: image.id, ...scope })))
-    .toThrow(/FOREIGN KEY/)
+  expect(() => {
+    database.transaction(db => { db.writeSyncable('story_asset_images', { id: image.id, ...scope }) })
+  }).toThrow(/FOREIGN KEY/)
   expect(database.read(db => db.get('SELECT COUNT(*) AS total FROM cloud_outbox'))).toEqual({ total: 3 })
 
   database.transaction(db => {
@@ -113,18 +119,19 @@ it('enforces scope and parent membership at commit and rolls back the whole outb
 
 it('validates IDs, scope, reference namespaces and live uniqueness without recycling keys', async () => {
   const { database, asset, variant, image } = await fixture()
-  const write = (table: string, row: SyncableRow) =>
-    database.transaction(db => db.writeSyncable(table, row))
-  expect(() => write('story_assets', { ...asset, id: 'invalid' })).toThrow(/CHECK/)
-  expect(() => write('story_assets', { id: asset.id, scope_kind: 'global' })).toThrow(/CHECK/)
-  expect(() => write('story_assets', { id: asset.id, ref_key: 'img_li' })).toThrow(/CHECK/)
-  expect(() => write('story_assets', { ...asset, id: assets.newAssetId(), ref_key: 'char_other' })).toThrow(/UNIQUE/)
+  const write = (table: string, row: SyncableRow) => {
+    database.transaction(db => { db.writeSyncable(table, row) })
+  }
+  expect(() => { write('story_assets', { ...asset, id: 'invalid' }) }).toThrow(/CHECK/)
+  expect(() => { write('story_assets', { id: asset.id, scope_kind: 'global' }) }).toThrow(/CHECK/)
+  expect(() => { write('story_assets', { id: asset.id, ref_key: 'img_li' }) }).toThrow(/CHECK/)
+  expect(() => { write('story_assets', { ...asset, id: assets.newAssetId(), ref_key: 'char_other' }) }).toThrow(/UNIQUE/)
   write('story_assets', { ...asset, id: assets.newAssetId(), scope_kind: 'project' })
-  expect(() => write('story_asset_variants', { ...variant, id: assets.newVariantId(), ref_key: 'var_other' })).toThrow(/UNIQUE/)
+  expect(() => { write('story_asset_variants', { ...variant, id: assets.newVariantId(), ref_key: 'var_other' }) }).toThrow(/UNIQUE/)
   const copy = { ...image, id: assets.newAssetImageId(), ref_key: 'img_other' }
-  expect(() => write('story_asset_images', { ...copy, is_primary: 0 })).toThrow(/UNIQUE/)
-  expect(() => write('story_asset_images', { ...copy, media_id: newMediaObjectId() })).toThrow(/UNIQUE/)
+  expect(() => { write('story_asset_images', { ...copy, is_primary: 0 }) }).toThrow(/UNIQUE/)
+  expect(() => { write('story_asset_images', { ...copy, media_id: newMediaObjectId() }) }).toThrow(/UNIQUE/)
   write('story_asset_images', { id: image.id, deleted: true })
-  expect(() => write('story_asset_images', { ...copy, ref_key: image.ref_key })).toThrow(/UNIQUE/)
+  expect(() => { write('story_asset_images', { ...copy, ref_key: image.ref_key }) }).toThrow(/UNIQUE/)
   write('story_asset_images', copy)
 })
