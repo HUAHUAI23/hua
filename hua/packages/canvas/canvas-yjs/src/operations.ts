@@ -186,9 +186,8 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         break
       }
       case 'group': {
-        if ((op.kind !== 'flow_group' && op.kind !== 'node_group') || !Array.isArray(op.nodeIds) ||
-            new Set(op.nodeIds).size !== op.nodeIds.length) {
-          throw invalidOperation('Group requires a kind and distinct members')
+        if (new Set(op.nodeIds).size !== op.nodeIds.length) {
+          throw invalidOperation('Group requires distinct members')
         }
         const members = op.nodeIds.map(edit)
         const first = members[0]
