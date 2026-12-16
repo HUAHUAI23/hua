@@ -35,3 +35,24 @@ engineers:
     signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGPMD6hYyMcN5MNmTKFFxz/1BWbnAKQ0SrHpcvFcJhL/ E4-codex
     active_from: 2026-12-12
     active_to: null
+  - id: E5-slot
+    role: E5
+    blocks: []
+    name: 派活槽位 E5
+    signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+giIWXm1nsaLh/NcQNv9ng3FTuU0asE2bf4i1BK5/U E5-slot
+    active_from: 2026-12-16
+    active_to: null
+  - id: E6-slot
+    role: E6
+    blocks: []
+    name: 派活槽位 E6
+    signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAGLKJCcy/wveMjt1CHiJcrS/yvDz3emKNPZEKmxvtS0 E6-slot
+    active_from: 2026-12-16
+    active_to: null
+  - id: E7-slot
+    role: E7
+    blocks: []
+    name: 派活槽位 E7
+    signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC0xrjbHi4chg0M5Zdx15XAAUkmVphhRwplXBJ2jJGIa E7-slot
+    active_from: 2026-12-16
+    active_to: null

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 为共用开发机上的某个角色加载隔离的开发环境（见 hua/docs/15-dev-environment.md §2）。
-# 用法：source hua/scripts/engineer-env.sh <B0|E1|E2|E3|E4|CI>
+# 用法：source hua/scripts/engineer-env.sh <B0|E1|E2|E3|E4|E5|E6|E7|CI>
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   echo "请用 source 加载：source hua/scripts/engineer-env.sh E2" >&2
@@ -14,8 +14,11 @@ case "$_hua_role" in
   E2) _hua_port_base=3200 ;;
   E3) _hua_port_base=3300 ;;
   E4) _hua_port_base=3400 ;;
+  E5) _hua_port_base=3500 ;;
+  E6) _hua_port_base=3600 ;;
+  E7) _hua_port_base=3700 ;;
   CI) _hua_port_base=3900 ;;
-  *) echo "未知角色：'$_hua_role'（可选 B0、E1、E2、E3、E4、CI）" >&2; return 1 ;;
+  *) echo "未知角色：'$_hua_role'（可选 B0、E1、E2、E3、E4、E5、E6、E7、CI）" >&2; return 1 ;;
 esac
 
 export HUA_ROLE="$_hua_role"
