@@ -1,6 +1,6 @@
 # Hua CI 检查
 
-每个 PR 在 Linux 上用仓库锁定的 Node 和 pnpm 安装依赖，执行产物构建、聚合类型检查、lint、基于 PR base SHA 选出的相关单元测试和 `hua/scripts/verify-*`。main 每次更新和每天 02:53 UTC 定时运行全量单元测试、Session 快照回放以及 xvfb 下的桌面启动冒烟。这些结果由 B0 巡检跟进。
+每个 PR 在 Linux 上用仓库锁定的 Node 和 pnpm 安装依赖，执行产物构建、聚合类型检查、lint、基于 PR base SHA 选出的相关单元测试和 `hua/scripts/verify-*`。main 推送触发的全量检查只保留最新一次，每天 02:53 UTC 的定时检查独立运行。两者都执行全量单元测试、Session 快照回放以及 xvfb 下的桌面启动冒烟。这些结果由 B0 巡检跟进。
 
 桌面和打包相关路径变更的 PR、手动触发、以及每日 02:23 UTC 定时运行未签名打包。macOS arm64 用 macos-latest，macOS x64 用 macos-15-intel，Windows x64 用 windows-latest。打包命令包含已组装应用的 runtime smoke，成功后上传安装包，保留 14 天。产品负责人下载夜间包并手动信任，执行交互与视觉验收。
 

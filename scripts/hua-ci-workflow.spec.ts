@@ -120,6 +120,10 @@ describe('Hua CI workflows', () => {
     const triggers = record(full.on, 'full check triggers')
     expect(record(triggers.push, 'main push').branches).toEqual(['main'])
     expect(Array.isArray(triggers.schedule)).toBe(true)
+    expect(full.concurrency).toEqual({
+      group: "hua-full-checks-${{ github.event_name == 'push' && github.ref || github.run_id }}",
+      'cancel-in-progress': true,
+    })
     const commands = steps(full, 'full-checks').map(step => step.run).filter((run): run is string => typeof run === 'string')
     const commandText = commands.join(' ')
     expect(commandText).toContain('pnpm run test --maxWorkers')

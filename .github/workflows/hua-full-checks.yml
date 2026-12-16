@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: '53 2 * * *'
 
+# 定时运行也使用 main 的 ref，按运行 ID 隔离，避免被推送取消。
+concurrency:
+  group: hua-full-checks-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
