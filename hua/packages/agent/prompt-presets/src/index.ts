@@ -68,19 +68,21 @@ function save(tx: SqliteSession, id: PromptPresetId, input: PromptPresetInput): 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('prompt_presets', [{
     version: 1,
-    up: tx => tx.exec(`
-      CREATE TABLE prompt_presets (
-        id TEXT PRIMARY KEY NOT NULL,
-        name TEXT NOT NULL,
-        category TEXT NOT NULL,
-        template TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        deleted_at INTEGER,
-        rev INTEGER NOT NULL,
-        origin_device_id TEXT NOT NULL
-      ) STRICT
-    `),
+    up: tx => {
+      tx.exec(`
+        CREATE TABLE prompt_presets (
+          id TEXT PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          template TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          deleted_at INTEGER,
+          rev INTEGER NOT NULL,
+          origin_device_id TEXT NOT NULL
+        ) STRICT
+      `)
+    },
   }]))
   ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'prompt_presets', entityType: 'prompt_preset' }))
   new PromptPresetsController(ctx)
@@ -133,7 +135,8 @@ export class PromptPresetsController extends TypertRemoteService implements Prom
 
   @Remote
   render(id: PromptPresetId, values: Readonly<Record<string, string>>): string {
-    if (typeof values !== 'object' || values === null || Array.isArray(values)) {
+    const input: unknown = values
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
       throw new PromptPresetError('INVALID', '请按变量名填写文本。')
     }
     return renderTemplate(this.get(id), values)

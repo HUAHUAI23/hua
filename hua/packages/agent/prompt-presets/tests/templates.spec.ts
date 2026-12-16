@@ -23,7 +23,7 @@ it('变量按首次出现去重，保留替换文本中的美元符号和花括�
 })
 
 it.each(['{{}}', '{{1x}}', '{{a.b}}', '{{a', 'a}}', '{{a{{b}}', '雨'.repeat(22000)])('拒绝非法模板 #%#', template => {
-  expect(() => example(template)).toThrowError(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_INVALID' }))
+  expect(() => example(template)).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_INVALID' }))
 })
 
 it('拒绝继承属性、多余变量和超出字节上限的展开结果', () => {

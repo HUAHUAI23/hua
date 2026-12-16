@@ -30,8 +30,8 @@ it('将同类内置和用户模板合并，内置只读且不进入备份队列'
   const builtins = api.list('故事')
   const first = builtins[0]!
   expect(api.render(first.id, { 主题: '雨夜' })).toContain('雨夜')
-  expect(() => api.update(first.id, input)).toThrowError(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_READ_ONLY' }))
-  expect(() => api.delete(first.id)).toThrowError(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_READ_ONLY' }))
+  expect(() => api.update(first.id, input)).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_READ_ONLY' }))
+  expect(() => { api.delete(first.id) }).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_READ_ONLY' }))
   expect(database.read(tx => tx.all('SELECT * FROM cloud_outbox'))).toEqual([])
   const custom = api.create(input)
   expect(isUuidV7(custom.id)).toBe(true)
@@ -51,12 +51,12 @@ it('部分更新保留其他字段，删除留墓碑，后续写入不能恢复�
   expect(api.get(id)).toEqual(updated)
   api.delete(id)
   expect(api.list('自定义')).toEqual([])
-  for (const action of [() => api.get(id), () => api.update(id, input), () => api.delete(id), () => api.render(id, {})]) {
-    expect(action).toThrowError(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_NOT_FOUND' }))
+  for (const action of [() => api.get(id), () => api.update(id, input), () => { api.delete(id) }, () => api.render(id, {})]) {
+    expect(action).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_NOT_FOUND' }))
   }
-  expect(database.read(tx => tx.get('SELECT * FROM prompt_presets WHERE id = ?', [id]))).toMatchObject({
-    deleted_at: expect.any(Number), rev: 3, origin_device_id: database.deviceId,
-  })
+  const row = database.read(tx => tx.get('SELECT * FROM prompt_presets WHERE id = ?', [id]))
+  expect(row?.deleted_at).toBeTypeOf('number')
+  expect(row).toMatchObject({ rev: 3, origin_device_id: database.deviceId })
   expect(database.read(tx => tx.all('SELECT rev, op FROM cloud_outbox WHERE entity_type = ? AND entity_id = ? ORDER BY rev', ['prompt_preset', id]))).toEqual([
     { rev: 1, op: 'upsert' }, { rev: 2, op: 'upsert' }, { rev: 3, op: 'delete' },
   ])
@@ -72,7 +72,7 @@ it('无效字段、空补丁和非法模板不改变数据库与备份队列', a
     () => api.update(item.id, {}), () => api.update(item.id, { template: '{{' }),
     () => api.render(item.id, { 开头: '冬' }),
   ]) {
-    expect(action).toThrowError(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_INVALID' }))
+    expect(action).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_INVALID' }))
   }
   expect(api.get(item.id)).toEqual(item)
   expect(database.read(tx => tx.all('SELECT rev FROM cloud_outbox'))).toEqual([{ rev: 1 }])
@@ -105,10 +105,12 @@ it('同一服务暴露六个 Typert 端点', async () => {
 it('备份队列写入失败时回滚更新', async () => {
   const { api, database } = await setup()
   const item = api.create(input)
-  database.transaction(tx => tx.exec(`
-    CREATE TRIGGER reject_preset_backup BEFORE INSERT ON cloud_outbox
-    WHEN NEW.entity_type = 'prompt_preset' BEGIN SELECT RAISE(ABORT, 'outbox unavailable'); END
-  `))
+  database.transaction(tx => {
+    tx.exec(`
+      CREATE TRIGGER reject_preset_backup BEFORE INSERT ON cloud_outbox
+      WHEN NEW.entity_type = 'prompt_preset' BEGIN SELECT RAISE(ABORT, 'outbox unavailable'); END
+    `)
+  })
   expect(() => api.update(item.id, { name: '未写入' })).toThrow()
   expect(api.get(item.id)).toEqual(item)
 })
