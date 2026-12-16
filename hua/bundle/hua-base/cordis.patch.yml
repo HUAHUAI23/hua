@@ -24,7 +24,13 @@
 - id: ui-account-notifications
   disabled: true
 
+- id: credentials
+  disabled: true
+
 - insert:
+    - id: credentials-keychain
+      name: '@hua/credentials-keychain'
+
     - id: hua-db
       name: '@hua/db'
 

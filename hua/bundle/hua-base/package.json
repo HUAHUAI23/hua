@@ -13,6 +13,7 @@
     }
   },
   "dependencies": {
+    "@hua/credentials-keychain": "workspace:^",
     "@hua/db": "workspace:^",
     "@hua/ffmpeg": "workspace:^",
     "@hua/media-store": "workspace:^",
