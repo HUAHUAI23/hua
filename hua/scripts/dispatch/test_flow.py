@@ -76,7 +76,7 @@ def exercise():
     import signal
     import time
     from common import ROOT, STATE, TASKS, read, run
-    from controller import cycle
+    from controller import cycle, maintenance
     from runtime import jobs
 
     STATE.mkdir(parents=True)
@@ -89,6 +89,14 @@ def exercise():
         run("git", "config", "user.name", f"{slot}-test", cwd=directory)
     cycle(only=99)
     assert not jobs()
+    with subprocess.Popen(["sleep", "30"], cwd=directory / ".git") as busy:
+        try:
+            cycle(only=42)
+            assert not jobs()
+        finally:
+            busy.terminate()
+    maintenance(only=42)
+    assert not (STATE / "reported").exists()
     run(HERE.parent / "dispatch.sh", "pause", "codex")
     cycle()
     assert not jobs()

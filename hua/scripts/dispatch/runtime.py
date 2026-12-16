@@ -38,12 +38,11 @@ def slots():
 
 def idle(slot):
     directory = ROOT / slot / "hua"
-    # 过渡期手动启动的 CLI 没有派活记录。即使在子目录里运行，也要让出槽位。
+    # 手动派活和残留的构建进程没有调度记录，按工作目录判断占用。
     for p in Path("/proc").glob("[0-9]*"):
         try:
-            if (p / "comm").read_text().strip() in ("codex", "agy", "cxp", "node"):
-                if (p / "cwd").resolve(strict=True).is_relative_to(directory):
-                    return False
+            if (p / "cwd").readlink().is_relative_to(directory):
+                return False
         except (PermissionError, FileNotFoundError, ProcessLookupError):
             continue
     return not run("git", "status", "--porcelain", cwd=directory)
@@ -60,7 +59,7 @@ def start(job, name):
     # worker 即使非零退出也保留终端。回收时校验窗口标识，防止 tmux 重启后误关。
     cmd = shlex.join(["python3", "-Bu", str(HERE / "worker.py"), key])
     window = run("tmux", "new-window", "-dP", "-F", "#{window_id}", "-t", SESSION,
-                 "-c", str(directory), "-n", f"#{job['number']}-{job['pool']}",
+                 "-c", str(HERE), "-n", f"#{job['number']}-{job['pool']}",
                  f"{cmd}; exec sleep infinity")
     job["windows"].append([window, key, 0])
     store(job)

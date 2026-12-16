@@ -104,7 +104,7 @@ B0 保持每 30 分钟一次巡检（[13 §1.3](13-team-and-handover.md#13-b0-�
 
 全局暂停与单池暂停独立生效。运行 `resume <池>` 同时清除该池的启动失败或冷却记录。运行 `pause` 只停止新派发，仍监视进程、处理合并和 B0 待办。日志目录应预先用 `mkdir -p ~/pro/hua-mina/.hua-logs` 创建。
 
-单任务验收在没有其他活动任务时，从 `hua-dispatch:0` 运行 `hua/scripts/dispatch.sh run --only 128`。只派指定 Issue，自动合并也限于对应 PR，完成或阻塞后退出。故障演练可在独立环境运行 `python3 -B -m unittest discover -s hua/scripts/dispatch`，测试使用临时 HOME、独立 tmux、模拟模型和 GitHub，不会改动真实任务。
+单任务验收时，确认调度器没有其他活动任务，在 `hua-dispatch` 中新开窗口，从管理克隆运行 `hua/scripts/dispatch.sh run --only 128`。脚本等到两个槽位空闲才分配实现与审查，启动前再次检查工作树及其子目录中是否有进程。请 B0 在验收期间保留这两个槽位。只派指定 Issue，自动合并也限于对应 PR，跳过全局待办、总表和计划表同步，完成或阻塞后退出。故障演练可在独立环境运行 `python3 -B -m unittest discover -s hua/scripts/dispatch`，测试使用临时 HOME、独立 tmux、模拟模型和 GitHub，不会改动真实任务。
 
 ## 7. 实施步骤
 

@@ -216,6 +216,9 @@ def cycle(only=None):
         if j["state"] == "running" and j["pool"]:
             config[j["pool"]] -= 1
     free = [s for s in roster if s not in busy and idle(s)]
+    if only and not tasks and len(free) < 2:
+        print(f"#{only} 等待两个空闲槽位，当前空闲 {free}")
+        return
 
     def choose(preference, review=False, exclude=None):
         order = ("agy", "codex", "aiproxy") if review else POOLS
@@ -243,10 +246,13 @@ def cycle(only=None):
 
     def launch(job, pool):
         slot = job["slot"]
+        free.remove(slot)
+        if not idle(slot):
+            print(f"{slot} 已被占用，推迟 #{job['number']}")
+            return
         job.update(pool=pool)
         if job["kind"] != "review":
             job["original"] = pool
-        free.remove(slot)
         config[pool] -= 1
         set_label(issues[job["number"]], "in-review" if job["kind"] == "review" else "in-progress")
         start(job, roster[slot])
@@ -283,6 +289,8 @@ def maintenance(only=None):
         print(run(HERE.parent / "auto-merge.sh", timeout=240))
     except (OSError, subprocess.SubprocessError):
         traceback.print_exc()
+    if only is not None:
+        return
     for line in run(HERE.parent / "b0-pending.sh").splitlines():
         key, _, text = line.partition(" ")
         alert(key, text)
@@ -332,9 +340,11 @@ def main():
             if args.pool:
                 (STATE / f"reset-{args.pool}").touch()
         return status()
-    if "TMUX_PANE" not in os.environ or run("tmux", "display-message", "-p", "-t", os.environ["TMUX_PANE"],
-           "#{session_name}:#{window_index}") != SESSION + ":0":
-        parser.error("请在 hua-dispatch:0 运行")
+    pane = os.environ.get("TMUX_PANE")
+    target = "#{session_name}" if args.only else "#{session_name}:#{window_index}"
+    expected = SESSION if args.only else SESSION + ":0"
+    if not pane or run("tmux", "display-message", "-p", "-t", pane, target) != expected:
+        parser.error(f"请在 {expected} 运行")
     TASKS.mkdir(exist_ok=True, parents=True)
     with (STATE / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
