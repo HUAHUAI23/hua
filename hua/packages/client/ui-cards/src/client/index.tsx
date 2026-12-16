@@ -67,7 +67,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
   const agent = <small title={callId}>{t('agent')}</small>
   const failure = unavailable && <p role="status">{t('unavailable')}</p>
   if (meta.schema === 'hua.canvas.read.v1') return <details className={css.card}>
-    <summary>{agent}{t('read')} · {t('count').replace('{count}', String(meta.totalNodes))}</summary>
+    <summary>{agent}{t('read')} · {meta.totalNodes === 1 ? t('oneNode') : t('count').replace('{count}', String(meta.totalNodes))}</summary>
     {meta.nodes.length === 0 && <small>{t('empty')}</small>}
     {meta.nodes.map(node => row(node.id, node.title, t(node.type)))}
     {failure}
