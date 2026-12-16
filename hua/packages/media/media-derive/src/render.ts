@@ -11,7 +11,7 @@ export async function render(run: Ffmpeg['run'], path: string, source: VideoSour
     signal.throwIfAborted()
     await run([
       '-v', 'error', '-xerror', '-protocol_whitelist', 'file', '-ss', (startMs / 1000).toFixed(3),
-      '-noautorotate', '-i', path, '-map', '0:V:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough', ...output,
+      ...(recipe.kind === 'frames' ? ['-noaccurate_seek'] : []), '-noautorotate', '-i', path, '-map', '0:V:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough', ...output,
     ], { signal })
     signal.throwIfAborted()
   }
@@ -39,7 +39,11 @@ export async function render(run: Ffmpeg['run'], path: string, source: VideoSour
       break
     }
     case 'frames':
-      for (const [index, timeMs] of recipe.timesMs.entries()) await png(index + '.png', timeMs)
+      // Keep decoder preroll so time zero after seeking still has the frame displayed at the
+      // requested millisecond, including the gap between the last PTS and the end of the video.
+      for (const [index, timeMs] of recipe.timesMs.entries()) {
+        await png(index + '.png', timeMs, ['-vf', 'settb=AVTB,fps=fps=1000:start_time=0:round=up'])
+      }
       break
   }
 }
