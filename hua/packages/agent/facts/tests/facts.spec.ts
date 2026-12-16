@@ -7,7 +7,7 @@ import {
   type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
-import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { CanvasError, type CanvasChange, type CanvasMeta, type CanvasSnapshot } from '@hua/canvas'
 import type { CanvasNode } from '@hua/contracts'
@@ -33,6 +33,7 @@ interface FakeCanvasState {
   changes: readonly CanvasChange[]
   failure: Error | undefined
   changeFailure: Error | undefined
+  lastSinceSeq: number | undefined
 }
 
 class FakeCanvas implements FactsCanvas {
@@ -46,6 +47,7 @@ class FakeCanvas implements FactsCanvas {
     changes: [],
     failure: undefined,
     changeFailure: undefined,
+    lastSinceSeq: undefined,
   }
 
   canvasForSession(sessionId: SessionId): CanvasId | undefined {
@@ -78,6 +80,7 @@ class FakeCanvas implements FactsCanvas {
 
   describeChanges(id: CanvasId, sinceSeq: number): readonly CanvasChange[] {
     this.assert(id)
+    this.state.lastSinceSeq = sinceSeq
     this.failIfNeeded(this.state.changeFailure)
     return this.state.changes.filter(change => change.seq > sinceSeq)
   }
@@ -107,7 +110,11 @@ function eventsOf(session: Session, type: SessionEvent['type']): readonly Sessio
   return session.snapshotEvents().filter(event => event.type === type)
 }
 
-async function setup(): Promise<{ ctx: Context; agent: Agent; canvas: FakeCanvas }> {
+async function setup(seed?: (canvas: FakeCanvas) => readonly SessionEvent[]): Promise<{
+  ctx: Context
+  agent: Agent
+  canvas: FakeCanvas
+}> {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   const canvas = new FakeCanvas()
@@ -115,9 +122,15 @@ async function setup(): Promise<{ ctx: Context; agent: Agent; canvas: FakeCanvas
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(TokenMeter)
   apply(ctx, { overviewTokenLimit: 300, changesTokenLimit: 200 })
-  const harness = await mountAgentLoopTestHarness(ctx)
-  const agent = await harness.create(SESSION_ID)
-  return { ctx, agent, canvas }
+  await mountAgentLoopTestHarness(ctx)
+  const events = seed?.(canvas)
+  const handle = events === undefined
+    ? await ctx.agents.create({ sessionId: SESSION_ID })
+    : await ctx.agents.createFromData(
+      await ctx.sessionData.create(SESSION_ID, {}, { seed: events }),
+      { mode: 'restore' },
+    )
+  return { ctx, agent: handle.agent, canvas }
 }
 
 async function step(
@@ -149,6 +162,33 @@ async function step(
 
 function user(textValue: string): UserMessage {
   return createUserMessage({ content: [{ type: 'text', text: textValue }], source: { kind: 'user' } })
+}
+
+function userEvent(textValue: string, seq: number): SessionEvent<'user/message'> {
+  return {
+    type: 'user/message', seq: SessionSeq(seq), time: seq + 1,
+    data: user(textValue), surfaceOp: 'append',
+  }
+}
+
+function factsEvent(canvasId: CanvasId, seq: number, canvasSeq: number, fingerprint: string): SessionEvent<'user/message'> {
+  const content = `Recorded overview at ${canvasSeq}`
+  const message = createUserMessage({
+    content: [{ type: 'text', text: content }],
+    source: {
+      kind: 'hua-facts', form: 'snapshot', sections: [{ name: 'hua-facts', text: content }],
+      canvasId, seq: canvasSeq, fingerprint, factKind: 'overview', includedCount: 1, collapsedCount: 0,
+      contentHash: 'recorded',
+    },
+  })
+  return { type: 'user/message', seq: SessionSeq(seq), time: seq + 1, data: message, surfaceOp: 'append' }
+}
+
+function watermarkEvent(canvasId: CanvasId, seq: number, canvasSeq: number, fingerprint: string): SessionEvent<'hua/facts-watermark'> {
+  return {
+    type: 'hua/facts-watermark', seq: SessionSeq(seq), time: seq + 1,
+    data: { sessionId: SESSION_ID, canvasId, seq: canvasSeq, fingerprint }, ignorable: true,
+  }
 }
 
 function runtime(): UserMessage {
@@ -215,6 +255,44 @@ describe('@hua/facts', () => {
     expect(messagesOf(third).map(message => text(message))).toEqual(['third'])
     expect(eventsOf(agent.session, 'hua/facts-watermark')).toHaveLength(1)
     expect(eventsOf(agent.session, 'hua/facts-watermark')[0]).toMatchObject({ ignorable: true, data: { seq: 5, fingerprint: 'fp-5' } })
+    expect((await agent.session.readEvents()).find(event => event.type === 'hua/facts-watermark'))
+      .toMatchObject({ ignorable: true, data: { seq: 5, fingerprint: 'fp-5' } })
+  })
+
+  it('restores the latest cursor across interleaved messages and events without audit copies', async () => {
+    const { ctx, agent, canvas } = await setup(current => [
+      userEvent('before facts', 0),
+      factsEvent(current.state.id, 1, 2, 'fp-2'),
+      watermarkEvent(current.state.id, 2, 4, 'fp-4'),
+      userEvent('after watermark', 3),
+      factsEvent(current.state.id, 4, 7, 'fp-7'),
+    ])
+    canvas.state.seq = 8
+    canvas.state.fingerprint = 'fp-8'
+    canvas.state.changes = [{
+      seq: 8, origin: { author: 'person', clientId: 'person-1' }, kind: 'field_changed', summary: 'new edit',
+    }]
+
+    expect((await agent.session.readEvents()).some(event => event.type === 'hua/facts-injected')).toBe(false)
+    const decision = await step(ctx, agent, [user('continue')])
+
+    expect(canvas.state.lastSinceSeq).toBe(7)
+    expect(text(factsMessage(messagesOf(decision))!)).toContain('new edit')
+  })
+
+  it('re-injects an overview after an older reader skips the only watermark', async () => {
+    const { ctx, agent } = await setup(current => {
+      const events: readonly SessionEvent[] = [
+        userEvent('recorded user message', 0),
+        watermarkEvent(current.state.id, 1, 5, 'fp-5'),
+      ]
+      return events.filter(event => event.type !== 'hua/facts-watermark')
+    })
+
+    const decision = await step(ctx, agent, [user('continue after restore')])
+
+    expect(text(factsMessage(messagesOf(decision))!)).toContain('Canvas overview:')
+    expect(agent.session.deriveMessages().map(text)).toContain('recorded user message')
   })
 
   it('calls next before reading facts and does not inject after a downstream rejection', async () => {
