@@ -32,6 +32,7 @@
     "@hua/prompt-presets": "workspace:~",
     "@hua/agent-kit": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
+    "@hua/tool-generate": "workspace:~",
     "@hua/tool-media": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~",

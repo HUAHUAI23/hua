@@ -1483,6 +1483,9 @@ importers:
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../../packages/agent/tool-canvas
+      '@hua/tool-generate':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-generate
       '@hua/tool-media':
         specifier: workspace:~
         version: link:../../packages/agent/tool-media
