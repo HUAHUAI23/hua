@@ -139,7 +139,9 @@ describe('Hua CI workflows', () => {
     expect(triggers).toHaveProperty('schedule')
     const pullRequest = record(triggers.pull_request, 'desktop package pull request trigger')
     const paths = pullRequest.paths
-    if (!Array.isArray(paths)) throw new TypeError('package paths must be a sequence')
+    if (!Array.isArray(paths) || !paths.every((pattern): pattern is string => typeof pattern === 'string')) {
+      throw new TypeError('package paths must be a sequence of strings')
+    }
     const triggersPackage = (file: string) => paths.some(pattern => matchesGlob(file, pattern))
     for (const file of [
       'apps/desktop/package.json', 'apps/desktop/electron-builder.config.mjs',
