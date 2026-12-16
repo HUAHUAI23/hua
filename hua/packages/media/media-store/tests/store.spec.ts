@@ -9,6 +9,7 @@ import { createTestEnvironment } from '@hua/test-support'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { Config, MEDIA_MIGRATIONS } from '../src/index.ts'
 import { Store } from '../src/store.ts'
+import { Derivatives } from '../src/derive.ts'
 import { recover } from '../src/recovery.ts'
 
 const http = vi.hoisted(() => vi.fn())
@@ -234,4 +235,76 @@ it('refuses a digest directory redirected outside the original library', async (
   await rename(shard, other)
   await symlink(other, shard, 'junction')
   await expect(store.open(id)).rejects.toMatchObject({ code: 'HUA_MEDIA_UNAVAILABLE' })
+})
+
+it('shares one bounded WebP, verifies cache bytes and repairs interrupted or missing output on restart', async () => {
+  const { store, database, home } = await fixture()
+  const png = await sharp({ create: { width: 640, height: 320, channels: 3, background: 'blue' } }).png().toBuffer()
+  const source = await store.importStream(stream(png), upload)
+  const event = vi.fn()
+  const service = new Derivatives(store, event)
+  const request = { kind: 'thumb' } as const
+  const abort = new AbortController()
+  const first = service.derive(source.id, request, abort.signal)
+  const others = Promise.all([service.derive(source.id, request), service.derive(source.id, request)])
+  abort.abort()
+  await expect(first).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
+  const [a,b] = await others
+  expect(a).toEqual(b)
+  expect(event).toHaveBeenCalledOnce()
+  expect(await sharp(a.bytes).metadata()).toMatchObject({ format: 'webp', width: 512, height: 256 })
+  expect(service.get(a.id)).toMatchObject({ status: 'ready', outputSha256: a.sha256, mediaId: source.id })
+  expect(store.urlFor(source.id, 'thumb')).toBe('/hua/media/' + source.id + '?v=thumb&rev=1')
+  const folder = join(home, 'media-derived', source.sha256)
+  const files = await readdir(folder)
+  expect(files).toEqual([expect.stringMatching(/^thumb-[a-f0-9]{64}\.webp$/)])
+  const path = join(folder, files[0]!)
+  const restart = new Derivatives(store, event)
+  await restart.recover()
+  expect(await restart.derive(source.id, request)).toEqual(a)
+  expect(event).toHaveBeenCalledOnce()
+  await writeFile(path, Buffer.alloc(a.bytes.length))
+  await restart.recover()
+  expect(await readFile(path)).toEqual(a.bytes)
+  await unlink(path)
+  await restart.recover()
+  expect(await readFile(path)).toEqual(a.bytes)
+  database.transaction(tx => tx.run("UPDATE media_derivations SET status='running'"))
+  await restart.recover()
+  expect(event).toHaveBeenCalledTimes(4)
+  expect(database.read(tx => tx.all('SELECT * FROM media_derivations'))).toHaveLength(1)
+  expect(database.read(tx => tx.all('SELECT * FROM cloud_outbox'))).toHaveLength(1)
+})
+
+it('aborts the last subscriber, never publishes a failed video frame and retries the same row', async () => {
+  const { store, bytes, database, home } = await fixture()
+  const started = Promise.withResolvers<undefined>()
+  const thumbnail = vi.fn((_path: string, signal: AbortSignal) => new Promise<Uint8Array>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    started.resolve(undefined)
+  }))
+  store.ffmpeg = {
+    async probe() {
+      return { format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 23, height: 17 }] }
+    },
+    thumbnail,
+  }
+  const source = await store.importStream(stream(Buffer.from('0000ftypmp42')), upload)
+  const event = vi.fn()
+  const service = new Derivatives(store, event)
+  const abort = new AbortController()
+  const request = { kind: 'thumb' } as const
+  const task = service.derive(source.id, request, abort.signal)
+  await started.promise
+  abort.abort()
+  await expect(task).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
+  thumbnail.mockResolvedValueOnce(Buffer.from('broken'))
+  await expect(service.derive(source.id, request)).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
+  expect(event).toHaveBeenCalledTimes(2)
+  expect(database.read(tx => tx.get('SELECT status,error_code FROM media_derivations')))
+    .toEqual({ status: 'failed', error_code: 'HUA_MEDIA_DERIVE_FAILED' })
+  await expect(readdir(join(home, 'media-derived', source.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+  thumbnail.mockResolvedValueOnce(bytes)
+  expect(await service.derive(source.id, request)).toMatchObject({ width: 23, height: 17 })
+  expect(database.read(tx => tx.all('SELECT status FROM media_derivations'))).toEqual([{ status: 'ready' }])
 })

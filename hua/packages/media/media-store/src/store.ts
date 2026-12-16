@@ -8,7 +8,7 @@ import { download } from './download.ts'
 import { byteStream, checkLocation, errno, original, publish, stage } from './files.ts'
 import { probe, type FfmpegProbe } from './probe.ts'
 import { byHash, lookup, ready, References } from './records.ts'
-import { MediaError, type ByteRange, type Config, type ImportOptions, type MediaObject, type MediaOwnerRef,
+import { MediaError, THUMB_REV, type ByteRange, type Config, type ImportOptions, type MediaObject, type MediaOwnerRef,
   type MediaStoreHost, type MediaVariant, type OpenedMedia } from './types.ts'
 
 function failure(error: unknown, remote = false): never {
@@ -147,6 +147,6 @@ export class Store extends References implements MediaStoreHost {
   }
 
   urlFor(id: MediaObjectId, variant: MediaVariant = 'original') {
-    return '/hua/media/' + encodeURIComponent(id) + (variant === 'original' ? '' : '?v=' + variant)
+    return '/hua/media/' + encodeURIComponent(id) + (variant === 'original' ? '' : '?v=' + variant + (variant === 'thumb' ? '&rev=' + THUMB_REV : ''))
   }
 }
