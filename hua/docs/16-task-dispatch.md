@@ -23,11 +23,11 @@
 
 `--yolo` 与 `--dangerously-skip-permissions` 让工程师不经确认执行命令；隔离靠槽位目录与 15 §2 的规则。
 
-**槽位**：一个槽位是一个工作目录 `~/pro/hua-mina/E<n>/hua`，带自己的签名密钥、git 身份、`engineer-env.sh E<n>` 环境与数据库权限（例如 E1 不拿管理员连接串）。**工程师 ID 跟着槽位走**（E1…E6 沿用 `.github/engineers.yml` 与 `allowed_signers`），提交与 PR 另写 `Agent: <池>`。一个槽位同时只跑一个任务；接手前确认旧进程已退出、工作树干净。
+**槽位**：一个槽位是一个工作目录 `~/pro/hua-mina/E<n>/hua`，带自己的签名密钥、git 身份、`engineer-env.sh E<n>` 环境与数据库权限（例如 E1 不拿管理员连接串）。**工程师 ID 跟着槽位走**（E1…E7 沿用 `.github/engineers.yml` 与 `allowed_signers`），提交与 PR 另写 `Agent: <池>`。一个槽位同时只跑一个任务；接手前确认旧进程已退出、工作树干净。
 
 **并发**：每个池同时运行的任务数，配置在 `~/pro/hua-mina/.hua-dispatch/pools.conf`（不进仓库），派活脚本每轮重新读取，改完即生效。产品负责人随时可以让 B0 调整。当前：codex 2、aiproxy 3、agy 2（共 7，需要槽位 E1–E7）。槽位不够时脚本按 15 §1 新建槽位。
 
-**分支归属**：PR 的后续提交（修复审查意见、rebase）一律在拥有该分支的槽位中进行（分支前缀 `e1/` → 槽位 E1），不论派给哪个池；commit-check 要求作者、Engineer trailer、签名人与分支角色一致。
+**分支归属**：PR 的后续提交（修复审查意见、rebase）一律在拥有该分支的槽位中进行（分支前缀 `e1/` → 槽位 E1），不论派给哪个池；commit-check 要求作者、Engineer trailer、签名人与分支角色一致。所属槽位忙时，修复任务排队等待。无法识别分支前缀时，调度器暂停任务并通知 B0。
 
 **交叉审查**：审查人必须来自另一个池和另一个槽位；review-gate 只要求「非作者」，跨池由派活脚本保证。
 
@@ -49,33 +49,49 @@ B0 只拆到下一个里程碑；进入下一阶段前再拆。就绪队列（`r
 
 ## 4. 派活脚本做什么
 
-常驻在 tmux 会话 `hua-dispatch` 的 0 号窗口，每轮（几分钟）：
+在 Linux 的管理克隆运行，需要 Python 3.11+、tmux、jq、已登录的 gh（含 project 权限）和相应池的 CLI。常驻在 tmux 会话 `hua-dispatch` 的 0 号窗口。不要让任务槽位切换管理克隆的分支。
+
+创建 `~/pro/hua-mina/.hua-dispatch/pools.conf`。每行一个池和非负整数上限，空行和 `#` 后的注释会被忽略。缺省池和上限为 0 的池不派新任务，降低上限不会中断已启动的进程。当前配置如下。
+
+```text
+codex 2
+aiproxy 3
+agy 2
+```
+
+每轮结束 60 秒后开始下一轮。配置错误时停止派新任务并在窗口报错。任务和池状态保存在配置目录，文件锁保证只有一个调度进程。
+
 
 1. 读 `pools.conf`；对每个有空位、未暂停的池，取优先级最高的就绪 Issue（按里程碑、关键路径、`pool/` 标签），分配空闲槽位，在 `hua-dispatch` 中新开窗口 `#<N>-<池>` 启动任务提示词（[14 §8](14-onboarding-prompts.md#8-派活模式的提示词)），输出同时写入 `~/pro/hua-mina/.hua-logs/tasks/`。
-2. PR 开出后，派另一个池开审查会话；审查要求修改，派原池开修复会话。合并沿用 `hua/scripts/auto-merge.sh`。
+2. PR 开出后，派另一个池开审查会话；审查要求修改，派原池开修复会话。合并沿用 `hua/scripts/auto-merge.sh`。检测到 `ci-build` 后，等待本轮分片测试结束且 `ci` 汇总成功再合并。
 3. 记录每个任务的开始与结束时间、尝试次数、token 用量（codex `--json` 与 agy `stream-json` 输出中都有），写入日志。
 4. 运行 `hua/scripts/b0-pending.sh`，B0 待办照旧追加到 `b0-alerts.log`。
-5. 每天更新一次置顶的「进度总表」Issue。
+5. 按 UTC 每天更新一次置顶的[进度总表](https://github.com/HUAHUAI23/hua/issues/116)并执行 `hua/scripts/sync-plan.py`。同步保留手工排期，首次用里程碑起止日期填充。手动预览总表用 `hua/scripts/progress-report.sh --preview`。
+
+优先级按 M0–M5、关键路径（`critical-path`、`critical` 或 `关键路径`）、指定池优先于 any、Issue 编号升序排列。`Depends on #N` 可指 PR 或由合并 PR 关闭的 Issue，多个编号用逗号分隔。实现和修复由同一槽位处理，审查用另一个槽位和池，优先 agy。仅接管脚本已派发的任务。任务从 `ready` 转为 `in-progress`，有可审查 PR 且在 Issue 回报了 PR 编号或链接后转为 `in-review`，退回改为 `in-progress`。合并后移除状态标签。处理完阻塞后 B0 移除 `blocked` 与 `b0` 并重新加 `ready`。
 
 **会话停下时**：
 
 | 情况 | 判断 | 处理 |
 |---|---|---|
 | 正常完成 | 退出码 0 且 PR 已开出或 Issue 已回报 | 释放槽位，派审查，再派下一个 |
-| 429 限流 | 日志中有 `429` | 该池暂停 10–15 分钟后续接原会话；期间新活派给其他池 |
-| 额度用尽 | 日志中有 usage limit 等 | 停用该池，每 30 分钟试一次；未完成的任务改派其他池 |
+| 工具执行器启动失败 | 日志含 `failed to spawn code-mode host` 等 | 至少等 60 秒后按原 ID 续接，不占两次失败重试 |
+| 429 限流 | 日志中有 `429` | 该池暂停 12 分钟后续接原会话；期间新活派给其他池 |
+| 额度用尽 | 日志中有 usage limit 等 | 停用该池，30 分钟后用一个待派任务试探，agy 先查 usage。未完成的任务改派其他池，跨池从原分支和 Issue 恢复 |
 | 卡死 | 日志 20 分钟无增长 | 杀掉后续接一次 |
 | 空转 | 1 小时无新提交，或用时超过估时两倍 | 停掉后续接，要求先提交进度并说明卡点 |
 | 提前退出未完成 | 没有 PR、没有推送或 Issue 无回报 | 续接并指出未完成的验收条目 |
-| 登录过期、CLI 损坏 | 同一池连续启动失败 | 停用该池，通知 B0 转告产品负责人 |
+| 登录过期、CLI 损坏 | 同一池连续两次启动失败 | 停用该池，通知 B0 转告产品负责人 |
 
 续接：codex 与 aiproxy 用 `exec resume <会话 ID>`，agy 用 `--conversation <conversation_id>`；会话 ID 由脚本从启动输出中记录，不用「最近一次」，避免并发时接错会话。同一任务自动重试不超过 2 次，之后加 `blocked` 与 `b0` 标签交给 B0（重拆或改方向）。工程师每完成一个能编译的小步就提交并推送，进程被杀也不丢活。
+
+**估时与日志**：按 [00 §4](00-master-plan.md) 的上限将每人日折算为 2 小时。未标估时仍检查进程、日志增长和提交。每次尝试在 `~/pro/hua-mina/.hua-logs/tasks/` 写独立的 `.log`，首行显示会话 ID。启动前没有分配 ID 时显示 pending。结束后把时间、次数、退出码、池和 token 用量追加至同目录的 `tasks.csv`，中途被杀时只能记录已收到的用量。agy 窗口显示步骤状态、工具名和命令或路径，用量统计取最终 `result.usage.total_tokens`，不重复累加步骤用量。CLI 启动前即失败且没有会话 ID 时重新启动，绝不续接最近会话。工作树有未提交改动时保留现场交 B0 处理。
 
 **窗口**：成功的任务窗口保留 30 分钟后关闭；失败或卡住的窗口保留到处理完。日志永久保留。
 
 ## 5. 产品负责人怎么看
 
-- **计划表**：GitHub Projects 看板的时间线视图，按里程碑分组，卡片显示状态、池、估时与计划日期。
+- **计划表**：[GitHub Projects 时间线](https://github.com/users/HUAHUAI23/projects/1/views/4)，按里程碑分组，卡片显示状态、池、估时与计划日期。
 - **里程碑**：GitHub Milestones M1–M5，带截止日期与完成百分比。
 - **进度总表**：置顶 Issue，中文，每天更新：各里程碑完成率与预计完成日、当天合并、卡住与待拍板事项、各池 token 消耗与最费的任务。
 - **看工作过程**：`tmux attach -t hua-dispatch`，`Ctrl-b w` 选窗口，`Ctrl-b d` 离开。要插手：在该窗口 `Ctrl-c`（脚本记为人工停止，不自动重试），再在槽位目录用 `codex resume <会话 ID>` / `cxp aiproxy resume <会话 ID>` / `agy --conversation <ID>` 进入交互会话（会话 ID 写在任务日志开头）；说完后让它继续，PR 开出后脚本照常接管。
@@ -84,10 +100,14 @@ B0 只拆到下一个里程碑；进入下一阶段前再拆。就绪队列（`r
 
 B0 保持每 30 分钟一次巡检（[13 §1.3](13-team-and-handover.md#13-b0-如何工作)）：方向性 PR、`b0` 与 `blocked` Issue、补足就绪队列、按产品负责人要求改 `pools.conf`、更新 STATUS。B0 不写实现代码、不合并 PR。
 
-常用命令（脚本上线后）：`hua/scripts/dispatch.sh status`（各池并发、运行中任务、暂停的池、卡住的任务），`dispatch.sh pause|resume [池]`，启动：`tmux new-session -d -s hua-dispatch 'hua/scripts/dispatch.sh run 2>&1 | tee -a ~/pro/hua-mina/.hua-logs/dispatch.log'`。
+常用命令：`hua/scripts/dispatch.sh status`（各池并发、运行中任务、暂停的池、卡住的任务），`dispatch.sh pause|resume [池]`，启动：`tmux new-session -d -s hua-dispatch 'hua/scripts/dispatch.sh run 2>&1 | tee -a ~/pro/hua-mina/.hua-logs/dispatch.log'`。
+
+全局暂停与单池暂停独立生效。运行 `resume <池>` 同时清除该池的启动失败或冷却记录。运行 `pause` 只停止新派发，仍监视进程、处理合并和 B0 待办。日志目录应预先用 `mkdir -p ~/pro/hua-mina/.hua-logs` 创建。
+
+单任务验收时，确认调度器没有其他活动任务，在 `hua-dispatch` 中新开窗口，从管理克隆运行 `hua/scripts/dispatch.sh run --only 128`。脚本等到两个槽位空闲才分配实现与审查，启动前再次检查工作树及其子目录中是否有进程。请 B0 在验收期间保留这两个槽位。只派指定 Issue，自动合并也限于对应 PR，跳过全局待办、总表和计划表同步，完成或阻塞后退出。故障演练可在独立环境运行 `python3 -B -m unittest discover -s hua/scripts/dispatch`，测试使用临时 HOME、独立 tmux、模拟模型和 GitHub，不会改动真实任务。
 
 ## 7. 实施步骤
 
 1. B0：把 M1 剩余与 M2 拆成任务表（按 §3），写 Issue 模板与派活规则。
-2. 一个 codex 工程师：批量建 Issue、Milestones 与 Projects 看板；写 `dispatch.sh` 与进度总表脚本；槽位 E5、E6 的密钥、`engineers.yml` 与 `allowed_signers`；agy 输出转可读文本。由 agy 审查。
+2. 一个 codex 工程师：批量建 Issue、Milestones 与 Projects 看板；写 `dispatch.sh` 与进度总表脚本；槽位 E5–E7 的密钥、`engineers.yml` 与 `allowed_signers`；agy 输出转可读文本。由 agy 审查。
 3. B0 验收后开跑：首批 TSK-1（#108）、FCT-1（#109）、补齐 LOOP-0（#70）、GEN-OAI、MED-2。旧的 E1–E4 交互会话退出，keepalive 停用。

@@ -255,34 +255,7 @@ B0 的职责：接口与契约、ADR、模块规格评审、敏感路径代码�
 
 ## 8. 派活模式的提示词
 
-[16 · 任务派发](16-task-dispatch.md) 上线后，工程师不再有长期会话和角色入职提示词：派活脚本每次带着下面的提示词启动一个一次性会话。尖括号由脚本填写。
-
-**实现任务**：
-
-```text
-你是 hua 的工程师 <槽位ID>（池 <池>），在 ~/pro/hua-mina/<槽位>/hua 工作。这是一次性任务会话：只做 Issue #<N>，做完就结束。
-1) 所有构建、测试、运行 dsh 的命令以 source hua/scripts/engineer-env.sh <槽位> >/dev/null && 开头。先 git fetch；工作树不干净就停下并在 Issue 说明。从最新 main（或 Issue 指定的分支）开分支 <槽位小写>/<任务ID>-<短名>；续做时沿用 Issue 中记录的分支。
-2) 读 hua/AGENTS.md、hua/docs/14-onboarding-prompts.md §1 通用部分、Issue #<N> 及其列出的章节；不要通读其他文档。
-3) 每完成一个能编译的小步就签名提交并推送（trailer 写 Engineer-ID: <槽位ID> 与 Agent: <池>）。只跑与改动相关的检查。
-4) 完成后开 PR（Closes #<N>，Reviewed-by: <审查人ID>），在 Issue 回报结果。做不完或需要拍板时，在 Issue 写清分支、已完成、卡点，加 b0 标签，然后结束。
-5) 不做 Issue 范围以外的事，不进入其他槽位的目录，不合并自己的 PR。
-```
-
-**审查**：
-
-```text
-你是 hua 的工程师 <槽位ID>（池 <池>），在 ~/pro/hua-mina/<槽位>/hua 工作。这是一次性审查会话：只审 PR #<M>（关联 Issue #<N>），审完就结束。
-读 hua/AGENTS.md、hua/docs/12-github-conventions.md §7 与 Issue #<N> 的验收标准；对照验收标准与 PR 差异审查，必要时在本地检出跑相关测试。
-结论写在一条评论里，第一行是 /approve <槽位ID> 或 /changes <槽位ID>，正文用真实换行。通过且检查全部通过时 squash 合并；需要 B0 批准的路径等 B0 表态后再合并。
-```
-
-**修复审查意见**：
-
-```text
-你是 hua 的工程师 <槽位ID>（池 <池>），在 ~/pro/hua-mina/<槽位>/hua 工作。这是一次性会话：处理 PR #<M> 上最新的 /changes 意见与失败的检查，推送后在 PR 回复（回复不以 /approve 或 /changes 开头），然后结束。规则同实现任务第 1、3、5 条。
-```
-
-**续接**（429、卡死、提前退出后，派活脚本在原会话中发送）：`继续 Issue #<N>：<未完成的验收条目或卡点>。先提交并推送现有进度。`
+[派活脚本](16-task-dispatch.md) 每次启动一个任务会话，按槽位、池、Issue、PR 和审查人填入对应提示词。修改时直接编辑 [实现](../scripts/dispatch/prompts/work.txt)、[审查](../scripts/dispatch/prompts/review.txt)、[修复](../scripts/dispatch/prompts/fix.txt) 或 [续接](../scripts/dispatch/prompts/resume.txt) 模板。
 
 ## 9. 产品负责人用的提示词（派活模式）
 

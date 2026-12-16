@@ -1,0 +1,401 @@
+"""每轮先核实已派任务和审查结论，再从就绪队列补足空位。"""
+
+import argparse
+import datetime as dt
+import fcntl
+import os
+import re
+import subprocess
+import time
+import traceback
+
+from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
+from policy import (LABELS, agy_available, decision, label, limits, new_task,
+                    next_stage, priority, ready, retry)
+from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
+
+HEALTH = STATE / "health.json"
+PR_FIELDS = "number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup"
+
+
+def alert(key, text):
+    seen = LOGS / "b0-seen"
+    if seen.exists() and key in seen.read_text().splitlines():
+        return
+    with (LOGS / "b0-alerts.log").open("a") as log:
+        print(dt.datetime.now().strftime("%F %T"), "B0 待办：" + text, file=log)
+    with seen.open("a") as f:
+        print(key, file=f)
+
+
+def merged(number):
+    ref = gh("api", f"repos/{{owner}}/{{repo}}/issues/{number}")
+    if "pull_request" in ref:
+        return bool(ref["pull_request"].get("merged_at"))
+    if ref["state"] != "closed":
+        return False
+    item = gh("issue", "view", str(number), "--json", "closedByPullRequestsReferences,state")
+    return item["state"] == "CLOSED" and any(
+        gh("pr", "view", str(pr["number"]), "--json", "state")["state"] == "MERGED"
+        for pr in item["closedByPullRequestsReferences"])
+
+
+def set_label(issue, status, b0=False):
+    labels = issue["labels"]
+    add = {status} if status else set()
+    if b0:
+        add.add("b0")
+    remove = (labels.intersection(LABELS) - add)
+    if remove or add - labels:
+        args = ["gh", "issue", "edit", str(issue["number"])]
+        if add - labels:
+            args += ["--add-label", ",".join(sorted(add - labels))]
+        if remove:
+            args += ["--remove-label", ",".join(sorted(remove))]
+        run(*args)
+        labels.difference_update(remove)
+        labels.update(add)
+
+
+def block(job, issue):
+    job["state"] = "blocked"
+    store(job)
+    alert(f"dispatch#{job['number']}@{job.get('key')}", f"#{job['number']} {job['reason']}")
+    set_label(issue, "blocked", True)
+    run("gh", "issue", "comment", str(job["number"]), "--body",
+        f"派活暂停。{job['reason']}。槽位 {job['slot']}，日志 {job.get('key', '无')}.log，请 B0 处理。")
+
+
+def pull(job):
+    if job.get("pr"):
+        return gh("pr", "view", str(job["pr"]), "--json", PR_FIELDS)
+    prs = gh("pr", "list", "--limit", "200", "--json",
+             "number,closingIssuesReferences,headRefName,isCrossRepository")
+    for pr in prs:
+        if pr["isCrossRepository"] or not pr["headRefName"].startswith(job["author"].lower() + "/"):
+            continue
+        if any(i["number"] == job["number"] for i in pr["closingIssuesReferences"]):
+            job["pr"] = pr["number"]
+            return pull(job)
+
+
+def work_missing(job, pr):
+    if not re.search(rf"(?m)^Reviewed-by:[ \t]*{re.escape(job['reviewer'])}[ \t]*$", pr["body"]):
+        return f"请将 PR #{pr['number']} 的 Reviewed-by 改为 {job['reviewer']}"
+    comments = gh("issue", "view", str(job["number"]), "--json", "comments")["comments"]
+    if not any(re.search(rf"(?:#|/pull/){pr['number']}\b", c["body"]) for c in comments):
+        return f"请在 Issue 回报结果并附 PR #{pr['number']}"
+    return ""
+
+
+def failed_checks(pr):
+    """返回每个检查名的最新运行是否失败。"""
+    latest = {}
+    for index, check in enumerate(pr["statusCheckRollup"]):
+        name = check.get("name") or check.get("context")
+        if not name or name == "review-gate":
+            continue
+        key = (check.get("startedAt") or check.get("completedAt") or "",
+               check.get("completedAt") or "", index)
+        if name not in latest or key > latest[name][0]:
+            latest[name] = (key, check.get("conclusion") or check.get("state") or "")
+    return {name for name, (_, outcome) in latest.items()
+            if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
+
+
+def fix_slot(job, issue, pr):
+    branch = pr["headRefName"]
+    match = re.fullmatch(r"(e[1-7])/.+", branch)
+    if not match:
+        job["reason"] = f"无法从 PR #{pr['number']} 分支 {branch} 确定修复槽位"
+        block(job, issue)
+        return None
+    job["branch"] = branch
+    return match.group(1).upper()
+
+
+def stage(job, issue, pr):
+    if pr["state"] == "MERGED":
+        job.update(state="done")
+        set_label(issue, None)
+        return
+    if pr["state"] != "OPEN":
+        job.update(reason="PR 未合并就关闭")
+        block(job, issue)
+        return
+    vote = decision(pr, job["reviewer"])
+    job["head"] = pr["headRefOid"]
+    if vote == "changes" or failed_checks(pr):
+        slot = fix_slot(job, issue, pr)
+        if not slot:
+            return
+        next_stage(job, "fix", slot)
+        set_label(issue, "in-progress")
+    elif vote == "approve":
+        job.update(state="waiting")
+        set_label(issue, "in-review")
+    else:
+        next_stage(job, "review", job["reviewer"].split("-")[0])
+        set_label(issue, "in-review")
+
+
+def reconcile(job, issue, health, now):
+    state = job["state"]
+    cleanup(job, now)
+    if state in ("blocked", "done"):
+        return
+    if state == "running":
+        result = monitor(job, now)
+        if not result:
+            return
+        record(job, result)
+        pool = health[job["pool"]]
+        job["sid"] = result.get("sid")
+        error = result.get("error")
+        if result["code"] and not job["sid"] and not error:
+            error = "launch"
+        if error not in ("login", "launch", "host"):
+            pool["failures"] = 0
+        if error not in ("quota", "launch", "login") and pool.pop("probe", False):
+            pool.pop("until", None)
+        if error == "manual":
+            retry(job, pool, error, now, "人工停止")
+            store(job)
+            return
+    if issue is None:
+        # 只在 GitHub 明确返回关闭状态时释放，列表分页或网络异常不能假定完成。
+        if gh("issue", "view", str(job["number"]), "--json", "state")["state"] == "CLOSED":
+            job.update(state="done")
+            close_later(job, now)
+            store(job)
+            labels = gh("issue", "view", str(job["number"]), "--json", "labels")["labels"]
+            set_label(dict(number=job["number"], labels={x["name"] for x in labels}), None)
+        return
+    if "b0" in issue["labels"] or "blocked" in issue["labels"]:
+        job.update(state="blocked", reason="等待 B0 处理")
+        set_label(issue, "blocked", True)
+    elif state == "queued":
+        return
+    else:
+        pr = pull(job)
+        if state in ("waiting", "manual"):
+            if pr and not pr["isDraft"] and (state != "manual" or job["kind"] == "work"
+                    or decision(pr, job["reviewer"]) or pr["headRefOid"] != job.get("head")):
+                stage(job, issue, pr)
+                close_later(job, now)
+            store(job)
+            return
+        reason = job.pop("timeout", "")
+        if reason:
+            error = "hang" if reason.startswith("日志") else "idle"
+        if not pr or pr["isDraft"]:
+            reason = reason or "尚无可审查的 PR，请核实验收、推送并回报 Issue"
+        elif job["kind"] == "work" and (missing := work_missing(job, pr)):
+            reason = reason or missing
+        elif job["kind"] == "review" and not decision(pr, job["reviewer"]):
+            reason = reason or "缺少审查结论"
+        elif job["kind"] == "fix" and job["head"] == pr["headRefOid"]:
+            reason = reason or "修复尚未推送"
+        elif result["code"] == 0 and not reason and error not in ("host", "failed"):
+            stage(job, issue, pr)
+            close_later(job, now)
+            store(job)
+            return
+        retry(job, pool, error or "early", now, reason or f"进程退出 {error or result['code']}")
+        if job["state"] == "blocked":
+            block(job, issue)
+        elif job["state"] == "queued" and run("git", "status", "--porcelain", cwd=job["directory"]):
+            job["reason"] = "槽位有未提交改动，保留现场，请确认后续做"
+            block(job, issue)
+    store(job)
+
+
+def paused(pool):
+    return any((STATE / f"pause-{p}").exists() for p in ("all", pool))
+
+
+def cycle(only=None):
+    now = int(time.time())
+    config = limits((STATE / "pools.conf").read_text())
+    health = read(HEALTH, {pool: {} for pool in POOLS})
+    for pool in POOLS:
+        reset = STATE / f"reset-{pool}"
+        if reset.exists():
+            health[pool] = {}
+            save(HEALTH, health)
+            reset.unlink()
+    tasks = [j for j in jobs() if only is None or j["number"] == only]
+    issues = {}
+    for i in gh("issue", "list", "--limit", "1000", "--json", "number,labels,title,body,milestone"):
+        i["labels"] = {x["name"] for x in i["labels"]}
+        issues[i["number"]] = i
+    for job in tasks:
+        try:
+            issue = issues.get(job["number"])
+            reconcile(job, issue, health, now)
+            # 旧版修复任务可能刚退出并在本轮重试，分配空位前先核对所属分支。
+            if issue and job["state"] == "queued" and job["kind"] == "fix" and not job.get("branch"):
+                slot = fix_slot(job, issue, pull(job))
+                if slot:
+                    if slot != job["slot"]:
+                        job.update(slot=slot, sid=None)
+                    store(job)
+        except (OSError, subprocess.SubprocessError):
+            traceback.print_exc()
+            # GitHub 结果不确定时，本轮既不重派也不复用对应槽位。
+            job["state"] = "running"
+        save(HEALTH, health)
+    roster = slots()
+    busy = {j["slot"] for j in tasks if j["state"] in ("running", "manual")}
+    for j in tasks:
+        if j["state"] == "running" and j["pool"]:
+            config[j["pool"]] -= 1
+    free = [s for s in roster if s not in busy and idle(s)]
+    if only and not tasks and len(free) < 2:
+        print(f"#{only} 等待两个空闲槽位，当前空闲 {free}")
+        return
+
+    def choose(preference, review=False, exclude=None):
+        order = ("agy", "codex", "aiproxy") if review else POOLS
+        for pool in order:
+            h = health[pool]
+            if (pool == exclude or preference not in (pool, "any", None) or config[pool] <= 0
+                    or paused(pool) or h.get("until", 0) > now or h.get("disabled")):
+                continue
+            if pool == "agy":
+                try:
+                    available = agy_available(run("agy", "usage", timeout=30))
+                except (OSError, subprocess.SubprocessError):
+                    available = False
+                    alert(f"agy@{now // 1800}", "agy usage 失败，请检查登录与 CLI")
+                if not available:
+                    h.update(probe=True, until=now + 1800)
+                    save(HEALTH, health)
+                    continue
+                h.pop("probe", None)
+            if h.get("probe"):
+                # 恢复期仅放行一个探测任务。
+                h.update(until=now + 1800)
+                save(HEALTH, health)
+            return pool
+
+    def launch(job, pool):
+        slot = job["slot"]
+        free.remove(slot)
+        if not idle(slot):
+            print(f"{slot} 已被占用，推迟 #{job['number']}")
+            return
+        job.update(pool=pool)
+        if job["kind"] != "review":
+            job["original"] = pool
+        config[pool] -= 1
+        set_label(issues[job["number"]], "in-review" if job["kind"] == "review" else "in-progress")
+        start(job, roster[slot])
+
+    for job in tasks:
+        if job["number"] not in issues or job["state"] != "queued" or job["slot"] not in free or job.get("after", 0) > now:
+            continue
+        review = job["kind"] == "review"
+        pool = choose(job["pool"], review, job["original"] if review else None)
+        if pool:
+            launch(job, pool)
+    known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}
+    for issue in sorted(issues.values(), key=priority):
+        if not free or len(roster) < 2:
+            break
+        if only is not None and issue["number"] != only:
+            continue
+        if issue["number"] in known or not ready(issue, merged):
+            continue
+        pool = choose(label(issue, "pool/", "any"), "block:B5" in issue["labels"])
+        if pool:
+            slot = free[0]
+            reviewer = next(roster[s] for s in [*free, *roster] if s != slot)
+            job = new_task(issue, slot, pool, reviewer)
+            store(job)
+            launch(job, pool)
+
+
+def maintenance(only=None):
+    if only is not None:
+        target = read(STATE / f"issue-{only}.json", {})
+        os.environ["HUA_MERGE_ONLY_PR"] = str(target.get("pr", "none"))
+    try:
+        print(run(HERE.parent / "auto-merge.sh", timeout=240))
+    except (OSError, subprocess.SubprocessError):
+        traceback.print_exc()
+    if only is not None:
+        return
+    for line in run(HERE.parent / "b0-pending.sh").splitlines():
+        key, _, text = line.partition(" ")
+        alert(key, text)
+    today = dt.datetime.now(dt.UTC).date().isoformat()
+    if read(STATE / "reported", "") != today:
+        print(run(HERE.parent / "progress-report.sh", timeout=240))
+        print(run(HERE.parent / "sync-plan.py", timeout=300))
+        save(STATE / "reported", today)
+
+
+def status():
+    health = read(HEALTH, {})
+    config = limits((STATE / "pools.conf").read_text())
+    tasks = jobs()
+    for pool in POOLS:
+        h = health.get(pool, {})
+        count = sum(j["state"] == "running" and j["pool"] == pool for j in tasks)
+        until = h.get("until", 0)
+        mode = "暂停" if paused(pool) else "可用"
+        if h.get("disabled"):
+            mode = "启动失败，已停用"
+        elif until > time.time():
+            mode = f"冷却至 {dt.datetime.fromtimestamp(until):%H:%M}"
+        print(f"{pool:8} {count}/{config[pool]} {mode}")
+    for j in tasks:
+        if j["state"] != "done":
+            print(f"#{j['number']} {j['state']} {j['kind']} {j['slot']}/{j['pool']} "
+                  f"重试 {j['retries']}/2 {j.get('reason', '')}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("run", "status", "pause", "resume"))
+    parser.add_argument("pool", nargs="?", choices=POOLS)
+    parser.add_argument("--only", type=int, help="仅派发并跟进指定 Issue，供首次验收")
+    args = parser.parse_args()
+    if args.only is not None and (args.action != "run" or args.only < 1):
+        parser.error("--only 需要 run 和正整数 Issue 编号")
+    if args.action == "status":
+        return status()
+    if args.action in ("pause", "resume"):
+        path = STATE / f"pause-{args.pool or 'all'}"
+        if args.action == "pause":
+            path.touch()
+        else:
+            path.unlink(missing_ok=True)
+            if args.pool:
+                (STATE / f"reset-{args.pool}").touch()
+        return status()
+    pane = os.environ.get("TMUX_PANE")
+    target = "#{session_name}" if args.only else "#{session_name}:#{window_index}"
+    expected = SESSION if args.only else SESSION + ":0"
+    if not pane or run("tmux", "display-message", "-p", "-t", pane, target) != expected:
+        parser.error(f"请在 {expected} 运行")
+    TASKS.mkdir(exist_ok=True, parents=True)
+    with (STATE / "run.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.only and any(j["number"] != args.only and j["state"] not in ("done", "blocked")
+                             for j in jobs()):
+            parser.error("已有其他活动任务，不切到单任务模式")
+        while True:
+            for step in (cycle, maintenance):
+                try:
+                    step(args.only)
+                except Exception:
+                    traceback.print_exc()
+            if args.only and read(STATE / f"issue-{args.only}.json", {}).get("state") in ("done", "blocked"):
+                return
+            time.sleep(60)
+
+
+if __name__ == "__main__":
+    main()

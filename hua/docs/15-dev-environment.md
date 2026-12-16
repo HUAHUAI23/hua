@@ -141,24 +141,8 @@ B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR�
 
 ### 4.4 工程师是 AI 编程会话时
 
-> 派活脚本上线后改为「一个任务一个会话」，见 [16](16-task-dispatch.md)；本节的 keepalive 与 `notify-engineer.sh` 只在过渡期使用。
+派活模式的配置与启停见 [16 §4–§6](16-task-dispatch.md#4-派活脚本做什么)。过渡期由 B0 手动派发。切换前先停止 keepalive，确认旧进程退出、工作树干净，避免同一槽位同时执行两个任务。运行中的手动任务先按原方式收尾。
 
-当前 E1–E4 是运行在本机 tmux 中、各自目录（`~/pro/hua-mina/E?/hua`）下的 Codex 会话。**事项与结论都记在 GitHub 的 PR 与 Issue 中**。Codex 会话做完一轮就停下等待输入，所以 B0 用 `hua/scripts/notify-engineer.sh` 直接往会话里发消息：发通知、在会话空闲时督促继续。产品负责人不需要传话：
+每次会话只处理指定任务，结论写在对应 Issue 或 PR。B0 在 `hua-dispatch:0` 运行 `hua/scripts/dispatch.sh run`，通过 `status` 检查并发、冷却和卡点。若需暂停新任务，执行 `hua/scripts/dispatch.sh pause`。恢复用 `hua/scripts/dispatch.sh resume`。单池操作在命令末尾加池名。需要人工接手时在任务窗口按 Ctrl-C，并使用日志首行的会话 ID。
 
-| 工程师要做的 | 方式 |
-|---|---|
-| 请人审查 | 把 PR 从 Draft 转为 Ready for review，在评论中请 `Reviewed-by:` 指定的审查人审查；修改方向性路径时 B0 也会审查 |
-| 看审查结果、审查别人 | 每次继续工作前查看自己 PR 的评论，并查看请自己审查的 PR；审查通过且检查全部通过后由审查人 squash 合并 |
-| 提问、请求拍板、报告阻塞 | 开 Issue 或给 Issue 加 `b0` 标签，下一次巡检时回复 |
-| 等待合并时 | 不要等，继续做不依赖该 PR 的下一个任务；依赖时基于对方分支叠加开发 |
-| 合并 | 由审查人合并；作者不合并自己的 PR，不推送 `main` |
-
-另外：
-
-- 每个会话启动时先读 `hua/AGENTS.md`、`hua/docs/STATUS.md`、自己的入职提示词（[14](14-onboarding-prompts.md)）和分配给自己的 Issue；会话只在启动时读取 AGENTS.md，规则更新后需要提醒正在运行的会话 `git rebase origin/main` 并重新读取；
-- 每个会话只在自己的克隆里写文件，不进入其他人的目录；
-- 只有需要产品负责人决定的事，B0 才汇总给产品负责人；产品负责人发给工程师的通知，以 B0 写好的文本为准。
-- **B0 给工程师会话发消息**：`hua/scripts/notify-engineer.sh status` 查看四个会话是否空闲；`hua/scripts/notify-engineer.sh <E1…E4|all> "消息"` 发送。脚本按窗格目录找会话：空闲的会话直接发送；正在工作的会话按 Tab 排队（Codex 的 queued follow-up），当前回合结束后才处理，不打断（产品负责人 12-14 允许）。keepalive 的通用督促只发给空闲会话。消息以「【B0 通知】」开头，写一行：要做什么，并指向对应的 PR 或 Issue（细节写在 PR/Issue 中，不只写在消息里）。规则变更后，用它提醒会话 `git rebase origin/main` 并重新读取 AGENTS.md。
-- **自动督促（常驻）**：`mkdir -p ~/pro/hua-mina/.hua-logs && tmux new-session -d -s hua-keepalive 'hua/scripts/notify-engineer.sh keepalive 2>&1 | tee -a ~/pro/hua-mina/.hua-logs/keepalive.log'`（日志放在仓库外，不放会话临时目录）。每 5 分钟检查一次，会话连续两次都空闲时发一条通用的「继续推进」（先看最新通知 Issue、处理评论与审查请求，再做下一个任务），同一会话 15 分钟内最多一次。E1–E4 共用一个 Codex 账号额度：额度用尽的会话（`limited`）每 30 分钟最多试一次、每轮最多试一个，额度恢复后逐个唤醒。请求过快被拒（429 Too Many Requests）而停下的会话（`throttled`）每轮最多唤醒一个、同一会话 10 分钟内最多一次；四个会话都是 `throttled` 时说明是账号或代理层面的限流，改为每 15 分钟只试探一个。找到多个匹配窗格（`ambiguous`）或界面无法识别（`unknown`）时不发送；只有确认文字仍在输入框中才补按回车，不会重复提交。它不依赖 B0 会话，B0 重启后用 `tmux has-session -t hua-keepalive` 确认它还在。B0 巡检时的督促仍按第 6 步写明具体的下一步。
-- **计划暂停与恢复**：关掉 B0 会话不会停掉 keepalive。暂停时，B0 删除巡检定时任务、停掉待办提醒的 Monitor，再运行 `tmux kill-session -t hua-keepalive`（工程师会话保留，做完当前回合后自己停下），并在 STATUS 记下暂停时间、开放 PR、进行中的任务。恢复时先确认额度和 429 限流已解除，用上面的命令启动 keepalive，再按 13 §1.3 重启 B0，并给空闲的工程师发下一步。
-- **B0 待办提醒**：keepalive 每轮运行 `hua/scripts/b0-pending.sh`（带 b0 标签的 Issue、需要 B0 批准且 B0 尚未对最新提交表态的 PR、main 的 `hua-full-checks` 失败），把新出现的事项追加到 `~/pro/hua-mina/.hua-logs/b0-alerts.log`（PR 的判断与 review-gate 一致：最后一次 `/changes` 之后没有 B0 的 `/approve` 就提醒）。B0 会话用 Monitor 监视这个文件（`tail -n0 -F`，最长 30 分钟，每次巡检重新挂上），收到提醒立即答复，工程师等 B0 的时间不超过约 5 分钟。不向 B0 的窗格模拟按键，避免和产品负责人正在输入的内容混在一起。
+审查和修复由不同会话完成。审查人按规则评论，`auto-merge.sh` 在批准覆盖最新提交且检查通过后执行合并。作者不得合并自己的 PR。方向性问题或阻塞在 Issue 标记 `b0`。调度器按 `b0-pending.sh` 的键向 `~/pro/hua-mina/.hua-logs/b0-alerts.log` 追加新事项，与 keepalive 共用 `b0-seen`，重启不重复提醒。B0 继续监视此文件并巡检仓库。

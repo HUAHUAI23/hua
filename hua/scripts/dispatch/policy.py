@@ -1,0 +1,110 @@
+"""派发次序、任务状态转换和池冷却。时间统一为 Unix 秒。"""
+
+import re
+
+from common import POOLS, estimate
+
+LABELS = ("ready", "in-progress", "in-review", "blocked")
+EFFORTS = ("low", "medium", "high", "xhigh")
+
+
+def limits(text):
+    values = {}
+    for line in text.splitlines():
+        parts = line.partition("#")[0].split()
+        if not parts:
+            continue
+        if len(parts) != 2 or parts[0] not in POOLS or not parts[1].isdigit() or parts[0] in values:
+            raise ValueError(f"pools.conf 无效行 {line}")
+        values[parts[0]] = int(parts[1])
+    return {k: values.get(k, 0) for k in POOLS}
+
+
+def label(issue, prefix, fallback):
+    return next((s[len(prefix):] for s in issue["labels"] if s.startswith(prefix)), fallback)
+
+
+def priority(issue):
+    milestone = (issue.get("milestone") or {}).get("title", "")
+    rank = int(milestone[1:]) if re.fullmatch(r"M\d+", milestone) else 999
+    return (rank, not issue["labels"].intersection({"critical", "critical-path", "关键路径"}),
+            label(issue, "pool/", "any") == "any", issue["number"])
+
+
+def dependencies(body):
+    return {int(n) for line in re.findall(r"(?im)depends on[ \t:：]+([^\n]+)", body)
+            for n in re.findall(r"#(\d+)", line)}
+
+
+def ready(issue, merged):
+    return ("ready" in issue["labels"] and not issue["labels"].intersection({"b0", *LABELS[1:]})
+            and all(merged(n) for n in dependencies(issue["body"])))
+
+
+def new_task(issue, slot, pool, reviewer):
+    effort = label(issue, "effort/", "high")
+    if effort not in EFFORTS:
+        raise ValueError(f"未知强度 {effort}")
+    return dict(number=issue["number"], author=slot, original=pool, reviewer=reviewer,
+                level=effort, days=estimate(issue["body"]), attempt=0, retries=0,
+                windows=[], kind="work", state="queued", pool=pool, slot=slot, effort=effort)
+
+
+def next_stage(job, kind, slot):
+    review = kind == "review"
+    job.update(kind=kind, state="queued", sid=None, reason="", after=0, slot=slot,
+               pool=None if review else job["original"], effort="high" if review else job["level"])
+
+
+def decision(pr, reviewer):
+    """批准与退回要比当前提交新。B0 的退回也需要处理。"""
+    for comment in reversed(pr["comments"]):
+        if comment["createdAt"] <= pr["commits"][-1]["committedDate"]:
+            break
+        vote = re.match(r"^/(approve|changes)\s+(\S+)", comment["body"])
+        if vote and (vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-"))):
+            return vote[1]
+
+
+def timeout_reason(job, now, last_log, last_commit):
+    if now - last_log >= 1200:
+        return "日志 20 分钟无增长"
+    if now - max(last_commit, job["start"]) >= 3600:
+        return "1 小时无新提交，请说明卡点"
+    if job["days"] and now - job["start"] > job["days"] * 2 * 7200:
+        return "超过估时两倍，请说明卡点"
+    return ""
+
+
+def retry(job, health, error, now, reason):
+    job["reason"] = reason
+    if error == "manual":
+        job["state"] = "manual"
+        return
+    if error == "host":
+        job.update(after=now + 60, state="queued")
+        return
+    if error in ("login", "launch"):
+        health["failures"] = health.get("failures", 0) + 1
+        if health["failures"] >= 2:
+            health["disabled"] = True
+            job.update(state="blocked", reason="连续启动失败，请检查登录和 CLI")
+            return
+    if error == "quota":
+        health.update(until=now + 1800, probe=True)
+        job.update(pool=None, sid=None)
+    if error == "rate":
+        health["until"] = now + 720
+    if job["retries"] >= 2 or (error == "hang" and job.get("hung")):
+        job["state"] = "blocked"
+        return
+    if error == "hang":
+        job["hung"] = True
+    job.update(state="queued", after=now + (720 if error == "rate" else 0),
+               retries=job["retries"] + 1)
+
+
+def agy_available(output):
+    remaining = [float(p) for line in output.splitlines() if "gemini" in line.lower()
+                 for p in re.findall(r"(\d+(?:\.\d+)?)%", line)]
+    return bool(remaining) and min(remaining) > 0
