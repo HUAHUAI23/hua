@@ -4,6 +4,7 @@
   },
   "files": [],
   "references": [
+    { "path": "packages/media/attachments-media" },
     { "path": "packages/media/ffmpeg" },
     { "path": "packages/agent/agent-kit" },
     { "path": "packages/agent/tool-media" },

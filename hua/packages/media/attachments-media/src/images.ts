@@ -1,0 +1,99 @@
+/** 附件与媒体对象之间的本地索引。只有通过图片校验并成功发布的对象可被附件引用。 */
+import { createHash } from 'node:crypto'
+import { ReadableStream } from 'node:stream/web'
+import type { Context } from '@deepseek-ai/cordis'
+import {
+  AttachmentError, isAttachmentError, type ImageAttachmentRef, type StoredImageAttachment,
+} from '@deepseek-ai/dsh-attachment'
+import type { PreparedImageFile } from '@deepseek-ai/dsh-attachment-local'
+import { MediaObjectIdSchema } from '@hua/contracts'
+import type { ModuleMigration } from '@hua/db'
+import { MediaError, type MediaObject } from '@hua/media-store'
+
+const ownerKind = 'chat_attachment'
+const migrations: readonly ModuleMigration[] = [{
+  version: 1,
+  up(db) {
+    db.exec(`CREATE TABLE attachment_images (
+      media_id TEXT PRIMARY KEY NOT NULL,
+      attachment_id TEXT UNIQUE NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    ) STRICT`)
+  },
+}]
+
+/** 卸载时释放注册。多份 Session 可共用同一附件，保留其本地引用。 */
+export function registerImages(ctx: Context): void {
+  ctx.effect(() => ctx.huaDb.registerMigrations('attachment_images', migrations), 'attachment image index')
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind(ownerKind, 'local'), 'attachment image owner')
+}
+
+function matches(object: MediaObject, ref: ImageAttachmentRef): boolean {
+  return ref.attachmentId === `sha256:${object.sha256}` && object.mime === ref.mediaType
+    && object.bytes === ref.bytes && object.width === ref.width && object.height === ref.height
+}
+
+/** 媒体库按内容去重。只有索引和保留引用一起提交后，调用方才能发布附件。 */
+export async function publish(ctx: Context, { data, ref }: PreparedImageFile): Promise<void> {
+  try {
+    const object = await ctx.mediaStore.importStream(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(data)
+        controller.close()
+      },
+    }), { purpose: 'chat_attachment', mimeHint: ref.mediaType })
+    if (!matches(object, ref)) {
+      throw new AttachmentError('媒体库返回的图片与附件不符。', 'ATTACHMENT_CORRUPT')
+    }
+    ctx.huaDb.transaction(db => {
+      ctx.mediaStore.ref(object.id, { kind: ownerKind, id: ref.attachmentId, role: 'image' }, db)
+      const now = Date.now()
+      db.run(`INSERT INTO attachment_images(media_id, attachment_id, created_at, updated_at) VALUES(?,?,?,?)
+        ON CONFLICT(attachment_id) DO UPDATE SET media_id=excluded.media_id, updated_at=excluded.updated_at
+        WHERE media_id!=excluded.media_id`, [object.id, ref.attachmentId, now, now])
+    })
+  } catch (error) {
+    if (isAttachmentError(error)) throw error
+    throw new AttachmentError('无法保存图片附件。', 'ATTACHMENT_WRITE_FAILED', { cause: error })
+  }
+}
+
+/** 冷恢复只依赖持久化引用和媒体库原件。显示名与缩放前尺寸由 Session 保留。 */
+export async function read(ctx: Context, ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {
+  signal?.throwIfAborted()
+  if (!/^sha256:[a-f0-9]{64}$/.test(ref.attachmentId)) {
+    throw new AttachmentError('图片附件引用无效。', 'INVALID_ATTACHMENT_REF')
+  }
+  try {
+    const row = ctx.huaDb.read(db => db.get('SELECT media_id FROM attachment_images WHERE attachment_id=?', [ref.attachmentId]))
+    if (!row) throw new AttachmentError('找不到图片附件。', 'ATTACHMENT_NOT_FOUND')
+    const id = MediaObjectIdSchema.parse(row.media_id)
+    const { object, stream } = await ctx.mediaStore.open(id, undefined, signal)
+    if (!matches(object, ref)) {
+      await stream.cancel()
+      throw new AttachmentError('图片元数据与附件引用不符。', 'ATTACHMENT_CORRUPT')
+    }
+    const hash = createHash('sha256')
+    const chunks: Uint8Array[] = []
+    let bytes = 0
+    for await (const chunk of stream) {
+      signal?.throwIfAborted()
+      hash.update(chunk)
+      bytes += chunk.byteLength
+      chunks.push(chunk)
+    }
+    signal?.throwIfAborted()
+    if (bytes !== ref.bytes || hash.digest('hex') !== object.sha256) {
+      throw new AttachmentError('图片附件完整性校验失败。', 'ATTACHMENT_CORRUPT')
+    }
+    return { ref, data: Buffer.concat(chunks, bytes) }
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (isAttachmentError(error)) throw error
+    if (error instanceof MediaError && (error.code === 'HUA_MEDIA_NOT_FOUND' || error.code === 'HUA_MEDIA_FILE_MISSING')) {
+      throw new AttachmentError('找不到图片附件原件。', 'ATTACHMENT_NOT_FOUND', { cause: error })
+    }
+    throw new AttachmentError('无法读取图片附件。', 'ATTACHMENT_READ_FAILED', { cause: error })
+  }
+}
