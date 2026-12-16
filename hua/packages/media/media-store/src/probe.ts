@@ -1,11 +1,11 @@
 import { open } from 'node:fs/promises'
+import type { Ffmpeg } from '@hua/ffmpeg'
 import sharp from 'sharp'
 import { z } from 'zod'
 import { MediaError, type MediaObject } from './types.ts'
 
 /** B1 owns binary selection, protocol restrictions and subprocess termination. */
-export interface FfmpegProbe {
-  probe(path: string, signal: AbortSignal): Promise<unknown>
+export interface FfmpegProbe extends Pick<Ffmpeg, 'probe'> {
   /** One decoded still from the packaged video service. */
   thumbnail?(path: string, signal: AbortSignal): Promise<Uint8Array>
 }

@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@hua/db": "workspace:^",
+    "@hua/ffmpeg": "workspace:^",
     "@hua/media-store": "workspace:^",
     "@hua/account": "workspace:^",
     "@hua/account-platform": "workspace:^",
