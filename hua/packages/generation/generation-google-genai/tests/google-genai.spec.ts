@@ -1,0 +1,112 @@
+import { Context } from '@deepseek-ai/cordis'
+import * as connections from '@hua/connections'
+import { ConnectionIdSchema, ModelKeySchema } from '@hua/contracts'
+import * as generation from '@hua/generation'
+import * as routes from '@hua/generation-route'
+import { newGenTaskId } from '@hua/ids'
+import * as catalog from '@hua/model-catalog'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as google from '../src/index.ts'
+
+const specs = catalog.GOOGLE_GENAI_MODEL_SPECS
+const format = catalog.GOOGLE_GENAI_FORMAT
+const baseUrl = 'https://genai.example.test/relay/v1beta'
+const secret = 'google-fixture-only'
+const imagen = ModelKeySchema.parse('image/google/imagen-4.0-generate-001')
+const veo = ModelKeySchema.parse('video/google/veo-3.1-generate-preview')
+
+async function boot(mode?: 'real' | 'mock') {
+  const ctx = new Context()
+  const http = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', http)
+  vi.stubEnv('HUA_MODEL_MODE', mode)
+  onTestFinished(async () => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    await ctx.fiber.dispose()
+  })
+  await ctx.plugin(generation)
+  await ctx.plugin(catalog)
+  await ctx.plugin(connections)
+  const resolve = vi.fn().mockResolvedValue({ source: 'keychain', value: secret })
+  ctx.provide('credentials', { resolve })
+  await ctx.plugin(routes)
+  const plugin = await ctx.plugin(google)
+  const service = ctx.generation
+  const selector = ctx.connections.selector
+  for (const kind of ['image', 'video'] as const) {
+    selector.register({
+      id: ConnectionIdSchema.parse(kind === 'image'
+        ? '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101'
+        : '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b102'),
+      kind, source: 'byok', upstream: 'google', format, baseUrl,
+      models: specs.filter(spec => spec.kind === kind).map(spec => spec.key),
+      secretRef: 'GOOGLE_TEST_KEY', weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+    })
+  }
+  async function route({ kind, model }: generation.ValidatedGeneration) {
+    const selected = selector.select({ kind, model, source: 'byok' })
+    return ctx.generationRouteResolver.resolve(selected, newGenTaskId(), 'attempt-1', new AbortController().signal)
+  }
+  return { service, plugin, http, resolve, route }
+}
+
+it('unregisters every Google caller on unload and leaves catalog models available', async () => {
+  const { service, plugin } = await boot()
+  for (const { key } of specs) expect(service.callers.resolve(format, key).key).toBe(key)
+  await plugin.dispose()
+  for (const { key } of specs) {
+    expect(service.models.has(key)).toBe(true)
+    expect(() => service.callers.resolve(format, key)).toThrow(expect.objectContaining({ code: 'HUA_GEN_CALLER_MISSING' }))
+  }
+})
+
+it('estimates Imagen and Veo and sends each request through its authenticated BYOK route', async () => {
+  const { service, http, resolve, route } = await boot('real')
+  const params = { prompt: '湖面' }
+  const image = service.validate({ model: imagen, params })
+  const video = service.validate({ model: veo, params })
+  expect(service.estimate(image)).toMatchObject({ currency: 'USD', amount: 0.04 })
+  expect(service.estimate(video)).toMatchObject({ currency: 'USD', amount: 3.2 })
+  http.mockResolvedValueOnce(Response.json({ predictions: [{ bytesBase64Encoded: 'YWJj', mimeType: 'image/png' }] }))
+    .mockResolvedValueOnce(Response.json({ name: 'operations/video-1' }))
+  const imageRoute = await route(image)
+  const videoRoute = await route(video)
+  expect(imageRoute.connectionId).not.toBe(videoRoute.connectionId)
+  expect(await service.submit(image, imageRoute)).toMatchObject({ outputs: [{ url: 'data:image/png;base64,YWJj' }] })
+  expect(await service.submit(video, videoRoute)).toEqual({ status: 'running', providerTaskId: 'operations/video-1' })
+  expect(resolve).toHaveBeenCalledTimes(2)
+  expect(http.mock.calls.map(([request]) => {
+    expect.assert(request instanceof Request)
+    expect(request.headers.get('authorization')).toBe(`Bearer ${secret}`)
+    return request.url
+  })).toEqual([
+    `${baseUrl}/models/imagen-4.0-generate-001:predict`,
+    `${baseUrl}/models/veo-3.1-generate-preview:predictLongRunning`,
+  ])
+})
+
+it.each([undefined, 'mock'] as const)('replays images and Veo offline with mode %s and rejects cloud routes', async mode => {
+  const { service, http, route } = await boot(mode)
+  for (const { key } of specs) {
+    const task = service.validate({ model: key, params: { prompt: '海浪' } })
+    const context = await route(task)
+    const cloud = { ...context, source: 'cloud' as const }
+    await expect(service.submit(task, cloud)).rejects.toMatchObject({ code: 'HUA_GEN_CONNECTION_MISSING' })
+    const start = await service.submit(task, context)
+    if (task.kind === 'image') {
+      expect(start).toMatchObject({ status: 'succeeded', outputs: [{ url: expect.stringMatching(/^data:image\/png;base64,/) }] })
+      continue
+    }
+    expect.assert(start.status === 'running')
+    const caller = service.callers.resolve(format, key)
+    const parsed = { ...task, config: task.parsedConfig }
+    const providerTaskId = start.providerTaskId
+    expect.assert(providerTaskId !== undefined)
+    await expect(caller.poll!(parsed, { ...cloud, providerTaskId })).rejects.toMatchObject({ code: 'HUA_GEN_CONNECTION_MISSING' })
+    expect(await caller.poll!(parsed, { ...context, providerTaskId })).toMatchObject({
+      status: 'succeeded', providerTaskId, outputs: [{ mimeType: 'video/mp4' }],
+    })
+  }
+  expect(http).not.toHaveBeenCalled()
+})
