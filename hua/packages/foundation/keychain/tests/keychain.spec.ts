@@ -52,6 +52,7 @@ describe('@hua/keychain', () => {
     const ciphertext = await readFile(path)
     expect(ciphertext.toString()).not.toContain(secret)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
+    expect((await stat(join(path, '..'))).mode & 0o777).toBe(0o700)
     expect(await provider.resolve(ref)).toEqual({ value: secret, source: 'keychain' })
     const info = await provider.describe(ref)
     expect(info).toMatchObject({ configured: true, source: 'keychain', writable: true })
@@ -79,10 +80,11 @@ describe('@hua/keychain', () => {
   })
 
   it('preserves concurrent writes to independent references', async () => {
-    const { provider } = await fixture()
+    const { provider, path } = await fixture()
+    const otherProvider = new KeychainCredentialProvider(new Context(), { path }, new TestStorage())
     const first = credentialRef('HUA_FIRST_KEY')
     const second = credentialRef('HUA_SECOND_KEY')
-    await Promise.all([provider.set(first, 'first-secret'), provider.set(second, 'second-secret')])
+    await Promise.all([provider.set(first, 'first-secret'), otherProvider.set(second, 'second-secret')])
     expect(await provider.resolve(first)).toEqual({ value: 'first-secret', source: 'keychain' })
     expect(await provider.resolve(second)).toEqual({ value: 'second-secret', source: 'keychain' })
   })

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { CredentialProvider, parseCredentialKey } from '@deepseek-ai/dsh-credentials'
+import { CredentialProvider, credentialRef, parseCredentialKey } from '@deepseek-ai/dsh-credentials'
 import type {
   ApiKeyRecord,
   CredentialInfo,
@@ -334,7 +334,8 @@ function emptyDocument(): KeychainDocument {
 
 function parseDocument(text: string): KeychainDocument {
   const value: unknown = JSON.parse(text)
-  if (!isObject(value) || value.version !== DOCUMENT_VERSION || !isObject(value.refs) || !isObject(value.records)) {
+  if (!isObject(value) || Object.keys(value).some(key => key !== 'version' && key !== 'refs' && key !== 'records')
+    || value.version !== DOCUMENT_VERSION || !isObject(value.refs) || !isObject(value.records)) {
     throw new TypeError('Invalid encrypted credential document')
   }
   const refs: Record<string, string> = {}
@@ -358,13 +359,19 @@ function assertSafeRecord(record: CredentialRecord): void {
     if (Object.keys(value).some(key => key !== 'kind' && key !== 'key' && key !== 'env')) throw new TypeError('Invalid credential record')
     if (value.key === '' || (value.key === undefined && value.env === undefined)) throw new TypeError('Invalid credential record')
     if (value.key !== undefined && typeof value.key !== 'string') throw new TypeError('Invalid credential record')
-    if (value.env !== undefined && (!isObject(value.env) || Object.values(value.env).some(entry => typeof entry !== 'string'))) {
-      throw new TypeError('Invalid credential record')
+    if (value.env !== undefined) {
+      if (!isObject(value.env)) throw new TypeError('Invalid credential record')
+      for (const [name, entry] of Object.entries(value.env)) {
+        credentialRef(name)
+        if (typeof entry !== 'string' || entry.length === 0) throw new TypeError('Invalid credential record')
+      }
     }
     return
   }
-  const serialized = JSON.stringify(record.payload)
-  if (serialized === undefined || JSON.parse(serialized) === undefined) throw new TypeError('Invalid credential record')
+  if (Object.keys(record).some(key => key !== 'kind' && key !== 'payload') || !('payload' in record)) {
+    throw new TypeError('Invalid credential record')
+  }
+  assertJsonValue(record.payload, new Set())
 }
 
 function parseRecord(value: unknown): CredentialRecord {
@@ -395,6 +402,19 @@ function parseRecord(value: unknown): CredentialRecord {
   }
   assertSafeRecord(record)
   return record
+}
+
+function assertJsonValue(value: unknown, ancestors: Set<object>): void {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return
+  if (typeof value === 'number' && Number.isFinite(value)) return
+  if (typeof value !== 'object') throw new TypeError('Invalid credential record payload')
+  if (ancestors.has(value)) throw new TypeError('Invalid credential record payload')
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) {
+    throw new TypeError('Invalid credential record payload')
+  }
+  ancestors.add(value)
+  for (const child of Object.values(value)) assertJsonValue(child, ancestors)
+  ancestors.delete(value)
 }
 
 function maskCredential(value: string): string {
