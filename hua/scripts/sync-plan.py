@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""同步 hua 计划表。首次按里程碑填计划日期，保留手工排期与没有标注估时的空值。"""
+"""同步 hua 计划表。首次按里程碑填计划日期，保留手工排期与没有标注估时的空值。
+
+运行前请确认 gh 已登录，且凭据具有 GitHub 的 `project` 读写权限。
+在仓库根目录运行以下命令会更新「hua 计划表」看板。
+
+    hua/scripts/sync-plan.py
+"""
 
 import json
 import re
