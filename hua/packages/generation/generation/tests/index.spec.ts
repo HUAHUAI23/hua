@@ -123,4 +123,78 @@ describe('HuaGenerationService', () => {
   it('exposes the stable error class', () => {
     expect(new GenerationError('safe', 'HUA_GEN_INVALID_CONFIG')).toBeInstanceOf(Error)
   })
+
+  it('enforces single first/last image frames, reference caps, and defensive ui views', () => {
+    const videoKey = ModelKeySchema.parse('video/test/demo')
+    const secondId = MediaObjectIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b004')
+    const service = new HuaGenerationService()
+    const videoSpec = spec({
+      key: videoKey,
+      kind: 'video',
+      capabilities: {
+        outputKind: 'video',
+        maxInputImages: 4,
+        maxReferenceImages: 1,
+        supportsFirstFrame: true,
+        supportsLastFrame: true,
+        supportsReferenceImages: true,
+        supportsLastFrameOutput: true,
+      },
+      pricingProfile: {
+        currency: 'CNY',
+        billingMetric: 'duration_second',
+        tiers: ['resolution:720p'],
+        estimate: () => ({ currency: 'CNY', amount: 2.5, metrics: { durationSeconds: 5 } }),
+      },
+      ui: {
+        defaults: { resolution: '720p' },
+        fields: [{ key: 'resolution', label: 'Resolution', kind: 'select', section: 'basic', defaultValue: '720p', options: [{ label: '720p', value: '720p' }] }],
+        frame: {
+          ratioKey: 'ratio',
+          ratios: [{ label: '16:9', value: '16:9' }],
+          resolutionKey: 'resolution',
+          resolutions: [{ label: '720p', value: '720p' }],
+        },
+      },
+      collectInputResources: () => [],
+    })
+    service.models.register(videoSpec)
+    expect(service.models.has(videoKey)).toBe(true)
+    expect(service.models.has(modelKey)).toBe(false)
+
+    expect(() => service.validate({
+      model: videoKey,
+      media: [
+        { mediaObjectId: mediaId, kind: 'image', role: 'first_frame' },
+        { mediaObjectId: secondId, kind: 'image', role: 'first_frame' },
+      ],
+    })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
+
+    expect(() => service.validate({
+      model: videoKey,
+      media: [{ mediaObjectId: mediaId, kind: 'video', role: 'first_frame' }],
+    })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
+
+    expect(() => service.validate({
+      model: videoKey,
+      media: [
+        { mediaObjectId: mediaId, kind: 'image', role: 'reference' },
+        { mediaObjectId: secondId, kind: 'image', role: 'reference' },
+      ],
+    })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
+
+    const validated = service.validate({
+      model: videoKey,
+      media: [{ mediaObjectId: mediaId, kind: 'image', role: 'first_frame', metadata: { mimeType: 'image/png', hasAlpha: true } }],
+    })
+    expect(validated.kind).toBe('video')
+
+    const firstView = service.spec(videoKey)
+    const secondView = service.spec(videoKey)
+    expect(firstView.pricing).toEqual({ currency: 'CNY', billingMetric: 'duration_second', tiers: ['resolution:720p'] })
+    expect(firstView.ui?.defaults).toEqual({ resolution: '720p' })
+    expect(firstView.ui).not.toBe(secondView.ui)
+    expect(firstView.ui?.fields[0]?.options).not.toBe(secondView.ui?.fields[0]?.options)
+    expect(firstView.pricing.tiers).not.toBe(secondView.pricing.tiers)
+  })
 })
