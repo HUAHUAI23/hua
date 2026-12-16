@@ -4,6 +4,7 @@ packages:
   - packages/*/*
   - hua/packages/*/*
   - hua/bundle/*
+  - hua/e2e
   - cloud/*
   # The Landlock launcher is developed with its harness consumers but keeps
   # its native build and publication scripts under native/system.
