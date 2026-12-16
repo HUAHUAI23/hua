@@ -1980,6 +1980,9 @@ importers:
       '@hua/test-support':
         specifier: workspace:~
         version: link:../../test-support/test-support
+      sharp:
+        specifier: 0.35.5
+        version: 0.35.5(@types/node@22.20.1)
 
   hua/packages/generation/generation:
     dependencies:

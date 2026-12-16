@@ -15,22 +15,23 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-error": "workspace:^",
-    "@hua/contracts": "workspace:~",
-    "@hua/ids": "workspace:~",
-    "@hua/provider-callers": "workspace:~",
-    "zod": "4.6.6",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@hua/media-store": "workspace:~",
+    "@hua/connections": "workspace:~",
+    "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/generation": "workspace:~",
-    "@hua/connections": "workspace:~"
+    "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~",
+    "@hua/provider-callers": "workspace:~",
+    "zod": "4.6.6"
   },
   "devDependencies": {
-    "@hua/test-support": "workspace:~",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:~",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
     "@deepseek-ai/dsh-jobs": "workspace:~",
     "@deepseek-ai/dsh-jobs-local": "workspace:~",
-    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~"
+    "@hua/test-support": "workspace:~",
+    "sharp": "0.35.5"
   }
 }

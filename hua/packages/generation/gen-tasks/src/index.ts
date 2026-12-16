@@ -116,6 +116,7 @@ export class GenTasksService implements GenTasks {
   readonly #jobs = new Map<string, JobId>()
   readonly #now: () => number
   readonly #token: () => string
+  readonly #controllers = new Set<AbortController>()
 
   constructor(readonly dependencies: GenTaskDependencies) {
     this.#now = dependencies.now ?? Date.now
@@ -203,12 +204,12 @@ export class GenTasksService implements GenTasks {
     return task
   }
 
-  async cancel(id: GenTaskId): Promise<void> {
+  cancel(id: GenTaskId): Promise<void> {
     const taskId = GenTaskIdSchema.parse(id)
     const task = this.requireTask(taskId)
     if (task.status === 'queued') {
       this.#transition(taskId, ['queued'], 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
-      return
+      return Promise.resolve()
     }
     // Remote cancellation needs confirmation from the original provider.
     throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
@@ -234,7 +235,7 @@ export class GenTasksService implements GenTasks {
         }
         const unsubscribe = this.subscribe(taskId, update)
         update(task)
-        return { done, cancel: () => { void this.cancel(taskId).catch(() => handle.updateProgress('Cancellation unavailable')) } }
+        return { done, cancel: () => { void this.cancel(taskId).catch(() => { handle.updateProgress('Cancellation unavailable') }) } }
       },
     }
     const jobId = this.dependencies.startJob(job)
@@ -244,6 +245,8 @@ export class GenTasksService implements GenTasks {
 
   /** Stop listeners and release process-local subscriptions. */
   dispose(): void {
+    for (const controller of this.#controllers) controller.abort()
+    this.#controllers.clear()
     this.#listeners.clear()
     this.#jobs.clear()
   }
@@ -286,17 +289,22 @@ export class GenTasksService implements GenTasks {
     if (!claimed) return
     this.#notify(this.requireTask(id), 'queued')
     const controller = new AbortController()
+    this.#controllers.add(controller)
     let start: ProviderStart
+    let requestStarted = false
     try {
       const route = await this.dependencies.resolveRoute(connection, validated, submissionToken, controller.signal)
+      requestStarted = true
       start = await this.dependencies.submit(validated, { ...route, submissionToken, signal: controller.signal })
     } catch (error) {
       const current = this.get(id)
-      if (current?.status === 'submitting') this.#transition(id, ['submitting'], 'unknown', {
-        errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN', errorDetail: safeError(error),
+      if (current?.status === 'submitting') this.#transition(id, ['submitting'], requestStarted ? 'unknown' : 'failed', {
+        errorCode: requestStarted ? 'HUA_TASK_SUBMISSION_UNKNOWN' : 'HUA_TASK_ROUTE_UNAVAILABLE', errorDetail: safeError(error),
       })
+      this.#controllers.delete(controller)
       return
     }
+    this.#controllers.delete(controller)
     if (start.status === 'running' && start.providerTaskId) {
       this.#transition(id, ['submitting'], 'running', { providerTaskId: start.providerTaskId, ...(start.usage && { usage: start.usage }) })
       return
@@ -305,10 +313,8 @@ export class GenTasksService implements GenTasks {
       this.#transition(id, ['submitting'], 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       return
     }
-    if (start.status === 'succeeded') {
-      this.#saveProviderResult(id, ['submitting'], start.outputs ?? [], start.usage)
-      await this.#download(id)
-    }
+    this.#saveProviderResult(id, ['submitting'], start.outputs ?? [], start.usage)
+    await this.#download(id)
   }
 
   async #download(id: GenTaskId): Promise<void> {
@@ -421,23 +427,21 @@ declare module '@deepseek-ai/cordis' {
 
 /** Install the persistent service and register TSK-owned local media references. */
 export function apply(ctx: Context): void {
-  const migrations = ctx.huaDb.registerMigrations('gen-tasks', GEN_TASK_MIGRATIONS)
+  const migrations = ctx.huaDb.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
   const ownerKind = ctx.mediaStore.registerOwnerKind('task', 'local')
   const service = new GenTasksService({
     database: ctx.huaDb,
     validate: draft => ctx.generation.validate(draft),
     estimate: task => ctx.generation.estimate(task),
     selectConnection: request => ctx.connections.select(request),
-    resolveRoute: async (connection, _task, _token, signal) => ({
+    resolveRoute: (connection, _task, _token, signal) => ({
       connectionId: connection.id, source: connection.source, format: connection.format,
       transport: { request: (input, init) => fetch(input, { ...init, signal }) }, signal,
     }),
     submit: (task, route) => ctx.generation.submit(task, route),
     startJob: spec => ctx.jobs.start(spec),
     mediaStore: ctx.mediaStore,
-    emit: (event, task, previous) => event === 'hua/task/updated'
-      ? ctx.emit(event, task, previous)
-      : ctx.emit(event, task, previous),
+    emit: (event, task, previous) => { ctx.emit(event, task, previous) },
   })
   ctx.effect(() => {
     ctx.provide('genTasks', service)
@@ -452,14 +456,14 @@ function readTask(db: SqliteSession, id: string): GenTask | undefined {
   const output = {
     id: GenTaskIdSchema.parse(row.id), origin,
     idempotencyKey: text(row.idempotency_key), model: text(row.model_key),
-    draft: parseJson<GenerationTaskDraft>(row.draft_json), config: parseJson<Record<string, unknown>>(row.config_json),
+    draft: parseJson(row.draft_json) as GenerationTaskDraft, config: parseJson(row.config_json) as Record<string, unknown>,
     source: row.connection_source === 'cloud' ? 'cloud' as const : 'byok' as const,
     ...(typeof row.connection_id === 'string' ? { connectionId: row.connection_id } : {}),
     ...(typeof row.provider_task_id === 'string' ? { providerTaskId: row.provider_task_id } : {}),
     status: GenTaskStatusSchema.parse(row.status), statusVersion: integer(row.status_version), attempt: integer(row.attempt),
     ...(typeof row.error_code === 'string' ? { errorCode: row.error_code } : {}),
     ...(typeof row.error_detail === 'string' ? { errorDetail: row.error_detail } : {}),
-    deadlineAt: integer(row.deadline_at), estimate: parseJson<CostEstimate>(row.cost_estimate_json),
+    deadlineAt: integer(row.deadline_at), estimate: parseJson(row.cost_estimate_json) as CostEstimate,
     createdAt: integer(row.created_at), updatedAt: integer(row.updated_at),
     ...(row.settled_at === null ? {} : { settledAt: integer(row.settled_at) }),
     resources: db.all('SELECT role,slot,media_id AS mediaId,ordinal FROM gen_task_resources WHERE task_id=? ORDER BY ordinal', [id]).map(resource => ({
@@ -474,10 +478,11 @@ function updateTaskState(db: SqliteSession, id: string, from: GenTaskStatus, to:
   const values: (string | number | null)[] = [to, now]
   for (const [key, value] of Object.entries(fields)) {
     const column = ({ errorCode: 'error_code', errorDetail: 'error_detail', providerTaskId: 'provider_task_id',
-      providerResultJson: 'provider_result_json', usageJson: 'usage_json', settledAt: 'settled_at' } as const)[key as 'errorCode']
-    if (!column) continue
-    set.push(`${column}=?`)
-    values.push(value === undefined ? null : value as string | number | null)
+      providerResultJson: 'provider_result_json', usageJson: 'usage_json', settledAt: 'settled_at' } as Record<string, string>)[key]
+    if (column) {
+      set.push(`${column}=?`)
+      values.push(value === undefined ? null : value as string | number | null)
+    }
   }
   const result = db.run(`UPDATE gen_tasks SET ${set.join(',')} WHERE id=? AND status=?`, [...values, id, from])
   if (Number(result.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
@@ -492,14 +497,14 @@ function updateTaskState(db: SqliteSession, id: string, from: GenTaskStatus, to:
 }
 
 function parseOrigin(value: unknown): TaskOrigin {
-  return TaskOriginSchema.parse(parseJson<unknown>(value))
+  return TaskOriginSchema.parse(parseJson(value))
 }
-function parseJson<T>(value: unknown): T {
+function parseJson(value: unknown): unknown {
   if (typeof value !== 'string') throw new GenTaskError('HUA_TASK_INVALID_INPUT')
-  try { return JSON.parse(value) as T } catch (error) { throw new GenTaskError('HUA_TASK_INVALID_INPUT', { cause: error }) }
+  try { return JSON.parse(value) } catch (error) { throw new GenTaskError('HUA_TASK_INVALID_INPUT', { cause: error }) }
 }
 function readOutputs(value: unknown): readonly ProviderOutput[] {
-  const parsed = parseJson<unknown>(value)
+  const parsed = parseJson(value)
   if (!Array.isArray(parsed)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
   return parsed.map(item => {
     if (!item || typeof item !== 'object') throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
