@@ -4,7 +4,7 @@ import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/d
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasMeta } from '@hua/canvas/types'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, NodeId } from '@hua/ids'
 import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
 import type { CanvasLocaleKey } from './locales.ts'
 import css from './panel.module.css'
@@ -12,8 +12,14 @@ import css from './panel.module.css'
 type Translate = PropsLocale<'huaCanvas'>['t']
 type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
 
+export interface CanvasFocus {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+}
+
 /** Client actions that coordinate the Canvas service and Session Controller. */
 export interface CanvasPanelInjected {
+  readonly onNavigate: (listener: (focus: CanvasFocus) => void) => () => void
   readonly onReset: (refresh: () => void) => () => void
   readonly listCanvases: () => Promise<CanvasListValue>
   readonly saveView: (view: CanvasView) => Promise<void>
@@ -31,6 +37,7 @@ export function CanvasHome(props: Props) {
   const [loading, setLoading] = useState(true)
   const [failure, setFailure] = useState<'createError' | 'error' | null>(null)
   const [activeId, setActiveId] = useState<CanvasId | null>(null)
+  const [focus, setFocus] = useState<CanvasFocus>()
   const activeCanvas = canvases.find(canvas => canvas.id === activeId) ?? null
 
   const generation = useRef(0)
@@ -56,7 +63,15 @@ export function CanvasHome(props: Props) {
     return actions.onReset(refresh)
   }, [actions, refresh])
 
+  useEffect(() => actions.onNavigate(target => {
+    setFocus(target)
+    setActiveId(target.canvasId)
+    setFailure(null)
+    if (!loading && !canvases.some(item => item.id === target.canvasId)) refresh()
+  }), [actions, canvases, loading, refresh])
+
   const open = (canvas: CanvasMeta): void => {
+    setFocus(undefined)
     setActiveId(canvas.id)
     setFailure(null)
   }
@@ -66,6 +81,7 @@ export function CanvasHome(props: Props) {
     try {
       const created = await actions.createCanvas(t('title') + ' ' + String(canvases.length + 1))
       await reload()
+      setFocus(undefined)
       setActiveId(created.id)
     } catch {
       setLoading(false)
@@ -85,11 +101,11 @@ export function CanvasHome(props: Props) {
 
   return <>
     {failure && <Failure t={t} message={failure} retry={refresh} />}
-    <Workspace key={activeCanvas.id} {...props} initial={views.find(view => view.canvasId === activeCanvas.id)} canvas={activeCanvas} home={goHome} />
+    <Workspace key={activeCanvas.id} {...props} focus={focus} initial={views.find(view => view.canvasId === activeCanvas.id)} canvas={activeCanvas} home={goHome} />
   </>
 }
 
-function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, initial }: Props & { initial: CanvasView | undefined; canvas: CanvasMeta; home: () => void }) {
+function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, initial, focus }: Props & { focus: CanvasFocus | undefined; initial: CanvasView | undefined; canvas: CanvasMeta; home: () => void }) {
   const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -107,6 +123,9 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       if (current === revision.current) setSaveFailed(true)
     })
   }, [actions, canvas.id, conversationWidth])
+  useEffect(() => {
+    if (focus) setMode(current => current === 'conversation' ? 'docked' : current)
+  }, [focus])
   const retrySave = useCallback(() => { save(mode) }, [save, mode])
   const retainRef = useRef<ReturnType<CanvasPanelInjected['retain']> | null>(null)
   const [failure, setFailure] = useState(false)
@@ -194,7 +213,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
         <button onClick={() => { save(mode === 'canvas' ? 'docked' : 'canvas') }}>{t(mode === 'canvas' ? 'restore' : 'canvasFull')}</button>
         <button disabled={sending} onClick={actions.openConversation}>{t('conversation')}</button>
       </header>
-      <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id })}</div>
+      <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, ...(focus && { focus }) })}</div>
       {restoring && <p role="status">{t('loading')}</p>}
       {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
       {activeSession === null && !boundOnOpen ? <form ref={form} className={css.draft} onSubmit={event => { void submit(event) }}>

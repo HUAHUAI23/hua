@@ -18,7 +18,7 @@ const nodeTypes = {
 type Props = PropsRuntime<'hua.canvas.surface'> & PropsLocale<'huaFlow'> & { actions: Actions }
 
 /** Render confirmed cards and keep gesture previews out of the mirror. */
-export function Surface({ canvasId, actions, t }: Props) {
+export function Surface({ canvasId, focus, actions, t }: Props) {
   const [preview, setPreview] = useState(false)
   const closePreview = useCallback(() => { setPreview(false) }, [])
   const [graph, setGraph] = useState<Graph>()
@@ -30,6 +30,8 @@ export function Surface({ canvasId, actions, t }: Props) {
   const [small, setSmall] = useState(false)
   const [zoom, setZoom] = useState(1)
   const flow = useRef<ReactFlowInstance<Card> | null>(null)
+  const [ready, setReady] = useState(false)
+  const handled = useRef<Props['focus']>(undefined)
   const area = useRef<HTMLDivElement>(null)
   const confirmed = useRef<Graph | null>(null)
   const reconnect = useRef<() => void>(() => {})
@@ -44,6 +46,7 @@ export function Surface({ canvasId, actions, t }: Props) {
         setSmall(view.zoom < 0.45)
       }
       confirmed.current = next
+      actions.changed(canvasId)
       setGraph(old => {
         if (!old) return next
         const local = new Map(old.nodes.filter(node => node.dragging || node.selected).map(node => [node.id, node]))
@@ -70,6 +73,18 @@ export function Surface({ canvasId, actions, t }: Props) {
     }
   }, [canvasId, actions])
 
+  useEffect(() => {
+    if (!ready || !focus || handled.current === focus || !flow.current) return
+    const node = graph?.nodes.find(item => item.id === focus.nodeId)
+    if (!node) return
+    handled.current = focus
+    setSmall(false)
+    void flow.current.setCenter(node.position.x + (node.width ?? 0) / 2, node.position.y + (node.height ?? 0) / 2, { zoom: 1 })
+    setGraph(current => current && {
+      ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === focus.nodeId })),
+    })
+  }, [focus, graph, ready])
+
   const edit = useCallback(async (operation: CanvasEdit) => {
     setSaving(true)
     setFailed(false)
@@ -90,7 +105,7 @@ export function Surface({ canvasId, actions, t }: Props) {
       ? [{ id: item.id, ...item.position }] : [])
     if (positions.length) void edit({ op: 'move', positions })
   }, [edit])
-  const init = useCallback((instance: ReactFlowInstance<Card>) => { flow.current = instance }, [])
+  const init = useCallback((instance: ReactFlowInstance<Card>) => { flow.current = instance; setReady(true) }, [])
   const moved = useCallback((_: unknown, view: { zoom: number }) => {
     setSmall(view.zoom < 0.45)
   }, [])

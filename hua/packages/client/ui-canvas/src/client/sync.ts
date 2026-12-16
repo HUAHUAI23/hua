@@ -4,6 +4,7 @@ import type { CanvasId } from '@hua/ids'
 import type { Mirror, Graph } from './mirror.ts'
 
 export interface Actions {
+  changed(id: CanvasId): void
   snapshot(id: CanvasId, vector: string): Promise<RemoteResult<CanvasDelta>>
   follow(id: CanvasId, seq: number, signal: AbortSignal): RemoteStreamHandle<CanvasFrame, CanvasAck>
   edit(id: CanvasId, edit: CanvasEdit): Promise<RemoteResult<number>>

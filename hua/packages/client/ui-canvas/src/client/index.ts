@@ -39,6 +39,7 @@ export function apply(ctx: Context): void {
   const reset = new Set<() => void>()
   ctx.on('connection/reset', () => { for (const listener of reset) listener() })
   const actions: Actions = {
+    changed: id => { ctx.emit('hua/canvas/changed', id) },
     snapshot: (canvasId, vector) => ctx.remote.canvas.snapshot({ canvasId }, vector),
     follow: (canvasId, seq, signal) => ctx.remote.canvas.follow({ canvasId }, seq, signal),
     edit: (canvasId, edit) => ctx.remote.canvas.edit({ canvasId }, edit),

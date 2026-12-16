@@ -1,0 +1,26 @@
+.card {
+  padding: 10px 14px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 12px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.card :is(header, div, footer) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card div { padding: 8px 0; }
+.card small { display: block; color: var(--dsw-alias-label-caption); font-size: 12px; }
+.card footer { border-top: 1px solid var(--dsw-alias-border-l3); padding-top: 6px; justify-content: flex-end; }
+.card button {
+  flex: none;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.card summary, .card button:enabled { cursor: pointer; }
+.card button:enabled:hover { text-decoration: underline; }
+.card button:disabled { color: var(--dsw-alias-label-caption); background: transparent; }

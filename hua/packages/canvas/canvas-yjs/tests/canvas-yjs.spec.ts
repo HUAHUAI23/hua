@@ -1,6 +1,6 @@
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -201,6 +201,137 @@ describe('@hua/canvas-yjs', () => {
       seq: 2,
       nodes: [{ id: nodeId, data: { nodeType: 'text', title: 'Final', text: 'second' }, frame: { position: { x: 140, y: 220 } } }],
     })
+  })
+
+  it('authorizes only live Agent-call undo and reports already-undone state', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    const { id } = context.canvas.create({ title: 'Undo authorization' })
+    const callOrigin = { author: 'agent', sessionId: SessionId('session-undo'), callId: 'call-undo' } as const
+    context.canvas.bindSession(id, callOrigin.sessionId)
+    context.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: 'Agent note', text: 'Draft' } }], callOrigin)
+
+    expect(context.canvas.canUndoAgentCall(id, 'missing')).toBe('unknown-call')
+    expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('available')
+    expect(context.canvas.undoAgentCall(id, callOrigin.callId)).toBe('undone')
+    expect(context.canvas.read(id).nodes).toEqual([])
+    expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('already-undone')
+  })
+
+  it('limits undo to the bound session and refuses identity or scope supplied by a client', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const service = new CanvasServiceController(context, provider)
+    const remote = new CanvasRemoteController(context, config)
+    const { id } = service.create({ title: 'Authorization' })
+    const target = { canvasId: id }
+    const add = { op: 'add_node', node: { nodeType: 'text', title: 'Other' } } as const
+    service.apply(id, [add], { author: 'agent', sessionId: 'other', callId: 'call' })
+    const nodeId = service.read(id).nodes[0]!.id
+    expect(remote.hasNode(target, nodeId)).toBe(true)
+    expect(remote.hasNode(target, newNodeId())).toBe(false)
+    expect(remote.hasNode({ canvasId: newCanvasId() }, nodeId)).toBe(false)
+    expect(remote.canUndoAgentCall(target, 'call')).toBe('unknown-call')
+    service.bindSession(id, SessionId('main'))
+    expect(remote.undoAgentCall(target, 'call')).toBe('unknown-call')
+    for (const extra of [{ author: 'agent' }, { sessionId: 'other' }, { scope: 'all' }]) {
+      const forged = { ...target, ...extra }
+      expect(() => remote.canUndoAgentCall(forged, 'call')).toThrow()
+      expect(() => remote.undoAgentCall(forged, 'call')).toThrow()
+    }
+    service.apply(id, [add], { author: 'agent', sessionId: 'main', callId: 'call' })
+    expect(remote.undoAgentCall(target, 'call')).toBe('undone')
+    expect(remote.undoAgentCall(target, 'call')).toBe('already-undone')
+    expect(service.read(id).nodes).toHaveLength(1)
+  })
+
+  it('undoes a selected call across unrelated edits, preserving later data and frame changes on replay', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const service = new CanvasServiceController(context, provider)
+    const { id } = service.create({ title: 'Interleaved writes' })
+    const sessionId = service.bindSession(id, SessionId('main'))
+    const first = { author: 'agent', sessionId, callId: 'first' } as const
+    const second = { ...first, callId: 'second' }
+    const add = { op: 'add_node', node: { nodeType: 'text', title: 'Original' } } as const
+    const nodeId = service.apply(id, [{ ...add, tempId: 'a' }], origin).created.a
+    if (!nodeId) throw new Error('Missing created node')
+    service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', title: 'Updated' } }], first)
+    service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', text: 'Keep' } }], second)
+    service.apply(id, [add], first)
+    service.apply(id, [{ op: 'move', frames: { [nodeId]: { position: { x: 25, y: 30 } } } }], origin)
+    expect(service.undoAgentCall(id, first.callId)).toBe('undone')
+    expect(service.canUndoAgentCall(id, second.callId)).toBe('available')
+    const snapshot = service.read(id)
+    expect(snapshot.nodes).toMatchObject([{ data: { title: 'Original', text: 'Keep' }, frame: { position: { x: 25, y: 30 } } }])
+    provider.dispose()
+    expect(createProvider(database, providers).read(id)).toEqual(snapshot)
+  })
+
+  it('indexes existing v3 Agent origins once and retains their status after compaction', () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const release = database.database.registerMigrations('canvas', CANVAS_MIGRATIONS.slice(0, 3))
+    const provider = createProvider(database, providers)
+    const { id } = provider.create({ title: 'Before upgrade' })
+    const sessionId = provider.bindSession(id, SessionId('main'))
+    const call = { author: 'agent', sessionId, callId: 'old-call' }
+    provider.transact(id, origin, [{ kind: 'write_node', node: createTextNodeProjection() }])
+    database.database.transaction(session => {
+      session.run('UPDATE canvas_updates SET origin_json = ? WHERE canvas_id = ?', [JSON.stringify(call), id])
+    })
+    release()
+    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)()
+    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)
+    provider.compact(id)
+    provider.dispose()
+    const restarted = createProvider(database, providers)
+    expect(restarted.undoAgentCall(id, call.callId)).toBe('history-cleared')
+    expect(restarted.read(id).seq).toBe(1)
+  })
+
+  it('reopens the committed document after an undo storage failure', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const { id } = provider.create({ title: 'Undo rollback' })
+    const sessionId = provider.bindSession(id, SessionId('main'))
+    const call = { author: 'agent', sessionId, callId: 'undo' } as const
+    provider.transact(id, call, [{ kind: 'write_node', node: createTextNodeProjection() }])
+    const before = provider.read(id)
+    database.database.transaction(session => {
+      session.exec('CREATE TRIGGER reject_undo BEFORE INSERT ON canvas_updates BEGIN SELECT RAISE(ABORT, "disk full"); END')
+    })
+    expect(() => provider.undoAgentCall(id, call.callId)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(provider.read(id)).toEqual(before)
+    expect(provider.canUndoAgentCall(id, call.callId)).toBe('history-cleared')
+  })
+
+  it('reports cleared history after provider restart and superseded after a later edit', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    const { id } = context.canvas.create({ title: 'Undo history' })
+    const callOrigin = { author: 'agent', sessionId: SessionId('session-undo'), callId: 'call-undo' } as const
+    context.canvas.bindSession(id, callOrigin.sessionId)
+    context.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: 'Agent note', text: 'Draft' } }], callOrigin)
+    const node = context.canvas.read(id).nodes[0]
+    if (!node || node.data.nodeType !== 'text') throw new Error('Expected the Agent text node')
+    context.canvas.apply(id, [{ op: 'update_node', nodeId: node.id, patch: { nodeType: 'text', title: 'Person edited' } }], origin)
+    expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('superseded')
+    expect(context.canvas.undoAgentCall(id, callOrigin.callId)).toBe('superseded')
+    provider.compact(id)
+    provider.dispose()
+    const restarted = createProvider(database, providers)
+    expect(restarted.canUndoAgentCall(id, callOrigin.callId)).toBe('history-cleared')
   })
 
   it('places each new text node to the right of the current bounds and maps only supplied temporary IDs', () => {
