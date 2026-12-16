@@ -83,7 +83,7 @@ export async function apply(ctx: Context, config: Config) {
   await gc.recover()
   await recover(ctx.huaDb, home, config.tempFileRetentionMs, (id, state) => {
     ctx.emit('hua/media/availability-changed', id, state)
-  })
+  }, sha256 => { logger.warn('Isolated orphaned media original', { sha256 }) })
   ctx.inject(['ffmpeg'], scope => {
     scope.effect(() => {
       store.ffmpeg = scope.ffmpeg
