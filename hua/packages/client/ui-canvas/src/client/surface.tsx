@@ -1,27 +1,59 @@
 import type { Images } from './preview-host.ts'
 import { Preview } from './preview.tsx'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type NodeProps, type ReactFlowInstance, type NodeChange } from '@xyflow/react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type ReactFlowInstance, type NodeChange } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasEdit } from '@hua/canvas-yjs/types'
+import type { MediaObjectId, NodeId } from '@hua/ids'
 import { Mirror, type Card, type Graph } from './mirror.ts'
+import {
+  defaultMediaUrlFor,
+  type CanvasMediaVariant,
+  type CanvasNodeRuntimeState,
+  type NodeUiRegistry,
+} from './node-registry.ts'
+import { buildNodeTypes, CanvasNodeProvider, createDefaultNodeUiRegistry } from './node-renderer.tsx'
 import { synchronize, type Actions } from './sync.ts'
 import { Overview } from './overview.tsx'
 import css from './surface.module.css'
 
-const nodeTypes = {
-  card: ({ data, selected }: NodeProps<Card>) => <article className={css.card} data-selected={selected}>
-    <strong>{data.title}</strong><p>{data.text}</p>
-  </article>,
+type Props = PropsRuntime<'hua.canvas.surface'> & PropsLocale<'huaFlow'> & {
+  actions: Actions
+  images: Images
+  registry?: NodeUiRegistry
+  urlFor?: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
+  getRuntime?: (id: NodeId) => CanvasNodeRuntimeState | undefined
+  subscribeRuntime?: (id: NodeId, listener: () => void) => () => void
 }
 
-type Props = PropsRuntime<'hua.canvas.surface'> & PropsLocale<'huaFlow'> & { actions: Actions; images: Images }
-
 /** Render confirmed cards and keep gesture previews out of the mirror. */
-export function Surface({ canvasId, focus, actions, images, t }: Props) {
+export function Surface({
+  canvasId,
+  focus,
+  actions,
+  images,
+  registry: providedRegistry,
+  urlFor = defaultMediaUrlFor,
+  getRuntime,
+  subscribeRuntime,
+  t,
+}: Props) {
+  const [fallbackRegistry] = useState(createDefaultNodeUiRegistry)
+  const registry = providedRegistry ?? fallbackRegistry
+  const registryVersion = useSyncExternalStore(
+    useCallback(listener => registry.subscribe(listener), [registry]),
+    () => registry.version,
+    () => registry.version,
+  )
+  const nodeTypes = useMemo(() => {
+    void registryVersion
+    return buildNodeTypes(registry)
+  }, [registry, registryVersion])
+
   const [preview, setPreview] = useState(false)
   const closePreview = useCallback(() => { setPreview(false) }, [])
+  const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
   const [offline, setOffline] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -37,7 +69,8 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
   const confirmed = useRef<Graph | null>(null)
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
-    const mirror = new Mirror()
+    const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
+    setMirror(nextMirror)
     let current: AbortController | undefined
     const publish = (next: Graph) => {
       if (!confirmed.current && next.nodes.length > 100 && area.current) {
@@ -63,16 +96,16 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
     reconnect.current = () => {
       current?.abort()
       current = new AbortController()
-      void synchronize(actions, canvasId, mirror, current.signal, publish, setOffline)
+      void synchronize(actions, canvasId, nextMirror, current.signal, publish, setOffline)
     }
     const unsubscribe = actions.onReset(reconnect.current)
     reconnect.current()
     return () => {
       unsubscribe()
       current?.abort()
-      mirror.dispose()
+      nextMirror.dispose()
     }
-  }, [canvasId, actions])
+  }, [canvasId, actions, registry])
 
   useEffect(() => {
     if (!ready || !focus || handled.current === focus || !flow.current) return
@@ -116,15 +149,21 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
     const { clientWidth, clientHeight } = area.current
     void flow.current?.setViewport(getViewportForBounds(getNodesBounds(graph.nodes), clientWidth, clientHeight, 0.01, 1, 0.15))
   }
+  const nodeContext = useMemo(
+    () => (mirror ? { mirror, registry, urlFor, t, getRuntime, subscribeRuntime } : null),
+    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime],
+  )
   const overview = small && (graph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !graph
   return <div className={css.surface} ref={area}>
-    {graph && <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
-      nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
-      deleteKeyCode={null} nodesDraggable={!disabled} onNodesChange={changes} onInit={init} onMove={moved}
-      onMoveEnd={stopped}>
-      {overview && <Overview nodes={graph.nodes} edges={graph.edges} />}
-    </ReactFlow>}
+    {graph && nodeContext && <CanvasNodeProvider value={nodeContext}>
+      <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
+        nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
+        deleteKeyCode={null} nodesDraggable={!disabled} onNodesChange={changes} onInit={init} onMove={moved}
+        onMoveEnd={stopped}>
+        {overview && <Overview nodes={graph.nodes} edges={graph.edges} />}
+      </ReactFlow>
+    </CanvasNodeProvider>}
     <div className={css.controls}>
       <button aria-label={t('zoomOut')} onClick={() => { void flow.current?.zoomOut() }}>−</button>
       <output>{Math.round(zoom * 100)}%</output>
