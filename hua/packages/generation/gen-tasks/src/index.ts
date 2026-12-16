@@ -412,14 +412,7 @@ export class GenTasksService implements GenTasks {
     })
     if (!claimed) return
     const submitting = this.requireTask(id)
-    const attempt: Attempt = {
-      token: submissionToken, connection: { ...connection }, validated,
-      controller: new AbortController(), sent: false,
-      deadline: setTimeout(() => {
-        try { this.#expire(id) } catch (error) { this.#backgroundFailure(id, error) }
-      }, Math.max(0, task.deadlineAt - this.#now())),
-    }
-    this.#active.set(id, attempt)
+    const attempt = this.#activate(submitting, submissionToken, connection, validated, false)
     this.#notify(submitting, 'queued')
     const { signal } = attempt.controller
     let start: ProviderStart
@@ -438,21 +431,39 @@ export class GenTasksService implements GenTasks {
       })
       return
     }
+    await this.#acceptReceipt(submitting, attempt, start)
+  }
+
+  #activate(task: GenTask, token: string, connection: ConnectionRecord, validated: ValidatedGeneration, sent: boolean): Attempt {
+    const { id } = task
+    const attempt: Attempt = {
+      token, connection: { ...connection }, validated,
+      controller: new AbortController(), sent,
+      deadline: setTimeout(() => {
+        try { this.#expire(id) } catch (error) { this.#backgroundFailure(id, error) }
+      }, Math.max(0, task.deadlineAt - this.#now())),
+    }
+    this.#active.set(id, attempt)
+    return attempt
+  }
+
+  async #acceptReceipt(task: GenTask, attempt: Attempt, start: ProviderStart): Promise<void> {
+    const { signal } = attempt.controller
     if (signal.aborted) return
     if (this.#now() >= task.deadlineAt && start.status === 'running' && start.providerTaskId) {
-      this.#transition(submitting, 'failed', { providerTaskId: start.providerTaskId, errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+      this.#transition(task, 'failed', { providerTaskId: start.providerTaskId, errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
     }
     if (start.status === 'succeeded') {
-      await this.#saveProviderResult(submitting, start)
+      await this.#saveProviderResult(task, start)
       return
     }
     if (!start.providerTaskId) {
-      this.#transition(submitting, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+      this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       return
     }
     const nextPollAt = this.#nextPoll(task, 0, start.retryAfterMs)
-    const running = this.#transition(submitting, 'running', {
+    const running = this.#transition(task, 'running', {
       providerTaskId: start.providerTaskId, nextPollAt, ...(start.usage && { usageJson: JSON.stringify(start.usage) }),
     })
     await this.#poll(running, attempt, start.providerTaskId, nextPollAt)
