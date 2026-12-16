@@ -179,20 +179,27 @@ export class GenTasksService implements GenTasks {
     const now = this.#now()
     const taskId = GenTaskIdSchema.parse(id)
     const changed = this.dependencies.database.transaction(db => {
-      const prior = db.get('SELECT status,status_version,attempt FROM gen_tasks WHERE id=?', [taskId])
+      const prior = db.get('SELECT status,status_version,attempt,provider_result_json,error_code FROM gen_tasks WHERE id=?', [taskId])
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
-      if (prior.status !== 'failed' && !(prior.status === 'unknown' && options.confirmUnknown === true)) {
+      const retryDownload = prior.status === 'failed' && typeof prior.provider_result_json === 'string'
+        && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED'
+      if (!retryDownload && prior.status !== 'failed' && !(prior.status === 'unknown' && options.confirmUnknown === true)) {
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       }
-      const update = db.run(`UPDATE gen_tasks SET status='queued',status_version=status_version+1,
-        submission_token=NULL,provider_task_id=NULL,provider_result_json=NULL,error_code=NULL,error_detail=NULL,
-        settled_at=NULL,updated_at=? WHERE id=? AND status=?`, [now, taskId, prior.status])
+      const target = retryDownload ? 'downloading' : 'queued'
+      const update = db.run(`UPDATE gen_tasks SET status=?,status_version=status_version+1,
+        submission_token=CASE WHEN ?='downloading' THEN submission_token ELSE NULL END,
+        provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,
+        provider_result_json=CASE WHEN ?='downloading' THEN provider_result_json ELSE NULL END,
+        error_code=NULL,error_detail=NULL,settled_at=NULL,updated_at=? WHERE id=? AND status=?`,
+      [target, target, target, target, now, taskId, prior.status])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
-      return prior.status as GenTaskStatus
+      return { previous: prior.status as GenTaskStatus, retryDownload }
     })
     const task = this.requireTask(taskId)
-    this.#notify(task, changed)
-    queueMicrotask(() => { void this.#submit(taskId) })
+    this.#notify(task, changed.previous)
+    if (changed.retryDownload) queueMicrotask(() => { void this.#download(taskId) })
+    else queueMicrotask(() => { void this.#submit(taskId) })
     return task
   }
 
