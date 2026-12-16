@@ -336,6 +336,8 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'agent/request': 'deprecated compatibility hook — packages/core/agent/README.md documents migration',
   'command/executed': 'client-face local command acknowledgment — packages/client/ui-commands/README.md owns the API',
   'connection/reset': 'client-face transport signal — packages/api/session-controller/README.md owns the API',
+  'hua/canvas/changed': 'client-face canvas update refresh signal — hua/packages/client/ui-layout/README.md owns the API',
+  'hua/canvas/navigate': 'client-face canvas navigation signal — hua/packages/client/ui-layout/README.md owns the API',
   'locale/change': 'client-face locale switch signal — packages/client/locale/README.md owns the API',
   'slash/input-begin-command': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
   'slash/input-consume-token': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
@@ -1242,7 +1244,9 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   Availability: 'hua/packages/media/media-store/README.md',
+  ConnectionHealthEvent: 'hua/packages/connections/connections/README.md',
   DerivedEvent: 'hua/packages/media/media-store/README.md',
+  FlowRunView: 'hua/packages/canvas/flows/README.md',
   GenTask: 'hua/packages/generation/gen-tasks/README.md',
   GenTaskId: 'hua/packages/foundation/ids/README.md',
   GenTaskStatus: 'hua/packages/foundation/contracts/README.md',

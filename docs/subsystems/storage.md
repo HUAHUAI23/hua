@@ -278,6 +278,40 @@ Source: [`packages/storage/storage-domain/src/events.ts`](../../packages/storage
 
 ### `hua/*` events
 
+<a id="huacanvasrun-state--emit"></a>
+
+#### `hua/canvas/run-state` — emit
+
+A run was created or its state changed after a successful commit.
+
+```ts cordis-catalog
+/**
+ * A run was created or its state changed after a successful commit.
+ * @mode emit
+ * @param view - committed snapshot including member states.
+ */
+'hua/canvas/run-state'(view: FlowRunView): void
+```
+
+Source: [`hua/packages/canvas/flows/src/contract.ts`](../../hua/packages/canvas/flows/src/contract.ts)
+
+<a id="huagenerationconnection-health--emit"></a>
+
+#### `hua/generation/connection-health` — emit
+
+The connection changed health state.
+
+```ts cordis-catalog
+/**
+ * The connection changed health state.
+ * @mode emit
+ * @param event Connection identity, new state and optional generation error code.
+ */
+'hua/generation/connection-health'(event: ConnectionHealthEvent): void
+```
+
+Source: [`hua/packages/connections/connections/src/index.ts`](../../hua/packages/connections/connections/src/index.ts)
+
 <a id="huamediaavailability-changed--emit"></a>
 
 #### `hua/media/availability-changed` — emit

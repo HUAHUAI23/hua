@@ -94,11 +94,13 @@ describe('Hua CI workflows', () => {
     expect(check?.['continue-on-error']).toBeUndefined()
     for (const command of [
       'pnpm run verify-client-catalog',
+      'pnpm run verify-cordis-catalog',
       'pnpm run verify-tsconfig-paths',
       'pnpm exec vitest run',
       'scripts/gen-client-catalog.spec.ts',
       'scripts/gen-tsconfig-paths.spec.ts',
       'packages/boot/app-boot/tests/hua-profile-assembly.spec.ts',
+      'packages/typert/generator/tests/cordis-catalog.spec.ts',
     ]) expect(check?.run).toContain(command)
   })
 
