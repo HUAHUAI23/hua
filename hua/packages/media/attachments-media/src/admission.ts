@@ -1,0 +1,62 @@
+/** 复用 Harness 的纯图片处理步骤，原件由媒体库持久化。 */
+import { AttachmentError, type ImageAttachmentLimits, type SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
+import {
+  DEFAULT_IMAGE_COMPRESSION_CONCURRENCY,
+  DEFAULT_MAX_IMAGE_BYTES,
+  DEFAULT_MAX_IMAGE_DIMENSION,
+  DEFAULT_MAX_IMAGE_PIXELS,
+  DEFAULT_MAX_IMAGES_PER_MESSAGE,
+  DEFAULT_MAX_MESSAGE_IMAGE_BYTES,
+  DEFAULT_NORMALIZED_IMAGE_MAX_BYTES,
+  DEFAULT_NORMALIZED_IMAGE_MAX_DIMENSION,
+  DEFAULT_NORMALIZED_IMAGE_MAX_PIXELS,
+  MAX_IMAGE_COMPRESSION_CONCURRENCY,
+  prepareImageFile,
+} from '@deepseek-ai/dsh-attachment-local'
+import Schema from '@deepseek-ai/schemastery'
+import { limitFunction } from 'p-limit'
+
+const limit = (value: number) => Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(value)
+
+/** 来源限制、规范化目标与每个服务实例的解码并发上限。 */
+export const Config = Schema.object({
+  maxImageBytes: limit(DEFAULT_MAX_IMAGE_BYTES),
+  maxImagesPerMessage: limit(DEFAULT_MAX_IMAGES_PER_MESSAGE),
+  maxMessageImageBytes: limit(DEFAULT_MAX_MESSAGE_IMAGE_BYTES),
+  maxImagePixels: limit(DEFAULT_MAX_IMAGE_PIXELS),
+  maxImageDimension: limit(DEFAULT_MAX_IMAGE_DIMENSION),
+  normalizedImageMaxPixels: limit(DEFAULT_NORMALIZED_IMAGE_MAX_PIXELS),
+  normalizedImageMaxDimension: limit(DEFAULT_NORMALIZED_IMAGE_MAX_DIMENSION),
+  normalizedImageMaxBytes: limit(DEFAULT_NORMALIZED_IMAGE_MAX_BYTES),
+  imageCompressionConcurrency: Schema.natural().min(1).max(MAX_IMAGE_COMPRESSION_CONCURRENCY)
+    .default(DEFAULT_IMAGE_COMPRESSION_CONCURRENCY),
+})
+export type Config = ReturnType<typeof Config>
+
+/** 单张与批量保存共享同一套限制。规范化可能直接复用输入，排队前须保留字节快照。 */
+export function imageAdmission(config: Config) {
+  const { normalizedImageMaxPixels, normalizedImageMaxDimension, normalizedImageMaxBytes,
+    imageCompressionConcurrency, ...source } = config
+  const limits: ImageAttachmentLimits = Object.freeze({
+    ...source,
+    mediaTypes: Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const),
+  })
+  const policy = {
+    maxPixels: normalizedImageMaxPixels,
+    maxDimension: normalizedImageMaxDimension,
+    maxBytes: normalizedImageMaxBytes,
+  }
+  const prepare = limitFunction(
+    (input: SaveImageAttachment) => prepareImageFile(input, limits, policy),
+    { concurrency: imageCompressionConcurrency },
+  )
+  return {
+    limits,
+    async prepare(input: SaveImageAttachment) {
+      if (input.data.byteLength > limits.maxImageBytes) {
+        throw new AttachmentError('图片超过单张字节上限。', 'IMAGE_TOO_LARGE')
+      }
+      return prepare({ ...input, data: new Uint8Array(input.data) })
+    },
+  }
+}

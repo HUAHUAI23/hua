@@ -1,0 +1,15 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/cosmokit" },
+    { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../packages/attachment/attachment" },
+    { "path": "../../../../packages/attachment/attachment-local" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/db" },
+    { "path": "../media-store" }
+  ]
+}
