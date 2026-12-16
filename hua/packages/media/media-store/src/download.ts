@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { request as http, type IncomingMessage } from 'node:http'
 import { request as https } from 'node:https'
@@ -40,25 +41,77 @@ async function request(url: URL, headers: Record<string, string>, signal: AbortS
   })
 }
 
-/** Follow redirects manually so each hop has its own validated socket destination. */
-export async function download(input: string, supplied: Readonly<Record<string, string>> | undefined, config: Config, signal: AbortSignal) {
+export interface Resume {
+  readonly target: string
+  readonly validator: string
+  readonly offset: number
+  readonly total?: number
+}
+
+export function strongTag(value: string) {
+  return /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(value)
+}
+
+export function httpDate(value: string) {
+  return Number.isFinite(Date.parse(value)) && new Date(value).toUTCString() === value
+}
+
+function validatorOf(response: IncomingMessage) {
+  const { etag, 'last-modified': modified } = response.headers
+  if (etag && strongTag(etag)) return etag
+  return modified && httpDate(modified) ? modified : undefined
+}
+
+function rangeTotal(response: IncomingMessage, resume: Resume) {
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers['content-range'] ?? '')
+  if (!range || validatorOf(response) !== resume.validator) return
+  const total = Number(range[3])
+  if (!Number.isSafeInteger(total) || total <= resume.offset || Number(range[1]) !== resume.offset
+    || Number(range[2]) !== total - 1 || (resume.total !== undefined && total !== resume.total)) return
+  const length = response.headers['content-length']
+  if (length === undefined || Number(length) === total - resume.offset) return total
+}
+
+/** A validator belongs to the exact final URL. Never send it to a different redirect target. */
+export async function download(input: string, supplied: Readonly<Record<string, string>> | undefined, config: Config,
+  signal: AbortSignal, resume?: Resume) {
   let url = URL.parse(input)
   if (!url) throw blocked()
-  let headers = Object.fromEntries(Object.entries(supplied ?? {}).filter(([key]) => !/^(host|connection|content-length|transfer-encoding)$/i.test(key)))
-  for (let count = 0; ; count++) {
-    const response = await request(url, headers, signal)
-    const status = response.statusCode ?? 0
-    if (status === 200) {
-      if (Number(response.headers['content-length']) > Math.min(config.remoteFetchMaxBytes, config.maxImportBytes)) {
+  const reserved = /^(host|connection|content-length|transfer-encoding|range|if-range|accept-encoding)$/i
+  let headers = Object.fromEntries(Object.entries(supplied ?? {}).filter(([key]) => !reserved.test(key)))
+  let redirects = 0
+  for (;;) {
+    const target = createHash('sha256').update(url.href).digest('hex')
+    const part = resume?.target === target ? resume : undefined
+    const response = await request(url, part
+      ? { ...headers, range: 'bytes=' + part.offset + '-', 'if-range': part.validator }
+      : headers, signal)
+    const status = response.statusCode
+    const range = status === 206 && part ? rangeTotal(response, part) : undefined
+    if (part && (status === 416 || status === 400 || status === 501 || (status === 206 && range === undefined))) {
+      response.destroy()
+      resume = undefined
+      continue
+    }
+    if (status === 200 || range !== undefined) {
+      const length = response.headers['content-length']
+      const total = range ?? (length === undefined ? undefined : Number(length))
+      const encoding = response.headers['content-encoding']
+      if ((encoding && encoding.toLowerCase() !== 'identity') || (status === 200 && response.headers['content-range'])
+        || (total !== undefined && (!Number.isSafeInteger(total) || total < 0))) {
+        response.destroy()
+        throw failed()
+      }
+      if (total !== undefined && total > Math.min(config.remoteFetchMaxBytes, config.maxImportBytes)) {
         response.destroy()
         throw new MediaError('HUA_MEDIA_TOO_LARGE')
       }
-      return response
+      return { response, target, total, validator: validatorOf(response), partial: status === 206 }
     }
     response.destroy()
-    if (![301, 302, 303, 307, 308].includes(status) || !response.headers.location) throw failed()
+    if (![301, 302, 303, 307, 308].includes(status ?? 0) || !response.headers.location) throw failed()
     const next = URL.parse(response.headers.location, url)
-    if (!next || count >= config.maxRedirects) throw blocked()
+    if (!next || redirects++ >= config.maxRedirects) throw blocked()
     if (next.origin !== url.origin) headers = {}
     url = next
   }

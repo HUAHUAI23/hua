@@ -49,7 +49,7 @@ export class Store extends References implements MediaStoreHost {
     const timeout = AbortSignal.timeout(this.config.remoteFetchTimeoutMs)
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
     try {
-      const response = await download(url, options.headers, this.config, signal)
+      const { response } = await download(url, options.headers, this.config, signal)
       return await this.ingest(byteStream(response), { ...options, signal }, 'url', response.headers['content-type'])
     } catch (error) { return failure(error, true) }
   }
