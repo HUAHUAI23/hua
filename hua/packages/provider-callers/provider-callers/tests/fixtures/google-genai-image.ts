@@ -40,6 +40,11 @@ export const googleGenaiImageRecordings = {
         candidates: [{ finishReason: 'SAFETY' }],
       }),
     },
+    unauthenticated: {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ error: { code: 401, status: 'UNAUTHENTICATED', message: 'redacted authentication detail' } }),
+    },
     unauthorized: {
       status: 403,
       headers: { 'content-type': 'application/json' },

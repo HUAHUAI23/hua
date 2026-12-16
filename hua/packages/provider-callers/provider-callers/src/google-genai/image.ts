@@ -3,6 +3,7 @@
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ModelKeySchema } from '@hua/contracts'
 import {
+  PROVIDER_ERROR_CODES,
   ProviderCallerError,
   assertNotCancelled,
   parseRetryAfterMs,
@@ -29,7 +30,13 @@ type JsonRecord = Record<string, unknown>
 
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const MAX_ERROR_BYTES = 64 * 1024
 const MAX_GEMINI_INPUT_IMAGES = 14
+const RETRYABLE_STATUSES = new Set(['RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'INTERNAL'])
+const FILTERED_REASONS = new Set([
+  'SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT', 'IMAGE_PROHIBITED_CONTENT',
+  'BLOCKLIST', 'SPII', 'RECITATION', 'IMAGE_RECITATION',
+])
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -82,11 +89,17 @@ function output(data: unknown, type: unknown): ProviderOutput | undefined {
   return { url: `data:${imageType};base64,${data}`, mimeType: imageType }
 }
 
+function filteredReason(candidate: JsonRecord): string | undefined {
+  const reason = candidate.finishReason
+  return typeof reason === 'string' && FILTERED_REASONS.has(reason) ? reason : undefined
+}
+
 function readGeminiOutputs(payload: JsonRecord): ProviderOutput[] {
   const result: ProviderOutput[] = []
   if (!Array.isArray(payload.candidates)) return result
   for (const candidate of payload.candidates) {
-    if (!isRecord(candidate) || !isRecord(candidate.content) || !Array.isArray(candidate.content.parts)) continue
+    if (!isRecord(candidate) || filteredReason(candidate)) continue
+    if (!isRecord(candidate.content) || !Array.isArray(candidate.content.parts)) continue
     for (const part of candidate.content.parts) {
       if (!isRecord(part) || part.thought === true || !isRecord(part.inlineData)) continue
       const image = output(part.inlineData.data, part.inlineData.mimeType)
@@ -109,6 +122,7 @@ function readImagenOutputs(payload: JsonRecord): ProviderOutput[] {
 
 async function readText(response: Response, signal?: AbortSignal): Promise<string> {
   if (response.body === null) return ''
+  const limit = response.ok ? MAX_RESPONSE_BYTES : MAX_ERROR_BYTES
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let length = 0
@@ -119,8 +133,9 @@ async function readText(response: Response, signal?: AbortSignal): Promise<strin
       assertNotCancelled(signal)
       if (part.done) break
       length += part.value.byteLength
-      if (length > MAX_RESPONSE_BYTES) {
+      if (length > limit) {
         await reader.cancel().catch(() => undefined)
+        if (!response.ok) return ''
         throw providerFailure('Google GenAI response exceeded maximum size', 'HUA_GEN_PROVIDER_FAILED', {
           statusCode: response.status,
         })
@@ -145,8 +160,10 @@ async function readText(response: Response, signal?: AbortSignal): Promise<strin
   return decoder.decode(bytes)
 }
 
-function classifyStatus(status: number): 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PROVIDER_RETRYABLE' {
-  return status === 408 || status === 429 || status >= 500
+function classifyStatus(response: Response, error?: JsonRecord): 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PROVIDER_RETRYABLE' {
+  const status = response.ok ? error?.code : response.status
+  const transient = response.ok && typeof error?.status === 'string' && RETRYABLE_STATUSES.has(error.status)
+  return transient || status === 408 || status === 429 || (typeof status === 'number' && status >= 500 && status < 600)
     ? 'HUA_GEN_PROVIDER_RETRYABLE'
     : 'HUA_GEN_PROVIDER_FAILED'
 }
@@ -253,8 +270,10 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
     })
   } catch (error) {
     assertNotCancelled(context.signal, error)
-    if (error instanceof HarnessError && error.code === 'HUA_GEN_CONNECTION_MISSING') {
-      throw new ProviderCallerError('Google GenAI connection is unavailable', 'HUA_GEN_CONNECTION_MISSING')
+    if (error instanceof ProviderCallerError) throw error
+    if (error instanceof HarnessError) {
+      const code = PROVIDER_ERROR_CODES.find(value => value === error.code)
+      if (code) throw new ProviderCallerError('Google GenAI transport rejected the request', code)
     }
     throw providerFailure('Google GenAI request failed', 'HUA_GEN_PROVIDER_RETRYABLE')
   }
@@ -270,10 +289,10 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
   }
   const record = isRecord(payload) ? payload : undefined
   const error = record && isRecord(record.error) ? record.error : undefined
-  const providerCode = sanitizeProviderCode(error?.status ?? error?.code)
+  const providerCode = sanitizeProviderCode(error?.status) ?? sanitizeProviderCode(error?.code)
   if (!response.ok || error) {
     const statusCode = response.status
-    const code = classifyStatus(statusCode)
+    const code = classifyStatus(response, error)
     throw providerFailure(
       `Google GenAI returned HTTP ${statusCode}${providerCode === undefined ? '' : ` (${providerCode})`}`,
       code,
@@ -295,14 +314,14 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
   if (outputs.length === 0) {
     const promptFeedback = isRecord(record.promptFeedback) ? record.promptFeedback : undefined
     const blockReason = sanitizeProviderCode(promptFeedback?.blockReason)
-    const safetyCandidate = Array.isArray(record.candidates)
-      && record.candidates.some(candidate => isRecord(candidate) && candidate.finishReason === 'SAFETY')
+    const candidateReason = Array.isArray(record.candidates)
+      ? record.candidates.filter(isRecord).map(filteredReason).find(reason => reason !== undefined)
+      : undefined
     const safetyImage = Array.isArray(record.predictions)
       && record.predictions.some(prediction => isRecord(prediction) && typeof prediction.raiFilteredReason === 'string')
-    const safetyFiltered = blockReason !== undefined || safetyCandidate || safetyImage
-    const safetyCode = blockReason ?? (safetyCandidate || safetyImage ? 'SAFETY' : undefined)
+    const safetyCode = blockReason ?? candidateReason ?? (safetyImage ? 'SAFETY' : undefined)
     throw providerFailure(
-      safetyFiltered ? 'Google GenAI blocked the image request' : 'Google GenAI returned no valid image output',
+      safetyCode ? 'Google GenAI blocked the image request' : 'Google GenAI returned no valid image output',
       'HUA_GEN_PROVIDER_FAILED',
       {
         statusCode: response.status,

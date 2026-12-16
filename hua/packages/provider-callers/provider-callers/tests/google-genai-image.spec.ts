@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ConnectionIdSchema, ModelKeySchema } from '@hua/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -156,6 +157,69 @@ describe('Google GenAI image caller fixtures', () => {
     expect(request).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    'SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT', 'IMAGE_PROHIBITED_CONTENT',
+    'BLOCKLIST', 'SPII', 'RECITATION', 'IMAGE_RECITATION',
+  ])('rejects filtered Gemini image parts and preserves %s', async finishReason => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[1]
+    request.mockResolvedValueOnce(Response.json({
+      candidates: [{
+        finishReason,
+        content: { parts: [{ inlineData: { mimeType: 'image/png', data: GOOGLE_TINY_PNG_BASE64 } }] },
+      }],
+    }))
+    await expect(selectCaller(model).start(makeTask(model), makeContext(transport)))
+      .rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_FAILED', providerCode: finishReason })
+  })
+
+  it.each([
+    { error: { code: 429 }, providerCode: '429', retryable: true },
+    { error: { code: 503 }, providerCode: '503', retryable: true },
+    { error: { status: 'RESOURCE_EXHAUSTED' }, providerCode: 'RESOURCE_EXHAUSTED', retryable: true },
+    { error: { status: 'UNAVAILABLE' }, providerCode: 'UNAVAILABLE', retryable: true },
+    { error: { status: 'DEADLINE_EXCEEDED' }, providerCode: 'DEADLINE_EXCEEDED', retryable: true },
+    { error: { code: 401, status: 'UNAUTHENTICATED' }, providerCode: 'UNAUTHENTICATED', retryable: false },
+  ])('classifies $providerCode in an HTTP 200 error response', async ({ error, providerCode, retryable }) => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[0]
+    request.mockResolvedValueOnce(Response.json({ error }, { headers: { 'retry-after': '2' } }))
+    const pending = selectCaller(model).start(makeTask(model), makeContext(transport))
+    await expect(pending).rejects.toMatchObject({
+      code: retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED',
+      statusCode: 200,
+      providerCode,
+    })
+    if (retryable) await expect(pending).rejects.toHaveProperty('retryAfterMs', 2000)
+    else await expect(pending).rejects.not.toHaveProperty('retryAfterMs', 2000)
+  })
+
+  it('cancels oversized error bodies while preserving HTTP retry information', async () => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[0]
+    const cancel = vi.fn()
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(64 * 1024 + 1)) },
+      cancel,
+    })
+    request.mockResolvedValueOnce(new Response(body, { status: 503, headers: { 'retry-after': '3' } }))
+    await expect(selectCaller(model).start(makeTask(model), makeContext(transport)))
+      .rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: 503, retryAfterMs: 3000 })
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it.each(['HUA_GEN_UNSUPPORTED', 'HUA_GEN_INVALID_CONFIG', 'HUA_GEN_CONNECTION_MISSING'])(
+    'preserves transport failure %s without exposing the transport message', async code => {
+      const { request, transport } = createTransport()
+      const model = GOOGLE_GENAI_IMAGE_MODELS[1]
+      request.mockRejectedValueOnce(new HarnessError('private route details', code))
+      const pending = selectCaller(model).start(makeTask(model), makeContext(transport))
+      await expect(pending).rejects.toBeInstanceOf(ProviderCallerError)
+      await expect(pending).rejects.toMatchObject({ code })
+      await expect(pending).rejects.not.toThrow(/private route details/)
+    },
+  )
+
   it.each<{
     readonly recording: GoogleGenaiResponseName
     readonly code: 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PROVIDER_RETRYABLE'
@@ -163,6 +227,7 @@ describe('Google GenAI image caller fixtures', () => {
     readonly providerCode: string
     readonly retryAfterMs?: number
   }>([
+    { recording: 'unauthenticated', code: 'HUA_GEN_PROVIDER_FAILED', statusCode: 401, providerCode: 'UNAUTHENTICATED' },
     { recording: 'unauthorized', code: 'HUA_GEN_PROVIDER_FAILED', statusCode: 403, providerCode: 'PERMISSION_DENIED' },
     { recording: 'rateLimited', code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: 429, providerCode: 'RESOURCE_EXHAUSTED', retryAfterMs: 3_000 },
     { recording: 'serverError', code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: 503, providerCode: 'UNAVAILABLE' },
@@ -188,7 +253,6 @@ describe('Google GenAI image caller fixtures', () => {
   it('normalizes transport timeouts and propagates caller cancellation', async () => {
     const { request, transport } = createTransport()
     request.mockRejectedValueOnce(new DOMException('private timeout diagnostic', 'TimeoutError'))
-    request.mockRejectedValueOnce(new DOMException('private cancellation diagnostic', 'AbortError'))
     const caller = selectCaller(GOOGLE_GENAI_IMAGE_MODELS[1])
     const task = makeTask(GOOGLE_GENAI_IMAGE_MODELS[1])
 
@@ -198,6 +262,20 @@ describe('Google GenAI image caller fixtures', () => {
     await expect(caller.start(task, makeContext(transport, { signal: AbortSignal.abort() })))
       .rejects.toMatchObject({ name: 'AbortError' })
     expect(request).toHaveBeenCalledOnce()
+  })
+
+  it('propagates cancellation after the HTTP request starts', async () => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[1]
+    const controller = new AbortController()
+    request.mockImplementationOnce(async (_url, init) => {
+      controller.abort()
+      init?.signal?.throwIfAborted()
+      return replayGoogleGenaiResponse('geminiSuccess')
+    })
+    await expect(selectCaller(model).start(makeTask(model), makeContext(transport, { signal: controller.signal })))
+      .rejects.toMatchObject({ name: 'AbortError' })
+    expect(request.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
   })
 
   it.each([
