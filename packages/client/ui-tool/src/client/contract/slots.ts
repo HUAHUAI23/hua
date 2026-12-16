@@ -50,15 +50,13 @@ export interface ToolImagesOwnerProps {
   align: 'start' | 'end'
 }
 
-/** Standard owner currency supplied to every atomic Tool view. */
+/** All Tool views share a stable `callId` across phases and dispatch by the wire name `toolName`. */
 export interface ToolCallCommonProps {
   /** Generic row for registered views that cannot interpret the recorded result. */
   fallback?: import('react').ReactNode
   /** Stable Hook; each invocation owns its open state and subscribes to enclosing-Turn resets. */
   useDisclosure: UseDisclosure
-  /** Call identity, stable across all stages. */
   callId: string
-  /** Wire Tool name and keyed dispatch value. */
   toolName: string
   /** Session workspace root for relative summaries. */
   cwd?: string | undefined
