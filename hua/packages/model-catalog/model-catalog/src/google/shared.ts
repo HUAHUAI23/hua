@@ -38,6 +38,7 @@ interface GoogleModel<P extends Record<string, unknown>> {
   readonly aspectRatios: readonly string[]
   readonly resolutions: readonly string[]
   readonly usageAmount: z.ZodType<number>
+  readonly acceptsUsage?: (pricingKey: string, usageAmount: number) => boolean
   readonly fields: readonly ModelParamField[]
   readonly paramsSchema: z.ZodType<P>
   readonly acceptsMedia: (items: readonly MediaInput[], params: P) => boolean
@@ -67,6 +68,9 @@ export function googleSpec<P extends Record<string, unknown>>(model: GoogleModel
     billingMetric: z.literal(billingMetric),
     pricingKey: z.enum(Object.keys(unitPrices)),
     usageAmount: model.usageAmount,
+  }).refine(input => model.acceptsUsage?.(input.pricingKey, input.usageAmount) ?? true, {
+    message: 'Unsupported usage amount for this pricing tier',
+    path: ['usageAmount'],
   })
   return {
     key: ModelKeySchema.parse(`${kind}/google/${model.model}`),

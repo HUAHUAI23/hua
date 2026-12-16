@@ -46,10 +46,16 @@ for (const spec of googleVideoSpecs) describe(spec.displayName, () => {
       expect(() => service.validate({ model, params, media })).toThrow()
       expect(() => spec.parseConfig({ params, media })).toThrow()
     }
+  })
+
+  it('rejects short reference videos and high-resolution tasks or quotes', () => {
     for (const durationSeconds of [4, 6]) {
       expect(() => service.validate({ model, params: { ...params, durationSeconds }, media: [ref] })).toThrow()
       for (const resolution of ['1080p', '4k']) {
         expect(() => spec.paramsSchema.parse({ ...params, resolution, durationSeconds })).toThrow()
+        expect(() => spec.pricingProfile.estimate({
+          billingMetric: 'duration_second', pricingKey: `resolution:${resolution}`, usageAmount: durationSeconds,
+        })).toThrow()
       }
     }
   })

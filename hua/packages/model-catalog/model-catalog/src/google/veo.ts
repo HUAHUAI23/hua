@@ -11,13 +11,21 @@ const durationSeconds = [4, 6, 8] as const
 const personGeneration = ['allow_all', 'allow_adult'] as const
 const maxReferenceImages = 3
 
+function pricingKey(resolution: string): string {
+  return `resolution:${resolution}`
+}
+
+function acceptsDuration(tier: string, seconds: number): boolean {
+  return tier === pricingKey('720p') || seconds === 8
+}
+
 const paramsSchema = z.strictObject({
   prompt,
   aspectRatio: z.enum(aspectRatios).default('16:9'),
   durationSeconds: z.literal(durationSeconds).default(8),
   personGeneration: z.enum(personGeneration).optional(),
   resolution: z.enum(resolutions).default('720p'),
-}).refine(params => params.resolution === '720p' || params.durationSeconds === 8, {
+}).refine(params => acceptsDuration(pricingKey(params.resolution), params.durationSeconds), {
   message: 'Veo 1080p and 4k require eight seconds',
   path: ['durationSeconds'],
 })
@@ -44,6 +52,7 @@ const veo = {
   aspectRatios,
   resolutions,
   usageAmount: z.literal(durationSeconds),
+  acceptsUsage: acceptsDuration,
   fields: [
     { key: 'durationSeconds', label: '时长（秒）', kind: 'integer', section: 'basic', min: durationSeconds[0], max: durationSeconds[2], step: 2 },
     { key: 'personGeneration', label: '人物生成', kind: 'select', section: 'advanced', options: frameOptions(personGeneration) },
@@ -55,7 +64,7 @@ const veo = {
     return { ...params, personGeneration: z.literal(expected).parse(params.personGeneration ?? expected) }
   },
   usage: (params: VeoParams) => ({
-    pricingKey: `resolution:${params.resolution}`,
+    pricingKey: pricingKey(params.resolution),
     usageAmount: params.durationSeconds,
   }),
 } as const
