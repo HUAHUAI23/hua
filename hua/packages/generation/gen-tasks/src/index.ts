@@ -9,7 +9,7 @@ import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, Connection
 import { GenerationError, HUA_GEN_ERROR_CODES } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
-import { type GenTaskId, newGenTaskId } from '@hua/ids'
+import { type ConnectionId, type GenTaskId, newGenTaskId } from '@hua/ids'
 import { GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import {
@@ -125,11 +125,60 @@ const delayMs = Schema.natural().min(1).max(2_147_483_647)
 
 /** Host scheduling limits. All delays are milliseconds. */
 export const Config = Schema.object({
+  /** Concurrent poll requests across all connections, excluding backoff and download time. */
+  globalConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(4),
+  /** Concurrent poll requests on one bound connection. */
+  perConnectionConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(2),
   defaultDeadlineMs: delayMs.default(900_000),
   downloadRetryLimit: Schema.natural().max(Number.MAX_SAFE_INTEGER).default(3),
   pollBackoffMs: Schema.array(Schema.natural().min(1).max(2_147_483_647)).min(1).default([2000, 4000, 8000, 16000, 30000]),
 })
 export type Config = ReturnType<typeof Config>
+
+/** Admit the oldest eligible poll without blocking other connections behind a full one. */
+class PollSlots {
+  readonly #counts = new Map<ConnectionId, { active: number }>()
+  readonly #waiting = new Set<() => boolean>()
+  #active = 0
+
+  constructor(private readonly config: Config) {}
+
+  acquire(id: ConnectionId, signal: AbortSignal): Promise<(() => void) | undefined> {
+    return new Promise(resolve => {
+      const cancel = () => {
+        this.#waiting.delete(admit)
+        resolve(undefined)
+      }
+      const admit = () => {
+        const connection = this.#counts.get(id) ?? { active: 0 }
+        if (this.#active >= this.config.globalConcurrency || connection.active >= this.config.perConnectionConcurrency) return false
+        this.#waiting.delete(admit)
+        signal.removeEventListener('abort', cancel)
+        this.#active++
+        connection.active++
+        this.#counts.set(id, connection)
+        // A caller can settle long after its attempt expired. Release its slot only once.
+        let released = false
+        const release = () => {
+          if (released) return
+          released = true
+          signal.removeEventListener('abort', release)
+          this.#active--
+          connection.active--
+          if (!connection.active) this.#counts.delete(id)
+          for (const next of this.#waiting) if (next()) break
+        }
+        signal.addEventListener('abort', release, { once: true })
+        resolve(release)
+        return true
+      }
+      if (!admit()) {
+        this.#waiting.add(admit)
+        signal.addEventListener('abort', cancel, { once: true })
+      }
+    })
+  }
+}
 
 interface Attempt {
   readonly token: string
@@ -152,10 +201,12 @@ export class GenTasksService implements GenTasks {
   readonly #token: () => string
   readonly #downloads = new Map<GenTaskId, AbortController>()
   readonly #active = new Map<GenTaskId, Attempt>()
+  readonly #pollSlots: PollSlots
   readonly #config: Config
 
   constructor(readonly dependencies: GenTaskDependencies) {
     this.#config = Config(dependencies.config ?? {})
+    this.#pollSlots = new PollSlots(this.#config)
     this.#now = dependencies.now ?? Date.now
     this.#token = dependencies.createToken ?? randomUUID
     const pending = dependencies.database.read(db => db.all(
@@ -593,23 +644,27 @@ export class GenTasksService implements GenTasks {
     for (let step = 1; this.#active.get(id) === attempt; step++) {
       await wait(next - this.#now(), signal)
       if (signal.aborted) return
-      if (this.#now() >= task.deadlineAt) {
-        this.#expire(id)
-        return
-      }
+      const release = await this.#pollSlots.acquire(attempt.connection.id, signal)
+      if (!release) return
       let poll: ProviderPoll | undefined
       try {
+        signal.throwIfAborted()
+        if (this.#now() >= task.deadlineAt) return this.#expire(id)
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
+        if (this.#now() >= task.deadlineAt) return this.#expire(id)
         const caller = this.dependencies.resolveCaller(route.format, attempt.validated.model)
         if (!caller.poll) throw new GenerationError('Polling unsupported', 'HUA_GEN_UNSUPPORTED')
         poll = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
+        if (this.#now() >= task.deadlineAt) return this.#expire(id)
         if (error instanceof GenTaskError || isPermanentGenerationError(error)) {
           this.#transition(task, 'failed', { errorCode: error.code })
           return
         }
+      } finally {
+        release()
       }
       if (this.#active.get(id) !== attempt) return
       if (this.#now() >= task.deadlineAt) {
