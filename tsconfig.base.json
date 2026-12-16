@@ -753,6 +753,7 @@
       "@hua/connections": ["./hua/packages/connections/connections/src"],
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
       "@hua/db": ["./hua/packages/foundation/db/src"],
+      "@hua/gen-tasks": ["./hua/packages/generation/gen-tasks/src"],
       "@hua/generation": ["./hua/packages/generation/generation/src"],
       "@hua/generation-openai-images": ["./hua/packages/generation/generation-openai-images/src"],
       "@hua/generation-route": ["./hua/packages/generation/generation-route/src"],

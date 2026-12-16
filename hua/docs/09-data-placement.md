@@ -110,7 +110,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 画布内容 | hua.db `canvas_updates`、`canvas_snapshots`（Yjs） | ✅ 上传 Yjs 增量更新 |
 | 画布视图状态 | hua.db `canvas_view_state` | ✅（体积很小，恢复后保持原来的视口） |
 | 流程运行与节点运行态 | hua.db `flow_runs`、`flow_node_states` | — 只属于这台电脑 |
-| 生成任务（含 BYOK 与云端来源） | hua.db `gen_tasks` | — 只属于这台电脑（结果媒体会备份） |
+| 生成任务（含 BYOK 与云端来源） | hua.db `gen_tasks`、`gen_task_resources`、`gen_task_attempts`、`gen_task_deliveries` | — 只属于这台电脑（结果媒体会备份） |
 | 模型连接（不含密钥） | hua.db `connections` | ✅ 只备份配置，恢复后需要重新填写密钥 |
 | 用量记录 | hua.db `usage_records` | — |
 | 故事资产（角色、场景、道具、变体、图片引用）与资产库 | hua.db | ✅ |

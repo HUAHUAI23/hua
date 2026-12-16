@@ -1,0 +1,65 @@
+import type { ModuleMigration } from '@hua/db'
+
+/** Local-only task tables. Generation state and references never enter backup. */
+export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
+  version: 1,
+  up(db) {
+    db.exec(`
+      CREATE TABLE gen_tasks (
+        id TEXT PRIMARY KEY NOT NULL,
+        origin_json TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        model_key TEXT NOT NULL,
+        draft_json TEXT NOT NULL,
+        config_json TEXT NOT NULL,
+        connection_source TEXT NOT NULL CHECK(connection_source IN ('byok','cloud')),
+        connection_id TEXT,
+        submission_token TEXT,
+        provider_task_id TEXT,
+        provider_result_json TEXT,
+        status TEXT NOT NULL CHECK(status IN ('queued','submitting','running','downloading','succeeded','failed','cancelled','unknown')),
+        status_version INTEGER NOT NULL DEFAULT 1 CHECK(status_version > 0),
+        attempt INTEGER NOT NULL CHECK(attempt >= 0),
+        error_code TEXT,
+        error_detail TEXT,
+        next_poll_at INTEGER,
+        deadline_at INTEGER NOT NULL,
+        cost_estimate_json TEXT NOT NULL,
+        usage_json TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        settled_at INTEGER
+      ) STRICT;
+      CREATE INDEX gen_tasks_status_created ON gen_tasks(status, created_at);
+      CREATE TABLE gen_task_attempts (
+        task_id TEXT NOT NULL REFERENCES gen_tasks(id) ON DELETE CASCADE,
+        attempt INTEGER NOT NULL CHECK(attempt > 0),
+        submission_token TEXT NOT NULL UNIQUE,
+        connection_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('submitting','running','downloading','succeeded','failed','cancelled','unknown')),
+        started_at INTEGER NOT NULL,
+        settled_at INTEGER,
+        error_code TEXT,
+        PRIMARY KEY(task_id, attempt)
+      ) STRICT;
+      CREATE TABLE gen_task_resources (
+        task_id TEXT NOT NULL REFERENCES gen_tasks(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        slot TEXT NOT NULL,
+        media_id TEXT NOT NULL REFERENCES media_objects(id),
+        ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+        PRIMARY KEY(task_id, role, slot, ordinal)
+      ) STRICT;
+      CREATE TABLE gen_task_deliveries (
+        task_id TEXT NOT NULL REFERENCES gen_tasks(id) ON DELETE CASCADE,
+        status_version INTEGER NOT NULL,
+        session_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','delivering','delivered','unknown')),
+        lease_owner TEXT,
+        lease_until INTEGER,
+        delivered_at INTEGER,
+        PRIMARY KEY(task_id, status_version)
+      ) STRICT;
+    `)
+  },
+}]

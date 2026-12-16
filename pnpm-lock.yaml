@@ -1444,6 +1444,9 @@ importers:
       '@hua/ffmpeg':
         specifier: workspace:^
         version: link:../../packages/media/ffmpeg
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../packages/generation/gen-tasks
       '@hua/generation':
         specifier: workspace:~
         version: link:../../packages/generation/generation
@@ -1925,6 +1928,64 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
+
+  hua/packages/generation/gen-tasks:
+    dependencies:
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../generation
+      '@hua/generation-route':
+        specifier: workspace:~
+        version: link:../generation-route
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:~
+        version: link:../../../../packages/core/agent
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-jobs-local':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs-local
+      '@hua/test-support':
+        specifier: workspace:~
+        version: link:../../test-support/test-support
+      sharp:
+        specifier: 0.35.5
+        version: 0.35.5(@types/node@22.20.1)
 
   hua/packages/generation/generation:
     dependencies:

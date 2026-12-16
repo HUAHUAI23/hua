@@ -30,6 +30,7 @@ export interface ProviderCallContext {
   readonly taskId?: GenTaskId
   /** Stable for the lifetime of one paid submission. */
   readonly submissionToken?: string
+  readonly providerTaskId?: string
   readonly signal?: AbortSignal
   readonly headers?: Readonly<Record<string, string>>
 }
@@ -38,11 +39,16 @@ export interface ProviderCallContext {
 export interface ProviderOutput {
   readonly url?: string
   readonly mediaObjectId?: string
+  /** Expiration of the download URL in Unix milliseconds. */
+  readonly expiresAt?: number
+  readonly bytes?: number
   readonly mimeType?: string
 }
 
 /** Result returned after a provider start request. */
 export interface ProviderStart {
+  /** Minimum delay before the next poll, in milliseconds. */
+  readonly retryAfterMs?: number
   readonly status: 'succeeded' | 'running'
   readonly providerTaskId?: string
   readonly outputs?: readonly ProviderOutput[]
@@ -51,6 +57,8 @@ export interface ProviderStart {
 
 /** Result returned by an asynchronous provider poll. */
 export interface ProviderPoll {
+  /** Minimum delay before the next poll, in milliseconds. */
+  readonly retryAfterMs?: number
   readonly status: 'running' | 'succeeded' | 'failed'
   readonly providerTaskId: string
   readonly outputs?: readonly ProviderOutput[]
@@ -76,7 +84,7 @@ export interface ModelCaller {
   readonly start: (task: ProviderTask, context: ProviderCallContext) => Promise<ProviderStart>
   /** Poll an asynchronous task when the provider supports it. */
   readonly poll?: (task: ProviderTask, context: ProviderCallContext) => Promise<ProviderPoll>
-  /** Cancel an asynchronous task when the provider supports it. */
+  /** Resolve only after the provider confirms cancellation. Reject an unknown outcome. */
   readonly cancel?: (task: ProviderTask, context: ProviderCallContext) => Promise<void>
 }
 
