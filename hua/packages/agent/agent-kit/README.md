@@ -1,6 +1,6 @@
 # @hua/agent-kit
 
-Host 插件提供 Hua 工具声明、元数据查询和花费审批入口。工具插件声明 `inject: ['tools', 'huaTools']`，用 `ctx.huaTools.register(defineHuaTool({ ...definition, hua }))` 注册。返回的 disposer 和插件卸载都会同时移除工具与元数据。按 Agent 注册时使用该 Agent 的上下文。
+Host 插件提供 Hua 工具声明、元数据查询和花费审批入口。注册工具和查询元数据只需声明 `inject: ['huaTools']`，用 `ctx.huaTools.register(defineHuaTool({ ...definition, hua }))` 注册。返回的 disposer 和插件卸载都会同时移除工具与元数据。按 Agent 注册时，从 `agent.ctx.get('huaTools')` 取得注册表再调用 `register`。若调用方隔离了 `tools` 且未提供该服务，注册会报错。
 
 `hua` 声明 `sideEffect`（read、draft、spend）、`kind`（instant、job）、可选的 `requires` 与 `produces`。spend 必须提供 `estimate(args, exec)`，参数按工具的 parameters 校验。输出渲染器可用 `huaToolText(summary)` 只返回公开摘要，卡片字段单独放在 presentationMeta 中。
 

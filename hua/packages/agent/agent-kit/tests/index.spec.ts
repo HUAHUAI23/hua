@@ -1,8 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeDefinitionFixture, executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as kit from '../src/index.ts'
 
 async function setup() {
@@ -50,17 +51,45 @@ describe('Hua tool registry', () => {
     expect(ctx.huaTools.list()).toEqual([])
   })
 
-  it('releases the registration on contributor unload', async () => {
+  it('supports registration and lookup with only huaTools injected until contributor unload', async () => {
     const ctx = await setup()
     const { tool } = fixture()
     const plugin = ctx.plugin({
-      inject: ['huaTools', 'tools'],
-      apply(scoped) { scoped.huaTools.register(tool) },
+      inject: ['huaTools'],
+      apply(scoped) {
+        scoped.huaTools.register(tool)
+        expect(scoped.huaTools.get(tool.name)).toBe(tool.hua)
+        expect(scoped.huaTools.list()).toEqual([tool])
+      },
     })
     await plugin
     expect(ctx.huaTools.get(tool.name)).toBeDefined()
     await plugin.dispose()
     expect(ctx.huaTools.get(tool.name)).toBeUndefined()
+  })
+
+  it('keeps Agent registrations local and restores the global definition on disposal', async () => {
+    const ctx = await setup()
+    const harness = await mountAgentLoopTestHarness(ctx)
+    const agent = await harness.create(SessionId('agent-kit'))
+    const global = fixture('read').tool
+    const local = fixture('spend').tool
+    ctx.huaTools.register(global)
+    const registry = agent.ctx.get('huaTools')
+    assert.isDefined(registry)
+    const unregister = registry.register(local)
+    expect(ctx.huaTools.get(local.name, agent)).toBe(local.hua)
+    expect(ctx.huaTools.list(agent)).toEqual([local])
+    expect(ctx.huaTools.list()).toEqual([global])
+    unregister()
+    expect(ctx.huaTools.get(local.name, agent)).toBe(global.hua)
+  })
+
+  it('rejects registration when the caller has isolated tools without a provider', async () => {
+    const ctx = await setup()
+    const isolated = ctx.isolate('tools')
+    expect(() => isolated.huaTools.register(fixture().tool)).toThrow('tools service')
+    expect(ctx.huaTools.list()).toEqual([])
   })
 
   it.each(['read', 'draft'] as const)('delegates %s calls and renders only the summary', async effect => {

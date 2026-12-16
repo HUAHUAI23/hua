@@ -63,8 +63,11 @@ function isHuaTool(tool: ToolDefinition | undefined): tool is HuaToolDefinition 
 
 /** Metadata view over the Harness registry, sharing its scope, shadowing and lifetime. */
 export class HuaToolRegistry extends Service {
+  private readonly tools: Context['tools']
+
   constructor(ctx: Context) {
     super(ctx, 'huaTools')
+    this.tools = ctx.tools
   }
 
   /**
@@ -72,7 +75,10 @@ export class HuaToolRegistry extends Service {
    * @returns Disposer removing both the tool and its metadata.
    */
   register(tool: HuaToolDefinition): () => void {
-    return this.ctx.tools.register(tool)
+    // Registration belongs to the caller's fiber and Agent scope.
+    const tools = this.ctx.get('tools')
+    if (!tools) throw new Error('Registering a Hua tool requires a tools service in the calling context.')
+    return tools.register(tool)
   }
 
   /**
@@ -81,7 +87,7 @@ export class HuaToolRegistry extends Service {
    * @returns Metadata for the visible Hua definition, if any.
    */
   get(name: string, scope?: ScopeKey): HuaToolMetadata | undefined {
-    const tool = this.ctx.tools.get(name, scope)
+    const tool = this.tools.get(name, scope)
     return isHuaTool(tool) ? tool.hua : undefined
   }
 
@@ -90,7 +96,7 @@ export class HuaToolRegistry extends Service {
    * @returns Visible Hua tools for preset assembly.
    */
   list(scope?: ScopeKey): readonly HuaToolDefinition[] {
-    return this.ctx.tools.getAll(scope).filter(isHuaTool)
+    return this.tools.getAll(scope).filter(isHuaTool)
   }
 }
 
