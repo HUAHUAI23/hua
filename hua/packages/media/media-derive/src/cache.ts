@@ -60,12 +60,12 @@ export class VideoFiles {
   }
 
   /** Publish the entire set in one rename only after decoding and validating each temporary PNG. */
-  async generate(run: Ffmpeg['run'], path: string, signal: AbortSignal) {
+  async generate(ffmpeg: Pick<Ffmpeg, 'run' | 'probe'>, path: string, signal: AbortSignal) {
     const staging = await mkdtemp(this.destination + '.tmp-')
     const images: Png[] = []
     let flat = false
     try {
-      await render(run, path, this.source, this.recipe, staging, signal, async name => {
+      await render(ffmpeg, path, this.source, this.recipe, staging, signal, async name => {
         const image = await this.read(join(staging, name), images, signal)
         if (!image) throw new Error('Invalid frame size')
         const { format, width, height } = await sharp(image.bytes).metadata()

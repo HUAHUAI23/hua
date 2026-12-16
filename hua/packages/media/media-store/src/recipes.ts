@@ -52,7 +52,7 @@ export function resolveRecipe(store: Store, object: MediaObject, request: Derive
       const ffmpeg = store.ffmpeg
       if (!ffmpeg?.run) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
       await prepare()
-      return files.generate(ffmpeg.run.bind(ffmpeg), store.pathFor(object.id), signal)
+      return files.generate({ run: ffmpeg.run.bind(ffmpeg), probe: ffmpeg.probe.bind(ffmpeg) }, store.pathFor(object.id), signal)
     },
   }
 }

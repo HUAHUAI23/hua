@@ -166,6 +166,27 @@ async function managed(home: string) {
 }
 
 describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))('managed synthetic MP4', { timeout: 30000 }, () => {
+  it('selects a full-size red tail frame when audio outlasts the video by two seconds', async () => {
+    const { store, service, home } = await fixture()
+    const ffmpeg = await managed(home)
+    store.ffmpeg = ffmpeg
+    const file = join(home, 'long-audio.mp4')
+    await ffmpeg.run([
+      '-f', 'lavfi', '-i', 'color=red:s=160x90:r=10:d=2',
+      '-f', 'lavfi', '-i', 'sine=duration=4', '-c:v', 'mpeg4', '-c:a', 'aac', file,
+    ])
+    const { id, durationMs } = await store.importFile(file, upload)
+    expect(durationMs).toBe(4000)
+    const tail = await service.derive(id, { kind: 'tail_frame' })
+    expect(tail.tailEndsFlat).toBe(false)
+    const image = sharp(tail.bytes)
+    expect(await image.metadata()).toMatchObject({ format: 'png', width: 160, height: 90 })
+    const pixel = await image.extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer()
+    expect(pixel[0]).toBeGreaterThan(240)
+    expect(pixel[1]).toBeLessThan(15)
+    expect(pixel[2]).toBeLessThan(15)
+  })
+
   it.each(['normal', 'fade', 'flash', 'blank'])('decodes full-size poster, tail and samples for %s', async mode => {
     const { store, service, home } = await fixture()
     const ffmpeg = await managed(home)

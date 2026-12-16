@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { videoRecipe } from '../src/index.ts'
-import { edge, selectTail } from '../src/tail.ts'
+import { edge, selectTail, tailStartMs } from '../src/tail.ts'
 
 const limits = { maxFrames: 3, maxFrameDurationMs: 1000, maxFrameBytes: 1024 }
 
@@ -19,6 +19,15 @@ it('rejects invalid or excessive sampling before allocating interval frames', ()
     expect(() => videoRecipe({ kind: 'frames', ...params }, 1000, limits)).toThrow()
   }
   expect(() => videoRecipe({ kind: 'frames', timesMs: [0] }, 1001, limits)).toThrow()
+})
+
+it('seeks relative to the container start using the selected video end time', () => {
+  const start = (video: object) => tailStartMs({ format: { start_time: '1.5' }, streams: [video] }, 4000)
+  expect(start({ start_time: '2', duration: '2' })).toBe(1500)
+  expect(start({ duration: '0.5' })).toBe(0)
+  expect(start({ tags: { DURATION: '00:00:04.000000000' } })).toBe(1500)
+  expect(start({})).toBe(3000)
+  expect(() => start({ duration: 'invalid' })).toThrow()
 })
 
 it('skips trailing fades and flashes and marks an entirely blank final second', () => {
