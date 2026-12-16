@@ -310,16 +310,19 @@ function isExternalChange(change: CanvasChange): boolean {
   return change.origin.author !== 'agent' && change.origin.author !== 'plan'
 }
 
-/** Keep the latest external field value while retaining distinct change entries in sequence order. */
+/** Keep the last write to each node field in place. Independent changes can share a transaction seq. */
 function coalesceChanges(changes: readonly CanvasChange[]): readonly CanvasChange[] {
-  const latest = new Map<string, CanvasChange>()
-  for (const change of changes) {
-    const key = change.kind === 'field_changed' && change.nodeId !== undefined && change.field !== undefined
-      ? `${change.nodeId}\u0000${change.field}`
-      : `seq:${change.seq}`
-    latest.set(key, change)
+  const seenFields = new Set<string>()
+  const retained: CanvasChange[] = []
+  for (const change of changes.toReversed()) {
+    if (change.kind === 'field_changed' && change.nodeId !== undefined && change.field !== undefined) {
+      const key = `${change.nodeId}\u0000${change.field}`
+      if (seenFields.has(key)) continue
+      seenFields.add(key)
+    }
+    retained.push(change)
   }
-  return [...latest.values()].sort((left, right) => left.seq - right.seq)
+  return retained.reverse()
 }
 
 function createFactsMessage(

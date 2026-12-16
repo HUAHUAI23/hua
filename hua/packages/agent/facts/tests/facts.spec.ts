@@ -473,6 +473,45 @@ describe('@hua/facts', () => {
     },
   )
 
+  it('reports both nodes added in one transaction before advancing the facts cursor', async () => {
+    const { ctx, agent, canvas } = await setup()
+    await step(ctx, agent, [user('overview')])
+    const first = textNode('First')
+    const second = textNode('Second')
+    const origin = { author: 'person', clientId: 'person-1' } as const
+    canvas.state.nodes = [first, second]
+    canvas.state.seq = 2
+    canvas.state.fingerprint = 'fp-2'
+    canvas.state.changes = [
+      { seq: 2, origin, kind: 'node_added', nodeId: first.id, summary: 'text First' },
+      { seq: 2, origin, kind: 'node_added', nodeId: second.id, summary: 'text Second' },
+    ]
+
+    const delta = await ctx.huaFacts.changes(agent.session.id, 1)
+    expect(delta.changes).toEqual(canvas.state.changes)
+    const fact = factsMessage(messagesOf(await step(ctx, agent, [user('changes')])))!
+    expect(text(fact)).toContain(`- Added node ${first.id} (text First).\n- Added node ${second.id} (text Second).`)
+    const counts = { seq: 2, fingerprint: 'fp-2', factKind: 'changes', includedCount: 2, collapsedCount: 0 }
+    expect(fact.source).toMatchObject(counts)
+    expect(eventsOf(agent.session, 'hua/facts-injected').at(-1)?.data).toMatchObject(counts)
+    expect(factsMessage(messagesOf(await step(ctx, agent, [user('unchanged')])))).toBeUndefined()
+  })
+
+  it('keeps the final field write at its original position among changes with the same seq', async () => {
+    const { ctx, agent, canvas } = await setup()
+    const nodeId = newNodeId()
+    const origin = { author: 'person', clientId: 'person-1' } as const
+    const edit = { seq: 2, origin, kind: 'field_changed', nodeId, field: 'text' } as const
+    const edge = { seq: 2, origin, kind: 'edge_changed' } as const
+    const title = { ...edit, field: 'title', summary: 'Title' }
+    const final = { ...edit, summary: 'Final' }
+    canvas.state.seq = 2
+    canvas.state.changes = [{ ...edit, summary: 'Draft' }, edge, title, final]
+
+    const delta = await ctx.huaFacts.changes(agent.session.id, 1)
+    expect(delta.changes).toEqual([edge, title, final])
+  })
+
   it('folds complete change entries under the 200 token budget', async () => {
     const { ctx, agent, canvas } = await setup()
     await step(ctx, agent, [user('first')])
