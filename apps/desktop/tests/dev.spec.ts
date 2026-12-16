@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process'
 import { join, resolve } from 'node:path'
-import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
+import { startHuaMockLlmServer } from '../scripts/hua-mock-llm.ts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { prepareDevelopmentApp } from '../scripts/development-app.ts'
 
 const state = vi.hoisted(() => ({ nativeStatus: 0, closeMock: vi.fn(async () => {}) }))
-vi.mock('@deepseek-ai/dsh-llm-mock-server', () => ({
-  startMockLlmServer: vi.fn(async () => ({ baseURL: 'http://127.0.0.1:40123', close: state.closeMock })),
+vi.mock('../scripts/hua-mock-llm.ts', () => ({
+  startHuaMockLlmServer: vi.fn(async () => ({ baseURL: 'http://127.0.0.1:40123', port: 40123, close: state.closeMock })),
 }))
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -115,7 +115,7 @@ it('prepares the Linux development runtime before launching Electron without rel
   const runtime = await import('../scripts/prepare-primary-runtime.ts')
   expect(runtime.prepareDevelopmentPrimaryRuntime).toHaveBeenCalledWith('linux-x64')
   expect(calls.at(-1)?.[2]?.env?.HUA_DESKTOP_PROFILE_DIR).toMatch(/profiles[\\/]hua$/u)
-  expect(startMockLlmServer).not.toHaveBeenCalled()
+  expect(startHuaMockLlmServer).not.toHaveBeenCalled()
 })
 
 it('passes the Hua profile and mock overlay to Electron and closes the mock after exit', async () => {
@@ -126,7 +126,7 @@ it('passes the Hua profile and mock overlay to Electron and closes the mock afte
 
   const { calls } = await develop('linux', true)
 
-  expect(startMockLlmServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ host: '127.0.0.1', port: 3140 }))
+  expect(startHuaMockLlmServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ host: '127.0.0.1', port: 3140 }))
   expect(calls.at(-1)?.[2]).toMatchObject({ env: {
     HUA_DESKTOP_PROFILE_DIR: join(home, 'profiles', 'hua'),
     HUA_DESKTOP_MODEL_PATCH: resolve('hua', 'profiles', 'hua', 'mock.patch.yml'),

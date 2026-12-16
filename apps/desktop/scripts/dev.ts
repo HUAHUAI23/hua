@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
+import { startHuaMockLlmServer } from './hua-mock-llm.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import type { DesktopRelease } from '../src/release.ts'
 import { resolveDesktopDevelopmentTarget } from './desktop-build-paths.mjs'
@@ -87,7 +87,7 @@ async function launchElectron(primaryRuntime: string): Promise<void> {
     DSH_DESKTOP_OPEN_DEVTOOLS: process.env.DSH_DESKTOP_OPEN_DEVTOOLS ?? '1',
     ELECTRON_ENABLE_LOGGING: process.env.ELECTRON_ENABLE_LOGGING ?? '1',
   }
-  let mockServer: Awaited<ReturnType<typeof startMockLlmServer>> | undefined
+  let mockServer: Awaited<ReturnType<typeof startHuaMockLlmServer>> | undefined
   try {
     environment.HUA_DESKTOP_PROFILE_DIR = resolve(home, 'profiles', 'hua')
     environment.HUA_MODEL_MODE = process.env.HUA_MODEL_MODE ?? 'mock'
@@ -96,9 +96,9 @@ async function launchElectron(primaryRuntime: string): Promise<void> {
       const port = debugPort('HUA_MOCK_LLM_PORT', portBase ? Number(portBase) + 40 : 0)
       const apiKey = randomUUID()
       const profileSource = join(REPOSITORY_ROOT, 'hua', 'profiles', 'hua')
-      mockServer = await startMockLlmServer({
-        host: '127.0.0.1', port, apiKey, sequence: ['success'], repeatLast: true,
-        successText: readFileSync(join(profileSource, 'mock-reply.txt'), 'utf8').trim(),
+      mockServer = await startHuaMockLlmServer({
+        host: '127.0.0.1', port, apiKey,
+        defaultReply: readFileSync(join(profileSource, 'mock-reply.txt'), 'utf8').trim(),
       })
       environment.HUA_DESKTOP_MODEL_PATCH = join(profileSource, 'mock.patch.yml')
       environment.HUA_MOCK_LLM_URL = mockServer.baseURL
