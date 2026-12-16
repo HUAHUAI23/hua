@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
 import { TaskOriginSchema, ConnectionIdSchema, ModelKeySchema, CanvasIdSchema, NodeIdSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
@@ -106,6 +107,37 @@ describe('@hua/gen-tasks', () => {
       { session_id: 'one', state: 'pending' }, { session_id: 'one', state: 'pending' },
     ])
     service.dispose()
+  })
+
+  it('enforces Session access and records cancellation through the Host job registry', async () => {
+    const { deps } = await fixture()
+    const input = agentInput('owner')
+    const owner = input.origin.initiator.sessionId
+    const other = agentInput('other').origin.initiator.sessionId
+    const ctx = new Context()
+    const scope = ctx.plugin(() => {})
+    const append = vi.fn<(event: string, payload: object) => void>()
+    const agent = { id: owner, ctx: scope.ctx, session: { append } }
+    ctx.provide('agents', { get: (id: string) => id === owner ? agent : undefined })
+    await ctx.plugin(LocalJobRegistry, {})
+    ctx.jobs.attachController('generation-test')
+    const service = new GenTasksService({ ...deps, startJob: spec => ctx.jobs.start(spec) })
+    try {
+      const { id } = service.create(input)
+      const job = service.attachJob(id, owner)
+      expect(ctx.jobs.get(job, owner)).toMatchObject({ owner, progress: 'queued' })
+      expect(() => ctx.jobs.get(job, other)).toThrow()
+      expect(() => ctx.jobs.kill(job, other)).toThrow()
+      expect(ctx.jobs.kill(job, owner)).toBe('requested')
+      await expect(ctx.jobs.wait(job, 1000, owner)).resolves.toMatchObject({ status: 'killed' })
+      expect(service.get(id)?.status).toBe('cancelled')
+      expect(append.mock.calls.map(([event]) => event)).toEqual(['job/registered', 'job/settled'])
+      await scope.dispose()
+      expect(ctx.jobs.list(owner)).toEqual([])
+    } finally {
+      service.dispose()
+      await ctx.fiber.dispose()
+    }
   })
 
   it('rejects attaching to personal tasks and settles cancelled and disposed job monitors', async () => {
