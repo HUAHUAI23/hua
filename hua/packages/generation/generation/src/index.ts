@@ -209,6 +209,8 @@ export interface ConnectionRoute {
   readonly source: ConnectionSource
   readonly format: ApiFormat
   readonly transport: HttpTransport
+  /** Cancels this submission without changing the persisted task. */
+  readonly signal?: AbortSignal
 }
 
 /** Caller contract re-exported from GEN for adapter authors. */
@@ -369,6 +371,7 @@ export class HuaGenerationService implements GenerationService {
       connectionId: route.connectionId,
       source: route.source,
       transport: route.transport,
+      ...(route.signal === undefined ? {} : { signal: route.signal }),
     }
     return caller.start(parsed, context)
   }
