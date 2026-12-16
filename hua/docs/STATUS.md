@@ -94,6 +94,7 @@
 - **16:56 巡检**：main 的 hua-full-checks 自 15:03 起失败，PR 的 ci-build Lint 也失败，疑为旧 auto-merge 在 ci 汇总前合并所致。开 #215 MAIN-RED（codex，最高优先级），并**停用旧 hua-keepalive**（不再自动合并，B0 待办改由巡检覆盖），直到 #155 合并后由 dispatch.sh 接管。派出：审查 #109（codex）、#213 与 #209（aiproxy）、#108 与 #214（agy）；#155 修复（aiproxy）。新 PR #213 GEN-POOLa、#214 UI-CARDS-1a。
 - **17:28 巡检**：**#108 TSK-1 已合并**（M1 关键路径打通）；#209 LOOP-0-FIX 已合并（B0 待在 #70 验收）。#216 MAIN-RED 查明 main 的 hua-full-checks 自 #52 起从未通过（#208 漏登 DerivedEvent、#108 事件目录、PowerShell 就绪竞争），B0 已批准其 workflow 改动，agy 审查中。#109 又一轮 /changes（B0 方向批准不变）。派出：审查 #216（agy）、#155（aiproxy）；修复 #214、#109（aiproxy）、#210（agy）；新任务 #118 TSK-2a（codex）。#213 修复等 codex 空出。旧 keepalive 停用期间由 B0 手动运行 auto-merge.sh（已合并 #209）。
 - **17:56 巡检**：**LOOP-0 验收通过（#70 关闭），M0 完成。** #216 MAIN-RED 已合并，main 全量检查重跑中。TSK-2a 开 PR #217。派出：审查 #109（codex）、#217 与 #214（agy）；修复 #155、#213（aiproxy）；新任务 #120 TOOL-GENa（codex）、#127 E2E-M1a（aiproxy）。#210 修复待 agy 空出。
+- **18:26 巡检**：合并 #214 UI-CARDS-1a、#217 TSK-2a。新 PR #218 TOOL-GENa。#109 FCT-1 已获 E1 批准，待 main 检查转绿后 rebase。定规则：PR 后续提交在拥有分支的槽位中进行（16 §2，#110 答复；E5 中错槽位的 #155 改动已存为补丁并复位 E5）。派出：修复 #155（E1/aiproxy）、#210（E2/codex）；新任务 #119 TSK-2b（codex）、#124 UI-CARDS-1b（aiproxy）；审查 #218、#213（agy）；#127 E2E-M1a 运行中。main 全量检查重跑中。
 - **进度**：M0 完成（12-16 LOOP-0 验收通过）；M1 约 53%；整体约 18%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
