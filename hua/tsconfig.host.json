@@ -37,6 +37,7 @@
     },
     { "path": "packages/canvas/flows" },
     { "path": "packages/content/documents" },
+    { "path": "packages/content/story-assets" },
     {
       "path": "packages/foundation/hello"
     },
