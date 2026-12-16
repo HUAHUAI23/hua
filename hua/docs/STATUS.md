@@ -89,6 +89,7 @@
 - **14:40 巡检**：合并 #114（槽位 E5–E7 与计划表，B0 已初始化 E5–E7）、#115（GEN-OAI）。agy 拆出 87 个 M1/M2 任务 Issue（#118–#206），B0 已转 ready。计划表：GitHub Projects「hua 计划表」；置顶进度总表 #116。DISPATCH-0 第 2 部分 #155（草稿）待真实验收。新开 #117 GEN-ROUTE（TSK-1 的路由解析接缝，B0 在 #107 定方向：接缝归 GEN，重启恢复与 Session 投递归 TSK-2）。运行中 7 个：codex #112 MED-2、#117；aiproxy #107 TSK-1b、#105 FCT-1、#123 UI-CARDS-1a；agy #113 LOOP-0-FIX。
 - **14:56 巡检**：TSK-1b 完成（#108 加 6 项真实 HuaDb/MED 集成测试，单会话约 90 万 token，偏高）；GEN-ROUTE 开 PR #207（方向符合 #107 答复，review-gate 无需 B0）、MED-2 开 PR #208、FCT-1 #109 转 Ready。已派跨池审查：#109 codex、#207 agy、#208 aiproxy；E3 改用 codex 续做 TSK-1c（#207 合并后接正式路由）。7 个并发满载。DISPATCH-0 #155 实机验收等 codex 空出。
 - **15:13 巡检**：#207 GEN-ROUTE、#208 MED-2 已合并。运行中 7 个 + DISPATCH-0 实机验收窗口（dispatch-128）：codex #110（#155 收尾）、#107 TSK-1c；aiproxy #105 FCT-1（修 /changes）、#123 UI-CARDS-1a、#135 MED-3a；agy #113 LOOP-0-FIX、#145 GEN-ARKa。无 b0/blocked。
+- **15:56 巡检**：TSK-1 #108 转 Ready（含 TSK-1c 与正式路由接入）；新 PR #209 LOOP-0-FIX、#210 GEN-ARKa、#211 MED-3a。已派跨池审查：#108、#211 agy，#210 codex，#209 aiproxy。仍在运行：#110（#155 实机验收）、#105 FCT-1、#123 UI-CARDS-1a。
 - **进度**：M0 功能完成，待 F5（#101）合并与 LOOP-0 验收；M1 约 53%；整体约 18%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
