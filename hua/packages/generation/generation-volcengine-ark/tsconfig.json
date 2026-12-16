@@ -1,0 +1,12 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../model-catalog/model-catalog" },
+    { "path": "../../provider-callers/provider-callers" },
+    { "path": "../generation" }
+  ]
+}

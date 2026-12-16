@@ -59,6 +59,9 @@
       "path": "packages/generation/generation-openai-images"
     },
     {
+      "path": "packages/generation/generation-volcengine-ark"
+    },
+    {
       "path": "packages/generation/generation-route"
     },
     {

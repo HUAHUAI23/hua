@@ -1459,6 +1459,9 @@ importers:
       '@hua/generation-route':
         specifier: workspace:~
         version: link:../../packages/generation/generation-route
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../../packages/generation/generation-volcengine-ark
       '@hua/hello':
         specifier: workspace:*
         version: link:../../packages/foundation/hello
@@ -2208,6 +2211,37 @@ importers:
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
+
+  hua/packages/generation/generation-volcengine-ark:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../generation
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
+    devDependencies:
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../../../packages/credentials/credentials
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/generation-route':
+        specifier: workspace:~
+        version: link:../generation-route
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
 
   hua/packages/media/ffmpeg:
     dependencies:
