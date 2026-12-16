@@ -94,13 +94,15 @@ export class HuaToolRegistry extends Service {
   }
 }
 
-/**
- * Optional Host policy for one call. M1 installs no provider.
- * @param exec - Current invocation, including caller and cancellation.
- * @param estimate - Estimated cost of the validated arguments.
- * @returns True only when this invocation is approved.
- */
-export type HuaSpendPolicy = (exec: ToolExecution, estimate: CostEstimate) => Promise<boolean>
+/** Optional Host policy for one call. M1 installs no provider. */
+export interface HuaSpendPolicy {
+  /**
+   * @param exec - Current invocation, including caller and cancellation.
+   * @param estimate - Estimated cost of the validated arguments.
+   * @returns True only when this invocation is approved.
+   */
+  approve(exec: ToolExecution, estimate: CostEstimate): Promise<boolean>
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -136,7 +138,10 @@ export function apply(ctx: Context): void {
       exec.signal.throwIfAborted()
       const cost = await tool.hua.estimate(exec.arguments, exec)
       exec.signal.throwIfAborted()
-      if (policy !== ctx.get('huaSpendPolicy') || !await policy(exec, cost)) return denied
+      if (policy !== ctx.get('huaSpendPolicy')) return denied
+      const allowed = await policy.approve(exec, cost)
+      exec.signal.throwIfAborted()
+      if (!allowed) return denied
     } catch (error) {
       if (error instanceof ToolArgsError) throw error
       if (exec.signal.aborted) return { kind: 'cancel' }

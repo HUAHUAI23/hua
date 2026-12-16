@@ -105,7 +105,7 @@ describe('spend policy', () => {
     const { tool, estimate, execute } = fixture()
     ctx.huaTools.register(tool)
     const approve = vi.fn(async () => false).mockResolvedValueOnce(true)
-    ctx.provide('huaSpendPolicy', approve)
+    ctx.provide('huaSpendPolicy', { approve })
     const invalid = await executeModelToolFixture(ctx, { ...input, arguments: { count: 'two' } })
     expect(invalid).toMatchObject({ isError: true, error: { info: { code: 'INVALID_ARGS' } } })
     expect(estimate).not.toHaveBeenCalled()
@@ -118,13 +118,37 @@ describe('spend policy', () => {
     expect(execute).toHaveBeenCalledOnce()
   })
 
+  it.each(['estimate', 'approve'])('cancels before dispatch when aborted during %s', async stage => {
+    const ctx = await setup()
+    const { tool, estimate, execute } = fixture()
+    const controller = new AbortController()
+    if (stage === 'estimate') {
+      estimate.mockImplementationOnce(async count => {
+        controller.abort()
+        return { amount: count, currency: 'USD', metrics: { count } }
+      })
+    }
+    const approve = vi.fn(async () => {
+      controller.abort()
+      return false
+    })
+    ctx.huaTools.register(tool)
+    ctx.provide('huaSpendPolicy', { approve })
+    const result = await executeModelToolFixture(ctx, { ...input, signal: controller.signal })
+    expect(result).toMatchObject({ error: { info: { code: 'ABORTED_BEFORE_DISPATCH' } } })
+    expect(approve).toHaveBeenCalledTimes(stage === 'estimate' ? 0 : 1)
+    expect(execute).not.toHaveBeenCalled()
+  })
+
   it('discards approval when its provider unloads during the call', async () => {
     const ctx = await setup()
     const { tool, execute } = fixture()
     ctx.huaTools.register(tool)
-    const remove = ctx.provide('huaSpendPolicy', async () => {
-      remove()
-      return true
+    const remove = ctx.provide('huaSpendPolicy', {
+      async approve() {
+        remove()
+        return true
+      },
     })
     expect((await executeModelToolFixture(ctx, input)).isError).toBe(true)
     expect(execute).not.toHaveBeenCalled()
@@ -134,7 +158,7 @@ describe('spend policy', () => {
     const ctx = await setup()
     const { tool, execute } = fixture()
     ctx.huaTools.register(tool)
-    ctx.provide('huaSpendPolicy', async () => { throw new Error('private details') })
+    ctx.provide('huaSpendPolicy', { async approve() { throw new Error('private details') } })
     const failed = await executeModelToolFixture(ctx, input)
     expect(failed).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
     expect(JSON.stringify(failed)).not.toContain('private details')
@@ -145,7 +169,7 @@ describe('spend policy', () => {
     const ctx = await setup()
     const { tool, estimate, execute } = fixture()
     ctx.huaTools.register(tool)
-    ctx.provide('huaSpendPolicy', async () => true)
+    ctx.provide('huaSpendPolicy', { approve: async () => true })
     ctx.on('tools/pre-execute', async (_exec, next) => {
       await next()
       return { kind: 'deny' as const, reason: 'Blocked by another policy' }
