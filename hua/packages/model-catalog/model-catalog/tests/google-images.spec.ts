@@ -20,12 +20,12 @@ describe('Google images', () => {
     expect(service.estimate(task).metrics).toEqual({ images: 1 })
     for (const params of [
       {}, { prompt: ' ' }, { prompt: 'x'.repeat(32_001) }, { prompt, count: 0 }, { prompt, count: 1.5 },
-      { prompt, count: spec.capabilities.maxOutputs + 1 }, { prompt, count: '2' }, { prompt, aspectRatio: '5:3' },
+      { prompt, count: (spec.capabilities.maxOutputs ?? 0) + 1 }, { prompt, count: '2' }, { prompt, aspectRatio: '5:3' },
       { prompt, imageSize: '8K' }, { prompt, unknown: true },
     ]) {
       expect(() => service.validate({ model: spec.key, params })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
     }
-    for (const aspectRatio of spec.capabilities.aspectRatios) {
+    for (const { value: aspectRatio } of spec.ui?.frame?.ratios ?? []) {
       expect(spec.paramsSchema.parse({ prompt: 'x'.repeat(32_000), aspectRatio }).aspectRatio).toBe(aspectRatio)
     }
     expect(() => spec.parseConfig({ params: task.params, media: [{ ...input, kind: 'audio' }] })).toThrow()

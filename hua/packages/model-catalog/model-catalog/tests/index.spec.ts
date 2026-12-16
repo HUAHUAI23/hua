@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import * as catalogPlugin from '../src/index.ts'
 import {
   BUILT_IN_CATALOG,
+  GOOGLE_GENAI_MODEL_SPECS,
   ModelCatalog,
   VOLCENGINE_ARK_FORMAT,
   VOLCENGINE_ARK_MODEL_SPECS,
@@ -14,17 +15,22 @@ import {
 } from '../src/index.ts'
 
 describe('ModelCatalog', () => {
-  it('ships built-in OpenAI and Volcengine Ark Seedream/Seedance entries with UI metadata', () => {
+  it('ships built-in OpenAI, Google GenAI and Volcengine Ark entries with UI metadata', () => {
     const catalog = new ModelCatalog(BUILT_IN_CATALOG)
     const imageKeys = catalog.list('image').map(entry => String(entry.key))
     const videoKeys = catalog.list('video').map(entry => String(entry.key))
 
     expect(imageKeys).toEqual([
+      'image/google/gemini-3-pro-image-preview',
+      'image/google/gemini-3.1-flash-image-preview',
+      'image/google/imagen-4.0-generate-001',
       'image/openai/gpt-image-1',
       'image/volcengine/doubao-seedream-5-0-pro-260628',
       'image/volcengine/doubao-seedream-5-5-261028',
     ])
     expect(videoKeys).toEqual([
+      'video/google/veo-3.1-fast-generate-preview',
+      'video/google/veo-3.1-generate-preview',
       'video/volcengine/doubao-seedance-1-5-pro-251215',
       'video/volcengine/doubao-seedance-2-0-260128',
       'video/volcengine/doubao-seedance-2-0-fast-260128',
@@ -110,7 +116,7 @@ describe('ModelCatalog', () => {
     expect(first).not.toHaveProperty('prepareConfig')
   })
 
-  it('registers Volcengine Ark ModelSpecs into ctx.generation and disposes them cleanly', async () => {
+  it('registers built-in ModelSpecs into ctx.generation and disposes them cleanly', async () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
 
@@ -118,7 +124,7 @@ describe('ModelCatalog', () => {
     const plugin = await ctx.plugin(catalogPlugin)
 
     expect(ctx.modelCatalog.list()).toHaveLength(BUILT_IN_CATALOG.length)
-    expect(ctx.generation.listModels()).toHaveLength(VOLCENGINE_ARK_MODEL_SPECS.length)
+    expect(ctx.generation.listModels()).toHaveLength(VOLCENGINE_ARK_MODEL_SPECS.length + GOOGLE_GENAI_MODEL_SPECS.length)
 
     const seedanceKey = volcengineModelKey('video', VOLCENGINE_SEEDANCE_2_5_MODEL)
     const validated = ctx.generation.validate({ model: seedanceKey, params: { prompt: '海边日落', durationSeconds: 10 } })

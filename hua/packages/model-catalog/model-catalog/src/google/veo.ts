@@ -2,18 +2,20 @@
 
 import type { MediaInput } from '@hua/generation'
 import { z } from 'zod'
+import { frameOptions } from '../frame.ts'
 import { googleSpec, prompt } from './shared.ts'
 
 const aspectRatios = ['16:9', '9:16'] as const
 const resolutions = ['720p', '1080p', '4k'] as const
 const durationSeconds = [4, 6, 8] as const
+const personGeneration = ['allow_all', 'allow_adult'] as const
 const maxReferenceImages = 3
 
 const paramsSchema = z.strictObject({
   prompt,
   aspectRatio: z.enum(aspectRatios).default('16:9'),
   durationSeconds: z.literal(durationSeconds).default(8),
-  personGeneration: z.enum(['allow_all', 'allow_adult']).default('allow_all'),
+  personGeneration: z.enum(personGeneration).default('allow_all'),
   resolution: z.enum(resolutions).default('720p'),
 }).refine(params => params.resolution === '720p' || params.durationSeconds === 8, {
   message: 'Veo 1080p and 4k require eight seconds',
@@ -38,8 +40,14 @@ const veo = {
     outputKind: 'video', maxOutputs: 1,
     maxInputImages: maxReferenceImages, maxReferenceImages,
     supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true,
-    aspectRatios, resolutions, durationSeconds,
   },
+  aspectRatios,
+  resolutions,
+  usageAmount: z.literal(durationSeconds),
+  fields: [
+    { key: 'durationSeconds', label: '时长（秒）', kind: 'integer', section: 'basic', min: durationSeconds[0], max: durationSeconds[2], step: 2 },
+    { key: 'personGeneration', label: '人物生成', kind: 'select', section: 'advanced', options: frameOptions(personGeneration) },
+  ],
   paramsSchema,
   acceptsMedia,
   usage: (params: VeoParams) => ({

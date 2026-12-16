@@ -2,8 +2,9 @@
 
 import { ModelKeySchema } from '@hua/contracts'
 import { GenerationTaskDraftSchema } from '@hua/generation'
-import type { MediaInput, ModelCapabilities, ModelSpec, PricingProfile } from '@hua/generation'
+import type { MediaInput, ModelCapabilities, ModelParamField, ModelSpec, PricingProfile } from '@hua/generation'
 import { z } from 'zod'
+import { splitFrameSelector } from '../frame.ts'
 import { normalizeMediaInput } from '../media.ts'
 
 /** 目录与估价使用相同的档位和美元单价。 */
@@ -15,15 +16,14 @@ export interface GooglePricing extends PricingProfile {
 /** 供目录发布的 Google 模型能力。 */
 export interface GoogleModelSpec extends ModelSpec {
   readonly pricingProfile: GooglePricing
-  readonly capabilities: ModelCapabilities & {
-    readonly aspectRatios: readonly string[]
-    readonly maxOutputs: number
-  } & (
-    | { readonly outputKind: 'image', readonly imageSizes: readonly string[] }
-    | { readonly outputKind: 'video', readonly resolutions: readonly string[], readonly durationSeconds: readonly number[] }
-  )
 }
 
+type GoogleCapabilities = ModelCapabilities & { readonly maxOutputs: number }
+
+/** Google GenAI 请求格式。 */
+export const GOOGLE_GENAI_FORMAT = 'google-genai'
+
+/** 生图与视频共用的提示词限制。 */
 export const prompt = z.string().trim().min(1).max(32_000)
 
 const media = GenerationTaskDraftSchema.shape.media.unwrap().transform(items =>
@@ -34,7 +34,11 @@ interface GoogleModel<P extends Record<string, unknown>> {
   readonly model: string
   readonly displayName: string
   readonly description?: string
-  readonly capabilities: GoogleModelSpec['capabilities']
+  readonly capabilities: GoogleCapabilities
+  readonly aspectRatios: readonly string[]
+  readonly resolutions: readonly string[]
+  readonly usageAmount: z.ZodType<number>
+  readonly fields: readonly ModelParamField[]
   readonly paramsSchema: z.ZodType<P>
   readonly acceptsMedia: (items: readonly MediaInput[], params: P) => boolean
   readonly unitPrices: GooglePricing['unitPrices']
@@ -47,6 +51,8 @@ interface GoogleModel<P extends Record<string, unknown>> {
  */
 export function googleSpec<P extends Record<string, unknown>>(model: GoogleModel<P>): GoogleModelSpec {
   const { capabilities, paramsSchema, unitPrices } = model
+  const { prompt: _prompt, ...defaults } = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .parse(paramsSchema.parse({ prompt: 'preview' }))
   const kind = capabilities.outputKind
   const billingMetric = kind === 'image' ? 'image' : 'duration_second'
   const config = z.strictObject({ params: paramsSchema, media }).refine(
@@ -56,17 +62,25 @@ export function googleSpec<P extends Record<string, unknown>>(model: GoogleModel
   const pricing = z.strictObject({
     billingMetric: z.literal(billingMetric),
     pricingKey: z.enum(Object.keys(unitPrices)),
-    usageAmount: kind === 'image'
-      ? z.int().min(1).max(capabilities.maxOutputs)
-      : z.literal(capabilities.durationSeconds),
+    usageAmount: model.usageAmount,
   })
   return {
     key: ModelKeySchema.parse(`${kind}/google/${model.model}`),
     kind,
     displayName: model.displayName,
     ...(model.description === undefined ? {} : { description: model.description }),
-    apiFormats: ['google-genai'],
+    apiFormats: [GOOGLE_GENAI_FORMAT],
     capabilities,
+    ui: {
+      defaults,
+      fields: model.fields,
+      frame: splitFrameSelector({
+        ratioKey: 'aspectRatio',
+        ratios: model.aspectRatios,
+        resolutionKey: kind === 'image' ? 'imageSize' : 'resolution',
+        resolutions: model.resolutions,
+      }),
+    },
     paramsSchema,
     prepareConfig: input => config.parse(input),
     parseConfig: value => config.parse(value),
