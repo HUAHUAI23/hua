@@ -18,11 +18,16 @@ function failure(error: unknown, remote = false): never {
 
 /** Each caller commits its own owner even when a concurrent import publishes the same digest. */
 export class Store extends References implements MediaStoreHost {
+  #imports = 0
   readonly #pending = new Map<string, Promise<void>>()
   constructor(database: HuaDb, readonly home: string, readonly config: Config,
     public ffmpeg?: FfmpegProbe, private readonly imported?: (object: MediaObject) => void,
     private readonly restored?: (id: MediaObjectId) => void) {
     super(database)
+  }
+
+  idle() {
+    return this.#imports === 0 && Date.now() - this.lastActivity >= this.config.gcIdleMs
   }
 
   async importFile(path: string, options: ImportOptions & { move?: boolean }): Promise<MediaObject> {
@@ -62,10 +67,16 @@ export class Store extends References implements MediaStoreHost {
   }
 
   private async runImport(load: () => Promise<{ object: MediaObject, restored: boolean }>) {
-    const { object, restored } = await load()
-    if (restored) this.restored?.(object.id)
-    this.imported?.(object)
-    return object
+    this.#imports++
+    try {
+      const { object, restored } = await load()
+      if (restored) this.restored?.(object.id)
+      this.imported?.(object)
+      return object
+    } finally {
+      this.#imports--
+      this.lastActivity = Date.now()
+    }
   }
 
   private async commit(path: string, sha256: string, bytes: number, options: ImportOptions,
@@ -122,6 +133,7 @@ export class Store extends References implements MediaStoreHost {
   }
 
   get(id: MediaObjectId) {
+    this.lastActivity = Date.now()
     const object = this.database.read(db => lookup(db, id))
     if (object?.status !== 'ready') return
     const availability = this.database.read(db => db.get('SELECT availability FROM media_local_state WHERE media_id=?', [id]))?.availability
