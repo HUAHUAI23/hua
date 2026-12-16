@@ -1,6 +1,6 @@
 /** Runtime-neutral HTTP and provider caller contracts shared by Node and Bun. */
 
-import type { ConnectionId } from '@hua/ids'
+import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type { ModelKey } from '@hua/contracts'
 
 /** Named API format implemented by a provider adapter. */
@@ -24,6 +24,12 @@ export interface ProviderCallContext {
   readonly connectionId: ConnectionId
   readonly source: ConnectionSource
   readonly transport: HttpTransport
+  /** Validated endpoint prefix for the adapter's provider-specific path. */
+  readonly baseUrl?: string
+  /** Local task identity, never sent automatically to a provider. */
+  readonly taskId?: GenTaskId
+  /** Stable for the lifetime of one paid submission. */
+  readonly submissionToken?: string
   readonly signal?: AbortSignal
   readonly headers?: Readonly<Record<string, string>>
 }

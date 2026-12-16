@@ -5,7 +5,8 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 ## 边界
 
 - `ModelSpec` 只描述模型语义，不执行网络请求。
-- caller 通过 `@hua/provider-callers` 的注入式 HTTP transport 发起请求。`submit` 将可选的 `ConnectionRoute.signal` 传给本次调用，取消信号不进入任务配置。
+- caller 通过 `@hua/provider-callers` 的注入式 HTTP transport 发起请求。
+- `submit` 将路由的 `baseUrl`、`taskId`、`submissionToken` 和 `signal` 传给 caller。任务 ID 与提交 token 不会自动写入 HTTP 请求，路由仅在 Host 内用于本次操作。
 - 持久任务、轮询恢复、结果下载和媒体入库由 TSK 与 MED 负责。
 - 生成不经过 `ctx.llm`，也不注册 Agent 工具或 UI。
 
