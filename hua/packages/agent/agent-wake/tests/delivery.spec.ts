@@ -24,7 +24,8 @@ async function fixture(status: 'running' | 'idle') {
   }
   const flush = vi.fn(async () => true)
   const resolveAgent = vi.fn(async () => ({ agent }))
-  ctx.provide('agents', { get: () => agent, withoutInitiator: (run: () => Promise<void>) => run() })
+  ctx.provide('jobs', { events: { subscribe: vi.fn() } })
+  ctx.provide('agents', { list: () => [], get: () => agent, withoutInitiator: (run: () => Promise<void>) => run() })
   ctx.provide('sessions', { flush })
   ctx.provide('sessionController', { resolveAgent })
   ctx.provide('huaDb', env.database)

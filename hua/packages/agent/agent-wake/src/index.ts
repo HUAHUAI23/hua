@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type { JobView } from '@deepseek-ai/dsh-jobs'
 import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
@@ -16,7 +17,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 /** Host 插件依赖。genTasks 可用时，任务表迁移已完成。 */
 export const name = 'hua-agent-wake'
-export const inject = ['huaDb', 'genTasks', 'agents', 'sessionController', 'sessions']
+export const inject = ['huaDb', 'genTasks', 'jobs', 'agents', 'sessionController', 'sessions']
 
 /** 投递租约和写入方占用时的重查间隔，单位为毫秒。 */
 export const Config = Schema.object({
@@ -166,11 +167,31 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     }
   }
 
+  // ToolJobs 只为无人等待的 Job 发送通用通知。生成任务的结果由持久收据投递。
+  const controller = new AbortController()
+  async function collect(job: JobView) {
+    if (job.kind !== 'hua-generation' || !job.owner) return
+    try {
+      while (job.status === 'running' || job.status === 'stopping') {
+        job = await ctx.jobs.wait(job.id, 2_147_483_647, job.owner, controller.signal)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) ctx.logger.warn('hua-agent-wake: 等待生成 Job 结算失败', job.id, error)
+    }
+  }
+
   ctx.effect(() => async () => {
     stopped = true
+    controller.abort()
     clearTimeout(timer)
     await Promise.allSettled(workers.values())
   }, 'hua-agent-wake.lifecycle')
+  ctx.jobs.events.subscribe({ owners: 'all' }, event => {
+    if (event.type === 'registered') void collect(event.job)
+  })
+  for (const agent of ctx.agents.list()) {
+    for (const job of ctx.jobs.list(agent.id)) void collect(job)
+  }
   scan()
   ctx.on('hua/task/settled', rescan)
   scan()

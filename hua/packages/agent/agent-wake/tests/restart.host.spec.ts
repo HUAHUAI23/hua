@@ -2,6 +2,9 @@ import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
+import { TaskOriginSchema } from '@hua/contracts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
@@ -10,7 +13,7 @@ import { createTestEnvironment, type TestEnvironment } from '@hua/test-support'
 import { expect, it, vi } from 'vitest'
 import { createSessionTestController } from '../../../../../packages/api/session-controller/tests/test-remote.ts'
 import { MockAdapter, textResponse } from '../../../../../packages/core/agent-loop/tests/mock-adapter.ts'
-import { reopen } from '../../../generation/gen-tasks/tests/fixture.ts'
+import { binding, model, origin, reopen, validate } from '../../../generation/gen-tasks/tests/fixture.ts'
 import * as wake from '../src/index.ts'
 import { session, settle } from './fixture.ts'
 
@@ -21,7 +24,7 @@ async function withHost(env: TestEnvironment, run: (ctx: Context, adapter: MockA
     await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
     await ctx.plugin(JsonlPersistence, { root: join(env.home, 'sessions'), compression: 'none' })
     await mountAgentLoopTestHarness(ctx)
-    const adapter = new MockAdapter([textResponse('收到')])
+    const adapter = new MockAdapter([textResponse('收到'), textResponse('收到')])
     ctx.llm.registerAdapter(['mock'], adapter)
     await ctx.plugin(TypertRegistry)
     await createSessionTestController(ctx, {
@@ -29,10 +32,17 @@ async function withHost(env: TestEnvironment, run: (ctx: Context, adapter: MockA
     })
     ctx.provide('huaDb', db)
     ctx.provide('mediaStore', { registerOwnerKind: () => () => {} })
-    ctx.provide('connections', {})
-    ctx.provide('jobs', {})
-    ctx.provide('generationRouteResolver', {})
-    ctx.provide('generation', {})
+    ctx.provide('connections', { select: () => binding })
+    await ctx.plugin(LocalJobRegistry)
+    await ctx.plugin(ToolJobs)
+    // 让先绑定 Job 的任务停在提交前，直到测试取消任务。
+    ctx.provide('generationRouteResolver', {
+      resolve: (_connection: object, _id: string, _token: string, signal: AbortSignal) =>
+        new Promise<never>((_, reject) => {
+          signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
+        }),
+    })
+    ctx.provide('generation', { validate, estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }) })
     await ctx.plugin(tasks)
     await run(ctx, adapter)
   } finally {
@@ -159,6 +169,51 @@ it.each(['next-step', 'next-turn', 'removed'] as const)('recovers a lone %s noti
         .toHaveLength(count)
       expect(agent.inbox.nextStep).toHaveLength(0)
       expect(agent.inbox.nextTurn).toHaveLength(0)
+    })
+  } finally {
+    await env.cleanup()
+  }
+}, 30_000)
+
+it.each(['before', 'after'])('delivers one settlement for a job attached %s plugin startup and keeps ordinary notices', async timing => {
+  const env = await createTestEnvironment()
+  env.database.close()
+  try {
+    await withHost(env, async (ctx, adapter) => {
+      if (timing === 'after') await ctx.plugin(wake)
+      const handle = await ctx.agents.create({
+        sessionId: session, meta: { cwd: env.home }, agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        const { id } = ctx.genTasks.create({
+          draft: { model }, source: 'byok', idempotencyKey: 'online',
+          origin: TaskOriginSchema.parse({ ...origin, initiator: { author: 'agent', sessionId: session, callId: 'call' } }),
+        })
+        const job = ctx.genTasks.attachJob(id, session)
+        if (timing === 'before') await ctx.plugin(wake)
+        await ctx.genTasks.cancel(id)
+        await vi.waitFor(() => {
+          expect(ctx.jobs.get(job, session).status).toBe('killed')
+          expect(ctx.huaDb.read(db => db.get('SELECT state FROM gen_task_deliveries')?.state)).toBe('delivered')
+        })
+        await handle.agent.whenIdle()
+        expect(adapter.requests).toHaveLength(1)
+        const sources = async () => (await handle.agent.session.readEvents())
+          .flatMap(event => event.type === 'user/message' ? [event.data.source] : [])
+          .filter(source => source.kind === 'hua-task-notice' || source.kind === 'tool-jobs')
+        expect(await sources()).toEqual([{ kind: 'hua-task-notice', notices: [{ taskId: id, statusVersion: timing === 'before' ? 3 : 2 }] }])
+
+        const ordinary = ctx.jobs.start({
+          kind: 'bash', owner: session, label: 'ordinary',
+          run: () => ({ done: Promise.resolve({ status: 'completed' }), cancel: () => {} }),
+        })
+        await vi.waitFor(() => { expect(ctx.jobs.get(ordinary, session).status).toBe('completed') })
+        await handle.agent.whenIdle()
+        expect(adapter.requests).toHaveLength(2)
+        expect((await sources()).map(source => source.kind)).toEqual(['hua-task-notice', 'tool-jobs'])
+      } finally {
+        await handle.dispose()
+      }
     })
   } finally {
     await env.cleanup()

@@ -1639,6 +1639,9 @@ importers:
       '@deepseek-ai/dsh-api-session-controller':
         specifier: workspace:^
         version: link:../../../../packages/api/session-controller
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/jobs
       '@deepseek-ai/dsh-llm':
         specifier: workspace:^
         version: link:../../../../packages/llm/llm
@@ -1667,9 +1670,15 @@ importers:
       '@deepseek-ai/dsh-agent-loop-testkit':
         specifier: workspace:^
         version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-jobs-local':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/jobs-local
       '@deepseek-ai/dsh-session-persistence-jsonl':
         specifier: workspace:^
         version: link:../../../../packages/session/session-persistence-jsonl
+      '@deepseek-ai/dsh-tool-jobs':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/tool-jobs
       '@deepseek-ai/dsh-typert-registry':
         specifier: workspace:^
         version: link:../../../../packages/typert/registry
