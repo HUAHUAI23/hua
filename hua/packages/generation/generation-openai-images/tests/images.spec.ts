@@ -16,8 +16,8 @@ const connection = {
   weight: 1, enabled: true, health: 'healthy', healthScore: 1,
 } satisfies connections.ConnectionInput
 
-async function boot(mode: string | undefined = 'real') {
-  vi.stubEnv('HUA_MODEL_MODE', mode)
+async function boot(mode: 'mock' | 'real' | 'unset' = 'real') {
+  vi.stubEnv('HUA_MODEL_MODE', mode === 'unset' ? undefined : mode)
   const ctx = new Context()
   onTestFinished(async () => {
     vi.unstubAllEnvs()
@@ -54,11 +54,11 @@ describe('OpenAI Images HTTP replay', () => {
       method: recording.request.method, redirect: 'error', headers: recording.request.headers,
       body: JSON.stringify(recording.request.body),
     })
-    expect(result).toEqual({
-      status: 'succeeded',
-      outputs: [{ mimeType: 'image/png', url: expect.stringMatching(/^data:image\/png;base64,iVBORw0KGgo/) }],
-      usage: { input_tokens: 8, output_tokens: 1056, total_tokens: 1064 },
-    })
+    expect(result.status).toBe('succeeded')
+    expect(result.outputs).toHaveLength(1)
+    expect(result.outputs?.[0]?.mimeType).toBe('image/png')
+    expect(result.outputs?.[0]?.url).toMatch(/^data:image\/png;base64,iVBORw0KGgo/)
+    expect(result.usage).toEqual({ input_tokens: 8, output_tokens: 1056, total_tokens: 1064 })
     expect(JSON.stringify({ task, result })).not.toContain('fixture-only')
   })
 
@@ -73,7 +73,9 @@ describe('OpenAI Images HTTP replay', () => {
   ] as const)('maps %s without leaking the upstream body or resubmitting', async (name, code) => {
     const { request, submit } = await boot()
     request.mockResolvedValueOnce(replay(name))
-    await expect(submit()).rejects.toMatchObject({ code, message: expect.not.stringMatching(/画一只猫|fixture-only/) })
+    const result = submit()
+    await expect(result).rejects.toMatchObject({ code })
+    await expect(result).rejects.not.toThrow(/画一只猫|fixture-only/)
     expect(request).toHaveBeenCalledOnce()
   })
 
@@ -109,8 +111,8 @@ describe('OpenAI Images HTTP replay', () => {
 })
 
 describe('OpenAI Images Host registration', () => {
-  it('keeps mock mode offline and removes both registrations on unload', async () => {
-    const { request, resolve, submit, service, plugin } = await boot('mock')
+  it.each(['mock', 'unset'] as const)('stays offline with mode %s and removes both registrations on unload', async mode => {
+    const { request, resolve, submit, service, plugin } = await boot(mode)
     const result = await submit()
     expect(result.outputs?.[0]?.url).toMatch(/^data:image\/png;base64,/)
     expect(await submit()).toEqual(result)

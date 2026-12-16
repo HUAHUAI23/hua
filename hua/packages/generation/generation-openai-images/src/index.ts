@@ -32,18 +32,18 @@ async function byokTarget(ctx: Context, { connectionId, transport }: ProviderCal
   return { url, key: credential.value, transport }
 }
 
-async function mockTarget() {
-  return {
+function mockTarget() {
+  return Promise.resolve({
     url: new URL('https://mock.invalid/v1/images/generations'),
     key: 'mock',
     transport: {
-      async request() {
-        return Response.json({ data: [{
+      request() {
+        return Promise.resolve(Response.json({ data: [{
           b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-        }] })
+        }] }))
       },
     },
-  }
+  })
 }
 
 /**
