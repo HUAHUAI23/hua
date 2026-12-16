@@ -118,3 +118,26 @@ export {
   type ProviderCallerErrorOptions,
   type ProviderErrorCode,
 } from './errors.ts'
+
+export {
+  VOLCENGINE_ARK_FORMAT,
+  VOLCENGINE_ARK_IMAGE_GENERATION_PATH,
+  VOLCENGINE_ARK_OFFICIAL_BASE_URL,
+  VOLCENGINE_SEEDREAM_5_5_KEY,
+  VOLCENGINE_SEEDREAM_5_5_MODEL,
+  VOLCENGINE_SEEDREAM_5_PRO_KEY,
+  VOLCENGINE_SEEDREAM_5_PRO_MODEL,
+  buildVolcengineSeedream55Request,
+  buildVolcengineSeedreamProRequest,
+  createVolcengineArkSeedream55Caller,
+  createVolcengineArkSeedreamCallers,
+  createVolcengineArkSeedreamProCaller,
+  parseVolcengineSeedream55Response,
+  parseVolcengineSeedreamProResponse,
+  resolveArkEndpoint,
+  sendArkJsonRequest,
+  type ArkJsonResponse,
+  type VolcengineArkSeedreamCallerOptions,
+  type VolcengineSeedream55RequestParams,
+  type VolcengineSeedreamProRequestParams,
+} from './volcengine-ark/index.ts'
