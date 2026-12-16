@@ -62,7 +62,10 @@ export class PreviewHost implements NodeActions {
   }
   validParams(model: string | undefined, params: ImageParams): boolean {
     const spec = this.models.find(item => item.key === model)
-    return spec !== undefined && spec.fields.every(field => field.options.includes(String(params[field.key] ?? field.initial)))
+    return spec !== undefined && spec.fields.every(field => {
+      const current = params[field.key] ?? field.initial
+      return typeof current === 'string' && field.options.includes(current)
+    })
   }
   url(id: MediaObjectId) { return this.urls.get(id) ?? '/hua/media/' + encodeURIComponent(id) }
 
@@ -81,10 +84,11 @@ export class PreviewHost implements NodeActions {
       const { size, quality } = params
       let task = await this.images.run({ canvasId, nodeId: id, key, model, prompt,
         ...(typeof size === 'string' && { size }), ...(typeof quality === 'string' && { quality }) })
-      while (!signal.aborted && !isSettledGenTaskStatus(task.status)) {
+      while (!isSettledGenTaskStatus(task.status)) {
+        signal.throwIfAborted()
         this.patch(id, { value, status: task.status })
         await new Promise<void>(resolve => setTimeout(resolve, 500))
-        if (signal.aborted) return
+        signal.throwIfAborted()
         task = await this.images.read({ canvasId, nodeId: id, taskId: task.id })
       }
       if (task.status !== 'succeeded') {

@@ -93,11 +93,14 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
         {!image.prompt.trim() && <small>{t('missing')}</small>}
         <label>{t('model')}<select value={image.model} onChange={e => { save({ ...image, model: ModelKeySchema.parse(e.target.value), params: {} }) }}>
           {actions.models.map(model => <option key={model.key} value={model.key}>{model.displayName}</option>)}</select></label>
-        {spec?.fields.map(field => <label key={field.key}>{t(field.key)}
-          <select value={String(image.params[field.key] ?? field.initial)} onChange={event => {
-            save({ ...image, params: { ...image.params, [field.key]: event.target.value } })
-          }}>{field.options.map(option => <option key={option}>{option}</option>)}</select>
-        </label>)}
+        {spec?.fields.map(field => {
+          const param = image.params[field.key]
+          return <label key={field.key}>{t(field.key)}
+            <select value={typeof param === 'string' ? param : field.initial} onChange={event => {
+              save({ ...image, params: { ...image.params, [field.key]: event.target.value } })
+            }}>{field.options.map(option => <option key={option}>{option}</option>)}</select>
+          </label>
+        })}
         <button className={css.run} disabled={!image.prompt.trim() || !actions.validParams(image.model, image.params)}>{t('run')}</button>
       </fieldset>
       {image.mediaView.versions.length > 0 && <label>{t('versions')}
@@ -149,7 +152,7 @@ export function Preview({ canvasId, images, close, t }: { images: Images; canvas
       <strong>{value.title}</strong>
       {url && <img className={css.thumb} src={url} alt={value.title} />}
       {value.nodeType === 'image_generation' && <>
-        <div>{value.model} · {value.mediaView.versions.length} {t('versions')}</div>
+        <div>{host?.models.find(model => model.key === value.model)?.displayName} · {t('versions')} {value.mediaView.versions.length}</div>
         <div role="status">{status === 'failed' ? t('taskError') : status ? t(status) : null}</div>
         <p>{value.prompt || t('missing')}</p></>}
       {value.nodeType === 'text' && <p>{value.text}</p>}

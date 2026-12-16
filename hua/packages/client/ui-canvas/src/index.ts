@@ -41,7 +41,7 @@ export class CanvasImages extends TypertRemoteService {
     if (this.ctx.generation.spec(model).kind !== 'image') throw new CanvasError('Expected image model', 'HUA_CANVAS_OP_INVALID')
     const { prompt, size, quality } = request
     return this.project(this.ctx.genTasks.create({
-      draft: { model, params: { prompt, ...(size && { size }), ...(quality && { quality }) } },
+      draft: { model, params: { prompt, ...(size !== undefined && { size }), ...(quality !== undefined && { quality }) } },
       origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
       source: 'byok',
       idempotencyKey: request.key,

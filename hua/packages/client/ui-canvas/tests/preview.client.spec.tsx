@@ -106,5 +106,5 @@ it('retains drafts and generated versions when the locale function changes', asy
   await screen.findByText('next-temporary')
   expect(screen.getByLabelText('next-body').value).toBe('Keep this note and generated version')
   expect(screen.getByText('next-succeeded')).toBeTruthy()
-  expect(screen.getByText((_, element) => element?.textContent === 'image/openai/gpt-image-1 · 1 next-versions')).toBeTruthy()
+  expect(screen.getByText((_, element) => element?.textContent === 'GPT image 1 · next-versions 1')).toBeTruthy()
 })

@@ -81,3 +81,24 @@ it('rejects unsupported uploads and releases cancelled imports without changing 
   expect(host.nodes[0]).toBe(text)
   host.dispose()
 })
+
+it('stops polling when the preview closes without changing the persistent task', async () => {
+  vi.useFakeTimers()
+  const images = imageService()
+  images.run.mockResolvedValueOnce({ id: newGenTaskId(), status: 'running', mediaIds: [] })
+  const publish = vi.fn()
+  const host = new PreviewHost(newCanvasId(), publish, models, images)
+  const id = host.add('image_generation', 'Image')
+  const value = host.nodes[0]?.data.value
+  if (value?.nodeType !== 'image_generation') throw new Error('Missing node')
+  host.save(id, { ...value, prompt: 'Sea' })
+  const pending = host.run(id, 'one')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.nodes[0]?.data.status).toBe('running')
+  host.dispose()
+  publish.mockClear()
+  await vi.runAllTimersAsync()
+  await pending
+  expect(images.read).not.toHaveBeenCalled()
+  expect(publish).not.toHaveBeenCalled()
+})
