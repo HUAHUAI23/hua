@@ -755,6 +755,7 @@
       "@hua/db": ["./hua/packages/foundation/db/src"],
       "@hua/generation": ["./hua/packages/generation/generation/src"],
       "@hua/generation-openai-images": ["./hua/packages/generation/generation-openai-images/src"],
+      "@hua/generation-route": ["./hua/packages/generation/generation-route/src"],
       "@hua/hello": ["./hua/packages/foundation/hello/src"],
       "@hua/ids": ["./hua/packages/foundation/ids/src"],
       "@hua/media-store": ["./hua/packages/media/media-store/src"],

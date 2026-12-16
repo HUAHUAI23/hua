@@ -203,8 +203,11 @@ export interface ParsedTask {
   readonly pricingInput: PricingInput
 }
 
-/** A route selected for one submission. The transport is injected by the caller owner. */
+/** Host-only route for one submission. Authentication stays inside the transport. */
 export interface ConnectionRoute {
+  readonly submissionToken?: string
+  readonly taskId?: import('@hua/ids').GenTaskId
+  readonly baseUrl?: string
   readonly connectionId: import('@hua/ids').ConnectionId
   readonly source: ConnectionSource
   readonly format: ApiFormat
@@ -371,7 +374,10 @@ export class HuaGenerationService implements GenerationService {
       connectionId: route.connectionId,
       source: route.source,
       transport: route.transport,
+      ...(route.submissionToken === undefined ? {} : { submissionToken: route.submissionToken }),
       ...(route.signal === undefined ? {} : { signal: route.signal }),
+      ...(route.taskId === undefined ? {} : { taskId: route.taskId }),
+      ...(route.baseUrl === undefined ? {} : { baseUrl: route.baseUrl }),
     }
     return caller.start(parsed, context)
   }

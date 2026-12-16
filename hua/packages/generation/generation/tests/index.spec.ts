@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
+import { newGenTaskId } from '@hua/ids'
 import { HuaGenerationService, GenerationError, type ModelSpec } from '../src/index.ts'
 import { z } from 'zod'
 
@@ -78,10 +79,14 @@ describe('HuaGenerationService', () => {
     const start = vi.fn(async () => ({ status: 'succeeded' as const, outputs: [{ url: 'https://example.test/image.png' }] }))
     service.registerCaller('test-images', modelKey, { format: 'test-images', key: modelKey, start })
     const task = service.validate({ model: modelKey })
-    const { signal } = new AbortController()
-    await expect(service.submit(task, { ...route(), signal })).resolves.toMatchObject({ status: 'succeeded' })
+    const submission = {
+      ...route(), taskId: newGenTaskId(), submissionToken: 'attempt-1',
+      signal: new AbortController().signal, baseUrl: 'https://provider.test/v1',
+    }
+    await expect(service.submit(task, submission)).resolves.toMatchObject({ status: 'succeeded' })
     expect(start).toHaveBeenCalledOnce()
-    expect(start).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ signal }))
+    const { format: _format, ...context } = submission
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ model: modelKey }), context)
     const view = service.spec(modelKey)
     expect(view).not.toHaveProperty('paramsSchema')
     expect(view).not.toHaveProperty('prepareConfig')

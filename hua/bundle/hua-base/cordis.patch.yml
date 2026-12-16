@@ -80,3 +80,6 @@
 
     - id: hua-connections
       name: '@hua/connections'
+
+    - id: hua-generation-route
+      name: '@hua/generation-route'

@@ -28,6 +28,7 @@
     "@hua/ui-brand": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/generation-route": "workspace:~",
     "@hua/model-catalog": "workspace:~",
     "@hua/connections": "workspace:~"
   }

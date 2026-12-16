@@ -15,7 +15,6 @@ const imageResponse = z.object({
 interface RequestTarget {
   readonly url: URL
   readonly transport: HttpTransport
-  readonly key: string
 }
 
 function checkCancellation(signal?: AbortSignal, error?: unknown): void {
@@ -36,12 +35,13 @@ async function submit(target: RequestTarget, body: string, signal?: AbortSignal)
     response = await target.transport.request(target.url, {
       method: 'POST',
       redirect: 'error',
-      headers: { authorization: `Bearer ${target.key}`, 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json' },
       body,
       ...(signal === undefined ? {} : { signal }),
     })
   } catch (error) {
     checkCancellation(signal, error)
+    if (error instanceof GenerationError && error.code === 'HUA_GEN_CONNECTION_MISSING') throw error
     throw new GenerationError('Image request failed', 'HUA_GEN_PROVIDER_RETRYABLE')
   }
   checkCancellation(signal)
@@ -72,10 +72,10 @@ async function submit(target: RequestTarget, body: string, signal?: AbortSignal)
 }
 
 /**
- * @param resolve - Bind the selected connection and read its credential for this request only.
+ * @param resolve - Build the image endpoint using the authenticated route or offline fixture.
  * @returns The synchronous caller for the catalog model.
  */
-export function createCaller(resolve: (context: ProviderCallContext) => Promise<RequestTarget>): ModelCaller {
+export function createCaller(resolve: (context: ProviderCallContext) => RequestTarget): ModelCaller {
   return {
     format,
     key: openAIImageSpec.key,
@@ -91,7 +91,7 @@ export function createCaller(resolve: (context: ProviderCallContext) => Promise<
       if (!config.success) throw new GenerationError('Invalid image parameters', 'HUA_GEN_INVALID_CONFIG')
       let target: RequestTarget
       try {
-        target = await resolve(context)
+        target = resolve(context)
       } catch (error) {
         checkCancellation(context.signal, error)
         throw new GenerationError('BYOK image connection unavailable', 'HUA_GEN_CONNECTION_MISSING')
