@@ -4,8 +4,6 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../vendor/cordis" },
-    { "path": "../../../../packages/credentials/credentials" },
-    { "path": "../../connections/connections" },
     { "path": "../../foundation/contracts" },
     { "path": "../../provider-callers/provider-callers" },
     { "path": "../generation" }

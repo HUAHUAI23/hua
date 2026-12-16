@@ -4,6 +4,6 @@
 
 [OpenAI 模型页](https://developers.openai.com/api/docs/models/gpt-image-1)已标记该型号停用。开发时使用 mock，接入官方服务前需更新目录、规格与价格。
 
-在 `@hua/generation` 之后挂载此插件。默认和 `HUA_MODEL_MODE=mock` 均返回固定 PNG，不读密钥、不使用外部 transport。只有显式选择 `real` 才通过注入的 transport 调用选定的 BYOK 连接。连接的 HTTPS 基址可为站点根（补 `/v1`）或带版本的 API 根。每次请求按连接的 `secretRef` 调用 `ctx.credentials.resolve`，只接受 `source=keychain`。其他来源、缺失连接或钥匙串读取失败均直接报错。
+在 `@hua/generation` 之后挂载此插件。默认和 `HUA_MODEL_MODE=mock` 均返回固定 PNG，不读密钥、不使用外部 transport。只有显式选择 `real` 才通过注入的 transport 调用选定的 BYOK 连接。连接的 HTTPS 基址可为站点根（补 `/v1`）或带版本的 API 根。提交方用 `ctx.generationRouteResolver.resolve` 解析连接快照。adapter 使用路由的 `baseUrl` 和已绑定鉴权的 transport，不再接触密钥。
 
 [Images 接口](https://developers.openai.com/api/reference/resources/images/methods/generate)的 `b64_json` 作为 PNG data URL 返回给 TSK。消费方应将解码后的流交给 MED 的 `importStream`，避免在日志或 Session 中保存图片正文。HTTP 408、429、5xx 和传输超时交给 TSK 判断重试，取消抛出 `AbortError`，其余 HTTP 错误与未知响应按永久失败处理。

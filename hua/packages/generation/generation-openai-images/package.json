@@ -6,11 +6,15 @@
   "exports": { ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" }, "./package.json": "./package.json" },
   "peerDependencies": { "@deepseek-ai/cordis": "workspace:~" },
   "dependencies": {
-    "@deepseek-ai/dsh-credentials": "workspace:^",
-    "@hua/connections": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/provider-callers": "workspace:~",
     "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-credentials": "workspace:^",
+    "@hua/connections": "workspace:~",
+    "@hua/generation-route": "workspace:~",
+    "@hua/ids": "workspace:~"
   }
 }

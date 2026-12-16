@@ -3,7 +3,8 @@ import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import * as connections from '@hua/connections'
 import { ConnectionIdSchema } from '@hua/contracts'
 import * as generation from '@hua/generation'
-import type { HttpTransport } from '@hua/provider-callers'
+import * as routes from '@hua/generation-route'
+import { newGenTaskId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as images from '../src/index.ts'
 import { recording } from './fixtures/images.ts'
@@ -18,9 +19,12 @@ const connection = {
 
 async function boot(mode: 'mock' | 'real' | 'unset' = 'real') {
   vi.stubEnv('HUA_MODEL_MODE', mode === 'unset' ? undefined : mode)
+  const request = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', request)
   const ctx = new Context()
   onTestFinished(async () => {
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
     await ctx.fiber.dispose()
   })
   await ctx.plugin(generation)
@@ -29,12 +33,19 @@ async function boot(mode: 'mock' | 'real' | 'unset' = 'real') {
   selector.register(connection)
   const resolve = vi.fn<CredentialProvider['resolve']>().mockResolvedValue({ source: 'keychain', value: 'fixture-only' })
   ctx.provide('credentials', { resolve })
+  await ctx.plugin(routes)
   const plugin = await ctx.plugin(images)
   const service = ctx.generation
   const task = service.validate({ model, params: { prompt: '画一只猫' } })
-  const request = vi.fn<HttpTransport['request']>()
-  function submit(options: Partial<generation.ConnectionRoute> = {}) {
-    return service.submit(task, { connectionId, source: 'byok', format: connection.format, transport: { request }, ...options })
+  async function submit(options: Partial<generation.ConnectionRoute> = {}) {
+    if (mode !== 'real') {
+      return service.submit(task, { connectionId, source: 'byok', format: connection.format, transport: { request } })
+    }
+    const snapshot = { ...connection, id: options.connectionId ?? connectionId, source: options.source ?? connection.source }
+    const route = await ctx.generationRouteResolver.resolve(
+      snapshot, newGenTaskId(), 'attempt-1', options.signal ?? new AbortController().signal,
+    )
+    return service.submit(task, route)
   }
   return { service, task, selector, resolve, request, submit, plugin }
 }
@@ -50,10 +61,15 @@ describe('OpenAI Images HTTP replay', () => {
     request.mockResolvedValueOnce(replay('success'))
     const result = await submit()
     expect(resolve).toHaveBeenCalledWith(connection.secretRef)
-    expect(request).toHaveBeenCalledExactlyOnceWith(new URL(recording.request.path, connection.baseUrl), {
-      method: recording.request.method, redirect: 'error', headers: recording.request.headers,
-      body: JSON.stringify(recording.request.body),
-    })
+    expect(resolve).toHaveBeenCalledOnce()
+    expect(request).toHaveBeenCalledOnce()
+    const sent = request.mock.calls[0]?.[0]
+    expect.assert(sent instanceof Request)
+    expect(sent.url).toBe(new URL(recording.request.path, connection.baseUrl).href)
+    expect(sent.method).toBe(recording.request.method)
+    expect(sent.redirect).toBe('error')
+    expect(Object.fromEntries(sent.headers)).toEqual(recording.request.headers)
+    expect(await sent.text()).toBe(JSON.stringify(recording.request.body))
     expect(result.status).toBe('succeeded')
     expect(result.outputs).toHaveLength(1)
     expect(result.outputs?.[0]?.mimeType).toBe('image/png')
@@ -91,7 +107,7 @@ describe('OpenAI Images HTTP replay', () => {
     await expect(result).rejects.toMatchObject(name === 'TimeoutError'
       ? { code: 'HUA_GEN_PROVIDER_RETRYABLE' }
       : { name: 'AbortError', message: 'Image request cancelled' })
-    expect(request.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+    expect(request.mock.calls[0]?.[1]?.signal?.reason).toBe(controller.signal.reason)
   })
 
   it('checks cancellation before reading credentials', async () => {
@@ -134,7 +150,7 @@ describe('OpenAI Images Host registration', () => {
       .mockRejectedValueOnce(new Error('fixture-only'))
     for (let index = 0; index < 4; index++) {
       await expect(submit()).rejects.toMatchObject({
-        code: 'HUA_GEN_CONNECTION_MISSING', message: 'BYOK image connection unavailable',
+        code: 'HUA_GEN_CONNECTION_MISSING',
       })
     }
     expect(resolve).toHaveBeenCalledTimes(5)
