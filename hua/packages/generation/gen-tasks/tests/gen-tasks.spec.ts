@@ -212,7 +212,7 @@ describe('@hua/gen-tasks', () => {
   })
 
   it('continues polling when cancellation fails or is unsupported', async () => {
-    const caller: { cancel?: ModelCaller['cancel']; poll: ModelCaller['poll'] } = {
+    const caller: Partial<ModelCaller> = {
       cancel: () => Promise.reject(new Error('unconfirmed')),
       poll: async () => ({ status: 'failed', providerTaskId: 'remote', errorCode: 'HUA_GEN_UNSUPPORTED' }),
     }
@@ -220,7 +220,7 @@ describe('@hua/gen-tasks', () => {
     jobs[0]!.cancel()
     await vi.advanceTimersByTimeAsync(0)
     expect(updateProgress).toHaveBeenCalledWith('Cancellation unconfirmed')
-    delete caller.cancel
+    Reflect.deleteProperty(caller, 'cancel')
     await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_CANCEL_UNCONFIRMED')
     expect(service.get(id)?.status).toBe('running')
     await vi.advanceTimersByTimeAsync(10)
