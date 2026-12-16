@@ -1,6 +1,6 @@
 .surface { position: absolute; inset: 0; color: var(--dsw-alias-label-primary); overflow: hidden; }
 .card, .controls, .entry, .notice { background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: 0 3px 14px #0001; }
-.card { position: relative; box-sizing: border-box; width: 100%; height: 100%; padding: 16px; overflow: visible; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color 180ms ease, box-shadow 260ms ease; }
+.card { position: relative; box-sizing: border-box; width: 100%; height: 100%; padding: 16px; overflow: visible; text-align: start; overflow-wrap: anywhere; transition: border-color 180ms ease, box-shadow 260ms ease; }
 .cardBody { width: 100%; height: 100%; overflow: hidden; }
 .card[data-selected=true] { outline: 2px solid var(--dsw-alias-border-selected, #6686bd); }
 .card[data-agent-highlighted=true] {
@@ -22,7 +22,7 @@
 @media (prefers-reduced-motion: reduce) {
   .card[data-agent-highlighted=true] { animation: none; }
 }
-.card p { margin: 10px 0; }
+.card p { margin: 10px 0; white-space: pre-wrap; }
 .badgeAnchor { position: absolute; inset-block-start: -10px; inset-inline-end: 10px; z-index: 4; }
 .surface .agentBadge, .agentBadge {
   display: inline-flex;

@@ -32,3 +32,67 @@ it('keeps unchanged cards and recovers missing sequences from a differential sna
   expect(after.nodes[0]?.position).toEqual({ x: 90, y: 10 })
   expect(after.nodes[1]).toBe(before.nodes[1])
 })
+
+it('tracks agent and plan attribution across live updates and snapshots while leaving person nodes unattributed', () => {
+  const host = new Y.Doc()
+  const mirror = new Mirror()
+  onTestFinished(() => { host.destroy(); mirror.dispose() })
+  const nodes = host.getMap<Y.Map<unknown>>('nodes')
+  const frames = host.getMap<Y.Map<unknown>>('nodeFrames')
+
+  const writeNode = (id: string, createdBy: 'person' | 'agent' | 'plan', title: string, text: string) => {
+    const node = new Y.Map<unknown>()
+    nodes.set(id, node)
+    node.set('id', id)
+    node.set('createdBy', createdBy)
+    const data = new Y.Map<unknown>()
+    node.set('data', data)
+    data.set('nodeType', 'text')
+    data.set('title', title)
+    data.set('text', new Y.Text(text))
+    const frame = new Y.Map<unknown>()
+    frames.set(id, frame)
+    frame.set('position', { x: 0, y: 0 })
+  }
+
+  const personId = newNodeId()
+  const snapshotAgentId = newNodeId()
+  writeNode(personId, 'person', 'Draft', 'Human note')
+  writeNode(snapshotAgentId, 'agent', 'Existing', 'Prior agent note')
+  const initial = mirror.receive({ seq: 1, update: Y.encodeStateAsUpdate(host) }, true)
+  expect(initial.nodes.find(n => n.id === personId)?.data.attribution).toBeUndefined()
+  expect(initial.nodes.find(n => n.id === snapshotAgentId)?.data.attribution).toEqual({
+    author: 'agent', action: 'created', seq: 1,
+  })
+
+  // Agent modifies the person-created node
+  const v1 = Y.encodeStateVector(host)
+  const personData = nodes.get(personId)!.get('data') as Y.Map<unknown>
+  personData.set('title', 'Refined by Agent')
+  const agentUpdate = Y.encodeStateAsUpdate(host, v1)
+  const afterAgent = mirror.receive({
+    seq: 2,
+    update: agentUpdate,
+    origin: { author: 'agent', sessionId: 'sess-1', callId: 'call-9' },
+  })
+  expect(afterAgent.changedNodeIds).toEqual([personId])
+  expect(afterAgent.origin).toEqual({ author: 'agent', sessionId: 'sess-1', callId: 'call-9' })
+  expect(afterAgent.nodes.find(n => n.id === personId)?.data.attribution).toEqual({
+    author: 'agent', action: 'modified', seq: 2, sessionId: 'sess-1', callId: 'call-9',
+  })
+
+  // Plan creates a new node
+  const v2 = Y.encodeStateVector(host)
+  const planId = newNodeId()
+  writeNode(planId, 'plan', 'Shot 1', 'Opening scene')
+  const planUpdate = Y.encodeStateAsUpdate(host, v2)
+  const afterPlan = mirror.receive({
+    seq: 3,
+    update: planUpdate,
+    origin: { author: 'plan', planRunId: 'plan-42' },
+  })
+  expect(afterPlan.changedNodeIds).toEqual([planId])
+  expect(afterPlan.nodes.find(n => n.id === planId)?.data.attribution).toEqual({
+    author: 'plan', action: 'created', seq: 3, planRunId: 'plan-42',
+  })
+})
