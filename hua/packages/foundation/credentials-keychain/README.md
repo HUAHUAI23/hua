@@ -18,6 +18,8 @@ provider 通过主进程的 `safeStorage` API 加密一个带版本号的 JSON �
 
 Hua 配置停用基线的 `credentials` 条目并加载 `@hua/credentials-keychain`。`@hua/connections` 只持有 BYOK 的 `secretRef`，`@hua/generation-route` 在解析路由时从钥匙串读取该引用对应的密钥。旧 YAML 和同名环境变量不会自动导入或作为后备来源。若只有旧 YAML 中有密钥，需通过 `credentials.set` 按原引用重新保存，并妥善清理原文件中的明文。
 
+桌面开发模式和 Electron E2E 使用本地 `hua-mock` 服务。`mock.patch.yml` 将启动时生成的临时 `HUA_MOCK_API_KEY` 填入请求头 `x-api-key`，无需在钥匙串中预存测试凭据。
+
 桌面账号继续通过 `@hua/account-platform` 读写主进程的 `account-refresh-token.enc`。它与 BYOK 共用系统 `safeStorage`，刷新令牌不进入可由设置页查询的凭据引用。已有账号会话在启动时读取原密文并轮换刷新令牌，退出时删除本地令牌。
 
 在仓库根目录执行下列命令。其他工程师将 `E3` 换成自己的角色。自动化测试用一次性内存钥匙串替代 Electron 原生加解密，经过两个私有 IPC 通道，检查生成任务、账号恢复与退出、钥匙串不可用和明文泄露。

@@ -10,6 +10,7 @@
         displayName: Hua mock
         api: anthropic-messages
         baseURL: !!js process.env.HUA_MOCK_LLM_URL
-        apiKeyEnv: HUA_MOCK_API_KEY
+        headers:
+          x-api-key: !!js process.env.HUA_MOCK_API_KEY
         models:
           - id: mock-model

@@ -3,13 +3,18 @@ import { EventEmitter } from 'node:events'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { inspect } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
+import { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { CredentialsController } from '@deepseek-ai/dsh-api-settings-controller'
+import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -23,9 +28,11 @@ import type { ConnectionRoute } from '@hua/generation'
 import { createGenerationRouteResolver } from '@hua/generation-route'
 import * as media from '@hua/media-store'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { startHuaMockLlmServer } from '../../../../../apps/desktop/scripts/hua-mock-llm.ts'
 import { DesktopAccountPlatformChannel } from '../../../../../apps/desktop/src/account-platform-channel.ts'
 import { createSafeStorageChannel } from '../../../../../apps/desktop/src/safe-storage-channel.ts'
 import type { DesktopHostChild } from '../../../../../apps/desktop/src/host-process.ts'
+import { assemble } from '../../../../../packages/llm/llm-pi-ai/tests/assemble.ts'
 import { binding, model, origin, validate } from '../../../generation/gen-tasks/tests/fixture.ts'
 import { DesktopSafeStorageClient, KeychainCredentialProvider } from '../src/index.ts'
 
@@ -210,6 +217,28 @@ it('keeps BYOK and rotated desktop tokens out of files, SQLite, Session events, 
   assertRedacted('Structured logs', logs, secrets)
   assertRedacted('Renderer Remote', replies, secrets)
   await checkFiles(home, secrets)
+})
+
+it('lists and calls hua-mock with an empty desktop keychain', async () => {
+  const { ctx } = await desktop()
+  const apiKey = randomUUID()
+  const server = await startHuaMockLlmServer({ apiKey, defaultReply: 'Hua mock reply' })
+  onTestFinished(() => server.close())
+  vi.stubEnv('HUA_MOCK_LLM_URL', server.baseURL)
+  vi.stubEnv('HUA_MOCK_API_KEY', apiKey)
+  vi.stubEnv('ANTHROPIC_API_KEY', randomUUID())
+  const layers = ['packages/bundle/base/cordis.patch.yml', 'hua/profiles/hua/mock.patch.yml'].map(path =>
+    loadOverlayPatches('hua-mock-test', fileURLToPath(new URL(`../../../../../${path}`, import.meta.url))),
+  )
+  const config: unknown = composeEntries(layers).find(entry => entry.id === 'llm-pi-ai')?.config
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(LlmPiAi, interpolate({ process }, config) as LlmPiAi.Options)
+  expect((await ctx.llm.listModels('hua-mock')).map(model => model.id)).toEqual(['mock-model'])
+  const reply = await assemble(ctx, {
+    provider: 'hua-mock', model: 'mock-model',
+    messages: [createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } })],
+  })
+  expect(reply.message.content).toEqual([{ type: 'text', text: 'Hua mock reply' }])
 })
 
 it('rejects writes without a keyring and never substitutes an environment key or plaintext file', async () => {
