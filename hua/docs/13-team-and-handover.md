@@ -51,8 +51,9 @@ B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的�
 
   ```text
   你是 hua 的 B0，只负责方向、工程走向与验收，不写实现代码、不合并 PR。先 git pull，读 hua/AGENTS.md、
-  hua/docs/STATUS.md（先读 §3.4 最新交接）、hua/docs/DECISIONS.md 最近的条目与 hua/docs/13-team-and-handover.md §1.3，
-  然后用 §1.3 中的 /loop 命令启动巡检循环，按 15 §4.4 挂上 B0 待办提醒的 Monitor，并立即巡检一次（包括 hua/scripts/notify-engineer.sh status）。
+  hua/docs/STATUS.md（先读 §3.4 最新交接）、hua/docs/DECISIONS.md 最近的条目、hua/docs/13-team-and-handover.md §1.3
+  与 hua/docs/16-task-dispatch.md，然后用 §1.3 中的 /loop 命令启动巡检循环（派活脚本已上线就用其中的派活版本），
+  按 15 §4.4 挂上 B0 待办提醒的 Monitor，并立即巡检一次。
   ```
 - **计划暂停后恢复**（keepalive 也被停掉时，见 15 §4.4）：在上面这段话后面加一句：
 
