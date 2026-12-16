@@ -211,6 +211,54 @@ describe('@hua/gen-tasks', () => {
     expect(env.database.read(db => db.all('SELECT * FROM gen_task_deliveries'))).toHaveLength(1)
   })
 
+  it('keeps the completed result when a cancellation has not yet been acknowledged', async () => {
+    const pending = Promise.withResolvers<undefined>()
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>()
+    const { service, id, media, jobs } = await remote({ cancel: () => pending.promise, poll })
+    poll.mockResolvedValueOnce({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ mediaObjectId: media.id }] })
+    const cancellation = expect(service.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')
+    await vi.advanceTimersByTimeAsync(10)
+    await cancellation
+    pending.resolve(undefined)
+    await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'completed' })
+    expect(service.get(id)?.status).toBe('succeeded')
+  })
+
+  it('does not contact another source if the resolved poll route changes', async () => {
+    const poll = vi.fn()
+    const { service, id, resolveRoute, selectConnection } = await remote({ poll })
+    resolveRoute.mockImplementationOnce(async (connection, taskId, submissionToken, signal) => ({
+      connectionId: connection.id, source: 'cloud', format: connection.format, taskId, submissionToken, signal,
+      transport: { request: vi.fn() },
+    }))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
+    expect(poll).not.toHaveBeenCalled()
+    expect(selectConnection).toHaveBeenCalledOnce()
+  })
+
+  it('reports unknown without replay when SQLite rejects an accepted submission', async () => {
+    const { env, deps } = await fixture()
+    env.database.transaction(db => {
+      db.exec("CREATE TRIGGER reject_receipt BEFORE UPDATE ON gen_tasks WHEN NEW.status='running' BEGIN SELECT RAISE(ABORT,'reject'); END")
+    })
+    const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+    try {
+      const submit = vi.fn(async () => ({ status: 'running' as const, providerTaskId: 'accepted' }))
+      const { service, jobs } = withJobs({ ...deps, submit })
+      const input = agentInput('one')
+      const { id } = service.create(input)
+      service.attachJob(id, input.origin.initiator.sessionId)
+      await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'failed', detail: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+      expect(service.get(id)?.status).toBe('unknown')
+      expect(submit).toHaveBeenCalledOnce()
+      expect(warning).toHaveBeenCalledOnce()
+      service.dispose()
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
   it('continues polling when cancellation fails or is unsupported', async () => {
     const caller: Partial<ModelCaller> = {
       cancel: () => Promise.reject(new Error('unconfirmed')),

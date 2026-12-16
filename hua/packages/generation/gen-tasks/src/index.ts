@@ -21,7 +21,7 @@ import { GEN_TASK_MIGRATIONS } from './schema.ts'
 export const HUA_TASK_ERROR_CODES = [
   'HUA_TASK_INVALID_INPUT', 'HUA_TASK_NOT_FOUND', 'HUA_TASK_STATE_CONFLICT',
   'HUA_TASK_SUBMISSION_UNKNOWN', 'HUA_TASK_DOWNLOAD_FAILED', 'HUA_TASK_RESULT_EXPIRED',
-  'HUA_TASK_DEADLINE_EXCEEDED', 'HUA_TASK_ROUTE_UNAVAILABLE', 'HUA_TASK_OWNER_MISMATCH', 'HUA_TASK_CANCELLED', 'HUA_TASK_CANCEL_UNCONFIRMED',
+  'HUA_TASK_DEADLINE_EXCEEDED', 'HUA_TASK_ROUTE_UNAVAILABLE', 'HUA_TASK_OWNER_MISMATCH', 'HUA_TASK_CANCELLED', 'HUA_TASK_CANCEL_UNCONFIRMED', 'HUA_TASK_PERSISTENCE_FAILED',
 ] as const
 
 /** Stable generation-task error code. */
@@ -173,7 +173,7 @@ export class GenTasksService implements GenTasks {
     }
     const task = this.requireTask(id)
     this.#notify(task)
-    queueMicrotask(() => { void this.#submit(id) })
+    this.#schedule(task)
     return task
   }
 
@@ -210,6 +210,7 @@ export class GenTasksService implements GenTasks {
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
       const retryDownload = prior.status === 'failed' && typeof prior.provider_result_json === 'string'
         && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED'
+      if (!retryDownload && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED') throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       if (!retryDownload && prior.status !== 'failed' && !(prior.status === 'unknown' && options.confirmUnknown === true)) {
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       }
@@ -223,13 +224,11 @@ export class GenTasksService implements GenTasks {
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       if (retryDownload) db.run("UPDATE gen_task_attempts SET state='downloading',error_code=NULL,settled_at=NULL WHERE task_id=? AND attempt=?",
         [taskId, integer(prior.attempt)])
-      return { previous: prior.status as GenTaskStatus, retryDownload }
+      return { previous: GenTaskStatusSchema.parse(prior.status) }
     })
     const task = this.requireTask(taskId)
-    this.#jobs.delete(taskId)
     this.#notify(task, changed.previous)
-    if (changed.retryDownload) queueMicrotask(() => { void this.#download(taskId) })
-    else queueMicrotask(() => { void this.#submit(taskId) })
+    this.#schedule(task)
     return task
   }
 
@@ -253,15 +252,23 @@ export class GenTasksService implements GenTasks {
   }
 
   async #cancelRemote(task: GenTask, attempt: Attempt, providerTaskId: string): Promise<void> {
+    const { signal } = attempt.controller
+    const interrupted = Promise.withResolvers<never>()
+    const abort = () => { interrupted.reject(new GenTaskError('HUA_TASK_STATE_CONFLICT')) }
+    signal.addEventListener('abort', abort, { once: true })
     try {
-      const route = await this.#route(task.id, attempt)
+      const route = await Promise.race([this.#route(task.id, attempt), interrupted.promise])
+      signal.throwIfAborted()
       const caller = this.dependencies.resolveCaller(route.format, attempt.validated.model)
       if (!caller.cancel) throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED')
-      await caller.cancel(providerTask(attempt), { ...route, providerTaskId })
+      await Promise.race([caller.cancel(providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
+      signal.throwIfAborted()
     } catch (error) {
+      if (signal.aborted) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED', { cause: error })
+    } finally {
+      signal.removeEventListener('abort', abort)
     }
-    if (attempt.controller.signal.aborted) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
   }
 
@@ -284,6 +291,7 @@ export class GenTasksService implements GenTasks {
         const finish = (outcome: JobOutcome) => {
           closed = true
           unsubscribe()
+          this.#jobs.delete(taskId)
           resolve(outcome)
         }
         const update = (current: GenTask) => {
@@ -305,9 +313,7 @@ export class GenTasksService implements GenTasks {
           cancel: () => {
             if (closed || cancelling) return
             cancelling = true
-            void Promise.resolve().then(() => {
-              if (!closed) return this.cancel(taskId)
-            }).catch(() => {
+            void this.cancel(taskId).catch(() => {
               cancelling = false
               if (!closed) handle.updateProgress('Cancellation unconfirmed')
             })
@@ -339,6 +345,31 @@ export class GenTasksService implements GenTasks {
     listeners.add(listener)
     this.#listeners.set(key, listeners)
     return () => { listeners.delete(listener); if (!listeners.size) this.#listeners.delete(key) }
+  }
+
+  #schedule(task: GenTask): void {
+    const { id } = task
+    queueMicrotask(() => {
+      const work = task.status === 'downloading' ? this.#download(id) : this.#submit(id)
+      void work.catch((error: unknown) => { this.#backgroundFailure(id, error) })
+    })
+  }
+
+  #backgroundFailure(id: GenTaskId, error: unknown): void {
+    const attempt = this.#active.get(id)
+    try {
+      if (attempt?.sent && this.get(id)?.status === 'submitting') {
+        this.#transition(this.requireTask(id), 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+      }
+    } catch (failure) {
+      process.emitWarning(safeError(failure), { code: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+    } finally {
+      if (attempt === this.#active.get(id)) {
+        this.#stop(id)
+        this.#jobs.get(id)?.release()
+      }
+    }
+    process.emitWarning(safeError(error), { code: 'HUA_TASK_PERSISTENCE_FAILED' })
   }
 
   async #submit(id: GenTaskId): Promise<void> {
@@ -378,7 +409,9 @@ export class GenTasksService implements GenTasks {
     const attempt: Attempt = {
       token: submissionToken, connection: { ...connection }, validated,
       controller: new AbortController(), sent: false,
-      deadline: setTimeout(() => { this.#expire(id) }, Math.max(0, task.deadlineAt - this.#now())),
+      deadline: setTimeout(() => {
+        try { this.#expire(id) } catch (error) { this.#backgroundFailure(id, error) }
+      }, Math.max(0, task.deadlineAt - this.#now())),
     }
     this.#active.set(id, attempt)
     this.#notify(submitting, 'queued')
@@ -400,6 +433,10 @@ export class GenTasksService implements GenTasks {
       return
     }
     if (signal.aborted) return
+    if (this.#now() >= task.deadlineAt && start.status === 'running' && start.providerTaskId) {
+      this.#transition(submitting, 'failed', { providerTaskId: start.providerTaskId, errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+      return
+    }
     if (start.status === 'succeeded') {
       await this.#saveProviderResult(submitting, start)
       return
@@ -451,6 +488,7 @@ export class GenTasksService implements GenTasks {
       let poll: ProviderPoll | undefined
       try {
         const route = await this.#route(id, attempt)
+        signal.throwIfAborted()
         const caller = this.dependencies.resolveCaller(route.format, attempt.validated.model)
         if (!caller.poll) throw new GenerationError('Polling unsupported', 'HUA_GEN_UNSUPPORTED')
         poll = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
@@ -495,6 +533,10 @@ export class GenTasksService implements GenTasks {
     const attempt = this.#active.get(id)
     if (!attempt) return
     const task = this.requireTask(id)
+    if (task.status !== 'running' && task.status !== 'submitting') {
+      this.#stop(id)
+      return
+    }
     const unknown = task.status === 'submitting' && attempt.sent
     this.#transition(task, unknown ? 'unknown' : 'failed', {
       errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : 'HUA_TASK_DEADLINE_EXCEEDED',
@@ -581,7 +623,7 @@ export class GenTasksService implements GenTasks {
     const { signal } = attempt.controller
     // Inline output must pass through MED staging before the result can be persisted.
     for (const output of result.outputs ?? []) {
-      if (!output.url?.startsWith('data:')) {
+      if (!output.url || !/^data:/i.test(output.url.trimStart())) {
         outputs.push(output)
         continue
       }
