@@ -3,6 +3,7 @@
 import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type { ModelKey } from '@hua/contracts'
 
+export { GoogleVeoCaller } from './google-genai/veo.ts'
 export { VolcengineArkSeedanceCaller, type SeedanceCallerOptions } from './volcengine-ark/seedance.ts'
 
 /** Named API format implemented by a provider adapter. */
