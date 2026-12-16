@@ -18,7 +18,7 @@ import { GEN_TASK_MIGRATIONS } from './schema.ts'
 export const HUA_TASK_ERROR_CODES = [
   'HUA_TASK_INVALID_INPUT', 'HUA_TASK_NOT_FOUND', 'HUA_TASK_STATE_CONFLICT',
   'HUA_TASK_SUBMISSION_UNKNOWN', 'HUA_TASK_DOWNLOAD_FAILED', 'HUA_TASK_RESULT_EXPIRED',
-  'HUA_TASK_DEADLINE_EXCEEDED', 'HUA_TASK_ROUTE_UNAVAILABLE',
+  'HUA_TASK_DEADLINE_EXCEEDED', 'HUA_TASK_ROUTE_UNAVAILABLE', 'HUA_TASK_OWNER_MISMATCH', 'HUA_TASK_CANCELLED',
 ] as const
 
 /** Stable generation-task error code. */
@@ -113,7 +113,8 @@ const TASK_OWNER_ROLE = 'result'
 /** Owns task persistence, submission, result import and transient jobs. */
 export class GenTasksService implements GenTasks {
   readonly #listeners = new Map<string, Set<(task: GenTask, previous?: GenTaskStatus) => void>>()
-  readonly #jobs = new Map<string, JobId>()
+  readonly #jobs = new Map<GenTaskId, { id: JobId; release: () => void }>()
+  #disposed = false
   readonly #now: () => number
   readonly #token: () => string
   readonly #controllers = new Set<AbortController>()
@@ -143,7 +144,11 @@ export class GenTasksService implements GenTasks {
       })
     } catch (error) {
       const existing = this.dependencies.database.read(db => db.get('SELECT id FROM gen_tasks WHERE idempotency_key=?', [idempotencyKey]))
-      if (typeof existing?.id === 'string') return this.requireTask(existing.id)
+      if (typeof existing?.id === 'string') {
+        const prior = this.requireTask(existing.id)
+        if (JSON.stringify(prior.origin) !== JSON.stringify(origin)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
+        return prior
+      }
       throw error
     }
     const task = this.requireTask(id)
@@ -198,6 +203,7 @@ export class GenTasksService implements GenTasks {
       return { previous: prior.status as GenTaskStatus, retryDownload }
     })
     const task = this.requireTask(taskId)
+    this.#jobs.delete(taskId)
     this.#notify(task, changed.previous)
     if (changed.retryDownload) queueMicrotask(() => { void this.#download(taskId) })
     else queueMicrotask(() => { void this.#submit(taskId) })
@@ -218,33 +224,59 @@ export class GenTasksService implements GenTasks {
   attachJob(id: GenTaskId, owner: SessionId): JobId {
     const taskId = GenTaskIdSchema.parse(id)
     const task = this.requireTask(taskId)
-    const key = String(taskId)
-    const existing = this.#jobs.get(key)
-    if (existing) return existing
-    const job: JobSpec = {
+    const { initiator } = task.origin
+    if (initiator.author !== 'agent' || initiator.sessionId !== owner) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
+    if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    const existing = this.#jobs.get(taskId)
+    if (existing) return existing.id
+    return this.dependencies.startJob({
       kind: 'hua-generation',
       label: `Generation task ${taskId}`,
       owner,
       run: (handle: JobHandle): JobHooks => {
         const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()
+        let closed = false
+        let cancelling = false
+        const finish = (outcome: JobOutcome) => {
+          closed = true
+          unsubscribe()
+          resolve(outcome)
+        }
         const update = (current: GenTask) => {
           handle.updateProgress(current.status)
           if (!isSettled(current.status)) return
-          unsubscribe()
-          resolve({ status: current.status === 'succeeded' ? 'completed' : 'failed', detail: current.errorCode ?? current.status })
+          finish({
+            status: current.status === 'succeeded' ? 'completed' : current.status === 'cancelled' ? 'killed' : 'failed',
+            detail: current.errorCode ?? current.status,
+          })
         }
         const unsubscribe = this.subscribe(taskId, update)
+        this.#jobs.set(taskId, {
+          id: handle.id,
+          release: () => { if (!closed) finish({ status: 'failed', detail: 'Generation task monitoring stopped' }) },
+        })
         update(task)
-        return { done, cancel: () => { void this.cancel(taskId).catch(() => { handle.updateProgress('Cancellation unavailable') }) } }
+        return {
+          done,
+          cancel: () => {
+            if (closed || cancelling) return
+            cancelling = true
+            void Promise.resolve().then(() => {
+              if (!closed) return this.cancel(taskId)
+            }).catch(() => {
+              cancelling = false
+              if (!closed) handle.updateProgress('Cancellation unconfirmed')
+            })
+          },
+        }
       },
-    }
-    const jobId = this.dependencies.startJob(job)
-    this.#jobs.set(key, jobId)
-    return jobId
+    })
   }
 
   /** Stop listeners and release process-local subscriptions. */
   dispose(): void {
+    this.#disposed = true
+    for (const job of this.#jobs.values()) job.release()
     for (const controller of this.#controllers) controller.abort()
     this.#controllers.clear()
     this.#listeners.clear()
@@ -260,6 +292,7 @@ export class GenTasksService implements GenTasks {
   }
 
   async #submit(id: GenTaskId): Promise<void> {
+    if (this.#disposed) return
     const task = this.get(id)
     if (!task || task.status !== 'queued') return
     const draft = task.draft
@@ -399,8 +432,9 @@ export class GenTasksService implements GenTasks {
   }
 
   #notify(task: GenTask, previous?: GenTaskStatus): void {
+    const listeners = this.#listeners.get(String(task.id))
+    if (listeners) for (const listener of [...listeners]) listener(task, previous)
     this.dependencies.emit?.('hua/task/updated', task, previous)
-    for (const listener of this.#listeners.get(String(task.id)) ?? []) listener(task, previous)
     if (isSettled(task.status)) this.dependencies.emit?.('hua/task/settled', task, previous)
   }
 }

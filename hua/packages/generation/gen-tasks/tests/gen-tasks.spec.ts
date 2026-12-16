@@ -4,7 +4,8 @@ import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
-import { ConnectionIdSchema, ModelKeySchema, CanvasIdSchema, NodeIdSchema } from '@hua/contracts'
+import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
+import { TaskOriginSchema, ConnectionIdSchema, ModelKeySchema, CanvasIdSchema, NodeIdSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
 import { HuaDatabase } from '@hua/db'
 import { Store } from '../../../media/media-store/src/store.ts'
@@ -60,6 +61,67 @@ describe('@hua/gen-tasks', () => {
     const service = new GenTasksService(deps)
     return { env, store, media, service, deps, routeCalls }
   }
+
+  function agentInput(sessionId: string) {
+    const initiator = TaskOriginSchema.parse({ ...origin, initiator: { author: 'agent', sessionId, callId: 'call' } }).initiator
+    if (initiator.author !== 'agent') throw new Error('Expected an agent')
+    return { draft: { model }, origin: { ...origin, initiator }, source: 'byok' as const, idempotencyKey: 'agent' }
+  }
+
+  function withJobs(deps: GenTaskDependencies) {
+    const jobs: JobHooks[] = []
+    const updateProgress = vi.fn()
+    const service = new GenTasksService({
+      ...deps,
+      startJob: spec => {
+        const id = `job-${jobs.length}` as JobId
+        jobs.push(spec.run({ id, append: vi.fn(), updateProgress }))
+        return id
+      },
+    })
+    return { jobs, service, updateProgress }
+  }
+
+  it('isolates job and idempotency lookups by initiator and retires the old job on retry', async () => {
+    const { deps, env } = await fixture()
+    const { jobs, service } = withJobs(deps)
+    const input = agentInput('one')
+    const owner = input.origin.initiator.sessionId
+    const other = agentInput('two')
+    const { id } = service.create(input)
+    const job = service.attachJob(id, owner)
+    expect(service.attachJob(id, owner)).toBe(job)
+    expect(() => service.attachJob(id, other.origin.initiator.sessionId)).toThrow('HUA_TASK_OWNER_MISMATCH')
+    expect(() => service.create(other)).toThrow('HUA_TASK_OWNER_MISMATCH')
+    await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'failed' })
+    service.retry(id)
+    expect(service.attachJob(id, owner)).not.toBe(job)
+    jobs[0]!.cancel()
+    await expect(jobs[1]!.done).resolves.toMatchObject({ status: 'failed' })
+    expect(env.database.read(db => db.all('SELECT session_id,state FROM gen_task_deliveries'))).toEqual([
+      { session_id: 'one', state: 'pending' }, { session_id: 'one', state: 'pending' },
+    ])
+    service.dispose()
+  })
+
+  it('rejects attaching to personal tasks and settles cancelled and disposed job monitors', async () => {
+    const { deps } = await fixture()
+    const { jobs, service } = withJobs(deps)
+    const input = agentInput('one')
+    const owner = input.origin.initiator.sessionId
+    const person = service.create({ ...input, origin, idempotencyKey: 'person' })
+    expect(() => service.attachJob(person.id, owner)).toThrow('HUA_TASK_OWNER_MISMATCH')
+    await service.cancel(person.id)
+    const { id } = service.create(input)
+    service.attachJob(id, owner)
+    await service.cancel(id)
+    await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'killed' })
+    const next = service.create({ ...input, idempotencyKey: 'next' })
+    service.attachJob(next.id, owner)
+    service.dispose()
+    await expect(jobs[1]!.done).resolves.toMatchObject({ status: 'failed' })
+    expect(service.get(next.id)?.status).toBe('queued')
+  })
 
   it('applies migrations, reopens the database, and imports synchronous output with an atomic resource reference', async () => {
     const { env, media, service } = await fixture(async () => ({ status: 'succeeded', outputs: [{ mediaObjectId: media.id }] }))
