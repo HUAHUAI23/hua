@@ -169,10 +169,11 @@ it('keeps BYOK and rotated desktop tokens out of files, SQLite, Session events, 
   const access = randomUUID()
   const secrets = [key, oldRefresh, refresh, access]
   await platform.writeRefreshToken(oldRefresh)
-  const replies: unknown[] = [await remote.set(ref, key)]
+  await expect(remote.set(ref, key)).resolves.toBeUndefined()
   const preview = await remote.describe([ref])
-  expect(preview[ref]).toMatchObject({ source: 'keychain', configured: true, masked: expect.stringContaining('•') })
-  replies.push(preview)
+  expect(preview[ref]).toMatchObject({ source: 'keychain', configured: true })
+  expect(preview[ref]?.masked).toContain('•')
+  const replies: unknown[] = [preview]
   const requests: Request[] = []
   vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
     requests.push(new Request(url, init))
@@ -198,7 +199,8 @@ it('keeps BYOK and rotated desktop tokens out of files, SQLite, Session events, 
   expect(await checkFiles(home, secrets)).toEqual(expect.arrayContaining([
     'credentials.enc', 'account-refresh-token.enc', 'hua.db', expect.stringMatching(/\.jsonl$/u),
   ]))
-  replies.push(await ctx.huaAccount.signOut(), await remote.unset(ref))
+  replies.push(await ctx.huaAccount.signOut())
+  await expect(remote.unset(ref)).resolves.toBeUndefined()
   const cleared = await remote.describe([ref])
   replies.push(cleared)
   expect(cleared[ref]?.configured).toBe(false)
@@ -227,7 +229,7 @@ it('rejects writes without a keyring and never substitutes an environment key or
   expect(preview[ref]?.configured).toBe(false)
   expect(await ctx.credentials.resolve(credentialRef(ref))).toBeUndefined()
   const secrets = [key, token, ambient]
-  assertRedacted('Keyring failure', [await write.catch(error => error), preview, ctx.huaAccount.state(), logs], secrets)
+  assertRedacted('Keyring failure', [await write.catch((error: unknown) => error), preview, ctx.huaAccount.state(), logs], secrets)
   const files = await checkFiles(home, secrets)
   expect(files).not.toContain('credentials.enc')
   expect(files).not.toContain('account-refresh-token.enc')
