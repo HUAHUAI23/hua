@@ -109,6 +109,20 @@ function lastAddedNodeTitle(messages: readonly Record<string, unknown>[]): strin
   return null
 }
 
+function stripSystemReminders(text: string): string {
+  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gu, '').trim()
+}
+
+function trailingUserMessages(messages: readonly Record<string, unknown>[]): readonly Record<string, unknown>[] {
+  const trailing: Record<string, unknown>[] = []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (!message || message.role !== 'user') break
+    trailing.push(message)
+  }
+  return trailing.reverse()
+}
+
 /**
  * Resolve one scripted mock response from an Anthropic Messages request body.
  *
@@ -121,21 +135,24 @@ export function resolveHuaMockResponse(body: unknown, defaultReply: string): Scr
     return { kind: 'text', text: defaultReply }
   }
   const messages = body.messages.filter(isRecord)
-  const last = messages.at(-1)
-  if (!last || last.role !== 'user') {
+  const trailingUsers = trailingUserMessages(messages)
+  if (trailingUsers.length === 0) {
     return { kind: 'text', text: defaultReply }
   }
-  if (hasToolResult(last)) {
-    if (hasToolError(last)) {
+  if (trailingUsers.some(hasToolResult)) {
+    if (trailingUsers.some(hasToolError)) {
       return { kind: 'text', text: '调用画布工具失败，请检查画布状态后重试。' }
     }
-    const title = lastAddedNodeTitle(messages.slice(0, -1))
+    const title = lastAddedNodeTitle(messages.slice(0, messages.length - trailingUsers.length))
     return {
       kind: 'text',
       text: title ? `已在画布上添加文本节点「${title}」。` : '已在画布上添加文本节点。',
     }
   }
-  const prompt = messageText(last)
+  const prompt = trailingUsers
+    .map(message => stripSystemReminders(messageText(message)))
+    .filter(text => text !== '')
+    .join('\n')
   if (hasTool(body, CANVAS_ADD_TOOL) && requestsCanvasAddNode(prompt)) {
     const text = extractNodeText(prompt)
     return {

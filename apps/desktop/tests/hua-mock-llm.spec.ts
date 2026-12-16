@@ -61,6 +61,41 @@ describe('resolveHuaMockResponse', () => {
     })
   })
 
+  it('calls canvas_add_nodes even when harness appends a trailing system-reminder user message', () => {
+    expect(resolveHuaMockResponse({
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: '在画布上放一个写着『你好 Hua』的文本节点' }] },
+        { role: 'user', content: [{ type: 'text', text: '<system-reminder>\nCurrent working directory: "/tmp"\n</system-reminder>' }] },
+      ],
+      tools: [{ name: 'canvas_add_nodes' }],
+    }, '这是 Hua 本地 mock 回复。')).toEqual({
+      kind: 'tool_use',
+      name: 'canvas_add_nodes',
+      input: { nodes: [{ title: '你好 Hua', text: '你好 Hua' }] },
+    })
+  })
+
+  it('returns a confirmation message after a tool_result followed by a trailing system-reminder', () => {
+    expect(resolveHuaMockResponse({
+      messages: [
+        { role: 'user', content: '在画布上放一个写着『你好 Hua』的文本节点' },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'toolu_1', name: 'canvas_add_nodes', input: { nodes: [{ title: '你好 Hua', text: '你好 Hua' }] } }],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'Added 1 text node' }],
+        },
+        { role: 'user', content: [{ type: 'text', text: '<system-reminder>\nSession info\n</system-reminder>' }] },
+      ],
+      tools: [{ name: 'canvas_add_nodes' }],
+    }, '这是 Hua 本地 mock 回复。')).toEqual({
+      kind: 'text',
+      text: '已在画布上添加文本节点「你好 Hua」。',
+    })
+  })
+
   it('reports tool errors cleanly after a failed tool_result turn', () => {
     expect(resolveHuaMockResponse({
       messages: [

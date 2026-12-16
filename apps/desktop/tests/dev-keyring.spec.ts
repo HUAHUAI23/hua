@@ -42,7 +42,9 @@ assert iface.isEnabled() is True or bool(iface.isEnabled())
 wallet = str(iface.networkWallet())
 handle = int(iface.open(wallet, dbus.Int64(0), 'hua-test'))
 assert iface.createFolder(handle, 'Chrome Keys', 'hua-test')
+assert int(iface.entryType(handle, 'Chrome Keys', 'Chrome Safe Storage', 'hua-test')) == 0
 assert int(iface.writePassword(handle, 'Chrome Keys', 'Chrome Safe Storage', 'secret-key-1', 'hua-test')) == 0
+assert int(iface.entryType(handle, 'Chrome Keys', 'Chrome Safe Storage', 'hua-test')) == 1
 assert str(iface.readPassword(handle, 'Chrome Keys', 'Chrome Safe Storage', 'hua-test')) == 'secret-key-1'
 print('KEYRING_OK')
 `

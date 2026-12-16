@@ -22,7 +22,7 @@ export const inject = ['slots', 'locale', 'remote']
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const release = await ctx.remote.$mount(accountRemote)
   try {
-    register(ctx)
+    ctx.inject(['remote.huaAccount'], register)
     return async () => { await release() }
   } catch (error) {
     await release()

@@ -143,6 +143,12 @@ class DevKWalletService(dbus.service.Object):
         del handle, appid
         return self._store.has_entry(str(folder), str(key))
 
+    @dbus.service.method(KWALLET_IFACE, in_signature="isss", out_signature="i")
+    def entryType(self, handle: int, folder: str, key: str, appid: str) -> int:
+        del handle, appid
+        # KDE KWallet::EntryType: 0 = Unknown, 1 = Password.
+        return 1 if self._store.has_entry(str(folder), str(key)) else 0
+
     @dbus.service.method(KWALLET_IFACE, in_signature="isss", out_signature="s")
     def readPassword(self, handle: int, folder: str, key: str, appid: str) -> str:
         del handle, appid
