@@ -35,13 +35,14 @@ async function fixture() {
   database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
   database.registerBackupTable({ table: 'media_refs', entityType: 'media_ref' })
   const imported = vi.fn()
-  const store = new Store(database, home, Config({}), undefined, imported)
+  const restored = vi.fn()
+  const store = new Store(database, home, Config({}), undefined, imported, restored)
   store.registerOwnerKind('canvas', 'backup')
   store.registerOwnerKind('task', 'local')
   const bytes = await sharp({ create: { width: 23, height: 17, channels: 3, background: 'red' } }).png().toBuffer()
   const file = join(home, 'wrong.jpg')
   await writeFile(file, bytes)
-  return { home, database, store, file, bytes, imported }
+  return { home, database, store, file, bytes, imported, restored }
 }
 
 it('publishes one immutable original across concurrent sources, reads inclusive ranges and moves only after commit', async () => {
@@ -195,11 +196,30 @@ it('never overwrites a conflicting original with the same byte length', async ()
 })
 
 it('restores a trashed object but never reuses a purged identity', async () => {
-  const { store, database, file } = await fixture()
+  const { store, database, file, restored } = await fixture()
   const { id } = await store.importFile(file, upload)
   const status = (value: string) => database.transaction(db => db.run('UPDATE media_objects SET status=? WHERE id=?',[value,id]))
-  status('trashed')
-  expect(store.restore(id,owner)).toMatchObject({ id,status: 'ready' })
+  database.transaction(db => {
+    db.run("UPDATE media_objects SET status='trashed' WHERE id=?", [id])
+    db.writeSyncable('media_objects', { id, deleted: true })
+  })
+  database.transaction(db => {
+    expect(() => store.restore(id, { ...owner, kind: 'invalid' }, db)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
+  })
+  expect(() => database.transaction(db => {
+    store.restore(id, owner, db)
+    throw new Error('rollback')
+  })).toThrow('rollback')
+  expect(database.read(db => db.get('SELECT status,deleted_at FROM media_objects'))).toMatchObject({
+    status: 'trashed', deleted_at: expect.any(Number),
+  })
+  database.transaction(db => {
+    expect(store.restore(id, owner, db)).toMatchObject({ id, status: 'ready' })
+    expect(restored).not.toHaveBeenCalled()
+  })
+  await Promise.resolve()
+  expect(restored).toHaveBeenCalledExactlyOnceWith(id)
+  expect(database.read(db => db.get('SELECT deleted_at FROM media_objects'))?.deleted_at).toBeNull()
   store.unref(id,owner)
   status('purging')
   await expect(store.importFile(file,upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_REFERENCE_CONFLICT' })

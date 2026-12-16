@@ -22,6 +22,12 @@ declare module '@deepseek-ai/cordis' {
   }
   interface Events {
     /**
+     * An original left the trash after a restore or verified reimport.
+     * @mode emit
+     * @param id Restored media object.
+     */
+    'hua/media/restored'(id: MediaObjectId): void
+    /**
      * A media derivation attempt finished and committed.
      * @mode emit
      * @param event Media and derivative IDs with the committed result.
@@ -55,7 +61,7 @@ export async function apply(ctx: Context, config: Config) {
   })
   const store = new Store(ctx.huaDb, home, config, undefined, ({ id, sha256, bytes, mime, purpose }) => {
     ctx.emit('hua/media/imported', { id, sha256, bytes, mime, purpose })
-  })
+  }, id => { ctx.emit('hua/media/restored', id) })
   ctx.inject(['ffmpeg'], scope => {
     scope.effect(() => {
       store.ffmpeg = scope.ffmpeg
