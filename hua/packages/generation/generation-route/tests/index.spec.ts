@@ -1,0 +1,147 @@
+import type { CredentialProvider, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
+import { ConnectionSelector, type ConnectionInput } from '@hua/connections'
+import { newConnectionId, newGenTaskId } from '@hua/ids'
+import type { HttpTransport } from '@hua/provider-callers'
+import { expect, it, vi } from 'vitest'
+import { createGenerationRouteResolver, type GenerationRouteResolver } from '../src/index.ts'
+
+const baseUrl = 'https://provider.test/v1'
+const endpoint = baseUrl + '/images/generations'
+const missing = { code: 'HUA_GEN_CONNECTION_MISSING' }
+
+function setup(overrides: Partial<ConnectionInput> = {}) {
+  const registry = new ConnectionSelector()
+  const record: ConnectionInput = {
+    id: newConnectionId(), kind: 'image', source: 'byok', upstream: 'test', format: 'test-images',
+    baseUrl, secretRef: 'IMAGE_KEY', models: ['image/test/demo'], weight: 1, enabled: true,
+    health: 'healthy', healthScore: 1, ...overrides,
+  }
+  const remove = registry.register(record)
+  const snapshot = registry.select({ kind: 'image', model: 'image/test/demo', source: record.source })
+  const lookup = vi.fn<CredentialProvider['resolve']>().mockResolvedValue({ source: 'keychain', value: 'mock-key' })
+  const send = vi.fn<HttpTransport['request']>().mockResolvedValue(new Response('ok'))
+  const lifetime = new AbortController()
+  const task = new AbortController()
+  const taskId = newGenTaskId()
+  const resolver: GenerationRouteResolver = createGenerationRouteResolver(
+    registry, { resolve: lookup }, { request: send }, lifetime.signal,
+  )
+  const resolve = () => resolver.resolve(snapshot, taskId, 'attempt-1', task.signal)
+  return { registry, record, remove, lookup, send, lifetime, task, taskId, resolve }
+}
+
+it('uses the pinned connection even when a higher-weight candidate appears and refreshes the key per operation', async () => {
+  const { registry, record, lookup, send, taskId, resolve } = setup()
+  registry.register({ ...record, id: newConnectionId(), weight: 10, secretRef: 'OTHER_KEY' })
+  const route = await resolve()
+  expect(route).toMatchObject({ connectionId: record.id, source: 'byok', format: record.format, baseUrl, taskId, submissionToken: 'attempt-1' })
+  expect(JSON.stringify(route)).not.toContain('mock-key')
+  expect(lookup).toHaveBeenCalledWith('IMAGE_KEY')
+  expect(send).not.toHaveBeenCalled()
+  const input = new Request(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+  const response = await route.transport.request(input, { redirect: 'follow' })
+  expect(await response.text()).toBe('ok')
+  const request = send.mock.calls[0]?.[0]
+  expect.assert(request instanceof Request)
+  expect(request.url).toBe(endpoint)
+  expect(request.redirect).toBe('error')
+  expect(request.headers.get('authorization')).toBe('Bearer mock-key')
+  expect(request.headers.get('content-type')).toBe('application/json')
+  expect(await request.text()).toBe('{}')
+  expect(input.headers.has('authorization')).toBe(false)
+  lookup.mockResolvedValue({ source: 'keychain', value: 'rotated' })
+  await (await resolve()).transport.request(endpoint)
+  const next = send.mock.calls[1]?.[0]
+  expect.assert(next instanceof Request)
+  expect(next.headers.get('authorization')).toBe('Bearer rotated')
+})
+
+it.each([undefined, { source: 'keychain', value: '' }, { source: 'keychain', value: 'bad\nkey' },
+  { source: 'env', value: 'mock-key' }, { source: 'file', value: 'mock-key' },
+])('rejects absent, malformed or non-keychain credentials (%j)', async result => {
+  const { lookup, send, resolve } = setup()
+  lookup.mockResolvedValue(result)
+  await expect(resolve()).rejects.toMatchObject(missing)
+  expect(lookup).toHaveBeenCalledOnce()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('keeps keychain failures out of the error chain', async () => {
+  const { lookup, resolve } = setup()
+  lookup.mockRejectedValue(new Error('mock-key'))
+  const result = resolve()
+  await expect(result).rejects.toMatchObject(missing)
+  await expect(result).rejects.not.toHaveProperty('cause')
+  await expect(result).rejects.not.toThrow('mock-key')
+})
+
+it.each([{ source: 'cloud' }, { baseUrl: 'http://provider.test' }, { baseUrl: 'https://provider.test/?query' },
+  { secretRef: 'invalid/ref' }] as const)('rejects unusable snapshots before lookup (%j)', async changes => {
+  const { lookup, resolve } = setup(changes)
+  await expect(resolve()).rejects.toMatchObject(missing)
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it('never reselects a replacement after deletion', async () => {
+  const { registry, record, remove, lookup, resolve } = setup()
+  remove()
+  registry.register({ ...record, id: newConnectionId() })
+  await expect(resolve()).rejects.toMatchObject(missing)
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it.each([{ source: 'cloud' }, { enabled: false }, { baseUrl: 'https://other.test' }, { format: 'other' },
+  { secretRef: 'OTHER_KEY' }, { upstream: 'other' }, { kind: 'audio' }] as const)('rejects changed bindings (%j)', async changes => {
+  const { registry, record, lookup, resolve } = setup()
+  registry.replace({ ...record, ...changes })
+  await expect(resolve()).rejects.toMatchObject(missing)
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it('detects deletion during a pending keychain read and after route resolution', async () => {
+  const first = setup()
+  const pending = first.resolve()
+  first.remove()
+  await expect(pending).rejects.toMatchObject(missing)
+  const second = setup()
+  const route = await second.resolve()
+  second.remove()
+  await expect(route.transport.request(endpoint)).rejects.toMatchObject(missing)
+  expect(second.send).not.toHaveBeenCalled()
+})
+
+it.each(['https://other.test/v1/image', baseUrl + '2/image', baseUrl + '/../image'])('blocks credential forwarding to %s', async url => {
+  const { resolve, send } = setup()
+  const route = await resolve()
+  await expect(route.transport.request(url)).rejects.toMatchObject(missing)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('stops before keychain access if already cancelled', async () => {
+  const { task, lookup, resolve } = setup()
+  task.abort()
+  await expect(resolve()).rejects.toBe(task.signal.reason)
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it('cancels immediately while the credential store is locked', async () => {
+  const { task, lookup, resolve } = setup()
+  const locked = Promise.withResolvers<ResolvedCredential>()
+  lookup.mockReturnValue(locked.promise)
+  const pending = resolve()
+  task.abort()
+  await expect(pending).rejects.toBe(task.signal.reason)
+  locked.reject(new Error('late failure'))
+})
+
+it.each(['task', 'lifetime'] as const)('aborts transport and prevents further requests on %s cancellation', async owner => {
+  const fixture = setup()
+  const route = await fixture.resolve()
+  await route.transport.request(endpoint, { signal: new AbortController().signal })
+  const signal = fixture.send.mock.calls[0]?.[1]?.signal
+  expect(signal?.aborted).toBe(false)
+  fixture[owner].abort()
+  expect(signal?.aborted).toBe(true)
+  await expect(route.transport.request(endpoint)).rejects.toBe(fixture[owner].signal.reason)
+  expect(fixture.send).toHaveBeenCalledOnce()
+})
