@@ -23,6 +23,7 @@
     {
       "path": "packages/canvas/canvas-yjs"
     },
+    { "path": "packages/canvas/flows" },
     {
       "path": "packages/foundation/hello"
     },
