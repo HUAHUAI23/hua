@@ -8,7 +8,8 @@ import Schema from '@deepseek-ai/schemastery'
 import type { SqliteSession } from '@hua/db'
 import { isUuidV7, uuidv7 } from '@hua/ids'
 import { migrations } from './migrations.ts'
-import type { Collection, CollectionId, EntryId, ImportRequest, ImportResult, Knowledge } from './types.ts'
+import { keywords, rank } from './search.ts'
+import type { Collection, CollectionId, EntryId, ImportRequest, ImportResult, Knowledge, SearchHit, SearchRequest } from './types.ts'
 
 export type * from './types.ts'
 
@@ -113,6 +114,33 @@ export class KnowledgeController extends TypertRemoteService implements Knowledg
       const entryId = brandString<EntryId>(source ? String(source.id) : uuidv7())
       db.writeSyncable('knowledge_entries', { id: entryId, collection_id: collectionId, kind, name, body, sha256 })
       return { entryId, status: source ? 'updated' : 'created' }
+    })
+  }
+
+  /** Search the complete collection unless it exceeds the configured capacity. */
+  @Remote
+  search(request: SearchRequest): readonly SearchHit[] {
+    const { collectionId, query, topK, maxTokens } = request
+    if (query.length > 512 || !query.isWellFormed() || !Number.isSafeInteger(topK) || topK < 1 || topK > 32 ||
+        !Number.isSafeInteger(maxTokens) || maxTokens < 0 || maxTokens > 16_384) {
+      throw new KnowledgeError('HUA_KNOWLEDGE_INVALID', '请限定查询长度、返回片段数和 token 预算。')
+    }
+    const words = keywords(query)
+    if (words.length > 16 || words.some(word => word.length > 128)) {
+      throw new KnowledgeError('HUA_KNOWLEDGE_INVALID', '最多可查询 16 个关键词，每个关键词不超过 128 个字符。')
+    }
+    const { maxEntriesPerCollection } = this.limits
+    return this.ctx.huaDb.read(db => {
+      requireCollection(db, collectionId)
+      if (!words.length || !maxTokens) return []
+      const rows = db.all(`SELECT id, name, body FROM knowledge_entries WHERE collection_id = ?
+        AND deleted_at IS NULL LIMIT ?`, [collectionId, maxEntriesPerCollection + 1])
+      if (rows.length > maxEntriesPerCollection) {
+        throw new KnowledgeError('HUA_KNOWLEDGE_LIMIT', '集合超过检索容量，请提高 maxEntriesPerCollection。')
+      }
+      return rank(rows.map(row => ({
+        entryId: brandString<EntryId>(String(row.id)), name: String(row.name), body: String(row.body),
+      })), words, topK, maxTokens)
     })
   }
 }

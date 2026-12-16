@@ -26,6 +26,23 @@ export interface ImportResult {
   readonly status: 'created' | 'updated' | 'unchanged'
 }
 
+/** Restricts retrieval to one collection and one shared text budget. */
+export interface SearchRequest {
+  readonly collectionId: CollectionId
+  readonly query: string
+  readonly topK: number
+  readonly maxTokens: number
+}
+
+/** One ranked excerpt. A token is budgeted for each UTF-8 byte of text. */
+export interface SearchHit {
+  readonly entryId: EntryId
+  readonly name: string
+  readonly text: string
+  readonly tokenCount: number
+  readonly score: number
+}
+
 /** Synchronous local knowledge operations. */
 export interface Knowledge {
   /** Find or create a collection by its trimmed name. */
@@ -34,4 +51,6 @@ export interface Knowledge {
   listCollections(): readonly Collection[]
   /** Import one source atomically with its backup record. */
   importEntry(request: ImportRequest): ImportResult
+  /** Return up to topK excerpts within the shared text budget. */
+  search(request: SearchRequest): readonly SearchHit[]
 }

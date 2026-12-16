@@ -64,3 +64,46 @@ it('rejects paths, binary data, blank and oversized text before writing', async 
   }
   expect(database.read(db => db.all('SELECT id FROM knowledge_entries'))).toEqual([])
 })
+
+it('ranks distinct body and title matches within the requested collection', async () => {
+  const { service, collectionId } = await fixture()
+  const other = service.createCollection('其他').id
+  const add = (name: string, text: string, id = collectionId) =>
+    service.importEntry({ collectionId: id, kind: 'text', name, text }).entryId
+  const weaker = add('草稿', 'snow')
+  const stronger = add('Snow 山谷', '前文 '.repeat(400) + 'SNOW 山谷 夜景')
+  add('snow 山谷', 'snow 山谷', other)
+  add('无关', '柏树')
+  const request = { collectionId, query: 'snow 山谷 snow', topK: 2, maxTokens: 100 }
+  const hits = service.search(request)
+  expect(hits.map(hit => hit.entryId)).toEqual([stronger, weaker])
+  expect(hits[0]?.text).toBe('SNOW 山谷 夜景')
+  expect(service.search({ ...request, topK: 1 })).toEqual(hits.slice(0, 1))
+  expect(service.search({ ...request, query: '"*()' })).toEqual([])
+})
+
+it('shares one byte-based token budget across ranked excerpts and clips at Unicode boundaries', async () => {
+  const { service, collectionId } = await fixture()
+  const add = (name: string, text: string) => service.importEntry({ collectionId, kind: 'text', name, text })
+  add('主景 雪', '雪景')
+  add('远景', '雪🌨天气')
+  const request = { collectionId, query: '雪', topK: 2, maxTokens: 12 }
+  const hits = service.search(request)
+  expect(hits.map(hit => [hit.text, hit.tokenCount])).toEqual([['雪景', 6], ['雪', 3]])
+  expect(hits.reduce((sum, hit) => sum + hit.tokenCount, 0)).toBeLessThanOrEqual(request.maxTokens)
+  expect(service.search({ ...request, maxTokens: 2 })).toEqual([])
+  expect(service.search({ ...request, maxTokens: 0 })).toEqual([])
+  expect(() => service.search({ ...request, maxTokens: -1 })).toThrow(plugin.KnowledgeError)
+})
+
+it('returns updated text and skips entries tombstoned by a syncable write', async () => {
+  const { service, collectionId, database } = await fixture()
+  const input = { collectionId, kind: 'text', name: '片段', text: '旧稿' } as const
+  const { entryId } = service.importEntry(input)
+  service.importEntry({ ...input, text: '新稿' })
+  const request = { collectionId, query: '新稿', topK: 1, maxTokens: 24 }
+  expect(service.search({ ...request, query: '旧稿' })).toEqual([])
+  expect(service.search(request)[0]?.entryId).toBe(entryId)
+  database.transaction(db => db.writeSyncable('knowledge_entries', { id: entryId, deleted: true }))
+  expect(service.search(request)).toEqual([])
+})
