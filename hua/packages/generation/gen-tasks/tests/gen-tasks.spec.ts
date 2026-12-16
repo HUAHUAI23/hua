@@ -1,3 +1,5 @@
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -5,8 +7,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
-import { newGenTaskId } from '@hua/ids'
-import { TaskOriginSchema } from '@hua/contracts'
+import { newConnectionId, newGenTaskId } from '@hua/ids'
+import { ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
 import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
@@ -236,20 +238,25 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(next.id)?.status).toBe('queued')
   })
 
+  const video = ModelKeySchema.parse('video/test/demo')
+  const videoBinding = { ...binding, kind: 'video', models: [video] } as const
+
   async function remote(caller: Partial<ModelCaller>, overrides: Partial<GenTaskDependencies> = {}) {
     const { deps, media, env } = await fixture()
     vi.useFakeTimers({ now: 1000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     let token = 0
-    const selectConnection = vi.fn(deps.selectConnection)
+    const selectConnection = vi.fn(() => videoBinding)
     const resolveRoute = vi.fn(deps.resolveRoute)
     const submit = vi.fn(async () => ({ status: 'running' as const, providerTaskId: 'remote' }))
     const { service, jobs, updateProgress } = withJobs({
       ...deps, now: () => Date.now(), config: { pollBackoffMs: [10, 20], defaultDeadlineMs: 100 },
       createToken: () => String(++token), selectConnection, resolveRoute, submit,
-      resolveCaller: () => ({ ...deps.resolveCaller('fake', model), ...caller }),
+      validate: draft => ({ ...validate(draft), kind: 'video', mode: 'async' }),
+      listConnections: () => [videoBinding],
+      resolveCaller: () => ({ ...deps.resolveCaller('fake', video), key: video, ...caller }),
       ...overrides,
     })
-    const input = agentInput('one')
+    const input = { ...agentInput('one'), draft: { model: video } }
     const { id } = service.create(input)
     service.attachJob(id, input.origin.initiator.sessionId)
     await vi.advanceTimersByTimeAsync(0)
@@ -342,7 +349,7 @@ describe('@hua/gen-tasks', () => {
     const { service, id, submit, selectConnection, resolveRoute } = await remote({})
     service.dispose()
     const restart = new GenTasksService({
-      ...service.dependencies, listConnections: () => [{ ...binding, source: 'cloud' }],
+      ...service.dependencies, listConnections: () => [{ ...videoBinding, source: 'cloud' }],
     })
     await vi.advanceTimersByTimeAsync(0)
     expect(restart.get(id)).toMatchObject({ status: 'failed', source: 'byok', connectionId, errorCode: 'HUA_GEN_CONNECTION_MISSING' })
@@ -413,6 +420,67 @@ describe('@hua/gen-tasks', () => {
     }
   }, 15_000)
 
+  it('limits concurrent video polls globally and per connection while skipping a saturated connection', async () => {
+    const second = newConnectionId()
+    const third = newConnectionId()
+    const bindings = [connectionId, connectionId, second, third]
+    const gates = bindings.map(() => Promise.withResolvers<ProviderPoll>())
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>((_task, route) => gates[Number(route.submissionToken) - 1]!.promise)
+    let index = 0
+    const { service } = await remote({ poll }, {
+      config: { globalConcurrency: 2, perConnectionConcurrency: 1, pollBackoffMs: [10, 20] },
+      selectConnection: () => ({ ...videoBinding, id: bindings[index++]! }),
+    })
+    for (const key of ['same', 'second', 'third']) {
+      service.create({ draft: { model: video }, origin, source: 'byok', idempotencyKey: key })
+    }
+    const calls = () => poll.mock.calls.map(([, route]) => route.connectionId)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(calls()).toEqual([connectionId, second])
+    gates[2]!.resolve({ status: 'running', providerTaskId: 'remote' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls()).toEqual([connectionId, second, third])
+    gates[0]!.reject(new GenerationError('transient', 'HUA_GEN_PROVIDER_RETRYABLE'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls()).toEqual([connectionId, second, third, connectionId])
+    service.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps the original video deadline while waiting for a poll slot and releases it on timeout', async () => {
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockReturnValue(new Promise<never>(() => {}))
+    const { service, id } = await remote({ poll }, {
+      config: { globalConcurrency: 1, defaultDeadlineMs: 50, pollBackoffMs: [10] },
+    })
+    const create = (idempotencyKey: string) => service.create({ draft: { model: video }, origin, source: 'byok', idempotencyKey })
+    const queued = create('queued')
+    await vi.advanceTimersByTimeAsync(20)
+    const later = create('later')
+    await vi.advanceTimersByTimeAsync(29)
+    expect(poll).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    for (const taskId of [id, queued.id]) {
+      expect(service.get(taskId)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', providerTaskId: 'remote' })
+    }
+    expect(poll.mock.calls.map(([, route]) => route.taskId)).toEqual([id, later.id])
+    service.dispose()
+  })
+
+  it('honors the initial video poll hint and clips a longer follow-up hint to the deadline', async () => {
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({ status: 'queued', providerTaskId: 'remote', retryAfterMs: 200 })
+    const { service, id } = await remote({ poll }, {
+      submit: async () => ({ status: 'running', providerTaskId: 'remote', retryAfterMs: 35 }),
+    })
+    expect(service.get(id)?.nextPollAt).toBe(1035)
+    await vi.advanceTimersByTimeAsync(34)
+    expect(poll).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(service.get(id)?.nextPollAt).toBe(1100)
+    await vi.advanceTimersByTimeAsync(65)
+    expect(poll).toHaveBeenCalledOnce()
+    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', providerTaskId: 'remote' })
+  })
+
   it('backs off on transient polls, respects longer hints and imports the result on the original route', async () => {
     const poll = vi.fn<NonNullable<ModelCaller['poll']>>()
       .mockRejectedValueOnce(new GenerationError('transient', 'HUA_GEN_PROVIDER_RETRYABLE'))
@@ -474,6 +542,7 @@ describe('@hua/gen-tasks', () => {
     pending.resolve({ status: 'failed', providerTaskId: 'remote' })
     await vi.advanceTimersByTimeAsync(100)
     expect(service.get(id)).toMatchObject({ status: 'cancelled', providerTaskId: 'remote' })
+    expect(service.get(id)?.errorDetail).toBeUndefined()
     expect(env.database.read(db => db.all('SELECT * FROM gen_task_deliveries'))).toHaveLength(1)
   })
 
@@ -528,7 +597,49 @@ describe('@hua/gen-tasks', () => {
     }
   })
 
-  it('continues polling when cancellation fails or is unsupported', async () => {
+  it('stops a local video poll without resolving another route when the caller lacks cancel', async () => {
+    const pending = Promise.withResolvers<ProviderPoll>()
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockReturnValue(pending.promise)
+    const { service, id, resolveRoute, jobs, env } = await remote({ poll })
+    await vi.advanceTimersByTimeAsync(10)
+    await service.cancel(id)
+    await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'killed' })
+    expect(poll.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    expect(resolveRoute).toHaveBeenCalledTimes(2)
+    pending.resolve({ status: 'running', providerTaskId: 'remote' })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(poll).toHaveBeenCalledOnce()
+    const cancelled = service.get(id)
+    expect(cancelled).toMatchObject({
+      status: 'cancelled', providerTaskId: 'remote', errorCode: 'HUA_TASK_CANCELLED',
+    })
+    expect(cancelled?.errorDetail).toContain('可能仍会计费')
+    expect(cancelled?.nextPollAt).toBeUndefined()
+    expect(env.database.read(db => db.all('SELECT * FROM gen_task_deliveries'))).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('removes a waiting poll when the provider only allows cancellation before generation starts', async () => {
+    const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockRejectedValue(new GenerationError('not queued', 'HUA_GEN_UNSUPPORTED'))
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockReturnValue(new Promise<never>(() => {}))
+    const { service, id } = await remote({ cancel, poll }, {
+      config: { globalConcurrency: 1, pollBackoffMs: [10] },
+    })
+    const waiting = service.create({ draft: { model: video }, origin, source: 'byok', idempotencyKey: 'waiting' })
+    await vi.advanceTimersByTimeAsync(10)
+    await service.cancel(waiting.id)
+    expect(cancel).toHaveBeenCalledWith(expect.objectContaining({ mode: 'async' }), expect.objectContaining({ taskId: waiting.id }))
+    const cancelled = service.get(waiting.id)
+    expect(cancelled?.status).toBe('cancelled')
+    expect(cancelled?.errorDetail).toContain('可能仍会计费')
+    cancel.mockResolvedValue(undefined)
+    await service.cancel(id)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(poll).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('continues polling when remote cancellation cannot be confirmed', async () => {
     const caller: Partial<ModelCaller> = {
       cancel: () => Promise.reject(new Error('unconfirmed')),
       poll: async () => ({ status: 'failed', providerTaskId: 'remote', errorCode: 'HUA_GEN_UNSUPPORTED' }),
@@ -537,7 +648,6 @@ describe('@hua/gen-tasks', () => {
     jobs[0]!.cancel()
     await vi.advanceTimersByTimeAsync(0)
     expect(updateProgress).toHaveBeenCalledWith('Cancellation unconfirmed')
-    Reflect.deleteProperty(caller, 'cancel')
     await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_CANCEL_UNCONFIRMED')
     expect(service.get(id)?.status).toBe('running')
     await vi.advanceTimersByTimeAsync(10)
@@ -591,6 +701,25 @@ describe('@hua/gen-tasks', () => {
     pending.resolve(media)
     await vi.advanceTimersByTimeAsync(100)
     expect(service.get(id)).toMatchObject({ status: 'cancelled', resources: [] })
+  })
+
+  it('cleans up an unfinished video download in MED without cancelling a completed provider task', async () => {
+    const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>()
+    const { service, id, store, env } = await remote({
+      cancel,
+      poll: async () => ({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ url: 'https://fake.invalid/video' }] }),
+    })
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array([1])) } })
+    vi.spyOn(store, 'importUrl').mockImplementation((_url, options) => store.importStream(stream, options))
+    await vi.advanceTimersByTimeAsync(10)
+    vi.useRealTimers()
+    const folder = join(env.home, 'tmp', 'media-imports')
+    await vi.waitFor(async () => { expect(await readdir(folder)).toHaveLength(1) })
+    await service.cancel(id)
+    await vi.waitFor(async () => { expect(await readdir(folder)).toEqual([]) })
+    expect(cancel).not.toHaveBeenCalled()
+    expect(service.get(id)).toMatchObject({ status: 'cancelled', errorCode: 'HUA_TASK_CANCELLED', resources: [] })
+    expect(env.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json)).toBeNull()
   })
 
   it('backs off download errors and only retries the persisted URL after exhaustion', async () => {
