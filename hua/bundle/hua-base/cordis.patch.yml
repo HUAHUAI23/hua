@@ -98,6 +98,9 @@
     - id: hua-generation-openai-images
       name: '@hua/generation-openai-images'
 
+    - id: hua-generation-volcengine-ark
+      name: '@hua/generation-volcengine-ark'
+
     - id: hua-generation-route
       name: '@hua/generation-route'
 
