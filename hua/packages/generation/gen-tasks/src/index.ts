@@ -101,6 +101,7 @@ export interface GenTasks {
   list(filter?: GenTaskFilter): readonly GenTask[]
   retry(id: GenTaskId, options?: { readonly confirmUnknown?: boolean }): GenTask
   cancel(id: GenTaskId): Promise<void>
+  /** Monitor a task for its initiating Session. Only an explicit kill requests task cancellation. */
   attachJob(id: GenTaskId, owner: SessionId): JobId
 }
 
@@ -303,14 +304,19 @@ export class GenTasksService implements GenTasks {
           })
         }
         const unsubscribe = this.subscribe(taskId, update)
-        this.#jobs.set(taskId, {
-          id: handle.id,
-          release: () => { if (!closed) finish({ status: 'failed', detail: 'Generation task monitoring stopped' }) },
-        })
+        const release = () => {
+          if (!closed) finish({ status: 'failed', detail: 'Generation task monitoring stopped' })
+        }
+        this.#jobs.set(taskId, { id: handle.id, release })
         update(task)
         return {
           done,
-          cancel: () => {
+          cancel: reason => {
+            // LocalJobRegistry awaits done on teardown, even during an outstanding explicit kill.
+            if (reason === 'owner disposed' || reason === 'jobs service disposed') {
+              release()
+              return
+            }
             if (closed || cancelling) return
             cancelling = true
             void this.cancel(taskId).catch(() => {

@@ -13,7 +13,7 @@ import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
 import { GenerationError } from '@hua/generation'
-import type { ModelCaller, ProviderPoll } from '@hua/provider-callers'
+import type { ModelCaller, ProviderPoll, ProviderStart } from '@hua/provider-callers'
 import type { ConnectionRoute, ValidatedGeneration } from '@hua/generation'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
 import * as genTasksPlugin from '../src/index.ts'
@@ -109,19 +109,25 @@ describe('@hua/gen-tasks', () => {
     service.dispose()
   })
 
-  it('enforces Session access and records cancellation through the Host job registry', async () => {
-    const { deps } = await fixture()
+  async function hostJobs(deps: GenTaskDependencies) {
     const input = agentInput('owner')
     const owner = input.origin.initiator.sessionId
-    const other = agentInput('other').origin.initiator.sessionId
     const ctx = new Context()
     const scope = ctx.plugin(() => {})
     const append = vi.fn<(event: string, payload: object) => void>()
     const agent = { id: owner, ctx: scope.ctx, session: { append } }
     ctx.provide('agents', { get: (id: string) => id === owner ? agent : undefined })
-    await ctx.plugin(LocalJobRegistry, {})
+    const registry = ctx.plugin(LocalJobRegistry, {})
+    await registry
     ctx.jobs.attachController('generation-test')
     const service = new GenTasksService({ ...deps, startJob: spec => ctx.jobs.start(spec) })
+    return { input, owner, ctx, scope, registry, service, append }
+  }
+
+  it('enforces Session access and records cancellation through the Host job registry', async () => {
+    const { deps } = await fixture()
+    const { input, owner, ctx, scope, service, append } = await hostJobs(deps)
+    const other = agentInput('other').origin.initiator.sessionId
     try {
       const { id } = service.create(input)
       const job = service.attachJob(id, owner)
@@ -134,6 +140,75 @@ describe('@hua/gen-tasks', () => {
       expect(append.mock.calls.map(([event]) => event)).toEqual(['job/registered', 'job/settled'])
       await scope.dispose()
       expect(ctx.jobs.list(owner)).toEqual([])
+    } finally {
+      service.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['owner', 'registry'])('releases the Job on %s disposal while an issued submission still awaits its receipt', async target => {
+    const receipt = Promise.withResolvers<ProviderStart>()
+    const submit = vi.fn(() => receipt.promise)
+    const { deps, env, media } = await fixture(submit)
+    const { input, owner, ctx, scope, registry, service } = await hostJobs(deps)
+    try {
+      const { id } = service.create(input)
+      service.attachJob(id, owner)
+      await vi.waitFor(() => { expect(submit).toHaveBeenCalledOnce() })
+      await (target === 'owner' ? scope : registry).dispose()
+      if (target === 'owner') expect(ctx.jobs.list(owner)).toEqual([])
+      expect(service.get(id)?.status).toBe('submitting')
+      receipt.resolve({ status: 'succeeded', outputs: [{ mediaObjectId: media.id }] })
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('succeeded') })
+      expect(env.database.read(db => db.all('SELECT session_id,state FROM gen_task_deliveries'))).toEqual([
+        { session_id: owner, state: 'pending' },
+      ])
+    } finally {
+      service.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  async function cancellableHost(cancel: NonNullable<ModelCaller['cancel']>) {
+    const { deps } = await fixture(async () => ({ status: 'running', providerTaskId: 'remote' }))
+    return hostJobs({
+      ...deps, resolveCaller: (format, key) => ({ ...deps.resolveCaller(format, key), cancel }),
+    })
+  }
+
+  it('keeps a cancellable remote task running when its owner detaches', async () => {
+    const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockResolvedValue(undefined)
+    const { input, owner, ctx, scope, service } = await cancellableHost(cancel)
+    try {
+      const { id } = service.create(input)
+      service.attachJob(id, owner)
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('running') })
+      await scope.dispose()
+      expect(ctx.jobs.list(owner)).toEqual([])
+      expect(cancel).not.toHaveBeenCalled()
+      expect(service.get(id)?.status).toBe('running')
+    } finally {
+      service.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('releases a stopping Job before the provider acknowledges an explicit kill', async () => {
+    const acknowledgement = Promise.withResolvers<undefined>()
+    const cancel = vi.fn(() => acknowledgement.promise)
+    const { input, owner, ctx, scope, service } = await cancellableHost(cancel)
+    try {
+      const { id } = service.create(input)
+      const job = service.attachJob(id, owner)
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('running') })
+      expect(ctx.jobs.kill(job, owner, 'user request')).toBe('requested')
+      await vi.waitFor(() => { expect(cancel).toHaveBeenCalledOnce() })
+      await scope.dispose()
+      expect(ctx.jobs.list(owner)).toEqual([])
+      expect(service.get(id)?.status).toBe('running')
+      acknowledgement.resolve(undefined)
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('cancelled') })
+      expect(cancel).toHaveBeenCalledOnce()
     } finally {
       service.dispose()
       await ctx.fiber.dispose()
