@@ -1,12 +1,15 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import * as childProcess from 'node:child_process'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError, QUIT_INSPECTION_DEADLINE_MS, type DesktopHostChannel } from '../src/host-process.ts'
 import { OperationJournal } from '../src/operation-journal.ts'
 import { readOperationHistory } from '../src/operation-history.ts'
 import { renderCrashReport } from '../src/crash-report.ts'
+import { createSafeStorageChannel } from '../src/safe-storage-channel.ts'
 
 vi.mock('node:child_process', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:child_process')>()
@@ -222,6 +225,31 @@ ${HTTP_HOST}`)
     const host = hostProcess(projectWithHost())
     await host.start()
     await expect(host.resolveDragResource('invalid')).rejects.toThrow('invalid IPC event')
+  })
+
+  it.each(['kwallet6', 'basic_text'] as const)('exchanges safeStorage requests over private Node IPC with %s', async (backend) => {
+    const fixture = pathToFileURL(join(import.meta.dirname, 'fixtures/safe-storage-host.ts'))
+    const runtime = projectWithHost(`import ${JSON.stringify(fixture.href)}`)
+    const storage = {
+      isEncryptionAvailable: () => true,
+      getSelectedStorageBackend: () => backend,
+      encryptString: vi.fn((value: string) => Buffer.from(value).reverse()),
+      decryptString: vi.fn((bytes: Buffer) => bytes.reverse().toString()),
+    }
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, {
+      channels: [createSafeStorageChannel(storage, 'linux')],
+      environment: {
+        NODE_OPTIONS: `--import=${pathToFileURL(createRequire(import.meta.url).resolve('tsx/esm')).href}`,
+        TSX_TSCONFIG_PATH: join(import.meta.dirname, '../../../tsconfig.base.json'),
+        TEST_KEYRING: backend,
+      },
+    })
+    hosts.push(host)
+    await host.start()
+    await host.stop(true)
+    const count = backend === 'kwallet6' ? 16 : 0
+    expect(storage.encryptString).toHaveBeenCalledTimes(count)
+    expect(storage.decryptString).toHaveBeenCalledTimes(count)
   })
 
   it('offers Host messages to attached channels before shell events and lets a channel reply or fail the Host', async () => {

@@ -337,6 +337,7 @@ vi.mock('../src/policy-test-auth.ts', () => ({ DesktopPolicyTestAuth: class {
 } }))
 
 vi.mock('electron', () => ({
+  safeStorage: { isEncryptionAvailable: () => false },
   app: harness.app,
   BrowserWindow: harness.FakeWindow,
   WebContentsView: harness.FakeView,
@@ -546,6 +547,21 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it('routes safeStorage probes only through the private Host process channel', async () => {
+    await readyForUpdate()
+    const child = { connected: true, send: vi.fn(() => true), kill: vi.fn(() => true) }
+    const host = { stopping: () => false, fail: vi.fn() }
+    const requestId = 'c254ab28-97c9-4382-95e6-2db9c66f98c8'
+    const type = 'hua-safe-storage'
+    const channels = harness.hosts[0]!.options.channels
+    expect(channels?.some(channel => channel.attach(child, host)({ type, requestId, request: { op: 'probe' } }))).toBe(true)
+    expect(child.send).toHaveBeenCalledWith({
+      type, requestId, result: { op: 'error', name: 'SafeStorageError', code: 'SAFE_STORAGE_UNAVAILABLE' },
+    }, expect.any(Function))
+    expect(harness.handlers.has(type)).toBe(false)
+    expect(harness.ipcOn).not.toHaveBeenCalledWith(type, expect.any(Function))
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()

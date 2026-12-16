@@ -54,6 +54,7 @@ vi.mock('../src/crash-report.ts', async importOriginal => ({
   pruneCrashReports: vi.fn(async () => {}),
 }))
 vi.mock('electron', () => ({
+  safeStorage: { isEncryptionAvailable: () => false },
   clipboard: { writeText: state.copy },
   app: {
     isPackaged: false,
