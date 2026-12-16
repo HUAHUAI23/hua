@@ -37,6 +37,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-brand', '@hua/ui-brand'],
     ['hua-prompt-presets', '@hua/prompt-presets'],
     ['hua-agent-kit', '@hua/agent-kit'],
+    ['hua-knowledge', '@hua/knowledge'],
     ['hua-tool-canvas', '@hua/tool-canvas'],
     ['hua-tool-media', '@hua/tool-media'],
     ['hua-generation', '@hua/generation'],

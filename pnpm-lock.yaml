@@ -1468,6 +1468,9 @@ importers:
       '@hua/hello':
         specifier: workspace:*
         version: link:../../packages/foundation/hello
+      '@hua/knowledge':
+        specifier: workspace:~
+        version: link:../../packages/agent/knowledge
       '@hua/media-store':
         specifier: workspace:^
         version: link:../../packages/media/media-store

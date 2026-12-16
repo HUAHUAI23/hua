@@ -117,7 +117,6 @@ export class KnowledgeController extends TypertRemoteService implements Knowledg
     })
   }
 
-  /** Search the complete collection unless it exceeds the configured capacity. */
   @Remote
   search(request: SearchRequest): readonly SearchHit[] {
     const { collectionId, query, topK, maxTokens } = request

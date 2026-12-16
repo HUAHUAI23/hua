@@ -92,6 +92,9 @@
     - id: hua-agent-kit
       name: '@hua/agent-kit'
 
+    - id: hua-knowledge
+      name: '@hua/knowledge'
+
     - id: hua-tool-canvas
       name: '@hua/tool-canvas'
 

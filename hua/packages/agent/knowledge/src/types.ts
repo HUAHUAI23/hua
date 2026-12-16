@@ -45,12 +45,24 @@ export interface SearchHit {
 
 /** Synchronous local knowledge operations. */
 export interface Knowledge {
-  /** Find or create a collection by its trimmed name. */
-  createCollection(name: string): Collection
-  /** Return live collections ordered by name. */
+  /**
+   * Find or create a collection by its trimmed name.
+   * @param input - requested collection name.
+   * @returns the collection and its persistent id.
+   */
+  createCollection(input: string): Collection
+  /** @returns live collections ordered by name. */
   listCollections(): readonly Collection[]
-  /** Import one source atomically with its backup record. */
+  /**
+   * Import one source atomically with its backup record.
+   * @param request - destination, source name and decoded text.
+   * @returns the entry id and whether the import wrote a revision.
+   */
   importEntry(request: ImportRequest): ImportResult
-  /** Return up to topK excerpts within the shared text budget. */
+  /**
+   * Search the active entries in one collection.
+   * @param request - collection, query and result limits.
+   * @returns up to topK ranked excerpts within the shared text budget.
+   */
   search(request: SearchRequest): readonly SearchHit[]
 }
