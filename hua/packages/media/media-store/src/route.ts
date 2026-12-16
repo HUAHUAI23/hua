@@ -34,9 +34,9 @@ async function serve(request: Request, store: MediaStore, derivatives: MediaDeri
   const query = url.searchParams
   const thumb = query.get('v') === 'thumb'
   const rev = query.get('rev')
-  if (thumb ? query.size !== (rev === null ? 1 : 2) || (rev !== null && rev !== THUMB_REV) : query.size !== 0) {
-    return missing()
-  }
+  if (query.size && !thumb) return missing()
+  if (rev !== null && rev !== THUMB_REV) return missing()
+  if (thumb && query.size !== (rev === null ? 1 : 2)) return missing()
   const object = store.get(id)
   if (!object) return missing()
   const image = thumb ? await derivatives.derive(id, { kind: 'thumb' }, request.signal) : undefined
@@ -57,7 +57,7 @@ async function serve(request: Request, store: MediaStore, derivatives: MediaDeri
   if (value !== null && (validator === null || validator === etag)) {
     range = parseRange(value, size)
     if (!range) {
-      headers.set('content-range', 'bytes */' + size)
+      headers.set('content-range', `bytes */${size}`)
       headers.set('content-length', '0')
       return new Response(null, { status: 416, headers })
     }

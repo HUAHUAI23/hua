@@ -53,7 +53,7 @@ it('forwards a Desktop video range through Host source checks and private Cookie
   const result = await forwardWebRequest(request, origin, cookie)
   expect(result.status).toBe(206)
   expect(result.headers.get('content-type')).toBe('video/mp4')
-  expect(result.headers.get('content-range')).toBe('bytes 4-11/' + data.length)
+  expect(result.headers.get('content-range')).toBe(`bytes 4-11/${data.length}`)
   expect(Buffer.from(await result.arrayBuffer())).toEqual(data.subarray(4, 12))
   expect((await fetch(origin + path)).status).toBe(401)
   expect((await get({ cookie: 'invalid' })).status).toBe(401)
@@ -99,10 +99,10 @@ it('streams one inclusive range, validates strong If-Range and omits HEAD bodies
       expect(cached.body).toBeNull()
       expect(cached.headers.get('etag')).toBe(tag)
     }
-    for (const range of ['bytes=-0', 'bytes=-', 'bytes=7-2', 'bytes=0-1,3-6', 'bytes=1.2-4', 'items=4-5', 'bytes=' + data.length + '-']) {
+    for (const range of ['bytes=-0', 'bytes=-', 'bytes=7-2', 'bytes=0-1,3-6', 'bytes=1.2-4', 'items=4-5', `bytes=${data.length}-`]) {
       const rejected = await get({ range }, method)
       expect(rejected.status).toBe(416)
-      expect(rejected.headers.get('content-range')).toBe('bytes */' + data.length)
+      expect(rejected.headers.get('content-range')).toBe(`bytes */${data.length}`)
       expect(await rejected.text()).toBe('')
     }
   }
@@ -148,5 +148,5 @@ it('aborts the bounded original read when the HTTP client stops consuming a rang
   expect(response.status).toBe(206)
   expect(open).toHaveBeenCalledWith(large.id, { start: 32, end: large.bytes - 1 }, expect.any(AbortSignal))
   await response.body?.cancel()
-  await vi.waitFor(() => expect(open.mock.calls[0]?.[2]?.aborted).toBe(true))
+  await vi.waitFor(() => { expect(open.mock.calls[0]?.[2]?.aborted).toBe(true) })
 })

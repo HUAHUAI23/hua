@@ -280,7 +280,7 @@ it('aborts the last subscriber, never publishes a failed video frame and retries
   const { store, bytes, database, home } = await fixture()
   const started = Promise.withResolvers<undefined>()
   const thumbnail = vi.fn((_path: string, signal: AbortSignal) => new Promise<Uint8Array>((_, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    signal.addEventListener('abort', () => { reject(new Error('frame extraction aborted')) }, { once: true })
     started.resolve(undefined)
   }))
   store.ffmpeg = {
@@ -312,7 +312,7 @@ it('aborts the last subscriber, never publishes a failed video frame and retries
 it('limits active frame extraction and advances the queue after a deadline', async () => {
   const { home, database, bytes } = await fixture()
   const thumbnail = vi.fn((_path: string, signal: AbortSignal) => new Promise<Uint8Array>((_, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    signal.addEventListener('abort', () => { reject(new Error('frame extraction aborted')) }, { once: true })
   }))
   const store = new Store(database, home, Config({ deriveConcurrency: 1, deriveTimeoutMs: 250 }), {
     async probe() {

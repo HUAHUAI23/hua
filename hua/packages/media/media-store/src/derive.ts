@@ -85,7 +85,7 @@ export class Derivatives implements MediaDerive {
     }
     job.consumers++
     const waiter = Promise.withResolvers<MediaDerivative>()
-    const cancel = () => waiter.reject(failed())
+    const cancel = () => { waiter.reject(failed()) }
     signal?.addEventListener('abort', cancel, { once: true })
     try {
       job.result.then(waiter.resolve, waiter.reject)
@@ -123,7 +123,7 @@ export class Derivatives implements MediaDerive {
       const hit = await cached(this.store, object, row.outputSha256, signal).catch(() => { throw failed() })
       if (hit) return { id, mediaId, ...hit }
     }
-    signal.throwIfAborted()
+    if (signal.aborted) throw failed()
     const now = Date.now()
     db.transaction(tx => tx.run(`INSERT INTO media_derivations
       (id,media_id,kind,params_hash,generator_version,status,created_at,updated_at)
