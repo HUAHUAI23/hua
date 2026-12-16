@@ -1,19 +1,30 @@
-/** Built-in public generation model catalog with safe merge, views, and Volcengine Ark specs. */
+/** Built-in public generation model catalog with safe merge, views, and built-in specs. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModelKey } from '@hua/contracts'
 import { ModelKeySchema } from '@hua/contracts'
-import type { ModelFrameSelector, ModelInfo, ModelParamField, ModelParamsUi, ModelSpec, ModelSpecView } from '@hua/generation'
+import type { ModelFrameSelector, ModelInfo, ModelParamField, ModelParamsUi, ModelSpec } from '@hua/generation'
 import { GenerationError } from '@hua/generation'
 import { z } from 'zod'
-import { VOLCENGINE_ARK_MODEL_SPECS, registerVolcengineArkModels } from './volcengine/index.ts'
+import { googleImageSpecs } from './google/images.ts'
+import { googleVideoSpecs } from './google/veo.ts'
+import { registerModels } from './register.ts'
+import { VOLCENGINE_ARK_MODEL_SPECS } from './volcengine/index.ts'
 
 export { filterFrameSelector, foldedFrameSelector, frameOptions, splitFrameSelector } from './frame.ts'
 export * from './volcengine/index.ts'
+export { GOOGLE_GENAI_FORMAT, type GoogleModelSpec } from './google/shared.ts'
+
+/** 内置 Google GenAI 生图和视频模型。 */
+export const GOOGLE_GENAI_MODEL_SPECS = [...googleImageSpecs, ...googleVideoSpecs] as const
+
+const builtInSpecs = [...VOLCENGINE_ARK_MODEL_SPECS, ...GOOGLE_GENAI_MODEL_SPECS]
 
 /** A catalog entry contains public metadata only. */
 export interface CatalogEntry extends ModelInfo {
   readonly version: number
+  /** 按计价档位列出的每张图片或每秒视频的参考单价。 */
+  readonly pricing: ModelInfo['pricing'] & { readonly unitPrices?: Readonly<Record<string, number>> }
 }
 
 const CatalogOptionSchema = z.strictObject({
@@ -74,7 +85,12 @@ export const CatalogEntrySchema = z.strictObject({
     currency: z.string().trim().min(1).max(12),
     billingMetric: z.enum(['image', 'duration_second', 'token']).optional(),
     tiers: z.array(z.string().trim().min(1).max(100)).max(64).optional(),
-  }),
+    unitPrices: z.record(z.string().min(1).max(100), z.number().positive()).optional(),
+  }).refine(({ unitPrices, tiers, billingMetric }) => unitPrices === undefined || (
+    billingMetric !== undefined && tiers !== undefined && tiers.length > 0
+    && Object.keys(unitPrices).length === tiers.length && new Set(tiers).size === tiers.length
+    && tiers.every(tier => Object.hasOwn(unitPrices, tier))
+  ), { message: 'Unit prices must match the declared pricing tiers' }),
   ui: CatalogParamsUiSchema.optional(),
   version: z.number().int().nonnegative(),
 })
@@ -141,7 +157,7 @@ export class ModelCatalog {
  * @returns Validated public {@link CatalogEntry}.
  */
 export function catalogEntryFromSpec(spec: ModelSpec, version = 1): CatalogEntry {
-  const view: ModelSpecView = {
+  const view = {
     key: spec.key,
     kind: spec.kind,
     displayName: spec.displayName,
@@ -150,6 +166,7 @@ export function catalogEntryFromSpec(spec: ModelSpec, version = 1): CatalogEntry
     capabilities: { ...spec.capabilities },
     pricing: {
       currency: spec.pricingProfile.currency,
+      ...('unitPrices' in spec.pricingProfile ? { unitPrices: spec.pricingProfile.unitPrices } : {}),
       ...(spec.pricingProfile.billingMetric === undefined ? {} : { billingMetric: spec.pricingProfile.billingMetric }),
       ...(spec.pricingProfile.tiers === undefined ? {} : { tiers: [...spec.pricingProfile.tiers] }),
     },
@@ -168,6 +185,7 @@ function toCatalogInput(entry: CatalogEntry): CatalogInput {
     capabilities: { ...entry.capabilities },
     pricing: {
       currency: entry.pricing.currency,
+      ...(entry.pricing.unitPrices === undefined ? {} : { unitPrices: { ...entry.pricing.unitPrices } }),
       ...(entry.pricing.billingMetric === undefined ? {} : { billingMetric: entry.pricing.billingMetric }),
       ...(entry.pricing.tiers === undefined ? {} : { tiers: [...entry.pricing.tiers] }),
     },
@@ -204,7 +222,7 @@ function toCatalogInput(entry: CatalogEntry): CatalogInput {
   }
 }
 
-/** Built-in public catalog entries: OpenAI GPT Image 1 plus Volcengine Ark Seedream and Seedance models. */
+/** Built-in public catalog entries: OpenAI GPT Image 1, Volcengine Ark and Google GenAI. */
 export const BUILT_IN_CATALOG: readonly CatalogInput[] = [
   {
     key: 'image/openai/gpt-image-1',
@@ -221,7 +239,7 @@ export const BUILT_IN_CATALOG: readonly CatalogInput[] = [
     pricing: { currency: 'USD' },
     version: 1,
   },
-  ...VOLCENGINE_ARK_MODEL_SPECS.map(spec => toCatalogInput(catalogEntryFromSpec(spec))),
+  ...builtInSpecs.map(spec => toCatalogInput(catalogEntryFromSpec(spec))),
 ]
 
 function cloneFrameSelector(frame: ModelFrameSelector): ModelFrameSelector {
@@ -267,6 +285,7 @@ function cloneEntry(entry: CatalogEntry): CatalogEntry {
     capabilities: { ...entry.capabilities },
     pricing: {
       currency: entry.pricing.currency,
+      ...(entry.pricing.unitPrices === undefined ? {} : { unitPrices: { ...entry.pricing.unitPrices } }),
       ...(entry.pricing.billingMetric === undefined ? {} : { billingMetric: entry.pricing.billingMetric }),
       ...(entry.pricing.tiers === undefined ? {} : { tiers: [...entry.pricing.tiers] }),
     },
@@ -315,6 +334,7 @@ function normalizeEntry(entry: z.output<typeof CatalogEntrySchema>): CatalogEntr
     capabilities,
     pricing: {
       currency: entry.pricing.currency,
+      ...(entry.pricing.unitPrices === undefined ? {} : { unitPrices: { ...entry.pricing.unitPrices } }),
       ...(entry.pricing.billingMetric === undefined ? {} : { billingMetric: entry.pricing.billingMetric }),
       ...(entry.pricing.tiers === undefined ? {} : { tiers: [...entry.pricing.tiers] }),
     },
@@ -349,7 +369,7 @@ declare module '@deepseek-ai/cordis' {
   interface Context { modelCatalog: ModelCatalog }
 }
 
-/** Install the built-in public catalog and register built-in Ark ModelSpecs when generation is loaded. */
+/** Install the built-in public catalog and register built-in ModelSpecs when generation is loaded. */
 export function apply(ctx: Context): void {
   const catalog = new ModelCatalog(BUILT_IN_CATALOG)
   ctx.effect(() => {
@@ -358,8 +378,8 @@ export function apply(ctx: Context): void {
   }, 'hua-model-catalog.lifecycle')
   ctx.inject(['generation'], scoped => {
     scoped.effect(
-      () => registerVolcengineArkModels(scoped.generation.models),
-      'hua-model-catalog.volcengine-ark-models',
+      () => registerModels(scoped.generation.models, builtInSpecs),
+      'hua-model-catalog.built-in-models',
     )
   })
 }

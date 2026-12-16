@@ -1,6 +1,7 @@
 /** Volcengine Ark built-in Seedream and Seedance ModelSpecs and registration helper. */
 
 import type { ModelRegistry, ModelSpec } from '@hua/generation'
+import { registerModels } from '../register.ts'
 import { VOLCENGINE_SEEDANCE_SPECS } from './seedance.ts'
 import { VOLCENGINE_SEEDREAM_SPECS } from './seedream.ts'
 
@@ -87,16 +88,5 @@ export const VOLCENGINE_ARK_MODEL_SPECS: readonly ModelSpec[] = [
  * @returns Disposer that removes the registered Volcengine Ark specs.
  */
 export function registerVolcengineArkModels(registry: ModelRegistry): () => void {
-  const disposers: Array<() => void> = []
-  try {
-    for (const spec of VOLCENGINE_ARK_MODEL_SPECS) {
-      disposers.push(registry.register(spec))
-    }
-  } catch (error) {
-    for (const dispose of disposers.reverse()) dispose()
-    throw error
-  }
-  return () => {
-    for (const dispose of disposers.reverse()) dispose()
-  }
+  return registerModels(registry, VOLCENGINE_ARK_MODEL_SPECS)
 }

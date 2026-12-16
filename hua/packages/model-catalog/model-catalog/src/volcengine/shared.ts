@@ -5,7 +5,6 @@ import {
   GenerationError,
   type CostEstimate,
   type GenerationKind,
-  type MediaInput,
   type PricingBillingMetric,
   type PricingInput,
   type PricingProfile,
@@ -31,7 +30,7 @@ export function volcengineModelKey(kind: GenerationKind, model: string): ModelKe
   return ModelKeySchema.parse(`${kind}/${VOLCENGINE_PROVIDER}/${model}`)
 }
 
-/** Runtime schema matching {@link MediaInput} inside persisted Volcengine task configs. */
+/** Runtime schema matching MediaInput inside persisted Volcengine task configs. */
 export const VolcengineMediaInputSchema = z.strictObject({
   mediaObjectId: MediaObjectIdSchema,
   kind: z.enum(['image', 'video', 'audio']),
@@ -43,24 +42,7 @@ export const VolcengineMediaInputSchema = z.strictObject({
   }).optional(),
 })
 
-/**
- * Normalize one validated media input by omitting empty optional properties.
- * @param input - Parsed media input entry.
- * @returns Clean {@link MediaInput} copy safe for persistence and caller replay.
- */
-export function normalizeMediaInput(input: z.output<typeof VolcengineMediaInputSchema>): MediaInput {
-  const { role, metadata, ...base } = input
-  const cleanMetadata = metadata === undefined ? undefined : {
-    ...(metadata.mimeType === undefined ? {} : { mimeType: metadata.mimeType }),
-    ...(metadata.hasAlpha === undefined ? {} : { hasAlpha: metadata.hasAlpha }),
-    ...(metadata.durationSeconds === undefined ? {} : { durationSeconds: metadata.durationSeconds }),
-  }
-  return {
-    ...base,
-    ...(role === undefined ? {} : { role }),
-    ...(cleanMetadata === undefined || Object.keys(cleanMetadata).length === 0 ? {} : { metadata: cleanMetadata }),
-  }
-}
+export { normalizeMediaInput } from '../media.ts'
 
 /**
  * Validate media item counts against minimum and maximum bounds.
