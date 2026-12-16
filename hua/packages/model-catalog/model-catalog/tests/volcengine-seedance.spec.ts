@@ -82,6 +82,19 @@ describe('Volcengine Ark Seedance ModelSpecs', () => {
       })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
       expect(() => service.validate({
         model: volcengineSeedance20Spec.key,
+        params: { prompt: '重复尾帧' },
+        media: [mediaItem('image', 'last_frame', 0), mediaItem('image', 'last_frame', 1)],
+      })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
+      expect(() => service.validate({
+        model: volcengineSeedance20Spec.key,
+        params: { prompt: '不支持服务档位', serviceTier: 'flex' },
+      })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+      expect(() => service.validate({
+        model: volcengineSeedance20Spec.key,
+        params: { prompt: '不支持固定镜头', cameraFixed: true },
+      })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+      expect(() => service.validate({
+        model: volcengineSeedance20Spec.key,
         params: { prompt: '无角色输入' },
         media: [mediaItem('image', 'input', 0)],
       })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
@@ -270,7 +283,7 @@ describe('Volcengine Ark Seedance ModelSpecs', () => {
         .toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
     }
 
-    // Single-video edit requires >= 4s video and durationSeconds = -1; extend allows explicit duration with video.
+    // Single-video edit requires >= 4s video, adaptive ratio, and durationSeconds = -1; extend allows explicit duration with video.
     expect(() => service.validate({
       model: v25,
       params: { prompt: '单视频编辑过短', omniReferenceTaskType: 'edit' },
@@ -278,8 +291,23 @@ describe('Volcengine Ark Seedance ModelSpecs', () => {
     })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
     expect(() => service.validate({
       model: v25,
+      params: { prompt: '编辑非adaptive比例', omniReferenceTaskType: 'edit', ratio: '16:9' },
+      media: [mediaItem('video', 'reference', 0, 10)],
+    })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    expect(() => service.validate({
+      model: v25,
       params: { prompt: '编辑指定时长', omniReferenceTaskType: 'edit', durationSeconds: 10 },
       media: [mediaItem('video', 'reference', 0, 10)],
+    })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    expect(() => service.validate({
+      model: v25,
+      params: { prompt: '单个音频超时' },
+      media: [mediaItem('audio', 'reference', 0, 31)],
+    })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    expect(() => service.validate({
+      model: v25,
+      params: { prompt: '视频总时长超30s' },
+      media: [mediaItem('video', 'reference', 0, 20), mediaItem('video', 'reference', 1, 15)],
     })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
     const extendValid = service.validate({
       model: v25,

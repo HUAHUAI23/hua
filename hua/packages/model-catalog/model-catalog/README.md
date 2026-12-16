@@ -1,9 +1,15 @@
 # @hua/model-catalog
 
-模型目录保存可公开展示的模型 key、能力、参数界面元数据和价格币种。目录输入通过严格的 zod schema 校验，重复 key 会被拒绝，公共视图不包含可执行函数或密钥。
+模型目录保存可公开展示的模型 key、能力上限、参数 UI 描述和价格元信息。目录输入通过严格的 zod schema 校验，重复 key 会被拒绝，公共视图不包含可执行函数或密钥。
 
-M1 随应用提供一个公开图片模型条目。后续远程目录合并与签名校验由 B8 的目录发布流程接入。
+内置目录与规格包含：
+
+- OpenAI：`image/openai/gpt-image-1`（目录条目）
+- 火山 Ark Seedream 图片 `ModelSpec` 与目录条目：`doubao-seedream-5-0-pro-260628`、`doubao-seedream-5-5-261028`
+- 火山 Ark Seedance 视频 `ModelSpec` 与目录条目：`doubao-seedance-2-0-260128`、`doubao-seedance-2-0-fast-260128`、`doubao-seedance-1-5-pro-251215`、`doubao-seedance-2-0-mini-260615`、`doubao-seedance-2-5-260628`、`doubao-seedance-2-5-flash-261115`
+
+当 Host 同时加载 `@hua/generation` 时，本插件会通过可选依赖将内置火山 Ark `ModelSpec` 注册到 `ctx.generation.models`，并在插件卸载时自动释放。
 
 ## 边界
 
-目录不发起网络请求，不读取钥匙串，不保存连接或任务状态。模型语义和校验逻辑属于 `@hua/generation`。
+目录与 `ModelSpec` 不发起网络请求，不读取钥匙串，不保存连接或任务状态。具体 HTTP 调用由各厂商 caller 插件负责。

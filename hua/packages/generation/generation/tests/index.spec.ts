@@ -172,6 +172,14 @@ describe('HuaGenerationService', () => {
 
     expect(() => service.validate({
       model: videoKey,
+      media: [
+        { mediaObjectId: mediaId, kind: 'image', role: 'last_frame' },
+        { mediaObjectId: secondId, kind: 'image', role: 'last_frame' },
+      ],
+    })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
+
+    expect(() => service.validate({
+      model: videoKey,
       media: [{ mediaObjectId: mediaId, kind: 'video', role: 'first_frame' }],
     })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
 

@@ -1,16 +1,51 @@
-/** Built-in public generation model catalog with safe merge and views. */
+/** Built-in public generation model catalog with safe merge, views, and Volcengine Ark specs. */
 
-import type { ModelInfo, ModelSpec, ModelSpecView } from '@hua/generation'
-import { GenerationError } from '@hua/generation'
+import type { Context } from '@deepseek-ai/cordis'
 import type { ModelKey } from '@hua/contracts'
 import { ModelKeySchema } from '@hua/contracts'
-import type { Context } from '@deepseek-ai/cordis'
+import type { ModelFrameSelector, ModelInfo, ModelParamField, ModelParamsUi, ModelSpec, ModelSpecView } from '@hua/generation'
+import { GenerationError } from '@hua/generation'
 import { z } from 'zod'
+import { VOLCENGINE_ARK_MODEL_SPECS, registerVolcengineArkModels } from './volcengine/index.ts'
+
+export { filterFrameSelector, foldedFrameSelector, frameOptions, splitFrameSelector } from './frame.ts'
+export * from './volcengine/index.ts'
 
 /** A catalog entry contains public metadata only. */
 export interface CatalogEntry extends ModelInfo {
   readonly version: number
 }
+
+const CatalogOptionSchema = z.strictObject({
+  label: z.string().trim().min(1).max(200),
+  value: z.string().trim().min(1).max(200),
+})
+
+const CatalogParamFieldSchema = z.strictObject({
+  key: z.string().trim().min(1).max(100),
+  label: z.string().trim().min(1).max(200),
+  kind: z.enum(['select', 'number', 'integer', 'boolean', 'slider', 'text']),
+  section: z.enum(['basic', 'advanced']),
+  defaultValue: z.union([z.string(), z.number().finite(), z.boolean()]).optional(),
+  min: z.number().finite().optional(),
+  max: z.number().finite().optional(),
+  step: z.number().finite().positive().optional(),
+  options: z.array(CatalogOptionSchema).max(128).optional(),
+})
+
+const CatalogFrameSelectorSchema = z.strictObject({
+  ratioKey: z.string().trim().min(1).max(100).optional(),
+  ratios: z.array(CatalogOptionSchema).max(64),
+  resolutionKey: z.string().trim().min(1).max(100),
+  resolutions: z.array(CatalogOptionSchema).max(64),
+  sizes: z.record(z.string(), z.record(z.string(), z.string().trim().min(1).max(64))).optional(),
+})
+
+const CatalogParamsUiSchema = z.strictObject({
+  defaults: z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean()])),
+  fields: z.array(CatalogParamFieldSchema).max(64),
+  frame: CatalogFrameSelectorSchema.optional(),
+})
 
 /** External catalog entry schema. Internal functions and credentials cannot enter this schema. */
 export const CatalogEntrySchema = z.strictObject({
@@ -23,15 +58,24 @@ export const CatalogEntrySchema = z.strictObject({
     maxInputImages: z.number().int().nonnegative().optional(),
     maxInputVideos: z.number().int().nonnegative().optional(),
     maxInputAudio: z.number().int().nonnegative().optional(),
+    maxReferenceImages: z.number().int().nonnegative().optional(),
+    maxReferenceVideos: z.number().int().nonnegative().optional(),
+    maxReferenceAudio: z.number().int().nonnegative().optional(),
     supportsFirstFrame: z.boolean().optional(),
     supportsLastFrame: z.boolean().optional(),
     supportsReferenceImages: z.boolean().optional(),
     supportsReferenceVideos: z.boolean().optional(),
     supportsReferenceAudio: z.boolean().optional(),
+    supportsLastFrameOutput: z.boolean().optional(),
     outputKind: z.enum(['image', 'video', 'audio']),
     maxOutputs: z.number().int().positive().optional(),
   }),
-  pricing: z.strictObject({ currency: z.string().trim().min(1).max(12) }),
+  pricing: z.strictObject({
+    currency: z.string().trim().min(1).max(12),
+    billingMetric: z.enum(['image', 'duration_second', 'token']).optional(),
+    tiers: z.array(z.string().trim().min(1).max(100)).max(64).optional(),
+  }),
+  ui: CatalogParamsUiSchema.optional(),
   version: z.number().int().nonnegative(),
 })
 
@@ -90,35 +134,130 @@ export class ModelCatalog {
   clear(): void { this.#entries.clear() }
 }
 
-/** One public image model used by the M1 catalog and adapter examples. */
-export const BUILT_IN_CATALOG: readonly CatalogInput[] = [{
-  key: 'image/openai/gpt-image-1',
-  kind: 'image',
-  displayName: 'GPT image 1',
-  description: 'OpenAI image generation model.',
-  apiFormats: ['openai-images'],
-  capabilities: {
-    outputKind: 'image',
-    maxInputImages: 1,
-    supportsReferenceImages: true,
-    maxOutputs: 1,
-  },
-  pricing: { currency: 'USD' },
-  version: 1,
-}]
-
-/** Convert a ModelSpec view to a catalog entry without retaining executable fields. */
+/**
+ * Convert a ModelSpec view to a catalog entry without retaining executable fields.
+ * @param spec - ModelSpec whose public metadata should be published.
+ * @param version - Monotonic catalog entry version (defaults to 1).
+ * @returns Validated public {@link CatalogEntry}.
+ */
 export function catalogEntryFromSpec(spec: ModelSpec, version = 1): CatalogEntry {
   const view: ModelSpecView = {
     key: spec.key,
     kind: spec.kind,
     displayName: spec.displayName,
     ...(spec.description === undefined ? {} : { description: spec.description }),
-    apiFormats: spec.apiFormats ?? [],
-    capabilities: spec.capabilities,
-    pricing: { currency: spec.pricingProfile.currency },
+    apiFormats: [...(spec.apiFormats ?? [])],
+    capabilities: { ...spec.capabilities },
+    pricing: {
+      currency: spec.pricingProfile.currency,
+      ...(spec.pricingProfile.billingMetric === undefined ? {} : { billingMetric: spec.pricingProfile.billingMetric }),
+      ...(spec.pricingProfile.tiers === undefined ? {} : { tiers: [...spec.pricingProfile.tiers] }),
+    },
+    ...(spec.ui === undefined ? {} : { ui: cloneParamsUi(spec.ui) }),
   }
   return normalizeEntry(CatalogEntrySchema.parse({ ...view, version }))
+}
+
+function toCatalogInput(entry: CatalogEntry): CatalogInput {
+  return {
+    key: String(entry.key),
+    kind: entry.kind,
+    displayName: entry.displayName,
+    ...(entry.description === undefined ? {} : { description: entry.description }),
+    apiFormats: [...entry.apiFormats],
+    capabilities: { ...entry.capabilities },
+    pricing: {
+      currency: entry.pricing.currency,
+      ...(entry.pricing.billingMetric === undefined ? {} : { billingMetric: entry.pricing.billingMetric }),
+      ...(entry.pricing.tiers === undefined ? {} : { tiers: [...entry.pricing.tiers] }),
+    },
+    ...(entry.ui === undefined ? {} : {
+      ui: {
+        defaults: { ...entry.ui.defaults },
+        fields: entry.ui.fields.map(field => ({
+          key: field.key,
+          label: field.label,
+          kind: field.kind,
+          section: field.section,
+          ...(field.defaultValue === undefined ? {} : { defaultValue: field.defaultValue }),
+          ...(field.min === undefined ? {} : { min: field.min }),
+          ...(field.max === undefined ? {} : { max: field.max }),
+          ...(field.step === undefined ? {} : { step: field.step }),
+          ...(field.options === undefined ? {} : { options: field.options.map(option => ({ ...option })) }),
+        })),
+        ...(entry.ui.frame === undefined ? {} : {
+          frame: {
+            ...(entry.ui.frame.ratioKey === undefined ? {} : { ratioKey: entry.ui.frame.ratioKey }),
+            ratios: entry.ui.frame.ratios.map(option => ({ ...option })),
+            resolutionKey: entry.ui.frame.resolutionKey,
+            resolutions: entry.ui.frame.resolutions.map(option => ({ ...option })),
+            ...(entry.ui.frame.sizes === undefined ? {} : {
+              sizes: Object.fromEntries(
+                Object.entries(entry.ui.frame.sizes).map(([resolution, row]) => [resolution, { ...row }]),
+              ),
+            }),
+          },
+        }),
+      },
+    }),
+    version: entry.version,
+  }
+}
+
+/** Built-in public catalog entries: OpenAI GPT Image 1 plus Volcengine Ark Seedream and Seedance models. */
+export const BUILT_IN_CATALOG: readonly CatalogInput[] = [
+  {
+    key: 'image/openai/gpt-image-1',
+    kind: 'image',
+    displayName: 'GPT image 1',
+    description: 'OpenAI image generation model.',
+    apiFormats: ['openai-images'],
+    capabilities: {
+      outputKind: 'image',
+      maxInputImages: 1,
+      supportsReferenceImages: true,
+      maxOutputs: 1,
+    },
+    pricing: { currency: 'USD' },
+    version: 1,
+  },
+  ...VOLCENGINE_ARK_MODEL_SPECS.map(spec => toCatalogInput(catalogEntryFromSpec(spec))),
+]
+
+function cloneFrameSelector(frame: ModelFrameSelector): ModelFrameSelector {
+  return {
+    ...(frame.ratioKey === undefined ? {} : { ratioKey: frame.ratioKey }),
+    ratios: frame.ratios.map(option => ({ ...option })),
+    resolutionKey: frame.resolutionKey,
+    resolutions: frame.resolutions.map(option => ({ ...option })),
+    ...(frame.sizes === undefined ? {} : {
+      sizes: Object.fromEntries(
+        Object.entries(frame.sizes).map(([resolution, row]) => [resolution, { ...row }]),
+      ),
+    }),
+  }
+}
+
+function cloneParamField(field: ModelParamField): ModelParamField {
+  return {
+    key: field.key,
+    label: field.label,
+    kind: field.kind,
+    section: field.section,
+    ...(field.defaultValue === undefined ? {} : { defaultValue: field.defaultValue }),
+    ...(field.min === undefined ? {} : { min: field.min }),
+    ...(field.max === undefined ? {} : { max: field.max }),
+    ...(field.step === undefined ? {} : { step: field.step }),
+    ...(field.options === undefined ? {} : { options: field.options.map(option => ({ ...option })) }),
+  }
+}
+
+function cloneParamsUi(ui: ModelParamsUi): ModelParamsUi {
+  return {
+    defaults: { ...ui.defaults },
+    fields: ui.fields.map(cloneParamField),
+    ...(ui.frame === undefined ? {} : { frame: cloneFrameSelector(ui.frame) }),
+  }
 }
 
 function cloneEntry(entry: CatalogEntry): CatalogEntry {
@@ -126,7 +265,42 @@ function cloneEntry(entry: CatalogEntry): CatalogEntry {
     ...entry,
     apiFormats: [...entry.apiFormats],
     capabilities: { ...entry.capabilities },
-    pricing: { ...entry.pricing },
+    pricing: {
+      currency: entry.pricing.currency,
+      ...(entry.pricing.billingMetric === undefined ? {} : { billingMetric: entry.pricing.billingMetric }),
+      ...(entry.pricing.tiers === undefined ? {} : { tiers: [...entry.pricing.tiers] }),
+    },
+    ...(entry.ui === undefined ? {} : { ui: cloneParamsUi(entry.ui) }),
+  }
+}
+
+function normalizeUi(input: z.output<typeof CatalogParamsUiSchema>): ModelParamsUi {
+  return {
+    defaults: { ...input.defaults },
+    fields: input.fields.map(field => ({
+      key: field.key,
+      label: field.label,
+      kind: field.kind,
+      section: field.section,
+      ...(field.defaultValue === undefined ? {} : { defaultValue: field.defaultValue }),
+      ...(field.min === undefined ? {} : { min: field.min }),
+      ...(field.max === undefined ? {} : { max: field.max }),
+      ...(field.step === undefined ? {} : { step: field.step }),
+      ...(field.options === undefined ? {} : { options: field.options.map(option => ({ ...option })) }),
+    })),
+    ...(input.frame === undefined ? {} : {
+      frame: {
+        ...(input.frame.ratioKey === undefined ? {} : { ratioKey: input.frame.ratioKey }),
+        ratios: input.frame.ratios.map(option => ({ ...option })),
+        resolutionKey: input.frame.resolutionKey,
+        resolutions: input.frame.resolutions.map(option => ({ ...option })),
+        ...(input.frame.sizes === undefined ? {} : {
+          sizes: Object.fromEntries(
+            Object.entries(input.frame.sizes).map(([resolution, row]) => [resolution, { ...row }]),
+          ),
+        }),
+      },
+    }),
   }
 }
 
@@ -139,7 +313,12 @@ function normalizeEntry(entry: z.output<typeof CatalogEntrySchema>): CatalogEntr
     ...(entry.description === undefined ? {} : { description: entry.description }),
     apiFormats: [...entry.apiFormats],
     capabilities,
-    pricing: { ...entry.pricing },
+    pricing: {
+      currency: entry.pricing.currency,
+      ...(entry.pricing.billingMetric === undefined ? {} : { billingMetric: entry.pricing.billingMetric }),
+      ...(entry.pricing.tiers === undefined ? {} : { tiers: [...entry.pricing.tiers] }),
+    },
+    ...(entry.ui === undefined ? {} : { ui: normalizeUi(entry.ui) }),
     version: entry.version,
   }
 }
@@ -150,11 +329,15 @@ function normalizeCapabilities(input: z.output<typeof CatalogEntrySchema>['capab
     ...(input.maxInputImages === undefined ? {} : { maxInputImages: input.maxInputImages }),
     ...(input.maxInputVideos === undefined ? {} : { maxInputVideos: input.maxInputVideos }),
     ...(input.maxInputAudio === undefined ? {} : { maxInputAudio: input.maxInputAudio }),
+    ...(input.maxReferenceImages === undefined ? {} : { maxReferenceImages: input.maxReferenceImages }),
+    ...(input.maxReferenceVideos === undefined ? {} : { maxReferenceVideos: input.maxReferenceVideos }),
+    ...(input.maxReferenceAudio === undefined ? {} : { maxReferenceAudio: input.maxReferenceAudio }),
     ...(input.supportsFirstFrame === undefined ? {} : { supportsFirstFrame: input.supportsFirstFrame }),
     ...(input.supportsLastFrame === undefined ? {} : { supportsLastFrame: input.supportsLastFrame }),
     ...(input.supportsReferenceImages === undefined ? {} : { supportsReferenceImages: input.supportsReferenceImages }),
     ...(input.supportsReferenceVideos === undefined ? {} : { supportsReferenceVideos: input.supportsReferenceVideos }),
     ...(input.supportsReferenceAudio === undefined ? {} : { supportsReferenceAudio: input.supportsReferenceAudio }),
+    ...(input.supportsLastFrameOutput === undefined ? {} : { supportsLastFrameOutput: input.supportsLastFrameOutput }),
     ...(input.maxOutputs === undefined ? {} : { maxOutputs: input.maxOutputs }),
   }
 }
@@ -166,11 +349,17 @@ declare module '@deepseek-ai/cordis' {
   interface Context { modelCatalog: ModelCatalog }
 }
 
-/** Install the built-in public catalog. */
+/** Install the built-in public catalog and register built-in Ark ModelSpecs when generation is loaded. */
 export function apply(ctx: Context): void {
   const catalog = new ModelCatalog(BUILT_IN_CATALOG)
   ctx.effect(() => {
     ctx.provide('modelCatalog', catalog)
     return () => { catalog.clear() }
   }, 'hua-model-catalog.lifecycle')
+  ctx.inject(['generation'], scoped => {
+    scoped.effect(
+      () => registerVolcengineArkModels(scoped.generation.models),
+      'hua-model-catalog.volcengine-ark-models',
+    )
+  })
 }
