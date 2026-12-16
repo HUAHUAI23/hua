@@ -144,7 +144,7 @@ describe('@hua/gen-tasks', () => {
     const { id } = service.create(input)
     service.attachJob(id, input.origin.initiator.sessionId)
     await vi.advanceTimersByTimeAsync(0)
-    return { service, id, jobs, updateProgress, selectConnection, resolveRoute, submit, media, env }
+    return { service, id, jobs, updateProgress, selectConnection, resolveRoute, submit, media, env, store: deps.mediaStore }
   }
 
   it('backs off on transient polls, respects longer hints and imports the result on the original route', async () => {
@@ -258,6 +258,58 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(id)?.status).toBe('running')
     await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'failed' })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cancels during result import and discards a late import after the remote task finished', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<GenTaskDependencies['mediaStore']['importUrl']>>>()
+    const { service, id, jobs, media, store } = await remote({
+      poll: async () => ({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ url: 'https://fake.invalid/image' }] }),
+    })
+    const download = vi.spyOn(store, 'importUrl').mockReturnValue(pending.promise)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(service.get(id)?.status).toBe('downloading')
+    jobs[0]!.cancel()
+    await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'killed' })
+    expect(download.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    pending.resolve(media)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(service.get(id)).toMatchObject({ status: 'cancelled', resources: [] })
+  })
+
+  it('backs off download errors and only retries the persisted URL after exhaustion', async () => {
+    const { service, id, submit, media, store } = await remote({
+      poll: async () => ({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ url: 'https://fake.invalid/image' }] }),
+    })
+    const download = vi.spyOn(store, 'importUrl').mockRejectedValue(new Error('interrupted'))
+    await vi.advanceTimersByTimeAsync(60)
+    expect(download).toHaveBeenCalledTimes(4)
+    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED' })
+    download.mockResolvedValue(media)
+    service.retry(id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.get(id)).toMatchObject({ status: 'succeeded', attempt: 1 })
+    expect(submit).toHaveBeenCalledOnce()
+  })
+
+  it('stops download retries when the signed URL expires', async () => {
+    const { service, id, store } = await remote({
+      poll: async () => ({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ url: 'https://fake.invalid/image', expiresAt: 1015 }] }),
+    })
+    const download = vi.spyOn(store, 'importUrl').mockRejectedValue(new Error('interrupted'))
+    await vi.advanceTimersByTimeAsync(15)
+    expect(download).toHaveBeenCalledOnce()
+    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED' })
+  })
+
+  it('stages inline image results through MED before persisting the download record', async () => {
+    const bytes = await sharp({ create: { width: 3, height: 3, channels: 3, background: 'blue' } }).png().toBuffer()
+    const { service, env } = await fixture(async () => ({ status: 'succeeded', outputs: [{ url: 'data:image/png;base64,' + bytes.toString('base64') }] }))
+    env.database.transaction(db => {
+      db.exec("CREATE TRIGGER no_inline BEFORE UPDATE ON gen_tasks WHEN NEW.provider_result_json LIKE '%base64%' BEGIN SELECT RAISE(ABORT,'inline'); END")
+    })
+    const { id } = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'inline' })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('succeeded') })
+    expect(service.get(id)?.resources).toHaveLength(1)
   })
 
   it('applies migrations, reopens the database, and imports synchronous output with an atomic resource reference', async () => {

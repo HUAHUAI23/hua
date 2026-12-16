@@ -1,3 +1,4 @@
+import { ReadableStream } from 'node:stream/web'
 import { randomUUID } from 'node:crypto'
 import Schema from '@deepseek-ai/schemastery'
 import { Context } from '@deepseek-ai/cordis'
@@ -13,7 +14,7 @@ import { GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSc
 import type { MediaObjectId } from '@hua/ids'
 import type { ConnectionSource, ModelCaller, ProviderOutput, ProviderPoll, ProviderStart } from '@hua/provider-callers'
 import type { HuaDb, SqliteSession } from '@hua/db'
-import type { MediaStoreHost } from '@hua/media-store'
+import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
 
 /** Stable errors exposed by the generation-task service. */
@@ -108,6 +109,7 @@ const delayMs = Schema.natural().min(1).max(2_147_483_647)
 /** Host scheduling limits. All delays are milliseconds. */
 export const Config = Schema.object({
   defaultDeadlineMs: delayMs.default(900_000),
+  downloadRetryLimit: Schema.natural().max(Number.MAX_SAFE_INTEGER).default(3),
   pollBackoffMs: Schema.array(Schema.natural().min(1).max(2_147_483_647)).min(1).default([2000, 4000, 8000, 16000, 30000]),
 })
 export type Config = ReturnType<typeof Config>
@@ -131,6 +133,7 @@ export class GenTasksService implements GenTasks {
   #disposed = false
   readonly #now: () => number
   readonly #token: () => string
+  readonly #downloads = new Map<GenTaskId, AbortController>()
   readonly #active = new Map<GenTaskId, Attempt>()
   readonly #config: Config
 
@@ -218,6 +221,8 @@ export class GenTasksService implements GenTasks {
         error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
       [target, target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      if (retryDownload) db.run("UPDATE gen_task_attempts SET state='downloading',error_code=NULL,settled_at=NULL WHERE task_id=? AND attempt=?",
+        [taskId, integer(prior.attempt)])
       return { previous: prior.status as GenTaskStatus, retryDownload }
     })
     const task = this.requireTask(taskId)
@@ -232,6 +237,10 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const task = this.requireTask(GenTaskIdSchema.parse(id))
     const attempt = this.#active.get(id)
+    if (task.status === 'downloading') {
+      this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED', providerResultJson: null })
+      return
+    }
     if (task.status === 'queued' || (task.status === 'submitting' && attempt && !attempt.sent)) {
       this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
       return
@@ -312,6 +321,8 @@ export class GenTasksService implements GenTasks {
   dispose(): void {
     this.#disposed = true
     for (const job of this.#jobs.values()) job.release()
+    for (const controller of this.#downloads.values()) controller.abort()
+    this.#downloads.clear()
     for (const [id, attempt] of this.#active) {
       const task = this.requireTask(id)
       if (task.status === 'submitting' && attempt.sent) {
@@ -416,11 +427,15 @@ export class GenTasksService implements GenTasks {
     return route
   }
 
-  #nextPoll(task: GenTask, step: number, hint = 0): number {
+  #delay(step: number): number {
     const delays = this.#config.pollBackoffMs
     const delay = delays[Math.min(step, delays.length - 1)]
     if (delay === undefined) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
-    return Math.min(task.deadlineAt, this.#now() + Math.max(delay, Number.isFinite(hint) ? Math.ceil(hint) : 0))
+    return delay
+  }
+
+  #nextPoll(task: GenTask, step: number, hint = 0): number {
+    return Math.min(task.deadlineAt, this.#now() + Math.max(this.#delay(step), Number.isFinite(hint) ? Math.ceil(hint) : 0))
   }
 
   async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number): Promise<void> {
@@ -487,6 +502,8 @@ export class GenTasksService implements GenTasks {
   }
 
   #stop(id: GenTaskId): void {
+    this.#downloads.get(id)?.abort()
+    this.#downloads.delete(id)
     const attempt = this.#active.get(id)
     if (!attempt) return
     this.#active.delete(id)
@@ -495,6 +512,7 @@ export class GenTasksService implements GenTasks {
   }
 
   async #download(id: GenTaskId): Promise<void> {
+    if (this.#disposed) return
     const task = this.requireTask(id)
     if (task.status !== 'downloading') return
     const outputs = readOutputs(this.dependencies.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json))
@@ -502,19 +520,20 @@ export class GenTasksService implements GenTasks {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED' })
       return
     }
+    const controller = new AbortController()
+    const { signal } = controller
+    this.#downloads.set(id, controller)
     const resources: GenTaskResource[] = []
     try {
       for (let ordinal = 0; ordinal < outputs.length; ordinal += 1) {
         const output = outputs[ordinal]
         if (!output) continue
-        if (output.expiresAt !== undefined && output.expiresAt <= this.#now()) throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
-        const media = output.mediaObjectId
-          ? this.dependencies.mediaStore.get(MediaObjectIdSchema.parse(output.mediaObjectId))
-          : output.url ? await this.dependencies.mediaStore.importUrl(output.url, { purpose: 'generation_output', signal: new AbortController().signal }) : undefined
-        if (!media) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+        const media = await this.#importOutput(output, signal)
+        signal.throwIfAborted()
+        if (!media || (output.bytes !== undefined && output.bytes !== media.bytes)
+          || (output.mimeType !== undefined && output.mimeType !== media.mime)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
         resources.push({ role: 'output', slot: 'default', mediaId: media.id, ordinal })
       }
-      const before = this.requireTask(id)
       const now = this.#now()
       this.dependencies.database.transaction(db => {
         if (db.get("SELECT id FROM gen_tasks WHERE id=? AND status='downloading'", [id]) === undefined) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
@@ -524,18 +543,63 @@ export class GenTasksService implements GenTasks {
             [id, resource.role, resource.slot, resource.mediaId, resource.ordinal])
         }
         updateTaskState(db, task, 'succeeded', now, { settledAt: now, providerResultJson: null })
-        db.run("UPDATE gen_task_attempts SET state='succeeded',settled_at=? WHERE task_id=? AND attempt=?", [now, id, before.attempt])
+        db.run("UPDATE gen_task_attempts SET state='succeeded',settled_at=? WHERE task_id=? AND attempt=?", [now, id, task.attempt])
       })
-      this.#notify(this.requireTask(id), 'downloading')
     } catch (error) {
+      if (signal.aborted) return
       const code = error instanceof GenTaskError ? error.code : 'HUA_TASK_DOWNLOAD_FAILED'
       this.#transition(task, 'failed', { errorCode: code, errorDetail: safeError(error) })
+      return
+    } finally {
+      if (this.#downloads.get(id) === controller) this.#downloads.delete(id)
+    }
+    this.#notify(this.requireTask(id), 'downloading')
+  }
+
+  async #importOutput(output: ProviderOutput, signal: AbortSignal) {
+    const { mediaStore } = this.dependencies
+    if (output.mediaObjectId) return mediaStore.get(MediaObjectIdSchema.parse(output.mediaObjectId))
+    if (!output.url) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+    for (let retry = 0; ; retry++) {
+      signal.throwIfAborted()
+      const remaining = (output.expiresAt ?? Infinity) - this.#now()
+      if (remaining <= 0) throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
+      try {
+        return await mediaStore.importUrl(output.url, { purpose: 'generation_output', signal })
+      } catch (error) {
+        signal.throwIfAborted()
+        if (retry >= this.#config.downloadRetryLimit || (error instanceof MediaError && error.code !== 'HUA_MEDIA_REMOTE_FETCH_FAILED')) throw error
+        await wait(Math.min(this.#delay(retry), (output.expiresAt ?? Infinity) - this.#now()), signal)
+      }
     }
   }
 
   async #saveProviderResult(task: GenTask, result: ProviderStart | ProviderPoll): Promise<void> {
+    const outputs: ProviderOutput[] = []
+    const attempt = this.#active.get(task.id)
+    if (!attempt) return
+    const { signal } = attempt.controller
+    // Inline output must pass through MED staging before the result can be persisted.
+    for (const output of result.outputs ?? []) {
+      if (!output.url?.startsWith('data:')) {
+        outputs.push(output)
+        continue
+      }
+      try {
+        const header = /^data:([\w.+-]+\/[\w.+-]+);base64,/i.exec(output.url)
+        if (!header?.[1]) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+        const bytes = Buffer.from(output.url.slice(header[0].length), 'base64')
+        const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
+        const media = await this.dependencies.mediaStore.importStream(stream, { purpose: 'generation_output', signal, mimeHint: header[1] })
+        signal.throwIfAborted()
+        outputs.push({ mediaObjectId: media.id, bytes: media.bytes, mimeType: media.mime })
+      } catch (error) {
+        if (!signal.aborted) this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED', errorDetail: safeError(error) })
+        return
+      }
+    }
     this.#transition(task, 'downloading', {
-      providerResultJson: JSON.stringify(result.outputs ?? []),
+      providerResultJson: JSON.stringify(outputs),
       ...(result.usage && { usageJson: JSON.stringify(result.usage) }),
     })
     await this.#download(task.id)
@@ -543,7 +607,7 @@ export class GenTasksService implements GenTasks {
 
   #transition(task: GenTask, to: GenTaskStatus, fields: {
     readonly errorCode?: string; readonly errorDetail?: string; readonly providerTaskId?: string;
-    readonly usageJson?: string; readonly nextPollAt?: number; readonly providerResultJson?: string;
+    readonly usageJson?: string; readonly nextPollAt?: number; readonly providerResultJson?: string | null;
   }): GenTask {
     const { id, status, attempt } = task
     const now = this.#now()
