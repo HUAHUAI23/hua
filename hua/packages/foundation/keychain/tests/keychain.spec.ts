@@ -87,6 +87,16 @@ describe('@hua/keychain', () => {
     expect(await provider.readRecord(key)).toBeUndefined()
   })
 
+  it('keeps confirmed ambient authentication configured when reopened', async () => {
+    const { provider, path } = await fixture()
+    const key = credentialKey('hua-test-plugin', 'ambient')
+    await provider.modifyRecord(key, async () => ({ kind: 'api-key' }))
+
+    const reopened = await mount(path, new TestStorage())
+    expect(await reopened.readRecord(key)).toStrictEqual({ kind: 'api-key' })
+    expect(await reopened.describeRecord(key)).toEqual({ configured: true, kind: 'api-key', writable: true })
+  })
+
   it('preserves concurrent writes to independent references', async () => {
     const { provider, path } = await fixture()
     const otherProvider = await mount(path, new TestStorage())

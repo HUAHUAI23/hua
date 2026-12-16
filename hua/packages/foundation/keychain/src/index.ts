@@ -357,7 +357,7 @@ function assertSafeRecord(record: CredentialRecord): void {
   if (record.kind === 'api-key') {
     const value = record
     if (Object.keys(value).some(key => key !== 'kind' && key !== 'key' && key !== 'env')) throw new TypeError('Invalid credential record')
-    if (value.key === '' || (value.key === undefined && value.env === undefined)) throw new TypeError('Invalid credential record')
+    if (value.key === '') throw new TypeError('Invalid credential record')
     if (value.key !== undefined && typeof value.key !== 'string') throw new TypeError('Invalid credential record')
     if (value.env !== undefined) {
       if (!isObject(value.env)) throw new TypeError('Invalid credential record')
