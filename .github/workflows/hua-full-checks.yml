@@ -34,6 +34,9 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:check
       - name: Test
+        env:
+          # 共用 runner 上，分批归档 34 个 Session 可能超过默认的 1 秒轮询上限。
+          DSH_COVERAGE_TEST_TIMEOUT_MS: '10000'
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test --maxWorkers 2
       - name: Replay sessions
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test:snapshot --maxWorkers 2
