@@ -292,7 +292,9 @@ describe('@hua/facts', () => {
     const decision = await step(ctx, agent, [user('continue after restore')])
 
     expect(text(factsMessage(messagesOf(decision))!)).toContain('Canvas overview:')
-    expect(agent.session.deriveMessages().map(text)).toContain('recorded user message')
+    expect(agent.session.deriveMessages().some(message =>
+      message.role === 'user' && text(message) === 'recorded user message'))
+      .toBe(true)
   })
 
   it('calls next before reading facts and does not inject after a downstream rejection', async () => {
