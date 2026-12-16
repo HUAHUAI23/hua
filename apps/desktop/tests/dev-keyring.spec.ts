@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -28,6 +28,47 @@ describe.skipIf(process.platform !== 'linux')('with-dev-keyring.sh', () => {
     })
     expect(prodHome.status).toBe(1)
     expect(prodHome.stderr).toContain('生产目录')
+  })
+
+  it('refuses symlink and parent-traversal paths resolving into production ~/.hua', () => {
+    const sandbox = mkdtempSync(join(tmpdir(), 'hua-dev-keyring-guard-'))
+    tempDirs.push(sandbox)
+
+    const fakeHome = join(sandbox, 'home')
+    const prodDir = join(fakeHome, '.hua')
+    const siblingDir = join(fakeHome, 'workspace')
+    mkdirSync(prodDir, { recursive: true })
+    mkdirSync(siblingDir, { recursive: true })
+
+    const symlinkToProd = join(sandbox, 'hua-home-link')
+    symlinkSync(prodDir, symlinkToProd)
+
+    const symlinkToHome = join(sandbox, 'home-link')
+    symlinkSync(fakeHome, symlinkToHome)
+
+    const storeLinkDir = join(sandbox, 'dev-home-with-store-link')
+    mkdirSync(storeLinkDir, { recursive: true })
+    symlinkSync(join(prodDir, 'dev-keyring.json'), join(storeLinkDir, 'dev-keyring.json'))
+
+    const rejectedPaths = [
+      symlinkToProd,
+      join(symlinkToProd, 'nested'),
+      join(symlinkToHome, '.hua'),
+      join(siblingDir, '..', '.hua'),
+      join(siblingDir, '..', '.hua', 'nested'),
+      storeLinkDir,
+    ]
+
+    for (const candidate of rejectedPaths) {
+      const result = spawnSync('bash', [SCRIPT, 'true'], {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: fakeHome, NODE_ENV: 'development', HUA_HOME: candidate },
+      })
+      expect(result.status, `expected rejection for ${candidate}`).toBe(1)
+      expect(result.stderr, `expected guard message for ${candidate}`).toContain('生产目录')
+    }
+
+    expect(existsSync(join(prodDir, 'dev-keyring.json'))).toBe(false)
   })
 
   it('starts an isolated D-Bus KWallet5 test keyring and persists its dev store at mode 0600', () => {

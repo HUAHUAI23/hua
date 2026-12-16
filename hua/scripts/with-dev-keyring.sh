@@ -22,12 +22,28 @@ if [ -z "${HUA_HOME:-}" ]; then
   exit 1
 fi
 
-case "$HUA_HOME" in
-  "$HOME/.hua"|"$HOME/.hua/"*)
-    echo "拒绝把开发测试 keyring 指向生产目录 $HUA_HOME" >&2
-    exit 1
-    ;;
-esac
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "缺少 python3，无法校验路径并启动开发测试 keyring" >&2
+  exit 1
+fi
+
+resolved_hua_home="$(python3 -c '
+import os, sys
+
+home = os.environ.get("HOME") or os.path.expanduser("~")
+prod_dir = os.path.realpath(os.path.join(home, ".hua"))
+hua_home = os.path.realpath(sys.argv[1])
+store_path = os.path.realpath(os.path.join(hua_home, "dev-keyring.json"))
+
+for target in (hua_home, store_path):
+    if os.path.commonpath([prod_dir, target]) == prod_dir:
+        sys.exit(1)
+
+print(hua_home)
+' "$HUA_HOME")" || {
+  echo "拒绝把开发测试 keyring 指向生产目录 $HUA_HOME" >&2
+  exit 1
+}
 
 if ! command -v dbus-run-session >/dev/null 2>&1; then
   echo "缺少 dbus-run-session，无法创建隔离 D-Bus 会话" >&2
@@ -36,14 +52,15 @@ fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 keyring_script="$script_dir/dev-keyring-dbus.py"
-store_path="$HUA_HOME/dev-keyring.json"
+store_path="$resolved_hua_home/dev-keyring.json"
 
 exec dbus-run-session -- bash -euo pipefail -c '
   keyring_script="$1"
-  store_path="$2"
-  shift 2
+  resolved_hua_home="$2"
+  store_path="$3"
+  shift 3
 
-  ready_file="$(mktemp "${HUA_HOME}/.dev-keyring-ready.XXXXXX")"
+  ready_file="$(mktemp "${resolved_hua_home}/.dev-keyring-ready.XXXXXX")"
   rm -f "$ready_file"
 
   python3 "$keyring_script" --store "$store_path" --ready-file "$ready_file" &
@@ -78,4 +95,4 @@ exec dbus-run-session -- bash -euo pipefail -c '
   export XDG_CURRENT_DESKTOP=KDE
   export KDE_SESSION_VERSION=5
   "$@"
-' _ "$keyring_script" "$store_path" "$@"
+' _ "$keyring_script" "$resolved_hua_home" "$store_path" "$@"
