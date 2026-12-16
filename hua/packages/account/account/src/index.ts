@@ -53,79 +53,80 @@ declare module '@deepseek-ai/cordis' {
 
 /** Host account service with memory-only access tokens and encrypted refresh-token persistence. */
 export class HuaAccountService extends TypertRemoteService {
-  readonly #platform: AccountPlatform
-  readonly #apiBaseUrl: string
-  readonly #requestTimeoutMs: number
-  readonly #deviceId: string
-  #snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
-  #accessToken: string | null = null
-  #attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number; completion: Promise<void> } | null = null
-  #listeners = new Set<(snapshot: AccountSnapshot) => void>()
-  #closed = false
-  #restorePromise: Promise<void> | null = null
-  #lifecycleAbort = new AbortController()
+  private readonly platform: AccountPlatform
+  private readonly apiBaseUrl: string
+  private readonly requestTimeoutMs: number
+  private readonly deviceId: string
+  private snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
+  private accessToken: string | null = null
+  private attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number; completion: Promise<void> } | null = null
+  private readonly listeners = new Set<(snapshot: AccountSnapshot) => void>()
+  private closed = false
+  private restorePromise: Promise<void> | null = null
+  private lifecycleAbort = new AbortController()
+  private revision = 0
 
   constructor(ctx: Context, config: Config, platform: AccountPlatform, deviceId: string) {
     super(ctx, 'huaAccount', { namespace: 'huaAccount' })
-    this.#platform = platform
-    this.#deviceId = deviceId
-    this.#apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
-    this.#requestTimeoutMs = config.requestTimeoutMs
+    this.platform = platform
+    this.deviceId = deviceId
+    this.apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
+    this.requestTimeoutMs = config.requestTimeoutMs
     ctx.effect(() => {
-      this.#closed = false
-      this.#lifecycleAbort = new AbortController()
-      this.#restorePromise = this.restore(this.#lifecycleAbort.signal)
+      this.closed = false
+      this.lifecycleAbort = new AbortController()
+      this.restorePromise = this.restore(this.lifecycleAbort.signal)
       return async () => {
-        this.#closed = true
-        this.#lifecycleAbort.abort()
-        this.#attempt?.controller.abort()
-        await this.#attempt?.completion
-        await this.#restorePromise
-        this.#listeners.clear()
+        this.closed = true
+        this.lifecycleAbort.abort()
+        this.attempt?.controller.abort()
+        await this.attempt?.completion
+        await this.restorePromise
+        this.listeners.clear()
       }
     }, 'hua-account.lifecycle')
   }
 
   /** Current account state without performing I/O. */
   @Remote('state')
-  state(): AccountSnapshot { return this.#snapshot }
+  state(): AccountSnapshot { return this.snapshot }
 
   /** Begin a browser login and return the short user code. */
   @Remote
   async startSignIn(): Promise<AccountSnapshot> {
-    await this.#restorePromise
-    const activeAttempt = this.#attempt
+    await this.restorePromise
+    const activeAttempt = this.attempt
     if (activeAttempt !== null) {
-      if (!activeAttempt.controller.signal.aborted) return this.#snapshot
+      if (!activeAttempt.controller.signal.aborted) return this.snapshot
       await activeAttempt.completion
-      if (this.#attempt !== null) return this.#snapshot
+      if (this.attempt !== null) return this.snapshot
     }
     const verifier = randomBytes(32).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const id = randomBytes(16).toString('hex')
     const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, this.#lifecycleAbort.signal])
+    const signal = AbortSignal.any([controller.signal, this.lifecycleAbort.signal])
     const attempt = { id, verifier, controller, expiresAt: Date.now() + 600_000, completion: Promise.resolve() }
-    this.#attempt = attempt
+    this.attempt = attempt
     try {
       const response = await this.request('/v1/auth/device', {
         method: 'POST', body: JSON.stringify({ pkce_challenge: challenge }),
       }, signal)
-      const authorization = parseDeviceAuthorization(response, this.#apiBaseUrl)
+      const authorization = parseDeviceAuthorization(response, this.apiBaseUrl)
       const verifyUrl = new URL(authorization.verify_url)
       verifyUrl.searchParams.set('user_code', authorization.user_code)
       attempt.expiresAt = Date.now() + authorization.expires_in * 1000
       this.publish({ phase: 'authorizing', user: null, accountId: null, tier: null,
         login: { id, userCode: authorization.user_code, verifyUrl: verifyUrl.toString(), expiresAt: attempt.expiresAt }, error: null })
-      const callback = this.#platform.waitForAuthorization(id, attempt.expiresAt, signal)
+      const callback = this.platform.waitForAuthorization(id, attempt.expiresAt, signal)
       attempt.completion = this.finishAuthorization(id, callback)
-      await this.#platform.openExternal(verifyUrl.toString())
-      return this.#snapshot
+      await this.platform.openExternal(verifyUrl.toString())
+      return this.snapshot
     } catch (error) {
       const cancelled = controller.signal.aborted
       controller.abort()
-      if (this.#attempt === attempt) {
-        this.#attempt = null
+      if (this.attempt === attempt) {
+        this.attempt = null
         if (!cancelled) this.publish({ ...signedOut(), phase: 'error', error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : 'network' })
       }
       throw error
@@ -135,29 +136,29 @@ export class HuaAccountService extends TypertRemoteService {
   /** Cancel the active browser login when its id matches. */
   @Remote
   cancelSignIn(id: string): AccountSnapshot {
-    if (this.#attempt?.id === id) { this.#attempt.controller.abort(); this.publish(signedOut()) }
-    return this.#snapshot
+    if (this.attempt?.id === id) { this.attempt.controller.abort(); this.publish(signedOut()) }
+    return this.snapshot
   }
 
   /** Restore or refresh the saved session. */
   @Remote
-  async retry(): Promise<AccountSnapshot> { await this.restore(this.#lifecycleAbort.signal); return this.#snapshot }
+  async retry(): Promise<AccountSnapshot> { await this.restore(this.lifecycleAbort.signal); return this.snapshot }
 
   /** Delete local credentials first, then best-effort revoke the server session. */
   @Remote
   async signOut(): Promise<AccountSnapshot> {
-    await this.#restorePromise
-    const attempt = this.#attempt
+    await this.restorePromise
+    const attempt = this.attempt
     attempt?.controller.abort()
     await attempt?.completion
-    this.#accessToken = null
+    this.accessToken = null
     let refreshToken: string | null
-    try { refreshToken = await this.#platform.readRefreshToken() } catch (error) {
+    try { refreshToken = await this.platform.readRefreshToken() } catch (error) {
       const failure = keychainError(error)
       this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
       throw failure
     }
-    try { await this.#platform.deleteRefreshToken() } catch (error) {
+    try { await this.platform.deleteRefreshToken() } catch (error) {
       this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
       throw keychainError(error)
     }
@@ -165,11 +166,11 @@ export class HuaAccountService extends TypertRemoteService {
     if (refreshToken !== null) {
       await this.request('/v1/auth/logout', {
         method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
-      }, this.#lifecycleAbort.signal, false).catch((_logoutFailed: unknown) => {
+      }, this.lifecycleAbort.signal, false).catch((_logoutFailed: unknown) => {
         // Local sign-out is complete; the server expires a session that could not be revoked.
       })
     }
-    return this.#snapshot
+    return this.snapshot
   }
 
   /** Stream the current snapshot followed by account changes. */
@@ -178,38 +179,40 @@ export class HuaAccountService extends TypertRemoteService {
     let wake: (() => void) | undefined
     let version = -1
     const listener = (): void => { wake?.() }
-    this.#listeners.add(listener)
+    this.listeners.add(listener)
     const abort = (): void => { wake?.() }
     signal.addEventListener('abort', abort, { once: true })
     try {
       while (!signal.aborted) {
-        if (version !== this.#revision) { version = this.#revision; yield this.#snapshot; continue }
+        if (version !== this.revision) { version = this.revision; yield this.snapshot; continue }
         await new Promise<void>(resolve => { wake = resolve })
       }
-    } finally { signal.removeEventListener('abort', abort); this.#listeners.delete(listener) }
+    } finally { signal.removeEventListener('abort', abort); this.listeners.delete(listener) }
   }
 
-  #revision = 0
-  #publish(snapshot: AccountSnapshot): void { this.#snapshot = snapshot; this.#revision += 1; for (const listener of this.#listeners) listener(snapshot) }
-  private publish(snapshot: AccountSnapshot): void { this.#publish(snapshot) }
+  private publish(snapshot: AccountSnapshot): void {
+    this.snapshot = snapshot
+    this.revision += 1
+    for (const listener of this.listeners) listener(snapshot)
+  }
 
   private async finishAuthorization(id: string, callback: Promise<string>): Promise<void> {
-    const attempt = this.#attempt
+    const attempt = this.attempt
     if (attempt?.id !== id) return
-    const cancelled = (): boolean => attempt.controller.signal.aborted || this.#attempt !== attempt
+    const cancelled = (): boolean => attempt.controller.signal.aborted || this.attempt !== attempt
     const revoke = async (refreshToken: string): Promise<void> => {
       await this.request('/v1/auth/logout', {
         method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
-      }, this.#lifecycleAbort.signal, false).catch((_logoutFailed: unknown) => {
+      }, this.lifecycleAbort.signal, false).catch((_logoutFailed: unknown) => {
         // A cancelled attempt has no local session to restore when revocation fails.
       })
     }
     const discard = async (tokens: AccountTokens): Promise<void> => {
       let cleanupFailed = false
       let cleanupError: unknown
-      if (this.#accessToken === tokens.access_token) this.#accessToken = null
+      if (this.accessToken === tokens.access_token) this.accessToken = null
       try {
-        if (await this.#platform.readRefreshToken() === tokens.refresh_token) await this.#platform.deleteRefreshToken()
+        if (await this.platform.readRefreshToken() === tokens.refresh_token) await this.platform.deleteRefreshToken()
       } catch (error) {
         cleanupFailed = true
         cleanupError = error
@@ -226,47 +229,47 @@ export class HuaAccountService extends TypertRemoteService {
       })
       if (cancelled()) return
       const tokens = parseTokenSet(await this.request('/v1/auth/token', {
-        method: 'POST', body: JSON.stringify({ code, pkce_verifier: attempt.verifier, device_info: deviceInfo(this.#deviceId) }),
+        method: 'POST', body: JSON.stringify({ code, pkce_verifier: attempt.verifier, device_info: deviceInfo(this.deviceId) }),
       }, attempt.controller.signal))
       if (cancelled()) { await revoke(tokens.refresh_token); return }
-      try { await this.#platform.writeRefreshToken(tokens.refresh_token) } catch (error) {
+      try { await this.platform.writeRefreshToken(tokens.refresh_token) } catch (error) {
         await discard(tokens)
         throw keychainError(error)
       }
-      if (cancelled()) { await discard(tokens); if (this.#attempt === attempt) this.publish(signedOut()); return }
-      this.#accessToken = tokens.access_token
+      if (cancelled()) { await discard(tokens); if (this.attempt === attempt) this.publish(signedOut()); return }
+      this.accessToken = tokens.access_token
       try { await this.loadMe(attempt.controller.signal) } catch (error) {
-        if (cancelled()) { await discard(tokens); if (this.#attempt === attempt) this.publish(signedOut()); return }
+        if (cancelled()) { await discard(tokens); if (this.attempt === attempt) this.publish(signedOut()); return }
         throw error
       }
-      if (cancelled()) { await discard(tokens); if (this.#attempt === attempt) this.publish(signedOut()) }
+      if (cancelled()) { await discard(tokens); if (this.attempt === attempt) this.publish(signedOut()) }
     } catch (error) {
-      if (this.#attempt === attempt) {
+      if (this.attempt === attempt) {
         if (attempt.controller.signal.aborted) {
           if (isKeychainError(error)) this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
-        } else this.publish({ ...this.#snapshot,
+        } else this.publish({ ...this.snapshot,
           phase: isNetworkError(error) ? 'offline' : 'error',
           error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : isExpiredToken(error) ? 'expired' : 'network' })
       }
-    } finally { if (this.#attempt === attempt) this.#attempt = null }
+    } finally { if (this.attempt === attempt) this.attempt = null }
   }
 
   private restore(signal: AbortSignal): Promise<void> {
-    if (this.#restorePromise !== null) return this.#restorePromise
+    if (this.restorePromise !== null) return this.restorePromise
     const operation = this.restoreSession(signal)
-    this.#restorePromise = operation
-    void operation.finally(() => { if (this.#restorePromise === operation) this.#restorePromise = null })
+    this.restorePromise = operation
+    void operation.finally(() => { if (this.restorePromise === operation) this.restorePromise = null })
     return operation
   }
 
   private async restoreSession(signal: AbortSignal): Promise<void> {
     try {
       const refresh = await this.readRefreshToken()
-      if (refresh === null) { if (!this.#closed) this.publish(signedOut()); return }
+      if (refresh === null) { if (!this.closed) this.publish(signedOut()); return }
       let tokens: AccountTokens
       try { tokens = parseTokenSet(await this.request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: refresh }) }, signal)) }
       catch (error) {
-        if (isExpiredToken(error)) { await this.deleteRefreshToken(); this.#accessToken = null; if (!this.#closed) this.publish(signedOut()); return }
+        if (isExpiredToken(error)) { await this.deleteRefreshToken(); this.accessToken = null; if (!this.closed) this.publish(signedOut()); return }
         throw error
       }
       try { await this.writeRefreshToken(tokens.refresh_token) } catch (error) {
@@ -277,17 +280,17 @@ export class HuaAccountService extends TypertRemoteService {
         })
         throw keychainError(error)
       }
-      this.#accessToken = tokens.access_token
+      this.accessToken = tokens.access_token
       await this.loadMe(signal)
     } catch (error) {
-      if (this.#closed) return
-      this.publish({ ...this.#snapshot, phase: isNetworkError(error) ? 'offline' : 'error',
+      if (this.closed) return
+      this.publish({ ...this.snapshot, phase: isNetworkError(error) ? 'offline' : 'error',
         error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : 'network' })
     }
   }
 
   private async loadMe(signal?: AbortSignal): Promise<void> {
-    const response = await this.request('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${this.#accessToken}` } }, signal)
+    const response = await this.request('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${this.accessToken}` } }, signal)
     const me = parseMe(response)
     // A transport can resolve its response after cancellation, so check before publishing success.
     if (signal?.aborted) return
@@ -296,27 +299,27 @@ export class HuaAccountService extends TypertRemoteService {
   }
 
   private async readRefreshToken(): Promise<string | null> {
-    try { return await this.#platform.readRefreshToken() } catch (error) { throw keychainError(error) }
+    try { return await this.platform.readRefreshToken() } catch (error) { throw keychainError(error) }
   }
 
   private async writeRefreshToken(token: string): Promise<void> {
-    try { await this.#platform.writeRefreshToken(token) } catch (error) { throw keychainError(error) }
+    try { await this.platform.writeRefreshToken(token) } catch (error) { throw keychainError(error) }
   }
 
   private async deleteRefreshToken(): Promise<void> {
-    try { await this.#platform.deleteRefreshToken() } catch (error) { throw keychainError(error) }
+    try { await this.platform.deleteRefreshToken() } catch (error) { throw keychainError(error) }
   }
 
   private async request(path: string, init: RequestInit, signal?: AbortSignal, jsonResponse = true): Promise<unknown> {
     const headers = new Headers(init.headers)
     headers.set('Content-Type', 'application/json')
-    headers.set('X-Hua-Device-Id', this.#deviceId)
+    headers.set('X-Hua-Device-Id', this.deviceId)
     headers.set('X-Client-Platform', platformName())
     headers.set('X-Client-Version', '0.2.3-alpha.4')
     let response: Response
-    const timeout = AbortSignal.timeout(this.#requestTimeoutMs)
+    const timeout = AbortSignal.timeout(this.requestTimeoutMs)
     const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-    try { response = await fetch(new URL(path, this.#apiBaseUrl), { ...init, headers, signal: requestSignal }) }
+    try { response = await fetch(new URL(path, this.apiBaseUrl), { ...init, headers, signal: requestSignal }) }
     catch (error) { throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account service unavailable', { cause: error }) }
     if (!response.ok) {
       if (response.status === 401) throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'The account session has expired')
