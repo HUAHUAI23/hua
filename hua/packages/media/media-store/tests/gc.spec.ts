@@ -106,7 +106,7 @@ it('waits for the delete revision to leave the outbox, then releases the digest 
 })
 
 it('leaves a failed unlink in purging, rejects owners and resumes after a restart', async () => {
-  const { id, store, path, file, gc, events, row, advance, acknowledge, bytes } = await fixture()
+  const { id, store, path, file, gc, events, row, advance, acknowledge, bytes } = await fixture(Config({ gcBatchSize: 1 }))
   advance(7 * day)
   await gc.batch()
   advance(30 * day)
@@ -120,6 +120,11 @@ it('leaves a failed unlink in purging, rejects owners and resumes after a restar
   expect(() => store.ref(id, task)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
   expect(() => store.restore(id, canvas)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
   await expect(store.importFile(file, upload)).rejects.toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
+  await writeFile(file, await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } }).png().toBuffer())
+  const other = await store.importFile(file, upload)
+  advance(7 * day)
+  await gc.batch()
+  expect(events.trashed).toHaveBeenLastCalledWith(other.id, Date.now())
   await rmdir(path)
   await writeFile(path, bytes)
   await new MediaGc(store, events).recover()

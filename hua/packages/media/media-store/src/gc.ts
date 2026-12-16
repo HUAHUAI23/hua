@@ -24,6 +24,8 @@ interface Notifications {
 
 /** Candidate reads are hints. Every transition rechecks ownership under the SQLite write lock. */
 export class MediaGc {
+  #cursor = ''
+
   constructor(private readonly store: Store, private readonly notify: Notifications) {}
 
   private cutoffs() {
@@ -94,17 +96,23 @@ export class MediaGc {
 
   async batch(interrupted = () => false) {
     const { database, config } = this.store
-    const rows = database.read(db => db.all(`SELECT m.id ${eligible} LIMIT ?`, [...this.cutoffs(), config.gcBatchSize]))
+    // Resume after the last attempt so a persistent filesystem error cannot monopolize a batch.
+    const select = (after: string) => database.read(db => db.all(
+      `SELECT m.id ${eligible} AND m.id>? ORDER BY m.id LIMIT ?`, [...this.cutoffs(), after, config.gcBatchSize]))
+    let rows = select(this.#cursor)
+    if (!rows.length && this.#cursor) rows = select('')
     for (const row of rows) {
       await setImmediate()
       if (interrupted()) return
       const id = MediaObjectIdSchema.parse(row.id)
+      this.#cursor = id
       try {
         this.collect(id)
       } catch {
         this.notify.failed(id)
       }
     }
+    if (rows.length < config.gcBatchSize) this.#cursor = ''
   }
 
   /** Yield to foreground media work between objects and cancel pending work on disposal. */
