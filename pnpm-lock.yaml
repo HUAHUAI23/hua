@@ -1435,6 +1435,9 @@ importers:
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../../packages/agent/agent-kit
+      '@hua/agent-wake':
+        specifier: workspace:~
+        version: link:../../packages/agent/agent-wake
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
@@ -1623,6 +1626,11 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+
   hua/packages/agent/agent-wake:
     dependencies:
       '@deepseek-ai/dsh-agent':
