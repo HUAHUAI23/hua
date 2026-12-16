@@ -37,7 +37,7 @@ async function mount(path: string, storage: TestStorage) {
 }
 
 async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), 'hua-keychain-'))
+  const directory = await mkdtemp(join(tmpdir(), 'hua-credentials-keychain-'))
   cleanups.push(() => rm(directory, { recursive: true, force: true }))
   const path = join(directory, 'credentials.enc')
   const storage = new TestStorage()
@@ -50,7 +50,7 @@ describe('resolveConfig', () => {
   })
 })
 
-describe('@hua/keychain', () => {
+describe('@hua/credentials-keychain', () => {
   it('writes ciphertext with private permissions and resolves the key in Host', async () => {
     const { provider, path } = await fixture()
     const ref = credentialRef('HUA_TEST_KEY')

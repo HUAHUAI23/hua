@@ -35,7 +35,7 @@ const KEYCHAIN_ERROR_MESSAGES = {
   HUA_KEYCHAIN_OPERATION_FAILED: 'The credential operation failed.',
 } as const
 
-/** Stable failures raised by `@hua/keychain`. */
+/** Stable failures raised by `@hua/credentials-keychain`. */
 export type HuaKeychainErrorCode = keyof typeof KEYCHAIN_ERROR_MESSAGES
 
 /** Failure messages exclude plaintext, ciphertext and native exception details. */
@@ -321,14 +321,14 @@ export class KeychainCredentialProvider extends CredentialProvider {
 }
 
 /** Plugin name used in the Desktop Host profile. */
-export const name = 'hua-keychain'
+export const name = 'hua-credentials-keychain'
 
 /** Register the provider and reject loading outside the private Host IPC process. */
 export function apply(ctx: Context, config: Config): void {
   if (!process.connected || process.send === undefined) throw new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE')
   const storage = new DesktopSafeStorageClient()
   new KeychainCredentialProvider(ctx, config, storage)
-  ctx.effect(() => () => storage.dispose(), 'hua-keychain.safe-storage')
+  ctx.effect(() => () => storage.dispose(), 'hua-credentials-keychain.safe-storage')
 }
 
 function emptyDocument(): KeychainDocument {

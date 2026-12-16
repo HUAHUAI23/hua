@@ -1,5 +1,5 @@
 {
-  "name": "@hua/keychain",
+  "name": "@hua/credentials-keychain",
   "version": "0.1.0",
   "private": true,
   "type": "module",

@@ -15,7 +15,7 @@
       "path": "packages/foundation/db"
     },
     {
-      "path": "packages/foundation/keychain"
+      "path": "packages/foundation/credentials-keychain"
     },
     {
       "path": "packages/foundation/contracts"
