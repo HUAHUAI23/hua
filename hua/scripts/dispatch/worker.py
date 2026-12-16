@@ -1,0 +1,127 @@
+"""在任务窗口运行一个 CLI，按流写日志和可恢复的会话标识。"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+from common import HERE, TASKS, read, save
+
+
+def command(job):
+    pool, effort, sid = job["pool"], job["effort"], job.get("sid")
+    kind = "resume" if sid else job["kind"]
+    template = (HERE / "prompts" / f"{kind}.txt").read_text()
+    prompt = template.format(**job)
+    if not sid and job.get("reason"):
+        prompt += "\n" + job["reason"]
+    if pool == "agy":
+        return ["agy", "-p", prompt, "--model", f"gemini-4-neon-{effort}",
+                "--dangerously-skip-permissions", "--output-format", "stream-json",
+                *(["--conversation", sid] if sid else [])]
+    cli = ["codex"] if pool == "codex" else ["cxp", "aiproxy"]
+    return [*cli, "exec", *(["resume"] if sid else []), "--json", "--yolo",
+            "-c", f"model_reasoning_effort={effort}", *([sid] if sid else []), prompt]
+
+
+def usage(event):
+    data = event.get("usage") or event.get("token_usage") or event.get("stats") or {}
+    return (data.get("total_tokens") or data.get("totalTokens") or
+            (data.get("input_tokens", 0) + data.get("output_tokens", 0)))
+
+
+def progress(event):
+    item = event.get("item") or event.get("step") or event
+    if not isinstance(item, dict):
+        return str(item)
+    return " ".join(str(item[k]) for k in ("type", "tool_name", "name", "command",
+                                          "text", "message", "status", "error") if item.get(k))
+
+
+def error_kind(line):
+    if re.search(r"failed to spawn code-mode host|host executable was not found", line, re.I):
+        return "host"
+    if re.search(r"usage limit|quota exceeded|insufficient.quota|out of credits", line, re.I):
+        return "quota"
+    if re.search(r"\b429\b|too many requests", line, re.I):
+        return "rate"
+    if re.search(r"login required|not logged in|authentication failed|unauthorized|please sign in", line, re.I):
+        return "login"
+    return ""
+
+
+def execute(key):
+    job = read(TASKS / f"{key}.job")
+    result = TASKS / f"{key}.result"
+    info = dict(sid=job.get("sid"), tokens=0, error="", code=1)
+    proc = None
+
+    def stop(sig, frame):
+        info["error"] = "manual" if sig == signal.SIGINT else "stopped"
+        if proc and proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            signal.alarm(10)
+
+    def kill(sig, frame):
+        if proc and proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGALRM, kill)
+    with (TASKS / f"{key}.log").open("w+b") as log:
+        def header():
+            log.seek(0)
+            log.write(f"session: {info['sid'] or 'pending':<128}\n".encode())
+            log.seek(0, 2)
+            log.flush()
+
+        header()
+        print(f"#{job['number']} {job['slot']} {job['pool']} {job['kind']} 第 {job['attempt']} 次")
+        try:
+            proc = subprocess.Popen(command(job), cwd=job["directory"], start_new_session=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, text=True, errors="replace")
+            info.update(worker=os.getpid(), child=proc.pid)
+            save(result, info)
+            for line in proc.stdout:
+                log.write(line.encode())
+                log.flush()
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    event = None
+                if not isinstance(event, dict):
+                    event = {"message": line.strip()}
+                sid = event.get("thread_id") or event.get("conversation_id")
+                if not info["sid"] and isinstance(sid, str) and re.fullmatch(r"[\w.-]{1,128}", sid):
+                    info["sid"] = sid
+                    header()
+                    print("会话", sid)
+                if event.get("type") in ("result", "turn.completed"):
+                    info["tokens"] += usage(event)
+                    if event.get("status") in ("error", "failed"):
+                        info["error"] = info["error"] or "failed"
+                if info["error"] not in ("manual", "stopped", "host") and event.get("type") not in (
+                        "item.completed", "item.started", "step_update"):
+                    info["error"] = error_kind(line) or info["error"]
+                print(progress(event)[:800] or event.get("type", "…"), flush=True)
+                save(result, info)
+            info["code"] = proc.wait()
+        except OSError as exc:
+            print(exc)
+            info["error"] = "launch"
+        finally:
+            if proc and proc.poll() is None:
+                kill(None, None)
+                proc.wait()
+            info["end"] = int(time.time())
+            save(result, info)
+            print("退出", info, flush=True)
+
+
+if __name__ == "__main__":
+    execute(sys.argv[1])
