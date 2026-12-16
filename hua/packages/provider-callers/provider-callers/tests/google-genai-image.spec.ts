@@ -99,6 +99,18 @@ describe('Google GenAI image caller fixtures', () => {
     expect((url as URL).search).toBe('')
   })
 
+  it('accepts a 12 MiB base64 image within the response limit', async () => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[0]
+    const data = 'A'.repeat(12 * 1024 * 1024)
+    request.mockResolvedValueOnce(Response.json({
+      predictions: [{ bytesBase64Encoded: data, mimeType: 'image/png' }],
+    }))
+
+    const result = await selectCaller(model).start(makeTask(model), makeContext(transport))
+    expect(result.outputs?.[0]?.url).toBe(`data:image/png;base64,${data}`)
+  })
+
   it('maps Gemini inline image parts and sends model image settings', async () => {
     const { request, transport } = createTransport()
     request.mockResolvedValueOnce(replayGoogleGenaiResponse('geminiSuccess'))

@@ -65,7 +65,8 @@ function mimeType(value: unknown): string | undefined {
 
 function validBase64(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length % 4 !== 0) return false
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) return false
+  // atob ignores whitespace, but inline image data must be contiguous.
+  if (/\s/.test(value)) return false
   try {
     atob(value)
     return true
