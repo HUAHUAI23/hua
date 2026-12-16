@@ -1,0 +1,17 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/util/brand" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../canvas" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/db" },
+    { "path": "../../foundation/ids" }
+  ]
+}
