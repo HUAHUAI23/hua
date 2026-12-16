@@ -100,6 +100,7 @@
 - **19:45 巡检**：dispatch.sh 正常（#132、#137、#143、#146 运行，#136 排队审查）；#143 GEN-POOLb 范围问题已答复（允许改 gen-tasks，限发送前失败的同来源切换）。新 PR #225 PLT-CREDa、#226 MED-3b（脚本管）。遗留 PR：#223 修复后派 codex 复审；#218 派 agy 复审；#221 修复中（aiproxy）；#219 待修复（E4 槽位忙）；#224 待审查；#109 待 main 转绿后 rebase。
 - **20:13 巡检**：**#223 MAIN-RED-2 已合并**，main 全量检查重跑中。dispatch.sh 正常（#133、#143、#146、#164 运行，#136/#137/#138/#147 等待审查）。遗留 PR：#221 复审（agy）、#224 审查（codex）、#218 修复（E3/aiproxy）；#219 修复与 #109 rebase 等 E4 槽位空出（dispatch #164 占用）。
 - **20:45 巡检**：#223 合并后 main 只剩 `cordis-catalog.spec.ts` 失败，开 #234 MAIN-RED-3（ready + critical-path，交 dispatch.sh 优先派）。遗留 PR：#218 修复后复审（agy）、#221 再修（E3/codex）；#224、#219 待修与 #109 rebase 等 E5/E4 槽位。dispatch.sh 运行 #133、#136、#146 修复与 #153。
+- **21:13 巡检**：**#218 TOOL-GENa 已合并**。B0 已批准 #236 MAIN-RED-3 的 workflow 改动（脚本流程中）。dispatch.sh 运行 #121 TOOL-GENb、#154 TSK-3b、#153 修复、#122 审查，多项审查排队（名额被遗留 PR 占用）。遗留 PR：#221 复审（agy）、#224 修复（E5/codex）；#219 修复与 #109 rebase 等 E4。
 - **进度**：M0 完成（12-16 LOOP-0 验收通过）；M1 约 53%；整体约 18%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
