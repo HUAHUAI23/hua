@@ -296,6 +296,23 @@ Recovery changed the recorded availability of an original file.
 
 Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
 
+<a id="huamediaderived--emit"></a>
+
+#### `hua/media/derived` — emit
+
+A thumbnail generation attempt finished and committed.
+
+```ts cordis-catalog
+/**
+ * A thumbnail generation attempt finished and committed.
+ * @mode emit
+ * @param event Media and derivative IDs with the committed result.
+ */
+'hua/media/derived'(event: DerivedEvent): void
+```
+
+Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
+
 <a id="huamediaimported--emit"></a>
 
 #### `hua/media/imported` — emit

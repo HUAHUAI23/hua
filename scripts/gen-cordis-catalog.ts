@@ -1242,6 +1242,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   Availability: 'hua/packages/media/media-store/README.md',
+  DerivedEvent: 'hua/packages/media/media-store/README.md',
   MediaObject: 'hua/packages/media/media-store/README.md',
   MediaObjectId: 'hua/packages/foundation/ids/README.md',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',

@@ -6519,6 +6519,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'id', description: 'Media object whose original was checked.' }, { name: 'state', description: 'Availability recorded after the check.' }],
   },
   {
+    name: 'hua/media/derived',
+    mode: 'emit',
+    signature: '\'hua/media/derived\'(event: DerivedEvent): void',
+    summary: 'A thumbnail generation attempt finished and committed.',
+    description: 'A thumbnail generation attempt finished and committed.',
+    parameters: [{ name: 'event', description: 'Media and derivative IDs with the committed result.' }],
+  },
+  {
     name: 'hua/media/imported',
     mode: 'emit',
     signature: '\'hua/media/imported\'(object: Pick<MediaObject, \'id\' | \'sha256\' | \'mime\' | \'bytes\' | \'purpose\'>): void',
