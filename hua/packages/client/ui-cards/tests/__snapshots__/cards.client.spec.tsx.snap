@@ -1,0 +1,9 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`reconstructs compact cards from paired Session calls and results without writes 1`] = `
+[
+  "Nodes added · 1AgentSunriseTextLocateUndo",
+  "Node updatedAgentDaybreakTitle · LayoutLocateUndo",
+  "AgentCanvas read · 1 nodeSunriseImage generationLocate",
+]
+`;

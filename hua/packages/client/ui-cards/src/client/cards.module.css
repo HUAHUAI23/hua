@@ -24,3 +24,6 @@
 .card summary, .card button:enabled { cursor: pointer; }
 .card button:enabled:hover { text-decoration: underline; }
 .card button:disabled { color: var(--dsw-alias-label-caption); background: transparent; }
+.card summary small { float: right; margin-inline-start: 8px; font-weight: normal; }
+.card summary { font-weight: 600; }
+.card p { margin: 4px 0 8px; font-size: 13px; }

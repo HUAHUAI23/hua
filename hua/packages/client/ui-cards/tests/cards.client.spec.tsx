@@ -1,14 +1,21 @@
 // @vitest-environment jsdom
+import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { newCanvasId, newNodeId } from '@hua/ids'
-import { Card } from '../src/client/index.tsx'
-import { en } from '../src/client/locales.ts'
+import { apply, Card } from '../src/client/index.tsx'
+import { en, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-function fixture() {
+function fixture(language: 'en' | 'zh' = 'en') {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaCards', { en, zh }), 'test: canvas card dictionaries')
+  locale.setLocale(language)
   const canvasId = newCanvasId()
   const id = newNodeId()
   const meta = {
@@ -23,7 +30,7 @@ function fixture() {
   }
   const props = {
     actions, callId: 'call', toolName: 'canvas_add_nodes', phase: 'result',
-    block: { meta }, fallback: <span>Generic result</span>, t: (key: keyof typeof en) => en[key],
+    block: { meta }, fallback: <span>Generic result</span>, t: locale.bind('huaCards'),
   }
   return { actions, canvasId, id, props }
 }
@@ -64,4 +71,123 @@ it('refreshes after a change and shows unavailable destinations without losing t
   actions.locate.mockResolvedValueOnce(true)
   await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Locate' })) })
   expect(view.queryByText(en.unavailable)).toBeNull()
+})
+
+it.each([
+  ['history-cleared', zh.historyCleared],
+  ['superseded', zh.superseded],
+  ['already-undone', zh.alreadyUndone],
+] as const)('explains %s without submitting an undo', async (value, reason) => {
+  const { actions, props } = fixture('zh')
+  actions.canUndo.mockResolvedValueOnce({ ok: true, value })
+  const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+  await view.findByText(reason)
+  const undo = view.getByRole('button', { name: zh.undo })
+  expect(undo.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(undo)
+  expect(actions.undo).not.toHaveBeenCalled()
+})
+
+it('keeps the latest canvas status when an earlier undo finishes late', async () => {
+  const { actions, props } = fixture()
+  const result = Promise.withResolvers<{ ok: boolean; value: string }>()
+  actions.undo.mockReturnValueOnce(result.promise)
+  const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+  fireEvent.click(await view.findByRole('button', { name: en.undo }))
+  actions.canUndo.mockResolvedValueOnce({ ok: true, value: 'history-cleared' })
+  await act(async () => { actions.subscribe.mock.calls[0]![1]() })
+  await act(async () => { result.resolve({ ok: true, value: 'undone' }) })
+  expect(view.getByText(en.historyCleared)).toBeTruthy()
+  expect(view.queryByText(en.alreadyUndone)).toBeNull()
+})
+
+it('only opens the recorded destination after the host confirms both canvas and node', async () => {
+  const { props, canvasId, id } = fixture()
+  const hasNode = vi.fn()
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValueOnce({ ok: true, value: false })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ ok: true, value: true })
+  const emit = vi.fn()
+  const canUndoAgentCall = vi.fn(async () => ({ ok: true, value: 'available' }))
+  const undoAgentCall = vi.fn(async () => ({ ok: true, value: 'undone' }))
+  const events = new Map<string, (id?: string) => void>()
+  type Slot = { key: string; inject(): Pick<ComponentProps<typeof Card>, 'actions'> }
+  const register = vi.fn<(slot: Slot) => void>()
+  const ctx = {
+    emit, on: (name: string, fn: () => void) => events.set(name, fn),
+    remote: { canvas: { hasNode, canUndoAgentCall, undoAgentCall } },
+    effect: vi.fn(), slots: { inject: (_name: string, run: () => void) => { run() }, register },
+  }
+  apply(Object.assign(new Context(), ctx))
+  const slot = register.mock.calls.find(([entry]) => entry.key === props.toolName)![0]
+  const view = render(<Card {...props as ComponentProps<typeof Card>} {...slot.inject()} />)
+  const button = view.getByRole('button', { name: en.locate })
+  button.focus()
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await act(async () => { fireEvent.click(button) })
+    expect(view.getByText(en.unavailable)).toBeTruthy()
+    expect(emit).not.toHaveBeenCalled()
+    expect(view.getByRole('button', { name: en.locate })).toBe(button)
+  }
+  await act(async () => { fireEvent.click(button) })
+  expect(hasNode).toHaveBeenLastCalledWith({ canvasId }, id)
+  expect(emit).toHaveBeenCalledExactlyOnceWith('hua/canvas/navigate', { canvasId, nodeId: id })
+  expect(view.queryByText(en.unavailable)).toBeNull()
+  events.get('hua/canvas/changed')!(newCanvasId())
+  expect(canUndoAgentCall).toHaveBeenCalledTimes(1)
+  await act(async () => { events.get('hua/canvas/changed')!(canvasId) })
+  await act(async () => { events.get('connection/reset')!() })
+  expect(canUndoAgentCall).toHaveBeenCalledTimes(3)
+  expect(canUndoAgentCall).toHaveBeenLastCalledWith({ canvasId }, 'call')
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: en.undo })) })
+  expect(undoAgentCall).toHaveBeenCalledExactlyOnceWith({ canvasId }, 'call')
+  view.unmount()
+  events.get('connection/reset')!()
+  expect(canUndoAgentCall).toHaveBeenCalledTimes(3)
+})
+
+it('reconstructs compact cards from paired Session calls and results without writes', async () => {
+  const { props, actions, canvasId, id } = fixture()
+  const node = { id, title: 'Sunrise', type: 'text' }
+  const records = [
+    ['canvas_add_nodes', { schema: 'hua.canvas.nodes-added.v1', nodes: [{ ...node, summary: 'private prompt' }] }],
+    ['canvas_update_node', { schema: 'hua.canvas.node-updated.v1', nodeId: id, fields: ['title', 'frame'] }],
+    ['canvas_read', {
+      schema: 'hua.canvas.read.v1', depth: 'full', offset: 0, limit: 50, totalNodes: 1,
+      returnedNodes: 1, nodes: [{ ...node, type: 'image_generation', data: { prompt: 'private prompt' } }],
+    }],
+  ] as const
+  const session = JSON.stringify(records.map(([name, meta], index) => ({
+    call: { name, callId: 'call-' + String(index), arguments: JSON.stringify(name === 'canvas_update_node'
+      ? { nodeId: id, patch: { nodeType: 'text', title: 'Daybreak' } } : {}) },
+    result: { meta: { presentationMeta: { ...meta, canvasId, version: 1, seq: index + 1 } },
+      content: [{ type: 'text', text: 'private node JSON' }] },
+  })))
+  let firstRender: (string | null)[] = []
+  for (let replay = 0; replay < 2; replay++) {
+    const view = render(<>{Array.from(JSON.parse(session) as {
+      call: { name: string; callId: string; arguments: string }; result: object
+    }[], ({ call, result }) => {
+      const block = { ...result, args: { value: (key: string) => (JSON.parse(call.arguments) as Record<string, unknown>)[key] } }
+      const input = { ...props, callId: call.callId, toolName: call.name, block }
+      return <Card key={call.callId} {...input as ComponentProps<typeof Card>} />
+    })}</>)
+    await view.findAllByRole('button', { name: en.undo })
+    const details = view.container.querySelector('details')!
+    expect(details.open).toBe(false)
+    expect(view.getAllByText(en.agent).map(item => item.title)).toEqual(['call-0', 'call-1', 'call-2'])
+    fireEvent.click(details.querySelector('summary')!)
+    expect(details.open).toBe(true)
+    expect(details.querySelectorAll('button')).toHaveLength(1)
+    expect(view.container.textContent).not.toContain('private')
+    const summaries = Array.from(view.container.children, card => card.textContent)
+    if (replay === 0) firstRender = summaries
+    else expect(summaries).toEqual(firstRender)
+    view.unmount()
+  }
+  expect(firstRender).toMatchSnapshot()
+  expect(actions.canUndo).toHaveBeenCalledTimes(4)
+  expect(actions.undo).not.toHaveBeenCalled()
+  expect(actions.locate).not.toHaveBeenCalled()
 })
