@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { readFile, writeFile, readdir, rename, symlink, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import sharp from 'sharp'
 import { createTestEnvironment } from '@hua/test-support'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -119,13 +120,57 @@ it('requires the bundled probe for video and validates its metadata', async () =
   await expect(store.importStream(stream(bytes), upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_UNAVAILABLE' })
   const probe = vi.fn(async () => ({
     format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2', duration: '1.125' },
-    streams: [{ codec_type: 'video', width: 1280, height: 720 }, { codec_type: 'audio' }],
+    streams: [
+      { codec_type: 'video', width: 16, height: 16, disposition: { attached_pic: 1 } },
+      { codec_type: 'video', width: 1280, height: 720, avg_frame_rate: '30000/1001', r_frame_rate: '30/1' },
+      { codec_type: 'audio' },
+    ],
   }))
   const video = new Store(database,home,Config({}),{ probe })
-  expect(await video.importStream(stream(bytes),upload)).toMatchObject({
-    mime: 'video/mp4', width: 1280, height: 720, durationMs: 1125, hasAudio: true,
+  const object = await video.importStream(stream(bytes), upload)
+  const metadata = { mime: 'video/mp4', width: 1280, height: 720, durationMs: 1125, fps: 30000 / 1001, hasAudio: true }
+  expect(object).toMatchObject(metadata)
+  expect(store.get(object.id)).toMatchObject(metadata)
+  const derivatives = new Derivatives(video, vi.fn())
+  expect(await derivatives.probe(object.id)).toEqual(metadata)
+  expect(probe).toHaveBeenCalledOnce()
+})
+
+it('skips ffprobe for images and maps missing packaged resources to media unavailability', async () => {
+  const { store, file } = await fixture()
+  const probe = vi.fn(async () => { throw new HarnessError('unavailable', 'HUA_FFMPEG_UNAVAILABLE') })
+  store.ffmpeg = { probe }
+  expect(await store.importFile(file, upload)).toMatchObject({ mime: 'image/png', fps: null })
+  expect(probe).not.toHaveBeenCalled()
+  await expect(store.importStream(stream(Buffer.from('0000ftypmp42')), upload)).rejects.toMatchObject({
+    code: 'HUA_MEDIA_UNAVAILABLE',
   })
   expect(probe).toHaveBeenCalledOnce()
+})
+
+it('keeps unknown frame rates nullable and fills them on reimport using the nominal rate', async () => {
+  const { store } = await fixture()
+  const bytes = Buffer.from('0000ftypmp42')
+  const video = { codec_type: 'video', width: 120, height: 80, avg_frame_rate: '0/0', r_frame_rate: '25/0' }
+  store.ffmpeg = { async probe() { return { format: { format_name: 'mp4', duration: '2' }, streams: [video] } } }
+  const first = await store.importStream(stream(bytes), upload)
+  expect(first).toMatchObject({ fps: null, hasAudio: false })
+  video.r_frame_rate = '25/1'
+  expect(await store.importStream(stream(bytes), upload)).toMatchObject({ id: first.id, fps: 25 })
+})
+
+it('upgrades a v1 media library once and retains its original rows', async () => {
+  const env = await createTestEnvironment()
+  onTestFinished(() => env.cleanup())
+  const { database } = env
+  const release = database.registerMigrations('media', MEDIA_MIGRATIONS.slice(0, 1))
+  database.transaction(db => db.run(`INSERT INTO media_objects
+    (id,sha256,mime,bytes,purpose,source_kind,status,created_at,updated_at,rev,origin_device_id)
+    VALUES ('old',?,'video/mp4',3,'upload','file','ready',1,1,1,'device')`, ['a'.repeat(64)]))
+  release()
+  database.registerMigrations('media', MEDIA_MIGRATIONS)()
+  database.registerMigrations('media', MEDIA_MIGRATIONS)
+  expect(database.read(db => db.get('SELECT id,fps FROM media_objects'))).toEqual({ id: 'old', fps: null })
 })
 
 it('blocks unsupported and local URL targets without contacting a server', async () => {

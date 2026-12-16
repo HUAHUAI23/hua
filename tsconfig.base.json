@@ -758,6 +758,7 @@
       "@hua/generation-route": ["./hua/packages/generation/generation-route/src"],
       "@hua/hello": ["./hua/packages/foundation/hello/src"],
       "@hua/ids": ["./hua/packages/foundation/ids/src"],
+      "@hua/ffmpeg": ["./hua/packages/media/ffmpeg/src"],
       "@hua/media-store": ["./hua/packages/media/media-store/src"],
       "@hua/model-catalog": ["./hua/packages/model-catalog/model-catalog/src"],
       "@hua/provider-callers": ["./hua/packages/provider-callers/provider-callers/src"],

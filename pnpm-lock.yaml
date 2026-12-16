@@ -1441,6 +1441,9 @@ importers:
       '@hua/db':
         specifier: workspace:^
         version: link:../../packages/foundation/db
+      '@hua/ffmpeg':
+        specifier: workspace:^
+        version: link:../../packages/media/ffmpeg
       '@hua/generation':
         specifier: workspace:~
         version: link:../../packages/generation/generation
@@ -1996,6 +1999,25 @@ importers:
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
 
+  hua/packages/media/ffmpeg:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-subprocess':
+        specifier: workspace:^
+        version: link:../../../../packages/subprocess/subprocess
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/dsh-subprocess-local':
+        specifier: workspace:^
+        version: link:../../../../packages/subprocess/subprocess-local
+
   hua/packages/media/media-store:
     dependencies:
       '@deepseek-ai/cordis':
@@ -2016,6 +2038,9 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/ffmpeg':
+        specifier: workspace:~
+        version: link:../ffmpeg
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids

@@ -28,6 +28,14 @@
     - id: hua-db
       name: '@hua/db'
 
+    - id: hua-ffmpeg
+      name: '@hua/ffmpeg'
+      config:
+        resourceRoot: !!js "process.env.HUA_FFMPEG_ROOT ?? ''"
+        version: !!js "process.env.HUA_FFMPEG_VERSION ?? ''"
+        ffmpegSha256: !!js "process.env.HUA_FFMPEG_SHA256 ?? ''"
+        ffprobeSha256: !!js "process.env.HUA_FFPROBE_SHA256 ?? ''"
+
     - id: hua-media-store
       name: '@hua/media-store'
 

@@ -2,7 +2,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { MediaObjectId } from '@hua/ids'
-import type { FfmpegProbe } from './probe.ts'
 import { Derivatives, type DerivedEvent, type MediaDerive } from './derive.ts'
 import { Store } from './store.ts'
 import { mediaRoute } from './route.ts'
@@ -20,7 +19,6 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     mediaStore: MediaStoreHost
     mediaDerive: MediaDerive
-    ffmpeg: FfmpegProbe
   }
   interface Events {
     /**

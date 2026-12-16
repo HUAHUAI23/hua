@@ -2,7 +2,7 @@ import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { MediaError, objectSchema, type MediaOwnerRef, type MediaObject } from './types.ts'
 
-const projection = 'SELECT id,sha256,mime,bytes,width,height,duration_ms AS durationMs,has_audio AS hasAudio,purpose,source_kind AS sourceKind,status FROM media_objects'
+const projection = 'SELECT id,sha256,mime,bytes,width,height,fps,duration_ms AS durationMs,has_audio AS hasAudio,purpose,source_kind AS sourceKind,status FROM media_objects'
 
 export function lookup(db: SqliteSession, id: MediaObjectId) {
   const row = db.get(projection + ' WHERE id=?', [id])

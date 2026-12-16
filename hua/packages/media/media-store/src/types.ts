@@ -30,6 +30,7 @@ export const objectSchema = z.object({
   id: MediaObjectIdSchema, sha256: z.string().regex(/^[a-f0-9]{64}$/),
   mime: z.enum(extensionsKeys()), bytes: z.int().nonnegative(),
   width: z.int().positive().nullable(), height: z.int().positive().nullable(),
+  fps: z.number().positive().nullable(),
   durationMs: z.int().nonnegative().nullable(), hasAudio: z.union([z.literal(0), z.literal(1)]).nullable()
     .transform(value => value === null ? null : value === 1),
   purpose: z.enum(['upload', 'generation_output', 'derived', 'chat_attachment', 'compose_output']),
@@ -38,6 +39,8 @@ export const objectSchema = z.object({
 function extensionsKeys() { return Object.keys(extensions) as (keyof typeof extensions)[] }
 
 export type MediaObject = Readonly<z.output<typeof objectSchema>>
+/** Import-time measurements. FPS is null for stills, audio and unknown video rates. */
+export type MediaMetadata = Pick<MediaObject, 'mime' | 'width' | 'height' | 'durationMs' | 'fps' | 'hasAudio'>
 export type MediaPurpose = MediaObject['purpose']
 export interface MediaOwnerRef { readonly kind: string; readonly id: string; readonly role: string }
 export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal }

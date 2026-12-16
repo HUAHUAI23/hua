@@ -21,6 +21,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   const entries = composeEntries([patches])
   expect(entries.filter(entry => entry.id?.startsWith('hua-')).map(entry => [entry.id, entry.name])).toEqual([
     ['hua-db', '@hua/db'],
+    ['hua-ffmpeg', '@hua/ffmpeg'],
     ['hua-media-store', '@hua/media-store'],
     ['hua-hello', '@hua/hello'],
     ['hua-account-typert', '@hua/account/typert'],

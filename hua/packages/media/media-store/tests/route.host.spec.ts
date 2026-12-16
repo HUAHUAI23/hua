@@ -29,6 +29,8 @@ async function fixture(video = false) {
   await ctx.plugin(Desktop, { readSecret: () => secret }).await()
   ctx.provide('huaDb', env.database)
   ctx.provide('ffmpeg', {
+    resolve: vi.fn(),
+    run: vi.fn(),
     async probe() {
       return { format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 40, height: 30 }] }
     },

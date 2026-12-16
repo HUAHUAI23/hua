@@ -3,7 +3,7 @@ import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
 import type { Store } from './store.ts'
 import { cached, generate, paramsHash, type Thumbnail } from './thumbnail.ts'
-import { MediaError, THUMB_REV, type MediaObject } from './types.ts'
+import { MediaError, THUMB_REV, type MediaMetadata, type MediaObject } from './types.ts'
 
 const derivationId = z.uuidv7().brand<'DerivationId'>()
 const record = z.object({
@@ -20,6 +20,8 @@ export type DerivationId = RecordRow['id']
 export type DerivedEvent = Pick<RecordRow, 'mediaId' | 'id' | 'kind' | 'status' | 'errorCode'>
 export interface MediaDerivative extends Thumbnail { id: DerivationId; mediaId: MediaObjectId }
 export interface MediaDerive {
+  /** Read the measurements recorded during import without launching another process. */
+  probe(id: MediaObjectId, signal?: AbortSignal): Promise<MediaMetadata>
   derive(id: MediaObjectId, request: { kind: 'thumb' }, signal?: AbortSignal): Promise<MediaDerivative>
   get(id: DerivationId): RecordRow | undefined
 }
@@ -40,6 +42,15 @@ export class Derivatives implements MediaDerive {
   private readonly stop = new AbortController()
 
   constructor(private readonly store: Store, private readonly notify: (event: DerivedEvent) => void) {}
+
+  async probe(id: MediaObjectId, signal?: AbortSignal): Promise<MediaMetadata> {
+    signal?.throwIfAborted()
+    this.stop.signal.throwIfAborted()
+    const object = this.store.get(id)
+    if (!object) throw new MediaError('HUA_MEDIA_NOT_FOUND')
+    const { mime, width, height, fps, durationMs, hasAudio } = object
+    return Promise.resolve({ mime, width, height, fps, durationMs, hasAudio })
+  }
 
   get(id: DerivationId) {
     const row = this.store.database.read(db => db.get(select + ' AND id=?', [...key, id]))
