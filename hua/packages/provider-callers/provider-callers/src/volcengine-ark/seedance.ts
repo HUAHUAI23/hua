@@ -30,6 +30,10 @@ function taskId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value)
 }
 
+function terminalFailure(status: unknown): status is 'failed' | 'expired' | 'cancelled' {
+  return status === 'failed' || status === 'expired' || status === 'cancelled'
+}
+
 function output(url: string, updatedAt: unknown): ProviderOutput {
   // Ark's execution_expires_after limits task execution, not the download window.
   const signedExpiry = new URL(url).searchParams.get('x-expires')
@@ -111,8 +115,9 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
       response = await context.transport.request(url, {
         method, headers, redirect: 'error', ...(signal && { signal }), ...(body && { body }),
       })
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted()
+      if (error instanceof GenerationError && error.code === 'HUA_GEN_CONNECTION_MISSING') throw error
       throw new GenerationError('Ark request interrupted', 'HUA_GEN_PROVIDER_RETRYABLE')
     }
     signal?.throwIfAborted()
@@ -132,7 +137,8 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     }
     signal?.throwIfAborted()
     if (!record(data)) throw new GenerationError('Missing Ark response', 'HUA_GEN_PROVIDER_RETRYABLE')
-    if (data.error && !data.status) {
+    // A failed task carries its own error in a successful GET. Other error envelopes reject the request.
+    if (data.error && !(method === 'GET' && terminalFailure(data.status))) {
       throw new GenerationError('Ark rejected the request', 'HUA_GEN_PROVIDER_FAILED')
     }
     return data
@@ -194,10 +200,10 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     const { providerTaskId, data } = await this.#query(context)
     const { status, content } = data
     if (status === 'queued' || status === 'running') return { status, providerTaskId }
-    if (status === 'failed' || status === 'expired' || status === 'cancelled') {
+    if (terminalFailure(status)) {
       return { providerTaskId, status: 'failed', errorCode: 'HUA_GEN_PROVIDER_FAILED', errorMessage: `Ark task ${status}` }
     }
-    if (status !== 'succeeded' || !record(content) || !httpsUrl(content.video_url) || data.error) {
+    if (status !== 'succeeded' || !record(content) || !httpsUrl(content.video_url)) {
       throw new this.options.GenerationError('Invalid Ark video result', 'HUA_GEN_PROVIDER_FAILED')
     }
     const outputs = [output(content.video_url, data.updated_at)]

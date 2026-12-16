@@ -117,6 +117,26 @@ describe('Seedance HTTP replay', () => {
     expect(JSON.stringify(result)).not.toContain(rejected.error.message)
   })
 
+  it('treats moderation errors in a creation response as refusals even if an ID is present', async () => {
+    const { context } = replay(rejected)
+    await expect(caller.start(task, context)).rejects.toMatchObject({
+      code: 'HUA_GEN_PROVIDER_FAILED', message: 'Ark rejected the request',
+    })
+  })
+
+  it('preserves a revoked route failure before the transport sends anything', async () => {
+    const revoked = new GenerationError('Route unavailable', 'HUA_GEN_CONNECTION_MISSING')
+    const { context } = replay(revoked)
+    await expect(caller.start(task, context)).rejects.toBe(revoked)
+  })
+
+  it('keeps a retryable poll failure bound to the original task', async () => {
+    const { context, requests } = replay(new Response(null, { status: 429 }), running)
+    await expect(caller.poll(task, context)).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
+    await expect(caller.poll(task, context)).resolves.toEqual({ status: 'running', providerTaskId: id })
+    expect(requests.map(request => [request.method, request.url])).toEqual([['GET', item], ['GET', item]])
+  })
+
   it.each([400, 403, 429, 500, 503])('normalizes HTTP %i without forwarding the error body', async status => {
     const { context, requests } = replay(Response.json({ error: rejected.error }, { status }))
     const operation = caller.start(task, context)
