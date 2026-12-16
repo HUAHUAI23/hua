@@ -6,7 +6,9 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 `open(id, { start, end }, signal)` 读取闭区间，返回 object、range 和 stream。消费者须读完或取消流。urlFor 返回同源相对路径，缩略图带有生成器版本参数。pathFor 仅供 Host 内部进程使用。读取原件时拒绝指向库外的符号链接和目录联接。
 
-图片用 sharp 读取 PNG、JPEG、GIF 和 WebP 元数据。音视频依赖 B1 按 S4 分发的 `ctx.ffmpeg.probe(path, signal)`，缺少服务时返回 HUA_MEDIA_UNAVAILABLE。测试使用离线探测结果，未调用系统 ffprobe。
+导入时先检查文件头。PNG、JPEG、GIF 和 WebP 的元数据由 sharp 读取。支持的音视频容器仅凭文件头无法确定所有轨道信息，使用 [@hua/ffmpeg](../ffmpeg/README.md) 的 `ctx.ffmpeg.probe(path, signal)` 探测，未安装或资源校验失败时返回 HUA_MEDIA_UNAVAILABLE。
+
+`ctx.mediaDerive.probe(id, signal)` 返回导入时保存的 `mime`、`width`、`height`、`durationMs`、`fps` 和 `hasAudio`，查询不再启动子进程。帧率优先使用首个非封面视频流的平均帧率，缺失或无效时使用标称帧率。图片、音频、无法确定帧率的视频和升级前的记录使用 null。重新导入可补齐旧记录的帧率。
 
 原件和临时文件位于 HUA_HOME 下的 media 与 tmp/media-imports，需同一支持硬链接的文件系统。启动时核对原件，隔离超过保留期的孤立文件。导入上限、下载上限、下载超时、重定向次数、探测超时和临时保留期分别由 maxImportBytes、remoteFetchMaxBytes、remoteFetchTimeoutMs、maxRedirects、deriveTimeoutMs、tempFileRetentionMs 控制。详见 [MED 规格](../../../docs/modules/MED.md)。
 

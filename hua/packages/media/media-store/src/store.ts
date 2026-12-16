@@ -77,12 +77,14 @@ export class Store extends References implements MediaStoreHost {
         const id = prior?.id ?? newMediaObjectId()
         if (!prior) {
           db.writeSyncable('media_objects', { id, sha256, bytes, mime: meta.mime, width: meta.width,
-            height: meta.height, duration_ms: meta.durationMs, has_audio: Number(meta.hasAudio),
+            height: meta.height, fps: meta.fps, duration_ms: meta.durationMs, has_audio: Number(meta.hasAudio),
             purpose: options.purpose, source_kind: source, status: 'ready' })
         } else {
           if (prior.status === 'purging') throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
           if (prior.mime !== meta.mime || prior.bytes !== bytes) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
-          if (prior.status === 'trashed') db.writeSyncable('media_objects', { id, status: 'ready' })
+          if (prior.status === 'trashed' || (prior.fps === null && meta.fps !== null)) {
+            db.writeSyncable('media_objects', { id, status: 'ready', fps: prior.fps ?? meta.fps })
+          }
         }
         const now = Date.now()
         db.run(`INSERT INTO media_local_state(media_id,availability,last_verified_at,unreferenced_since,created_at,updated_at)
