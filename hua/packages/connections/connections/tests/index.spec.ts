@@ -76,7 +76,10 @@ describe('ConnectionSelector', () => {
 
 describe('connection health', () => {
   const errorCode = 'HUA_GEN_PROVIDER_RETRYABLE'
-  const missing = expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' })
+
+  function expectMissingConnection(select: () => connections.ConnectionRecord): void {
+    expect(select).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
+  }
 
   it('validates positive integer limits and supplies defaults for an omitted profile', () => {
     expect(connections.Config.parse(undefined)).toEqual({ failureThreshold: 3, cooldownMs: 30_000 })
@@ -108,17 +111,17 @@ describe('connection health', () => {
     selector.reportFailure(select(request), errorCode)
     expect(ctx.connections.list()[0]?.health).toBe('open')
     clock.mockReturnValue(1099)
-    expect(() => select(request)).toThrow(missing)
+    expectMissingConnection(() => select(request))
     clock.mockReturnValue(1100)
     expect(selector.candidates(request).map(item => item.health)).toEqual(['half_open'])
     expect(events).toHaveLength(2)
     const probe = select(request)
     expect(probe.health).toBe('half_open')
     selector.reportSuccess(late)
-    expect(() => select(request)).toThrow(missing)
+    expectMissingConnection(() => select(request))
     selector.reportFailure(probe, errorCode)
     clock.mockReturnValue(1199)
-    expect(() => select(request)).toThrow(missing)
+    expectMissingConnection(() => select(request))
     clock.mockReturnValue(1200)
     selector.reportSuccess(select(request))
     expect(select(request)).toMatchObject({ id: connectionId, health: 'healthy' })
@@ -160,7 +163,7 @@ describe('connection health', () => {
     clock.mockReturnValue(50)
     const probe = selector.select(request)
     expect(probe).toMatchObject({ id: id('001'), health: 'half_open' })
-    expect(() => selector.select(other)).toThrow(missing)
+    expectMissingConnection(() => selector.select(other))
     expect(selector.select(request).id).toBe(id('002'))
     selector.reportSuccess(probe)
     expect(selector.select(other).health).toBe('healthy')
