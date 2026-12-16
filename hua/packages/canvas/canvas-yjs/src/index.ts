@@ -268,9 +268,14 @@ export class CanvasRemoteController extends TypertRemoteService {
       if (!delta) return
       // Both directions use the same JSON item envelope. The uplink capacity only applies to acknowledgements.
       const envelope = invocation.uplinkWindow?.frameOverheadBytes ?? 0
-      const metadata = Buffer.byteLength(JSON.stringify({ seq: delta.seq, update: '' }))
+      const frame: CanvasFrame = {
+        seq: delta.seq,
+        update: Buffer.from(delta.update).toString('base64'),
+        ...(delta.origin === undefined ? {} : { origin: delta.origin }),
+      }
+      const metadata = Buffer.byteLength(JSON.stringify({ ...frame, update: '' }))
       if (envelope + metadata + 4 * Math.ceil(delta.update.byteLength / 3) > this.limits.maxFrameBytes) return
-      yield { seq: delta.seq, update: Buffer.from(delta.update).toString('base64') }
+      yield frame
       if (!await acknowledged(acknowledgements, delta.seq, signal, this.limits.ackTimeoutMs)) return
       cursor = delta.seq
     }
@@ -800,9 +805,9 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       }
     }
     const seq = cursor + 1
-    const row = this.#database.read(db => db.get('SELECT "update" FROM canvas_updates WHERE canvas_id = ? AND seq = ?', [id, seq]))
+    const row = this.#database.read(db => db.get('SELECT "update", origin_json FROM canvas_updates WHERE canvas_id = ? AND seq = ?', [id, seq]))
     if (!row) return null
-    return { seq, update: readBlob(row.update, 'update') }
+    return { seq, update: readBlob(row.update, 'update'), origin: parseStoredOrigin(row.origin_json) }
   }
 
   /** Validates and atomically persists a Host transaction before publishing it to the room. */

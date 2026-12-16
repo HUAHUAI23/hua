@@ -128,7 +128,8 @@ describe('@hua/canvas-yjs', () => {
     try {
       add('first')
       const delta = await context.canvasYjs.nextDelta(id, 0, signal)
-      const frame = { seq: 1, update: Buffer.from(delta!.update).toString('base64') }
+      expect(delta?.origin).toEqual(origin)
+      const frame = { seq: 1, update: Buffer.from(delta!.update).toString('base64'), origin }
       limits.maxFrameBytes = 54 + Buffer.byteLength(JSON.stringify(frame))
       expect(await follow(0)).toEqual({ done: false, value: frame })
       limits.maxFrameBytes--
