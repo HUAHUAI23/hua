@@ -33,6 +33,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-layout-host', '@hua/ui-layout-host'],
     ['hua-ui-layout', '@hua/ui-layout'],
     ['hua-ui-canvas', '@hua/ui-canvas'],
+    ['hua-ui-cards', '@hua/ui-cards'],
     ['hua-ui-brand', '@hua/ui-brand'],
     ['hua-tool-canvas', '@hua/tool-canvas'],
     ['hua-generation', '@hua/generation'],
@@ -51,6 +52,12 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   await context.plugin(generationRoute)
   expect(context.generationRouteResolver).toBeDefined()
   expect(context.generation).toBeDefined()
-  expect(context.modelCatalog.list('image')).toHaveLength(1)
+  for (const kind of ['image', 'video'] as const) {
+    const expectedKeys = modelCatalog.BUILT_IN_CATALOG
+      .filter(entry => entry.kind === kind)
+      .map(entry => entry.key)
+      .sort((left, right) => left.localeCompare(right))
+    expect(context.modelCatalog.list(kind).map(entry => entry.key)).toEqual(expectedKeys)
+  }
   expect(context.connections.list()).toEqual([])
 })
