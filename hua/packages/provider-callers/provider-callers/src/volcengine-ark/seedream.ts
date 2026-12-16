@@ -25,8 +25,7 @@ const SEEDREAM_MAX_PIXELS = 4_624_220
 const SEEDREAM_MIN_ASPECT = 1 / 16
 const SEEDREAM_MAX_ASPECT = 16
 const SEEDREAM_SIZE_LABELS = ['1K', '1.5K', '2K'] as const
-const IMAGE_DATA_URL_PATTERN = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i
-const STRICT_BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/
+const IMAGE_DATA_URL_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,$/i
 
 /** Canonical upstream model identifier for Volcengine Seedream 5.0 Pro. */
 export const VOLCENGINE_SEEDREAM_5_PRO_MODEL = 'doubao-seedream-5-0-pro-260628'
@@ -194,13 +193,16 @@ function isSafeInputImageReference(value: string): boolean {
   const trimmed = value.trim()
   if (trimmed.length === 0) return false
   if (isSafeHttpsUrl(trimmed)) return true
-  const match = IMAGE_DATA_URL_PATTERN.exec(trimmed)
-  return match !== null && match[1] !== undefined && isSafeBase64Payload(match[1])
+  const commaIndex = trimmed.indexOf(',')
+  if (commaIndex === -1 || !IMAGE_DATA_URL_PREFIX.test(trimmed.slice(0, commaIndex + 1))) {
+    return false
+  }
+  return isSafeBase64Payload(trimmed.slice(commaIndex + 1))
 }
 
 function isSafeBase64Payload(value: string): boolean {
   const compact = value.replace(/\s+/g, '')
-  if (compact.length === 0 || compact.length % 4 !== 0 || !STRICT_BASE64_PATTERN.test(compact)) {
+  if (compact.length === 0 || compact.length % 4 !== 0) {
     return false
   }
   try {

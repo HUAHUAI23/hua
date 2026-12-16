@@ -558,6 +558,47 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     }])
   })
 
+  it('accepts large valid base64 input data URLs and b64_json outputs without regex stack overflow', async () => {
+    const largeBase64 = Buffer.alloc(7_090_841, 0x42).toString('base64')
+    const largeDataUrl = `data:image/png;base64,${largeBase64}`
+    const responseBody = JSON.stringify({
+      data: [{ b64_json: largeBase64, output_format: 'png' }],
+      usage: { generated_images: 1, total_tokens: 16384 },
+    })
+
+    const { transport, request } = createMockTransport()
+    const pro = createVolcengineArkSeedreamProCaller()
+    const v55 = createVolcengineArkSeedream55Caller()
+
+    request.mockResolvedValueOnce(new Response(responseBody, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))
+    const proResult = await pro.start(
+      makeProTask({ inputImages: [{ mediaObjectId: MEDIA_ID_1, role: 'reference' }] }),
+      makeContext(transport, { resolveMedia: () => largeDataUrl }),
+    )
+    expect(parseSentBody(request.mock.calls[0]?.[1]).image).toBe(largeDataUrl)
+    expect(proResult.status).toBe('succeeded')
+    expect(proResult.outputs).toEqual([{ url: largeDataUrl, mimeType: 'image/png' }])
+    expect(proResult.usage).toEqual({ images: 1, generated_images: 1, total_tokens: 16384 })
+
+    request.mockResolvedValueOnce(new Response(responseBody, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))
+    const v55Result = await v55.start(
+      make55Task({ inputImages: [{ mediaObjectId: MEDIA_ID_1, role: 'reference' }] }),
+      makeContext(transport, { resolveMedia: () => largeDataUrl }),
+    )
+    expect(parseSentBody(request.mock.calls[1]?.[1]).image).toBe(largeDataUrl)
+    expect(v55Result.status).toBe('succeeded')
+    expect(v55Result.outputs).toEqual([{ url: largeDataUrl, mimeType: 'image/png' }])
+    expect(v55Result.usage).toEqual({ images: 1, generated_images: 1, total_tokens: 16384 })
+
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
   it('rejects broken layer decomposition output on Seedream 5.0 Pro and 5.5', async () => {
     const { transport, request } = createMockTransport()
     request
