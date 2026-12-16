@@ -27,39 +27,57 @@ interface Actions {
 }
 
 type Props = ToolCallViewProps & PropsLocale<'huaCards'> & InjectFace<{ actions: Actions }>
-type CardProps = Pick<Props, 't' | 'actions' | 'callId'> & { meta: CanvasCardMeta }
+type CardProps = Pick<Props, 't' | 'actions' | 'callId'> & { meta: CanvasCardMeta; title: string }
 
 /** Use the owner-supplied generic row for pending calls, errors and unsupported results. */
 export function Card(props: Props) {
   if (props.phase !== 'result' || props.block.isError) return props.fallback
   const meta = routeCanvasCard(props.toolName, props.block.meta)
   if (!meta) return props.fallback
-  return <CanvasCard key={props.callId} meta={meta} t={props.t} actions={props.actions} callId={props.callId} />
+  let title = ''
+  if (meta.schema === 'hua.canvas.node-updated.v1' && meta.fields.includes('title')) {
+    const patch = props.block.args.value('patch')
+    if (patch && typeof patch === 'object' && !Array.isArray(patch) && typeof patch.title === 'string') {
+      title = patch.title.trim()
+    }
+  }
+  return <CanvasCard key={props.callId} title={title} meta={meta} t={props.t} actions={props.actions} callId={props.callId} />
 }
 
-function CanvasCard({ meta, t, actions, callId }: CardProps) {
+function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
   const [unavailable, setUnavailable] = useState(false)
+  const [pending, setPending] = useState<NodeId | null>(null)
   const locate = async (id: NodeId) => {
+    setPending(id)
+    setUnavailable(false)
     try {
       setUnavailable(!await actions.locate(meta.canvasId, id))
     } catch {
       setUnavailable(true)
+    } finally {
+      setPending(null)
     }
   }
-  const button = (id: NodeId) => <button type="button" onClick={() => { void locate(id) }}>{t('locate')}</button>
+  const row = (id: NodeId, name: string, detail: string) => <div key={id}>
+    <span>{name.trim() || t('untitled')}<small>{detail}</small></span>
+    <button type="button" disabled={pending !== null} onClick={() => { void locate(id) }}>
+      {t(pending === id ? 'locating' : 'locate')}
+    </button>
+  </div>
+  const agent = <small title={callId}>{t('agent')}</small>
   const failure = unavailable && <p role="status">{t('unavailable')}</p>
   if (meta.schema === 'hua.canvas.read.v1') return <details className={css.card}>
-    <summary>{t('read')} · {t('count').replace('{count}', String(meta.totalNodes))}</summary>
-    {meta.nodes.map(node => <div key={node.id}><span>{node.title || node.id}</span>{button(node.id)}</div>)}
+    <summary>{agent}{t('read')} · {t('count').replace('{count}', String(meta.totalNodes))}</summary>
+    {meta.nodes.length === 0 && <small>{t('empty')}</small>}
+    {meta.nodes.map(node => row(node.id, node.title, t(node.type)))}
     {failure}
   </details>
   const added = meta.schema === 'hua.canvas.nodes-added.v1'
   return <section className={css.card}>
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
-      <small title={callId}>{t('agent')}</small></header>
-    {added ? meta.nodes.map(node => <div key={node.id}>
-      <span>{node.title || t('text')}<small>{t('text')} · {node.summary}</small></span>{button(node.id)}
-    </div>) : <div><span>{meta.fields.map(field => t(field)).join(' · ')}</span>{button(meta.nodeId)}</div>}
+      {agent}</header>
+    {added ? meta.nodes.map(node => row(node.id, node.title, t(node.type)))
+      : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => t(field)).join(' · '))}
     {failure}
     <Undo canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />
   </section>
@@ -70,32 +88,33 @@ const reasons = {
   'already-undone': 'alreadyUndone', undone: 'alreadyUndone', failed: 'undoFailed',
 } as const
 
-function Undo({ canvasId, callId, t, actions }: Omit<CardProps, 'meta'> & { canvasId: CanvasId }) {
+function Undo({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'> & { canvasId: CanvasId }) {
   const [state, setState] = useState<AgentUndoStatus | 'loading' | 'failed'>('loading')
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState(0)
   const generation = useRef(0)
   useEffect(() => {
     const refresh = () => {
+      setState('loading')
       const current = ++generation.current
       void actions.canUndo(canvasId, callId).then(result => {
         if (generation.current === current) setState(result.ok ? result.value : 'failed')
       }).catch(() => { if (generation.current === current) setState('failed') })
     }
-    refresh()
     const unsubscribe = actions.subscribe(canvasId, refresh)
+    refresh()
     return () => { generation.current++; unsubscribe() }
   }, [actions, callId, canvasId, retry])
   const undo = async () => {
     if (busy || state !== 'available') return
+    const current = ++generation.current
     setBusy(true)
     try {
       const result = await actions.undo(canvasId, callId)
-      setState(result.ok ? result.value : 'failed')
+      if (current === generation.current) setState(result.ok ? result.value : 'failed')
     } catch {
-      setState('failed')
+      if (current === generation.current) setState('failed')
     } finally {
-      generation.current++
       setBusy(false)
     }
   }
