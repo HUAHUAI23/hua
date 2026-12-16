@@ -7,3 +7,5 @@ Host 使用 `gen_task_deliveries` 保存通知进度。每次按会话批量领�
 启动和订阅建立后各扫描一次，后续由 `hua/task/settled` 触发。配置 `leaseMs` 默认 60 秒，`retryMs` 默认 30 秒，用于其他进程占用 Session 写入权时的重查。未到期的租约在到期时自动复查。
 
 插件通过 `sessionController` 恢复会话，检查收件箱入队事件和用户消息，合并剩余通知。空闲时调用 `followup`，运行时调用 `inject`。只有 Session 刷盘确认后才完成收据。未确认的收据保留为 `unknown`，下次扫描时重新检查日志。
+
+若整批通知都已入过队，且空闲 Agent 的当前收件箱仍有本批通知，插件复用其中一条消息及其原 ID 唤醒 Agent。已消费或已撤回的通知不会重新投递。

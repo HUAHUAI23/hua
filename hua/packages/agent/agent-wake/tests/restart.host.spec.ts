@@ -119,3 +119,48 @@ it('restores an offline session, deduplicates queued notices and reconciles unco
     await env.cleanup()
   }
 }, 45_000)
+
+it.each(['next-step', 'next-turn', 'removed'] as const)('recovers a lone %s notice without replaying cancelled input', async target => {
+  const env = await createTestEnvironment()
+  env.database.close()
+  try {
+    await withHost(env, async ctx => {
+      const handle = await ctx.agents.create({
+        sessionId: session, meta: { cwd: env.home }, agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        const notice = settle(ctx.huaDb, 'failed')
+        const message = createUserMessage({
+          source: { kind: 'hua-task-notice', notices: [notice] },
+          content: [{ type: 'text', text: '生成失败。' }],
+        })
+        if (target === 'next-turn') handle.agent.inbox.append(target, message)
+        else handle.agent.inject(message)
+        if (target === 'removed') handle.agent.inbox.remove(message.id)
+        expect(await ctx.sessions.flush(handle.agent.session)).toBe(true)
+        await cp(join(env.home, 'sessions'), join(env.home, 'crash'), { recursive: true })
+        ctx.huaDb.transaction(db => db.run("UPDATE gen_task_deliveries SET state='delivering',lease_until=0,lease_owner='old'"))
+      } finally {
+        await handle.dispose()
+      }
+    })
+
+    await cp(join(env.home, 'crash'), join(env.home, 'sessions'), { recursive: true })
+    await withHost(env, async (ctx, adapter) => {
+      await ctx.plugin(wake)
+      await vi.waitFor(() => {
+        expect(ctx.huaDb.read(db => db.get('SELECT state FROM gen_task_deliveries')?.state)).toBe('delivered')
+      }, { timeout: 10_000 })
+      const agent = ctx.agents.get(session)!
+      await agent.whenIdle()
+      const count = target === 'removed' ? 0 : 1
+      expect(adapter.requests).toHaveLength(count)
+      expect(adapter.requests.flatMap(request => request.messages.filter(message => message.source?.kind === 'hua-task-notice')))
+        .toHaveLength(count)
+      expect(agent.inbox.nextStep).toHaveLength(0)
+      expect(agent.inbox.nextTurn).toHaveLength(0)
+    })
+  } finally {
+    await env.cleanup()
+  }
+}, 30_000)

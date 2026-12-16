@@ -120,6 +120,13 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         })
         if (agent.status === 'idle') agent.followup(message)
         else agent.inject(message)
+      } else if (agent.status === 'idle') {
+        // 历史入队记录也包含已消费或已撤回的消息。只用当前仍排队的原消息唤醒。
+        const claimed = new Set(lease.notices.map(key))
+        const { inbox } = agent
+        const pending = [...inbox.nextStep, ...inbox.nextTurn].find(({ source }) =>
+          source.kind === 'hua-task-notice' && source.notices.some(notice => claimed.has(key(notice))))
+        if (pending && inbox.remove(pending.id)) agent.followup(pending)
       }
       // 日志可能包含尚未刷盘的入队事件，即使全部命中也要确认。
       if (await ctx.sessions.flush(agent.session)) state = 'delivered'
