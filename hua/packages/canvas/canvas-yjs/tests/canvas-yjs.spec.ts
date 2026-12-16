@@ -203,6 +203,41 @@ describe('@hua/canvas-yjs', () => {
     })
   })
 
+  it('authorizes only live Agent-call undo and reports already-undone state', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    const { id } = context.canvas.create({ title: 'Undo authorization' })
+    const callOrigin = { author: 'agent', sessionId: SessionId('session-undo'), callId: 'call-undo' } as const
+    context.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: 'Agent note', text: 'Draft' } }], callOrigin)
+
+    expect(context.canvas.canUndoAgentCall(id, 'missing')).toBe('unknown-call')
+    expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('available')
+    expect(context.canvas.undoAgentCall(id, callOrigin.callId)).toBe('undone')
+    expect(context.canvas.read(id).nodes).toEqual([])
+    expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('already-undone')
+  })
+
+  it('reports cleared history after provider restart and superseded after a later edit', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    const { id } = context.canvas.create({ title: 'Undo history' })
+    const callOrigin = { author: 'agent', sessionId: SessionId('session-undo'), callId: 'call-undo' } as const
+    context.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: 'Agent note', text: 'Draft' } }], callOrigin)
+    const node = context.canvas.read(id).nodes[0]
+    if (!node || node.data.nodeType !== 'text') throw new Error('Expected the Agent text node')
+    context.canvas.apply(id, [{ op: 'update_node', nodeId: node.id, patch: { nodeType: 'text', title: 'Person edited' } }], origin)
+    expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('superseded')
+    provider.dispose()
+    const restarted = createProvider(database, providers)
+    expect(restarted.canUndoAgentCall(id, callOrigin.callId)).toBe('history-cleared')
+  })
+
   it('places each new text node to the right of the current bounds and maps only supplied temporary IDs', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)

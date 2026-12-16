@@ -49,6 +49,12 @@ export type CanvasOrigin =
   | { readonly author: 'agent'; readonly sessionId: string; readonly callId: string }
   | { readonly author: 'plan'; readonly planRunId: string }
 
+/** Call identity carried by a trusted Agent transaction origin. */
+export type AgentCallId = Extract<CanvasOrigin, { readonly author: 'agent' }>['callId']
+
+/** Current authorization state for undoing one recorded Agent call. */
+export type AgentUndoStatus = 'available' | 'undone' | 'history-cleared' | 'superseded' | 'already-undone' | 'unknown-call'
+
 /** A UTF-16 half-open text replacement based on a confirmed canvas sequence. */
 export interface ReplaceTextRange {
   readonly nodeId: NodeId
@@ -158,6 +164,10 @@ export interface CanvasService {
    * @returns the committed sequence and IDs assigned to new entities.
    */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
+  /** Reports whether the Host still authorizes undo for one Agent call. */
+  canUndoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
+  /** Undoes only the Agent-originated update group associated with a recorded call. */
+  undoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
   /** Returns a stable fingerprint of the current canvas content. */
   fingerprint(id: CanvasId): string
   /** Returns persisted changes after a sequence, excluding an optional origin. */
