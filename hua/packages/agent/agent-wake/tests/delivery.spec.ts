@@ -59,7 +59,9 @@ it.each(['idle', 'running'] as const)('combines same-session receipts for a %s a
   expect(send).toHaveBeenCalledOnce()
   expect(status === 'idle' ? agent.inject : agent.followup).not.toHaveBeenCalled()
   const message = send.mock.calls[0]![0]
-  expect(message.source).toEqual({ kind: 'hua-task-notice', notices: expect.arrayContaining(notices) })
+  if (message.source.kind !== 'hua-task-notice') throw new Error('Missing task notice source')
+  expect(message.source.notices).toHaveLength(2)
+  expect(message.source.notices).toEqual(expect.arrayContaining(notices))
   const body = JSON.stringify(message.content)
   expect(body).toContain('未决')
   expect(body).toContain(mediaId)

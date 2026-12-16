@@ -71,8 +71,12 @@ it('restores an offline session, deduplicates queued notices and reconciles unco
         // 正常关闭 Agent 会取消未消费消息。保存崩溃时已刷盘、尚未取消的日志。
         await cp(join(env.home, 'sessions'), join(env.home, 'crash'), { recursive: true })
         ctx.huaDb.transaction(db => db.run("UPDATE gen_task_deliveries SET state='delivering',lease_until=0,lease_owner='old'"))
-        settle(ctx.huaDb, 'unknown')
-        ctx.huaDb.transaction(db => db.run("UPDATE gen_task_deliveries SET state='unknown' WHERE state='pending'"))
+        // 同一任务重试后的版本未进入日志，不能被旧版本的入队记录去重。
+        ctx.huaDb.transaction(db => {
+          db.run("UPDATE gen_tasks SET status='unknown',status_version=5,attempt=2 WHERE id=?", [queued.taskId])
+          db.run("INSERT INTO gen_task_deliveries(task_id,status_version,session_id,state) VALUES(?,5,?,'unknown')",
+            [queued.taskId, session])
+        })
         settle(ctx.huaDb, 'cancelled')
       } finally {
         await handle.dispose()
@@ -107,7 +111,8 @@ it('restores an offline session, deduplicates queued notices and reconciles unco
         ? event.data.inserted.flatMap(message => message.source.kind === 'hua-task-notice' ? message.source.notices : [])
         : [])
       expect(notices).toHaveLength(3)
-      expect(new Set(notices.map(notice => notice.taskId)).size).toBe(3)
+      expect(new Set(notices.map(notice => notice.taskId)).size).toBe(2)
+      expect(notices.map(notice => notice.statusVersion).sort()).toEqual([2, 2, 5])
       expect(adapter.requests).toHaveLength(0)
     })
   } finally {
