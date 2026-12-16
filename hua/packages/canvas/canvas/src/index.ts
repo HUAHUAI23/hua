@@ -164,9 +164,17 @@ export interface CanvasService {
    * @returns the committed sequence and IDs assigned to new entities.
    */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
-  /** Reports whether the Host still authorizes undo for one Agent call. */
+  /** Reports whether the Host still authorizes undo for one Agent call.
+   * @param canvasId - canvas containing the recorded call.
+   * @param callId - ID from the trusted Agent origin.
+   * @returns the Host's current undo state.
+   */
   canUndoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
-  /** Undoes only the Agent-originated update group associated with a recorded call. */
+  /** Undoes only the Agent-originated update group associated with a recorded call.
+   * @param canvasId - canvas containing the recorded call.
+   * @param callId - ID from the trusted Agent origin.
+   * @returns `undone` or the current state that prevents an undo.
+   */
   undoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
   /** Returns a stable fingerprint of the current canvas content. */
   fingerprint(id: CanvasId): string

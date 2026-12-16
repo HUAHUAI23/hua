@@ -6,7 +6,9 @@ Canvas nodes use nested Y.Maps. Prompt and text fields use Y.Text. The provider 
 
 The public Host Canvas Service validates M0 text-node add, update, and move batches before calling the provider's single transaction writer. It also binds a canvas to its first Session in SQLite without replacing a prior binding. Client and Agent callers use the public Canvas Service and never submit a raw Yjs update.
 
-Each room tracks Agent transactions by call ID in a Host-memory Yjs UndoManager. `undoAgentCall` persists the undo update and reports `undone`; a restarted provider reports `history-cleared`, a later edit reports `superseded`, and a repeated undo reports `already-undone`. Client remotes expose only the target canvas and call ID, so callers cannot choose an author or Session identity.
+Host 以连接 ID 隔离用户撤销栈，`captureTimeout` 默认 500 毫秒。Agent 的 Yjs UndoManager 按主会话与调用 ID 隔离，同一调用的写入一起撤销。后续写入覆盖相同字段或更改新增节点时，整次调用失效，其他字段的编辑仍然保留。
+
+迁移 v4 把日志中可恢复的 Agent 调用索引到 `canvas_agent_calls`。索引与后续更新同事务写入，在压缩后保留。Host 重启只恢复索引，已知调用返回 `history-cleared`。升级前已压缩且没有日志的调用无法识别。
 
 Stored node schemas reject unknown fields. Adding a persisted field requires a release that reads both old and new data before writing it, or a migration that upgrades stored data first.
 
