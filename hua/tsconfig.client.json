@@ -2,7 +2,7 @@
   "compilerOptions": { "composite": true },
   "files": [],
   "references": [
-    { "path": "packages/client/ui-canvas" },
+    { "path": "packages/client/ui-canvas/tsconfig.client.json" },
     { "path": "packages/client/ui-cards" },
     { "path": "packages/client/ui-layout" },
     { "path": "packages/client/ui-hello" },

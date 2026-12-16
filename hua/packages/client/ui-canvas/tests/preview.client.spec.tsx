@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { newCanvasId } from '@hua/ids'
+import { imageService } from './images.client.ts'
 import { Preview } from '../src/client/preview.tsx'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -24,8 +25,9 @@ it('shows generated state and model settings, and closes uploaded media preview 
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('createImageBitmap', async () => ({ close() {} }))
   const translate = (key: string): string => key
-  const result = render(<Preview canvasId={newCanvasId()} close={vi.fn()} t={translate} />)
-  await screen.findByText('mock')
+  const images = imageService()
+  const result = render(<Preview images={images} canvasId={newCanvasId()} close={vi.fn()} t={translate} />)
+  await screen.findByText('temporary')
   const inspector = result.container.querySelector('aside')
   if (!inspector) throw new Error('Inspector missing')
   const controls = within(inspector)
@@ -33,19 +35,12 @@ it('shows generated state and model settings, and closes uploaded media preview 
   const run = controls.getByRole('button', { name: 'run' }) as HTMLButtonElement
   expect(run.disabled).toBe(true)
   fireEvent.change(prompt, { target: { value: 'Blue mountain coast' } })
-  const advanced = controls.getByText('advanced')
-  fireEvent.click(advanced)
-  const seed = controls.getByLabelText('seed') as HTMLInputElement
-  fireEvent.change(seed, { target: { value: '1000000' } })
-  expect(seed.getAttribute('aria-invalid')).toBe('true')
-  expect(run.disabled).toBe(true)
-  fireEvent.change(seed, { target: { value: '42' } })
-  expect(seed.getAttribute('aria-invalid')).toBe('false')
-  const settings = controls.getByRole('combobox', { name: 'model' })
-  fireEvent.change(settings, { target: { value: 'Quick' } })
-  expect((settings as HTMLSelectElement).value).toBe('Quick')
+  const quality = controls.getByRole('combobox', { name: 'quality' })
+  expect((quality as HTMLSelectElement).value).toBe('medium')
+  fireEvent.change(quality, { target: { value: 'high' } })
   fireEvent.click(run)
   await screen.findByText('succeeded')
+  expect(images.run).toHaveBeenCalledWith(expect.objectContaining({ quality: 'high' }))
   expect(controls.getByRole('status').textContent).toBe('succeeded')
 
   const addButtons = screen.getAllByRole('button', { name: 'add' })
@@ -90,14 +85,15 @@ it('shows generated state and model settings, and closes uploaded media preview 
   }
 })
 
-it('retains fake nodes and generated versions when the locale function changes', async () => {
+it('retains drafts and generated versions when the locale function changes', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('createImageBitmap', async () => ({ close() {} }))
   const canvasId = newCanvasId()
   const firstTranslate = (key: string) => key
   const nextTranslate = (key: string) => `next-${key}`
-  const result = render(<Preview canvasId={canvasId} close={vi.fn()} t={firstTranslate} />)
-  await screen.findByText('mock')
+  const images = imageService()
+  const result = render(<Preview images={images} canvasId={canvasId} close={vi.fn()} t={firstTranslate} />)
+  await screen.findByText('temporary')
   fireEvent.change(screen.getByRole('textbox', { name: 'prompt' }), { target: { value: 'A quiet harbor' } })
   fireEvent.click(screen.getByRole('button', { name: 'run' }))
   await screen.findByText('succeeded')
@@ -106,9 +102,9 @@ it('retains fake nodes and generated versions when the locale function changes',
   const text = await screen.findByLabelText('body')
   fireEvent.change(text, { target: { value: 'Keep this note and generated version' } })
 
-  result.rerender(<Preview canvasId={canvasId} close={vi.fn()} t={nextTranslate} />)
-  await screen.findByText('next-mock')
+  result.rerender(<Preview images={images} canvasId={canvasId} close={vi.fn()} t={nextTranslate} />)
+  await screen.findByText('next-temporary')
   expect(screen.getByLabelText('next-body').value).toBe('Keep this note and generated version')
   expect(screen.getByText('next-succeeded')).toBeTruthy()
-  expect(screen.getByText((_, element) => element?.textContent === 'Studio · 1 next-versions')).toBeTruthy()
+  expect(screen.getByText((_, element) => element?.textContent === 'GPT image 1 · next-versions 1')).toBeTruthy()
 })

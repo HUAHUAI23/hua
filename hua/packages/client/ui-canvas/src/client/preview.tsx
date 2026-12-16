@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ReactFlow, type NodeProps } from '@xyflow/react'
-import { ModelKeySchema, type NodeData } from '@hua/contracts'
+import { isSettledGenTaskStatus, ModelKeySchema, type NodeData } from '@hua/contracts'
 import { newGenTaskId, type CanvasId, type NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { PreviewHost, type NodeActions, type PreviewNode } from './preview-host.ts'
+import { PreviewHost, type Images, type NodeActions, type PreviewNode } from './preview-host.ts'
 import css from './surface.module.css'
 
 type T = PropsLocale<'huaFlow'>['t']
@@ -68,25 +68,9 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
   }
   const save = (next: NodeData) => { actions.save(node.id, next) }
   const url = thumbnail(value, actions)
-  const busy = status === 'running' || status === 'queued'
+  const busy = status !== undefined && !isSettledGenTaskStatus(status)
   const image = value.nodeType === 'image_generation' ? value : null
   const spec = actions.models.find(model => model.key === image?.model)
-  const fields = (advanced: boolean) => image && spec?.fields.filter(field => !!field.advanced === advanced).map(field => {
-    const param = image.params[field.key]
-    const current = typeof param === 'string' || typeof param === 'number' || typeof param === 'boolean' ? param : field.initial
-    const change = (next: string | number | boolean) => { save({ ...image, params: { ...image.params, [field.key]: next } }) }
-    const fieldValid = actions.validField(field, current)
-    return <label key={field.key}>{t(field.key)}
-      {field.kind === 'select' ? <select value={String(current)} onChange={e => { change(e.target.value) }}>
-        {field.options.map(option => <option key={option}>{option}</option>)}</select>
-        : field.kind === 'boolean' ? <input type="checkbox" checked={current === true} onChange={e => { change(e.target.checked) }} />
-        : field.kind === 'text' ? <input value={String(current)} onChange={e => { change(e.target.value) }} />
-        : <><input aria-invalid={!fieldValid} type={field.kind === 'slider' ? 'range' : 'number'} min={field.min} max={field.max}
-          value={String(current)} onChange={e => { change(e.target.value === '' ? '' : e.target.valueAsNumber) }} />
-          {field.kind === 'slider' && <output>{String(current)}</output>}</>}
-      {!fieldValid && <small role="alert">{t('invalidParameter')}</small>}
-    </label>
-  })
   return <aside className={css.inspector}>
     <strong>{value.title}</strong>
     {url && <button ref={opener} aria-haspopup="dialog" onClick={() => { setView(true) }}><img src={url} alt={value.title} /></button>}
@@ -108,9 +92,15 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
         <label>{t('prompt')}<textarea value={image.prompt} onChange={e => { save({ ...image, prompt: e.target.value }) }} /></label>
         {!image.prompt.trim() && <small>{t('missing')}</small>}
         <label>{t('model')}<select value={image.model} onChange={e => { save({ ...image, model: ModelKeySchema.parse(e.target.value), params: {} }) }}>
-          {actions.models.map(model => <option key={model.key}>{model.key}</option>)}</select></label>
-        {fields(false)}
-        <details><summary>{t('advanced')}</summary>{fields(true)}</details>
+          {actions.models.map(model => <option key={model.key} value={model.key}>{model.displayName}</option>)}</select></label>
+        {spec?.fields.map(field => {
+          const param = image.params[field.key]
+          return <label key={field.key}>{t(field.key)}
+            <select value={typeof param === 'string' ? param : field.initial} onChange={event => {
+              save({ ...image, params: { ...image.params, [field.key]: event.target.value } })
+            }}>{field.options.map(option => <option key={option}>{option}</option>)}</select>
+          </label>
+        })}
         <button className={css.run} disabled={!image.prompt.trim() || !actions.validParams(image.model, image.params)}>{t('run')}</button>
       </fieldset>
       {image.mediaView.versions.length > 0 && <label>{t('versions')}
@@ -136,27 +126,34 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
   </aside>
 }
 
-/** Isolated preview with a separate simulated Host per mount. */
-export function Preview({ canvasId, close, t }: { canvasId: CanvasId; close: () => void; t: T }) {
+/** Keep the preview drafts stable while the locale changes. */
+export function Preview({ canvasId, images, close, t }: { images: Images; canvasId: CanvasId; close: () => void; t: T }) {
   const [nodes, setNodes] = useState<PreviewNode[]>([])
   const [selected, select] = useState<NodeId>()
   const [host, setHost] = useState<PreviewHost>()
+  const [unavailable, setUnavailable] = useState(false)
   const currentT = useRef(t)
   useEffect(() => { currentT.current = t }, [t])
   useEffect(() => {
-    const service = new PreviewHost(canvasId, setNodes)
-    setHost(service)
-    select(service.add('image_generation', currentT.current('image')))
-    return () => { service.dispose() }
-  }, [canvasId])
+    let disposed = false
+    let service: PreviewHost | undefined
+    void images.models().then(models => {
+      if (disposed) return
+      service = new PreviewHost(canvasId, setNodes, models, images)
+      setHost(service)
+      select(service.add('image_generation', currentT.current('image')))
+      setUnavailable(!models.length)
+    }).catch(() => { if (!disposed) setUnavailable(true) })
+    return () => { disposed = true; service?.dispose() }
+  }, [canvasId, images])
   const types = useMemo(() => ({ preview: ({ data: { value, status }, selected: active }: Pick<NodeProps<PreviewNode>, 'data' | 'selected'>) => {
     const url = host && thumbnail(value, host)
     return <article className={css.card} data-selected={active}>
       <strong>{value.title}</strong>
       {url && <img className={css.thumb} src={url} alt={value.title} />}
       {value.nodeType === 'image_generation' && <>
-        <div>{value.model} · {value.mediaView.versions.length} {t('versions')}</div>
-        <div role="status">{status === 'failed' ? t('taskError') : status === 'queued' || status === 'running' || status === 'succeeded' ? t(status) : null}</div>
+        <div>{host?.models.find(model => model.key === value.model)?.displayName} · {t('versions')} {value.mediaView.versions.length}</div>
+        <div role="status">{status === 'failed' ? t('taskError') : status ? t(status) : null}</div>
         <p>{value.prompt || t('missing')}</p></>}
       {value.nodeType === 'text' && <p>{value.text}</p>}
       {value.nodeType === 'local_upload' && <p>{value.media?.name ?? t('upload')}</p>}
@@ -164,13 +161,16 @@ export function Preview({ canvasId, close, t }: { canvasId: CanvasId; close: () 
   } }), [host, t])
   const choose = useCallback((_: React.MouseEvent, node: PreviewNode) => { select(node.id) }, [])
   const current = nodes.find(n => n.id === selected)
-  if (!host) return null
+  if (!host) return <section className={css.preview}><header>
+    {unavailable ? <p role="alert">{t('noModel')}</p> : <p role="status">{t('loading')}</p>}
+    <button onClick={close}>{t('close')}</button>
+  </header></section>
   return <section className={css.preview}>
-    <header><strong>{t('mock')}</strong>
+    <header><strong>{t('temporary')}</strong>
       <button onClick={() => { select(host.add('image_generation', t('image'))) }}>{t('image')}</button>
       <button onClick={() => { select(host.add('text', t('title'))) }}>{t('add')}</button>
       <button onClick={() => { select(host.add('local_upload', t('upload'))) }}>{t('upload')}</button>
-      <label><input type="checkbox" checked={host.failNext} onChange={event => { host.failNext = event.target.checked; setNodes([...host.nodes]) }} />{t('simulate')}</label>
+      {unavailable && <p role="alert">{t('noModel')}</p>}
       <button onClick={close}>{t('close')}</button>
     </header>
     <div className={css.stage}><ReactFlow<PreviewNode> nodes={nodes.map(n => ({ ...n, selected: n.id === selected }))} nodeTypes={types}

@@ -1,3 +1,4 @@
+import type { Images } from './preview-host.ts'
 import { Preview } from './preview.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type NodeProps, type ReactFlowInstance, type NodeChange } from '@xyflow/react'
@@ -15,10 +16,10 @@ const nodeTypes = {
   </article>,
 }
 
-type Props = PropsRuntime<'hua.canvas.surface'> & PropsLocale<'huaFlow'> & { actions: Actions }
+type Props = PropsRuntime<'hua.canvas.surface'> & PropsLocale<'huaFlow'> & { actions: Actions; images: Images }
 
 /** Render confirmed cards and keep gesture previews out of the mirror. */
-export function Surface({ canvasId, focus, actions, t }: Props) {
+export function Surface({ canvasId, focus, actions, images, t }: Props) {
   const [preview, setPreview] = useState(false)
   const closePreview = useCallback(() => { setPreview(false) }, [])
   const [graph, setGraph] = useState<Graph>()
@@ -138,7 +139,7 @@ export function Surface({ canvasId, focus, actions, t }: Props) {
       <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
       <button disabled={disabled || !draft.trim()}>{t('add')}</button>
     </form>
-    {preview && <Preview key={canvasId} canvasId={canvasId} t={t} close={closePreview} />}
+    {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} />}
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
       : !graph || !graph.nodes.length ? <div className={css.notice} role="status">{t(graph ? 'empty' : 'loading')}</div> : null}

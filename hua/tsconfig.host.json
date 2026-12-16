@@ -6,6 +6,7 @@
   "references": [
     { "path": "packages/media/ffmpeg" },
     { "path": "packages/generation/gen-tasks" },
+    { "path": "packages/client/ui-canvas/tsconfig.host.json" },
     { "path": "packages/client/ui-layout-host" },
     {
       "path": "packages/media/media-store"
