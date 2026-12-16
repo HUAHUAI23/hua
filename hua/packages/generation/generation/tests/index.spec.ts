@@ -94,6 +94,16 @@ describe('HuaGenerationService', () => {
     expect(view).not.toHaveProperty('prepareConfig')
   })
 
+  it.each(['byok', 'cloud'] as const)('passes the selected %s source and connection to its caller unchanged', async source => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    const start = vi.fn(async () => ({ status: 'succeeded' as const }))
+    service.registerCaller('test-images', modelKey, { format: 'test-images', key: modelKey, start })
+    const selected = route()
+    await service.submit(service.validate({ model: modelKey }), { ...selected, source })
+    expect(start.mock.calls[0]?.[1]).toMatchObject({ connectionId: selected.connectionId, source })
+  })
+
   it('rejects missing callers and duplicate callers, and unregisters callers', () => {
     const service = new HuaGenerationService()
     service.models.register(spec())

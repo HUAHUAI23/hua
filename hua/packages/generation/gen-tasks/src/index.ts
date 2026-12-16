@@ -99,7 +99,9 @@ export interface GenTaskDependencies {
   readonly database: HuaDb
   readonly validate: (draft: GenerationTaskDraft) => ValidatedGeneration
   readonly estimate: (task: ValidatedGeneration) => CostEstimate
-  readonly selectConnection: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource }) => ConnectionRecord
+  readonly selectConnection: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource; excludedConnectionIds?: readonly ConnectionRecord['id'][] }) => ConnectionRecord
+  readonly reportConnectionSuccess: (selection: ConnectionRecord) => void
+  readonly reportConnectionFailure: (selection: ConnectionRecord, errorCode: GenerationError['code']) => void
   readonly listConnections: (kind: ValidatedGeneration['kind']) => readonly ConnectionRecord[]
   readonly resolveRoute: GenerationRouteResolver['resolve']
   readonly submit: (task: ValidatedGeneration, route: ConnectionRoute) => Promise<ProviderStart>
@@ -189,6 +191,7 @@ class PollSlots {
 interface Attempt {
   readonly token: string
   readonly connection: ConnectionRecord
+  readonly selection?: ConnectionRecord
   readonly validated: ValidatedGeneration
   readonly controller: AbortController
   readonly deadline: ReturnType<typeof setTimeout>
@@ -586,33 +589,87 @@ export class GenTasksService implements GenTasks {
       return true
     })
     if (!claimed) return
-    const submitting = this.requireTask(id)
-    const attempt = this.#activate(submitting, submissionToken, connection, validated, 'unsent')
+    let submitting = this.requireTask(id)
+    let attempt = this.#activate(submitting, submissionToken, connection, validated, 'unsent', connection)
     this.#notify(submitting, 'queued')
-    const { signal } = attempt.controller
-    let start: ProviderStart
-    try {
-      const route = await this.#route(id, attempt)
-      signal.throwIfAborted()
-      attempt.submission = 'sent'
-      start = await this.dependencies.submit(validated, route)
-    } catch (error) {
+    const excluded = new Set<string>()
+    while (true) {
+      const { signal } = attempt.controller
       if (signal.aborted) return
-      const permanent = isPermanentGenerationError(error)
-      const unknown = attempt.submission === 'sent' && !permanent
-      this.#transition(submitting, unknown ? 'unknown' : 'failed', {
-        errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : permanent ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
-        errorDetail: safeError(error),
-      })
+      let start: ProviderStart
+      try {
+        const route = await this.#route(id, attempt)
+        signal.throwIfAborted()
+        attempt.submission = 'sent'
+        start = await this.dependencies.submit(validated, route)
+      } catch (error) {
+        if (signal.aborted) return
+        const knownUnaccepted = attempt.submission === 'unsent'
+          || (error instanceof GenerationError && error.code === 'HUA_GEN_PROVIDER_RETRYABLE')
+        if (knownUnaccepted) {
+          this.dependencies.reportConnectionFailure(attempt.selection ?? attempt.connection, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING')
+          excluded.add(String(attempt.connection.id))
+          let next: ConnectionRecord
+          try {
+            next = this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source,
+              excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
+          } catch {
+            const finalError = error
+            this.#transition(submitting, 'failed', {
+              errorCode: finalError instanceof GenerationError ? finalError.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+              errorDetail: safeError(finalError),
+            })
+            return
+          }
+          try {
+            const switched = this.#recordSubmissionSwitch(submitting, next, error)
+            attempt.controller.abort()
+            clearTimeout(attempt.deadline)
+            submitting = switched.task
+            attempt = this.#activate(switched.task, switched.token, next, validated, 'unsent', next)
+            continue
+          } catch (switchError) {
+            this.#transition(submitting, 'failed', {
+              errorCode: switchError instanceof GenerationError ? switchError.code : 'HUA_TASK_PERSISTENCE_FAILED',
+              errorDetail: safeError(switchError),
+            })
+            return
+          }
+        }
+        const permanent = isPermanentGenerationError(error)
+        const unknown = attempt.submission === 'sent' && !permanent
+        this.#transition(submitting, unknown ? 'unknown' : 'failed', {
+          errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : permanent ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+          errorDetail: safeError(error),
+        })
+        return
+      }
+      if (attempt.selection) this.dependencies.reportConnectionSuccess(attempt.selection)
+      await this.#acceptReceipt(submitting, attempt, start)
       return
     }
-    await this.#acceptReceipt(submitting, attempt, start)
   }
 
-  #activate(task: GenTask, token: string, connection: ConnectionRecord, validated: ValidatedGeneration, submission: Attempt['submission']): Attempt {
+  #recordSubmissionSwitch(task: GenTask, connection: ConnectionRecord, error: unknown): { task: GenTask; token: string } {
+    const token = this.#token()
+    const now = this.#now()
+    this.dependencies.database.transaction(db => {
+      db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code=? WHERE task_id=? AND attempt=? AND state='submitting'`,
+        [now, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING', task.id, task.attempt])
+      const changed = db.run(`UPDATE gen_tasks SET connection_id=?,submission_token=?,attempt=attempt+1,
+        status_version=status_version+1,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
+      [connection.id, token, now, task.id, task.attempt, task.statusVersion])
+      if (Number(changed.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at)
+        VALUES(?,?,?,?,'submitting',?)`, [task.id, task.attempt + 1, token, connection.id, now])
+    })
+    return { task: this.requireTask(task.id), token }
+  }
+
+  #activate(task: GenTask, token: string, connection: ConnectionRecord, validated: ValidatedGeneration, submission: Attempt['submission'], selection?: ConnectionRecord): Attempt {
     const { id } = task
     const attempt: Attempt = {
-      token, connection: { ...connection }, validated,
+      token, connection: { ...connection }, ...(selection && { selection }), validated,
       controller: new AbortController(), submission,
       deadline: setTimeout(() => {
         try { this.#expire(id) } catch (error) { this.#backgroundFailure(id, error) }
@@ -948,6 +1005,8 @@ export function apply(ctx: Context, config: Config): void {
     validate: draft => ctx.generation.validate(draft),
     estimate: task => ctx.generation.estimate(task),
     selectConnection: request => ctx.connections.select(request),
+    reportConnectionSuccess: selection => ctx.connections.selector.reportSuccess(selection),
+    reportConnectionFailure: (selection, errorCode) => ctx.connections.selector.reportFailure(selection, errorCode),
     listConnections: kind => ctx.connections.list(kind),
     resolveRoute: (connection, taskId, token, signal) => ctx.generationRouteResolver.resolve(connection, taskId, token, signal),
     submit: (task, route) => ctx.generation.submit(task, route),

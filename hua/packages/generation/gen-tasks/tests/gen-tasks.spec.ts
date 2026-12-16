@@ -8,7 +8,7 @@ import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
 import { newConnectionId, newGenTaskId } from '@hua/ids'
-import { ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
+import { ConnectionIdSchema, ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
 import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
@@ -50,7 +50,12 @@ describe('@hua/gen-tasks', () => {
       database: env.database,
       validate,
       estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
-      selectConnection: () => binding,
+      selectConnection: request => {
+        if (request.excludedConnectionIds?.includes(binding.id)) throw new GenerationError('No untried connection', 'HUA_GEN_CONNECTION_MISSING')
+        return binding
+      },
+      reportConnectionSuccess: () => {},
+      reportConnectionFailure: () => {},
       listConnections: () => [binding],
       resolveRoute: async (connection, taskId, submissionToken, signal) => {
         routeCalls.push(signal)
@@ -507,6 +512,80 @@ describe('@hua/gen-tasks', () => {
       expect(context).toMatchObject({ providerTaskId: 'remote', source: 'byok', connectionId, submissionToken: '1' })
     }
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('switches on a confirmed unaccepted response and pins poll and cancel to the accepted connection', async () => {
+    const second = { ...binding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009'), healthScore: 0.8 }
+    const selections: string[] = []
+    const selectConnection: GenTaskDependencies['selectConnection'] = request => {
+      expect(request.source).toBe('byok')
+      if (request.excludedConnectionIds?.includes(binding.id)) return second
+      return binding
+    }
+    const routeIds: string[] = []
+    const resolveRoute: GenTaskDependencies['resolveRoute'] = async (connection, taskId, submissionToken, signal) => {
+      routeIds.push(String(connection.id))
+      return { taskId, submissionToken, connectionId: connection.id, source: connection.source, format: connection.format,
+        transport: { request: async () => new Response('{}') }, signal }
+    }
+    const submit = vi.fn<GenTaskDependencies['submit']>()
+      .mockRejectedValueOnce(new GenerationError('rejected before acceptance', 'HUA_GEN_PROVIDER_RETRYABLE'))
+      .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
+    const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockResolvedValue()
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
+    const { service, id, env } = await remote({ cancel, poll }, {
+      selectConnection, resolveRoute, submit,
+      reportConnectionFailure: selection => { selections.push(String(selection.id)) },
+      reportConnectionSuccess: selection => { selections.push(`success:${String(selection.id)}`) },
+      listConnections: () => [binding, second],
+    })
+    expect(service.get(id)).toMatchObject({ status: 'running', connectionId: second.id, attempt: 2 })
+    expect(selections).toEqual([String(binding.id), `success:${String(second.id)}`])
+    expect(submit).toHaveBeenCalledTimes(2)
+    expect(routeIds.slice(0, 2)).toEqual([String(binding.id), String(second.id)])
+    expect(env.database.read(db => db.all('SELECT attempt,connection_id,state FROM gen_task_attempts ORDER BY attempt'))).toEqual([
+      { attempt: 1, connection_id: binding.id, state: 'failed' },
+      { attempt: 2, connection_id: second.id, state: 'running' },
+    ])
+    await service.cancel(id)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(cancel.mock.calls[0]?.[1]).toMatchObject({ connectionId: second.id })
+    expect(routeIds.slice(2).every(value => value === String(second.id))).toBe(true)
+    expect(service.get(id)?.connectionId).toBe(second.id)
+  })
+
+  it('switches after route resolution fails before sending', async () => {
+    const second = { ...binding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009') }
+    const selectConnection: GenTaskDependencies['selectConnection'] = request =>
+      request.excludedConnectionIds?.includes(binding.id) ? second : binding
+    let routeCount = 0
+    const resolveRoute: GenTaskDependencies['resolveRoute'] = async (connection, taskId, submissionToken, signal) => {
+      routeCount++
+      if (routeCount === 1) throw new GenerationError('Connection unavailable before send', 'HUA_GEN_CONNECTION_MISSING')
+      return { taskId, submissionToken, connectionId: connection.id, source: connection.source, format: connection.format,
+        transport: { request: async () => new Response('{}') }, signal }
+    }
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
+    const { service, id } = await remote({}, {
+      selectConnection, resolveRoute, submit, listConnections: () => [binding, second],
+      reportConnectionFailure: () => {},
+    })
+    expect(service.get(id)).toMatchObject({ status: 'running', connectionId: second.id, attempt: 2 })
+    expect(routeCount).toBe(2)
+    expect(submit).toHaveBeenCalledOnce()
+  })
+
+  it('keeps an ambiguous sent submission unknown without trying another connection', async () => {
+    const second = { ...binding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009') }
+    const selectConnection = vi.fn<GenTaskDependencies['selectConnection']>(() => binding)
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockRejectedValue(new Error('connection lost after send'))
+    const { service, id } = await remote({}, {
+      selectConnection, submit,
+      listConnections: () => [binding, second],
+    })
+    expect(service.get(id)).toMatchObject({ status: 'unknown', connectionId: binding.id })
+    expect(selectConnection).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledOnce()
   })
 
   it('expires a blocked poll, ignores late success and resets the deadline on explicit retry', async () => {
