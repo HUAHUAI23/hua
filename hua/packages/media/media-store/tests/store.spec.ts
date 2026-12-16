@@ -1,8 +1,8 @@
 import { Socket } from 'node:net'
 import { IncomingMessage, type RequestOptions } from 'node:http'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile, readdir, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readFile, writeFile, readdir, rename, symlink, unlink } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
 import { createTestEnvironment } from '@hua/test-support'
@@ -224,4 +224,14 @@ it('bounds remote bodies with and without a declared size and cancels a stalled 
   }
   expect(await readdir(join(home, 'tmp', 'media-imports'))).toEqual([])
   expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+})
+
+it('refuses a digest directory redirected outside the original library', async () => {
+  const { store, file, home } = await fixture()
+  const { id } = await store.importFile(file, upload)
+  const shard = dirname(store.pathFor(id))
+  const other = join(home, 'outside')
+  await rename(shard, other)
+  await symlink(other, shard, 'junction')
+  await expect(store.open(id)).rejects.toMatchObject({ code: 'HUA_MEDIA_UNAVAILABLE' })
 })

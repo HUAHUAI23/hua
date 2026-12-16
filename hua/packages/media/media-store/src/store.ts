@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { newMediaObjectId, type MediaObjectId } from '@hua/ids'
 import { download } from './download.ts'
-import { byteStream, errno, original, publish, stage } from './files.ts'
+import { byteStream, checkLocation, errno, original, publish, stage } from './files.ts'
 import { probe, type FfmpegProbe } from './probe.ts'
 import { byHash, lookup, ready, References } from './records.ts'
 import { MediaError, type ByteRange, type Config, type ImportOptions, type MediaObject, type MediaOwnerRef,
@@ -98,7 +98,9 @@ export class Store extends References implements MediaStoreHost {
 
   private check(object: MediaObject) {
     try {
-      const stat = lstatSync(original(this.home, object))
+      const path = original(this.home, object)
+      checkLocation(this.home, path)
+      const stat = lstatSync(path)
       if (!stat.isFile() || stat.size !== object.bytes) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
     } catch (error) {
       throw new MediaError(errno(error, 'ENOENT') ? 'HUA_MEDIA_FILE_MISSING' : 'HUA_MEDIA_UNAVAILABLE')
