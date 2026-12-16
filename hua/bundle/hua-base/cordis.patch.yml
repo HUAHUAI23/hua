@@ -80,6 +80,9 @@
     - id: hua-ui-brand
       name: '@hua/ui-brand'
 
+    - id: hua-prompt-presets
+      name: '@hua/prompt-presets'
+
     - id: hua-agent-kit
       name: '@hua/agent-kit'
 
