@@ -770,6 +770,7 @@
       "@hua/model-catalog": ["./hua/packages/model-catalog/model-catalog/src"],
       "@hua/provider-callers": ["./hua/packages/provider-callers/provider-callers/src"],
       "@hua/test-support": ["./hua/packages/test-support/test-support/src"],
+      "@hua/tool-media": ["./hua/packages/agent/tool-media/src"],
       "@hua/ui-account": ["./hua/packages/client/ui-account/src"],
       "@hua/ui-brand": ["./hua/packages/client/ui-brand/src"],
       "@hua/ui-cards": ["./hua/packages/client/ui-cards/src"],
