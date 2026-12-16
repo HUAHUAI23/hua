@@ -11,7 +11,7 @@ import type { ModuleMigration } from '@hua/db'
 import { MediaError, type MediaObject } from '@hua/media-store'
 
 const ownerKind = 'chat_attachment'
-const migrations: readonly ModuleMigration[] = [{
+const imageIndex: ModuleMigration = {
   version: 1,
   up(db) {
     db.exec(`CREATE TABLE attachment_images (
@@ -21,12 +21,33 @@ const migrations: readonly ModuleMigration[] = [{
       updated_at INTEGER NOT NULL
     ) STRICT`)
   },
-}]
+}
 
-/** 卸载时释放注册。多份 Session 可共用同一附件，保留其本地引用。 */
+// fork 和恢复只复制附件 ID。单个 Session 的关闭或删除不能释放这个共享所有者。
+function imageOwner(id: string) {
+  return { kind: ownerKind, id, role: 'image' }
+}
+
+/** 卸载只撤销所有者类型注册。明确的附件释放信号到来前保留引用。 */
 export function registerImages(ctx: Context): void {
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind(ownerKind, 'backup'), 'attachment image owner')
+  const migrations: readonly ModuleMigration[] = [imageIndex, {
+    version: 2,
+    up(db) {
+      // 在同一事务中接管 v1 的本机引用，避免旧附件在升级后失去 GC 保护。
+      const rows = db.all(`SELECT r.id, r.media_id, r.owner_id FROM media_runtime_refs r
+        JOIN attachment_images a ON a.media_id=r.media_id AND a.attachment_id=r.owner_id
+        WHERE r.owner_kind=? AND r.role='image'`, [ownerKind])
+      for (const row of rows) {
+        if (typeof row.owner_id !== 'string' || typeof row.id !== 'string') {
+          throw new AttachmentError('图片附件引用无效。', 'INVALID_ATTACHMENT_REF')
+        }
+        ctx.mediaStore.ref(MediaObjectIdSchema.parse(row.media_id), imageOwner(row.owner_id), db)
+        db.run('DELETE FROM media_runtime_refs WHERE id=?', [row.id])
+      }
+    },
+  }]
   ctx.effect(() => ctx.huaDb.registerMigrations('attachment_images', migrations), 'attachment image index')
-  ctx.effect(() => ctx.mediaStore.registerOwnerKind(ownerKind, 'local'), 'attachment image owner')
 }
 
 function matches(object: MediaObject, ref: ImageAttachmentRef): boolean {
@@ -47,7 +68,7 @@ export async function publish(ctx: Context, { data, ref }: PreparedImageFile): P
       throw new AttachmentError('媒体库返回的图片与附件不符。', 'ATTACHMENT_CORRUPT')
     }
     ctx.huaDb.transaction(db => {
-      ctx.mediaStore.ref(object.id, { kind: ownerKind, id: ref.attachmentId, role: 'image' }, db)
+      ctx.mediaStore.ref(object.id, imageOwner(ref.attachmentId), db)
       const now = Date.now()
       db.run(`INSERT INTO attachment_images(media_id, attachment_id, created_at, updated_at) VALUES(?,?,?,?)
         ON CONFLICT(attachment_id) DO UPDATE SET media_id=excluded.media_id, updated_at=excluded.updated_at
