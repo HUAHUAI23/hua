@@ -2,9 +2,11 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { ModelKey } from '@hua/contracts'
+import { CanvasError } from '@hua/canvas'
+import type { CanvasService } from '@hua/canvas'
+import type { CanvasNode, MediaSlotSource, ModelKey } from '@hua/contracts'
 import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
-import type { MediaObjectId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { z } from 'zod'
 import type {
   ApiFormat,
@@ -18,6 +20,7 @@ import type {
 
 /** Stable errors raised before or during a generation call. */
 export const HUA_GEN_ERROR_CODES = [
+  'HUA_GEN_CANVAS_UNAVAILABLE',
   'HUA_GEN_MODEL_NOT_FOUND',
   'HUA_GEN_INVALID_CONFIG',
   'HUA_GEN_CONNECTION_MISSING',
@@ -363,6 +366,13 @@ export interface GenerationService {
   listModels(filter?: { readonly kind?: GenerationKind }): readonly ModelInfo[]
   /** Return a public model view. */
   spec(key: ModelKey): ModelSpecView
+  /**
+   * Read and validate a single snapshot for estimation or task creation.
+   * @param canvasId - Host-resolved canvas identity.
+   * @param nodeId - Image generation node on that canvas.
+   * @returns The draft accepted by validate, before model-specific transforms.
+   */
+  fromCanvasNode(canvasId: CanvasId, nodeId: NodeId): GenerationTaskDraft
   /** Resolve defaults, validate parameters and validate media capabilities. */
   validate(draft: GenerationTaskDraft): ValidatedGeneration
   /** Estimate cost from the same parsed config passed to the caller. */
@@ -381,8 +391,13 @@ export class HuaGenerationService implements GenerationService {
   /**
    * @param models - Optional registry, useful for composition and tests.
    * @param callers - Optional caller registry, useful for composition and tests.
+   * @param canvas - Current canvas reader, optional for standalone model providers.
    */
-  constructor(models = new ModelRegistry(), callers = new CallerRegistry()) {
+  constructor(
+    models = new ModelRegistry(),
+    callers = new CallerRegistry(),
+    private readonly canvas?: () => Pick<CanvasService, 'read'> | undefined,
+  ) {
     this.models = models
     this.callers = callers
   }
@@ -392,6 +407,36 @@ export class HuaGenerationService implements GenerationService {
   }
 
   spec(key: ModelKey): ModelSpecView { return this.models.view(key) }
+
+  fromCanvasNode(canvasId: CanvasId, nodeId: NodeId): GenerationTaskDraft {
+    const canvas = this.canvas?.()
+    if (!canvas) throw new GenerationError('Canvas service unavailable', 'HUA_GEN_CANVAS_UNAVAILABLE')
+    const nodes = new Map(canvas.read(canvasId).nodes.map(node => [node.id, node.data]))
+    const data = nodes.get(nodeId)
+    if (!data) throw new CanvasError('Generation node not found', 'HUA_CANVAS_NODE_NOT_FOUND')
+    if (data.nodeType !== 'image_generation') {
+      throw new GenerationError('Select an image generation node', 'HUA_GEN_UNSUPPORTED')
+    }
+    if (!data.model || !data.prompt.trim()) {
+      throw new GenerationError('Select a model and enter a prompt', 'HUA_GEN_INVALID_CONFIG')
+    }
+    const spec = this.models.get(data.model)
+    if (spec.kind !== 'image' || spec.capabilities.outputKind !== 'image') {
+      throw new GenerationError('Select an image generation model', 'HUA_GEN_UNSUPPORTED')
+    }
+    const media: MediaInput[] = []
+    for (const slot of (data.mediaSlots.inputImages ?? []).toSorted((a, b) => a.order - b.order)) {
+      const mediaObjectId = referenceImage(slot.source, nodes)
+      if (mediaObjectId !== undefined) {
+        media.push({ mediaObjectId, kind: 'image', role: 'reference' })
+      } else if (slot.required) {
+        throw new GenerationError('A required reference image is unavailable', 'HUA_GEN_INVALID_CONFIG')
+      }
+    }
+    const draft = { model: data.model, params: { ...data.params, prompt: data.prompt }, media }
+    this.validate(draft)
+    return draft
+  }
 
   validate(draft: GenerationTaskDraft): ValidatedGeneration {
     const parsedDraft = parseDraft(draft)
@@ -469,11 +514,26 @@ declare module '@deepseek-ai/cordis' {
 
 /** Install the empty registries and expose the Generation Service. */
 export function apply(ctx: Context): void {
-  const service = new HuaGenerationService()
+  const service = new HuaGenerationService(undefined, undefined, () => ctx.get('canvas'))
   ctx.effect(() => {
     ctx.provide('generation', service)
     return () => { service.dispose() }
   }, 'hua-generation.lifecycle')
+}
+
+function referenceImage(source: MediaSlotSource, nodes: ReadonlyMap<NodeId, CanvasNode['data']>): MediaObjectId | undefined {
+  if (source.type === 'media_object') return source.mediaObjectId
+  const upstream = nodes.get(source.nodeId)
+  if (upstream?.nodeType === 'local_upload') {
+    if (upstream.media?.kind === 'video') {
+      throw new GenerationError('An image input cannot use a video', 'HUA_GEN_UNSUPPORTED')
+    }
+    return upstream.media?.mediaObjectId
+  }
+  if (upstream?.nodeType !== 'image_generation') return undefined
+  const { selected, versions } = upstream.mediaView
+  if (!selected) return undefined
+  return versions.find(version => version.taskId === selected.taskId)?.mediaIds[selected.index]
 }
 
 function parseModelKey(value: ModelKey): ModelKey {
