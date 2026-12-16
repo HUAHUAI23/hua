@@ -1,5 +1,6 @@
 import { expect, it, vi, afterEach } from 'vitest'
-import { newCanvasId } from '@hua/ids'
+import { imageService, models } from './images.client.ts'
+import { newCanvasId, newGenTaskId, newMediaObjectId } from '@hua/ids'
 import { PreviewHost } from '../src/client/preview-host.ts'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
@@ -7,24 +8,35 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 it('deduplicates runs and keeps the last successful output after failure', async () => {
   vi.useFakeTimers()
   const canvasId = newCanvasId()
-  const host = new PreviewHost(canvasId, vi.fn())
+  const images = imageService()
+  const taskId = newGenTaskId()
+  const media = newMediaObjectId()
+  images.run.mockResolvedValueOnce({ id: taskId, status: 'submitting', mediaIds: [] })
+  images.read.mockResolvedValueOnce({ id: taskId, status: 'downloading', mediaIds: [] })
+    .mockResolvedValueOnce({ id: taskId, status: 'succeeded', mediaIds: [media] })
+  const host = new PreviewHost(canvasId, vi.fn(), models, images)
   const id = host.add('image_generation', 'Image')
   const value = host.nodes[0]?.data.value
   if (value?.nodeType !== 'image_generation') throw new Error('Missing node')
-  host.save(id, { ...value, prompt: 'Sea', params: { steps: 51 } })
+  host.save(id, { ...value, prompt: 'Sea', params: { quality: 'bad' } })
   await host.run(id, 'invalid')
   expect(host.nodes[0]?.data.status).toBeUndefined()
-  expect(host.tasks.has('invalid')).toBe(false)
+  expect(images.run).not.toHaveBeenCalled()
   host.save(id, { ...value, prompt: 'Sea' })
   const first = host.run(id, 'one')
+  await host.run(id, 'busy')
   await vi.runAllTimersAsync()
   await first
   const success = host.nodes[0]?.data.value
   expect(host.nodes[0]?.data.status).toBe('succeeded')
-  expect(host.tasks.get('one')).toMatchObject({ kind: 'canvas_node', canvasId, nodeId: id })
+  expect(images.run).toHaveBeenCalledWith({ canvasId, nodeId: id, model: value.model, prompt: 'Sea', key: 'one' })
+  expect(images.read).toHaveBeenCalledWith({ canvasId, nodeId: id, taskId })
+  expect(success).toMatchObject({ mediaView: { versions: [{ taskId, mediaIds: [media] }] } })
+  expect(host.url(media)).toBe('/hua/media/' + media)
   await host.run(id, 'one')
   expect(host.nodes[0]?.data.value).toBe(success)
-  host.failNext = true
+  expect(images.run).toHaveBeenCalledTimes(1)
+  images.run.mockResolvedValueOnce({ id: newGenTaskId(), status: 'failed', mediaIds: [] })
   const second = host.run(id, 'two')
   await vi.runAllTimersAsync()
   await second
@@ -37,7 +49,7 @@ it('deduplicates runs and keeps the last successful output after failure', async
 it('rejects unsupported uploads and releases cancelled imports without changing text', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ close: vi.fn() }))
-  const host = new PreviewHost(newCanvasId(), vi.fn())
+  const host = new PreviewHost(newCanvasId(), vi.fn(), models, imageService())
   host.add('text', 'Text')
   const text = host.nodes[0]
   const id = host.add('local_upload', 'Upload')
@@ -62,7 +74,7 @@ it('rejects unsupported uploads and releases cancelled imports without changing 
   const replacement = host.upload(id, file, new AbortController().signal)
   await vi.runAllTimersAsync()
   await replacement
-  expect(host.url(oldId)).toBeUndefined()
+  expect(host.urls.has(oldId)).toBe(false)
   expect(host.urls.size).toBe(1)
   host.save(id, { nodeType: 'local_upload', title: original.title })
   expect(host.urls.size).toBe(0)

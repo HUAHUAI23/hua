@@ -25,7 +25,7 @@ function project(home: string, electron: string) {
     release: {
       schemaVersion: 1,
       version: requireDesktop('./package.json').version,
-      pnpmVersion: requireDesktop('pnpm/package.json').version,
+      pnpmVersion: requireDesktop('./node_modules/pnpm/package.json').version,
       hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,
       nodeVersion: execFileSync(electron, ['-p', 'process.versions.node'], {
         encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
