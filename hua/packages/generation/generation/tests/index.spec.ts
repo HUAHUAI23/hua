@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
 import type { CanvasNode, MediaSlotSource } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
-import { HuaGenerationService, GenerationError, type ModelSpec } from '../src/index.ts'
+import { HuaGenerationService, GenerationError, type ModelCaller, type ModelSpec } from '../src/index.ts'
 import { ProviderCallerError } from '@hua/provider-callers'
 import { z } from 'zod'
 
@@ -97,7 +97,7 @@ describe('HuaGenerationService', () => {
   it.each(['byok', 'cloud'] as const)('passes the selected %s source and connection to its caller unchanged', async source => {
     const service = new HuaGenerationService()
     service.models.register(spec())
-    const start = vi.fn(async () => ({ status: 'succeeded' as const }))
+    const start = vi.fn<NonNullable<ModelCaller['start']>>().mockResolvedValue({ status: 'succeeded' })
     service.registerCaller('test-images', modelKey, { format: 'test-images', key: modelKey, start })
     const selected = route()
     await service.submit(service.validate({ model: modelKey }), { ...selected, source })
