@@ -28,6 +28,9 @@
     },
     {
       "path": "../../foundation/contracts"
+    },
+    {
+      "path": "../../../../packages/host/webserver"
     }
   ]
 }

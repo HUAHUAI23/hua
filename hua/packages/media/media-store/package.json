@@ -12,7 +12,8 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-error": "workspace:^"
+    "@deepseek-ai/dsh-error": "workspace:^",
+    "@deepseek-ai/dsh-host-webserver": "workspace:^"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:~",
@@ -24,6 +25,8 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-client-connection": "workspace:^",
+    "@deepseek-ai/dsh-host-authentication-desktop": "workspace:^",
     "@hua/test-support": "workspace:~"
   }
 }

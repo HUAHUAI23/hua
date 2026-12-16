@@ -5,6 +5,7 @@ import type { MediaObjectId } from '@hua/ids'
 import type { FfmpegProbe } from './probe.ts'
 import { Derivatives, type DerivedEvent, type MediaDerive } from './derive.ts'
 import { Store } from './store.ts'
+import { mediaRoute } from './route.ts'
 import { MEDIA_MIGRATIONS } from './schema.ts'
 import { recover, type Availability } from './recovery.ts'
 import type { Config, MediaObject, MediaStoreHost } from './types.ts'
@@ -68,4 +69,8 @@ export async function apply(ctx: Context, config: Config) {
   await derivatives.recover()
   ctx.provide('mediaStore', store)
   ctx.provide('mediaDerive', derivatives)
+  ctx.inject(['webServer'], scope => {
+    const server = scope.webServer
+    scope.effect(() => server.register(mediaRoute(server.host, store, derivatives)), 'local media route')
+  })
 }

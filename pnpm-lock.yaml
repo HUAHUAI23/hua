@@ -1949,6 +1949,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:^
+        version: link:../../../../packages/host/webserver
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
@@ -1971,6 +1974,12 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
     devDependencies:
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../../../packages/client/connection
+      '@deepseek-ai/dsh-host-authentication-desktop':
+        specifier: workspace:^
+        version: link:../../../../packages/host/authentication-desktop
       '@hua/test-support':
         specifier: workspace:~
         version: link:../../test-support/test-support
