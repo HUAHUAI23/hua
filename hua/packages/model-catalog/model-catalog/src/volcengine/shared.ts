@@ -92,11 +92,12 @@ export function createVolcenginePricingProfile(input: {
   readonly metricKey: 'images' | 'durationSeconds'
   readonly unitFenByTier: Readonly<Record<string, number>>
 }): PricingProfile {
-  const tiers = Object.keys(input.unitFenByTier)
+  const unitFenByTier = new Map<string, number>(Object.entries(input.unitFenByTier))
+  const tiers = [...unitFenByTier.keys()]
   const inputSchema = z.strictObject({
     pricingKey: z.string().min(1),
     billingMetric: z.literal(input.billingMetric),
-    usageAmount: z.number().finite().positive(),
+    usageAmount: z.number().positive(),
   })
   return {
     currency: VOLCENGINE_REFERENCE_CURRENCY,
@@ -104,7 +105,7 @@ export function createVolcenginePricingProfile(input: {
     tiers,
     estimate(raw: PricingInput): CostEstimate {
       const parsed = inputSchema.parse(raw)
-      const unitFen = input.unitFenByTier[parsed.pricingKey]
+      const unitFen = unitFenByTier.get(parsed.pricingKey)
       if (unitFen === undefined) {
         throw new GenerationError(`Unsupported pricing tier: ${parsed.pricingKey}`, 'HUA_GEN_INVALID_CONFIG')
       }

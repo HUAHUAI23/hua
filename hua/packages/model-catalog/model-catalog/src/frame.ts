@@ -72,7 +72,12 @@ export function filterFrameSelector(
     ? undefined
     : Object.fromEntries(
       resolutions
-        .map(option => [option.value, selector.sizes?.[option.value]] as const)
+        .map(option => [
+          option.value,
+          selector.sizes !== undefined && Object.hasOwn(selector.sizes, option.value)
+            ? selector.sizes[option.value]
+            : undefined,
+        ] as const)
         .filter((entry): entry is readonly [string, Readonly<Record<string, string>>] => entry[1] !== undefined)
         .map(([resolution, row]) => [
           resolution,

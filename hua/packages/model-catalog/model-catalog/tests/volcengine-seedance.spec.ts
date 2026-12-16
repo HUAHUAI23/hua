@@ -132,9 +132,11 @@ describe('Volcengine Ark Seedance ModelSpecs', () => {
           .toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
       }
 
-      // Unknown Seedance model fails loudly.
-      expect(() => createVolcengineSeedanceSpec('jimeng-video-seedance-2.0'))
-        .toThrow(expect.objectContaining({ code: 'HUA_GEN_MODEL_NOT_FOUND' }))
+      // Unknown Seedance model (including inherited Object.prototype keys) fails loudly.
+      for (const unknownModel of ['jimeng-video-seedance-2.0', 'constructor', 'toString', '__proto__']) {
+        expect(() => createVolcengineSeedanceSpec(unknownModel))
+          .toThrow(expect.objectContaining({ code: 'HUA_GEN_MODEL_NOT_FOUND' }))
+      }
       expect(fetchSpy).not.toHaveBeenCalled()
     } finally {
       vi.unstubAllGlobals()
@@ -341,5 +343,65 @@ describe('Volcengine Ark Seedance ModelSpecs', () => {
     // Model identity mismatch in parseConfig fails loudly.
     expect(() => volcengineSeedance25Spec.parseConfig({ ...default25.config, model: v25Flash }))
       .toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+
+    // Unknown or inherited pricing keys fail loudly instead of returning NaN.
+    for (const pricingKey of ['resolution:4K', 'constructor', 'toString', '__proto__']) {
+      expect(() => volcengineSeedance25Spec.pricingProfile.estimate({
+        pricingKey,
+        billingMetric: 'duration_second',
+        usageAmount: 5,
+      })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    }
+  })
+
+  it('preserves persisted Seedance media slots on JSON round-trip and rejects mismatched slot role or kind', () => {
+    const service = serviceWithAllSeedance()
+    const v25 = volcengineSeedance25Spec.key
+
+    const frameTask = service.validate({
+      model: v25,
+      params: { prompt: '首尾帧过渡', ratio: 'adaptive' },
+      media: [mediaItem('image', 'first_frame', 0), mediaItem('image', 'last_frame', 1)],
+    })
+    const roundTrippedFrames = JSON.parse(JSON.stringify(frameTask.config)) as typeof frameTask.config
+    expect(volcengineSeedance25Spec.parseConfig(roundTrippedFrames)).toEqual(frameTask.parsedConfig)
+
+    const refTask = service.validate({
+      model: v25,
+      params: { prompt: '全能参考', omniReferenceTaskType: 'reference' },
+      media: [
+        mediaItem('image', 'reference', 0),
+        mediaItem('video', 'reference', 1, 5),
+        mediaItem('audio', 'reference', 2, 5),
+      ],
+    })
+    const roundTrippedRefs = JSON.parse(JSON.stringify(refTask.config)) as typeof refTask.config
+    expect(volcengineSeedance25Spec.parseConfig(roundTrippedRefs)).toEqual(refTask.parsedConfig)
+
+    const baseFrameMedia = (roundTrippedFrames as { media: Record<string, unknown> }).media
+    const baseFirstFrame = baseFrameMedia.firstFrame as Record<string, unknown>
+    const baseLastFrame = baseFrameMedia.lastFrame as Record<string, unknown>
+    const baseRefMedia = (roundTrippedRefs as { media: Record<string, unknown[]> }).media
+    const baseRefImage = baseRefMedia.referenceImages[0] as Record<string, unknown>
+    const baseRefVideo = baseRefMedia.referenceVideos[0] as Record<string, unknown>
+    const baseRefAudio = baseRefMedia.referenceAudios[0] as Record<string, unknown>
+
+    const corruptedConfigs = [
+      { ...roundTrippedFrames, media: { ...baseFrameMedia, firstFrame: { ...baseFirstFrame, role: 'reference' } } },
+      { ...roundTrippedFrames, media: { ...baseFrameMedia, firstFrame: { mediaObjectId: baseFirstFrame.mediaObjectId, kind: 'image' } } },
+      { ...roundTrippedFrames, media: { ...baseFrameMedia, firstFrame: { ...baseFirstFrame, kind: 'video' } } },
+      { ...roundTrippedFrames, media: { ...baseFrameMedia, lastFrame: { ...baseLastFrame, role: 'first_frame' } } },
+      { ...roundTrippedFrames, media: { ...baseFrameMedia, lastFrame: { ...baseLastFrame, kind: 'audio' } } },
+      { ...roundTrippedRefs, media: { ...baseRefMedia, referenceImages: [{ ...baseRefImage, role: 'first_frame' }] } },
+      { ...roundTrippedRefs, media: { ...baseRefMedia, referenceImages: [{ ...baseRefImage, kind: 'video' }] } },
+      { ...roundTrippedRefs, media: { ...baseRefMedia, referenceVideos: [{ ...baseRefVideo, kind: 'image' }] } },
+      { ...roundTrippedRefs, media: { ...baseRefMedia, referenceVideos: [{ ...baseRefVideo, role: 'input' }] } },
+      { ...roundTrippedRefs, media: { ...baseRefMedia, referenceAudios: [{ ...baseRefAudio, kind: 'video' }] } },
+      { ...roundTrippedRefs, media: { ...baseRefMedia, referenceAudios: [{ ...baseRefAudio, role: 'last_frame' }] } },
+    ]
+    for (const corrupted of corruptedConfigs) {
+      expect(() => volcengineSeedance25Spec.parseConfig(corrupted))
+        .toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    }
   })
 })

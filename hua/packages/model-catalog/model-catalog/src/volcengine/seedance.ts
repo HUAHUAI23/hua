@@ -197,6 +197,50 @@ function assertExclusiveFrameConstraints(
   }
 }
 
+function assertPersistedSlotItem(
+  label: string,
+  slot: string,
+  item: MediaInput,
+  expectedKind: MediaInput['kind'],
+  expectedRole: NonNullable<MediaInput['role']>,
+): MediaInput {
+  if (item.kind !== expectedKind || item.role !== expectedRole) {
+    throw new GenerationError(
+      `${label} persisted ${slot} entry must have kind "${expectedKind}" and role "${expectedRole}".`,
+      'HUA_GEN_INVALID_CONFIG',
+    )
+  }
+  return item
+}
+
+function parsePersistedSeedanceMedia(
+  label: string,
+  raw: z.output<typeof seedanceRawConfigSchema>['media'],
+): VolcengineSeedanceMedia {
+  const firstFrame = raw.firstFrame === undefined
+    ? undefined
+    : assertPersistedSlotItem(label, 'firstFrame', normalizeMediaInput(raw.firstFrame), 'image', 'first_frame')
+  const lastFrame = raw.lastFrame === undefined
+    ? undefined
+    : assertPersistedSlotItem(label, 'lastFrame', normalizeMediaInput(raw.lastFrame), 'image', 'last_frame')
+  const referenceImages = raw.referenceImages.map(item =>
+    assertPersistedSlotItem(label, 'referenceImages', normalizeMediaInput(item), 'image', 'reference'),
+  )
+  const referenceVideos = raw.referenceVideos.map(item =>
+    assertPersistedSlotItem(label, 'referenceVideos', normalizeMediaInput(item), 'video', 'reference'),
+  )
+  const referenceAudios = raw.referenceAudios.map(item =>
+    assertPersistedSlotItem(label, 'referenceAudios', normalizeMediaInput(item), 'audio', 'reference'),
+  )
+  return {
+    ...(firstFrame === undefined ? {} : { firstFrame }),
+    ...(lastFrame === undefined ? {} : { lastFrame }),
+    referenceImages,
+    referenceVideos,
+    referenceAudios,
+  }
+}
+
 function buildSeedanceHandlers<TParams extends Readonly<Record<string, unknown>>>(
   expectedKey: ModelKey,
   label: string,
@@ -218,14 +262,10 @@ function buildSeedanceHandlers<TParams extends Readonly<Record<string, unknown>>
     if (parsed.model !== String(expectedKey)) {
       throw new GenerationError(`Task config does not match ${String(expectedKey)}.`, 'HUA_GEN_INVALID_CONFIG')
     }
-    const rawMedia = collectSeedanceMedia({
-      ...(parsed.media.firstFrame === undefined ? {} : { firstFrame: normalizeMediaInput(parsed.media.firstFrame) }),
-      ...(parsed.media.lastFrame === undefined ? {} : { lastFrame: normalizeMediaInput(parsed.media.lastFrame) }),
-      referenceImages: parsed.media.referenceImages.map(normalizeMediaInput),
-      referenceVideos: parsed.media.referenceVideos.map(normalizeMediaInput),
-      referenceAudios: parsed.media.referenceAudios.map(normalizeMediaInput),
-    })
-    return build(parsed.params, rawMedia)
+    const params = paramsSchema.parse(parsed.params)
+    const media = parsePersistedSeedanceMedia(label, parsed.media)
+    validateMediaForModel(params, media)
+    return { model: expectedKey, params, media }
   }
   return {
     prepareConfig(input: PrepareConfigInput): TaskConfig {
@@ -255,8 +295,8 @@ interface ClassicSeedanceProfile {
   readonly unitFenByTier: Readonly<Record<string, number>>
 }
 
-const classicSeedanceProfiles: Readonly<Record<string, ClassicSeedanceProfile>> = {
-  [VOLCENGINE_SEEDANCE_2_0_MODEL]: {
+const classicSeedanceProfiles = new Map<string, ClassicSeedanceProfile>([
+  [VOLCENGINE_SEEDANCE_2_0_MODEL, {
     displayName: 'Seedance 2.0',
     description: 'Volcengine Ark Seedance 2.0 asynchronous video generation model.',
     audios: 3,
@@ -269,8 +309,8 @@ const classicSeedanceProfiles: Readonly<Record<string, ClassicSeedanceProfile>> 
     videos: 3,
     webSearch: true,
     unitFenByTier: { 'resolution:480p': 50, 'resolution:720p': 50, 'resolution:1080p': 80 },
-  },
-  [VOLCENGINE_SEEDANCE_2_0_FAST_MODEL]: {
+  }],
+  [VOLCENGINE_SEEDANCE_2_0_FAST_MODEL, {
     displayName: 'Seedance 2.0 Fast',
     description: 'Volcengine Ark Seedance 2.0 Fast asynchronous video generation model.',
     audios: 3,
@@ -283,8 +323,8 @@ const classicSeedanceProfiles: Readonly<Record<string, ClassicSeedanceProfile>> 
     videos: 3,
     webSearch: true,
     unitFenByTier: { 'resolution:480p': 40, 'resolution:720p': 40 },
-  },
-  [VOLCENGINE_SEEDANCE_1_5_PRO_MODEL]: {
+  }],
+  [VOLCENGINE_SEEDANCE_1_5_PRO_MODEL, {
     displayName: 'Seedance 1.5 Pro',
     description: 'Volcengine Ark Seedance 1.5 Pro first/last-frame video generation model.',
     audios: 0,
@@ -297,8 +337,8 @@ const classicSeedanceProfiles: Readonly<Record<string, ClassicSeedanceProfile>> 
     videos: 0,
     webSearch: false,
     unitFenByTier: { 'resolution:480p': 70, 'resolution:720p': 70, 'resolution:1080p': 100 },
-  },
-}
+  }],
+])
 
 /** Base parameter schema shared by Seedance 1.5 Pro, 2.0, and 2.0 Fast. */
 export const VolcengineSeedanceParamsSchema = z.strictObject({
@@ -364,7 +404,7 @@ function classicSeedanceFields(profile: ClassicSeedanceProfile): readonly ModelP
  * @returns Configured {@link ModelSpec} without performing network I/O.
  */
 export function createVolcengineSeedanceSpec(model: string = VOLCENGINE_SEEDANCE_2_0_MODEL): ModelSpec {
-  const profile = classicSeedanceProfiles[model]
+  const profile = classicSeedanceProfiles.get(model)
   if (profile === undefined) {
     throw new GenerationError(`Unknown Volcengine Seedance model: ${model}`, 'HUA_GEN_MODEL_NOT_FOUND')
   }

@@ -213,11 +213,13 @@ describe('Volcengine Ark Seedream ModelSpecs', () => {
       media: Array.from({ length: 11 }, (_, index) => imageMedia(index)),
     })).toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
 
-    // Reject unknown pricing tiers directly on pricingProfile.
-    expect(() => volcengineSeedream55Spec.pricingProfile.estimate({
-      pricingKey: 'size:4K',
-      billingMetric: 'image',
-      usageAmount: 1,
-    })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    // Reject unknown and inherited Object.prototype pricing tiers directly on pricingProfile.
+    for (const pricingKey of ['size:4K', 'constructor', 'toString', '__proto__']) {
+      expect(() => volcengineSeedream55Spec.pricingProfile.estimate({
+        pricingKey,
+        billingMetric: 'image',
+        usageAmount: 1,
+      })).toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    }
   })
 })

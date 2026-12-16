@@ -26,10 +26,10 @@ const CatalogParamFieldSchema = z.strictObject({
   label: z.string().trim().min(1).max(200),
   kind: z.enum(['select', 'number', 'integer', 'boolean', 'slider', 'text']),
   section: z.enum(['basic', 'advanced']),
-  defaultValue: z.union([z.string(), z.number().finite(), z.boolean()]).optional(),
-  min: z.number().finite().optional(),
-  max: z.number().finite().optional(),
-  step: z.number().finite().positive().optional(),
+  defaultValue: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  step: z.number().positive().optional(),
   options: z.array(CatalogOptionSchema).max(128).optional(),
 })
 
@@ -42,7 +42,7 @@ const CatalogFrameSelectorSchema = z.strictObject({
 })
 
 const CatalogParamsUiSchema = z.strictObject({
-  defaults: z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean()])),
+  defaults: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   fields: z.array(CatalogParamFieldSchema).max(64),
   frame: CatalogFrameSelectorSchema.optional(),
 })
