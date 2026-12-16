@@ -724,7 +724,7 @@ export class GenTasksService implements GenTasks {
       if (remaining <= 0) throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
       // MED's own timeout is bounded by the maximum Node timer delay.
       const expiry = new AbortController()
-      const timer = remaining <= 2147483647 ? setTimeout(() => expiry.abort(), remaining) : undefined
+      const timer = remaining <= 2147483647 ? setTimeout(() => { expiry.abort() }, remaining) : undefined
       try {
         const media = await mediaStore.importUrl(output.url, {
           purpose: 'generation_output', signal: AbortSignal.any([signal, expiry.signal]),

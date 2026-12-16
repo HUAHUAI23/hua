@@ -398,7 +398,7 @@ function reply(status: number, headers: Record<string, string>, body?: Buffer, s
 }
 
 function suffix(bytes: Buffer, offset: number) {
-  return { 'content-range': 'bytes ' + offset + '-' + (bytes.length - 1) + '/' + bytes.length,
+  return { 'content-range': `bytes ${offset}-${bytes.length - 1}/${bytes.length}`,
     'content-length': String(bytes.length - offset) }
 }
 
@@ -529,7 +529,7 @@ it('advances the video checkpoint, ignores an unsynced tail and publishes only t
     return { format: { format_name: 'mp4', duration: '10' }, streams: [{ codec_type: 'video', width: 1280, height: 720 }] }
   } }
   const video = await store.importUrl(remoteUrl, upload)
-  expect(resume.sent).toHaveBeenCalledWith({ range: 'bytes=' + offset + '-', 'if-range': etag })
+  expect(resume.sent).toHaveBeenCalledWith({ range: `bytes=${offset}-`, 'if-range': etag })
   expect(video).toMatchObject({ mime: 'video/mp4', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
   expect(await readdir(folder)).toEqual([])
 })

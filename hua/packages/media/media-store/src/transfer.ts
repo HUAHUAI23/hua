@@ -75,7 +75,7 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
   const limit = Math.min(config.maxImportBytes, config.remoteFetchMaxBytes)
   const base = join(folder, key + '-' + randomUUID())
   const path = join(folder, randomUUID())
-  let keep = false
+  const progress = { saved: 0, interrupted: false }
   try {
     const prior = await restore(folder, key, path, limit, config.tempFileRetentionMs, signal)
     const { response, partial, target, total, validator } = await download(url, headers, config, signal, prior?.saved)
@@ -88,16 +88,15 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
     try {
       if (prior && !partial) await rm(path)
       const file = await open(path, partial ? 'a' : 'wx', 0o600)
-      let saved = 0
       const save = async () => {
-        if (!validator || !offset || offset === total || saved === offset) return
+        if (!validator || !offset || offset === total || progress.saved === offset) return
         await file.sync()
         // The checkpoint link may be removed by another importer without unlinking our open staging path.
-        if (!saved) await link(path, base + '.part')
+        if (!progress.saved) await link(path, base + '.part')
         await persist(base, { target, validator, total, offset, mime, sha256: hash.copy().digest('hex') })
         // Keep the old prefix through network errors, then retire it once the replacement is durable.
-        if (!saved && partial && prior) await discard(prior.base)
-        saved = offset
+        if (!progress.saved && partial && prior) await discard(prior.base)
+        progress.saved = offset
       }
       try {
         if (prior && !partial) await discard(prior.base)
@@ -110,7 +109,7 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
             if (chunk.done && total !== undefined && offset !== total) throw new MediaError('HUA_MEDIA_REMOTE_FETCH_FAILED')
           } catch {
             await save()
-            keep = saved > 0
+            progress.interrupted = true
             throw new MediaError('HUA_MEDIA_REMOTE_FETCH_FAILED')
           }
           if (chunk.done) break
@@ -120,10 +119,10 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
           await file.writeFile(chunk.value)
           hash.update(chunk.value)
           offset = next
-          if (!saved || offset - saved >= config.remoteCheckpointBytes) await save()
+          if (!progress.saved || offset - progress.saved >= config.remoteCheckpointBytes) await save()
         }
         await file.sync()
-        if (!saved && partial && prior) await discard(prior.base)
+        if (!progress.saved && partial && prior) await discard(prior.base)
       } finally {
         await file.close()
       }
@@ -137,6 +136,6 @@ export async function transfer<T>(home: string, url: string, headers: Readonly<R
     return await consume(path, sha256, offset, mime)
   } finally {
     await rm(path, { force: true })
-    if (!keep) await discard(base)
+    if (!progress.interrupted || !progress.saved) await discard(base)
   }
 }

@@ -84,7 +84,7 @@ export async function download(input: string, supplied: Readonly<Record<string, 
     const target = createHash('sha256').update(url.href).digest('hex')
     const part = resume?.target === target ? resume : undefined
     const response = await request(url, part
-      ? { ...headers, range: 'bytes=' + part.offset + '-', 'if-range': part.validator }
+      ? { ...headers, range: `bytes=${part.offset}-`, 'if-range': part.validator }
       : headers, signal)
     const status = response.statusCode
     const range = status === 206 && part ? rangeTotal(response, part) : undefined

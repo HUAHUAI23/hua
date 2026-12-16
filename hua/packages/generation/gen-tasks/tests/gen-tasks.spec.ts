@@ -625,7 +625,7 @@ describe('@hua/gen-tasks', () => {
     })
     const download = vi.spyOn(store, 'importUrl').mockRejectedValueOnce(new Error('interrupted'))
       .mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
-        signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
       }))
     const persisted = () => env.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json)
     await vi.advanceTimersByTimeAsync(20)
