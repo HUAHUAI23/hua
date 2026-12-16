@@ -275,6 +275,44 @@ describe('@hua/canvas-yjs', () => {
     expect(createProvider(database, providers).read(id)).toEqual(snapshot)
   })
 
+  it('indexes existing v3 Agent origins once and retains their status after compaction', () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const release = database.database.registerMigrations('canvas', CANVAS_MIGRATIONS.slice(0, 3))
+    const provider = createProvider(database, providers)
+    const { id } = provider.create({ title: 'Before upgrade' })
+    const sessionId = provider.bindSession(id, SessionId('main'))
+    const call = { author: 'agent', sessionId, callId: 'old-call' }
+    provider.transact(id, origin, [{ kind: 'write_node', node: createTextNodeProjection() }])
+    database.database.transaction(session => {
+      session.run('UPDATE canvas_updates SET origin_json = ? WHERE canvas_id = ?', [JSON.stringify(call), id])
+    })
+    release()
+    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)()
+    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)
+    provider.compact(id)
+    provider.dispose()
+    const restarted = createProvider(database, providers)
+    expect(restarted.undoAgentCall(id, call.callId)).toBe('history-cleared')
+    expect(restarted.read(id).seq).toBe(1)
+  })
+
+  it('reopens the committed document after an undo storage failure', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const { id } = provider.create({ title: 'Undo rollback' })
+    const sessionId = provider.bindSession(id, SessionId('main'))
+    const call = { author: 'agent', sessionId, callId: 'undo' } as const
+    provider.transact(id, call, [{ kind: 'write_node', node: createTextNodeProjection() }])
+    const before = provider.read(id)
+    database.database.transaction(session => {
+      session.exec('CREATE TRIGGER reject_undo BEFORE INSERT ON canvas_updates BEGIN SELECT RAISE(ABORT, "disk full"); END')
+    })
+    expect(() => provider.undoAgentCall(id, call.callId)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(provider.read(id)).toEqual(before)
+    expect(provider.canUndoAgentCall(id, call.callId)).toBe('history-cleared')
+  })
+
   it('reports cleared history after provider restart and superseded after a later edit', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
