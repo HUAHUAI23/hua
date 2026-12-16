@@ -22,5 +22,10 @@ for part in "${parts[@]:1}"; do
 done
 [[ "$task" =~ ^[A-Z] ]] || exit 0
 
-git interpret-trailers --in-place --if-exists doNothing \
-  --trailer "Task: $task" --trailer "Engineer: $engineer" "$msg_file"
+# git 的 --if-exists 按前缀匹配，Engineer-ID 会挡住 Engineer。
+trailers=$(git interpret-trailers --parse "$msg_file")
+for entry in "Task: $task" "Engineer: $engineer"; do
+  if ! grep -qi "^${entry%%:*}:" <<<"$trailers"; then
+    git interpret-trailers --in-place --if-exists add --trailer "$entry" "$msg_file"
+  fi
+done

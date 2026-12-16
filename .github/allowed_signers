@@ -5,3 +5,6 @@ E4-codex namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGPMD6hYyMcN5MNmTK
 E1-codex-6.2-sol namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlw1PDpJFWPsrNkrRzC2UfwT1srTP2/4+OqoMdoSjcO E1-codex-6.2-sol
 E2-codex namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8yeuac3tWa5F1AD0COiUmboyrrduSsZAtV+kkfula2 E2-codex
 E3-codex namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKQMPkT7v8tO4T1Jmu0azC0h6uvT7Dy0YRNwowwoRmd7
+E5-slot namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+giIWXm1nsaLh/NcQNv9ng3FTuU0asE2bf4i1BK5/U E5-slot
+E6-slot namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAGLKJCcy/wveMjt1CHiJcrS/yvDz3emKNPZEKmxvtS0 E6-slot
+E7-slot namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC0xrjbHi4chg0M5Zdx15XAAUkmVphhRwplXBJ2jJGIa E7-slot
