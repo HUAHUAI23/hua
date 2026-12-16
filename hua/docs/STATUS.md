@@ -101,6 +101,7 @@
 - **20:13 巡检**：**#223 MAIN-RED-2 已合并**，main 全量检查重跑中。dispatch.sh 正常（#133、#143、#146、#164 运行，#136/#137/#138/#147 等待审查）。遗留 PR：#221 复审（agy）、#224 审查（codex）、#218 修复（E3/aiproxy）；#219 修复与 #109 rebase 等 E4 槽位空出（dispatch #164 占用）。
 - **20:45 巡检**：#223 合并后 main 只剩 `cordis-catalog.spec.ts` 失败，开 #234 MAIN-RED-3（ready + critical-path，交 dispatch.sh 优先派）。遗留 PR：#218 修复后复审（agy）、#221 再修（E3/codex）；#224、#219 待修与 #109 rebase 等 E5/E4 槽位。dispatch.sh 运行 #133、#136、#146 修复与 #153。
 - **21:13 巡检**：**#218 TOOL-GENa 已合并**。B0 已批准 #236 MAIN-RED-3 的 workflow 改动（脚本流程中）。dispatch.sh 运行 #121 TOOL-GENb、#154 TSK-3b、#153 修复、#122 审查，多项审查排队（名额被遗留 PR 占用）。遗留 PR：#221 复审（agy）、#224 修复（E5/codex）；#219 修复与 #109 rebase 等 E4。
+- **21:45 巡检**：审查队列积压（6 项排队），pools.conf 恢复为 codex 2、aiproxy 3、agy 2；遗留 PR 只剩 #219（修复）、#224（复审，agy 手动）、#109（rebase），E4 空出后手动处理。#221 TSK-2b 已获批准待合并；#236 MAIN-RED-3 待合并；B0 批准 #241 FLW-1b 共享契约与画布 v5。
 - **进度**：M0 完成（12-16 LOOP-0 验收通过）；M1 约 53%；整体约 18%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
