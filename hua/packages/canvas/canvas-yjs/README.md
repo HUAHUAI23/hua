@@ -10,7 +10,7 @@ Host 以连接 ID 隔离用户撤销栈，`captureTimeout` 默认 500 毫秒。A
 
 迁移 v4 把日志中可恢复的 Agent 调用索引到 `canvas_agent_calls`。索引与后续更新同事务写入，在压缩后保留。Host 重启只恢复索引，已知调用返回 `history-cleared`。升级前已压缩且没有日志的调用无法识别。
 
-Stored node schemas reject unknown fields. Adding a persisted field requires a release that reads both old and new data before writing it, or a migration that upgrades stored data first.
+画布模块 v5 在打开房间前登记 M2 格式版本。M1 记录不需要重写，旧程序按模块版本拒绝打开新版数据库。节点、布局和边的读取均拒绝未知字段。
 
 Recovery fails closed on a corrupt snapshot, update, origin, sequence, or node projection. The update log remains available for explicit repair.
 

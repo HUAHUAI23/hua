@@ -32,7 +32,7 @@ export class PreviewHost implements NodeActions {
     readonly models: ImageModel[], private images: Images,
   ) {}
 
-  add(nodeType: NodeData['nodeType'], title: string) {
+  add(nodeType: 'image_generation' | 'text' | 'local_upload', title: string) {
     const id = newNodeId()
     const value: NodeData = nodeType === 'image_generation'
       ? { nodeType, title, prompt: '', model: this.models[0]?.key, params: {}, mediaSlots: {}, mediaView: { versions: [] } }

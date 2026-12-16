@@ -231,6 +231,18 @@ function textNode(id: NodeId, title: string, text: string, x: number): CanvasNod
 }
 
 describe('canvas_read', () => {
+  it('counts M2 types present in the snapshot', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const id = newCanvasId()
+    const node: CanvasNode = {
+      ...textNode(newNodeId(), '', '', 0),
+      data: { nodeType: 'video_generation', title: 'Clip', prompt: '', params: {}, mediaSlots: {}, mediaView: { versions: [] } },
+    }
+    const tool = createCanvasReadTool({ canvasForSession: () => id, read: () => ({ id, seq: 1, nodes: [node], edges: [] }) })
+    const result = await invoke(ctx, tool, {}, agent)
+    expect(result).toMatchObject({ value: { typeCounts: { video_generation: 1, text: 0 } } })
+  })
+
   it('reads paged summaries and selected full node data from one Host snapshot', async () => {
     const { ctx, agent } = await createTestAgent()
     const canvasId = newCanvasId()

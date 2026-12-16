@@ -275,6 +275,24 @@ describe('@hua/canvas-yjs', () => {
     expect(createProvider(database, providers).read(id)).toEqual(snapshot)
   })
 
+  it('reads pre-M2 data after upgrade and rejects an older reader before opening rooms', () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const old = CANVAS_MIGRATIONS.slice(0, 4)
+    const release = database.database.registerMigrations('canvas', old)
+    const provider = createProvider(database, providers)
+    const { id } = provider.create({ title: 'M1' })
+    const node = createTextNodeProjection()
+    provider.transact(id, origin, [{ kind: 'write_node', node }])
+    provider.compact(id)
+    provider.dispose()
+    release()
+    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)()
+    expect(createProvider(database, providers).read(id).nodes).toEqual([node])
+    expect(() => database.database.registerMigrations('canvas', old))
+      .toThrow(expect.objectContaining({ code: 'HUA_DB_MODULE_TOO_NEW' }))
+  })
+
   it('indexes existing v3 Agent origins once and retains their status after compaction', () => {
     const database = openTestDatabase()
     databases.push(database)

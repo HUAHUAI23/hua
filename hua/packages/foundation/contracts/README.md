@@ -7,7 +7,7 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 | 模块 | 内容 | 主要使用方 |
 |---|---|---|
 | `ids` | 各实体 id 的 schema：只接受小写 UUIDv7，输出 `@hua/ids` 的品牌类型 | 全部 |
-| `canvas` | M1 节点（`image_generation`、`text`、`local_upload`）、节点位置、媒体槽位、输出版本、`NodeInit`、`NodePatch`、`media` 边 | CNV、TOOL-CNV、UI-CANVAS、UI-CARDS |
+| `canvas` | 图像、视频、文本、上传、分组与文档引用节点、位置与父组、媒体槽位、输出版本、`NodeInit`、`NodePatch`、`media`、`continuation` 和 `reference` 边 | CNV、TOOL-CNV、UI-CANVAS、UI-CARDS |
 | `tasks` | 生成任务状态、settled 状态集合、任务来源 `TaskOrigin` | TSK、GEN、B6、UI-CARDS |
 
 ## 约定
@@ -21,5 +21,5 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 
 ## Known Limitations and Deferred Work
 
-- 节点类型只包含 M1 的三种。`video_generation`、`flow_group`、`node_group`、`document_ref`、视频槽位与 `continuation` 边在 M2 加入，`reference` 边、`@ref` 语法与 PlanGraph 在 M3 从 mina contracts 移植。
+- `reference` 边只记录引用关系。资产语法 `@ref` 与 PlanGraph 留待 M3。
 - `SessionId`、`ToolCallId` 只校验为非空字符串，格式由 harness 负责。
