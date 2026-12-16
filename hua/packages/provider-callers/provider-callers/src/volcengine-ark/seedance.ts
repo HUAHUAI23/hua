@@ -93,7 +93,7 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     return { type, [type]: { url }, role: role === 'reference' ? `reference_${kind}` : role }
   }
 
-  async #request(context: ProviderCallContext, method: 'POST' | 'GET', body?: string): Promise<Record<string, unknown>> {
+  async #request(context: ProviderCallContext, method: 'POST' | 'GET' | 'DELETE', body?: string): Promise<Record<string, unknown>> {
     const { baseUrl, providerTaskId, signal } = context
     const { GenerationError } = this.options
     signal?.throwIfAborted()
@@ -122,6 +122,7 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
       const retryable = status === 408 || status === 429 || status >= 500
       throw new GenerationError(`Ark returned HTTP ${status}`, retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED')
     }
+    if (method === 'DELETE' && response.status === 204) return {}
     let data: unknown
     try {
       data = await response.json()
@@ -171,6 +172,21 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
       throw new this.options.GenerationError('Mismatched Ark task ID', 'HUA_GEN_PROVIDER_FAILED')
     }
     return { providerTaskId: data.id, data }
+  }
+
+  async cancel(task: ProviderTask, context: ProviderCallContext): Promise<void> {
+    this.#checkTask(task, context)
+    const { data } = await this.#query(context)
+    if (data.status === 'cancelled') return
+    // DELETE removes finished records and returns the same empty object as a queued cancellation.
+    if (data.status !== 'queued') {
+      throw new this.options.GenerationError('Only queued Ark tasks can be cancelled', 'HUA_GEN_UNSUPPORTED')
+    }
+    await this.#request(context, 'DELETE')
+    const confirmation = await this.#query(context)
+    if (confirmation.data.status !== 'cancelled') {
+      throw new this.options.GenerationError('Ark cancellation unconfirmed', 'HUA_GEN_PROVIDER_RETRYABLE')
+    }
   }
 
   async poll(task: ProviderTask, context: ProviderCallContext): Promise<ProviderPoll> {
