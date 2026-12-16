@@ -29,6 +29,7 @@ type JsonRecord = Record<string, unknown>
 
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const MAX_GEMINI_INPUT_IMAGES = 14
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -150,7 +151,38 @@ function classifyStatus(status: number): 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PR
     : 'HUA_GEN_PROVIDER_FAILED'
 }
 
-function requestBody(task: ProviderTask, model: GoogleImageModel): JsonRecord {
+async function geminiImageParts(media: ProviderTask['media'], context: ProviderCallContext): Promise<JsonRecord[]> {
+  if (media.length === 0) return []
+  if (media.length > MAX_GEMINI_INPUT_IMAGES || media.some(item =>
+    item.kind !== 'image' || (item.role !== undefined && item.role !== 'input'))) {
+    throw new ProviderCallerError('Invalid Gemini input media', 'HUA_GEN_INVALID_CONFIG')
+  }
+  if (!context.resolveMedia) {
+    throw new ProviderCallerError('Gemini input images require a media resolver', 'HUA_GEN_INVALID_CONFIG')
+  }
+  const parts: JsonRecord[] = []
+  for (const item of media) {
+    let url: string
+    try {
+      url = await context.resolveMedia(item, context.signal)
+    } catch (error) {
+      assertNotCancelled(context.signal, error)
+      if (error instanceof ProviderCallerError) throw error
+      throw new ProviderCallerError('Failed to resolve Gemini input image', 'HUA_GEN_INVALID_CONFIG')
+    }
+    assertNotCancelled(context.signal)
+    const match = /^data:([^;,]+);base64,(.+)$/s.exec(url)
+    const type = mimeType(match?.[1])
+    const data = match?.[2]
+    if (!type || !validBase64(data)) {
+      throw new ProviderCallerError('Gemini requires a base64 image data URL', 'HUA_GEN_INVALID_CONFIG')
+    }
+    parts.push({ inlineData: { mimeType: type, data } })
+  }
+  return parts
+}
+
+async function requestBody(task: ProviderTask, model: GoogleImageModel, context: ProviderCallContext): Promise<JsonRecord> {
   const config = task.config
   const params = isRecord(config.params) ? config.params : config
   if (typeof params.prompt !== 'string' || !params.prompt.trim()) {
@@ -160,25 +192,17 @@ function requestBody(task: ProviderTask, model: GoogleImageModel): JsonRecord {
     ? params.count
     : 1
   if (model === GOOGLE_GENAI_IMAGE_MODELS[0]) {
+    if (task.media.length > 0) {
+      throw new ProviderCallerError('Imagen 4 does not accept input media', 'HUA_GEN_INVALID_CONFIG')
+    }
     const parameters: JsonRecord = { sampleCount: count }
     if (typeof params.aspectRatio === 'string') parameters.aspectRatio = params.aspectRatio
+    if (typeof params.imageSize === 'string') parameters.imageSize = params.imageSize
     if (typeof params.personGeneration === 'string') parameters.personGeneration = params.personGeneration
     return { instances: [{ prompt: params.prompt }], parameters }
   }
 
-  const parts: JsonRecord[] = [{ text: params.prompt }]
-  if (isRecord(config.media) && Array.isArray(config.media.inputImages)) {
-    for (const media of config.media.inputImages) {
-      if (!isRecord(media) || typeof media.url !== 'string') {
-        throw new ProviderCallerError('Google GenAI input image is invalid', 'HUA_GEN_INVALID_CONFIG')
-      }
-      const match = /^data:([^;,]+);base64,(.+)$/s.exec(media.url)
-      if (!match?.[1] || !validBase64(match[2])) {
-        throw new ProviderCallerError('Google GenAI input image must be a valid base64 data URL', 'HUA_GEN_INVALID_CONFIG')
-      }
-      parts.push({ inlineData: { mimeType: match[1], data: match[2] } })
-    }
-  }
+  const parts = [{ text: params.prompt }, ...await geminiImageParts(task.media, context)]
   const generationConfig: JsonRecord = {
     candidateCount: count,
     responseModalities: ['IMAGE'],
@@ -206,7 +230,8 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
   if (task.mode !== 'sync' || task.model !== model) {
     throw new ProviderCallerError('Google GenAI caller received an unsupported task', 'HUA_GEN_UNSUPPORTED')
   }
-  const body = requestBody(task, model)
+  const body = await requestBody(task, model, context)
+  assertNotCancelled(context.signal)
   const serialized = JSON.stringify(body)
   if (encoder.encode(serialized).byteLength > MAX_REQUEST_BYTES) {
     throw new ProviderCallerError('Google GenAI request exceeded maximum size', 'HUA_GEN_INVALID_CONFIG')
@@ -289,7 +314,10 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
   return { status: 'succeeded', outputs, usage: { images: outputs.length } }
 }
 
-/** Create callers for Imagen 4 and the Gemini image-generation models. */
+/**
+ * Imagen accepts text only. Gemini resolves task images through context.resolveMedia before HTTP.
+ * @returns Synchronous image callers for the Google catalog.
+ */
 export function createGoogleGenaiImageCallers(): readonly ModelCaller[] {
   return GOOGLE_GENAI_IMAGE_MODELS.map(key => ({
     format: GOOGLE_GENAI_FORMAT,

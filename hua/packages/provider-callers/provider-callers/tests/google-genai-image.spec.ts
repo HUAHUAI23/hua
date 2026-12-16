@@ -8,6 +8,7 @@ import {
   type HttpTransport,
   type ModelCaller,
   type ProviderCallContext,
+  type ProviderMediaResolver,
   type ProviderTask,
 } from '../src/index.ts'
 import {
@@ -20,27 +21,22 @@ import {
 const CONNECTION_ID = ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101')
 const API_KEY = 'offline-fixture-api-key'
 
-function makeTask(model: typeof GOOGLE_GENAI_IMAGE_MODELS[number], overrides: {
-  readonly prompt?: string
-  readonly media?: readonly { readonly url: string }[]
-} = {}): ProviderTask {
+const INPUT_IMAGE = { mediaObjectId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b102', kind: 'image', role: 'input' }
+
+function makeTask(model: typeof GOOGLE_GENAI_IMAGE_MODELS[number], media: ProviderTask['media'] = []): ProviderTask {
   const params = {
-    prompt: overrides.prompt ?? 'A red paper kite over a quiet lake',
+    prompt: 'A red paper kite over a quiet lake',
     count: 2,
     aspectRatio: '16:9',
     imageSize: '2K',
-    personGeneration: 'allow_adult',
-    webSearch: false,
-    imageSearch: false,
-    includeThoughts: false,
+    ...(model === GOOGLE_GENAI_IMAGE_MODELS[0]
+      ? { personGeneration: 'allow_adult' }
+      : { webSearch: false, imageSearch: false, includeThoughts: false }),
   }
   return {
     model: ModelKeySchema.parse(model),
-    config: {
-      params,
-      media: { inputImages: overrides.media ?? [] },
-    },
-    media: [],
+    config: { params, media },
+    media,
     mode: 'sync',
     pricingInput: { billingMetric: 'image', pricingKey: 'size:2K', usageAmount: 2 },
   }
@@ -89,7 +85,7 @@ describe('Google GenAI image caller fixtures', () => {
     expect(new Headers(init?.headers).get('x-goog-api-key')).toBe(API_KEY)
     expect(sentBody(init)).toEqual({
       instances: [{ prompt: 'A red paper kite over a quiet lake' }],
-      parameters: { sampleCount: 2, aspectRatio: '16:9', personGeneration: 'allow_adult' },
+      parameters: { sampleCount: 2, aspectRatio: '16:9', imageSize: '2K', personGeneration: 'allow_adult' },
     })
     expect(result).toEqual({
       status: 'succeeded',
@@ -116,16 +112,21 @@ describe('Google GenAI image caller fixtures', () => {
     request.mockResolvedValueOnce(replayGoogleGenaiResponse('geminiSuccess'))
     const model = GOOGLE_GENAI_IMAGE_MODELS[1]
 
-    const result = await selectCaller(model).start(makeTask(model, {
-      media: [{ url: `data:image/png;base64,${GOOGLE_TINY_PNG_BASE64}` }],
-    }), makeContext(transport))
+    const media = [INPUT_IMAGE, { mediaObjectId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b103', kind: 'image' }]
+    const signal = new AbortController().signal
+    const resolveMedia = vi.fn<ProviderMediaResolver>()
+      .mockResolvedValueOnce(`data:image/png;base64,${GOOGLE_TINY_PNG_BASE64}`)
+      .mockReturnValueOnce('data:image/jpeg;base64,/9j/')
+    const result = await selectCaller(model).start(makeTask(model, media), makeContext(transport, { resolveMedia, signal }))
 
+    expect(resolveMedia.mock.calls).toEqual(media.map(item => [item, signal]))
     expect((request.mock.calls[0]?.[0] as URL).href)
       .toBe(`${googleGenaiImageRecordings.baseUrl}/models/gemini-3.1-flash-image-preview:generateContent`)
     expect(sentBody(request.mock.calls[0]?.[1])).toEqual({
       contents: [{ parts: [
         { text: 'A red paper kite over a quiet lake' },
         { inlineData: { mimeType: 'image/png', data: GOOGLE_TINY_PNG_BASE64 } },
+        { inlineData: { mimeType: 'image/jpeg', data: '/9j/' } },
       ] }],
       generationConfig: {
         candidateCount: 2,
@@ -199,13 +200,59 @@ describe('Google GenAI image caller fixtures', () => {
     expect(request).toHaveBeenCalledOnce()
   })
 
-  it('rejects an invalid Gemini data URL and unsupported task before HTTP', async () => {
+  it.each([
+    { model: GOOGLE_GENAI_IMAGE_MODELS[0], media: [INPUT_IMAGE] },
+    { model: GOOGLE_GENAI_IMAGE_MODELS[1], media: [{ ...INPUT_IMAGE, kind: 'video' }] },
+    { model: GOOGLE_GENAI_IMAGE_MODELS[2], media: [{ ...INPUT_IMAGE, role: 'first_frame' }] },
+    { model: GOOGLE_GENAI_IMAGE_MODELS[2], media: Array.from({ length: 15 }, () => INPUT_IMAGE) },
+  ])('rejects unsupported media for $model before resolving inputs (#$#)', async ({ model, media }) => {
+    const { request, transport } = createTransport()
+    const resolveMedia = vi.fn<ProviderMediaResolver>()
+    await expect(selectCaller(model).start(makeTask(model, media), makeContext(transport, { resolveMedia })))
+      .rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+    expect(resolveMedia).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'https://media.example.test/input.png',
+    'data:text/plain;base64,YWJj',
+    'data:image/png;base64,!!!!',
+    'data:image/png;base64,YWJj    ',
+  ])('rejects invalid Gemini input %s before HTTP', async url => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[1]
+    const context = makeContext(transport, { resolveMedia: () => url })
+    await expect(selectCaller(model).start(makeTask(model, [INPUT_IMAGE]), context))
+      .rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('stops before HTTP when media resolution is missing, fails or is cancelled', async () => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[1]
+    const task = makeTask(model, [INPUT_IMAGE])
+    const caller = selectCaller(model)
+    await expect(caller.start(task, makeContext(transport))).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+    const resolveMedia = vi.fn<ProviderMediaResolver>().mockRejectedValueOnce(new Error('private media path'))
+    const failed = caller.start(task, makeContext(transport, { resolveMedia }))
+    await expect(failed).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+    await expect(failed).rejects.not.toThrow(/private media path/)
+    const controller = new AbortController()
+    resolveMedia.mockImplementationOnce(() => {
+      controller.abort()
+      return 'data:image/jpeg;base64,/9j/'
+    })
+    await expect(caller.start(task, makeContext(transport, { resolveMedia, signal: controller.signal })))
+      .rejects.toMatchObject({ name: 'AbortError' })
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('rejects an unsupported task before HTTP', async () => {
     const { request, transport } = createTransport()
     const model = GOOGLE_GENAI_IMAGE_MODELS[1]
     const caller = selectCaller(model)
 
-    await expect(caller.start(makeTask(model, { media: [{ url: 'https://media.example.test/input.png' }] }), makeContext(transport)))
-      .rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
     await expect(caller.start({ ...makeTask(model), mode: 'async' }, makeContext(transport)))
       .rejects.toMatchObject({ code: 'HUA_GEN_UNSUPPORTED' })
     expect(request).not.toHaveBeenCalled()
