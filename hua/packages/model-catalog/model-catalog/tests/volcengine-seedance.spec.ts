@@ -378,13 +378,36 @@ describe('Volcengine Ark Seedance ModelSpecs', () => {
     const roundTrippedRefs = JSON.parse(JSON.stringify(refTask.config)) as typeof refTask.config
     expect(volcengineSeedance25Spec.parseConfig(roundTrippedRefs)).toEqual(refTask.parsedConfig)
 
-    const baseFrameMedia = (roundTrippedFrames as { media: Record<string, unknown> }).media
-    const baseFirstFrame = baseFrameMedia.firstFrame as Record<string, unknown>
-    const baseLastFrame = baseFrameMedia.lastFrame as Record<string, unknown>
-    const baseRefMedia = (roundTrippedRefs as { media: Record<string, unknown[]> }).media
-    const baseRefImage = baseRefMedia.referenceImages[0] as Record<string, unknown>
-    const baseRefVideo = baseRefMedia.referenceVideos[0] as Record<string, unknown>
-    const baseRefAudio = baseRefMedia.referenceAudios[0] as Record<string, unknown>
+    const baseFrameMedia = (roundTrippedFrames as {
+      readonly media: {
+        readonly firstFrame?: Record<string, unknown>
+        readonly lastFrame?: Record<string, unknown>
+        readonly referenceImages: readonly Record<string, unknown>[]
+        readonly referenceVideos: readonly Record<string, unknown>[]
+        readonly referenceAudios: readonly Record<string, unknown>[]
+      }
+    }).media
+    const baseFirstFrame = baseFrameMedia.firstFrame
+    const baseLastFrame = baseFrameMedia.lastFrame
+    const baseRefMedia = (roundTrippedRefs as {
+      readonly media: {
+        readonly referenceImages: readonly Record<string, unknown>[]
+        readonly referenceVideos: readonly Record<string, unknown>[]
+        readonly referenceAudios: readonly Record<string, unknown>[]
+      }
+    }).media
+    const baseRefImage = baseRefMedia.referenceImages[0]
+    const baseRefVideo = baseRefMedia.referenceVideos[0]
+    const baseRefAudio = baseRefMedia.referenceAudios[0]
+    if (
+      baseFirstFrame === undefined
+      || baseLastFrame === undefined
+      || baseRefImage === undefined
+      || baseRefVideo === undefined
+      || baseRefAudio === undefined
+    ) {
+      throw new Error('Expected persisted Seedance media entries in round-tripped configs.')
+    }
 
     const corruptedConfigs = [
       { ...roundTrippedFrames, media: { ...baseFrameMedia, firstFrame: { ...baseFirstFrame, role: 'reference' } } },
