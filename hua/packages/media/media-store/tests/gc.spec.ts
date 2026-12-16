@@ -1,3 +1,6 @@
+import { setImmediate } from 'node:timers/promises'
+import { Context } from '@deepseek-ai/cordis'
+import * as Media from '../src/index.ts'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -208,4 +211,53 @@ it('protects any live owner across arbitrary reference histories, stale timers a
   expect(events.trashed).not.toHaveBeenCalled()
   expect(events.purged).not.toHaveBeenCalled()
   expect(events.failed).not.toHaveBeenCalled()
+})
+
+it('runs only while idle, emits committed lifecycle events and stops with the plugin', async () => {
+  const env = await createTestEnvironment()
+  const ctx = new Context()
+  vi.stubEnv('HUA_HOME', env.home)
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  onTestFinished(async () => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+    await ctx.fiber.dispose()
+    await env.cleanup()
+  })
+  const trashed = vi.fn()
+  const restored = vi.fn()
+  const purged = vi.fn()
+  ctx.on('hua/media/trashed', trashed)
+  ctx.on('hua/media/restored', restored)
+  ctx.on('hua/media/purged', purged)
+  ctx.provide('huaDb', env.database)
+  const plugin = ctx.plugin(Media, { gcIdleMs: 100, unreferencedRetentionMs: 50, trashRetentionMs: 100 })
+  await plugin.await()
+  const store = ctx.mediaStore
+  store.registerOwnerKind('task', 'local')
+  const file = join(env.home, 'upload')
+  await writeFile(file, await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } }).png().toBuffer())
+  const { id, sha256 } = await store.importFile(file, upload)
+  const advance = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await setImmediate()
+  }
+  await advance(75)
+  expect(store.get(id)).toBeDefined()
+  await advance(25)
+  expect(trashed).not.toHaveBeenCalled()
+  await advance(100)
+  expect(trashed).toHaveBeenCalledExactlyOnceWith(id, Date.now())
+  store.restore(id, task)
+  expect(restored).toHaveBeenCalledExactlyOnceWith(id)
+  store.unref(id, task)
+  await advance(100)
+  expect(trashed).toHaveBeenCalledTimes(2)
+  env.database.transaction(db => db.run("DELETE FROM cloud_outbox WHERE op='delete'"))
+  await advance(100)
+  expect(purged).toHaveBeenCalledExactlyOnceWith(id, sha256)
+  await store.importFile(file, upload)
+  await plugin.dispose()
+  await advance(200)
+  expect(trashed).toHaveBeenCalledTimes(2)
 })
