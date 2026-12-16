@@ -9,6 +9,7 @@
   ],
   "references": [
     { "path": "../ffmpeg" },
+    { "path": "../media-derive" },
     {
       "path": "../../../../vendor/cordis"
     },

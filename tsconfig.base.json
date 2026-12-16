@@ -768,6 +768,7 @@
       "@hua/generation-volcengine-ark": ["./hua/packages/generation/generation-volcengine-ark/src"],
       "@hua/hello": ["./hua/packages/foundation/hello/src"],
       "@hua/ids": ["./hua/packages/foundation/ids/src"],
+      "@hua/media-derive": ["./hua/packages/media/media-derive/src"],
       "@hua/media-store": ["./hua/packages/media/media-store/src"],
       "@hua/model-catalog": ["./hua/packages/model-catalog/model-catalog/src"],
       "@hua/provider-callers": ["./hua/packages/provider-callers/provider-callers/src"],

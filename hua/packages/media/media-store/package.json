@@ -18,6 +18,7 @@
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/ffmpeg": "workspace:~",
+    "@hua/media-derive": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/contracts": "workspace:~",
