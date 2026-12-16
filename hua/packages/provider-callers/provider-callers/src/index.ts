@@ -3,6 +3,8 @@
 import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type { ModelKey } from '@hua/contracts'
 
+export { VolcengineArkSeedanceCaller, type SeedanceCallerOptions } from './volcengine-ark/seedance.ts'
+
 /** Named API format implemented by a provider adapter. */
 export type ApiFormat = string & {}
 
@@ -59,7 +61,7 @@ export interface ProviderStart {
 export interface ProviderPoll {
   /** Minimum delay before the next poll, in milliseconds. */
   readonly retryAfterMs?: number
-  readonly status: 'running' | 'succeeded' | 'failed'
+  readonly status: 'queued' | 'running' | 'succeeded' | 'failed'
   readonly providerTaskId: string
   readonly outputs?: readonly ProviderOutput[]
   readonly usage?: Readonly<Record<string, number>>
