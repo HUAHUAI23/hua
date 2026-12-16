@@ -1,5 +1,4 @@
-/** 文档与所有历史版本的本地 SQLite 迁移和备份登记。 */
-import type { Context } from '@deepseek-ai/cordis'
+/** 文档与所有历史版本的本地 SQLite 迁移。 */
 import type { ModuleMigration } from '@hua/db'
 
 const hex = '[0-9a-f]'
@@ -45,19 +44,3 @@ export const DOCUMENT_MIGRATIONS: readonly ModuleMigration[] = [
     },
   },
 ]
-
-/** 文档迁移插件名。 */
-export const name = 'hua-documents'
-
-/** 迁移与备份注册只依赖本地数据库。 */
-export const inject = ['huaDb']
-
-/**
- * 登记文档与版本的迁移及备份实体，随插件卸载解除注册。
- * @param ctx - 提供本地数据库的 Host。
- */
-export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.huaDb.registerMigrations('documents', DOCUMENT_MIGRATIONS), 'documents migrations')
-  ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'documents', entityType: 'document' }), 'documents')
-  ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'document_versions', entityType: 'document_version' }), 'document_versions')
-}

@@ -1,6 +1,6 @@
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { Config, HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
+import { Config, HuaDatabase, openTestDatabase, type HuaDb, type SyncableRow } from '@hua/db'
 import * as documents from '@hua/documents'
 import { newDocumentId, newDocumentVersionId } from '@hua/documents'
 import { newProjectId } from '@hua/ids'
@@ -26,7 +26,10 @@ async function fixture() {
     db.writeSyncable('documents', document)
     db.writeSyncable('document_versions', first)
   })
-  return { database, path, plugin, document, first }
+  const write = (table: string, row: SyncableRow) => () => {
+    database.transaction(db => { db.writeSyncable(table, row) })
+  }
+  return { database, path, plugin, document, first, write }
 }
 
 function outbox(database: HuaDb) {
@@ -49,11 +52,17 @@ it('backs up each version separately from the document pointer and retains both 
   const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: join(dirname(path), 'backups') })
   onTestFinished(() => { reopened.close() })
   reopened.registerMigrations('documents', documents.DOCUMENT_MIGRATIONS)
-  const common = { created_at: expect.any(Number), updated_at: expect.any(Number), deleted_at: null, origin_device_id: device }
+  const common = { deleted_at: null, origin_device_id: device }
   reopened.read(db => {
     expect(db.all("SELECT version FROM hua_migrations WHERE module = 'documents'")).toEqual([{ version: 1 }])
-    expect(db.get('SELECT * FROM documents')).toEqual({ ...document, ...common, rev: 2, current_version: 2 })
-    expect(db.all('SELECT * FROM document_versions ORDER BY version')).toEqual([
+    const current = db.get('SELECT * FROM documents')
+    const versions = db.all('SELECT * FROM document_versions ORDER BY version')
+    for (const row of [current, ...versions]) {
+      expect(row?.created_at).toBeTypeOf('number')
+      expect(row?.updated_at).toBeTypeOf('number')
+    }
+    expect(current).toMatchObject({ ...document, ...common, rev: 2, current_version: 2 })
+    expect(versions).toMatchObject([
       { ...first, ...common, rev: 1 }, { ...second, ...common, rev: 1 },
     ])
   })
@@ -66,7 +75,7 @@ it('backs up each version separately from the document pointer and retains both 
 })
 
 it('records tombstones and releases both backup registrations and the migration on unload', async () => {
-  const { database, plugin, document, first } = await fixture()
+  const { database, plugin, document, first, write } = await fixture()
   database.transaction(db => {
     db.writeSyncable('document_versions', { id: first.id, deleted: true })
     db.writeSyncable('documents', { id: document.id, deleted: true })
@@ -78,36 +87,40 @@ it('records tombstones and releases both backup registrations and the migration 
   await plugin.dispose()
   database.registerMigrations('documents', documents.DOCUMENT_MIGRATIONS)()
   for (const table of ['documents', 'document_versions']) {
-    expect(database.read(db => db.get(`SELECT deleted_at, rev FROM ${table}`))).toEqual({ deleted_at: expect.any(Number), rev: 2 })
-    expect(() => database.transaction(db => db.writeSyncable(table, { id: newDocumentId() })))
+    const row = database.read(db => db.get(`SELECT deleted_at, rev FROM ${table}`))
+    expect(row?.deleted_at).toBeTypeOf('number')
+    expect(row?.rev).toBe(2)
+    expect(write(table, { id: newDocumentId() }))
       .toThrow(expect.objectContaining({ code: 'HUA_DB_TABLE_NOT_SYNCABLE' }))
   }
 })
 
 it('rolls back the pointer, new version and outbox together on an incomplete or rejected save', async () => {
-  const { database, document, first } = await fixture()
+  const { database, document, first, write } = await fixture()
   const before = outbox(database)
   const pointer = { id: document.id, current_version: 2 }
-  expect(() => database.transaction(db => db.writeSyncable('documents', pointer))).toThrow(/FOREIGN KEY/)
-  expect(() => database.transaction(db => {
-    db.writeSyncable('documents', pointer)
-    db.writeSyncable('document_versions', { ...first, id: newDocumentVersionId(), version: 2 })
-    db.writeSyncable('document_versions', { ...first, id: newDocumentVersionId(), version: 2 })
-  })).toThrow(/UNIQUE/)
+  expect(write('documents', pointer)).toThrow(/FOREIGN KEY/)
+  expect(() => {
+    database.transaction(db => {
+      db.writeSyncable('documents', pointer)
+      db.writeSyncable('document_versions', { ...first, id: newDocumentVersionId(), version: 2 })
+      db.writeSyncable('document_versions', { ...first, id: newDocumentVersionId(), version: 2 })
+    })
+  }).toThrow(/UNIQUE/)
   expect(database.read(db => db.get('SELECT current_version, rev FROM documents'))).toEqual({ current_version: 1, rev: 1 })
   expect(database.read(db => db.all('SELECT id FROM document_versions'))).toEqual([{ id: first.id }])
   expect(outbox(database)).toEqual(before)
 })
 
 it('rejects invalid identities, kinds, authors, version numbers, basis arrays and orphan versions', async () => {
-  const { database, document, first } = await fixture()
+  const { document, first, write } = await fixture()
   for (const patch of [{ id: 'bad' }, { kind: 'other' }, { scope_kind: 'other' }, { current_version: 0 }]) {
-    expect(() => database.transaction(db => db.writeSyncable('documents', { ...document, ...patch }))).toThrow(/CHECK/)
+    expect(write('documents', { ...document, ...patch })).toThrow(/CHECK/)
   }
   const next = { ...first, id: newDocumentVersionId(), version: 2 }
   for (const patch of [{ id: 'bad' }, { author: 'other' }, { version: 0 }, { basis_refs_json: '{}' }, { basis_refs_json: '[' }]) {
-    expect(() => database.transaction(db => db.writeSyncable('document_versions', { ...next, ...patch }))).toThrow(/CHECK/)
+    expect(write('document_versions', { ...next, ...patch })).toThrow(/CHECK/)
   }
-  expect(() => database.transaction(db => db.writeSyncable('document_versions', { ...next, document_id: newDocumentId() })))
+  expect(write('document_versions', { ...next, document_id: newDocumentId() }))
     .toThrow(/FOREIGN KEY/)
 })

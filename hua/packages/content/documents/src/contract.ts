@@ -1,5 +1,4 @@
 /** 剧本、分镜与文本共用的 Host 文档服务。 */
-import type {} from '@deepseek-ai/cordis'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { uuidv7, type CanvasId, type ProjectId } from '@hua/ids'
@@ -165,11 +164,4 @@ export interface Documents {
    * @returns 当前版本的直接依据与上游最新版本的差异。
    */
   staleness(id: DocumentId): BasisStaleness
-}
-
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** 文档及其版本历史。 */
-    documents: Documents
-  }
 }
