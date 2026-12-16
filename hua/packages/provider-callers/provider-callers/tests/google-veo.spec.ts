@@ -101,6 +101,12 @@ describe('Veo HTTP replay', () => {
     })
   })
 
+  it('distinguishes a relay permission error from a lost submission receipt', async () => {
+    await expect(caller.start(task, replay(denied).context)).rejects.toMatchObject({
+      code: 'HUA_GEN_PROVIDER_FAILED', providerCode: 'PERMISSION_DENIED', message: 'Veo rejected the request',
+    })
+  })
+
   it('propagates throttling delays to the scheduler', async () => {
     const { bound } = replay(new Response('busy', { status: 429, headers: { 'Retry-After': '3' } }))
     await expect(caller.poll(task, bound)).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE', retryAfterMs: 3000 })
@@ -125,7 +131,8 @@ describe('Veo HTTP replay', () => {
     { ...completed, name: 'operations/another' },
     { name, done: true, response: {} },
     { name, done: true, error: { code: 3, message: 'private' } },
-    { name, done: true, response: { generateVideoResponse: { generatedSamples: [{ video: { uri: 'file:///private' } }] } } },
+    ...['file:///private', uri + '&key=private', uri + '&X-Goog-Api-Key=private', uri + '&access_token=private']
+      .map(url => ({ name, done: true, response: { generateVideoResponse: { generatedSamples: [{ video: { uri: url } }] } } })),
   ])('rejects invalid or failed operations without leaking details', async reply => {
     const poll = await caller.poll(task, replay(reply).bound)
     expect(poll).toMatchObject({ status: 'failed', providerTaskId: name, errorCode: 'HUA_GEN_PROVIDER_FAILED' })

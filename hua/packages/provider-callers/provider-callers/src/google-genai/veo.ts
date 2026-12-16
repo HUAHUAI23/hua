@@ -29,7 +29,7 @@ const result = z.object({
   generateVideoResponse: z.object({
     raiMediaFilteredCount: z.number().int().nonnegative().optional(),
     generatedSamples: z.array(z.object({
-      video: z.object({ uri: z.string(), mimeType: z.string().optional() }),
+      video: z.object({ uri: z.string(), mimeType: z.string().regex(/^video\/[\w.+-]+$/i).optional() }),
     })).optional(),
   }),
 })
@@ -77,19 +77,20 @@ async function request(context: ProviderCallContext, url: URL, body?: string) {
     if (response.ok) throw new ProviderCallerError('Unreadable Veo response', 'HUA_GEN_PROVIDER_RETRYABLE')
   }
   assertNotCancelled(signal)
-  if (!response.ok) {
-    const { status } = response
-    const retryable = status === 408 || status === 429 || status >= 500
-    const error = errorEnvelope.safeParse(payload).data?.error
+  const parsed = operation.safeParse(payload)
+  if (response.ok && parsed.success) return { data: parsed.data, delay }
+  const error = errorEnvelope.safeParse(payload).data?.error
+  if (!response.ok || error) {
+    const status = response.ok ? error?.code : response.status
+    const retryable = status === 408 || status === 429 || (status !== undefined && status >= 500)
+      || error?.status === 'RESOURCE_EXHAUSTED' || error?.status === 'UNAVAILABLE'
     const providerCode = sanitizeProviderCode(error?.status ?? error?.code)
-    throw new ProviderCallerError(`Veo returned HTTP ${status}`,
+    throw new ProviderCallerError(response.ok ? 'Veo rejected the request' : `Veo returned HTTP ${status}`,
       retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED', {
-        statusCode: status, ...(providerCode && { providerCode }), ...(retryable && delay),
+        statusCode: response.status, ...(providerCode && { providerCode }), ...(retryable && delay),
       })
   }
-  const parsed = operation.safeParse(payload)
-  if (!parsed.success) throw new ProviderCallerError('Missing Veo operation', 'HUA_GEN_PROVIDER_RETRYABLE')
-  return { data: parsed.data, delay }
+  throw new ProviderCallerError('Missing Veo operation', 'HUA_GEN_PROVIDER_RETRYABLE')
 }
 
 async function images(task: ProviderTask, resolve: ProviderMediaResolver | undefined, signal?: AbortSignal) {
@@ -128,7 +129,7 @@ function failed(providerTaskId: string, errorMessage: string): ProviderPoll {
 
 /**
  * Veo v1beta 的 models.operations 没有远端取消方法。省略 cancel 让 TSK 停止本地轮询并提示可能继续计费。
- * 下载使用绑定连接的认证，输出只保存媒体 URI 和类型。
+ * 输出只保存媒体 URI 和类型。受保护的 URI 需要下载端另行从绑定连接取得认证。
  */
 export class GoogleVeoCaller implements ModelCaller {
   readonly format = 'google-genai'
@@ -190,7 +191,8 @@ export class GoogleVeoCaller implements ModelCaller {
     const outputs: ProviderOutput[] = []
     for (const { video } of samples) {
       const url = URL.parse(video.uri)
-      if (url?.protocol !== 'https:' || url.username || url.password || url.searchParams.has('key')) {
+      if (url?.protocol !== 'https:' || url.username || url.password || url.hash
+        || Array.from(url.searchParams.keys()).some(key => /^(?:key|x-goog-api-key|access_token)$/i.test(key))) {
         return failed(providerTaskId, 'Invalid Veo download URL')
       }
       outputs.push({ url: video.uri, mimeType: video.mimeType ?? 'video/mp4' })
