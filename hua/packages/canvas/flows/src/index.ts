@@ -129,3 +129,5 @@ declare module '@deepseek-ai/cordis' {
     'hua/canvas/run-state'(view: FlowRunView): void
   }
 }
+
+export { apply, FLOW_MIGRATIONS, inject, name } from './migrations.ts'
