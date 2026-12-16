@@ -1,6 +1,7 @@
 import { HuaGenerationService } from '@hua/generation'
 import { newMediaObjectId } from '@hua/ids'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { googleVideoSpecs } from '../src/google/veo.ts'
 
 const [standard, fast] = googleVideoSpecs
@@ -19,7 +20,8 @@ for (const spec of googleVideoSpecs) describe(spec.displayName, () => {
     expect(task.mode).toBe('async')
     expect(task.params).toEqual({ ...params, aspectRatio: '16:9', resolution: '720p', durationSeconds: 8, personGeneration: 'allow_all' })
     expect(task.media).toEqual([first, last])
-    expect(spec.collectInputResources(spec.parseConfig(JSON.parse(JSON.stringify(task.config))))).toEqual(task.media)
+    const persisted = z.record(z.string(), z.unknown()).parse(JSON.parse(JSON.stringify(task.config)))
+    expect(spec.collectInputResources(spec.parseConfig(persisted))).toEqual(task.media)
     expect(service.validate({ model, params, media: [first] }).media).toEqual([first])
     expect(service.validate({ model, params, media: [ref, ref, ref] }).media).toHaveLength(3)
   })

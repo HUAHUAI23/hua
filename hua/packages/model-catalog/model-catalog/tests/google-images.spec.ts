@@ -1,6 +1,7 @@
 import { HuaGenerationService } from '@hua/generation'
 import { newMediaObjectId } from '@hua/ids'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { googleImageSpecs } from '../src/google/images.ts'
 
 const [imagen, flash, pro] = googleImageSpecs
@@ -15,7 +16,8 @@ describe('Google images', () => {
     expect(task.params).toMatchObject({ prompt: '天空', count: 1, aspectRatio: '1:1', imageSize: '1K' })
     expect(task.mode).toBe('sync')
     expect(task.media).toEqual([])
-    expect(spec.parseConfig(JSON.parse(JSON.stringify(task.config)))).toEqual(task.parsedConfig)
+    const persisted = z.record(z.string(), z.unknown()).parse(JSON.parse(JSON.stringify(task.config)))
+    expect(spec.parseConfig(persisted)).toEqual(task.parsedConfig)
     expect(task.pricingInput).toEqual({ billingMetric: 'image', pricingKey: 'size:1K', usageAmount: 1 })
     expect(service.estimate(task).metrics).toEqual({ images: 1 })
     for (const params of [
