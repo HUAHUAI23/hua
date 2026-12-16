@@ -92,7 +92,10 @@ it('persists the image before tool/result and projects the reopened attachment i
   await idle
   expect(open).toHaveBeenCalledExactlyOnceWith(mediaId, undefined, expect.any(AbortSignal))
   expect(save).toHaveBeenCalledExactlyOnceWith([{ data: bytes, mediaType: 'image/png' }])
-  const [ref] = await save.mock.results[0]!.value
+  const saved = save.mock.results[0]
+  assert(saved?.type === 'return')
+  const [ref] = await saved.value
+  assert.isDefined(ref)
   await ctx.fiber.dispose()
   get.mockClear()
   open.mockClear()
@@ -118,10 +121,13 @@ it('persists the image before tool/result and projects the reopened attachment i
   const request = await toPiContext({ ...route, messages: [message] }, {
     attachments: cold.attachments, resolveImageAccess: () => undefined,
   })
-  expect(request.messages[0]).toMatchObject({
-    role: 'toolResult', toolCallId: callId,
-    content: expect.arrayContaining([expect.objectContaining({ type: 'image', mimeType: 'image/png', data: expect.any(String) })]),
-  })
+  const toolResult = request.messages[0]
+  assert(toolResult?.role === 'toolResult')
+  expect(toolResult.toolCallId).toBe(callId)
+  const image = toolResult.content.find(item => item.type === 'image')
+  assert.isDefined(image)
+  expect(image.mimeType).toBe('image/png')
+  expect(image.data).toMatch(/\S/)
   expect(get).not.toHaveBeenCalled()
   expect(open).not.toHaveBeenCalled()
 })
