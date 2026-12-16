@@ -1,5 +1,7 @@
 # @hua/provider-callers
 
-本包定义桌面 Host 与云端网关共享的厂商 caller 接口。caller 接收 `ProviderCallContext`，通过调用方注入的 Fetch 兼容 `HttpTransport` 发起请求，因此共享代码不依赖 Node 或 Bun 专有 API。
+本包定义桌面 Host 与云端网关共享的运行时中立厂商 caller 契约与实现。caller 接收 `ProviderCallContext`，通过调用方注入的 Fetch 兼容 `HttpTransport` 发起请求，输入媒体通过可选 `resolveMedia` 回调解析为 HTTPS 或 data URL，不依赖 Node 或 Bun 专有 API。
 
-`ApiFormat`、`ProviderStart` 和 `ProviderPoll` 描述统一的 start、poll、cancel 结果。具体厂商适配器在后续任务中实现，当前包不包含任何厂商 HTTP 地址、认证逻辑或重试策略。
+- 核心契约：`ApiFormat`、`HttpTransport`、`ProviderCallContext`、`ProviderTask`、`ProviderStart`、`ProviderPoll`、`ModelCaller`。
+- 错误归一：`ProviderCallerError` 将配置校验、连接缺失、不支持参数、4xx 永久错误、408/429/5xx 可重试错误统一归一为 `HUA_GEN_*`，取消传播标准 `AbortError`，不泄漏密钥或上游原文。
+- 火山 Ark Seedream 图片 caller：`createVolcengineArkSeedreamProCaller`（`doubao-seedream-5-0-pro-260628`）、`createVolcengineArkSeedream55Caller`（`doubao-seedream-5-5-261028`）与 `createVolcengineArkSeedreamCallers`，覆盖文生图、图生图、透明背景编辑与图层拆分。包内不含认证凭据读取与重试调度策略。

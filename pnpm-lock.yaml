@@ -2216,7 +2216,7 @@ importers:
   hua/packages/provider-callers/provider-callers:
     dependencies:
       '@deepseek-ai/dsh-error':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../../../../packages/util/error
       '@hua/contracts':
         specifier: workspace:~
