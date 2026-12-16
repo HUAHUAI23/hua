@@ -2,7 +2,7 @@
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
-import { defineTool, ToolArgsError, validateArgs } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type {
   DefineToolOptions, InferArgs, ParameterSchemaSpec, PreToolDecision,
   ToolDefinition, ToolExecution, ValueSchemaSpec,
@@ -32,7 +32,7 @@ export interface HuaToolDefinition extends ToolDefinition {
 export function defineHuaTool<const S extends ParameterSchemaSpec, const O extends ValueSchemaSpec>(
   options: DefineToolOptions<S, O> & { readonly hua: HuaToolMetadata<InferArgs<S>> },
 ): HuaToolDefinition {
-  const { hua, parameters } = options
+  const { hua } = options
   const tool = defineTool<S, O>(options)
   if (hua.sideEffect !== 'spend') return { ...tool, hua }
   return {
@@ -40,7 +40,7 @@ export function defineHuaTool<const S extends ParameterSchemaSpec, const O exten
     hua: {
       ...hua,
       async estimate(args, exec) {
-        const violations = validateArgs(parameters, args)
+        const violations = validateJsonSchemaValue(tool.parameters, args, '')
         if (violations.length) throw new ToolArgsError(violations)
         return hua.estimate(args as InferArgs<S>, exec)
       },
@@ -59,6 +59,17 @@ export function huaToolText(summary: string): { type: 'text'; text: string }[] {
 
 function isHuaTool(tool: ToolDefinition | undefined): tool is HuaToolDefinition {
   return tool !== undefined && 'hua' in tool
+}
+
+function findHuaTool(tool: ToolDefinition | undefined): HuaToolDefinition | undefined {
+  if (!tool || isHuaTool(tool)) return tool
+  if (!tool.origin) return undefined
+  const seen = new Set<ToolDefinition>([tool])
+  for (let origin: ToolDefinition | undefined = tool.origin; origin && !seen.has(origin); origin = origin.origin) {
+    if (isHuaTool(origin)) return origin
+    seen.add(origin)
+  }
+  return undefined
 }
 
 /** Metadata view over the Harness registry, sharing its scope, shadowing and lifetime. */
@@ -87,8 +98,7 @@ export class HuaToolRegistry extends Service {
    * @returns Metadata for the visible Hua definition, if any.
    */
   get(name: string, scope?: ScopeKey): HuaToolMetadata | undefined {
-    const tool = this.tools.get(name, scope)
-    return isHuaTool(tool) ? tool.hua : undefined
+    return findHuaTool(this.tools.get(name, scope))?.hua
   }
 
   /**
@@ -96,7 +106,11 @@ export class HuaToolRegistry extends Service {
    * @returns Visible Hua tools for preset assembly.
    */
   list(scope?: ScopeKey): readonly HuaToolDefinition[] {
-    return this.tools.getAll(scope).filter(isHuaTool)
+    return this.tools.getAll(scope).flatMap(tool => {
+      const source = findHuaTool(tool)
+      if (!source) return []
+      return source === tool ? source : { ...tool, hua: source.hua }
+    })
   }
 }
 
@@ -136,8 +150,8 @@ export function apply(ctx: Context): void {
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const decision = await next()
     if (decision.kind === 'deny' || decision.kind === 'cancel') return decision
-    const tool = exec.definition
-    if (!isHuaTool(tool) || tool.hua.sideEffect !== 'spend') return decision
+    const tool = findHuaTool(exec.definition)
+    if (tool?.hua.sideEffect !== 'spend') return decision
     const policy = ctx.get('huaSpendPolicy')
     if (!policy) return denied
     try {
@@ -160,8 +174,8 @@ export function apply(ctx: Context): void {
 
   // A separate waterfall listener can short-circuit or replace the decision.
   ctx.tools.guard(exec => {
-    const tool = exec.definition
-    if (!isHuaTool(tool) || tool.hua.sideEffect !== 'spend') return undefined
+    const tool = findHuaTool(exec.definition)
+    if (tool?.hua.sideEffect !== 'spend') return undefined
     const policy = approved.get(exec)
     return policy && policy === ctx.get('huaSpendPolicy') ? undefined : denied
   })

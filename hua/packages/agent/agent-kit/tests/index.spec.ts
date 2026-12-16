@@ -129,6 +129,34 @@ describe('spend policy', () => {
     expect(execute).not.toHaveBeenCalled()
   })
 
+  it('enforces spend approval through environment wrappers that omit metadata', async () => {
+    const ctx = await setup()
+    const { tool, execute } = fixture()
+    const { hua, ...base } = tool
+    const wrapped = { ...base, name: 'wrapped_image', origin: { ...base, origin: tool } }
+    ctx.tools.register(wrapped)
+    expect(ctx.huaTools.get(wrapped.name)).toBe(hua)
+    expect(ctx.huaTools.list()).toEqual([{ ...wrapped, hua }])
+    const call = { ...input, name: wrapped.name }
+    expect(await executeModelToolFixture(ctx, call)).toMatchObject({
+      error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
+    })
+    ctx.on('tools/pre-execute', async (_exec, next) => {
+      await next()
+      return { kind: 'allow' as const }
+    }, { prepend: true })
+    expect((await executeModelToolFixture(ctx, call)).isError).toBe(true)
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('stops searching a cyclic origin chain with no Hua definition', async () => {
+    const ctx = await setup()
+    const { hua: _hua, ...base } = fixture('read').tool
+    ctx.tools.register({ ...base, get origin() { return this } })
+    expect(ctx.huaTools.get(base.name)).toBeUndefined()
+    expect(ctx.huaTools.list()).toEqual([])
+  })
+
   it('validates arguments before estimation and requires explicit approval for each call', async () => {
     const ctx = await setup()
     const { tool, estimate, execute } = fixture()
