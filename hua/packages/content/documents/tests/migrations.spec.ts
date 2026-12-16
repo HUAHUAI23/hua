@@ -4,7 +4,20 @@ import { Config, HuaDatabase, openTestDatabase, type HuaDb, type SyncableRow } f
 import * as documents from '@hua/documents'
 import { newDocumentId, newDocumentVersionId } from '@hua/documents'
 import { newProjectId } from '@hua/ids'
-import { expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { documentsContract } from './contract.ts'
+
+describe('persistent Documents service contract', () => {
+  documentsContract(async () => {
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(cleanup)
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.provide('huaDb', database)
+    await ctx.plugin(documents)
+    return ctx.documents
+  })
+})
 
 async function fixture() {
   const { database, path, cleanup } = openTestDatabase()
@@ -29,7 +42,7 @@ async function fixture() {
   const write = (table: string, row: SyncableRow) => () => {
     database.transaction(db => { db.writeSyncable(table, row) })
   }
-  return { database, path, plugin, document, first, write }
+  return { database, path, plugin, ctx, document, first, write }
 }
 
 function outbox(database: HuaDb) {
@@ -123,4 +136,22 @@ it('rejects invalid identities, kinds, authors, version numbers, basis arrays an
   }
   expect(write('document_versions', { ...next, document_id: newDocumentId() }))
     .toThrow(/FOREIGN KEY/)
+})
+
+it('provides a persistent Documents service with atomic updates and domain events', async () => {
+  const { plugin, ctx, document, first } = await fixture()
+  const events: unknown[] = []
+  ctx.on('hua/documents/updated', version => { events.push(version) })
+  const service = ctx.documents
+  const id = document.id as import('@hua/documents').DocumentId
+  expect(service.read(id)).toMatchObject({ documentId: id, version: 1, content: first.content })
+  const saved = service.save(id, '持久化第二版', { expectedVersion: 1, author: 'agent' })
+  expect(saved).toMatchObject({ documentId: id, version: 2, content: '持久化第二版' })
+  expect(() => service.save(id, '冲突', { expectedVersion: 1, author: 'agent' }))
+    .toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 2 }))
+  const restored = service.restoreVersion(id, 1, { expectedVersion: 2, author: 'system' })
+  expect(restored).toMatchObject({ documentId: id, version: 3, content: first.content })
+  expect(service.history(id).map(item => item.version)).toEqual([3, 2, 1])
+  expect(events.map(event => (event as { version: number }).version)).toEqual([2, 3])
+  await plugin.dispose()
 })

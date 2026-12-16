@@ -4,6 +4,11 @@ import {
   type Documents, type DocumentVersion, type DocumentView, type ReadDocumentOptions,
 } from './contract.ts'
 
+/** Optional callback invoked after each fake document version is committed. */
+export interface FakeDocumentsOptions {
+  readonly emit?: (version: DocumentVersion) => void
+}
+
 interface Entry {
   view: DocumentView
   readonly versions: DocumentVersion[]
@@ -40,7 +45,7 @@ function readRange(content: string, range: ReadDocumentOptions['range']): string
 }
 
 /** @returns 可用 ctx.provide('documents', ...) 注入的空服务，每次调用独立保存历史。 */
-export function createFakeDocuments(): Documents {
+export function createFakeDocuments(options: FakeDocumentsOptions = {}): Documents {
   const entries = new Map<DocumentId, Entry>()
 
   function lookup(id: DocumentId): Entry {
@@ -65,6 +70,7 @@ export function createFakeDocuments(): Documents {
         id, scope: structuredClone(scope), kind, title, currentVersion: 1, createdAt: first.createdAt, updatedAt: first.createdAt,
       }
       entries.set(id, { view, versions: [first] })
+      options.emit?.(structuredClone(first))
       return structuredClone(view)
     },
     list(scope, filter) {
@@ -79,10 +85,12 @@ export function createFakeDocuments(): Documents {
       const source = versionAt(entry, version)
       return structuredClone({ ...source, document: entry.view, content: readRange(source.content, range) })
     },
-    save(id, content, options) {
-      const entry = forWrite(id, options.expectedVersion)
-      const { author, basisRefs = versionAt(entry).basisRefs } = options
-      return append(entry, author, content, basisRefs)
+    save(id, content, writeOptions) {
+      const entry = forWrite(id, writeOptions.expectedVersion)
+      const { author, basisRefs = versionAt(entry).basisRefs } = writeOptions
+      const result = append(entry, author, content, basisRefs)
+      options.emit?.(structuredClone(result))
+      return result
     },
     history(id) {
       const versions = lookup(id).versions
@@ -91,7 +99,9 @@ export function createFakeDocuments(): Documents {
     restoreVersion(id, version, { expectedVersion, author }) {
       const entry = forWrite(id, expectedVersion)
       const source = versionAt(entry, version)
-      return append(entry, author, source.content, source.basisRefs)
+      const result = append(entry, author, source.content, source.basisRefs)
+      options.emit?.(structuredClone(result))
+      return result
     },
     staleness(id) {
       const changes = versionAt(lookup(id)).basisRefs.flatMap(ref => {

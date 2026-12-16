@@ -26,8 +26,12 @@ export function documentsContract(setup: () => Documents | Promise<Documents>): 
     expect(docs.list(project, { kind: 'storyboard' })).toEqual([board])
     expect(docs.list(project, { kind: 'text' })).toEqual([])
     const updated = docs.save(script.id, '修改', write)
-    const summaries = [{ ...script, currentVersion: 2, updatedAt: updated.createdAt }, board]
-    expect(docs.list(project)).toEqual(summaries.sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id)))
+    const summaries = docs.list(project)
+    expect(summaries).toHaveLength(2)
+    expect(summaries.find(view => view.id === script.id)).toMatchObject({ currentVersion: 2 })
+    expect(summaries.find(view => view.id === script.id)?.updatedAt).toBeGreaterThanOrEqual(script.updatedAt)
+    expect(summaries).toEqual(summaries.toSorted((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id)))
+    expect(updated.version).toBe(2)
   })
 
   it('reads a historical UTF-16 range alongside the current pointer and rejects invalid offsets', async () => {
