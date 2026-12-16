@@ -2,6 +2,7 @@ import { ReadableStream } from 'node:stream/web'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import { ConnectionIdSchema, ModelKeySchema, CanvasIdSchema, NodeIdSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
@@ -10,6 +11,7 @@ import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
 import type { ConnectionRoute, ValidatedGeneration } from '@hua/generation'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
+import * as genTasksPlugin from '../src/index.ts'
 
 const model = ModelKeySchema.parse('image/test/demo')
 const connectionId = ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002')
@@ -24,15 +26,15 @@ describe('@hua/gen-tasks', () => {
   let cleanup: (() => Promise<void>) | undefined
   afterEach(async () => { await cleanup?.(); cleanup = undefined })
 
-  async function fixture(submit: GenTaskDependencies['submit'] = async () => ({ status: 'succeeded', outputs: [] })) {
+  async function fixture(submit: GenTaskDependencies['submit'] = async () => ({ status: 'succeeded', outputs: [] }), registerTaskOwner = true) {
     const env = await createTestEnvironment()
     cleanup = () => env.cleanup()
     env.database.registerMigrations('media', MEDIA_MIGRATIONS)
     env.database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
     env.database.registerBackupTable({ table: 'media_refs', entityType: 'media_ref' })
-    env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
+    if (registerTaskOwner) env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
     const store = new Store(env.database, env.home, MediaConfig({}))
-    store.registerOwnerKind('task', 'local')
+    if (registerTaskOwner) store.registerOwnerKind('task', 'local')
     const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer()
     const media = await store.importStream(new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close() } }), { purpose: 'generation_output' })
     const routeCalls: AbortSignal[] = []
@@ -74,6 +76,23 @@ describe('@hua/gen-tasks', () => {
       reopened.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
       expect(reopened.read(db => db.get('SELECT status FROM gen_tasks WHERE id=?', [task.id])?.status)).toBe('succeeded')
     } finally { reopened.close() }
+  })
+
+  it('installs and disposes the Host plugin while preserving applied migrations', async () => {
+    const { env, store, deps } = await fixture(undefined, false)
+    const context = new Context()
+    context.provide('huaDb', env.database)
+    context.provide('generation', { validate: deps.validate, estimate: deps.estimate, submit: deps.submit })
+    context.provide('connections', { select: deps.selectConnection })
+    context.provide('mediaStore', store)
+    context.provide('jobs', { start: deps.startJob })
+    try {
+      await context.plugin(genTasksPlugin)
+      expect(context.genTasks).toBeDefined()
+      expect(env.database.read(db => db.get("SELECT version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(1)
+      await context.fiber.dispose()
+      expect(env.database.read(db => db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='gen_tasks'")?.name)).toBe('gen_tasks')
+    } finally { await context.fiber.dispose() }
   })
 
   it('deduplicates concurrent same-key creates and submits once', async () => {
