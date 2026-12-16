@@ -69,8 +69,8 @@ function createTransport() {
 }
 
 function sentBody(init: RequestInit | undefined): Record<string, unknown> {
-  expect(typeof init?.body).toBe('string')
-  return JSON.parse(init.body as string) as Record<string, unknown>
+  if (typeof init?.body !== 'string') throw new Error('Expected a JSON request body')
+  return JSON.parse(init.body) as Record<string, unknown>
 }
 
 afterEach(() => vi.restoreAllMocks())
