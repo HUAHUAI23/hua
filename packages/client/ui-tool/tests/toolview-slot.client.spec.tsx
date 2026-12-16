@@ -328,6 +328,15 @@ describe('keyed toolview hole through the real machinery', () => {
     await b.runtime.dispose()
   })
 
+  it('lets a keyed view return the generic row for unsupported metadata', async () => {
+    const b = await bench([toolResult(3, 'c2', 'mystery', '{"n":1}')])
+    b.slots.register({ name: 'tool.call.toolview', key: 'mystery' },
+      ({ fallback }) => <div data-testid="unrecognized">{fallback}</div>)
+    const view = b.runtime.renderRoot()
+    expect(view.getByTestId('unrecognized').contains(view.getByText('Tool call'))).toBe(true)
+    await b.runtime.dispose()
+  })
+
   it('a duplicate key registration fails loud at load', async () => {
     const b = await bench([])
     expect(() => b.slots.register(

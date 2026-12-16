@@ -52,6 +52,8 @@ export interface ToolImagesOwnerProps {
 
 /** Standard owner currency supplied to every atomic Tool view. */
 export interface ToolCallCommonProps {
+  /** Generic row for registered views that cannot interpret the recorded result. */
+  fallback?: import('react').ReactNode
   /** Stable Hook; each invocation owns its open state and subscribes to enclosing-Turn resets. */
   useDisclosure: UseDisclosure
   /** Call identity, stable across all stages. */
