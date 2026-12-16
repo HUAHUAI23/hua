@@ -66,24 +66,37 @@ export interface ConnectionsService {
 
 /** Selects only enabled candidates from the requested source. */
 export class ConnectionSelector {
-  readonly #connections = new Map<string, ConnectionRecord>()
+  readonly #connections = new Map<ConnectionId, ConnectionRecord>()
+  readonly #rotations = new Map<string, Map<ConnectionId, number>>()
+
+  #resetRotation(connection: ConnectionRecord): void {
+    for (const model of connection.models) {
+      this.#rotations.delete(poolKey({ kind: connection.kind, source: connection.source, model }))
+    }
+  }
 
   /** Register a connection and return its disposer. */
   register(input: ConnectionInput): () => void {
     const connection = normalizeConnection(ConnectionRecordSchema.parse(input))
-    const key = String(connection.id)
+    const key = connection.id
     if (this.#connections.has(key)) throw new GenerationError(`Connection is already registered: ${key}`, 'HUA_GEN_DUPLICATE_CONNECTION')
     this.#connections.set(key, connection)
+    this.#resetRotation(connection)
     return () => {
-      if (this.#connections.get(key) === connection) this.#connections.delete(key)
+      if (this.#connections.get(key) !== connection) return
+      this.#connections.delete(key)
+      this.#resetRotation(connection)
     }
   }
 
   /** Replace an existing record while retaining the same connection identity. */
   replace(input: ConnectionInput): void {
     const connection = normalizeConnection(ConnectionRecordSchema.parse(input))
-    const key = String(connection.id)
-    if (!this.#connections.has(key)) throw new GenerationError(`Connection is not registered: ${key}`, 'HUA_GEN_CONNECTION_MISSING')
+    const key = connection.id
+    const previous = this.#connections.get(key)
+    if (!previous) throw new GenerationError(`Connection is not registered: ${key}`, 'HUA_GEN_CONNECTION_MISSING')
+    this.#resetRotation(previous)
+    this.#resetRotation(connection)
     this.#connections.set(key, connection)
   }
 
@@ -97,16 +110,34 @@ export class ConnectionSelector {
       .map(cloneConnection)
   }
 
-  /** Select the best same-source connection or fail without cross-source fallback. */
+  /** Smooth weighted round robin within the highest available health and score tier. */
   select(request: SelectionRequest): ConnectionRecord {
-    const candidate = this.candidates(request)[0]
-    if (candidate === undefined) {
+    const candidates = this.candidates(request)
+    const first = candidates[0]
+    if (!first) {
       throw new GenerationError(
         `No enabled ${request.source} connection supports ${request.kind}/${request.model}`,
         'HUA_GEN_CONNECTION_MISSING',
       )
     }
-    return candidate
+    const key = poolKey(request)
+    const credits = this.#rotations.get(key) ?? new Map<ConnectionId, number>()
+    this.#rotations.set(key, credits)
+    let winner = first
+    let highest = Number.NEGATIVE_INFINITY
+    let total = 0
+    for (const candidate of candidates) {
+      if (candidate.health !== first.health || candidate.healthScore !== first.healthScore) break
+      const credit = (credits.get(candidate.id) ?? 0) + candidate.weight
+      credits.set(candidate.id, credit)
+      total += candidate.weight
+      if (credit > highest) {
+        winner = candidate
+        highest = credit
+      }
+    }
+    credits.set(winner.id, highest - total)
+    return winner
   }
 
   /** Return a snapshot of all records without secret material. */
@@ -118,7 +149,14 @@ export class ConnectionSelector {
   }
 
   /** Clear all connections on disposal. */
-  clear(): void { this.#connections.clear() }
+  clear(): void {
+    this.#connections.clear()
+    this.#rotations.clear()
+  }
+}
+
+function poolKey({ source, kind, model }: SelectionRequest): string {
+  return JSON.stringify([source, kind, model])
 }
 
 function compareConnections(left: ConnectionRecord, right: ConnectionRecord): number {
