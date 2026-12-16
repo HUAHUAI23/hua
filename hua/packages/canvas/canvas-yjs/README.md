@@ -21,3 +21,5 @@ Host callers resolve the active canvas with `canvasForSession`. A binding can pr
 Host 配置 `maxFrameBytes` 默认 1 MiB，限制单个未压缩的画布下行 JSON 帧。WebSocket 上下行的 item 使用相同的封装，按当前流的封装字节数、序号和 base64 编码长度计算帧大小。没有封装的载体只计算值。超过预算时，Host 在发送前结束流，客户端用现有镜像的 state vector 重新请求二进制差量快照，再从快照序号订阅。
 
 Host 配置 `ackTimeoutMs` 默认 30 秒。每发送一笔更新后单独等待确认。超时会正常结束订阅，客户端以镜像状态向量重取差量。空闲画布不计时。
+
+卡片定位前调用只读 Remote 方法 `hasNode` 检查目标。画布或节点不存在时返回 `false`。

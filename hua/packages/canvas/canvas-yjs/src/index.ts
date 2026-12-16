@@ -219,6 +219,22 @@ export class CanvasRemoteController extends TypertRemoteService {
     return this.ctx.canvas.apply(id, [{ op: 'move', frames }], origin).seq
   }
 
+  /**
+   * Check a recorded navigation target before switching away from the conversation.
+   * @param target - canvas recorded by the tool.
+   * @param nodeId - node recorded by the tool.
+   * @returns whether the live canvas contains that node.
+   */
+  @Remote('hasNode')
+  hasNode(target: CanvasTarget, nodeId: string): boolean {
+    try {
+      return this.ctx.canvas.read(target.canvasId).nodes.some(node => node.id === nodeId)
+    } catch (error) {
+      if (error instanceof CanvasError && error.code === 'HUA_CANVAS_NOT_FOUND') return false
+      throw error
+    }
+  }
+
   /** Query the Host-owned undo state for one recorded Agent call.
    * @param target - target canvas.
    * @param callId - recorded Agent tool call ID.

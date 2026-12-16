@@ -1,6 +1,6 @@
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -232,6 +232,10 @@ describe('@hua/canvas-yjs', () => {
     const target = { canvasId: id }
     const add = { op: 'add_node', node: { nodeType: 'text', title: 'Other' } } as const
     service.apply(id, [add], { author: 'agent', sessionId: 'other', callId: 'call' })
+    const nodeId = service.read(id).nodes[0]!.id
+    expect(remote.hasNode(target, nodeId)).toBe(true)
+    expect(remote.hasNode(target, newNodeId())).toBe(false)
+    expect(remote.hasNode({ canvasId: newCanvasId() }, nodeId)).toBe(false)
     expect(remote.canUndoAgentCall(target, 'call')).toBe('unknown-call')
     service.bindSession(id, SessionId('main'))
     expect(remote.undoAgentCall(target, 'call')).toBe('unknown-call')
