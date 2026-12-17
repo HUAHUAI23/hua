@@ -34,9 +34,9 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
   [ -n "$task" ] && [ -n "$engineer" ] && [ -n "$reviewer" ] || continue
 
   # 冲突可能阻止 pull_request 工作流启动，提醒作者不能依赖检查结果。
-  case "$(jq -r .mergeable <<<"$pr")" in
-    CONFLICTING) check_base; continue ;;
-    MERGEABLE) ;;
+  case "$(jq -r '.mergeStateStatus + "/" + .mergeable' <<<"$pr")" in
+    DIRTY/*|*/CONFLICTING) check_base; continue ;;
+    */MERGEABLE) ;;
     *) continue ;;
   esac
   gate=$(gh api "repos/$repo/commits/$sha/status" --jq '[.statuses[] | select(.context == "review-gate")][0].state' 2>/dev/null)

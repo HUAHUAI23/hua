@@ -51,10 +51,12 @@ def new_task(issue, slot, pool, reviewer):
                 windows=[], kind="work", state="queued", pool=pool, slot=slot, effort=effort)
 
 
-def next_stage(job, kind, slot):
+def next_stage(job, kind, slot, *, rebase_head=None):
     review = kind == "review"
+    effort = "high" if review else job["level"]
     job.update(kind=kind, state="queued", sid=None, reason="", after=0, slot=slot,
-               pool=None if review else job["original"], effort="high" if review else job["level"])
+               pool=None if review else job["original"], rebase_head=rebase_head,
+               effort="low" if rebase_head else effort)
 
 
 def latest_vote(pr, reviewer):

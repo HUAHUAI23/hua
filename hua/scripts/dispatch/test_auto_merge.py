@@ -8,10 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from controller import stage
+from controller import reconcile, stage
 from policy import decision, new_task
 from rebase import needs_rebase, ready, record_path
 from test_flow import HERE, script
+from worker import command
 
 
 class AutoMerge(unittest.TestCase):
@@ -145,6 +146,17 @@ esac
         job = new_task(issue, "E1", "codex", "E2-test")
         stage(job, issue, self.pr)
         self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+        job.update(state="running", pr=51)
+        self.pr.update(headRefOid="resolved", isDraft=False, commits=[dict(committedDate="3")])
+        with (patch("controller.pull", return_value=self.pr), patch("controller.record"),
+              patch("controller.monitor", return_value=dict(code=1, sid="interrupted")),
+              patch("controller.store"), patch("controller.set_label")):
+            reconcile(job, issue, {"codex": {}}, 1)
+        self.assertEqual((job["kind"], job["slot"], job["effort"]), ("review", "E2", "low"))
+        self.pr["comments"].append(dict(body="/changes E2-test", createdAt="4"))
+        stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"], job["effort"]), ("fix", "E1", "high"))
+        self.assertIsNone(job["rebase_head"])
 
     def timeout_update(self, remote):
         record_path(self.pr).parent.mkdir(parents=True)
@@ -219,3 +231,36 @@ esac
         actions = self.cycle(WAIT_SHA=self.pr["headRefOid"])
         self.assertIn("pr comment 51", actions)
         self.assertNotIn("pr merge", actions)
+
+    def test_dirty_head_gets_one_low_rebase_then_original_reviewer_confirmation(self):
+        self.pr.update(mergeStateStatus="DIRTY", state="OPEN", isDraft=False,
+                       headRefName="e1/TEST", statusCheckRollup=[])
+        self.assertIn("pr comment 51", self.cycle(WAIT_SHA="abc"))
+        self.assertEqual(self.cycle(), "")
+        issue = dict(number=42, labels={"in-progress", "effort/high"}, body="")
+        job = new_task(issue, "E5", "codex", "E2-test")
+        job.update(pr=51, directory="checkout")
+        stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"], job["effort"]), ("fix", "E1", "low"))
+        prompt = command(dict(job, id="E1-test"))[-1]
+        self.assertIn("--force-with-lease=refs/heads/e1/TEST:abc", prompt)
+        self.assertIn("请原审查人 E2-test 只确认变基结果", prompt)
+
+        job.update(state="running")
+        with (patch("controller.pull", return_value=self.pr), patch("controller.record"),
+              patch("controller.monitor", return_value=dict(code=0)), patch("controller.store"),
+              patch("controller.set_label")):
+            for now in (1, 2):
+                reconcile(job, issue, {"codex": {}}, now)
+                self.assertEqual((job["state"], job["retries"]), ("waiting", 0))
+            self.pr.update(headRefOid="def", commits=[dict(committedDate="3")],
+                           mergeStateStatus="CLEAN")
+            reconcile(job, issue, {"codex": {}}, 3)
+        self.assertEqual((job["state"], job["kind"], job["slot"], job["effort"]),
+                         ("queued", "review", "E2", "low"))
+        prompt = command(dict(job, id="E2-test", pool="aiproxy"))[-1]
+        self.assertIn("已批准的 abc 和变基后的 def", prompt)
+        self.assertIn("无需完整复审", prompt)
+        self.assertEqual(self.cycle(), "")
+        self.pr["comments"].append(dict(body="/approve E2-test", createdAt="4"))
+        self.assertIn("pr merge 51 --match-head-commit def", self.cycle())

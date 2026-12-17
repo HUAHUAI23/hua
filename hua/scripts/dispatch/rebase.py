@@ -88,7 +88,8 @@ def ready(pr, reviewer, engineer):
     dry_run = os.environ.get("DRY_RUN") == "1"
     number = str(pr["number"])
     head = pr["headRefOid"]
-    if pr["mergeable"] == "CONFLICTING" or read(record_path(pr), {}).get("pending") == head:
+    if (pr["mergeStateStatus"] == "DIRTY" or pr["mergeable"] == "CONFLICTING"
+            or read(record_path(pr), {}).get("pending") == head):
         if not dry_run:
             request_fix(pr, engineer)
         return False
