@@ -91,6 +91,7 @@ function card(task: GenTask, modelName: string) {
  */
 export function apply(ctx: Context): void {
   const quotes = new WeakMap<ToolExecution, ReturnType<typeof quote>>()
+  const initialDetails = new WeakSet<ToolExecution>()
   // Harness 为每次调用快照参数，execute 和 presentationMeta 共享该参数对象。
   const cards = new WeakMap<object, ReturnType<typeof card>>()
   ctx.huaTools.register(defineHuaTool({
@@ -108,7 +109,10 @@ export function apply(ctx: Context): void {
         return Promise.resolve(current.estimate)
       },
       async approvalDetails(args, exec) {
-        const current = quote(ctx, args, exec)
+        const initial = quotes.get(exec)
+        if (!initial) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
+        const current = initialDetails.has(exec) ? quote(ctx, args, exec) : initial
+        initialDetails.add(exec)
         return {
           target: current.nodeId, model: current.modelName, quotaSource: current.source,
           snapshot: structuredClone({ draft: current.draft, source: current.source }),

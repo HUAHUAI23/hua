@@ -138,7 +138,7 @@ it('asks once and refuses submission when quota source changes during approval',
   const { events } = await replay(agent, adapter)
   dispose()
   expect(asks).toBe(1)
-  expect(resolveSource).toHaveBeenCalledTimes(4)
+  expect(resolveSource).toHaveBeenCalledTimes(3)
   expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_SPEND_NOT_APPROVED')
   expect(create).not.toHaveBeenCalled()
   const audit = events.filter(event => event.type === 'hua/approval')
