@@ -1,0 +1,260 @@
+/** Agent tools for listing, reading, and updating scoped story assets. */
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { MediaObjectIdSchema } from '@hua/contracts'
+import { MediaError } from '@hua/media-store'
+import type { AssetScope, ResolvedRef } from '@hua/story-assets'
+import { AssetError } from '@hua/story-assets'
+
+export const name = 'hua-tool-assets'
+export const inject = ['huaTools', 'canvas', 'storyAssets', 'mediaStore']
+
+type AssetOperation = 'asset_list' | 'asset_read' | 'asset_upsert' | 'asset_attach_image'
+
+class AssetToolError extends HarnessError {
+  constructor(override readonly code: string, message: string, options?: ErrorOptions) {
+    super(message, code, options)
+    this.name = 'AssetToolError'
+  }
+}
+
+function agentFor(exec: ToolExecution): Agent {
+  if (exec.agent) return exec.agent
+  throw new AssetToolError('HUA_ASSET_AGENT_REQUIRED', 'Call this tool from an active Hua conversation.')
+}
+
+function scopeFor(ctx: Context, agent: Agent): AssetScope {
+  const canvasId = ctx.canvas.canvasForSession(agent.session.id)
+  if (!canvasId) {
+    throw new AssetToolError('HUA_ASSET_CANVAS_NOT_BOUND', 'Open a conversation with a bound canvas, then retry.')
+  }
+  const canvas = ctx.canvas.get(canvasId)
+  return canvas.projectId
+    ? { kind: 'project', id: canvas.projectId }
+    : { kind: 'canvas', id: canvasId }
+}
+
+function invalidImage(cause?: Error): AssetToolError {
+  return new AssetToolError('HUA_ASSET_MEDIA_INVALID', 'Choose an available image or re-import the image and use its media ID.', { cause })
+}
+
+function serviceFailure(error: unknown, operation: AssetOperation): AssetToolError {
+  if (error instanceof AssetToolError) return error
+  if (error instanceof MediaError || (error instanceof AssetError && error.code === 'HUA_ASSET_MEDIA_INVALID')) {
+    return invalidImage(error)
+  }
+  if (error instanceof AssetError) {
+    const guidance = error.code === 'HUA_ASSET_NOT_FOUND'
+      ? 'Use asset_list to check the current assets and their references.'
+      : error.code === 'HUA_ASSET_VARIANT_NOT_FOUND'
+        ? 'Use asset_read to refresh the asset states and choose a live variant.'
+        : error.code === 'HUA_ASSET_INVALID_INPUT'
+          ? 'Check the asset type, name, variant and media ID, then retry.'
+          : error.code === 'HUA_ASSET_CONFLICT'
+            ? 'Refresh the asset with asset_read and retry using its current state.'
+            : 'Check local asset storage and retry after the service is available.'
+    return new AssetToolError(error.code, guidance, { cause: error })
+  }
+  return new AssetToolError('HUA_ASSET_UNAVAILABLE', `Could not complete ${operation}. Check the asset service and retry.`, { cause: error })
+}
+
+function resolve(ctx: Context, scope: AssetScope, ref: string): ResolvedRef {
+  const resolved = ctx.storyAssets.resolveRef(scope, ref)
+  if (resolved) return resolved
+  throw new AssetToolError('HUA_ASSET_REF_NOT_FOUND', 'Reference not found in this canvas or project. Use asset_list to refresh available references.')
+}
+
+function assetId(ctx: Context, scope: AssetScope, ref: string) {
+  const target = resolve(ctx, scope, ref)
+  if (target.kind !== 'asset') {
+    throw new AssetToolError('HUA_ASSET_REF_INVALID', 'Use an asset reference from asset_list. State and image references cannot update an asset.')
+  }
+  return target.assetId
+}
+
+function summarize(value: string): string {
+  const characters = Array.from(value.replaceAll(/\s+/gu, ' ').trim())
+  return characters.length <= 120 ? characters.join('') : `${characters.slice(0, 117).join('')}…`
+}
+
+function changedMeta(action: 'upsert' | 'attach_image', value: Record<string, unknown>) {
+  return { schema: 'hua.asset.changed.v1', version: 1, action, ...value }
+}
+
+/** Register asset tools against the same Host service used by the UI. */
+export function apply(ctx: Context): void {
+  const register = (tool: Parameters<typeof ctx.huaTools.register>[0]) => ctx.effect(() => ctx.huaTools.register(tool), tool.name)
+
+  register(defineHuaTool({
+    name: 'asset_list',
+    description: 'List story assets in the current canvas or its project. Use asset_read on an asset reference to find its states and images. This does not change data.',
+    hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-list'] },
+    parameters: {
+      type: { type: 'string', enum: ['character', 'scene', 'prop'], description: 'Optional asset category filter.' },
+    },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          assets: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+            ref: { type: 'string', required: true }, type: { type: 'string', required: true },
+            name: { type: 'string', required: true }, description: { type: 'string' },
+          } } },
+          summary: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => huaToolText(value.summary),
+    },
+    execute(args, exec) {
+      try {
+        const scope = scopeFor(ctx, agentFor(exec))
+        const filter = args.type ? { type: args.type } : undefined
+        const assets = ctx.storyAssets.list(scope, filter).map(item => ({
+          ref: item.refKey, type: item.type, name: item.name,
+          ...(item.description ? { description: item.description } : {}),
+        }))
+        const summaryText = assets.length
+          ? `${assets.length} 个故事资产：${assets.map(item => `${item.ref} ${item.name}`).join('；')}`
+          : '当前画布或项目没有匹配的故事资产。'
+        return Promise.resolve({ assets, summary: summaryText })
+      } catch (error) {
+        throw serviceFailure(error, 'asset_list')
+      }
+    },
+  }))
+
+  register(defineHuaTool({
+    name: 'asset_read',
+    description: 'Read an asset from asset_list, or a state or image from asset_read. Returns its current description, states and image references. This does not change data.',
+    hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-detail'] },
+    parameters: { ref: { type: 'string', required: true, description: 'A reference returned by asset_list or another asset_read.' } },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        asset: { type: 'object', additionalProperties: false, properties: {
+          ref: { type: 'string', required: true }, type: { type: 'string', required: true },
+          name: { type: 'string', required: true }, description: { type: 'string' },
+          variants: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+            ref: { type: 'string', required: true }, stateKey: { type: 'string', required: true }, title: { type: 'string', required: true },
+          } } },
+          images: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+            ref: { type: 'string', required: true }, variantRef: { type: 'string', required: true }, mediaId: { type: 'string', required: true },
+            caption: { type: 'string' }, isPrimary: { type: 'boolean', required: true },
+          } } },
+        } },
+        summary: { type: 'string', required: true },
+      } },
+      render: (_args, value) => huaToolText(value.summary),
+    },
+    execute(args, exec) {
+      try {
+        const scope = scopeFor(ctx, agentFor(exec))
+        const target = resolve(ctx, scope, args.ref)
+        const asset = ctx.storyAssets.get(target.assetId)
+        const variants = target.kind === 'asset' ? asset.variants
+          : asset.variants.filter(item => item.id === target.variantId)
+        const images = target.kind === 'image' ? asset.images.filter(item => item.id === target.imageId)
+          : asset.images.filter(image => variants.some(variant => variant.id === image.variantId))
+        const detail = {
+          ref: asset.refKey, type: asset.type, name: asset.name,
+          ...(asset.description ? { description: asset.description } : {}),
+          variants: variants.map(item => ({ ref: item.refKey, stateKey: item.stateKey, title: item.title })),
+          images: images.map(item => ({
+            ref: item.refKey, variantRef: variants.find(variant => variant.id === item.variantId)?.refKey ?? '',
+            mediaId: item.mediaId, ...(item.caption ? { caption: item.caption } : {}), isPrimary: item.isPrimary,
+          })),
+        }
+        const summary = [
+          `${detail.ref} ${summarize(detail.name)}（${detail.type}）${detail.description ? summarize(detail.description) : ''}`,
+          ...detail.variants.map(state => `状态 ${state.ref} ${summarize(state.title)}（${state.stateKey}）`),
+          ...detail.images.map(image => [
+            image.isPrimary ? '主图' : '图片', image.ref, image.variantRef, image.mediaId,
+            ...(image.caption ? [summarize(image.caption)] : []),
+          ].join(' ')),
+        ].join('\n')
+        return Promise.resolve({ asset: detail, summary })
+      } catch (error) {
+        throw serviceFailure(error, 'asset_read')
+      }
+    },
+  }))
+
+  register(defineHuaTool({
+    name: 'asset_upsert',
+    description: 'Create or update a character, scene or prop in the current canvas or project. Names match existing assets of the same type. Use only details the user supplied or approved. This creates a draft asset and does not generate media.',
+    hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['story-asset'] },
+    parameters: {
+      type: { type: 'string', required: true, enum: ['character', 'scene', 'prop'], description: 'Asset category.' },
+      name: { type: 'string', required: true, description: 'Asset name.' },
+      description: { type: 'string', description: 'Optional concise description. Omit to retain the existing description.' },
+      ref: { type: 'string', description: 'Optional existing asset reference to update.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        ref: { type: 'string', required: true }, name: { type: 'string', required: true },
+        type: { type: 'string', required: true }, summary: { type: 'string', required: true },
+      } },
+      render: (_args, value) => huaToolText(value.summary),
+      presentationMeta: (_args, value) => changedMeta('upsert', { ref: value.ref, name: value.name, type: value.type }),
+    },
+    execute(args, exec) {
+      try {
+        const agent = agentFor(exec)
+        const scope = scopeFor(ctx, agent)
+        const input = {
+          ...(args.ref === undefined ? {} : { id: assetId(ctx, scope, args.ref) }),
+          type: args.type, name: args.name,
+          ...(args.description === undefined ? {} : { description: args.description }),
+        }
+        const saved = ctx.storyAssets.upsert(scope, input, { author: 'agent', sessionId: agent.session.id, callId: exec.rootCallId })
+        return Promise.resolve({ ref: saved.refKey, name: saved.name, type: saved.type, summary: `已保存${saved.type === 'character' ? '角色' : saved.type === 'scene' ? '场景' : '道具'} ${saved.refKey} ${summarize(saved.name)}。` })
+      } catch (error) {
+        throw serviceFailure(error, 'asset_upsert')
+      }
+    },
+  }))
+
+  register(defineHuaTool({
+    name: 'asset_attach_image',
+    description: 'Attach an already imported image to a story asset or one of its states. Use media_view to inspect imported images first. This changes an asset draft and does not generate media.',
+    hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets', 'image'], produces: ['story-asset-image'] },
+    parameters: {
+      ref: { type: 'string', required: true, description: 'An asset or state reference. An asset reference attaches to its default state.' },
+      mediaId: { type: 'string', required: true, description: 'ID of an image already imported into Hua.' },
+      caption: { type: 'string', description: 'Optional short image caption.' },
+      isPrimary: { type: 'boolean', description: 'Whether this should be the primary image for the selected state.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        ref: { type: 'string', required: true }, assetRef: { type: 'string', required: true },
+        mediaId: { type: 'string', required: true }, summary: { type: 'string', required: true },
+      } },
+      render: (_args, value) => huaToolText(value.summary),
+      presentationMeta: (_args, value) => changedMeta('attach_image', { ref: value.ref, assetRef: value.assetRef, mediaId: value.mediaId }),
+    },
+    execute(args, exec) {
+      try {
+        const scope = scopeFor(ctx, agentFor(exec))
+        const parsedMediaId = MediaObjectIdSchema.safeParse(args.mediaId)
+        if (!parsedMediaId.success) throw invalidImage()
+        const target = resolve(ctx, scope, args.ref)
+        if (target.kind === 'image') {
+          throw new AssetToolError('HUA_ASSET_REF_INVALID', 'Use an asset reference from asset_list or a state reference from asset_read, not an image reference.')
+        }
+        const media = ctx.mediaStore.get(parsedMediaId.data)
+        if (media?.status !== 'ready' || !media.mime.startsWith('image/')) throw invalidImage()
+        const asset = ctx.storyAssets.get(target.assetId)
+        const variantId = target.kind === 'asset' ? asset.defaultVariantId : target.variantId
+        const image = ctx.storyAssets.addImage(variantId, parsedMediaId.data, {
+          ...(args.caption === undefined ? {} : { caption: args.caption }),
+          ...(args.isPrimary === undefined ? {} : { isPrimary: args.isPrimary }),
+        })
+        return Promise.resolve({ ref: image.refKey, assetRef: asset.refKey, mediaId: image.mediaId, summary: `已将图片 ${image.refKey} 添加到 ${asset.refKey}。` })
+      } catch (error) {
+        throw serviceFailure(error, 'asset_attach_image')
+      }
+    },
+  }))
+}
