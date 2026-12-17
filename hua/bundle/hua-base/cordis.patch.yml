@@ -65,6 +65,9 @@
     - id: hua-ui-account
       name: '@hua/ui-account'
 
+    - id: hua-ui-settings-models
+      name: '@hua/ui-settings-models'
+
     - id: hua-ui-hello
       name: '@hua/ui-hello'
 
