@@ -98,13 +98,16 @@ it('isolates tools and services across switches and intersects Agent restriction
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
     'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes', 'canvas_read',
-    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'generate_image', 'media_view', 'todo_write',
+    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'generate_image', 'generate_video', 'media_view', 'task_cancel', 'task_status', 'todo_write',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeDefined()
   expect(ctx.get('huaSpendPolicy')).toBeDefined()
   expect(ctx.agentPresets.inspectCompositions(agent.ctx)[0]?.leakedServices).toEqual([])
   expect(ctx.huaTools.get('generate_image', agent)?.sideEffect).toBe('spend')
+  expect(ctx.huaTools.get('generate_video', agent)?.sideEffect).toBe('spend')
+  expect(ctx.huaTools.get('task_status', agent)?.sideEffect).toBe('read')
+  expect(ctx.huaTools.get('task_cancel', agent)?.sideEffect).toBe('draft')
   expect((await ctx.systemPrompt.assemble(assembleContextFor(agent))).sections.map(row => row.text)).toContain(persona)
   await ctx.agentPresets.select(agent, 'standard')
   expect(tools()).toEqual(['todo_write'])
