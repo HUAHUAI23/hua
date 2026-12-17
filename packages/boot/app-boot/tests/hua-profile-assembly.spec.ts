@@ -77,3 +77,15 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   }
   expect(context.connections.list()).toEqual([])
 })
+
+it('mounts document tools inside hua-general only', () => {
+  const entries = composeEntries([loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH)])
+  expect(entries.some(entry => entry.name === '@hua/tool-documents')).toBe(false)
+  expect(entries.find(entry => entry.id === 'preset-hua-general')).toMatchObject({
+    name: '@deepseek-ai/dsh-agent-preset',
+    config: {
+      id: 'hua-general',
+      plugins: expect.arrayContaining([expect.objectContaining({ name: '@hua/tool-documents' })]),
+    },
+  })
+})

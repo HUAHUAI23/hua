@@ -1,4 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import {
   MemorySessionDataService, mountAgentLoopTestDependencies, mountAgentLoopTestHarness, replaySessionFixture,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -151,4 +153,28 @@ it('replays the model summary and change card without writing another version', 
   expect(restored.deriveMessages()).toContainEqual(message)
   expect((await restored.readEvents()).find(event => event.type === 'tool/result')?.data.meta).toEqual(saved.meta)
   expect(remote.history(documentId)).toHaveLength(2)
+})
+
+it('exposes documents to hua-general and keeps other preset scopes unchanged', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  ctx.baseUrl = import.meta.url
+  await ctx.plugin(Loader)
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(kit)
+  ctx.provide('documents', documents.createFakeDocuments())
+  ctx.loader.builtins.documents = plugin
+  await ctx.plugin(AgentPresets, {})
+  await ctx.plugin({
+    inject: ['agentPresets'],
+    async *apply(owner: Context) {
+      yield await owner.agentPresets.register({ id: 'hua-general', plugins: [{ name: 'cordis:documents' }] })
+      yield await owner.agentPresets.register({ id: 'other', plugins: [] })
+    },
+  })
+  await using general = await ctx.agentPresets.acquireScope('hua-general')
+  await using other = await ctx.agentPresets.acquireScope('other')
+  expect(ctx.huaTools.list(general.key).map(tool => tool.name).sort()).toEqual(['doc_create', 'doc_list', 'doc_read', 'doc_save'])
+  expect(ctx.huaTools.list(other.key)).toEqual([])
+  expect(ctx.huaTools.list()).toEqual([])
 })
