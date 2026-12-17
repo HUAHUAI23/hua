@@ -87,7 +87,6 @@ export const en = {
   approvalStatusBudgetExceeded: 'Blocked by budget',
   approvalStatusTimedOut: 'Timed out',
   approvalStatusUnavailable: 'Approval unavailable',
-  approvalStatusUnconfirmed: 'Outcome unconfirmed',
   approvalStatusCancelled: 'Cancelled',
   approvalNotePending: 'Waiting for your confirmation before spending.',
   approvalNoteApprovedOnce: 'Approved for this single execution.',
@@ -97,12 +96,9 @@ export const en = {
   approvalNoteBudgetExceeded: 'Blocked because this call exceeds the session budget.',
   approvalNoteTimedOut: 'Approval timed out. No paid request was submitted.',
   approvalNoteUnavailable: 'No approval channel was available. No paid request was submitted.',
-  approvalNoteUnconfirmed: 'Could not confirm whether session approval took effect. Check the final result before choosing again.',
   approvalNoteCancelled: 'Approval was cancelled before execution.',
   approvalSubmitFailed: 'Could not submit your decision. Please try again.',
   approvalSessionGrantFailed: 'Could not save session approval. Try again or allow once.',
-  approvalCheckStatus: 'Check status',
-  approvalCheckingStatus: 'Checking…',
 }
 
 export type CanvasCardsLocaleKey = keyof typeof en
@@ -196,7 +192,6 @@ export const zh: Record<CanvasCardsLocaleKey, string> = {
   approvalStatusBudgetExceeded: '超出预算',
   approvalStatusTimedOut: '已超时',
   approvalStatusUnavailable: '审批不可用',
-  approvalStatusUnconfirmed: '结果未确认',
   approvalStatusCancelled: '已取消',
   approvalNotePending: '等待确认后再执行扣费操作。',
   approvalNoteApprovedOnce: '已同意本次执行。',
@@ -206,10 +201,7 @@ export const zh: Record<CanvasCardsLocaleKey, string> = {
   approvalNoteBudgetExceeded: '超出当前会话预算上限，已自动拦截。',
   approvalNoteTimedOut: '审批已超时，未发起扣费请求。',
   approvalNoteUnavailable: '当前审批通道不可用，未发起扣费请求。',
-  approvalNoteUnconfirmed: '无法确认本会话授权是否已生效，请先核对最终结果，确认前不可改选。',
   approvalNoteCancelled: '审批已取消，未执行操作。',
   approvalSubmitFailed: '提交审批结果失败，请重试。',
   approvalSessionGrantFailed: '无法保存本会话授权，请重试或选择本次同意。',
-  approvalCheckStatus: '核对结果',
-  approvalCheckingStatus: '核对中…',
 }

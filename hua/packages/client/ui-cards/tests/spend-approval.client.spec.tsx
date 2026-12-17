@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import * as policy from '@hua/policy'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { CardTasksRemote } from '../src/index.ts'
 import {
   deriveApprovalStatus,
   formatApprovalEstimate,
@@ -21,9 +18,7 @@ import {
   SpendApprovalComposer,
   SpendApprovalHistoryView,
   type PendingApprovalLike,
-  type SpendApprovalActions,
 } from '../src/client/spend-approval-card.tsx'
-import type { CardSpendApprovalStatus } from '../src/types.ts'
 
 afterEach(cleanup)
 
@@ -400,7 +395,7 @@ function createTestPendingApproval(
 ): PendingApprovalLike & { delegate(): void; isDelegation(reason: unknown): boolean; abort(reason: unknown): void } {
   const delegated = Symbol('delegated')
   let settled = false
-  const completion = Promise.withResolvers<'allowed-once' | 'rejected'>()
+  const completion = Promise.withResolvers<'allowed-once' | 'allowed-session' | 'rejected'>()
   const onAbort = () => {
     if (settled) return
     settled = true
@@ -443,7 +438,7 @@ function createTestPendingApproval(
   }
 }
 
-describe('SpendApprovalComposer timing regressions', () => {
+describe('SpendApprovalComposer', () => {
   const spendReason = 'generate_image，目标 Shot 1，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。'
   const emptyUseChat = ((selector: (snapshot: { nodes: Map<string, unknown> }) => unknown) => (
     selector({ nodes: new Map() })
@@ -452,7 +447,6 @@ describe('SpendApprovalComposer timing regressions', () => {
     pending: PendingApprovalLike,
     matched: NonNullable<ReturnType<typeof matchHuaSpendApproval>>,
     t: ReturnType<typeof createLocale>,
-    actions: SpendApprovalActions,
   ): Parameters<typeof SpendApprovalComposer>[0] => ({
     ...({} as Parameters<typeof SpendApprovalComposer>[0]),
     sessionId: SessionId(pending.sessionId),
@@ -460,428 +454,43 @@ describe('SpendApprovalComposer timing regressions', () => {
     matched,
     useChat: emptyUseChat,
     t,
-    actions,
   })
 
-  it('invalidates responder A in-flight session grant after delegation so responder B remains authoritative', async () => {
+  it.each([
+    [zh.approvalAllowOnce, 'allowed-once', 'approved-once'],
+    [zh.approvalAllowSession, 'allowed-session', 'approved-session'],
+    [zh.approvalReject, 'rejected', 'rejected'],
+  ] as const)(
+    'submits %s directly through PendingApproval.answer(%s)',
+    async (buttonName, expectedDecision, expectedStatus) => {
+      const t = createLocale('zh')
+      const controller = new AbortController()
+      const pending = createTestPendingApproval('approval:direct', 'sess-1', 'call-direct', 'generate_image', spendReason, controller.signal)
+      const matched = matchHuaSpendApproval(pending as never)!
+      const view = render(<SpendApprovalComposer {...composerProps(pending, matched, t)} />)
+
+      await act(async () => {
+        fireEvent.click(view.getByRole('button', { name: buttonName }))
+      })
+      await expect(pending.result).resolves.toBe(expectedDecision)
+      expect(view.container.querySelector(`[data-approval-status="${expectedStatus}"]`)).toBeTruthy()
+      expect(pending.answerable).toBe(false)
+    },
+  )
+
+  it('transitions to unavailable when pending approval is aborted before clicking', async () => {
     const t = createLocale('zh')
-    const requestController = new AbortController()
-    let leaseCounter = 0
-    let activeLease: string | null = null
-    let hostStatus: CardSpendApprovalStatus = 'pending'
-    let releaseDelayedGrant: (() => void) | undefined
-
-    const hostClaim = (): string | null => {
-      if (hostStatus !== 'pending') return null
-      activeLease = `lease-${++leaseCounter}`
-      return activeLease
-    }
-    const hostRelease = (token: string): boolean => {
-      if (activeLease !== token) return false
-      activeLease = null
-      return true
-    }
-    const hostGrant = (token: string): boolean => {
-      if (hostStatus !== 'pending' || activeLease !== token) return false
-      activeLease = null
-      hostStatus = 'allowed-session'
-      requestController.abort(new Error('Spend approval request settled'))
-      return true
-    }
-
-    const actionsA: SpendApprovalActions = {
-      claimSessionApproval: async () => hostClaim(),
-      releaseSessionApproval: async ({ responderToken }) => hostRelease(responderToken),
-      grantSessionApproval: async ({ responderToken }) => {
-        await new Promise<void>((resolve) => { releaseDelayedGrant = resolve })
-        return hostGrant(responderToken)
-      },
-      getSpendApprovalStatus: async () => hostStatus,
-    }
-    const actionsB: SpendApprovalActions = {
-      claimSessionApproval: async () => hostClaim(),
-      releaseSessionApproval: async ({ responderToken }) => hostRelease(responderToken),
-      grantSessionApproval: async ({ responderToken }) => hostGrant(responderToken),
-      getSpendApprovalStatus: async () => hostStatus,
-    }
-
-    const pendingA = createTestPendingApproval('approval:a', 'sess-1', 'call-delegate', 'generate_image', spendReason, requestController.signal)
-    const matchedA = matchHuaSpendApproval(pendingA as never)!
-    const viewA = render(<SpendApprovalComposer {...composerProps(pendingA, matchedA, t, actionsA)} />)
-    // Wait for A's mount claim to settle.
-    await act(async () => { await Promise.resolve() })
-    expect(activeLease).toBe('lease-1')
-
-    // Click "Allow in this session" on A; RPC is held in flight.
-    await act(async () => {
-      fireEvent.click(viewA.getByRole('button', { name: zh.approvalAllowSession }))
-    })
-    expect(releaseDelayedGrant).toBeTypeOf('function')
-
-    // Unmount A and delegate to B before A's RPC reaches Host.
-    viewA.unmount()
-    pendingA.delegate()
-    await expect(pendingA.result).rejects.toBeDefined()
-
-    const pendingB = createTestPendingApproval('approval:b', 'sess-1', 'call-delegate', 'generate_image', spendReason, requestController.signal)
-    const matchedB = matchHuaSpendApproval(pendingB as never)!
-    const viewB = render(<SpendApprovalComposer {...composerProps(pendingB, matchedB, t, actionsB)} />)
-    await act(async () => { await Promise.resolve() })
-    expect(activeLease).toBe('lease-2')
-
-    // Deliver A's delayed RPC after B has taken over -> Host MUST reject it and keep B answerable.
-    await act(async () => {
-      releaseDelayedGrant?.()
-      await Promise.resolve()
-    })
-    expect(hostStatus).toBe('pending')
-    expect(pendingB.answerable).toBe(true)
-
-    // B rejects -> local result is rejected and Host never granted session.
-    await act(async () => {
-      fireEvent.click(viewB.getByRole('button', { name: zh.approvalReject }))
-    })
-    await expect(pendingB.result).resolves.toBe('rejected')
-    expect(hostStatus).toBe('pending')
-  })
-
-  it('reconciles lost grant response after Host acceptance and blocks re-selection while unconfirmed', async () => {
-    const t = createLocale('zh')
-    const requestController = new AbortController()
-    let activeLease: string | null = null
-    let hostStatus: CardSpendApprovalStatus = 'pending'
-    let statusQueryFails = true
-
-    const actions: SpendApprovalActions = {
-      claimSessionApproval: async () => {
-        activeLease = 'lease-loss-1'
-        return activeLease
-      },
-      releaseSessionApproval: async ({ responderToken }) => {
-        if (activeLease === responderToken) activeLease = null
-        return true
-      },
-      grantSessionApproval: async ({ responderToken }) => {
-        if (activeLease === responderToken && hostStatus === 'pending') {
-          activeLease = null
-          hostStatus = 'allowed-session'
-        }
-        // Simulate network error dropping the response packet after Host already accepted.
-        throw new Error('simulated lost response')
-      },
-      getSpendApprovalStatus: async () => {
-        if (statusQueryFails) throw new Error('simulated status query offline')
-        return hostStatus
-      },
-    }
-
-    const pending = createTestPendingApproval('approval:loss', 'sess-1', 'call-loss', 'generate_image', spendReason, requestController.signal)
+    const controller = new AbortController()
+    const pending = createTestPendingApproval('approval:aborted', 'sess-1', 'call-aborted', 'generate_image', spendReason, controller.signal)
     const matched = matchHuaSpendApproval(pending as never)!
-    const view = render(<SpendApprovalComposer {...composerProps(pending, matched, t, actions)} />)
-    await act(async () => { await Promise.resolve() })
+    const view = render(<SpendApprovalComposer {...composerProps(pending, matched, t)} />)
+
+    controller.abort(new Error('cancelled'))
+    await expect(pending.result).rejects.toThrow('cancelled')
 
     await act(async () => {
       fireEvent.click(view.getByRole('button', { name: zh.approvalAllowSession }))
     })
-
-    // While outcome is unconfirmed: MUST NOT show grant-failed copy and all 3 decision buttons MUST be disabled.
-    expect(view.container.querySelector('[data-approval-status="unconfirmed"]')).toBeTruthy()
-    expect(view.queryByText(zh.approvalSessionGrantFailed)).toBeNull()
-    expect(view.getByRole('alert').textContent).toBe(zh.approvalNoteUnconfirmed)
-    expect(view.getByRole('button', { name: zh.approvalReject }).hasAttribute('disabled')).toBe(true)
-    expect(view.getByRole('button', { name: zh.approvalAllowOnce }).hasAttribute('disabled')).toBe(true)
-    expect(view.getByRole('button', { name: zh.approvalAllowSession }).hasAttribute('disabled')).toBe(true)
-
-    // Once status reconciliation succeeds, card shows confirmed approved-session and keeps decision buttons disabled.
-    statusQueryFails = false
-    await act(async () => {
-      fireEvent.click(view.getByRole('button', { name: zh.approvalCheckStatus }))
-    })
-    expect(view.container.querySelector('[data-approval-status="approved-session"]')).toBeTruthy()
-    expect(view.getByRole('button', { name: zh.approvalAllowOnce }).hasAttribute('disabled')).toBe(true)
-    expect(view.getByRole('button', { name: zh.approvalReject }).hasAttribute('disabled')).toBe(true)
+    expect(view.container.querySelector('[data-approval-status="unavailable"]')).toBeTruthy()
   })
-
-  async function createRealSpendHost() {
-    const ctx = new Context()
-    onTestFinished(async () => { await ctx.fiber.dispose() })
-    const sessionId = SessionId('sess-real-timing')
-    const estimate = { currency: 'USD', amount: 0.25, metrics: { images: 1 } }
-    const recorded: Array<{ type: string; data: Record<string, unknown> }> = []
-    const session = {
-      id: sessionId,
-      append: (type: string, data: Record<string, unknown>) => {
-        recorded.push({ type, data })
-      },
-    }
-    const agent = { session }
-
-    ctx.provide('remoteAccess', {} as never)
-    ctx.provide('typert', {} as never)
-    ctx.provide('typertGateway', { registerRemoteService: () => () => {} } as never)
-    ctx.provide('genTasks', {} as never)
-    ctx.provide('mediaStore', {} as never)
-    ctx.provide('huaUsage', { summary: () => ({ groups: [], totals: {} }) } as never)
-    ctx.provide('huaTools', {
-      get: (name: string) => (name === 'generate_image'
-        ? {
-          kind: 'job',
-          sideEffect: 'spend',
-          estimate: async () => estimate,
-          approvalDetails: async () => ({ target: 'Shot 1', model: 'GPT Image 1', quotaSource: 'byok' as const }),
-        }
-        : undefined),
-    } as never)
-    ctx.provide('approval', {
-      request: async (req: { agent: object; callId?: string; toolName: string; reason?: string; signal?: AbortSignal }) => {
-        if (req.signal?.aborted) return 'cancelled'
-        const answer = ctx.waterfall(
-          req.agent as never,
-          'approval/request' as never,
-          req as never,
-          () => Promise.resolve('unavailable'),
-        ) as Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>
-        if (!req.signal) return await answer
-        return await new Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>((resolve) => {
-          const onAbort = () => {
-            req.signal?.removeEventListener('abort', onAbort)
-            resolve('cancelled')
-          }
-          req.signal?.addEventListener('abort', onAbort, { once: true })
-          void answer.then((outcome) => {
-            req.signal?.removeEventListener('abort', onAbort)
-            resolve(outcome)
-          })
-        })
-      },
-    } as never)
-    ctx.provide('agents', {
-      get: (id: string) => (id === sessionId ? agent : undefined),
-    } as never)
-
-    await ctx.plugin(policy)
-    const remote = new CardTasksRemote(ctx)
-    return { ctx, remote, session, agent, sessionId, estimate, recorded }
-  }
-
-  it.each([
-    ['rejected', zh.approvalReject, false, 'rejected'],
-    ['allowed-once', zh.approvalAllowOnce, true, 'allowed-once'],
-  ] as const)(
-    'rejects responder A in-flight grant after delegation BEFORE responder B claims (dropped release) and honors B %s',
-    async (_label, buttonName, expectedApprove, expectedConclusion) => {
-      const t = createLocale('zh')
-      const { ctx, remote, session, agent, sessionId, estimate, recorded } = await createRealSpendHost()
-      const callId = ToolCallId(`call-delegate-pre-claim-${expectedConclusion}`)
-
-      let pendingA: ReturnType<typeof createTestPendingApproval> | null = null
-      let pendingB: ReturnType<typeof createTestPendingApproval> | null = null
-      const readyA = Promise.withResolvers<ReturnType<typeof createTestPendingApproval>>()
-      const readyB = Promise.withResolvers<ReturnType<typeof createTestPendingApproval>>()
-
-      const disposeA = ctx.on('approval/request' as never, (async (
-        req: { toolName: string; callId?: ToolCallId; reason?: string; signal?: AbortSignal },
-        next: () => Promise<string>,
-      ) => {
-        const pending = createTestPendingApproval(
-          `approval:a:${callId}`,
-          sessionId,
-          req.callId ?? callId,
-          req.toolName,
-          req.reason ?? spendReason,
-          req.signal ?? new AbortController().signal,
-        )
-        pendingA = pending
-        readyA.resolve(pending)
-        try {
-          return await pending.result
-        } catch (error) {
-          if (pending.isDelegation(error)) return await next()
-          throw error
-        }
-      }) as never)
-      const disposeB = ctx.on('approval/request' as never, (async (
-        req: { toolName: string; callId?: ToolCallId; reason?: string; signal?: AbortSignal },
-      ) => {
-        const pending = createTestPendingApproval(
-          `approval:b:${callId}`,
-          sessionId,
-          req.callId ?? callId,
-          req.toolName,
-          req.reason ?? spendReason,
-          req.signal ?? new AbortController().signal,
-        )
-        pendingB = pending
-        readyB.resolve(pending)
-        return await pending.result
-      }) as never)
-      onTestFinished(() => {
-        disposeA()
-        disposeB()
-      })
-
-      const approvePromise = ctx.huaSpendPolicy.approve({
-        agent: agent as never,
-        name: 'generate_image',
-        callId,
-        arguments: {},
-        signal: new AbortController().signal,
-      } as never, estimate)
-
-      const firstPending = await readyA.promise
-      const delayedGrantA = Promise.withResolvers<undefined>()
-      let delayedGrantAResult: boolean | undefined
-      const delayedClaimB = Promise.withResolvers<undefined>()
-
-      const actionsA: SpendApprovalActions = {
-        claimSessionApproval: async target => remote.claimSessionApproval(target),
-        // Simulate dropped releaseSessionApproval RPC on unmount/delegation.
-        releaseSessionApproval: async () => { throw new Error('simulated dropped release') },
-        grantSessionApproval: async (target) => {
-          await delayedGrantA.promise
-          delayedGrantAResult = remote.grantSessionApproval(target)
-          return delayedGrantAResult
-        },
-        getSpendApprovalStatus: async target => remote.getSpendApprovalStatus(target),
-      }
-      const actionsB: SpendApprovalActions = {
-        claimSessionApproval: async (target) => {
-          await delayedClaimB.promise
-          return remote.claimSessionApproval(target)
-        },
-        releaseSessionApproval: async target => remote.releaseSessionApproval(target),
-        grantSessionApproval: async target => remote.grantSessionApproval(target),
-        getSpendApprovalStatus: async target => remote.getSpendApprovalStatus(target),
-      }
-
-      const matchedA = matchHuaSpendApproval(firstPending as never)!
-      const viewA = render(<SpendApprovalComposer {...composerProps(firstPending as never, matchedA, t, actionsA)} />)
-      await act(async () => { await Promise.resolve() })
-
-      // 1. A clicks "Allow in this session" while grant RPC is held in flight.
-      await act(async () => {
-        fireEvent.click(viewA.getByRole('button', { name: zh.approvalAllowSession }))
-      })
-
-      // 2. Unmount A (release is dropped) and delegate to B.
-      viewA.unmount()
-      pendingA!.delegate()
-      const secondPending = await readyB.promise
-      const matchedB = matchHuaSpendApproval(secondPending as never)!
-      const viewB = render(<SpendApprovalComposer {...composerProps(secondPending as never, matchedB, t, actionsB)} />)
-      expect(pendingB!.answerable).toBe(true)
-
-      // 3. Deliver A's delayed grant BEFORE B's claimSessionApproval reaches Host.
-      await act(async () => {
-        delayedGrantA.resolve(undefined)
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-      expect(delayedGrantAResult).toBe(false)
-      expect(pendingB!.answerable).toBe(true)
-      expect(remote.getSpendApprovalStatus({ sessionId, callId, toolName: 'generate_image' })).toBe('pending')
-
-      // 4. B makes its own decision (reject or allow-once) -> honored and no session grant is left behind.
-      await act(async () => {
-        fireEvent.click(viewB.getByRole('button', { name: buttonName }))
-      })
-      await expect(approvePromise).resolves.toBe(expectedApprove)
-      delayedClaimB.resolve(undefined)
-      viewB.unmount()
-
-      const results = recorded.filter(e => e.type === 'hua/approval' && e.data.callId === callId && e.data.stage === 'result')
-      expect(results).toHaveLength(1)
-      expect(results[0]?.data.userConclusion).toBe(expectedConclusion)
-      expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
-    },
-  )
-
-  it.each([
-    ['rejected', zh.approvalReject, false, 'rejected'],
-    ['allowed-once', zh.approvalAllowOnce, true, 'allowed-once'],
-  ] as const)(
-    'invalidates timed-out in-flight grant during status check before allowing re-selection (%s)',
-    async (_label, buttonName, expectedApprove, expectedConclusion) => {
-      const t = createLocale('zh')
-      const { ctx, remote, session, agent, sessionId, estimate, recorded } = await createRealSpendHost()
-      const callId = ToolCallId(`call-timeout-reselect-${expectedConclusion}`)
-
-      const ready = Promise.withResolvers<ReturnType<typeof createTestPendingApproval>>()
-      const dispose = ctx.on('approval/request' as never, (async (
-        req: { toolName: string; callId?: ToolCallId; reason?: string; signal?: AbortSignal },
-      ) => {
-        const pending = createTestPendingApproval(
-          `approval:timeout:${callId}`,
-          sessionId,
-          req.callId ?? callId,
-          req.toolName,
-          req.reason ?? spendReason,
-          req.signal ?? new AbortController().signal,
-        )
-        ready.resolve(pending)
-        return await pending.result
-      }) as never)
-      onTestFinished(() => { dispose() })
-
-      const approvePromise = ctx.huaSpendPolicy.approve({
-        agent: agent as never,
-        name: 'generate_image',
-        callId,
-        arguments: {},
-        signal: new AbortController().signal,
-      } as never, estimate)
-
-      const pending = await ready.promise
-      const delayedOriginalGrant = Promise.withResolvers<undefined>()
-      let delayedOriginalResult: boolean | undefined
-
-      const actions: SpendApprovalActions = {
-        claimSessionApproval: async target => remote.claimSessionApproval(target),
-        releaseSessionApproval: async target => remote.releaseSessionApproval(target),
-        grantSessionApproval: async (target) => {
-          // Simulate client timeout while the RPC stays in flight and reaches Host later.
-          void delayedOriginalGrant.promise.then(() => {
-            delayedOriginalResult = remote.grantSessionApproval(target)
-          })
-          throw new Error('simulated client RPC timeout')
-        },
-        getSpendApprovalStatus: async target => remote.getSpendApprovalStatus(target),
-      }
-
-      const matched = matchHuaSpendApproval(pending as never)!
-      const view = render(<SpendApprovalComposer {...composerProps(pending as never, matched, t, actions)} />)
-      await act(async () => { await Promise.resolve() })
-
-      // 1. Click "Allow in this session" -> client times out, status check reaches Host first and returns pending.
-      await act(async () => {
-        fireEvent.click(view.getByRole('button', { name: zh.approvalAllowSession }))
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-      expect(view.getByRole('alert').textContent).toBe(zh.approvalSessionGrantFailed)
-      expect(view.getByRole('button', { name: buttonName }).hasAttribute('disabled')).toBe(false)
-
-      // 2. Deliver the delayed original grant RPC -> Host MUST reject it and keep the current approval answerable.
-      await act(async () => {
-        delayedOriginalGrant.resolve(undefined)
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-      expect(delayedOriginalResult).toBe(false)
-      expect(pending.answerable).toBe(true)
-      expect(remote.getSpendApprovalStatus({ sessionId, callId, toolName: 'generate_image' })).toBe('pending')
-
-      // 3. Re-select reject or allow-once -> honored and next call still requires approval.
-      await act(async () => {
-        fireEvent.click(view.getByRole('button', { name: buttonName }))
-      })
-      await expect(approvePromise).resolves.toBe(expectedApprove)
-      view.unmount()
-
-      const results = recorded.filter(e => e.type === 'hua/approval' && e.data.callId === callId && e.data.stage === 'result')
-      expect(results).toHaveLength(1)
-      expect(results[0]?.data.userConclusion).toBe(expectedConclusion)
-      expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
-    },
-  )
 })

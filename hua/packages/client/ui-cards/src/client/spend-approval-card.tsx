@@ -1,14 +1,8 @@
 /** Interactive spend approval composer card and read-only Session history card. */
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type {
-  CardApprovalGrantTarget,
-  CardApprovalStatusTarget,
-  CardApprovalTarget,
-  CardSpendApprovalStatus,
-} from '../types.ts'
 import {
   formatApprovalEstimate,
   parseSpendApprovalReason,
@@ -21,14 +15,6 @@ import {
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import css from './cards.module.css'
 
-/** Host actions injected into the spend approval composer takeover. */
-export interface SpendApprovalActions {
-  claimSessionApproval(target: CardApprovalTarget): Promise<string | null>
-  releaseSessionApproval(target: CardApprovalGrantTarget): Promise<boolean>
-  grantSessionApproval(target: CardApprovalGrantTarget): Promise<boolean>
-  getSpendApprovalStatus(target: CardApprovalStatusTarget): Promise<CardSpendApprovalStatus>
-}
-
 /** Structural contract satisfied by harness `PendingApproval` instances. */
 export interface PendingApprovalLike {
   readonly kind: 'approval'
@@ -39,7 +25,7 @@ export interface PendingApprovalLike {
   readonly reason?: string
   readonly answerable: boolean
   readonly result?: Promise<unknown>
-  answer(outcome: 'allowed-once' | 'rejected'): Promise<void>
+  answer(outcome: 'allowed-once' | 'allowed-session' | 'rejected'): Promise<void>
 }
 
 /** Matched payload passed from the `conversation.composer` chain selector. */
@@ -56,7 +42,6 @@ export type InteractiveApprovalStatus =
   | 'rejected'
   | 'timed-out'
   | 'unavailable'
-  | 'unconfirmed'
 
 /** Props for the standalone interactive spend approval card. */
 export interface SpendApprovalCardProps {
@@ -70,9 +55,8 @@ export interface SpendApprovalCardProps {
   readonly status?: InteractiveApprovalStatus
   readonly canAnswer: () => boolean
   readonly onAllowOnce: () => Promise<void>
-  readonly onAllowSession?: () => Promise<InteractiveApprovalStatus | void>
+  readonly onAllowSession?: () => Promise<void>
   readonly onReject: () => Promise<void>
-  readonly onCheckStatus?: () => Promise<InteractiveApprovalStatus>
   readonly t: PropsLocale<'huaCards'>['t']
 }
 
@@ -117,7 +101,6 @@ const INTERACTIVE_STATUS_KEYS: Readonly<Record<InteractiveApprovalStatus, Canvas
   rejected: 'approvalStatusRejected',
   'timed-out': 'approvalStatusTimedOut',
   unavailable: 'approvalStatusUnavailable',
-  unconfirmed: 'approvalStatusUnconfirmed',
 }
 
 function isPendingApprovalLike(value: unknown): value is PendingApprovalLike {
@@ -170,7 +153,6 @@ function statusTone(status: HuaApprovalStatus | InteractiveApprovalStatus): stri
       return css.approvalBadgeRejected ?? ''
     case 'timed-out':
     case 'unavailable':
-    case 'unconfirmed':
     case 'cancelled':
       return css.approvalBadgeTimeout ?? ''
     case 'pending':
@@ -251,11 +233,9 @@ function SpendApprovalFlow({
   onAllowOnce,
   onAllowSession,
   onReject,
-  onCheckStatus,
   t,
 }: SpendApprovalCardProps) {
   const [submitting, setSubmitting] = useState<ApprovalActionKind | null>(null)
-  const [checkingStatus, setCheckingStatus] = useState(false)
   const [localStatus, setLocalStatus] = useState<InteractiveApprovalStatus | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const waitingRef = useRef(false)
@@ -272,7 +252,7 @@ function SpendApprovalFlow({
   const interactive = effectiveStatus === 'pending'
   const disabled = !interactive || submitting !== null
 
-  const submit = useCallback((kind: ApprovalActionKind, send: () => Promise<InteractiveApprovalStatus | void>): void => {
+  const submit = useCallback((kind: ApprovalActionKind, send: () => Promise<void>): void => {
     if (waitingRef.current || !interactive) return
     if (!canAnswer()) {
       setLocalStatus('unavailable')
@@ -281,22 +261,16 @@ function SpendApprovalFlow({
     waitingRef.current = true
     setSubmitting(kind)
     setErrorMessage(null)
-    void send().then((resolvedStatus) => {
+    void send().then(() => {
       if (!activeRef.current) return
       setSubmitting(null)
-      const nextStatus: InteractiveApprovalStatus = resolvedStatus ?? (
+      setLocalStatus(
         kind === 'allow-session'
           ? 'approved-session'
           : kind === 'allow-once'
             ? 'approved-once'
-            : 'rejected'
+            : 'rejected',
       )
-      if (nextStatus === 'pending') {
-        waitingRef.current = false
-        setLocalStatus(null)
-        return
-      }
-      setLocalStatus(nextStatus)
     }).catch(() => {
       if (!activeRef.current) return
       waitingRef.current = false
@@ -308,30 +282,6 @@ function SpendApprovalFlow({
       setErrorMessage(t(kind === 'allow-session' ? 'approvalSessionGrantFailed' : 'approvalSubmitFailed'))
     })
   }, [canAnswer, interactive, t])
-
-  const checkStatus = useCallback((): void => {
-    if (!onCheckStatus || checkingStatus) return
-    setCheckingStatus(true)
-    void onCheckStatus().then((resolved) => {
-      if (!activeRef.current) return
-      setCheckingStatus(false)
-      if (resolved === 'pending') {
-        if (!canAnswer()) {
-          setLocalStatus('unavailable')
-          return
-        }
-        waitingRef.current = false
-        setLocalStatus(null)
-        setErrorMessage(t('approvalSessionGrantFailed'))
-        return
-      }
-      setLocalStatus(resolved)
-    }).catch(() => {
-      if (!activeRef.current) return
-      setCheckingStatus(false)
-      setLocalStatus(canAnswer() ? 'unconfirmed' : 'unavailable')
-    })
-  }, [canAnswer, checkingStatus, onCheckStatus, t])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (disabled || event.defaultPrevented || event.repeat) return
@@ -378,9 +328,6 @@ function SpendApprovalFlow({
         t={t}
       />
       {errorMessage !== null && <p role="alert" className={css.approvalError}>{errorMessage}</p>}
-      {effectiveStatus === 'unconfirmed' && (
-        <p role="alert" className={css.approvalError}>{t('approvalNoteUnconfirmed')}</p>
-      )}
       {effectiveStatus === 'timed-out' && (
         <p role="status" className={css.approvalNote}>{t('approvalNoteTimedOut')}</p>
       )}
@@ -388,16 +335,6 @@ function SpendApprovalFlow({
         <p role="status" className={css.approvalNote}>{t('approvalNoteUnavailable')}</p>
       )}
       <footer className={css.approvalActions}>
-        {effectiveStatus === 'unconfirmed' && onCheckStatus !== undefined && (
-          <button
-            type="button"
-            className={css.approvalOnceBtn}
-            disabled={checkingStatus}
-            onClick={checkStatus}
-          >
-            {checkingStatus ? t('approvalCheckingStatus') : t('approvalCheckStatus')}
-          </button>
-        )}
         <button
           type="button"
           className={css.approvalRejectBtn}
@@ -432,7 +369,6 @@ function SpendApprovalFlow({
 type SpendApprovalComposerProps =
   PropsRuntime<'conversation.composer'>
   & PropsLocale<'huaCards'>
-  & InjectFace<{ actions: SpendApprovalActions }>
   & { matched: MatchedSpendApproval }
 
 function mapDurableStatus(status: HuaApprovalStatus): InteractiveApprovalStatus {
@@ -455,30 +391,12 @@ function mapDurableStatus(status: HuaApprovalStatus): InteractiveApprovalStatus 
   }
 }
 
-function mapHostStatus(status: CardSpendApprovalStatus): InteractiveApprovalStatus {
-  switch (status) {
-    case 'pending':
-      return 'pending'
-    case 'allowed-once':
-      return 'approved-once'
-    case 'allowed-session':
-      return 'approved-session'
-    case 'rejected':
-      return 'rejected'
-    case 'cancelled':
-    case 'unavailable':
-      return 'unavailable'
-    case 'unknown':
-      return 'unconfirmed'
-  }
-}
-
 /**
  * Composer takeover adapter for Hua spend approvals over harness `approval/request`.
- * @param props - Matched pending approval, Chat state selector, locale binding, and Host actions.
+ * @param props - Matched pending approval, Chat state selector, and locale binding.
  * @returns Interactive spend approval card.
  */
-export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApprovalComposerProps) {
+export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComposerProps) {
   const { approval, parsedReason } = matched
   const durable = useChat((snapshot): HuaApprovalChatData | undefined => {
     if (approval.callId === undefined) return undefined
@@ -493,83 +411,6 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
     return undefined
   })
 
-  const durableRef = useRef<HuaApprovalChatData | undefined>(durable)
-  durableRef.current = durable
-  const responderTokenRef = useRef<string | null>(null)
-  const inFlightTokenRef = useRef<string | null>(null)
-  const claimPromiseRef = useRef<Promise<string | null> | null>(null)
-  const activeRef = useRef(true)
-
-  useEffect(() => {
-    activeRef.current = true
-    let released = false
-    const callId = approval.callId?.trim()
-    responderTokenRef.current = null
-    inFlightTokenRef.current = null
-    claimPromiseRef.current = null
-
-    const releaseToken = (token: string | null): void => {
-      if (released || !token || !callId) return
-      released = true
-      if (responderTokenRef.current === token) {
-        responderTokenRef.current = null
-      }
-      if (inFlightTokenRef.current === token) {
-        inFlightTokenRef.current = null
-      }
-      claimPromiseRef.current = null
-      void actions.releaseSessionApproval({
-        sessionId: approval.sessionId,
-        callId,
-        toolName: approval.toolName,
-        responderToken: token,
-      }).catch(() => {
-        // Release is best-effort; Host waterfall delegation and subsequent claims also invalidate old tokens.
-      })
-    }
-
-    if (callId) {
-      const claimPromise = actions.claimSessionApproval({
-        sessionId: approval.sessionId,
-        callId,
-        toolName: approval.toolName,
-      }).then((token) => {
-        if (!activeRef.current || released || !approval.answerable) {
-          releaseToken(token)
-          return null
-        }
-        responderTokenRef.current = token
-        return token
-      }).catch(() => {
-        if (activeRef.current) responderTokenRef.current = null
-        return null
-      })
-      claimPromiseRef.current = claimPromise
-    }
-
-    if (approval.result) {
-      void approval.result.then(
-        () => { releaseToken(responderTokenRef.current) },
-        () => { releaseToken(responderTokenRef.current) },
-      )
-    }
-
-    return () => {
-      activeRef.current = false
-      releaseToken(responderTokenRef.current)
-    }
-  }, [actions, approval])
-
-  const clearTokenState = useCallback((token: string | null): void => {
-    if (token !== null && responderTokenRef.current === token) {
-      responderTokenRef.current = null
-    }
-    if (token !== null && inFlightTokenRef.current === token) {
-      inFlightTokenRef.current = null
-    }
-    claimPromiseRef.current = null
-  }, [])
-
   const action = durable?.action ?? parsedReason?.action ?? approval.toolName
   const target = durable?.target ?? parsedReason?.target
   const model = durable?.model ?? parsedReason?.model
@@ -577,105 +418,10 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
   const quotaSource = durable?.quotaSource ?? parsedReason?.quotaSource
   const derivedStatus = durable ? mapDurableStatus(durable.status) : 'pending'
 
-  const reconcileStatus = useCallback(async (invalidateToken?: string): Promise<InteractiveApprovalStatus> => {
-    const tokenToInvalidate = invalidateToken ?? inFlightTokenRef.current ?? undefined
-    const latestDurable = durableRef.current
-    if (latestDurable && latestDurable.status !== 'pending') {
-      clearTokenState(tokenToInvalidate ?? null)
-      return mapDurableStatus(latestDurable.status)
-    }
-    const callId = approval.callId?.trim()
-    if (!callId) {
-      return approval.answerable ? 'unconfirmed' : 'unavailable'
-    }
-    try {
-      const hostStatus = await actions.getSpendApprovalStatus({
-        sessionId: approval.sessionId,
-        callId,
-        toolName: approval.toolName,
-        ...(tokenToInvalidate ? { invalidateResponderToken: tokenToInvalidate } : {}),
-      })
-      if (hostStatus === 'pending') {
-        clearTokenState(tokenToInvalidate ?? null)
-        return approval.answerable ? 'pending' : 'unavailable'
-      }
-      if (hostStatus === 'unknown') {
-        return approval.answerable ? 'unconfirmed' : 'unavailable'
-      }
-      clearTokenState(tokenToInvalidate ?? null)
-      return mapHostStatus(hostStatus)
-    } catch (_error) {
-      const refreshedDurable = durableRef.current
-      if (refreshedDurable && refreshedDurable.status !== 'pending') {
-        clearTokenState(tokenToInvalidate ?? null)
-        return mapDurableStatus(refreshedDurable.status)
-      }
-      return approval.answerable ? 'unconfirmed' : 'unavailable'
-    }
-  }, [actions, approval, clearTokenState])
-
   const canAnswer = useCallback(() => approval.answerable, [approval])
   const onAllowOnce = useCallback(() => approval.answer('allowed-once'), [approval])
+  const onAllowSession = useCallback(() => approval.answer('allowed-session'), [approval])
   const onReject = useCallback(() => approval.answer('rejected'), [approval])
-  const onAllowSession = useCallback(async (): Promise<InteractiveApprovalStatus | void> => {
-    const callId = approval.callId?.trim()
-    if (!callId) {
-      throw new Error('Missing callId for session spend approval')
-    }
-    let token = responderTokenRef.current
-    if (!token && claimPromiseRef.current) {
-      token = await claimPromiseRef.current
-    }
-    if (!token && canAnswer()) {
-      try {
-        token = await actions.claimSessionApproval({
-          sessionId: approval.sessionId,
-          callId,
-          toolName: approval.toolName,
-        })
-        if (activeRef.current && canAnswer()) {
-          responderTokenRef.current = token
-        }
-      } catch (_error) {
-        token = null
-      }
-    }
-    if (!canAnswer()) {
-      return await reconcileStatus(token ?? undefined)
-    }
-    if (!token) {
-      throw new Error('Could not claim active spend approval responder')
-    }
-    inFlightTokenRef.current = token
-    let granted: boolean
-    try {
-      granted = await actions.grantSessionApproval({
-        sessionId: approval.sessionId,
-        callId,
-        toolName: approval.toolName,
-        responderToken: token,
-      })
-    } catch (_error) {
-      const reconciled = await reconcileStatus(token)
-      if (reconciled === 'pending' && canAnswer()) {
-        throw new Error('Host confirmed spend approval is still pending')
-      }
-      return reconciled
-    }
-    if (granted) {
-      clearTokenState(token)
-      if (canAnswer()) {
-        await approval.answer('allowed-once')
-      }
-      return 'approved-session'
-    }
-    clearTokenState(token)
-    const reconciled = await reconcileStatus(token)
-    if (reconciled === 'pending' && canAnswer()) {
-      throw new Error('Host rejected session spend approval grant')
-    }
-    return reconciled
-  }, [actions, approval, canAnswer, clearTokenState, reconcileStatus])
 
   return (
     <SpendApprovalCard
@@ -691,7 +437,6 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
       onAllowOnce={onAllowOnce}
       onAllowSession={onAllowSession}
       onReject={onReject}
-      onCheckStatus={reconcileStatus}
       t={t}
     />
   )

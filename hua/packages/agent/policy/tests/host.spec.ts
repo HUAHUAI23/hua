@@ -3,9 +3,13 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import {
   createUnpublishedSession, MemorySessionDataService, mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
+import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
+import * as apiRemotes from '@deepseek-ai/dsh-api-remotes'
 import { createMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import * as kit from '@hua/agent-kit'
 import { openTestDatabase } from '@hua/db'
@@ -319,22 +323,12 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   }))
   agent.session.append('turn/start', { turn: 1 })
 
-  // Without an active pending spend request, claiming or requesting a session grant is rejected.
-  expect(ctx.huaPolicy.claimSessionGrantResponder(agent.session, 'missing-call', image)).toBeNull()
-  expect(ctx.huaPolicy.requestSessionGrant(agent.session, 'missing-call', image, 'stale-token')).toBe(false)
-  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, 'missing-call', image)).toBe('unknown')
-  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-
-  // Case 1: cancelled before answer -> must NOT leave a grant and rejects late grant attempts.
+  // Case 1: cancelled before answer -> must NOT leave a grant.
   const cancelController = new AbortController()
   const cancelCallId = ToolCallId('session-grant-cancelled')
-  const disposeCancelListener = ctx.on('approval/request', async (req) => {
-    const token = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(token).toBeTruthy()
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool', token!)).toBe(false)
+  const disposeCancelListener = ctx.on('approval/request', async () => {
     cancelController.abort(new Error('user cancelled'))
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, token!)).toBe(false)
-    return 'cancelled'
+    return 'allowed-session' as never
   })
   const cancelledResult = await executeModelToolFixture(ctx, {
     agent, name: image, callId: cancelCallId, arguments: {}, signal: cancelController.signal,
@@ -343,26 +337,12 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   expect(cancelledResult.isError).toBe(true)
   expect(execute).not.toHaveBeenCalled()
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-  expect(ctx.huaPolicy.requestSessionGrant(agent.session, cancelCallId, image, 'any-token')).toBe(false)
-  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, cancelCallId, image)).toBe('cancelled')
 
-  // Case 2: responder A claims lease, delegates to responder B, then A's in-flight grant arrives -> must be rejected and B decides.
+  // Case 2: responder A delegates via next() to responder B, who chooses allowed-once -> must NOT grant session.
   const delegatedCallId = ToolCallId('session-grant-delegated')
-  let tokenFromA: string | null = null
-  const disposeResponder1 = ctx.on('approval/request', async (req, next) => {
-    tokenFromA = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(tokenFromA).toBeTruthy()
-    expect(ctx.huaPolicy.releaseSessionGrantResponder(agent.session, req.callId!, image, tokenFromA!)).toBe(true)
-    return await next()
-  })
+  const disposeResponder1 = ctx.on('approval/request', async (_req, next) => await next())
   const disposeResponder2 = ctx.on('approval/request', async (req) => {
     expect(req.callId).toBe(delegatedCallId)
-    const tokenFromB = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(tokenFromB).toBeTruthy()
-    // Delayed RPC from responder A arrives after B has taken over -> must fail and leave request pending.
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, tokenFromA!)).toBe(false)
-    expect(req.signal?.aborted).toBe(false)
-    expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, req.callId!, image)).toBe('pending')
     return 'allowed-once'
   })
   const delegatedResult = await executeModelToolFixture(ctx, {
@@ -373,82 +353,11 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   expect(delegatedResult.isError).toBe(false)
   expect(execute).toHaveBeenCalledTimes(1)
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, delegatedCallId, image)).toBe('allowed-once')
 
-  // Case 2b: responder A delegates without releasing (dropped release) and A's in-flight grant arrives BEFORE B claims ->
-  // delegation MUST already invalidate A's token so B remains answerable and decides 'rejected'.
-  const delegatedRejectCallId = ToolCallId('session-grant-delegated-reject')
-  let staleTokenA: string | null = null
-  const disposeDelegateNoReleaseA = ctx.on('approval/request', async (req, next) => {
-    staleTokenA = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(staleTokenA).toBeTruthy()
-    // Simulate dropped releaseSessionGrantResponder: delegate directly via next().
-    return await next()
-  })
-  const disposeDelegateNoReleaseB = ctx.on('approval/request', async (req) => {
-    // Deliver A's delayed grant BEFORE B claims a new responder token -> MUST be rejected immediately.
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, staleTokenA!)).toBe(false)
-    expect(req.signal?.aborted).toBe(false)
-    expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, req.callId!, image)).toBe('pending')
-    const tokenB = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(tokenB).toBeTruthy()
-    expect(tokenB).not.toBe(staleTokenA)
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, staleTokenA!)).toBe(false)
-    expect(req.signal?.aborted).toBe(false)
-    return 'rejected'
-  })
-  const delegatedRejectResult = await executeModelToolFixture(ctx, {
-    agent, name: image, callId: delegatedRejectCallId, arguments: {}, signal: new AbortController().signal,
-  })
-  disposeDelegateNoReleaseA()
-  disposeDelegateNoReleaseB()
-  expect(delegatedRejectResult.isError).toBe(true)
-  expect(execute).toHaveBeenCalledTimes(1)
-  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, delegatedRejectCallId, image)).toBe('rejected')
-
-  // Case 2c: client grant RPC times out and status query arrives before the in-flight grant ->
-  // getSpendApprovalStatus atomically invalidates the timed-out token so late delivery is rejected and re-selection works.
-  const timedOutGrantCallId = ToolCallId('session-grant-timeout-reconcile')
-  const disposeTimedOutListener = ctx.on('approval/request', async (req) => {
-    const timedOutToken = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(timedOutToken).toBeTruthy()
-    expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, req.callId!, image, timedOutToken!)).toBe('pending')
-    // Delayed original grant arrives after status reconciliation -> MUST fail and leave request answerable.
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, timedOutToken!)).toBe(false)
-    expect(req.signal?.aborted).toBe(false)
-    return 'allowed-once'
-  })
-  const timedOutGrantResult = await executeModelToolFixture(ctx, {
-    agent, name: image, callId: timedOutGrantCallId, arguments: {}, signal: new AbortController().signal,
-  })
-  disposeTimedOutListener()
-  expect(timedOutGrantResult.isError).toBe(false)
-  expect(execute).toHaveBeenCalledTimes(2)
-  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, timedOutGrantCallId, image)).toBe('allowed-once')
-
-  // Case 3: failed session grant attempt leaves request answerable; fallback allowed-once must NOT grant session.
-  const fallbackCallId = ToolCallId('session-grant-fallback-once')
-  const disposeFallbackListener = ctx.on('approval/request', async (req) => {
-    const token = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(token).toBeTruthy()
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool', token!)).toBe(false)
-    expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, req.callId!, image)).toBe('pending')
-    return 'allowed-once'
-  })
-  const fallbackResult = await executeModelToolFixture(ctx, {
-    agent, name: image, callId: fallbackCallId, arguments: {}, signal: new AbortController().signal,
-  })
-  disposeFallbackListener()
-  expect(fallbackResult.isError).toBe(false)
-  expect(execute).toHaveBeenCalledTimes(3)
-  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-
-  // Case 4: session grant accepted, but appending hua/approval result throws -> must NOT grant session.
+  // Case 3: session grant accepted, but appending hua/approval result throws -> must NOT grant session.
   const appendFailCallId = ToolCallId('session-grant-append-fail')
-  const originalAppend = agent.session.append.bind(agent.session)
-  const appendSpy = vi.spyOn(agent.session, 'append').mockImplementation(((...args: Parameters<typeof agent.session.append>) => {
+  const originalAppend = agent.session.append.bind(agent.session) as (...args: unknown[]) => unknown
+  const appendSpy = vi.spyOn(agent.session, 'append').mockImplementation(((...args: unknown[]) => {
     const [type, data] = args
     if (
       type === 'hua/approval'
@@ -461,14 +370,7 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
     }
     return originalAppend(...args)
   }) as typeof agent.session.append)
-  let appendFailSignal: AbortSignal | undefined
-  const disposeAppendFailListener = ctx.on('approval/request', async (req) => {
-    appendFailSignal = req.signal
-    const token = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(token).toBeTruthy()
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, token!)).toBe(true)
-    return new Promise(() => {})
-  })
+  const disposeAppendFailListener = ctx.on('approval/request', async () => 'allowed-session' as never)
   await expect(ctx.huaSpendPolicy.approve({
     agent,
     name: image,
@@ -478,32 +380,29 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   } as never, quote)).rejects.toThrow('simulated session append failure')
   disposeAppendFailListener()
   appendSpy.mockRestore()
-  expect(appendFailSignal?.aborted).toBe(true)
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, appendFailCallId, image)).toBe('unknown')
 
-  // Case 5: session grant atomically settles request, aborts downstream interaction signal, appends allowed-session, and commits grant.
-  const acceptedCallId = ToolCallId('session-grant-accepted')
-  let acceptedSignal: AbortSignal | undefined
-  const disposeAcceptListener = ctx.on('approval/request', async (req) => {
-    acceptedSignal = req.signal
-    const token = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
-    expect(token).toBeTruthy()
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, token!)).toBe(true)
-    // Duplicate grant attempt after atomic settlement must be rejected.
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, token!)).toBe(false)
-    return new Promise(() => {})
+  // Case 4: non-spend approval returning 'allowed-session' fails closed as 'unavailable' in ApprovalService.
+  const disposeNonSpendListener = ctx.on('approval/request', async () => 'allowed-session' as never)
+  const nonSpendOutcome = await ctx.approval.request({
+    agent,
+    toolName: 'bash',
+    callId: ToolCallId('non-spend-allowed-session'),
+    reason: 'Run shell command',
   })
+  disposeNonSpendListener()
+  expect(nonSpendOutcome).toBe('unavailable')
+
+  // Case 5: spend approval returning 'allowed-session' appends allowed-session and commits session grant.
+  const acceptedCallId = ToolCallId('session-grant-accepted')
+  const disposeAcceptListener = ctx.on('approval/request', async () => 'allowed-session' as never)
   const acceptedResult = await executeModelToolFixture(ctx, {
     agent, name: image, callId: acceptedCallId, arguments: {}, signal: new AbortController().signal,
   })
   disposeAcceptListener()
   expect(acceptedResult.isError).toBe(false)
-  expect(acceptedSignal?.aborted).toBe(true)
-  expect(execute).toHaveBeenCalledTimes(4)
+  expect(execute).toHaveBeenCalledTimes(2)
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('allow')
-  expect(ctx.huaPolicy.requestSessionGrant(agent.session, acceptedCallId, image, 'any-token')).toBe(false)
-  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, acceptedCallId, image)).toBe('allowed-session')
 
   const approvalEvents = (await agent.session.readEvents())
     .filter(event => event.type === 'hua/approval')
@@ -514,17 +413,234 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   expect(approvalEvents.filter(event => event.callId === delegatedCallId && event.stage === 'result')).toEqual([
     expect.objectContaining({ callId: delegatedCallId, stage: 'result', userConclusion: 'allowed-once' }),
   ])
-  expect(approvalEvents.filter(event => event.callId === delegatedRejectCallId && event.stage === 'result')).toEqual([
-    expect.objectContaining({ callId: delegatedRejectCallId, stage: 'result', userConclusion: 'rejected' }),
-  ])
-  expect(approvalEvents.filter(event => event.callId === timedOutGrantCallId && event.stage === 'result')).toEqual([
-    expect.objectContaining({ callId: timedOutGrantCallId, stage: 'result', userConclusion: 'allowed-once' }),
-  ])
-  expect(approvalEvents.filter(event => event.callId === fallbackCallId && event.stage === 'result')).toEqual([
-    expect.objectContaining({ callId: fallbackCallId, stage: 'result', userConclusion: 'allowed-once' }),
-  ])
   expect(approvalEvents.filter(event => event.callId === appendFailCallId && event.stage === 'result')).toEqual([])
   expect(approvalEvents.filter(event => event.callId === acceptedCallId && event.stage === 'result')).toEqual([
     expect.objectContaining({ callId: acceptedCallId, stage: 'result', userConclusion: 'allowed-session' }),
   ])
+})
+
+type RpcInterceptorHandler = (
+  endpoint: string,
+  payload: unknown,
+  signal: AbortSignal,
+  peer: { readonly principal: { readonly kind: 'owner' }; readonly interactions: 'answer'; readonly signal: AbortSignal },
+) => Promise<{ ok: true; value: unknown } | { ok: false; error: { code: string; message: string } }>
+
+async function setupGatewayApproval() {
+  const base = await setup()
+  const { ctx, agent } = base
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccessService)
+  let rpcHandler: RpcInterceptorHandler | undefined
+  ctx.provide('connection' as never, {
+    rpc: {
+      intercept: (_prefix: string, _match: (endpoint: string) => boolean, handler: RpcInterceptorHandler) => {
+        rpcHandler = handler
+        return () => { rpcHandler = undefined }
+      },
+    },
+  } as never)
+  await ctx.plugin(TypertGatewayService)
+  await ctx.plugin(apiRemotes)
+  await ctx.plugin(policy)
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image,
+    description: 'Test image',
+    parameters: {},
+    hua: {
+      kind: 'job',
+      sideEffect: 'spend',
+      estimate: async () => quote,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute,
+  }))
+  agent.session.append('turn/start', { turn: 1 })
+
+  const openOwnerStream = async () => {
+    const peerController = new AbortController()
+    const streamController = new AbortController()
+    const peer = {
+      principal: { kind: 'owner' as const },
+      interactions: 'answer' as const,
+      signal: peerController.signal,
+    }
+    const stream = (await ctx.typertGateway.wireStream.open(
+      '$events',
+      { args: {} },
+      (async function* () {})(),
+      peer as never,
+      streamController.signal,
+    ))[Symbol.asyncIterator]()
+    const opening = await stream.next()
+    expect(opening.done).toBe(false)
+    const clientId = (opening.value as { type: string; clientId: string }).clientId
+    expect(typeof clientId).toBe('string')
+    const sendResult = (eventId: string, outcome: { kind: 'next' } | { kind: 'result'; value: unknown }) => {
+      if (!rpcHandler) throw new Error('Gateway did not register /api RPC interceptor')
+      return rpcHandler(
+        '$events/result',
+        { args: { clientId, eventId, outcome } },
+        new AbortController().signal,
+        peer,
+      )
+    }
+    const close = async () => {
+      streamController.abort(new Error('client stream disconnected'))
+      await stream.return?.(undefined)
+    }
+    return { clientId, stream, sendResult, close }
+  }
+
+  return { ...base, openOwnerStream }
+}
+
+it.each([
+  ['rejected', false, 'rejected'],
+  ['allowed-once', true, 'allowed-once'],
+] as const)(
+  'real Gateway ignores delegated stream A late allowed-session so stream B can still answer %s without granting session',
+  async (decisionB, expectedApprove, expectedConclusion) => {
+    const { ctx, agent, openOwnerStream } = await setupGatewayApproval()
+    const streamA = await openOwnerStream()
+    onTestFinished(async () => { await streamA.close() })
+
+    const callId = ToolCallId(`gw-delegate-${decisionB}`)
+    const approvePromise = ctx.huaSpendPolicy.approve({
+      agent,
+      name: image,
+      callId,
+      arguments: {},
+      signal: new AbortController().signal,
+    } as never, quote)
+
+    const frameA = await streamA.stream.next()
+    expect(frameA.done).toBe(false)
+    const eventId = (frameA.value as { type: string; event: string; eventId: string }).eventId
+    expect((frameA.value as { event: string }).event).toBe('approval/request')
+
+    // Open second owner stream B and confirm it receives the same eventId.
+    const streamB = await openOwnerStream()
+    onTestFinished(async () => { await streamB.close() })
+    const frameB = await streamB.stream.next()
+    expect(frameB.done).toBe(false)
+    expect((frameB.value as { eventId: string }).eventId).toBe(eventId)
+
+    // A delegates via $events/result { kind: 'next' }; Gateway removes A's delivery while keeping B active.
+    const delegateRes = await streamA.sendResult(eventId, { kind: 'next' })
+    expect(delegateRes).toEqual({ ok: true, value: undefined })
+
+    // Deliver A's late 'allowed-session' after delegation -> Gateway MUST ignore it and NOT cancel B.
+    const staleGrantRes = await streamA.sendResult(eventId, { kind: 'result', value: 'allowed-session' })
+    expect(staleGrantRes).toEqual({ ok: true, value: undefined })
+
+    // Verify B did not receive a cancel frame and approvePromise is still pending.
+    let settledEarly = false
+    void approvePromise.then(() => { settledEarly = true })
+    const raceB = await Promise.race([
+      streamB.stream.next().then(item => ({ kind: 'frame' as const, item })),
+      new Promise<{ kind: 'idle' }>((resolve) => { setTimeout(() => { resolve({ kind: 'idle' }) }, 20) }),
+    ])
+    expect(raceB).toEqual({ kind: 'idle' })
+    expect(settledEarly).toBe(false)
+
+    // B answers rejected or allowed-once -> Gateway accepts B's reply; next call still requires approval.
+    const replyB = await streamB.sendResult(eventId, { kind: 'result', value: decisionB })
+    expect(replyB).toEqual({ ok: true, value: undefined })
+    await expect(approvePromise).resolves.toBe(expectedApprove)
+
+    const results = (await agent.session.readEvents())
+      .filter(event => event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result')
+    expect(results).toHaveLength(1)
+    expect(results[0]?.data.userConclusion).toBe(expectedConclusion)
+    expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  },
+)
+
+it.each([
+  ['rejected', false, 'rejected'],
+  ['allowed-once', true, 'allowed-once'],
+] as const)(
+  'real Gateway rejects disconnected stream A late allowed-session after B reconnects and honors B %s',
+  async (decisionB, expectedApprove, expectedConclusion) => {
+    const { ctx, agent, openOwnerStream } = await setupGatewayApproval()
+    const streamA = await openOwnerStream()
+
+    const callId = ToolCallId(`gw-disconnect-${decisionB}`)
+    const approvePromise = ctx.huaSpendPolicy.approve({
+      agent,
+      name: image,
+      callId,
+      arguments: {},
+      signal: new AbortController().signal,
+    } as never, quote)
+
+    const frameA = await streamA.stream.next()
+    expect(frameA.done).toBe(false)
+    const eventId = (frameA.value as { eventId: string }).eventId
+
+    // Disconnect A's event stream, then reconnect via stream B which receives redelivered eventId.
+    await streamA.close()
+    const streamB = await openOwnerStream()
+    onTestFinished(async () => { await streamB.close() })
+    const frameB = await streamB.stream.next()
+    expect(frameB.done).toBe(false)
+    expect((frameB.value as { eventId: string }).eventId).toBe(eventId)
+
+    // Deliver A's late 'allowed-session' after disconnect -> Gateway MUST reject it.
+    const staleGrantRes = await streamA.sendResult(eventId, { kind: 'result', value: 'allowed-session' })
+    expect(staleGrantRes.ok).toBe(false)
+
+    // B answers rejected or allowed-once -> honored and next call still requires approval.
+    const replyB = await streamB.sendResult(eventId, { kind: 'result', value: decisionB })
+    expect(replyB).toEqual({ ok: true, value: undefined })
+    await expect(approvePromise).resolves.toBe(expectedApprove)
+
+    const results = (await agent.session.readEvents())
+      .filter(event => event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result')
+    expect(results).toHaveLength(1)
+    expect(results[0]?.data.userConclusion).toBe(expectedConclusion)
+    expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  },
+)
+
+it('real Gateway accepts active stream A allowed-session, cancels stream B, and grants session scope', async () => {
+  const { ctx, agent, openOwnerStream } = await setupGatewayApproval()
+  const streamA = await openOwnerStream()
+  const streamB = await openOwnerStream()
+  onTestFinished(async () => {
+    await streamA.close()
+    await streamB.close()
+  })
+
+  const callId = ToolCallId('gw-accept-session')
+  const approvePromise = ctx.huaSpendPolicy.approve({
+    agent,
+    name: image,
+    callId,
+    arguments: {},
+    signal: new AbortController().signal,
+  } as never, quote)
+
+  const frameA = await streamA.stream.next()
+  const frameB = await streamB.stream.next()
+  expect(frameA.done).toBe(false)
+  expect(frameB.done).toBe(false)
+  const eventId = (frameA.value as { eventId: string }).eventId
+  expect((frameB.value as { eventId: string }).eventId).toBe(eventId)
+
+  const replyA = await streamA.sendResult(eventId, { kind: 'result', value: 'allowed-session' })
+  expect(replyA).toEqual({ ok: true, value: undefined })
+  await expect(approvePromise).resolves.toBe(true)
+
+  const cancelB = await streamB.stream.next()
+  expect(cancelB).toMatchObject({ done: false, value: { type: 'cancel', eventId } })
+
+  const results = (await agent.session.readEvents())
+    .filter(event => event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result')
+  expect(results).toHaveLength(1)
+  expect(results[0]?.data.userConclusion).toBe('allowed-session')
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('allow')
 })

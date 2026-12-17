@@ -1,7 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas'
 import { CanvasIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
@@ -9,16 +7,11 @@ import { DocumentError, type DocumentId } from '@hua/documents'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { isUuidV7, type MediaObjectId } from '@hua/ids'
 import type {} from '@hua/media-store'
-import type {} from '@hua/policy'
 import { AssetError, type AssetDetail, type AssetScope } from '@hua/story-assets'
 import type {
-  CardApprovalGrantTarget,
-  CardApprovalStatusTarget,
-  CardApprovalTarget,
   CardAssetSnapshot,
   CardAssetTarget,
   CardDocumentSnapshot,
-  CardSpendApprovalStatus,
   CardTaskMedia,
   CardTaskRetryTarget,
   CardTaskSnapshot,
@@ -172,89 +165,6 @@ export class CardTasksRemote extends TypertRemoteService {
       if (error instanceof DocumentError && error.code === 'HUA_DOC_NOT_FOUND') return null
       throw error
     }
-  }
-
-  /**
-   * Claim the active responder lease for a pending spend approval request on the Host.
-   * @param target - Session identifier, active tool call ID, and spend tool name.
-   * @returns Opaque responder lease token, or null when no matching pending spend request is active.
-   */
-  @Remote('claimSessionApproval')
-  claimSessionApproval(target: CardApprovalTarget): string | null {
-    const resolved = this.resolveApprovalPolicy(target)
-    if (!resolved) return null
-    return resolved.policy.claimSessionGrantResponder(resolved.session, resolved.callId, resolved.toolName)
-  }
-
-  /**
-   * Release a previously claimed responder lease when the responder unmounts or delegates.
-   * @param target - Session identifier, active tool call ID, spend tool name, and responder token.
-   * @returns True when the Host cleared the matching active lease, otherwise false.
-   */
-  @Remote('releaseSessionApproval')
-  releaseSessionApproval(target: CardApprovalGrantTarget): boolean {
-    const responderToken = target.responderToken.trim()
-    if (!responderToken) return false
-    const resolved = this.resolveApprovalPolicy(target)
-    if (!resolved) return false
-    return resolved.policy.releaseSessionGrantResponder(
-      resolved.session,
-      resolved.callId,
-      resolved.toolName,
-      responderToken,
-    )
-  }
-
-  /**
-   * Atomically settle an active pending spend approval request on the Host with session scope.
-   * @param target - Session identifier, active tool call ID, spend tool name, and current responder token.
-   * @returns True when the Host policy settled the active pending spend request, otherwise false.
-   */
-  @Remote('grantSessionApproval')
-  grantSessionApproval(target: CardApprovalGrantTarget): boolean {
-    const responderToken = target.responderToken.trim()
-    if (!responderToken) return false
-    const resolved = this.resolveApprovalPolicy(target)
-    if (!resolved) return false
-    return resolved.policy.requestSessionGrant(
-      resolved.session,
-      resolved.callId,
-      resolved.toolName,
-      responderToken,
-    )
-  }
-
-  /**
-   * Query the Host-side status of one spend approval call to reconcile lost grant responses.
-   * When `invalidateResponderToken` is provided and the request is still pending under that token,
-   * the Host atomically invalidates it before returning `'pending'`.
-   * @param target - Session identifier, tool call ID, spend tool name, and optional token to invalidate.
-   * @returns `'pending'`, the durable conclusion, or `'unknown'`.
-   */
-  @Remote('getSpendApprovalStatus')
-  getSpendApprovalStatus(target: CardApprovalStatusTarget): CardSpendApprovalStatus {
-    const resolved = this.resolveApprovalPolicy(target)
-    if (!resolved) return 'unknown'
-    const invalidateToken = target.invalidateResponderToken?.trim() || undefined
-    return resolved.policy.getSpendApprovalStatus(
-      resolved.session,
-      resolved.callId,
-      resolved.toolName,
-      invalidateToken,
-    )
-  }
-
-  private resolveApprovalPolicy(target: CardApprovalTarget) {
-    const sessionId = target.sessionId.trim()
-    const callId = target.callId.trim()
-    const toolName = target.toolName.trim()
-    if (!sessionId || !callId || !toolName) return null
-    const policy = this.ctx.get('huaPolicy')
-    const agents = this.ctx.get('agents')
-    if (!policy || !agents) return null
-    const agent = agents.get(brandString<SessionId>(sessionId))
-    if (!agent) return null
-    return { policy, session: agent.session, callId, toolName }
   }
 
   private projectMedia(mediaId: MediaObjectId): CardTaskMedia {

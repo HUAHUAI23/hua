@@ -18,9 +18,6 @@ import { useEffect, useRef, useState } from 'react'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type {
   AssetNavigateTarget,
-  CardApprovalGrantTarget,
-  CardApprovalStatusTarget,
-  CardApprovalTarget,
   CardAssetTarget,
   CardTaskRetryTarget,
   CardTaskSnapshot,
@@ -39,7 +36,6 @@ import {
   SpendApprovalCard,
   SpendApprovalComposer,
   SpendApprovalHistoryView,
-  type SpendApprovalActions,
 } from './spend-approval-card.tsx'
 import { TaskProjectionStore } from './task-projection.ts'
 import css from './cards.module.css'
@@ -73,7 +69,7 @@ const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
-interface Actions extends TaskCardActions, AssetCardActions, DocumentCardActions, SpendApprovalActions {
+interface Actions extends TaskCardActions, AssetCardActions, DocumentCardActions {
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   subscribe(canvasId: CanvasId, refresh: () => void): () => void
@@ -291,10 +287,6 @@ function registerCards(ctx: Context): void {
     },
     getTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.get(target)),
     retryTask: async (target: CardTaskRetryTarget) => unwrap(await ctx.remote.cardTasks.retry(target)),
-    claimSessionApproval: async (target: CardApprovalTarget) => unwrap(await ctx.remote.cardTasks.claimSessionApproval(target)),
-    releaseSessionApproval: async (target: CardApprovalGrantTarget) => unwrap(await ctx.remote.cardTasks.releaseSessionApproval(target)),
-    grantSessionApproval: async (target: CardApprovalGrantTarget) => unwrap(await ctx.remote.cardTasks.grantSessionApproval(target)),
-    getSpendApprovalStatus: async (target: CardApprovalStatusTarget) => unwrap(await ctx.remote.cardTasks.getSpendApprovalStatus(target)),
     watchTask: (target, onSnapshot, onError) => {
       const controller = new AbortController()
       let handle: AsyncIterable<CardTaskSnapshot>
@@ -373,7 +365,6 @@ function registerCards(ctx: Context): void {
     priority: 0,
     select: ({ pendingInteraction }: ComposerChainProps) => matchHuaSpendApproval(pendingInteraction, lookupDurableApproval),
     locale: 'huaCards',
-    inject: () => ({ actions }),
   }, SpendApprovalComposer))
 }
 
