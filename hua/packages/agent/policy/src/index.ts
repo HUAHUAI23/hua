@@ -6,7 +6,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { HuaSpendPolicy } from '@hua/agent-kit'
 import type { CostEstimate } from '@hua/generation'
 import type { UsageSummary } from '@hua/usage'
@@ -109,6 +109,9 @@ export interface HuaPolicy {
   revoke(session: Session, tool: string): void
 }
 
+/** Durable user conclusion recorded on `hua/approval` result events. */
+export type HuaApprovalConclusion = ApprovalOutcome | 'allowed-session'
+
 declare module '@deepseek-ai/cordis' {
   interface Context { huaPolicy: HuaPolicy }
 }
@@ -125,7 +128,7 @@ declare module '@deepseek-ai/dsh-session/types' {
       estimate: CostEstimate
       quotaSource: 'byok' | 'cloud'
       budgetDecision: SpendDecision['kind']
-      userConclusion?: ApprovalOutcome
+      userConclusion?: HuaApprovalConclusion
     }
   }
   interface IgnorableSessionEventMap {
@@ -214,12 +217,29 @@ export function apply(ctx: Context, config: Config): void {
       const target = fields.target ? `，目标 ${fields.target}` : ''
       const model = fields.model ? `，模型 ${fields.model}` : ''
       const reason = `${exec.name}${target}${model}，估算 ${estimate.amount} ${estimate.currency}，额度来源：${details.quotaSource}。`
+      const approvalRequest: ApprovalRequest = {
+        agent,
+        toolName: exec.name,
+        callId: exec.callId,
+        reason,
+        displayReason: { en: `Approve ${reason}`, zh: `批准${reason}` },
+        signal: exec.signal,
+      }
+      const acceptedScope: { value: 'once' | 'session' } = { value: 'once' }
+      const disposeListener = ctx.on('approval/request', async (req, next): Promise<ApprovalOutcome> => {
+        if (req !== approvalRequest) return next()
+        const raw = await next() as ApprovalOutcome | 'allowed-session'
+        if (raw === 'allowed-session') {
+          if (exec.signal.aborted) return 'cancelled'
+          acceptedScope.value = 'session'
+          return 'allowed-once'
+        }
+        acceptedScope.value = 'once'
+        return raw
+      }, { prepend: true })
       let outcome: ApprovalOutcome
       try {
-        outcome = await ctx.approval.request({
-          agent, toolName: exec.name, callId: exec.callId, reason,
-          displayReason: { en: `Approve ${reason}`, zh: `批准${reason}` }, signal: exec.signal,
-        })
+        outcome = await ctx.approval.request(approvalRequest)
       } catch (_error) {
         if (exec.signal.aborted) {
           agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'cancelled' }, { ignorable: true })
@@ -228,6 +248,8 @@ export function apply(ctx: Context, config: Config): void {
         ctx.logger(name).warn('Spend approval request failed', { tool: exec.name })
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'unavailable' }, { ignorable: true })
         return false
+      } finally {
+        disposeListener()
       }
       if (outcome !== 'allowed-once') {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
@@ -263,9 +285,17 @@ export function apply(ctx: Context, config: Config): void {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
         return false
       }
+      const sessionGranted = acceptedScope.value === 'session' && finalDecision.kind !== 'deny_budget'
+      const finalConclusion: HuaApprovalConclusion = sessionGranted ? 'allowed-session' : outcome
       agent.session.append('hua/approval', {
-        ...fields, stage: 'result', budgetDecision: finalDecision.kind, userConclusion: outcome,
+        ...fields,
+        stage: 'result',
+        budgetDecision: finalDecision.kind,
+        userConclusion: finalConclusion,
       }, { ignorable: true })
+      if (sessionGranted) {
+        ctx.huaPolicy.grant(agent.session, exec.name)
+      }
       return finalDecision.kind === 'deny_budget' ? 'budget-exceeded' : true
     },
   }

@@ -6,7 +6,7 @@ Host 加载 `@hua/policy` 时需要 `huaUsage`、`huaTools` 和 `approval`。插
 
 `ctx.huaPolicy.evaluate(session, tool, estimate)` 按 `session.id` 查询最新用量，并读取 Host 设置中的三个实时字段。用量只包括已入账的费用，决策本身不预占或扣减额度。
 
-用户选择「本会话内同意同类操作」后，Host 调用 `ctx.huaPolicy.grant(session, tool)`，以当前会话实例和工具名为范围。调用 `revoke(session, tool)` 撤销。恢复或派生的会话不继承授权。单次批准只对当次已估价的调用有效，不能写入同类授权。每次调用仍需重新估价，确认后再次核对报价和额度来源。
+用户选择「本会话内同意同类操作」后，客户端通过同一条 `approval/request` 瀑布流通道（经 Gateway `$events/result`）返回 `'allowed-session'`。策略前置监听器仅对当前待审批的 spend 请求识别该结果并转换为 `'allowed-once'` 交回 `ApprovalService`，已转交或断开的投递会被 Gateway 忽略且无法结算审批；只有在该请求通过审批后复核且 `hua/approval` 结果事件成功写入后才调用 `ctx.huaPolicy.grant(session, tool)`。非 spend 审批收到 `'allowed-session'` 会由 `ApprovalService` 归并为 `'unavailable'`（默认拒绝）。取消、转交、断开、提交失败或超时不会留下授权。调用 `revoke(session, tool)` 撤销。恢复或派生的会话不继承授权。单次批准只对当次已估价的调用有效，不能写入同类授权。每次调用仍需重新估价，确认后再次核对报价和额度来源。
 
 `@hua/agent-kit` 的 spend 元数据必须提供 `estimate(args, exec)` 和 `approvalDetails(args, exec)`。详情回调根据估价使用的输入返回审批卡所需的目标、模型和额度来源。策略在等待用户回复前复制估价和详情，避免后续原地修改覆盖审批依据。生图详情中的输入摘要仅用于本次调用的比较，不写入会话。估价或详情读取失败时策略停止派发。
 

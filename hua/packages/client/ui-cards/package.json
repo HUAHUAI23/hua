@@ -39,7 +39,9 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/canvas": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
@@ -48,6 +50,7 @@
     "@hua/gen-tasks": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
+    "@hua/policy": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
     "@hua/ui-layout": "workspace:~"
@@ -64,11 +67,11 @@
     "@testing-library/react": "^16.3.3",
     "@deepseek-ai/dsh-client-test-runtime": "workspace:^",
     "@deepseek-ai/dsh-client-store": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-approval": "workspace:^",
     "@deepseek-ai/dsh-client-ui-chat": "workspace:^",
     "@deepseek-ai/dsh-client-ui-conversation": "workspace:^",
     "@deepseek-ai/dsh-client-ui-context-menu": "workspace:^",
     "@deepseek-ai/dsh-llm-replay": "workspace:^",
-    "@deepseek-ai/dsh-session": "workspace:^",
     "@hua/ui-media": "workspace:~"
   },
   "files": [

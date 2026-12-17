@@ -60,7 +60,7 @@ async function answerApproval(
   })
   try {
     try {
-      return await pending.result
+      return await pending.result as ClientApprovalOutcome
     } catch (error) {
       if (pending.isDelegation(error)) return await next()
       throw error

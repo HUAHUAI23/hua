@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { act, fireEvent } from '@testing-library/react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -8,6 +9,7 @@ import { SlotTestRuntime, stubConfigForm, syncedConfig } from '@deepseek-ai/dsh-
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+import * as approvalUi from '@deepseek-ai/dsh-client-ui-approval/client'
 import * as menus from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import * as conversation from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as chat from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -76,8 +78,17 @@ async function mountReplay(
   await runtime.mount(conversation, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
   await runtime.mount(chat)
   await runtime.mount(tool)
+  let approvalListener: ((this: unknown, req: Record<string, unknown>, next: () => Promise<string>) => Promise<string>) | undefined
+  const origOn = runtime.remote.$on.bind(runtime.remote)
+  vi.spyOn(runtime.remote, '$on').mockImplementation((event, listener) => {
+    if (event === 'approval/request') {
+      approvalListener = listener as typeof approvalListener
+    }
+    return origOn(event, listener)
+  })
+  await runtime.mount(approvalUi)
   await runtime.mount(cards)
-  return { runtime, view: runtime.renderRoot() }
+  return { runtime, view: runtime.renderRoot(), approvalListener }
 }
 
 it('replays recorded canvas calls through chat and keyed tool views without edits', async () => {
@@ -274,5 +285,204 @@ it('cold-recovers asset and document change cards from Session events without wr
       "Document savedAgentUntitled documentv2 → v3Open in editorThis document is unavailable or may have been deleted.",
     ]
   `)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('replays durable hua/approval events as read-only conclusion cards without writes', async () => {
+  stubDomApis()
+  const write = vi.fn()
+  let firstTexts: (string | null)[] = []
+  for (let boot = 0; boot < 2; boot++) {
+    const { runtime, view } = await mountReplay('approval.session.v4.jsonl', `approval-cards-${boot}`, {
+      canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
+      cardTasks: {
+        get: vi.fn(async () => ({ ok: true, value: null })),
+        retry: write,
+        claimSessionApproval: write,
+        releaseSessionApproval: write,
+        grantSessionApproval: write,
+        getSpendApprovalStatus: vi.fn(async () => ({ ok: true, value: 'unknown' })),
+      },
+      genTasks: { create: write },
+      mediaDerive: write,
+    })
+    const cardsRendered = Array.from(view.container.querySelectorAll('section[data-approval-card="history"]'))
+    expect(cardsRendered).toHaveLength(7)
+    expect(cardsRendered.map(el => el.getAttribute('data-approval-status'))).toEqual([
+      'approved-once',
+      'approved-session',
+      'auto-allowed',
+      'rejected',
+      'timed-out',
+      'unavailable',
+      'budget-exceeded',
+    ])
+    for (const card of cardsRendered) {
+      expect(card.querySelectorAll('button')).toHaveLength(0)
+    }
+    const texts = cardsRendered.map(el => el.textContent)
+    if (boot === 0) firstTexts = texts
+    else expect(texts).toEqual(firstTexts)
+    view.unmount()
+    await runtime.dispose()
+  }
+
+  expect(firstTexts).toMatchInlineSnapshot(`
+    [
+      "Spend approvalApproved (once)AgentActionImage generationTargetShot 1 · SunriseModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this single execution.",
+      "Spend approvalApproved (session)AgentActionImage generationTargetShot 1B · RooftopModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this tool in the current session.",
+      "Spend approvalAllowed automaticallyAgentActionVideo generationTargetShot 2 · CorridorModelSeedance 1.0Estimated costUSD 0.80 (Cloud credits)Quota sourceCloud creditsAllowed automatically by session policy.",
+      "Spend approvalRejectedAgentActionRun flow groupTargetGroup · Act 1ModelSeedream 3.0Estimated costCNY 3.50 (BYOK reference)Quota sourceBYOKRejected by user. No paid request was submitted.",
+      "Spend approvalTimed outAgentActionImage generationTargetShot 3 · SkylineModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsApproval timed out. No paid request was submitted.",
+      "Spend approvalApproval unavailableAgentActionImage generationTargetShot 3B · TunnelModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsNo approval channel was available. No paid request was submitted.",
+      "Spend approvalBlocked by budgetAgentActionImage generationTargetShot 4 · FinaleModelGPT Image 1Estimated costUSD 12.00 (BYOK reference)Quota sourceBYOKBlocked because this call exceeds the session budget.",
+    ]
+  `)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('takes over only Hua spend approval and delegates subsequent non-spend approvals for the same callId to default panel', async () => {
+  stubDomApis()
+  const { runtime, view, approvalListener } = await mountReplay('approval.session.v4.jsonl', 'approval-live', {
+    canvas: { canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), apply: vi.fn() },
+    cardTasks: {
+      get: vi.fn(async () => ({ ok: true, value: null })),
+      retry: vi.fn(),
+    },
+  })
+  onTestFinished(() => runtime.dispose())
+  expect(approvalListener).toBeTypeOf('function')
+
+  const sessionScope = runtime.sessions.scope(SessionId('approval-live'))
+  expect(sessionScope).toBeDefined()
+  const spendPromise = approvalListener!.call(
+    sessionScope,
+    {
+      toolName: 'generate_image',
+      callId: 'live-call-1',
+      reason: 'generate_image，目标 Shot 5 · Alley，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
+      displayReason: {
+        en: 'Approve generate_image',
+        zh: '批准 generate_image',
+      },
+    },
+    async () => 'unavailable',
+  )
+
+  const allowSessionBtn = await view.findByRole('button', { name: 'Allow in this session' })
+  const interactiveCard = view.container.querySelector('section[data-approval-card="interactive"]')
+  expect(interactiveCard?.textContent).toContain('Spend approval required')
+  expect(interactiveCard?.textContent).toContain('Shot 5 · Alley')
+  expect(interactiveCard?.textContent).toContain('USD 0.25 (BYOK reference)')
+
+  await act(async () => {
+    fireEvent.click(allowSessionBtn)
+    expect(await spendPromise).toBe('allowed-session')
+  })
+
+  // Same toolName and same callId asking a downstream non-spend approval must fall back to default ApprovalPanel.
+  const downstreamController = new AbortController()
+  const downstreamPromise = approvalListener!.call(
+    sessionScope,
+    {
+      toolName: 'generate_image',
+      callId: 'live-call-1',
+      reason: 'Allow writing generated asset outside workspace?',
+      signal: downstreamController.signal,
+    },
+    async () => 'unavailable',
+  )
+  expect(await view.findByText('Allow writing generated asset outside workspace?')).toBeTruthy()
+  expect(view.queryByText('Spend approval required')).toBeNull()
+  await act(async () => {
+    downstreamController.abort(new Error('done'))
+    await downstreamPromise.catch(() => {})
+  })
+})
+
+it('cold-replays a session-scoped approval as approved-session without writes', async () => {
+  stubDomApis()
+  const baseLog = readFileSync(join(import.meta.dirname, 'approval.session.v4.jsonl'), 'utf8')
+  const baseEvents = parseSessionLog(baseLog).filter(event => (event.type as string) !== 'hua/approval')
+  const sessionEvents = [
+    ...baseEvents.slice(0, 7),
+    {
+      seq: 8,
+      type: 'hua/approval',
+      ignorable: true,
+      data: {
+        callId: 'cold-session-grant-1',
+        stage: 'request',
+        action: 'generate_image',
+        target: 'Shot 6 · Harbor',
+        model: 'GPT Image 1',
+        estimate: { amount: 0.25, currency: 'USD' },
+        quotaSource: 'byok',
+        budgetDecision: 'require_approval',
+      },
+    },
+    {
+      seq: 9,
+      type: 'hua/approval',
+      ignorable: true,
+      data: {
+        callId: 'cold-session-grant-1',
+        stage: 'result',
+        action: 'generate_image',
+        target: 'Shot 6 · Harbor',
+        model: 'GPT Image 1',
+        estimate: { amount: 0.25, currency: 'USD' },
+        quotaSource: 'byok',
+        budgetDecision: 'require_approval',
+        userConclusion: 'allowed-session',
+      },
+    },
+    ...baseEvents.slice(7).map((event, idx) => ({ ...event, seq: 10 + idx })),
+  ]
+
+  const write = vi.fn()
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const { ctx, sessions } = runtime
+  runtime.remote.provideNamespaces({
+    session: {},
+    desktopFiles: {},
+    canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
+    cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: write },
+    genTasks: { create: write },
+    mediaDerive: write,
+  })
+  const locale = new LocaleRuntime(ctx)
+  locale.setLocale('en')
+  ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  ctx.provide('configForms', { developerTools: { enabled: createSnapshotStore(true) }, get: () => stubConfigForm().scope })
+  ctx.provide('connection', { state: createSnapshotStore('connected') })
+  ctx.provide('fileDrag', { read: () => undefined })
+  ctx.provide('sidebarRight', { openResource: vi.fn() })
+  ctx.provide('uiWorkspace', { openSession: vi.fn(), openWorkspace: vi.fn() })
+  ctx.provide('shortcuts', { catalog: createSnapshotStore([]) })
+  await runtime.mount(menus, syncedConfig({ resolutionTimeoutMs: 1000 }))
+  const id = SessionId('approval-session-cold-replay')
+  await sessions.add({
+    id,
+    summary: { title: 'Approval Cold Replay', displayTitle: 'Approval Cold Replay', cwd: '/w' },
+    events: sessionEvents.map(event => ({ type: 'event' as const, event: event as never })),
+  })
+  await sessions.retainFor(ctx, id, { source: 'mainView', facets: { conversation: true } }).ready
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, Root)
+  await runtime.mount(conversation, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
+  await runtime.mount(chat)
+  await runtime.mount(tool)
+  await runtime.mount(approvalUi)
+  await runtime.mount(cards)
+  const view = runtime.renderRoot()
+
+  const historyCard = view.container.querySelector('section[data-approval-card="history"][data-call-id="cold-session-grant-1"]')
+  expect(historyCard).toBeTruthy()
+  expect(historyCard?.getAttribute('data-approval-status')).toBe('approved-session')
+  expect(historyCard?.textContent).toContain('Approved (session)')
+  expect(historyCard?.textContent).toContain('Approved for this tool in the current session.')
+  expect(historyCard?.querySelectorAll('button')).toHaveLength(0)
   expect(write).not.toHaveBeenCalled()
 })

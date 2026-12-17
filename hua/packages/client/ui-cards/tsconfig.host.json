@@ -11,8 +11,11 @@
   ],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/core/agent" },
+    { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/typert/protocol/tsconfig.json" },
+    { "path": "../../agent/policy" },
     { "path": "../../canvas/canvas" },
     { "path": "../../content/documents" },
     { "path": "../../content/story-assets" },
