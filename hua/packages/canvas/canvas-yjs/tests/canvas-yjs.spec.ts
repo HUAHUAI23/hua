@@ -359,6 +359,43 @@ describe('@hua/canvas-yjs', () => {
     expect(createProvider(database, providers).read(id)).toMatchObject({ seq: before.seq + 1, nodes: [{ data: node }] })
   })
 
+  it('keeps unrelated history when another connection moves a node back to the same position', () => {
+    const { service, id, call } = historyCanvas()
+    const other = { ...origin, clientId: 'other' }
+    const node = { nodeType: 'text', title: 'Note' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node, frame: { position: { x: 0, y: 0 } } }], origin).created.a!
+    const move = (x: number) => ({ op: 'move', frames: { [nodeId]: { position: { x, y: 0 } } } } as const)
+    service.apply(id, [move(100)], origin)
+    service.undo(id, origin)
+    service.apply(id, [move(200)], other)
+    service.apply(id, [move(0)], other)
+    service.apply(id, [{ op: 'add_node', node }], call)
+    const before = service.read(id)
+    service.redo(id, origin)
+    expect(service.read(id)).toEqual(before)
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('available')
+    expect(service.undoAgentCall(id, call.callId)).toBe('undone')
+    service.undo(id, other)
+    expect(service.read(id).nodes).toMatchObject([{ id: nodeId, frame: { position: { x: 200 } } }])
+  })
+
+  it('rejects the entire title and text gesture when an Agent writes the initial title again', () => {
+    const { service, id, call, provider, database } = historyCanvas()
+    const node = { nodeType: 'text', title: 'initial', text: 'initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], origin).created.a!
+    service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', title: 'user', text: 'user' } }], origin)
+    service.undo(id, origin)
+    for (const title of ['agent', 'initial']) {
+      service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', title } }], call)
+    }
+    const before = service.read(id)
+    service.redo(id, origin)
+    expect(service.read(id)).toEqual(before)
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('available')
+    provider.dispose()
+    expect(createProvider(database, providers).read(id)).toEqual(before)
+  })
+
   it('supersedes an undone Agent edit when its target creation is undone', () => {
     const { service, id, call } = historyCanvas()
     const node = { nodeType: 'text', title: 'Initial' } as const

@@ -23,7 +23,7 @@ import { newCanvasId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow } from '@hua/db'
 import * as Y from 'yjs'
 import { invalidOperation, stageOperations } from './operations.ts'
-import { captureStep, previewHistory, recordTextWrites, type HistoryStep } from './history.ts'
+import { captureStep, previewHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
 
 /** Provider settings for update-log compaction. */
@@ -148,7 +148,7 @@ interface CanvasRoom {
   readonly calls: Map<string, AgentHistory>
   readonly clients: Map<string, Y.UndoManager>
   lastTextEdit?: CanvasChange
-  textVersions: Map<NodeId, number>
+  writeVersions: Map<string, number>
   seq: number
   lastActivityAt: number
 }
@@ -744,7 +744,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     if (!items.length) return false
     const steps = items.map(item => this.#steps.get(item)).filter(step => step !== undefined)
     if (steps.length !== items.length) return false
-    const versions = previewHistory(readDocument(room.doc), room.textVersions, steps, action)
+    const versions = previewHistory(readDocument(room.doc), room.writeVersions, steps, action)
     if (!versions) return false
     const beforeVector = Y.encodeStateVector(room.doc)
     const seq = room.seq + 1
@@ -767,7 +767,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       room.doc.destroy()
       throw storageError(`Canvas ${action} could not be persisted`, error)
     }
-    room.textVersions = versions
+    room.writeVersions = versions
     supersedeOverlappingCalls(room, origin, steps.flatMap(step => step.changes))
     this.publishUpdate(id, room, seq, timestamp)
     return true
@@ -908,9 +908,9 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       }
     }
     Y.applyUpdate(room.doc, update, canonicalOrigin.author === 'person' ? canonicalOrigin.clientId : token)
-    const previousText = recordTextWrites(room.textVersions, changes)
+    const previousVersions = recordWrites(room.writeVersions, changes)
     const item = manager?.undoStack.at(-1)
-    if (item) this.#steps.set(item, captureStep(changes, previousText, before, after, this.#steps.get(item)))
+    if (item) this.#steps.set(item, captureStep(changes, previousVersions, before, after, this.#steps.get(item)))
     nextDoc.destroy()
     this.publishUpdate(id, room, seq, timestamp)
     return seq
@@ -1087,7 +1087,7 @@ function createDocument(): Y.Doc {
 }
 
 function createRoom(doc: Y.Doc, seq: number, lastActivityAt: number): CanvasRoom {
-  return { doc, seq, lastActivityAt, calls: new Map(), clients: new Map(), textVersions: new Map() }
+  return { doc, seq, lastActivityAt, calls: new Map(), clients: new Map(), writeVersions: new Map() }
 }
 
 function cloneDocument(doc: Y.Doc): Y.Doc {
