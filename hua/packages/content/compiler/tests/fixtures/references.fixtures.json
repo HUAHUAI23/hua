@@ -1,0 +1,1085 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "compiler-references",
+  "description": "Compiler regression fixtures for same-name characters, variant image priority, uploads, voice binding, continuation, keyframe nodes, and graph cycle validation.",
+  "cases": [
+    {
+      "id": "same-name-characters-distinct-refs",
+      "title": "同名角色按稳定引用键隔离，纯姓名与对白标签不隐式绑定",
+      "category": "same_name_characters",
+      "locale": "zh-Hans",
+      "description": "两个同名角色“林岚”分别拥有独立资产 ID 与 refKey（char_linlan、char_linlan-2）；正文中的纯姓名和对白标签不触发绑定，仅显式 @char_* 依次绑定各自的主图。",
+      "minaReference": "reference/mina/apps/api/src/modules/agent/compiler/compiler.test.ts#L989-L1001",
+      "modelProfile": {
+        "modelKey": "volcengine:video:doubao-seedance-2-0-260128",
+        "displayName": "Seedance 2.0",
+        "defaultDurationSeconds": 5,
+        "aspectRatio": "16:9",
+        "resolution": "720p",
+        "capabilities": {
+          "maxReferenceImages": 9,
+          "maxReferenceVideos": 3,
+          "maxReferenceAudios": 3,
+          "supportsFirstFrame": true,
+          "supportsLastFrame": true,
+          "supportsReferenceImages": true,
+          "supportsReferenceVideos": true,
+          "supportsReferenceAudio": true,
+          "minDurationSeconds": 4,
+          "maxDurationSeconds": 15
+        }
+      },
+      "assets": [
+        {
+          "id": "asset_linlan_young",
+          "type": "character",
+          "refKey": "char_linlan",
+          "name": "林岚",
+          "description": "少年时期林岚，深蓝校服。",
+          "defaultVariantId": "var_linlan_young_base",
+          "variants": [
+            {
+              "id": "var_linlan_young_base",
+              "refKey": "var_linlan-base",
+              "stateKey": "base",
+              "title": "默认造型",
+              "isDefault": true
+            }
+          ],
+          "images": [
+            {
+              "id": "img_linlan_young_1",
+              "variantId": "var_linlan_young_base",
+              "refKey": "img_linlan_young",
+              "mediaId": "media_linlan_young",
+              "isPrimary": true,
+              "caption": "少年林岚正面"
+            }
+          ]
+        },
+        {
+          "id": "asset_linlan_adult",
+          "type": "character",
+          "refKey": "char_linlan-2",
+          "name": "林岚",
+          "description": "成年时期林岚，灰色风衣。",
+          "defaultVariantId": "var_linlan_adult_base",
+          "variants": [
+            {
+              "id": "var_linlan_adult_base",
+              "refKey": "var_linlan-2-base",
+              "stateKey": "base",
+              "title": "默认造型",
+              "isDefault": true
+            }
+          ],
+          "images": [
+            {
+              "id": "img_linlan_adult_1",
+              "variantId": "var_linlan_adult_base",
+              "refKey": "img_linlan_adult",
+              "mediaId": "media_linlan_adult",
+              "isPrimary": true,
+              "caption": "成年林岚正面"
+            }
+          ]
+        }
+      ],
+      "uploads": [],
+      "graphInsertable": true,
+      "shots": [
+        {
+          "input": {
+            "documentId": "doc_sb_01",
+            "documentVersion": 3,
+            "shotId": "sh_same_01",
+            "ordinal": 1,
+            "title": "镜面相遇",
+            "rawEnvelope": "duration: 6s\n---\n少年林岚 @char_linlan 隔着玻璃看向成年林岚 @char_linlan-2。对白(林岚)：“别回头。”",
+            "sourceShotBody": "少年林岚 @char_linlan 隔着玻璃看向成年林岚 @char_linlan-2。对白(林岚)：“别回头。”",
+            "sourceDuration": { "kind": "seconds", "seconds": 6 }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_01", "shotId": "sh_same_01" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 6,
+            "renderedPromptContains": [
+              "少年林岚(图1)",
+              "成年林岚(图2)",
+              "对白(林岚)：“别回头。”"
+            ],
+            "renderedPromptExcludes": [
+              "@char_linlan",
+              "@char_linlan-2",
+              "音频1"
+            ],
+            "promptMentions": [
+              { "slotKey": "slot-image-1", "token": "图1" },
+              { "slotKey": "slot-image-2", "token": "图2" }
+            ],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_linlan_young" }
+              },
+              {
+                "key": "slot-image-2",
+                "slot": "referenceImages",
+                "order": 1,
+                "source": { "type": "media_object", "mediaId": "media_linlan_adult" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_01",
+            "documentVersion": 3,
+            "shotId": "sh_same_02",
+            "ordinal": 2,
+            "title": "仅台词提及不绑定",
+            "rawEnvelope": "duration: 5s\n---\n雨夜站台空无一人，画外音提及林岚，但林岚本人不出镜。",
+            "sourceShotBody": "雨夜站台空无一人，画外音提及林岚，但林岚本人不出镜。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_01", "shotId": "sh_same_02" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "text_to_video",
+            "durationSeconds": 5,
+            "renderedPromptContains": [
+              "雨夜站台空无一人，画外音提及林岚，但林岚本人不出镜。"
+            ],
+            "renderedPromptExcludes": [
+              "图1",
+              "音频1"
+            ],
+            "promptMentions": [],
+            "mediaSlots": [],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "variant-priority-resolution",
+      "title": "变体选图优先级：显式图片 > 显式变体 > 文本状态 > 分集绑定 > 默认变体，及缺失阻塞",
+      "category": "variant_resolution",
+      "locale": "zh-Hans",
+      "description": "覆盖显式图片键、显式变体键覆盖分集绑定、分集绑定覆盖默认造型、状态替换告警、以及不存在变体导致的阻塞。",
+      "minaReference": "reference/mina/apps/api/src/modules/agent/compiler/compiler.test.ts#L403-L558; reference/mina/apps/api/src/modules/agent/compiler/shot-fidelity.test.ts#L43-L63",
+      "modelProfile": {
+        "modelKey": "volcengine:video:doubao-seedance-2-0-260128",
+        "displayName": "Seedance 2.0",
+        "defaultDurationSeconds": 5,
+        "aspectRatio": "16:9",
+        "resolution": "720p",
+        "capabilities": {
+          "maxReferenceImages": 9,
+          "maxReferenceVideos": 3,
+          "maxReferenceAudios": 3,
+          "supportsFirstFrame": true,
+          "supportsLastFrame": true,
+          "supportsReferenceImages": true,
+          "supportsReferenceVideos": true,
+          "supportsReferenceAudio": true,
+          "minDurationSeconds": 4,
+          "maxDurationSeconds": 15
+        }
+      },
+      "assets": [
+        {
+          "id": "asset_hero",
+          "type": "character",
+          "refKey": "char_hero",
+          "name": "陈尘",
+          "description": "青年侦探。",
+          "defaultVariantId": "var_hero_base_id",
+          "variants": [
+            {
+              "id": "var_hero_base_id",
+              "refKey": "var_hero-base",
+              "stateKey": "base",
+              "title": "默认造型",
+              "isDefault": true
+            },
+            {
+              "id": "var_hero_wet_id",
+              "refKey": "var_hero-wet",
+              "stateKey": "wet",
+              "title": "雨湿造型",
+              "isDefault": false,
+              "inheritsFromVariantId": "var_hero_base_id"
+            },
+            {
+              "id": "var_hero_formal_id",
+              "refKey": "var_hero-formal",
+              "stateKey": "formal",
+              "title": "礼服造型",
+              "isDefault": false,
+              "inheritsFromVariantId": "var_hero_base_id"
+            }
+          ],
+          "images": [
+            {
+              "id": "img_hero_base_id",
+              "variantId": "var_hero_base_id",
+              "refKey": "img_hero_base",
+              "mediaId": "media_hero_base",
+              "isPrimary": true
+            },
+            {
+              "id": "img_hero_wet_id",
+              "variantId": "var_hero_wet_id",
+              "refKey": "img_hero_wet",
+              "mediaId": "media_hero_wet",
+              "isPrimary": true
+            },
+            {
+              "id": "img_hero_formal_id",
+              "variantId": "var_hero_formal_id",
+              "refKey": "img_hero_formal",
+              "mediaId": "media_hero_formal",
+              "isPrimary": true
+            }
+          ]
+        }
+      ],
+      "uploads": [],
+      "graphInsertable": false,
+      "shots": [
+        {
+          "input": {
+            "documentId": "doc_sb_02",
+            "documentVersion": 1,
+            "shotId": "sh_var_01",
+            "ordinal": 1,
+            "title": "显式图片键最高优先",
+            "rawEnvelope": "duration: 5s\n---\n陈尘 @img_hero_wet 推开雨中的铁门。",
+            "sourceShotBody": "陈尘 @img_hero_wet 推开雨中的铁门。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 },
+            "episodeVariantBindings": [
+              { "assetId": "asset_hero", "variantId": "var_hero_formal_id", "segmentKey": "1-1" }
+            ]
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_02", "shotId": "sh_var_01" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "renderedPromptContains": ["陈尘(图1)推开雨中的铁门。"],
+            "renderedPromptExcludes": ["@img_hero_wet"],
+            "promptMentions": [{ "slotKey": "slot-image-1", "token": "图1" }],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_hero_wet" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_02",
+            "documentVersion": 1,
+            "shotId": "sh_var_02",
+            "ordinal": 2,
+            "title": "显式变体覆盖分集绑定并发出状态替换告警",
+            "rawEnvelope": "duration: 5s\n---\n陈尘 @var_hero-wet 走进大厅。",
+            "sourceShotBody": "陈尘 @char_hero 走进大厅。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 },
+            "episodeVariantBindings": [
+              { "assetId": "asset_hero", "variantId": "var_hero_formal_id", "shotId": "sh_var_02" }
+            ]
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_02", "shotId": "sh_var_02" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "renderedPromptContains": ["陈尘(图1)走进大厅。"],
+            "renderedPromptExcludes": ["@var_hero-wet"],
+            "promptMentions": [{ "slotKey": "slot-image-1", "token": "图1" }],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_hero_wet" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [
+              { "code": "state_substituted", "severity": "warning", "refKey": "var_hero-wet" }
+            ],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_02",
+            "documentVersion": 1,
+            "shotId": "sh_var_03",
+            "ordinal": 3,
+            "title": "分集绑定优先于默认造型",
+            "rawEnvelope": "duration: 5s\n---\n陈尘 @char_hero 整理袖口。",
+            "sourceShotBody": "陈尘 @char_hero 整理袖口。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 },
+            "episodeVariantBindings": [
+              { "assetId": "asset_hero", "variantId": "var_hero_formal_id", "segmentKey": "1-2" }
+            ]
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_02", "shotId": "sh_var_03" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "renderedPromptContains": ["陈尘(图1)整理袖口。"],
+            "renderedPromptExcludes": ["@char_hero"],
+            "promptMentions": [{ "slotKey": "slot-image-1", "token": "图1" }],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_hero_formal" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_02",
+            "documentVersion": 1,
+            "shotId": "sh_var_04",
+            "ordinal": 4,
+            "title": "无分集绑定回退默认造型，缺失变体写入阻塞",
+            "rawEnvelope": "duration: 5s\n---\n陈尘 @char_hero 回头望向旧影 @var_hero-missing。",
+            "sourceShotBody": "陈尘 @char_hero 回头望向旧影 @var_hero-missing。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_02", "shotId": "sh_var_04" },
+            "status": "blocked",
+            "insertable": false,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "renderedPromptContains": ["陈尘(图1)回头望向旧影"],
+            "renderedPromptExcludes": ["@char_hero"],
+            "promptMentions": [{ "slotKey": "slot-image-1", "token": "图1" }],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_hero_base" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [
+              { "refKey": "var_hero-missing", "reason": "unknown_reference" }
+            ],
+            "issues": [
+              { "code": "unknown_reference", "severity": "error", "refKey": "var_hero-missing" }
+            ],
+            "deterministic": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uploads-authorized-and-unauthorized",
+      "title": "上传引用仅解析授权清单内的图片与参考视频，越权与缺失上传阻塞插入",
+      "category": "uploads",
+      "locale": "en",
+      "description": "授权清单内的图片和视频上传分别进入 referenceImages 与 referenceVideos；未授权或不在清单内的 @upload_* 写入 blockedRefs 禁止插入。",
+      "minaReference": "reference/mina/apps/api/src/modules/agent/compiler/compiler.test.ts#L869-L900",
+      "modelProfile": {
+        "modelKey": "volcengine:video:doubao-seedance-2-0-260128",
+        "displayName": "Seedance 2.0",
+        "defaultDurationSeconds": 5,
+        "aspectRatio": "16:9",
+        "resolution": "720p",
+        "capabilities": {
+          "maxReferenceImages": 9,
+          "maxReferenceVideos": 3,
+          "maxReferenceAudios": 3,
+          "supportsFirstFrame": true,
+          "supportsLastFrame": true,
+          "supportsReferenceImages": true,
+          "supportsReferenceVideos": true,
+          "supportsReferenceAudio": true,
+          "minDurationSeconds": 4,
+          "maxDurationSeconds": 15
+        }
+      },
+      "assets": [],
+      "uploads": [
+        {
+          "refKey": "upload_letter",
+          "kind": "image",
+          "mediaId": "media_upload_letter",
+          "authorized": true,
+          "label": "sealed letter"
+        },
+        {
+          "refKey": "upload_ref-r1-r2",
+          "kind": "video",
+          "mediaId": "media_upload_clip",
+          "authorized": true,
+          "label": "reference camera R1-R2"
+        },
+        {
+          "refKey": "upload_private_99",
+          "kind": "image",
+          "mediaId": "media_other_scope",
+          "authorized": false,
+          "label": "other scope image"
+        }
+      ],
+      "graphInsertable": false,
+      "shots": [
+        {
+          "input": {
+            "documentId": "doc_sb_03",
+            "documentVersion": 1,
+            "shotId": "sh_up_01",
+            "ordinal": 1,
+            "title": "Authorized image and video uploads",
+            "rawEnvelope": "duration: 5s\n---\nThe courier walks to the counter, camera as in @upload_ref-r1-r2, holding @upload_letter.",
+            "sourceShotBody": "The courier walks to the counter, camera as in @upload_ref-r1-r2, holding @upload_letter.",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_03", "shotId": "sh_up_01" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "renderedPromptContains": [
+              "camera as in (reference video1)",
+              "holding (image1)"
+            ],
+            "renderedPromptExcludes": [
+              "@upload_ref-r1-r2",
+              "@upload_letter"
+            ],
+            "promptMentions": [
+              { "slotKey": "slot-video-1", "token": "video1" },
+              { "slotKey": "slot-image-1", "token": "image1" }
+            ],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_upload_letter" }
+              },
+              {
+                "key": "slot-video-1",
+                "slot": "referenceVideos",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_upload_clip" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_03",
+            "documentVersion": 1,
+            "shotId": "sh_up_02",
+            "ordinal": 2,
+            "title": "Unauthorized and unlisted uploads block plan insertion",
+            "rawEnvelope": "duration: 5s\n---\nInspect @upload_private_99 next to @upload_ghost.",
+            "sourceShotBody": "Inspect @upload_private_99 next to @upload_ghost.",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_03", "shotId": "sh_up_02" },
+            "status": "blocked",
+            "insertable": false,
+            "mode": "text_to_video",
+            "durationSeconds": 5,
+            "renderedPromptContains": ["Inspect"],
+            "renderedPromptExcludes": ["image1"],
+            "promptMentions": [],
+            "mediaSlots": [],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [
+              { "refKey": "upload_private_99", "reason": "unauthorized_upload" },
+              { "refKey": "upload_ghost", "reason": "unknown_reference" }
+            ],
+            "issues": [
+              { "code": "unauthorized_upload", "severity": "error", "refKey": "upload_private_99" },
+              { "code": "unknown_reference", "severity": "error", "refKey": "upload_ghost" }
+            ],
+            "deterministic": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "voice-binding-and-missing-voice",
+      "title": "声音引用显式绑定音频槽，无声音资产角色不自动注入音频槽",
+      "category": "voice_binding",
+      "locale": "zh-Hans",
+      "description": "显式 @voice_* 绑定到 referenceAudios 并渲染声音参考令牌；无声音资产的角色或纯对白标签不产生音频槽。",
+      "minaReference": "reference/mina/apps/api/src/modules/agent/compiler/compiler.test.ts#L748-L782; #L965-L987",
+      "modelProfile": {
+        "modelKey": "volcengine:video:doubao-seedance-2-0-260128",
+        "displayName": "Seedance 2.0",
+        "defaultDurationSeconds": 5,
+        "aspectRatio": "16:9",
+        "resolution": "720p",
+        "capabilities": {
+          "maxReferenceImages": 9,
+          "maxReferenceVideos": 3,
+          "maxReferenceAudios": 3,
+          "supportsFirstFrame": true,
+          "supportsLastFrame": true,
+          "supportsReferenceImages": true,
+          "supportsReferenceVideos": true,
+          "supportsReferenceAudio": true,
+          "minDurationSeconds": 4,
+          "maxDurationSeconds": 15
+        }
+      },
+      "assets": [
+        {
+          "id": "asset_lihua",
+          "type": "character",
+          "refKey": "char_lihua",
+          "name": "李华",
+          "description": "28岁男性，休闲装。",
+          "defaultVariantId": "var_lihua_base",
+          "voiceRefKey": "voice_c3d4",
+          "voiceMediaId": "media_voice_lihua",
+          "variants": [
+            {
+              "id": "var_lihua_base",
+              "refKey": "var_lihua-base",
+              "stateKey": "base",
+              "title": "默认造型",
+              "isDefault": true
+            }
+          ],
+          "images": [
+            {
+              "id": "img_lihua_1",
+              "variantId": "var_lihua_base",
+              "refKey": "img_a1b2",
+              "mediaId": "media_lihua",
+              "isPrimary": true
+            }
+          ]
+        },
+        {
+          "id": "asset_speaker",
+          "type": "character",
+          "refKey": "char_speaker",
+          "name": "旁白客",
+          "description": "未配置声音样本的角色。",
+          "defaultVariantId": "var_speaker_base",
+          "variants": [
+            {
+              "id": "var_speaker_base",
+              "refKey": "var_speaker-base",
+              "stateKey": "base",
+              "title": "默认造型",
+              "isDefault": true
+            }
+          ],
+          "images": [
+            {
+              "id": "img_speaker_1",
+              "variantId": "var_speaker_base",
+              "refKey": "img_speaker",
+              "mediaId": "media_speaker",
+              "isPrimary": true
+            }
+          ]
+        }
+      ],
+      "uploads": [],
+      "graphInsertable": true,
+      "shots": [
+        {
+          "input": {
+            "documentId": "doc_sb_04",
+            "documentVersion": 1,
+            "shotId": "sh_voice_01",
+            "ordinal": 1,
+            "title": "显式声音引用绑定音频1",
+            "rawEnvelope": "duration: 8s\n---\n李华 @char_lihua 举起咖啡杯。口播(李华 @voice_c3d4)：“今天准时收工。”",
+            "sourceShotBody": "李华 @char_lihua 举起咖啡杯。口播(李华 @voice_c3d4)：“今天准时收工。”",
+            "sourceDuration": { "kind": "seconds", "seconds": 8 }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_04", "shotId": "sh_voice_01" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 8,
+            "renderedPromptContains": [
+              "李华(图1)举起咖啡杯",
+              "口播(李华，声音参考音频1)"
+            ],
+            "renderedPromptExcludes": [
+              "@char_lihua",
+              "@voice_c3d4"
+            ],
+            "promptMentions": [
+              { "slotKey": "slot-image-1", "token": "图1" },
+              { "slotKey": "slot-audio-1", "token": "音频1" }
+            ],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_lihua" }
+              },
+              {
+                "key": "slot-audio-1",
+                "slot": "referenceAudios",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_voice_lihua" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_04",
+            "documentVersion": 1,
+            "shotId": "sh_voice_02",
+            "ordinal": 2,
+            "title": "无声音资产角色不注入音频槽",
+            "rawEnvelope": "duration: 5s\n---\n旁白客 @char_speaker 点头致意。对白(旁白客)：“无需配音。”",
+            "sourceShotBody": "旁白客 @char_speaker 点头致意。对白(旁白客)：“无需配音。”",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_04", "shotId": "sh_voice_02" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "renderedPromptContains": [
+              "旁白客(图1)点头致意",
+              "对白(旁白客)：“无需配音。”"
+            ],
+            "renderedPromptExcludes": [
+              "@char_speaker",
+              "音频1"
+            ],
+            "promptMentions": [
+              { "slotKey": "slot-image-1", "token": "图1" }
+            ],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_speaker" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "continuation-keyframe-and-graph-validation",
+      "title": "接续尾帧前置为图1、首帧节点与边、以及重镜号/缺前驱/接续环校验",
+      "category": "continuation_and_keyframe",
+      "locale": "zh-Hans",
+      "description": "覆盖首帧 @keyframe 节点输出、显式与隐式接续 @prev 指向前镜尾帧且位于图1、无接续时忽略孤立 @prev，以及图级重复镜号、缺失前驱与接续环拒绝用例。",
+      "minaReference": "reference/mina/apps/api/src/modules/agent/compiler/compiler.test.ts#L1315-L1375; #L1690-L1724",
+      "modelProfile": {
+        "modelKey": "volcengine:video:doubao-seedance-2-0-260128",
+        "displayName": "Seedance 2.0",
+        "defaultDurationSeconds": 5,
+        "aspectRatio": "16:9",
+        "resolution": "720p",
+        "capabilities": {
+          "maxReferenceImages": 9,
+          "maxReferenceVideos": 3,
+          "maxReferenceAudios": 3,
+          "supportsFirstFrame": true,
+          "supportsLastFrame": true,
+          "supportsReferenceImages": true,
+          "supportsReferenceVideos": true,
+          "supportsReferenceAudio": true,
+          "minDurationSeconds": 4,
+          "maxDurationSeconds": 15
+        }
+      },
+      "assets": [
+        {
+          "id": "asset_hero",
+          "type": "character",
+          "refKey": "char_hero",
+          "name": "陈尘",
+          "description": "青年侦探。",
+          "defaultVariantId": "var_hero_base",
+          "variants": [
+            {
+              "id": "var_hero_base",
+              "refKey": "var_hero-base",
+              "stateKey": "base",
+              "title": "默认造型",
+              "isDefault": true
+            }
+          ],
+          "images": [
+            {
+              "id": "img_hero_1",
+              "variantId": "var_hero_base",
+              "refKey": "img_hero",
+              "mediaId": "media_hero",
+              "isPrimary": true
+            }
+          ]
+        },
+        {
+          "id": "asset_alley",
+          "type": "scene",
+          "refKey": "scene_alley",
+          "name": "雨巷",
+          "description": "夜雨青石板巷。",
+          "defaultVariantId": "var_alley_base",
+          "variants": [
+            {
+              "id": "var_alley_base",
+              "refKey": "var_alley-base",
+              "stateKey": "base",
+              "title": "默认场景",
+              "isDefault": true
+            }
+          ],
+          "images": [
+            {
+              "id": "img_alley_1",
+              "variantId": "var_alley_base",
+              "refKey": "img_alley",
+              "mediaId": "media_alley",
+              "isPrimary": true
+            }
+          ]
+        }
+      ],
+      "uploads": [],
+      "graphInsertable": true,
+      "shots": [
+        {
+          "input": {
+            "documentId": "doc_sb_05",
+            "documentVersion": 2,
+            "shotId": "sh_cont_01",
+            "ordinal": 1,
+            "title": "首帧起幅",
+            "rawEnvelope": "duration: 5s\nkeyframe: 确立雨巷与陈尘的起始站位\n---\n@keyframe 起幅，陈尘 @char_hero 撑伞走向镜头。\n--- keyframe ---\n第 0 秒全景：雨巷 @scene_alley 深处，陈尘 @char_hero 站在路灯下。",
+            "sourceShotBody": "雨巷 @scene_alley 深处，陈尘 @char_hero 撑伞走向镜头。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 },
+            "keyframe": {
+              "reason": "确立雨巷与陈尘的起始站位",
+              "prompt": "第 0 秒全景：雨巷 @scene_alley 深处，陈尘 @char_hero 站在路灯下。"
+            }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_05", "shotId": "sh_cont_01" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "renderedPromptContains": [
+              "(图1)起幅，陈尘(图2)撑伞走向镜头。"
+            ],
+            "renderedPromptExcludes": [
+              "@keyframe",
+              "@char_hero",
+              "第 0 秒全景"
+            ],
+            "promptMentions": [
+              { "slotKey": "slot-image-1", "token": "图1" },
+              { "slotKey": "slot-image-2", "token": "图2" }
+            ],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "plan_node_output", "nodeKey": "sh_cont_01-keyframe" }
+              },
+              {
+                "key": "slot-image-2",
+                "slot": "referenceImages",
+                "order": 1,
+                "source": { "type": "media_object", "mediaId": "media_hero" }
+              }
+            ],
+            "keyframeNode": {
+              "key": "sh_cont_01-keyframe",
+              "mediaSlots": [
+                {
+                  "key": "slot-image-1",
+                  "slot": "inputImages",
+                  "order": 0,
+                  "source": { "type": "media_object", "mediaId": "media_alley" }
+                },
+                {
+                  "key": "slot-image-2",
+                  "slot": "inputImages",
+                  "order": 1,
+                  "source": { "type": "media_object", "mediaId": "media_hero" }
+                }
+              ],
+              "renderedPromptContains": [
+                "雨巷(图1)深处，陈尘(图2)站在路灯下。"
+              ],
+              "renderedPromptExcludes": [
+                "@scene_alley",
+                "@char_hero"
+              ]
+            },
+            "edges": [
+              { "fromNodeKey": "sh_cont_01-keyframe", "toNodeKey": "sh_cont_01-video" }
+            ],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_05",
+            "documentVersion": 2,
+            "shotId": "sh_cont_02",
+            "ordinal": 2,
+            "title": "显式接续前镜尾帧",
+            "rawEnvelope": "duration: 5s\n---\n@prev 里的陈尘 @char_hero 继续往前走。",
+            "sourceShotBody": "@prev 里的陈尘 @char_hero 继续往前走。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 },
+            "continuesFromShotId": "sh_cont_01"
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_05", "shotId": "sh_cont_02" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "continuesFromShotId": "sh_cont_01",
+            "renderedPromptContains": [
+              "(图1)里的陈尘(图2)继续往前走。"
+            ],
+            "renderedPromptExcludes": [
+              "@prev",
+              "@char_hero"
+            ],
+            "promptMentions": [
+              { "slotKey": "slot-image-1", "token": "图1" },
+              { "slotKey": "slot-image-2", "token": "图2" }
+            ],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "shot_output", "shotId": "sh_cont_01", "role": "last_frame" }
+              },
+              {
+                "key": "slot-image-2",
+                "slot": "referenceImages",
+                "order": 1,
+                "source": { "type": "media_object", "mediaId": "media_hero" }
+              }
+            ],
+            "edges": [
+              { "fromNodeKey": "sh_cont_01-video", "toNodeKey": "sh_cont_02-video" }
+            ],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_05",
+            "documentVersion": 2,
+            "shotId": "sh_cont_03",
+            "ordinal": 3,
+            "title": "隐式接续自动前置尾帧并补说明",
+            "rawEnvelope": "duration: 5s\n---\n陈尘 @char_hero 转身停在巷口。",
+            "sourceShotBody": "陈尘 @char_hero 转身停在巷口。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 },
+            "continuesFromShotId": "sh_cont_02"
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_05", "shotId": "sh_cont_03" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "continuesFromShotId": "sh_cont_02",
+            "renderedPromptContains": [
+              "上一镜的最后一帧",
+              "陈尘(图2)转身停在巷口。"
+            ],
+            "renderedPromptExcludes": [
+              "@char_hero"
+            ],
+            "promptMentions": [
+              { "slotKey": "slot-image-1", "token": "图1" },
+              { "slotKey": "slot-image-2", "token": "图2" }
+            ],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "shot_output", "shotId": "sh_cont_02", "role": "last_frame" }
+              },
+              {
+                "key": "slot-image-2",
+                "slot": "referenceImages",
+                "order": 1,
+                "source": { "type": "media_object", "mediaId": "media_hero" }
+              }
+            ],
+            "edges": [
+              { "fromNodeKey": "sh_cont_02-video", "toNodeKey": "sh_cont_03-video" }
+            ],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        },
+        {
+          "input": {
+            "documentId": "doc_sb_05",
+            "documentVersion": 2,
+            "shotId": "sh_cont_04",
+            "ordinal": 4,
+            "title": "未声明接续时孤立 @prev 不生成尾帧槽位",
+            "rawEnvelope": "duration: 5s\n---\n@prev 陈尘 @char_hero 走进室内。",
+            "sourceShotBody": "@prev 陈尘 @char_hero 走进室内。",
+            "sourceDuration": { "kind": "seconds", "seconds": 5 }
+          },
+          "expected": {
+            "identity": { "documentId": "doc_sb_05", "shotId": "sh_cont_04" },
+            "status": "planned",
+            "insertable": true,
+            "mode": "reference_images",
+            "durationSeconds": 5,
+            "renderedPromptContains": [
+              "陈尘(图1)走进室内。"
+            ],
+            "renderedPromptExcludes": [
+              "@prev",
+              "@char_hero"
+            ],
+            "promptMentions": [
+              { "slotKey": "slot-image-1", "token": "图1" }
+            ],
+            "mediaSlots": [
+              {
+                "key": "slot-image-1",
+                "slot": "referenceImages",
+                "order": 0,
+                "source": { "type": "media_object", "mediaId": "media_hero" }
+              }
+            ],
+            "edges": [],
+            "adjustments": [],
+            "blockedRefs": [],
+            "issues": [],
+            "deterministic": true
+          }
+        }
+      ],
+      "graphValidationCases": [
+        {
+          "id": "reject-duplicate-shot-id",
+          "description": "同一分镜文档内出现重复镜号时必须拒绝编译。",
+          "shots": [
+            { "shotId": "sh_dup", "ordinal": 1 },
+            { "shotId": "sh_dup", "ordinal": 2 }
+          ],
+          "expectedErrorCode": "duplicate_shot_id",
+          "expectedOffendingShotIds": ["sh_dup"]
+        },
+        {
+          "id": "reject-missing-predecessor",
+          "description": "接续引用指向不存在的前驱镜号时必须拒绝编译。",
+          "shots": [
+            { "shotId": "sh_01", "ordinal": 1, "continuesFromShotId": "sh_missing" }
+          ],
+          "expectedErrorCode": "missing_predecessor_shot",
+          "expectedOffendingShotIds": ["sh_01", "sh_missing"]
+        },
+        {
+          "id": "reject-continuation-cycle",
+          "description": "接续关系形成有向环时必须拒绝编译。",
+          "shots": [
+            { "shotId": "sh_a", "ordinal": 1, "continuesFromShotId": "sh_b" },
+            { "shotId": "sh_b", "ordinal": 2, "continuesFromShotId": "sh_a" }
+          ],
+          "expectedErrorCode": "continuation_cycle",
+          "expectedOffendingShotIds": ["sh_a", "sh_b"]
+        }
+      ]
+    }
+  ]
+}
