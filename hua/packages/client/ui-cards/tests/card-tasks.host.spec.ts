@@ -1,8 +1,10 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ModelKeySchema } from '@hua/contracts'
-import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { DocumentError, newDocumentId } from '@hua/documents'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId } from '@hua/ids'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
+import { AssetError, newAssetId, newAssetImageId, newVariantId, type AssetDetail, type AssetScope } from '@hua/story-assets'
 import { CardTasksRemote } from '../src/index.ts'
 
 function createTask(overrides: Partial<GenTask> = {}): GenTask {
@@ -154,5 +156,118 @@ describe('CardTasksRemote', () => {
     controller.abort()
     const end = await stream.next()
     expect(end.done).toBe(true)
+  })
+
+  it('resolves live story assets across canvas and project scopes and returns null when deleted', () => {
+    const { ctx, remote, urlFor } = setup()
+    const projectId = newProjectId()
+    const canvasId = newCanvasId()
+    const assetId = newAssetId()
+    const variantId = newVariantId()
+    const primaryMediaId = newMediaObjectId()
+    const attachedMediaId = newMediaObjectId()
+    const scope: AssetScope = { kind: 'project', id: projectId }
+    const detail: AssetDetail = {
+      id: assetId,
+      scope,
+      type: 'character',
+      refKey: '@char_lin',
+      name: 'Lin',
+      description: null,
+      voiceMediaId: null,
+      defaultVariantId: variantId,
+      origin: { author: 'agent' },
+      variants: [{ id: variantId, assetId, stateKey: 'base', title: 'Base', refKey: '@var_lin_base' }],
+      images: [{
+        id: newAssetImageId(),
+        assetId,
+        variantId,
+        mediaId: primaryMediaId,
+        refKey: '@img_lin_1',
+        caption: null,
+        isPrimary: true,
+      }],
+    }
+    let deleted = false
+    ctx.provide('canvas', {
+      list: () => [
+        { id: canvasId, projectId, title: 'Main', updatedAt: 1 },
+        { id: newCanvasId(), projectId, title: 'Sibling', updatedAt: 2 },
+      ],
+    })
+    ctx.provide('storyAssets', {
+      resolveRef: (s: AssetScope, ref: string) => (
+        !deleted && s.kind === 'project' && s.id === projectId && ref === '@char_lin'
+          ? { kind: 'asset', assetId, refKey: '@char_lin' }
+          : undefined
+      ),
+      get: (id: string) => {
+        if (deleted || id !== assetId) throw new AssetError('HUA_ASSET_NOT_FOUND')
+        return detail
+      },
+    })
+
+    expect(remote.getAsset({ ref: '@char_lin' })).toEqual({
+      assetId,
+      scope,
+      ref: '@char_lin',
+      name: 'Lin',
+      type: 'character',
+      media: {
+        id: primaryMediaId,
+        thumbUrl: `/hua/media/${primaryMediaId}?v=thumb&rev=1`,
+        fullUrl: `/hua/media/${primaryMediaId}`,
+      },
+    })
+    expect(remote.getAsset({ ref: '@char_lin', mediaId: attachedMediaId })).toMatchObject({
+      assetId,
+      media: {
+        id: attachedMediaId,
+        thumbUrl: `/hua/media/${attachedMediaId}?v=thumb&rev=1`,
+        fullUrl: `/hua/media/${attachedMediaId}`,
+      },
+    })
+    expect(urlFor).toHaveBeenCalledWith(primaryMediaId, 'thumb')
+    expect(urlFor).toHaveBeenCalledWith(attachedMediaId, 'thumb')
+
+    deleted = true
+    expect(remote.getAsset({ ref: '@char_lin' })).toBeNull()
+    expect(remote.getAsset({ ref: '   ' })).toBeNull()
+  })
+
+  it('reads live document metadata without transferring body text and returns null when deleted', () => {
+    const { ctx, remote } = setup()
+    const documentId = newDocumentId()
+    const canvasId = newCanvasId()
+    const scope = { kind: 'canvas' as const, id: canvasId }
+    let deleted = false
+    const read = vi.fn((id: string, options?: { range?: { from: number; to: number } }) => {
+      if (deleted || id !== documentId) throw new DocumentError('HUA_DOC_NOT_FOUND')
+      expect(options).toEqual({ range: { from: 0, to: 0 } })
+      return {
+        document: {
+          id: documentId,
+          scope,
+          kind: 'script' as const,
+          title: 'Episode 1',
+          currentVersion: 3,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      }
+    })
+    ctx.provide('documents', { read })
+
+    expect(remote.getDocument(documentId)).toEqual({
+      documentId,
+      scope,
+      kind: 'script',
+      title: 'Episode 1',
+      currentVersion: 3,
+    })
+
+    deleted = true
+    expect(remote.getDocument(documentId)).toBeNull()
+    expect(remote.getDocument('not-a-uuid' as typeof documentId)).toBeNull()
   })
 })

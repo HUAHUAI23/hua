@@ -1,5 +1,7 @@
 import type { GenTaskStatus } from '@hua/contracts'
+import type { DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
 import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
+import type { AssetId, AssetScope, AssetType } from '@hua/story-assets/types'
 
 /** Billing source shown on generation task cards. */
 export type CardTaskSource = 'byok' | 'cloud'
@@ -31,4 +33,43 @@ export interface CardTaskSnapshot {
   readonly errorCode?: string
   readonly source?: CardTaskSource
   readonly media: readonly CardTaskMedia[]
+}
+
+/** Lookup request identifying a story asset referenced by a tool card. */
+export interface CardAssetTarget {
+  readonly ref: string
+  readonly mediaId?: MediaObjectId
+}
+
+/** Live story asset summary and optional thumbnail URLs derived on the Host. */
+export interface CardAssetSnapshot {
+  readonly assetId: AssetId
+  readonly scope: AssetScope
+  readonly ref: string
+  readonly name: string
+  readonly type: AssetType
+  readonly media?: CardTaskMedia
+}
+
+/** Live document metadata summary derived on the Host without transferring body text. */
+export interface CardDocumentSnapshot {
+  readonly documentId: DocumentId
+  readonly scope: DocumentScope
+  readonly kind: DocumentKind
+  readonly title: string
+  readonly currentVersion: number
+}
+
+/** Verified destination emitted when opening a story asset from a tool card. */
+export interface AssetNavigateTarget {
+  readonly assetId: AssetId
+  readonly scope: AssetScope
+  readonly ref: string
+}
+
+/** Verified destination emitted when opening a document in the editor from a tool card. */
+export interface DocumentNavigateTarget {
+  readonly documentId: DocumentId
+  readonly scope: DocumentScope
+  readonly version?: number
 }

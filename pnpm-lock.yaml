@@ -1456,6 +1456,9 @@ importers:
       '@hua/documents':
         specifier: workspace:~
         version: link:../../packages/content/documents
+      '@hua/facts':
+        specifier: workspace:~
+        version: link:../../packages/agent/facts
       '@hua/ffmpeg':
         specifier: workspace:^
         version: link:../../packages/media/ffmpeg
@@ -1465,9 +1468,6 @@ importers:
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../packages/generation/gen-tasks
-      '@hua/facts':
-        specifier: workspace:~
-        version: link:../../packages/agent/facts
       '@hua/generation':
         specifier: workspace:~
         version: link:../../packages/generation/generation
@@ -2349,6 +2349,9 @@ importers:
 
   hua/packages/client/ui-cards:
     dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../../packages/util/brand
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
@@ -2361,6 +2364,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
@@ -2370,6 +2376,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../content/story-assets
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../../agent/tool-canvas
@@ -2398,6 +2407,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-conversation':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-conversation
+      '@deepseek-ai/dsh-client-ui-layout':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-layout
       '@deepseek-ai/dsh-client-ui-renderer':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-renderer

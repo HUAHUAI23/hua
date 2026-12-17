@@ -1,8 +1,11 @@
+import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   CanvasIdSchema, GenTaskIdSchema, GenTaskStatusSchema, MediaObjectIdSchema, NodeIdSchema,
   type GenTaskStatus,
 } from '@hua/contracts'
-import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
+import type { BasisRef, DocumentId, DocumentKind } from '@hua/documents/types'
+import { isUuidV7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
+import type { AssetType } from '@hua/story-assets/types'
 import {
   readCanvasNodesAddedPresentation, readCanvasReadPresentation, readCanvasUpdateNodePresentation,
 } from '@hua/tool-canvas/types'
@@ -84,6 +87,121 @@ export function readGenerateImagePresentation(value: unknown): GenerateImagePres
   }
 }
 
+/** Versioned display projection for an asset_upsert or asset_attach_image tool result. */
+export type AssetChangedPresentation =
+  | {
+      readonly schema: 'hua.asset.changed.v1'
+      readonly version: 1
+      readonly action: 'upsert'
+      readonly ref: string
+      readonly name: string
+      readonly type: AssetType
+      readonly mediaId?: MediaObjectId
+    }
+  | {
+      readonly schema: 'hua.asset.changed.v1'
+      readonly version: 1
+      readonly action: 'attach_image'
+      readonly ref: string
+      readonly assetRef: string
+      readonly mediaId: MediaObjectId
+      readonly name?: string
+      readonly type?: AssetType
+    }
+
+/** Versioned display projection for a doc_create or doc_save tool result. */
+export interface DocumentChangedPresentation {
+  readonly schema: 'hua.document.changed.v1'
+  readonly version: 1
+  readonly action: 'created' | 'saved'
+  readonly documentId: DocumentId
+  readonly documentVersion: number
+  readonly basisRefs: readonly BasisRef[]
+  readonly title?: string
+  readonly kind?: DocumentKind
+}
+
+/**
+ * Read a versioned story-asset change result from direct metadata or a tool event envelope.
+ * @param value - raw tool result metadata recorded in the Session.
+ * @returns Parsed v1 presentation payload, or null when missing or invalid.
+ */
+export function readAssetChangedPresentation(value: unknown): AssetChangedPresentation | null {
+  if (!isRecord(value)) return null
+  const raw = 'presentationMeta' in value ? value.presentationMeta : value
+  if (!isRecord(raw) || raw.schema !== 'hua.asset.changed.v1' || raw.version !== 1) return null
+  if (raw.action === 'upsert') {
+    if (!isNonEmptyString(raw.ref) || !isNonEmptyString(raw.name) || !isAssetType(raw.type)) return null
+    let mediaId: MediaObjectId | undefined
+    if (raw.mediaId !== undefined) {
+      const parsed = MediaObjectIdSchema.safeParse(raw.mediaId)
+      if (!parsed.success) return null
+      mediaId = parsed.data
+    }
+    return {
+      schema: 'hua.asset.changed.v1',
+      version: 1,
+      action: 'upsert',
+      ref: raw.ref,
+      name: raw.name,
+      type: raw.type,
+      ...(mediaId === undefined ? {} : { mediaId }),
+    }
+  }
+  if (raw.action === 'attach_image') {
+    if (!isNonEmptyString(raw.ref) || !isNonEmptyString(raw.assetRef)) return null
+    const parsedMedia = MediaObjectIdSchema.safeParse(raw.mediaId)
+    if (!parsedMedia.success) return null
+    if (raw.name !== undefined && !isNonEmptyString(raw.name)) return null
+    if (raw.type !== undefined && !isAssetType(raw.type)) return null
+    return {
+      schema: 'hua.asset.changed.v1',
+      version: 1,
+      action: 'attach_image',
+      ref: raw.ref,
+      assetRef: raw.assetRef,
+      mediaId: parsedMedia.data,
+      ...(raw.name === undefined ? {} : { name: raw.name }),
+      ...(raw.type === undefined ? {} : { type: raw.type }),
+    }
+  }
+  return null
+}
+
+/**
+ * Read a versioned document change result from direct metadata or a tool event envelope.
+ * @param value - raw tool result metadata recorded in the Session.
+ * @returns Parsed v1 presentation payload, or null when missing or invalid.
+ */
+export function readDocumentChangedPresentation(value: unknown): DocumentChangedPresentation | null {
+  if (!isRecord(value)) return null
+  const raw = 'presentationMeta' in value ? value.presentationMeta : value
+  if (!isRecord(raw) || raw.schema !== 'hua.document.changed.v1' || raw.version !== 1) return null
+  if (raw.action !== 'created' && raw.action !== 'saved') return null
+  if (typeof raw.documentId !== 'string' || !isUuidV7(raw.documentId)) return null
+  if (!isPositiveInteger(raw.documentVersion)) return null
+  if (!Array.isArray(raw.basisRefs)) return null
+  const basisRefs: BasisRef[] = []
+  for (const entry of raw.basisRefs) {
+    if (!isRecord(entry) || typeof entry.documentId !== 'string' || !isUuidV7(entry.documentId) || !isPositiveInteger(entry.version)) {
+      return null
+    }
+    basisRefs.push({ documentId: brandString<DocumentId>(entry.documentId), version: entry.version })
+  }
+  if (raw.title !== undefined && !isNonEmptyString(raw.title)) return null
+  if (raw.kind !== undefined && !isDocumentKind(raw.kind)) return null
+  return {
+    schema: 'hua.document.changed.v1',
+    version: 1,
+    action: raw.action,
+    documentId: brandString<DocumentId>(raw.documentId),
+    documentVersion: raw.documentVersion,
+    basisRefs,
+    ...(raw.title === undefined ? {} : { title: raw.title }),
+    ...(raw.kind === undefined ? {} : { kind: raw.kind }),
+  }
+}
+
 /**
  * Only the producing tool may claim a versioned result. Invalid JSON values fall through.
  * @param tool - recorded tool name.
@@ -96,6 +214,22 @@ export function routeCanvasCard(tool: string, value: unknown) {
     case 'canvas_update_node': return readCanvasUpdateNodePresentation(value)
     case 'canvas_read': return readCanvasReadPresentation(value)
     case 'generate_image': return readGenerateImagePresentation(value)
+    case 'asset_upsert': {
+      const parsed = readAssetChangedPresentation(value)
+      return parsed?.action === 'upsert' ? parsed : null
+    }
+    case 'asset_attach_image': {
+      const parsed = readAssetChangedPresentation(value)
+      return parsed?.action === 'attach_image' ? parsed : null
+    }
+    case 'doc_create': {
+      const parsed = readDocumentChangedPresentation(value)
+      return parsed?.action === 'created' ? parsed : null
+    }
+    case 'doc_save': {
+      const parsed = readDocumentChangedPresentation(value)
+      return parsed?.action === 'saved' ? parsed : null
+    }
     default: return null
   }
 }
@@ -106,6 +240,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
 function isNonnegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+function isAssetType(value: unknown): value is AssetType {
+  return value === 'character' || value === 'scene' || value === 'prop'
+}
+
+function isDocumentKind(value: unknown): value is DocumentKind {
+  return value === 'script' || value === 'storyboard' || value === 'text'
 }
