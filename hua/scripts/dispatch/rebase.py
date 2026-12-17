@@ -29,6 +29,16 @@ def needs_rebase(pr):
     return read(record_path(pr), {}).get("failed") == pr["headRefOid"]
 
 
+def compare_main(pr):
+    head = pr["headRefOid"]
+    return gh("api", f"repos/{{owner}}/{{repo}}/compare/main...{head}?per_page=1")
+
+
+def behind_main(pr, comparison):
+    # 未启用严格分支保护时，落后的 PR 也可能显示 CLEAN 或 UNSTABLE。
+    return pr["mergeStateStatus"] == "BEHIND" or comparison.get("behind_by", 0) > 0
+
+
 def request_fix(pr, engineer):
     number = pr["number"]
     head = pr["headRefOid"]
@@ -60,10 +70,9 @@ def ready(pr, reviewer, engineer):
             request_fix(pr, engineer)
         return False
 
-    # 未启用严格分支保护时，落后的 PR 也可能显示 CLEAN 或 UNSTABLE。
     head = pr["headRefOid"]
-    comparison = gh("api", f"repos/{{owner}}/{{repo}}/compare/main...{head}?per_page=1")
-    if pr["mergeStateStatus"] != "BEHIND" and not comparison.get("behind_by"):
+    comparison = compare_main(pr)
+    if not behind_main(pr, comparison):
         return comparison.get("behind_by") == 0 and comparison.get("status") == "ahead"
 
     if dry_run:

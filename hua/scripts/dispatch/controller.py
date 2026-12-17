@@ -12,11 +12,12 @@ import traceback
 from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, limits, new_task,
                     next_stage, priority, ready, retry)
-from rebase import needs_rebase
+from rebase import behind_main, compare_main, needs_rebase
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
 HEALTH = STATE / "health.json"
-PR_FIELDS = "number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup"
+PR_FIELDS = ("number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup,"
+             "baseRefName,mergeStateStatus")
 
 
 def alert(key, text):
@@ -104,6 +105,16 @@ def failed_checks(pr):
             if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
 
 
+def checks_need_fix(pr, vote):
+    failures = failed_checks(pr)
+    if not failures:
+        return False
+    # 签名失败会阻止自动变基，仍需作者处理。已批准的旧基线先交给 auto-merge。
+    if "commit-check" in failures or vote != "approve" or pr["baseRefName"] != "main":
+        return True
+    return not behind_main(pr, compare_main(pr))
+
+
 def recorded_branch(issue):
     """只认当前任务的分支，避免把正文或评论引用的其他任务当作续做目标。"""
     task = re.match(r"\[([^\]]+)\]", issue["title"])
@@ -140,7 +151,7 @@ def stage(job, issue, pr):
         return
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
-    if vote == "changes" or failed_checks(pr) or needs_rebase(pr):
+    if vote == "changes" or needs_rebase(pr) or checks_need_fix(pr, vote):
         slot = branch_slot(issue, pr["headRefName"], job)
         if not slot:
             return

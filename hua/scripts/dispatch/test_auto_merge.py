@@ -32,12 +32,13 @@ case "$1 $2" in
   "repo view") echo local/test ;;
   "pr list") echo 51; echo 52 ;;
   "pr view") jq --argjson n "$3" '.number=$n' "$HOME/pr.json" ;;
-  "api "*/status) echo success ;;
+  "api "*/status) echo "${GATE:-success}" ;;
   "api "*/check-runs*)
     if [[ "$2" == */commits/"${WAIT_SHA:-none}"/check-runs* ]]; then
       echo '{"check_runs":[{"name":"commit-check","conclusion":"success"}]}'
     else
-      echo '{"check_runs":[{"name":"commit-check","conclusion":"success"},{"name":"ci","status":"completed","conclusion":"success"}]}'
+      jq -n --arg signature "${SIGNATURE:-success}" --arg ci "${SUMMARY:-success}" \
+        '{check_runs:[{name:"commit-check",conclusion:$signature},{name:"ci",status:"completed",conclusion:$ci}]}'
     fi ;;
   "api "*/compare/main...*) cat "$HOME/comparison.json" ;;
   "api "*/git/commits/*) git show -s --format='{"tree":{"sha":"%T"}}' "${2##*/}" ;;
@@ -93,13 +94,33 @@ esac
         self.assertEqual(self.cycle(DRY_RUN="1"), "")
         self.assertEqual(self.cycle(), "pr update-branch 51 --rebase\n")
 
+    def test_failed_ci_waits_for_rebase_only_while_behind(self):
+        self.enterContext(patch("controller.set_label"))
+        self.behind()
+        self.pr.update(state="OPEN", headRefName="e1/TEST",
+                       statusCheckRollup=[dict(name="ci", conclusion="FAILURE")])
+        issue = dict(number=42, labels={"in-review"}, body="")
+        job = new_task(issue, "E1", "codex", "E2-test")
+        with patch("rebase.gh", return_value=self.comparison):
+            for status in ("BEHIND", "UNSTABLE"):
+                self.pr["mergeStateStatus"] = status
+                stage(job, issue, self.pr)
+                self.assertEqual(job["state"], "waiting")
+        self.pr["mergeStateStatus"] = "CLEAN"
+        with patch("rebase.gh", return_value=dict(status="ahead", behind_by=0)):
+            stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+
     def test_rebase_waits_for_new_summary_and_preserves_only_reviewed_tree(self):
         self.behind()
-        self.assertEqual(self.cycle(), "pr update-branch 51 --rebase\n")
+        self.assertEqual(self.cycle(SUMMARY="failure"), "pr update-branch 51 --rebase\n")
         head = self.git("rev-parse", "HEAD")
         self.assertNotEqual(head, self.pr["headRefOid"])
         self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")])
         self.comparison = dict(status="ahead", behind_by=0)
+        self.assertEqual(self.cycle(SIGNATURE="failure"), "")
+        self.assertEqual(self.cycle(GATE="failure"), "")
+        self.assertEqual(self.cycle(SUMMARY="failure"), "")
         self.assertEqual(self.cycle(WAIT_SHA=head), "")
         with patch("rebase.gh", return_value={"tree": {"sha": self.git("rev-parse", "HEAD^{tree}")}}):
             self.assertEqual(decision(self.pr, "E2-test"), "approve")

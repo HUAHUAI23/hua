@@ -44,6 +44,8 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
   runs=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" 2>/dev/null) || continue
   latest() { jq -r --arg n "$1" '[.check_runs[] | select(.name == $n)] | sort_by(.started_at) | last | if . == null then "" else (.conclusion // .status) end' <<<"$runs"; }
   [ "$(latest commit-check)" = success ] || continue
+  # 旧基线的构建失败不能阻止变基。更新后由下一轮重新查询新提交的全部检查。
+  check_base || continue
   # 旧工作流的汇总可能延迟启动。只认最新构建所属的检查套件，同套件重跑时还要排除上次汇总。
   jq -e '
     def checks($name): [.check_runs[] | select(.name == $name and .conclusion != "skipped")];
@@ -59,7 +61,6 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
        end)
   ' <<<"$runs" >/dev/null || continue
 
-  check_base || continue
   title=$(jq -r .title <<<"$pr")
   body=$(printf 'Task: %s\nEngineer: %s\nReviewed-by: %s' "$task" "$engineer" "$reviewer")
   if [ "$dry_run" = 1 ]; then echo "可合并 #$n $title"; continue; fi
