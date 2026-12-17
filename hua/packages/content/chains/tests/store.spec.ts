@@ -8,7 +8,8 @@ import { ModelKeySchema, PlanGraphSchema, ShotIdSchema } from '@hua/contracts'
 import { newDocumentId } from '@hua/documents'
 import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { newAssetId } from '@hua/story-assets'
-import { newCanvasId, uuidv7, type ProjectId } from '@hua/ids'
+import { newStyleProfileId } from '@hua/style-profiles'
+import { newCanvasId, newMediaObjectId, newNodeId, uuidv7, type ProjectId } from '@hua/ids'
 import { expect, it, onTestFinished } from 'vitest'
 
 const scope = { kind: 'canvas', id: newCanvasId() } as const
@@ -246,4 +247,72 @@ it('只读报告可跨调用查询，禁止申请写入', () => {
   store.settle(id, report)
   expect(store.outcome(id)).toMatchObject(report)
   expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_FORBIDDEN')
+})
+
+it('风格候选与档案修订回执可重放', () => {
+  const { store } = setup()
+  const style: ChainRequest<'style'> = {
+    ...request, chain: 'style', intent: { description: '暮色', current: { id: newStyleProfileId(), rev: 2 } },
+  }
+  const profile = { summary: '暮色', image: { prompt: '低光' }, video: { prompt: '推镜' } }
+  const result = { ...compiled, candidate: { chain: 'style', profile } } as const
+  const { run: { id } } = store.reserve({ ...input, request: style }, sessionId, 'CNY')
+  store.settle(id, result)
+  const intent = store.beginApplication(id, all, input.initiator)
+  if (intent.state !== 'pending') throw new Error('缺少风格占位')
+  const receipt = { kind: 'style', runId: id, id: style.intent.current!.id, rev: 3 } as const
+  expect(() => store.commitApplication(intent.id, { ...receipt, id: newStyleProfileId() })).toThrow('HUA_CHAIN_OUTPUT_INVALID')
+  store.commitApplication(intent.id, receipt)
+  expect(store.outcome(id)).toEqual({ ...result, runId: id, receipts: [receipt] })
+})
+
+it('分镜候选保留文档版本、镜号和依据', () => {
+  const { store } = setup()
+  const board: ChainRequest<'storyboard'> = {
+    ...request, chain: 'storyboard', intent: { script: storyboard, assets: {}, target: request.intent.target },
+  }
+  const candidate = {
+    chain: 'storyboard', content: '清晨', basisRefs: [storyboard],
+    shots: shotIds.map(shotId => ({ shotId, body: '湖面', durationSeconds: 4 })),
+  } as const
+  const { run: { id } } = store.reserve({ ...input, request: board }, sessionId, 'CNY')
+  store.settle(id, { ...compiled, candidate })
+  expect(store.outcome(id)).toMatchObject({ candidate })
+})
+
+it('看片的媒体区间和逐段观察按原顺序返回', () => {
+  const { store } = setup()
+  const mediaId = newMediaObjectId()
+  const segments = [1000, 0].map(fromMs => ({ mediaId, fromMs, toMs: fromMs + 1000 }))
+  const watch: ChainRequest<'watch'> = { ...request, chain: 'watch', intent: { segments } }
+  const observations = segments.map(segment => ({
+    ...segment, observation: '晨雾', matches: [], differences: [], unknowns: [],
+  }))
+  const { run: { id } } = store.reserve({ ...input, request: watch }, sessionId, 'CNY')
+  store.settle(id, { ...compiled, candidate: { chain: 'watch', observations } })
+  expect(store.outcome(id)).toMatchObject({ candidate: { chain: 'watch', observations } })
+  expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_FORBIDDEN')
+})
+
+it('可插入计划保留节点映射、跳过原因和孤儿节点', () => {
+  const { store } = setup()
+  const value = { ...compile, intent: { ...compile.intent, shotIds: shotIds.slice(0, 1) } }
+  const { run: { id } } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  const item = graph.items[0]!
+  const candidate = { chain: 'shots_compile' as const, graph: { items: [item] } }
+  store.settle(id, { ...compiled, candidate }, 'v1')
+  const intent = store.beginApplication(id, all, input.initiator)
+  if (intent.state !== 'pending') throw new Error('缺少计划占位')
+  const result = {
+    canvasId: scope.id, seq: 1, orphanNodeIds: [newNodeId()],
+    items: [{
+      identity: item.identity, inputFingerprint: item.inputFingerprint,
+      nodes: item.nodes.map(({ key }) => ({
+        key, action: 'skipped' as const, nodeId: newNodeId(), staleOutput: true, skipReason: 'prompt_edited' as const,
+      })),
+    }],
+  }
+  const receipt = { kind: 'plan', runId: id, result } as const
+  store.commitApplication(intent.id, receipt)
+  expect(store.outcome(id)).toMatchObject({ candidate, receipts: [receipt] })
 })
