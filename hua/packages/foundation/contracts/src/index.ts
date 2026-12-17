@@ -7,6 +7,7 @@
 
 export * from './canvas.ts'
 export * from './ids.ts'
+export * from './plan-graph.ts'
 export * from './plan-item.ts'
 export * from './reference.ts'
 export * from './tasks.ts'

@@ -1,6 +1,8 @@
 import { newMediaObjectId, uuidv7 } from '@hua/ids'
 import { describe, expect, it } from 'vitest'
-import { isPlanItemBlocked, planItemIdentityKey, PlanItemSchema, PlanNodeSchema } from '../src/index.ts'
+import {
+  InsertablePlanGraphSchema, isPlanItemBlocked, PlanGraphSchema, planItemIdentityKey, PlanItemSchema, PlanNodeSchema,
+} from '../src/index.ts'
 
 const identity = { kind: 'shot', documentId: uuidv7(), shotId: 's01' }
 const binding = {
@@ -23,6 +25,18 @@ const firstFrame = { kind: 'media', source: keyframe.key, target: video.key, tar
 const shot = {
   identity, inputFingerprint: 'a'.repeat(64), group: { containerType: 'flow_group', title: '车站' },
   nodes: [keyframe, video], edges: [firstFrame], report,
+}
+const nextVideo = {
+  ...video, key: 's02-video', title: '开车', prompt: '汽车开走',
+  bindings: [
+    { ...binding, slot: 'referenceAudios', refKeys: ['voice_lin'], mediaObjectId: newMediaObjectId() },
+    { ...binding, slot: 'referenceVideos', refKeys: ['upload_1'], mediaObjectId: newMediaObjectId() },
+  ],
+}
+const continuation = { kind: 'continuation', source: video.key, target: nextVideo.key }
+const second = {
+  identity: { ...identity, shotId: 's02' }, inputFingerprint: 'b'.repeat(64),
+  nodes: [nextVideo], edges: [continuation], report,
 }
 
 describe('shot compilation', () => {
@@ -61,5 +75,70 @@ describe('shot compilation', () => {
     [binding, { ...binding, order: 1, mediaObjectId: newMediaObjectId() }],
   ].map(bindings => ({ bindings })))('rejects invalid or duplicate bindings $bindings', ({ bindings }) => {
     expect(PlanNodeSchema.safeParse({ ...keyframe, bindings }).success).toBe(false)
+  })
+})
+
+describe('plan graph', () => {
+  it('round-trips a grouped keyframe and a continuation with voice and video references', () => {
+    const graph = { items: [shot, second] }
+    const parsed = PlanGraphSchema.parse(graph)
+    expect(parsed).toEqual(graph)
+    expect(InsertablePlanGraphSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed)
+  })
+
+  it('scopes shot numbers to documents while keeping node keys unique across the graph', () => {
+    const other = { ...second, identity: { ...identity, documentId: uuidv7() }, edges: [] }
+    expect(PlanGraphSchema.parse({ items: [shot, other] }).items).toHaveLength(2)
+    const duplicate = PlanGraphSchema.safeParse({ items: [shot, { ...second, identity }] })
+    expect(duplicate.error?.issues[0]?.path).toEqual(['items', 1, 'identity'])
+    expect(PlanGraphSchema.safeParse({ items: [shot, { ...other, nodes: [video] }] }).success).toBe(false)
+  })
+
+  it.each([
+    { blockedRefs: [{ refKey: 'scene_station', expectedKind: 'image', reason: 'missing' }] },
+    { issues: [{ code: 'unsupported_mode', severity: 'error' }] },
+  ])('retains a blocked shot for review and refuses the whole insert for %j', problem => {
+    const blocked = { ...second, report: { ...report, ...problem }, nodes: [], edges: [] }
+    const graph = { items: [shot, blocked] }
+    expect(PlanGraphSchema.parse(JSON.parse(JSON.stringify(graph)))).toEqual(graph)
+    expect(InsertablePlanGraphSchema.safeParse(graph).success).toBe(false)
+    expect(InsertablePlanGraphSchema.safeParse({ items: [shot, { ...second, report: blocked.report }] }).success).toBe(false)
+  })
+
+  it.each([
+    ['empty graph', []],
+    ['unknown field', [{ ...shot, status: 'planned' }]],
+    ['dangling source', [second]],
+    ['dangling target', [{ ...shot, edges: [{ ...firstFrame, target: 'missing' }] }]],
+    ['wrong owner', [{ ...shot, edges: [continuation] }, { ...second, edges: [] }]],
+    ['self-loop', [{ ...shot, edges: [{ ...firstFrame, target: keyframe.key }] }]],
+    ['later predecessor', [second, shot]],
+    ['different documents', [shot, { ...second, identity: { ...second.identity, documentId: uuidv7() } }]],
+    ['still as predecessor', [shot, { ...second, edges: [{ ...continuation, source: keyframe.key }] }]],
+    ['image in video slot', [{ ...shot, edges: [{ ...firstFrame, targetSlot: 'referenceVideos' }] }]],
+    ['image inputs on video', [{ ...shot, edges: [{ ...firstFrame, targetSlot: 'inputImages' }] }]],
+    ['continuation and first frame', [shot, { ...second, edges: [continuation, { ...firstFrame, target: nextVideo.key }] }]],
+    ['two first frames', [{ ...shot, edges: [firstFrame, { ...firstFrame, order: 1 }] }]],
+    ['invalid blocked ref', [{ ...shot, report: {
+      ...report, blockedRefs: [{ refKey: 'img_?', expectedKind: 'image', reason: 'missing' }],
+    } }]],
+  ] as const)('rejects %s', (_name, items) => {
+    expect(PlanGraphSchema.safeParse({ items }).success).toBe(false)
+  })
+
+  it('reserves input positions across explicit bindings and plan edges', () => {
+    const extra = { ...binding, refKeys: ['prop_bus'], mediaObjectId: newMediaObjectId() }
+    const nodes = [{ ...keyframe, bindings: [binding, extra] }, video]
+    expect(PlanGraphSchema.safeParse({ items: [{ ...shot, nodes }] }).success).toBe(false)
+    const boundVideo = { ...video, bindings: [{ ...extra, slot: 'firstFrame' }] }
+    expect(PlanGraphSchema.safeParse({ items: [{ ...shot, nodes: [keyframe, boundVideo] }] }).success).toBe(false)
+  })
+
+  it('rejects a media cycle through a continuation and allows a non-executing reference', () => {
+    const back = { source: nextVideo.key, target: video.key }
+    const graph = (edge: object) => ({ items: [{ ...shot, edges: [firstFrame, edge] }, second] })
+    const cycle = graph({ ...back, kind: 'media', targetSlot: 'referenceVideos', order: 0 })
+    expect(PlanGraphSchema.safeParse(cycle).error?.issues[0]?.message).toMatch(/cycle/)
+    expect(InsertablePlanGraphSchema.safeParse(graph({ ...back, kind: 'reference' })).success).toBe(true)
   })
 })
