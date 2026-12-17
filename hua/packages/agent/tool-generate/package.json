@@ -29,6 +29,7 @@
     "@hua/agent-kit": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",
+    "@hua/connections": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~"
   }

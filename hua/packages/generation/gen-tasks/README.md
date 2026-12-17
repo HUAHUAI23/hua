@@ -19,3 +19,6 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 只有任务发起 Agent 的 Session 能通过 `attachJob` 绑定 Job，个人任务不能绑定。任务运行期间复用 Job，进入结算状态后释放监听。显式重试后需重新绑定。显式调用 `ctx.jobs.kill` 会请求取消任务，取消成功对应 `killed`。LocalJobRegistry 卸载 Agent 或 jobs 服务时传入的 `owner disposed` 和 `jobs service disposed` 只结束监听。持久任务继续运行，结算后照常写入待投递收据。
 
 `ctx.genTasks.deliveryReceipts(leaseMs)` 提供通知收据的扫描、按会话领取、续租和确认操作。每批收据使用独立的租约令牌，过期接管后旧令牌不能写回。只有投递方确认 Session 刷盘成功后才写入送达时间。
+
+
+每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。已确认的拒绝和永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功返回生成结果的那次调用至多附带一次参考费用。

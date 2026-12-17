@@ -6527,6 +6527,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'version', description: 'The committed immutable version.' }],
   },
   {
+    name: 'hua/generation/call-finished',
+    mode: 'emit',
+    signature: '\'hua/generation/call-finished\'(event: GenerationCallFinishedEvent): void',
+    summary: 'A provider start, poll, or cancellation call completed.',
+    description: 'A provider start, poll, or cancellation call completed.',
+    parameters: [{ name: 'event', description: 'Safe operation usage attribution.' }],
+  },
+  {
     name: 'hua/generation/connection-health',
     mode: 'emit',
     signature: '\'hua/generation/connection-health\'(event: ConnectionHealthEvent): void',

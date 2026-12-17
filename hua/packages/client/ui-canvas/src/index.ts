@@ -192,7 +192,7 @@ const GroupKindSchema = z.enum(['flow_group', 'node_group'])
 
 /** The Client cannot choose the initiator, connection source or result URLs. */
 export class CanvasImages extends TypertRemoteService {
-  static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'generation', 'genTasks', 'mediaStore']
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'generation', 'connections', 'genTasks', 'mediaStore']
 
   constructor(ctx: Context) {
     super(ctx, 'canvasImagesRemote', { namespace: 'canvasImages' })
@@ -223,16 +223,15 @@ export class CanvasImages extends TypertRemoteService {
   /** Return all image and video generation models with ModelSpec UI metadata and connection status. */
   @Remote('generationModels')
   generationModels(): GenerationModelOption[] {
-    const connections = this.ctx.get('connections')
+    const { connections } = this.ctx
     const specs: Array<{ spec: ReturnType<Context['generation']['models']['list']>[number]; kind: 'image' | 'video' }> = [
       ...this.ctx.generation.models.list('image').map(spec => ({ spec, kind: 'image' as const })),
       ...this.ctx.generation.models.list('video').map(spec => ({ spec, kind: 'video' as const })),
     ]
     return specs.map(({ spec, kind }) => {
       const resolvedUi = this.resolveSpecUi(spec)
-      const hasConnection = connections
-        ? connections.selector.candidates({ kind, model: spec.key, source: 'byok' }).length > 0
-        : true
+      const source = connections.sourceFor(kind)
+      const hasConnection = connections.selector.candidates({ kind, model: spec.key, source }).length > 0
       return {
         key: spec.key,
         kind,
@@ -447,7 +446,7 @@ export class CanvasImages extends TypertRemoteService {
     return this.project(this.ctx.genTasks.create({
       draft: { model, params: { ...parsed.data } },
       origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
-      source: 'byok',
+      source: this.ctx.connections.resolveSource('image', String(model)),
       idempotencyKey: request.key,
     }))
   }

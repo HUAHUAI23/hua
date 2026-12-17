@@ -41,6 +41,7 @@ hua 是 PC 桌面端 AI 创作工具：以 DeepSeek Harness 0.2.3-alpha.4 为底
 - **随时看待办**：每次提交后会自动打印「待你审查、待你合并、被退回、检查失败」的 PR；长任务中每完成一个子步骤也运行一次 `hua/scripts/inbox.sh`，有待办先处理（审查优先于自己的任务）。
 - **自己产生的垃圾自己清理**：审查或试验用的 worktree 建在自己目录下（如 `E2/review-38`），PR 合并或关闭后用 `git worktree remove` 删除；删掉已合并的本地分支；停掉自己启动的后台进程；不在 `~/pro/hua-mina/` 根目录或 `/tmp` 留东西（见 `hua/docs/15-dev-environment.md` §2.1）。
 - `reference/` 是只读参考代码（mina 源码、harness 原版），不要修改；移植时复制到 `hua/` 下改写，并在提交中注明 `Refs: reference/<路径>`。
+- **优先移植 mina 已有实现**：任务涉及 mina 已有能力（画布、流程、资产、文档、生成、任务、链与提示词、剧本工作台、成片合成）时，先在 `reference/mina` 找对应实现。移植与框架无关的纯逻辑和测试（如 `workflow-canvas/domain`、`render` 的策略与计算，流程图校验与执行顺序）以及交互细节。整体结构（数据权威、服务接口、撤销、事件、插件）以 hua 规格为准，不照搬 mina 的 zustand store、服务端 Y.Doc、HTTP 路由与仓储、云端多租户。PR 注明移植了哪些文件。
 - 不把密钥、连接串写进仓库、聊天、Issue 或 PR；只从环境变量读取（`~/.config/hua/<角色>.env`）。
 - 产品中不出现 DeepSeek 品牌；关于页保留 harness 的 MIT 许可声明。
 - 有问题找 B0：开 Issue 并加 `b0` 标签（模板 `.github/ISSUE_TEMPLATE/b0.md`）。

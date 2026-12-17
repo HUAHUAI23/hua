@@ -96,7 +96,7 @@ agy 2
 | 提前退出未完成 | 没有 PR、没有推送或 Issue 无回报 | 续接并指出未完成的验收条目 |
 | 登录过期、CLI 损坏 | 同一池连续两次启动失败 | 停用该池，通知 B0 转告产品负责人 |
 
-续接：codex 与 aiproxy 用 `exec resume <会话 ID>`，agy 用 `--conversation <conversation_id>`；会话 ID 由脚本从启动输出中记录，不用「最近一次」，避免并发时接错会话。同一任务自动重试不超过 2 次，之后加 `blocked` 与 `b0` 标签交给 B0（重拆或改方向）。工程师每完成一个能编译的小步就提交并推送，进程被杀也不丢活。
+续接：codex 与 aiproxy 用 `exec resume <会话 ID>`，agy 用 `--conversation <conversation_id>`；脚本同时记录会话 ID 和所属 CLI。只有槽位和 CLI 均相同时才复用 ID，codex 与 aiproxy 可互相续接。跨 CLI、来源未知或恢复时会话不存在，均开新会话，提示词附上 Issue、已有 PR 和最新审查意见。会话不存在不占用重试次数。同一任务自动重试不超过 2 次，之后加 `blocked` 与 `b0` 标签交给 B0（重拆或改方向）。工程师每完成一个能编译的小步就提交并推送，进程被杀也不丢活。
 
 **估时与日志**：按 [00 §4](00-master-plan.md) 的上限将每人日折算为 2 小时。未标估时仍检查进程、日志增长和提交。每次尝试在 `~/pro/hua-mina/.hua-logs/tasks/` 写独立的 `.log`，首行显示会话 ID。启动前没有分配 ID 时显示 pending。结束后把时间、次数、退出码、池和 token 用量追加至同目录的 `tasks.csv`，中途被杀时只能记录已收到的用量。agy 窗口显示步骤状态、工具名和命令或路径，用量统计取最终 `result.usage.total_tokens`，不重复累加步骤用量。CLI 启动前即失败且没有会话 ID 时重新启动，绝不续接最近会话。工作树有未提交改动时保留现场交 B0 处理。
 

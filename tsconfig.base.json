@@ -37,6 +37,7 @@
       "@hua/ui-media/client": ["./hua/packages/client/ui-media/src/client/index.ts"],
       "@hua/ui-assets/types": ["./hua/packages/client/ui-assets/src/types.ts"],
       "@hua/ui-assets/client": ["./hua/packages/client/ui-assets/src/client/index.ts"],
+      "@hua/ui-documents/client": ["./hua/packages/client/ui-documents/src/client/index.ts"],
       "@hua/ui-layout-host": ["./hua/packages/client/ui-layout-host/src"],
       "@hua/ui-layout-host/types": ["./hua/packages/client/ui-layout-host/src/types.ts"],
       "@hua/canvas-yjs/types": ["./hua/packages/canvas/canvas-yjs/src/types.ts"],
@@ -798,9 +799,11 @@
       "@hua/ui-assets": ["./hua/packages/client/ui-assets/src"],
       "@hua/ui-brand": ["./hua/packages/client/ui-brand/src"],
       "@hua/ui-cards": ["./hua/packages/client/ui-cards/src"],
+      "@hua/ui-documents": ["./hua/packages/client/ui-documents/src"],
       "@hua/ui-hello": ["./hua/packages/client/ui-hello/src"],
       "@hua/ui-layout": ["./hua/packages/client/ui-layout/src"],
-      "@hua/ui-media": ["./hua/packages/client/ui-media/src"]
+      "@hua/ui-media": ["./hua/packages/client/ui-media/src"],
+      "@hua/usage": ["./hua/packages/generation/usage/src"]
       // END generated package aliases
     }
   }

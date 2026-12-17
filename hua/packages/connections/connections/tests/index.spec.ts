@@ -1,8 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
 import * as connections from '../src/index.ts'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { ConnectionSelector } from '../src/index.ts'
+import { ConnectionSelector, ConnectionsRemoteController } from '../src/index.ts'
 import { ConnectionIdSchema, ModelKeySchema } from '@hua/contracts'
+import { openTestDatabase } from '@hua/db'
 
 const model = ModelKeySchema.parse('image/openai/gpt-image-1')
 const request = { kind: 'image', source: 'byok', model } as const
@@ -75,6 +76,13 @@ describe('ConnectionSelector', () => {
     selector.register(first)
     expect(() => selector.register(first)).toThrow(expect.objectContaining({ code: 'HUA_GEN_DUPLICATE_CONNECTION' }))
     expect(() => selector.register(connection('002', 'byok', { baseUrl: 'ftp://api.example.test' }))).toThrow()
+    for (const baseUrl of [
+      'https://user:password@api.example.test',
+      'https://api.example.test/v1?key=demo-only',
+      'https://api.example.test/v1#fragment',
+    ]) {
+      expect(() => selector.register(connection('003', 'byok', { baseUrl }))).toThrow()
+    }
   })
 
   it('returns copies without exposing mutable arrays', () => {
@@ -84,6 +92,130 @@ describe('ConnectionSelector', () => {
     expect(listed[0]?.models).not.toBe(selector.list()[0]?.models)
     expect(listed[0]?.models).toEqual([model])
   })
+})
+
+it('returns only a provider-generated mask from connection settings', async () => {
+  const ctx = new Context()
+  const entry = connection('009', 'byok', { secretRef: 'HUA_PRIVATE_KEY' })
+  ctx.provide('connections', {
+    list: () => [entry],
+  } as never)
+  ctx.provide('credentials', {
+    describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
+  } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  const [view] = await controller.list()
+  expect(view).toMatchObject({ credentialConfigured: true, maskedSecret: '••••abcd' })
+  expect(view).not.toHaveProperty('secretRef')
+  expect(view).not.toHaveProperty('secret')
+  await ctx.fiber.dispose()
+})
+
+it('stores a submitted BYOK secret in the keychain and omits it from the remote result', async () => {
+  const ctx = new Context()
+  const saved = new ConnectionSelector()
+  const set = vi.fn(async (_ref: string, _value: string) => {})
+  ctx.provide('connections', {
+    list: () => saved.list(),
+    upsert(input: connections.ConnectionInput) {
+      saved.register(input)
+      return saved.list()[0]!
+    },
+    setSourceFor: vi.fn(),
+    sourceFor: () => 'byok',
+  } as never)
+  ctx.provide('credentials', {
+    set,
+    describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••cret' })),
+  } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  const result = await controller.upsert({
+    kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',
+    baseUrl: 'https://api.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'top-secret-value',
+  })
+  expect(set).toHaveBeenCalledWith(saved.list()[0]?.secretRef, 'top-secret-value')
+  expect(result).toMatchObject({ credentialConfigured: true, maskedSecret: '••••cret' })
+  expect(result.baseUrl).toBe('https://••••')
+  expect(result).not.toHaveProperty('secretRef')
+  expect(JSON.stringify(result)).not.toContain('top-secret-value')
+  await ctx.fiber.dispose()
+})
+
+it('rejects an unsupported LLM update before changing the stored credential', async () => {
+  const ctx = new Context()
+  const existing = connection('011', 'byok', { kind: 'llm', format: 'openai-compatible', secretRef: 'HUA_CONNECTION_OLD' })
+  const set = vi.fn(async (_ref: string, _value: string) => {})
+  const upsert = vi.fn()
+  ctx.provide('connections', { list: () => [existing], upsert } as never)
+  ctx.provide('credentials', { set } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  await expect(controller.upsert({
+    id: existing.id, kind: 'llm', source: 'byok', upstream: 'provider', format: 'unsupported',
+    baseUrl: 'https://api.example.test/v1', models: ['chat/example'], secret: 'replacement-secret',
+  })).rejects.toMatchObject({ code: 'HUA_GEN_UNSUPPORTED' })
+  expect(set).not.toHaveBeenCalled()
+  expect(upsert).not.toHaveBeenCalled()
+  await ctx.fiber.dispose()
+})
+
+it('keeps the saved key for same-origin edits and requires a new key for a different origin', async () => {
+  const ctx = new Context()
+  const database = openTestDatabase()
+  onTestFinished(() => { database.cleanup() })
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database.database)
+  const set = vi.fn(async (_ref: string, _value: string) => {})
+  const unset = vi.fn(async (_ref: string) => {})
+  ctx.provide('credentials', {
+    set, unset,
+    describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain' })),
+  } as never)
+  await ctx.plugin(connections)
+  const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
+  ctx.connections.upsert(existing)
+  const controller: unknown = ctx.get('connectionsRemote')
+  if (!(controller instanceof ConnectionsRemoteController)) throw new Error('Connections controller was not installed')
+  const { id, kind, source, upstream, format, models } = existing
+  const input = { id, kind, source, upstream, format, models }
+  const sameOrigin = 'https://api.example.test:443/v2'
+  await controller.upsert({ ...input, baseUrl: sameOrigin })
+  expect(ctx.connections.list()).toEqual([expect.objectContaining({ baseUrl: sameOrigin, secretRef: 'HUA_CONNECTION_OLD' })])
+
+  const newOrigin = 'https://new.example.test/v2'
+  await expect(controller.upsert({ ...input, baseUrl: newOrigin })).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+  expect(ctx.connections.list()).toEqual([expect.objectContaining({ baseUrl: sameOrigin, secretRef: 'HUA_CONNECTION_OLD' })])
+  expect(set).not.toHaveBeenCalled()
+  expect(unset).not.toHaveBeenCalled()
+
+  await controller.upsert({ ...input, baseUrl: newOrigin, secret: 'replacement-secret' })
+  const [saved] = ctx.connections.list()
+  expect(saved?.baseUrl).toBe(newOrigin)
+  expect(typeof saved?.secretRef).toBe('string')
+  expect(saved?.secretRef).not.toBe('HUA_CONNECTION_OLD')
+  expect(set).toHaveBeenCalledWith(saved?.secretRef, 'replacement-secret')
+  expect(unset).toHaveBeenCalledWith('HUA_CONNECTION_OLD')
+})
+
+it('keeps the original endpoint and key when a cross-origin update fails to persist', async () => {
+  const ctx = new Context()
+  const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
+  const set = vi.fn(async (_ref: string, _value: string) => {})
+  const unset = vi.fn(async (_ref: string) => {})
+  const upsert = vi.fn(() => { throw new Error('database unavailable') })
+  ctx.provide('connections', { list: () => [existing], upsert } as never)
+  ctx.provide('credentials', { set, unset } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  await expect(controller.upsert({
+    id: existing.id, kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',
+    baseUrl: 'https://new.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'replacement-secret',
+  })).rejects.toThrow('database unavailable')
+  expect(set.mock.calls[0]?.[0]).not.toBe('HUA_CONNECTION_OLD')
+  expect(unset).toHaveBeenCalledWith(set.mock.calls[0]?.[0])
+  expect(unset).not.toHaveBeenCalledWith('HUA_CONNECTION_OLD')
+  expect(ctx.connections.list()).toEqual([expect.objectContaining({
+    baseUrl: 'https://api.example.test', secretRef: 'HUA_CONNECTION_OLD',
+  })])
+  await ctx.fiber.dispose()
 })
 
 describe('connection health', () => {
@@ -105,6 +237,9 @@ describe('connection health', () => {
 
   it('emits only state changes and admits a single probe after each full cooldown', async () => {
     const ctx = new Context()
+    const database = openTestDatabase()
+    ctx.provide('huaDb', database.database)
+    onTestFinished(() => { database.cleanup() })
     onTestFinished(async () => { await ctx.fiber.dispose() })
     const events: connections.ConnectionHealthEvent[] = []
     ctx.on('hua/generation/connection-health', event => { events.push(event) })
@@ -115,6 +250,11 @@ describe('connection health', () => {
     const connectionId = id('001')
     selector.register(connection('001', 'byok', { secretRef: 'TEST_KEY' }))
     selector.register(connection('002', 'cloud'))
+    ctx.connections.setSourceFor('image', 'cloud')
+    expect(database.database.read(db => db.get('SELECT source FROM hua_connection_sources WHERE kind = ?', ['image'])))
+      .toEqual({ source: 'cloud' })
+    const saved = database.database.read(db => db.get('SELECT record_json FROM hua_connections WHERE id = ?', [connectionId]))
+    expect(saved?.record_json).toMatch(/TEST_KEY/)
     const late = select(request)
     const first = select(request)
     selector.reportFailure(first, errorCode)
@@ -175,6 +315,30 @@ describe('connection health', () => {
     selector.release(unusedProbe)
     expect(selector.list()[0]).toMatchObject({ health: 'open' })
     expect(selector.select(request)).toMatchObject({ health: 'half_open' })
+  })
+
+  it('keeps saved connections when the plugin is disposed and reloaded', async () => {
+    const database = openTestDatabase()
+    onTestFinished(() => { database.cleanup() })
+    const first = new Context()
+    first.provide('huaDb', database.database)
+    await first.plugin(connections)
+    first.connections.upsert(connection('010', 'byok'))
+    first.connections.setSourceFor('image', 'cloud')
+    expect(() => first.connections.resolveSource('image', model)).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
+    first.connections.upsert(connection('011', 'cloud'))
+    expect(first.connections.resolveSource('image', model)).toBe('cloud')
+    first.connections.remove(id('011'))
+    await first.fiber.dispose()
+
+    expect(database.database.read(db => db.get('SELECT COUNT(*) AS count FROM hua_connections'))).toEqual({ count: 1 })
+
+    const second = new Context()
+    second.provide('huaDb', database.database)
+    onTestFinished(async () => { await second.fiber.dispose() })
+    await second.plugin(connections)
+    expect(second.connections.sourceFor('image')).toBe('cloud')
+    expect(second.connections.list().map(record => record.id)).toEqual([id('010')])
   })
 
   it('shares the circuit across models and gives a due probe priority over healthy peers', () => {

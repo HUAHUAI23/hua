@@ -10,9 +10,9 @@ import sys
 import time
 import traceback
 
-from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save
-from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
-                    next_reviewer, next_stage, priority, ready, retry, self_review)
+from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save, session_cli
+from policy import (LABELS, agy_available, decision, label, latest_review, latest_vote, limits,
+                    new_task, next_reviewer, next_stage, priority, ready, retry, self_review)
 from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
 from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
@@ -242,7 +242,7 @@ def reconcile(job, issue, health, now):
             return
         record(job, result)
         pool = health[job["pool"]]
-        job["sid"] = result.get("sid")
+        job.update(sid=result.get("sid"), sid_cli=result.get("sid_cli"))
         error = result.get("error")
         if result["code"] and not job["sid"] and not error:
             error = "launch"
@@ -266,6 +266,8 @@ def reconcile(job, issue, health, now):
     if "b0" in issue["labels"] or "blocked" in issue["labels"]:
         job.update(state="blocked", reason="等待 B0 处理")
         set_label(issue, "blocked", True)
+    elif state == "running" and error == "missing_session" and job.get("sid") and not job.get("timeout"):
+        job.update(state="queued", after=0, sid=None, sid_cli=None)
     elif state == "queued":
         return
     else:
@@ -338,7 +340,7 @@ def cycle(only=None):
                     branch = recorded_branch(issue) or job.get("branch")
                 if branch and (slot := branch_slot(issue, branch, job)):
                     if slot != job["slot"]:
-                        job.update(slot=slot, sid=None)
+                        job.update(slot=slot, sid=None, sid_cli=None)
                     if job["kind"] == "work":
                         job["author"] = slot
                     store(job)
@@ -387,12 +389,19 @@ def cycle(only=None):
             print(f"{slot} 已被占用，推迟 #{job['number']}")
             return
         review = job["kind"] == "review"
-        if job["slot"] != slot:
-            job["sid"] = None
+        # 旧任务没有记录来源，手动改派后无法从当前池推断。
+        if job["slot"] != slot or job.get("sid_cli") != session_cli(pool):
+            job.update(sid=None, sid_cli=None)
+        job.pop("review_note", None)
         job.update(pool=pool, slot=slot)
         if not review:
             job["original"] = pool
             job["self_review"] = self_review(issues[job["number"]])
+        if not job.get("sid") and job.get("pr"):
+            reviewer = "self" if job.get("self_review") else job["reviewer"]
+            _, comment = latest_review(pull(job), reviewer)
+            if comment:
+                job["review_note"] = comment["body"]
         config[pool] -= 1
         set_label(issues[job["number"]], "in-review" if review else "in-progress")
         start(job, job["reviewer"] if review else roster[slot])

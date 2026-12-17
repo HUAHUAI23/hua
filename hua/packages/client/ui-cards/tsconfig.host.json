@@ -11,7 +11,11 @@
   ],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/typert/protocol/tsconfig.json" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../content/documents" },
+    { "path": "../../content/story-assets" },
     { "path": "../../foundation/ids" },
     { "path": "../../foundation/contracts" },
     { "path": "../../generation/gen-tasks" },

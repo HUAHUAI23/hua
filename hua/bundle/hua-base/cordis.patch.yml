@@ -92,6 +92,9 @@
     - id: hua-ui-assets
       name: '@hua/ui-assets'
 
+    - id: hua-ui-documents
+      name: '@hua/ui-documents'
+
     - id: sample-notes
       name: '@hua/sample-notes'
 
@@ -139,6 +142,9 @@
 
     - id: hua-gen-tasks
       name: '@hua/gen-tasks'
+
+    - id: hua-usage
+      name: '@hua/usage'
 
     - id: hua-agent-wake
       name: '@hua/agent-wake'

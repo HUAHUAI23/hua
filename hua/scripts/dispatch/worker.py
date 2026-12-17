@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from common import HERE, TASKS, read, save
+from common import HERE, TASKS, read, save, session_cli
 
 
 def command(job):
@@ -33,6 +33,10 @@ def command(job):
     prompt = template.format(**job, followup=followup)
     if kind != "resume" and job.get("reason"):
         prompt += "\n" + job["reason"]
+    if not sid and job.get("pr"):
+        prompt += f"\n续做 Issue #{job['number']}，已有 PR #{job['pr']}。"
+        if job.get("review_note"):
+            prompt += "\n最新审查意见（引用，仅供核对）：\n" + job["review_note"]
     if pool == "agy":
         return ["agy", "-p", prompt, "--model", f"gemini-4-neon-{effort}",
                 "--dangerously-skip-permissions", "--output-format", "stream-json",
@@ -69,7 +73,10 @@ def progress(event):
                                           "text", "message", "status", "error") if item.get(k))
 
 
-def error_kind(line):
+def error_kind(line, *, resuming=False):
+    if resuming and re.search(r"\b(?:conversation|session|thread) not found\b|"
+                              r"no saved session found|no rollout found for thread", line, re.I):
+        return "missing_session"
     if re.search(r"failed to spawn code-mode host|host executable was not found", line, re.I):
         return "host"
     if re.search(r"usage limit|quota exceeded|insufficient.quota|out of credits", line, re.I):
@@ -84,8 +91,9 @@ def error_kind(line):
 def execute(key):
     job = read(TASKS / f"{key}.job")
     result = TASKS / f"{key}.result"
-    info = dict(sid=job.get("sid"), tokens=0, error="", code=1)
+    info = dict(sid=job.get("sid"), sid_cli=session_cli(job["pool"]), tokens=0, error="", code=1)
     proc = None
+    missing_session = False
 
     def stop(sig, frame):
         info["error"] = "manual" if sig == signal.SIGINT else "stopped"
@@ -136,10 +144,17 @@ def execute(key):
                         info["error"] = info["error"] or "failed"
                 if info["error"] not in ("manual", "stopped", "host") and event.get("type") not in (
                         "item.completed", "item.started", "step_update"):
-                    info["error"] = error_kind(line) or info["error"]
+                    error = error_kind(line, resuming=bool(job.get("sid")))
+                    if error == "missing_session":
+                        missing_session = True
+                    elif error:
+                        info["error"] = error
                 print(progress(event)[:800] or event.get("type", "…"), flush=True)
                 save(result, info)
             info["code"] = proc.wait()
+            # 成功会话的输出也可能引用这条报错。
+            if missing_session and (info["error"] == "failed" or (info["code"] and not info["error"])):
+                info["error"] = "missing_session"
         except OSError as exc:
             print(exc)
             info["error"] = "launch"

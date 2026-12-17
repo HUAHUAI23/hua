@@ -56,6 +56,8 @@ async function setup(status: GenTaskStatus = 'queued') {
   })
   const attachJob = vi.fn<GenTasks['attachJob']>(() => jobId)
   const retry = vi.fn<GenTasks['retry']>()
+  const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
+  ctx.provide('connections', { resolveSource } as never)
   ctx.provide('genTasks', { create, attachJob, retry, cancel: vi.fn(), get: vi.fn(), list: vi.fn() })
   const registration = ctx.plugin(plugin)
   await registration
@@ -67,12 +69,12 @@ async function setup(status: GenTaskStatus = 'queued') {
   const invoke = (args: unknown = { nodeId }) => executeModelToolFixture(ctx, {
     name: 'generate_image', agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, nodes, canvasForSession, create, attachJob, retry, approve, removePolicy, controller, invoke }
+  return { ctx, agent, registration, nodes, canvasForSession, create, attachJob, retry, approve, removePolicy, controller, invoke, resolveSource }
 }
 
 describe('generate_image', () => {
   it('uses the canvas draft and ModelSpec price for exactly one approved task and ends the turn', async () => {
-    const { ctx, agent, registration, canvasForSession, approve, create, attachJob, invoke } = await setup()
+    const { ctx, agent, registration, canvasForSession, approve, create, attachJob, invoke, resolveSource } = await setup()
     expect(ctx.huaTools.get('generate_image', agent)).toMatchObject({
       sideEffect: 'spend', kind: 'job', requires: ['canvas', 'image-generation-node'], produces: ['gen-task', 'image'],
     })
@@ -80,6 +82,8 @@ describe('generate_image', () => {
     const estimate = ctx.generation.estimate(ctx.generation.validate(draft))
     const result = await invoke()
     expect(canvasForSession).toHaveBeenCalledWith(sessionId)
+    expect(resolveSource).toHaveBeenCalledTimes(2)
+    expect(resolveSource).toHaveBeenCalledWith('image', String(openAIImageSpec.key))
     expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ callId }), estimate)
     expect(approve).toHaveBeenCalledBefore(create)
     expect(create).toHaveBeenCalledExactlyOnceWith({
@@ -106,8 +110,9 @@ describe('generate_image', () => {
     ['text', 'HUA_GEN_UNSUPPORTED'],
     ['prompt', 'HUA_GEN_INVALID_CONFIG'],
     ['quality', 'HUA_GEN_INVALID_CONFIG'],
+    ['source unavailable', 'HUA_GEN_CONNECTION_MISSING'],
   ])('rejects %s before pricing or requesting approval', async (scenario, code) => {
-    const { ctx, nodes, canvasForSession, invoke, approve, create } = await setup()
+    const { ctx, nodes, canvasForSession, invoke, approve, create, resolveSource } = await setup()
     const estimate = vi.spyOn(ctx.generation, 'estimate')
     const node = nodes[0]!
     if (scenario === 'unbound') canvasForSession.mockReturnValue(undefined)
@@ -115,6 +120,7 @@ describe('generate_image', () => {
     if (scenario === 'text') nodes[0] = { ...node, data: { nodeType: 'text', title: '标题', text: '文字' } }
     if (scenario === 'prompt') nodes[0] = { ...node, data: { ...image, prompt: ' ' } }
     if (scenario === 'quality') nodes[0] = { ...node, data: { ...image, params: { quality: 'invalid' } } }
+    if (scenario === 'source unavailable') resolveSource.mockImplementation(() => { throw new generation.GenerationError('No connection', 'HUA_GEN_CONNECTION_MISSING') })
     expect(await invoke()).toMatchObject({ isError: true, error: { info: { code } } })
     expect(estimate).not.toHaveBeenCalled()
     expect(approve).not.toHaveBeenCalled()
@@ -128,9 +134,9 @@ describe('generate_image', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
-  it.each(['missing', 'refused', 'unavailable', 'budget', 'estimate', 'cancelled', 'changed node', 'changed cost'])(
+  it.each(['missing', 'refused', 'unavailable', 'budget', 'estimate', 'cancelled', 'changed node', 'changed cost', 'changed source'])(
     'submits nothing when approval cannot authorize the task (%s)', async scenario => {
-      const { ctx, nodes, approve, removePolicy, controller, invoke, create, attachJob } = await setup()
+      const { ctx, nodes, approve, removePolicy, controller, invoke, create, attachJob, resolveSource } = await setup()
       if (scenario === 'missing') removePolicy()
       if (scenario === 'refused') approve.mockResolvedValue(false)
       if (scenario === 'unavailable') approve.mockRejectedValue(new Error('private policy detail'))
@@ -146,6 +152,10 @@ describe('generate_image', () => {
       })
       if (scenario === 'changed cost') approve.mockImplementation(async () => {
         vi.spyOn(ctx.generation, 'estimate').mockReturnValue({ currency: 'USD', amount: 10, metrics: {} })
+        return true
+      })
+      if (scenario === 'changed source') approve.mockImplementation(async () => {
+        resolveSource.mockReturnValue('cloud')
         return true
       })
       const result = await invoke()

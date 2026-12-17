@@ -66,12 +66,12 @@ def new_task(issue, slot, pool, reviewer):
 def next_stage(job, kind, slot, *, rebase_head=None):
     review = kind == "review"
     effort = "high" if review else job["level"]
-    job.update(kind=kind, state="queued", sid=None, reason="", after=0, slot=slot,
+    job.update(kind=kind, state="queued", sid=None, sid_cli=None, reason="", after=0, slot=slot,
                pool=None if review else job["original"], rebase_head=rebase_head,
                effort="low" if rebase_head else effort)
 
 
-def latest_vote(pr, reviewer, *, changes_only=False):
+def latest_review(pr, reviewer, *, changes_only=False):
     """自审接受作者的批准和所有退回。交叉审查认指定审查人的结论和 B0 的退回。"""
     for comment in reversed(pr["comments"]):
         vote = re.match(r"^/(approve|changes)\s+(\S+)", comment["body"])
@@ -79,10 +79,15 @@ def latest_vote(pr, reviewer, *, changes_only=False):
             continue
         if reviewer == "self":
             if vote[1] == "changes" or (vote[2] == "self" and by_author(pr, comment)):
-                return vote[1], comment["createdAt"]
+                return vote[1], comment
         elif vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-")):
-            return vote[1], comment["createdAt"]
+            return vote[1], comment
     return None, None
+
+
+def latest_vote(pr, reviewer, *, changes_only=False):
+    vote, comment = latest_review(pr, reviewer, changes_only=changes_only)
+    return vote, comment["createdAt"] if comment else None
 
 
 def decision(pr, reviewer):
@@ -117,7 +122,7 @@ def retry(job, health, error, now, reason):
             return
     if error == "quota":
         health.update(until=now + 1800, probe=True)
-        job.update(pool=None, sid=None)
+        job["pool"] = None
     if error == "rate":
         health["until"] = now + 720
     if job["retries"] >= 2 or (error == "hang" and job.get("hung")):

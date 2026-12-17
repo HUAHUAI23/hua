@@ -14,6 +14,10 @@ TASKS = LOGS / "tasks"
 POOLS = ("codex", "aiproxy", "agy")
 
 
+def session_cli(pool):
+    return "agy" if pool == "agy" else "codex"
+
+
 def run(*args, cwd=None, timeout=90):
     return subprocess.check_output(args, cwd=cwd, text=True, timeout=timeout).strip()
 
