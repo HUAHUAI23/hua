@@ -168,6 +168,28 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     expect(() => active.reportProgress(progress)).toThrow(expect.objectContaining(conflict))
   })
 
+  it('执行器已释放资源时，即使终态事务回滚也不能再用进度回调写入', async () => {
+    const { ctx, run, recover } = await setup()
+    const { localTasks } = ctx
+    const input = request()
+    const { projectId } = input
+    const execute = vi.fn(async (_execution: LocalTaskExecution) => success)
+    const onSettled = vi.fn().mockImplementationOnce(() => { throw new Error('ref failed') })
+    const settled = vi.fn()
+    ctx.on('hua/task/local-settled', settled)
+    ctx.effect(() => localTasks.registerExecutor('compose', { run: execute, onSettled }))
+    const { taskId } = localTasks.enqueue(input, () => {})
+    await expect(run(projectId, taskId)).rejects.toThrow('ref failed')
+    const snapshot = localTasks.get(projectId, taskId)
+    const execution = execute.mock.calls[0]![0]
+    expect(() => execution.reportProgress(progress)).toThrow(expect.objectContaining(conflict))
+    expect(localTasks.get(projectId, taskId)).toEqual(snapshot)
+    expect(settled).not.toHaveBeenCalled()
+    recover(projectId, taskId)
+    await expect(run(projectId, taskId)).resolves.toMatchObject(success)
+    expect(settled).toHaveBeenCalledOnce()
+  })
+
   it('终态回调返回后提交失败，不发结算事件，排队取消可以重试且只生效一次', async () => {
     const { ctx, run } = await setup()
     const { localTasks, huaDb } = ctx

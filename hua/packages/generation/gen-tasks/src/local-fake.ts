@@ -107,9 +107,10 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
     const outcome = outcomeFields(result)
     const progress: LocalTaskProgress = outcome.status === 'succeeded' ? { stage: 'import', completed: 1, total: 1 } : task.progress
     const final = { ...task, ...outcome, progress, statusVersion: task.statusVersion + 1 }
+    // 执行器已经交还执行权。即使事务回滚，也只能由对账重新调度。
+    delete entry.controller
     database.transaction(db => executor.onSettled?.(db, structuredClone(final)))
     entry.task = final
-    delete entry.controller
     finishJob(entry)
     events.emit('hua/task/local-settled', structuredClone({ ...eventFields(final), progress, initiator: task.initiator, ...outcome }))
     return structuredClone(final)
@@ -169,7 +170,9 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
 
       function current() {
         const snapshot = entry.task
-        if (snapshot.status !== 'running' || snapshot.generation !== generation) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+        if (snapshot.status !== 'running' || snapshot.generation !== generation || entry.controller !== controller) {
+          throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+        }
         return snapshot
       }
 
