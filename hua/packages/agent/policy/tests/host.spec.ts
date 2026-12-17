@@ -124,8 +124,10 @@ it('does not dispatch on a thrown or invalid tool estimate in full auto', async 
   const invoke = (id: string) => executeModelToolFixture(ctx, {
     agent, name: image, callId: ToolCallId(id), arguments: {}, signal: new AbortController().signal,
   })
-  for (const [id, code] of [['thrown', 'HUA_SPEND_NOT_APPROVED'], ['invalid', 'HUA_POLICY_ESTIMATE_UNAVAILABLE']] as const) {
-    expect(await invoke(id)).toMatchObject({ isError: true, error: { info: { code } } })
+  for (const id of ['thrown', 'invalid']) {
+    expect(await invoke(id)).toMatchObject({
+      isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
+    })
   }
   expect(execute).not.toHaveBeenCalled()
   expect((await invoke('valid')).isError).toBe(false)

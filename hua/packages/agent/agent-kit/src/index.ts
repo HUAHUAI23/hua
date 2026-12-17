@@ -5,7 +5,7 @@ import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { defineTool, ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type {
   DefineToolOptions, InferArgs, ParameterSchemaSpec,
-  ToolDefinition, ToolExecution, ValueSchemaSpec,
+  PreToolDecision, ToolDefinition, ToolExecution, ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
 import type { CostEstimate } from '@hua/generation'
 
@@ -128,8 +128,21 @@ export class HuaToolRegistry extends Service {
   }
 }
 
+/** Scoped Host policy for one spend invocation. */
+export interface HuaSpendPolicy {
+  /**
+   * @param exec - Current invocation, including caller and cancellation.
+   * @param estimate - Estimated cost of the validated arguments.
+   * @returns True for one approval, false for refusal, or a distinct budget denial.
+   */
+  approve(exec: ToolExecution, estimate: CostEstimate): Promise<boolean | 'budget-exceeded'>
+}
+
 declare module '@deepseek-ai/cordis' {
-  interface Context { huaTools: HuaToolRegistry }
+  interface Context {
+    huaTools: HuaToolRegistry
+    huaSpendPolicy: HuaSpendPolicy
+  }
 }
 
 export const name = 'hua-agent-kit'
@@ -141,4 +154,47 @@ export const inject = ['tools']
  */
 export function apply(ctx: Context): void {
   new HuaToolRegistry(ctx)
+  const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
+  const denied = {
+    kind: 'deny',
+    reason: 'Spend approval is missing or was declined. Do not retry automatically.',
+    info: { name: 'HuaSpendError', code: 'HUA_SPEND_NOT_APPROVED' },
+  } as const
+  ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
+    const decision = await next()
+    if (decision.kind === 'deny' || decision.kind === 'cancel') return decision
+    const tool = findHuaTool(exec.definition)
+    if (tool?.hua.sideEffect !== 'spend') return decision
+    const policy = ctx.get('huaSpendPolicy')
+    if (!policy) return denied
+    try {
+      exec.signal.throwIfAborted()
+      const cost = await tool.hua.estimate(exec.arguments, exec)
+      exec.signal.throwIfAborted()
+      if (policy !== ctx.get('huaSpendPolicy')) return denied
+      const allowed = await policy.approve(exec, cost)
+      exec.signal.throwIfAborted()
+      if (allowed === 'budget-exceeded') {
+        return {
+          kind: 'deny', reason: 'Session budget exceeded. Do not retry automatically.',
+          info: { name: 'HuaSpendError', code: 'HUA_POLICY_BUDGET_EXCEEDED' },
+        }
+      }
+      if (!allowed) return denied
+    } catch (error) {
+      if (error instanceof ToolArgsError) throw error
+      if (exec.signal.aborted) return { kind: 'cancel' }
+      ctx.logger(name).warn('Spend estimate or approval failed', { tool: exec.name })
+      return denied
+    }
+    approved.set(exec, policy)
+    return decision
+  }, { prepend: true })
+
+  ctx.tools.guard(exec => {
+    const tool = findHuaTool(exec.definition)
+    if (tool?.hua.sideEffect !== 'spend') return undefined
+    const policy = approved.get(exec)
+    return policy && policy === ctx.get('huaSpendPolicy') ? undefined : denied
+  })
 }

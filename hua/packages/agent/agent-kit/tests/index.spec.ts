@@ -103,4 +103,18 @@ describe('Hua tool registry', () => {
     const result = await executeModelToolFixture(ctx, input)
     expect(result).toMatchObject({ isError: false, content: [{ type: 'text', text: 'ready' }] })
   })
+
+  it('denies spend calls when no spend policy is installed', async () => {
+    const ctx = await setup()
+    const { tool, execute } = fixture()
+    ctx.huaTools.register(tool)
+
+    const result = await executeModelToolFixture(ctx, input)
+
+    expect(result).toMatchObject({
+      isError: true,
+      error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
+    })
+    expect(execute).not.toHaveBeenCalled()
+  })
 })
