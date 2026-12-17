@@ -168,6 +168,11 @@ export interface StoryAssets {
    */
   list(scope: AssetScope, filter?: AssetFilter): readonly AssetView[]
   /**
+   * @param scope - project or standalone canvas.
+   * @returns Every reserved reference key in this scope, including soft-deleted tombstones.
+   */
+  reservedRefs(scope: AssetScope): readonly string[]
+  /**
    * @param id - globally unique asset ID.
    * @returns The full asset snapshot.
    * @throws AssetError with HUA_ASSET_NOT_FOUND for an absent asset.

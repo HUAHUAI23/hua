@@ -230,4 +230,18 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
     expect(assets.get(a.id)).toEqual(before)
     expect(assets.list(canvas)).toHaveLength(2)
   })
+
+  it('retains soft-deleted reference keys in reservedRefs for collision-free previews', async () => {
+    const { assets, canvas, project } = await setup()
+    expect(assets.reservedRefs(canvas)).toEqual([])
+    const alice = assets.upsert(canvas, { type: 'character', name: 'Alice' }, origin)
+    expect(assets.reservedRefs(canvas)).toContain(alice.refKey)
+    expect(assets.reservedRefs(project)).toEqual([])
+    assets.delete(alice.id)
+    expect(assets.list(canvas)).toEqual([])
+    expect(assets.reservedRefs(canvas)).toContain(alice.refKey)
+    const recreated = assets.upsert(canvas, { type: 'character', name: 'Alice' }, origin)
+    expect(recreated.refKey).toBe('char_alice-2')
+    expect(assets.reservedRefs(canvas)).toEqual(expect.arrayContaining(['char_alice', 'char_alice-2']))
+  })
 }

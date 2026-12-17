@@ -29,4 +29,4 @@ Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `Stor
 
 ## Desktop Remote
 
-`@hua/story-assets/remote` 提供 `storyAssets` 命名空间，`StoryAssetsController` 使用与 Host 相同的服务。列表、详情、变体删除、图片编辑与删除沿用 Host 参数。`upsert(scope, input)` 由 Host 指定 `{ author: 'person' }`，`addImage(variantId, input)` 的 `input` 包含 `mediaId` 和可选的 `caption`、`isPrimary`。为便于 JSON 传输，`manifest` 用裸键对象表示索引，`resolveRef` 未命中时返回 `null`。
+`@hua/story-assets/remote` 提供 `storyAssets` 命名空间，`StoryAssetsController` 使用与 Host 相同的服务。列表、详情、变体删除、图片编辑与删除沿用 Host 参数。`reservedRefs(scope)` 返回作用域内所有已保留引用键（含软删除墓碑），供客户端无冲突预览 `@ref`；`watch(signal)` 流式转发 Host 的 `hua/story-assets/changed` 通知，供客户端自动失效缓存。`upsert(scope, input)` 由 Host 指定 `{ author: 'person' }`，`addImage(variantId, input)` 的 `input` 包含 `mediaId` 和可选的 `caption`、`isPrimary`。为便于 JSON 传输，`manifest` 用裸键对象表示索引，`resolveRef` 未命中时返回 `null`。

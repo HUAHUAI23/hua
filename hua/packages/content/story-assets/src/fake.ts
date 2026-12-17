@@ -79,6 +79,9 @@ export function createFakeStoryAssets(): StoryAssets {
     list(scope, filter) {
       return select(scope, filter).map(summary)
     },
+    reservedRefs(scope) {
+      return [...keys(scope)]
+    },
     get(id) {
       const record = records.get(id)
       if (!record) throw new AssetError('HUA_ASSET_NOT_FOUND')

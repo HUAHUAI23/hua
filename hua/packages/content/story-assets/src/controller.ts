@@ -4,7 +4,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   AddImageRequest, AssetDetail, AssetFilter, AssetId, AssetImage, AssetImageId, AssetInput,
   AssetScope, AssetView, ManifestOptions, RemoteAssetManifest, ResolvedRef, ResolveImageOptions, StoryAssets,
-  UpdateImageInput, VariantId,
+  StoryAssetsChange, UpdateImageInput, VariantId,
 } from './contract.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -15,14 +15,30 @@ declare module '@deepseek-ai/cordis' {
 
 /** The desktop may edit assets as a person. Only Host tools can assign an Agent origin. */
 export class StoryAssetsController extends TypertRemoteService {
+  private readonly hostCtx: Context
+  private disposed = false
+  private readonly closeWatchers = new Set<() => void>()
+
   constructor(ctx: Context, private readonly assets: StoryAssets) {
     super(ctx, 'storyAssetsRemote', { namespace: 'storyAssets' })
+    this.hostCtx = ctx
+    ctx.effect(() => () => {
+      this.disposed = true
+      for (const close of this.closeWatchers) close()
+      this.closeWatchers.clear()
+    }, 'story-assets: remote watchers')
   }
 
   /** @param scope - visible project or canvas. @param filter - optional category. @returns Live summaries. */
   @Remote
   list(scope: AssetScope, filter?: AssetFilter): readonly AssetView[] {
     return this.assets.list(scope, filter)
+  }
+
+  /** @param scope - visible project or canvas. @returns All reserved ref keys, including soft-deleted tombstones. */
+  @Remote
+  reservedRefs(scope: AssetScope): readonly string[] {
+    return this.assets.reservedRefs(scope)
   }
 
   /** @param id - asset ID. @returns All live variants and images. */
@@ -87,5 +103,41 @@ export class StoryAssetsController extends TypertRemoteService {
   @Remote
   resolveRef(scope: AssetScope, ref: string, imageOptions?: ResolveImageOptions): ResolvedRef | null {
     return this.assets.resolveRef(scope, ref, imageOptions) ?? null
+  }
+
+  /**
+   * Stream committed story asset changes from the Host to connected Clients.
+   * @param signal - Aborted when the client disconnects or unsubscribes.
+   * @returns Async stream of change notifications.
+   */
+  @Remote({ mode: 'stream' })
+  async *watch(signal: AbortSignal): AsyncIterable<StoryAssetsChange> {
+    const queue: StoryAssetsChange[] = []
+    let wake: (() => void) | undefined
+    const notify = (): void => {
+      const resolve = wake
+      wake = undefined
+      resolve?.()
+    }
+    const dispose = this.hostCtx.on('hua/story-assets/changed', change => {
+      queue.push(change)
+      notify()
+    })
+    this.closeWatchers.add(notify)
+    signal.addEventListener('abort', notify, { once: true })
+    try {
+      while (!signal.aborted && !this.disposed) {
+        const next = queue.shift()
+        if (next !== undefined) {
+          yield next
+          continue
+        }
+        await new Promise<void>(resolve => { wake = resolve })
+      }
+    } finally {
+      signal.removeEventListener('abort', notify)
+      this.closeWatchers.delete(notify)
+      dispose()
+    }
   }
 }

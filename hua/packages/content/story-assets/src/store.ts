@@ -299,6 +299,9 @@ export function createStoryAssets(
     list(scope, filter) {
       return database.read(session => scopedAssetRows(session, scope, filter?.type).map(item => readAsset(session, item)))
     },
+    reservedRefs(scope) {
+      return database.read(session => [...liveRefs(session, scope)])
+    },
     get,
     upsert(scope, input, origin) {
       return write('upsert', session => {
