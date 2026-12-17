@@ -1,38 +1,89 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentUndoStatus } from '@hua/canvas/types'
+import type { DocumentKind } from '@hua/documents'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-media/client'
 import cardTasksRemote from '@hua/ui-cards/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { useEffect, useRef, useState } from 'react'
 import type { CanvasId, NodeId } from '@hua/ids'
-import type { CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
+import type {
+  AssetNavigateTarget,
+  CardAssetTarget,
+  CardTaskRetryTarget,
+  CardTaskSnapshot,
+  CardTaskTarget,
+  DocumentNavigateTarget,
+} from '../types.ts'
 import { en, zh, type CanvasCardsLocaleKey } from './locales.ts'
 import { routeCanvasCard, type CanvasCardMeta } from './router.ts'
+import { AssetChangedCard, type AssetCardActions } from './asset-changed-card.tsx'
+import { DocumentChangedCard, type DocumentCardActions } from './document-changed-card.tsx'
 import { GenerateImageCard, type TaskCardActions } from './generate-image-card.tsx'
 import { TaskProjectionStore } from './task-projection.ts'
 import css from './cards.module.css'
+
+export type { AssetNavigateTarget, DocumentNavigateTarget }
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Open the story assets board and focus a verified asset.
+     * @mode emit
+     * @param target - Host-checked asset identifier, scope, and reference key.
+     */
+    'hua/assets/navigate'(target: AssetNavigateTarget): void
+    /**
+     * Open the document editor for a verified document.
+     * @mode emit
+     * @param target - Host-checked document identifier, scope, and optional version.
+     */
+    'hua/documents/navigate'(target: DocumentNavigateTarget): void
+  }
+}
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaCards: CanvasCardsLocaleKey }
 }
 
+const ASSETS_PANEL_ID = 'hua-assets' as MainPanelId
+const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
+
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
-interface Actions extends TaskCardActions {
+interface Actions extends TaskCardActions, AssetCardActions, DocumentCardActions {
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   subscribe(canvasId: CanvasId, refresh: () => void): () => void
 }
 
 type Props = ToolCallViewProps & PropsLocale<'huaCards'> & InjectFace<{ actions: Actions }>
-type CanvasOnlyMeta = Exclude<CanvasCardMeta, { schema: 'hua.generate-image.v1' }>
+type CanvasOnlyMeta = Exclude<
+  CanvasCardMeta,
+  { schema: 'hua.generate-image.v1' | 'hua.asset.changed.v1' | 'hua.document.changed.v1' }
+>
 type CardProps = Pick<Props, 't' | 'actions' | 'callId'> & { meta: CanvasOnlyMeta; title: string }
+
+function readDocumentArgString(args: { value(key: string): unknown } | undefined, key: string): string | undefined {
+  const value = args?.value(key)
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+}
+
+function readDocumentArgKind(args: { value(key: string): unknown } | undefined): DocumentKind | undefined {
+  const value = args?.value('kind')
+  return value === 'script' || value === 'storyboard' || value === 'text' ? value : undefined
+}
+
+function readDocumentArgExpectedVersion(args: { value(key: string): unknown } | undefined): number | undefined {
+  const value = args?.value('expectedVersion')
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : undefined
+}
 
 /**
  * Use the owner-supplied generic row for pending calls, errors and unsupported results.
@@ -45,6 +96,23 @@ export function Card(props: Props) {
   if (!meta) return props.fallback
   if (meta.schema === 'hua.generate-image.v1') {
     return <GenerateImageCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+  }
+  if (meta.schema === 'hua.asset.changed.v1') {
+    return <AssetChangedCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+  }
+  if (meta.schema === 'hua.document.changed.v1') {
+    return (
+      <DocumentChangedCard
+        key={props.callId}
+        meta={meta}
+        initialTitle={readDocumentArgString(props.block.args, 'title')}
+        initialKind={readDocumentArgKind(props.block.args)}
+        previousVersion={readDocumentArgExpectedVersion(props.block.args)}
+        callId={props.callId}
+        t={props.t}
+        actions={props.actions}
+      />
+    )
   }
   let title = ''
   if (meta.schema === 'hua.canvas.node-updated.v1' && meta.fields.includes('title')) {
@@ -181,6 +249,30 @@ function registerCards(ctx: Context): void {
       ctx.emit('hua/media/open', request)
       return false
     },
+    getAsset: async (target: CardAssetTarget) => unwrap(await ctx.remote.cardTasks.getAsset(target)),
+    locateAsset: async (target: CardAssetTarget) => {
+      const result = await ctx.remote.cardTasks.getAsset(target)
+      if (!result.ok || !result.value) return false
+      ctx.emit('hua/assets/navigate', {
+        assetId: result.value.assetId,
+        scope: result.value.scope,
+        ref: result.value.ref,
+      })
+      ctx.get('layout')?.selectPanel(ASSETS_PANEL_ID)
+      return true
+    },
+    getDocument: async (documentId) => unwrap(await ctx.remote.cardTasks.getDocument(documentId)),
+    openDocument: async (documentId, version) => {
+      const result = await ctx.remote.cardTasks.getDocument(documentId)
+      if (!result.ok || !result.value) return false
+      ctx.emit('hua/documents/navigate', {
+        documentId: result.value.documentId,
+        scope: result.value.scope,
+        ...(version === undefined ? {} : { version }),
+      })
+      ctx.get('layout')?.selectPanel(DOCUMENTS_PANEL_ID)
+      return true
+    },
     getTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.get(target)),
     retryTask: async (target: CardTaskRetryTarget) => unwrap(await ctx.remote.cardTasks.retry(target)),
     watchTask: (target, onSnapshot, onError) => {
@@ -211,7 +303,16 @@ function registerCards(ctx: Context): void {
     },
   }
   ctx.effect(() => ctx.locale.register('huaCards', { en, zh }), 'hua canvas card dictionaries')
-  for (const key of ['canvas_add_nodes', 'canvas_update_node', 'canvas_read', 'generate_image']) {
+  for (const key of [
+    'canvas_add_nodes',
+    'canvas_update_node',
+    'canvas_read',
+    'generate_image',
+    'asset_upsert',
+    'asset_attach_image',
+    'doc_create',
+    'doc_save',
+  ]) {
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
       name: 'tool.call.toolview', key, locale: 'huaCards',
       inject: () => ({ actions }),

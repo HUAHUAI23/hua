@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { newDocumentId } from '@hua/documents'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { routeCanvasCard } from '../src/client/router.ts'
 
@@ -74,6 +75,85 @@ describe('routeCanvasCard', () => {
     expect(routeCanvasCard('canvas_add_nodes', meta)).toBeNull()
     for (const invalid of ['{"schema":', null, [], true, 1, { presentationMeta: '{' }]) {
       expect(routeCanvasCard('generate_image', invalid)).toBeNull()
+    }
+  })
+
+  it('validates hua.asset.changed.v1 for asset_upsert and asset_attach_image', () => {
+    const upsert = {
+      schema: 'hua.asset.changed.v1' as const,
+      version: 1 as const,
+      action: 'upsert' as const,
+      ref: '@char_lin',
+      name: 'Lin',
+      type: 'character' as const,
+    }
+    const attach = {
+      schema: 'hua.asset.changed.v1' as const,
+      version: 1 as const,
+      action: 'attach_image' as const,
+      ref: '@img_lin_1',
+      assetRef: '@char_lin',
+      mediaId,
+    }
+    expect(routeCanvasCard('asset_upsert', upsert)).toEqual(upsert)
+    expect(routeCanvasCard('asset_upsert', { presentationMeta: upsert })).toEqual(upsert)
+    expect(routeCanvasCard('asset_attach_image', attach)).toEqual(attach)
+    expect(routeCanvasCard('asset_attach_image', { presentationMeta: attach })).toEqual(attach)
+    expect(routeCanvasCard('asset_upsert', attach)).toBeNull()
+    expect(routeCanvasCard('asset_attach_image', upsert)).toBeNull()
+    expect(routeCanvasCard('asset_upsert', { ...upsert, version: 2 })).toBeNull()
+    expect(routeCanvasCard('asset_upsert', { ...upsert, schema: 'hua.asset.changed.v2' })).toBeNull()
+    expect(routeCanvasCard('asset_upsert', { ...upsert, type: 'vehicle' })).toBeNull()
+    expect(routeCanvasCard('asset_upsert', { ...upsert, name: '   ' })).toBeNull()
+    expect(routeCanvasCard('asset_upsert', { ...upsert, ref: '' })).toBeNull()
+    expect(routeCanvasCard('asset_upsert', { ...upsert, mediaId: 'not-a-uuid' })).toBeNull()
+    expect(routeCanvasCard('asset_attach_image', { ...attach, version: 2 })).toBeNull()
+    expect(routeCanvasCard('asset_attach_image', { ...attach, assetRef: '' })).toBeNull()
+    expect(routeCanvasCard('asset_attach_image', { ...attach, mediaId: 'not-a-uuid' })).toBeNull()
+    expect(routeCanvasCard('canvas_add_nodes', upsert)).toBeNull()
+    for (const invalid of ['{"schema":', null, [], true, 1, { presentationMeta: '{' }]) {
+      expect(routeCanvasCard('asset_upsert', invalid)).toBeNull()
+      expect(routeCanvasCard('asset_attach_image', invalid)).toBeNull()
+    }
+  })
+
+  it('validates hua.document.changed.v1 for doc_create and doc_save', () => {
+    const documentId = newDocumentId()
+    const upstreamId = newDocumentId()
+    const created = {
+      schema: 'hua.document.changed.v1' as const,
+      version: 1 as const,
+      action: 'created' as const,
+      documentId,
+      documentVersion: 1,
+      basisRefs: [],
+    }
+    const saved = {
+      schema: 'hua.document.changed.v1' as const,
+      version: 1 as const,
+      action: 'saved' as const,
+      documentId,
+      documentVersion: 3,
+      basisRefs: [{ documentId: upstreamId, version: 2 }],
+    }
+    expect(routeCanvasCard('doc_create', created)).toEqual(created)
+    expect(routeCanvasCard('doc_create', { presentationMeta: created })).toEqual(created)
+    expect(routeCanvasCard('doc_save', saved)).toEqual(saved)
+    expect(routeCanvasCard('doc_save', { presentationMeta: saved })).toEqual(saved)
+    expect(routeCanvasCard('doc_create', saved)).toBeNull()
+    expect(routeCanvasCard('doc_save', created)).toBeNull()
+    expect(routeCanvasCard('doc_create', { ...created, version: 2 })).toBeNull()
+    expect(routeCanvasCard('doc_save', { ...saved, schema: 'hua.document.changed.v2' })).toBeNull()
+    expect(routeCanvasCard('doc_save', { ...saved, documentId: 'not-a-uuid' })).toBeNull()
+    expect(routeCanvasCard('doc_save', { ...saved, documentVersion: 0 })).toBeNull()
+    expect(routeCanvasCard('doc_save', { ...saved, basisRefs: [{ documentId: 'bad', version: 1 }] })).toBeNull()
+    expect(routeCanvasCard('doc_save', { ...saved, basisRefs: [{ documentId: upstreamId, version: 0 }] })).toBeNull()
+    expect(routeCanvasCard('doc_create', { ...created, kind: 'unknown' })).toBeNull()
+    expect(routeCanvasCard('doc_create', { ...created, title: '  ' })).toBeNull()
+    expect(routeCanvasCard('canvas_add_nodes', created)).toBeNull()
+    for (const invalid of ['{"schema":', null, [], true, 1, { presentationMeta: '{' }]) {
+      expect(routeCanvasCard('doc_create', invalid)).toBeNull()
+      expect(routeCanvasCard('doc_save', invalid)).toBeNull()
     }
   })
 })
