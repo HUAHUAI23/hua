@@ -39,7 +39,7 @@ export interface Ffmpeg {
   resolve(): Readonly<{ ffmpeg: string; ffprobe: string; version: string }>
   /** Run trusted Host arguments for local processing and return complete UTF-8 stdout. */
   run(args: readonly string[], options?: RunOptions): Promise<string>
-  /** Read import metadata or timing for the first non-cover video stream of an absolute local file. */
+  /** Read import and normalization metadata or timing for the first non-cover video stream of an absolute local file. */
   probe(path: string, signal: AbortSignal, stream?: 'V:0'): Promise<unknown>
 }
 
@@ -96,7 +96,7 @@ export async function apply(ctx: Context, config: Config) {
         ...(stream ? ['-select_streams', stream] : []),
         '-show_entries', stream
           ? 'format=start_time:stream=start_time,duration:stream_tags=DURATION'
-          : 'format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
+          : 'format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt,sample_rate,channels:stream_disposition=attached_pic',
         '-of', 'json', '-i', path,
       ], { signal })
       const result: unknown = JSON.parse(output)

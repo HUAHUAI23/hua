@@ -114,10 +114,10 @@ const streamSchema = z.object({
   codec_type: z.string(), width: z.number().optional(), height: z.number().optional(),
   avg_frame_rate: z.string().optional(), r_frame_rate: z.string().optional(), pix_fmt: z.string().optional(),
   sample_rate: z.union([z.string(), z.number()]).optional(), channels: z.number().optional(),
-}).passthrough()
+})
 const probeSchema = z.object({
   streams: z.array(streamSchema), format: z.object({ duration: z.union([z.string(), z.number()]).optional() }).optional(),
-}).passthrough()
+})
 
 function frameRate(value: string | undefined): number {
   if (!value) throw new Error('Missing normalized frame rate')

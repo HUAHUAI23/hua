@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type * as FFmpeg from '@hua/ffmpeg'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { managed } from '../../ffmpeg/tests/managed.ts'
 import {
   NORMALIZE_AUDIO_CHANNELS,
   NORMALIZE_AUDIO_RATE,
@@ -14,7 +16,6 @@ import {
   normalizeRecipe,
   type NormalizeSource,
 } from '../src/index.ts'
-
 
 const source: NormalizeSource = {
   sha256: 'a'.repeat(64), width: 1280, height: 720, durationMs: 5000, hasAudio: true,
@@ -79,6 +80,31 @@ async function temporaryDirectory() {
   return directory
 }
 
+describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))('managed normalization', { timeout: 30000 }, () => {
+  it.each([{ fps: 24, hasAudio: false }, { fps: 60, hasAudio: true }])('normalizes and reuses $fps fps input with audio=$hasAudio', async ({ fps, hasAudio }) => {
+    const directory = await temporaryDirectory()
+    const ffmpeg = await managed(directory)
+    const input = join(directory, 'input.mp4')
+    await ffmpeg.run([
+      '-f', 'lavfi', '-i', `color=red:s=160x120:r=${fps}:d=1`,
+      ...(hasAudio ? ['-f', 'lavfi', '-i', 'sine=duration=1', '-c:a', 'aac'] : []),
+      '-c:v', 'mpeg4', input,
+    ])
+    const clip = {
+      sha256: createHash('sha256').update(await readFile(input)).digest('hex'),
+      width: 160, height: 120, durationMs: 1000, hasAudio,
+    }
+    const recipe = normalizeRecipe(clip, { ...request, crop: { inMs: 0, outMs: 1000 } })
+    const files = new NormalizedVideoFiles(directory, recipe)
+    const signal = new AbortController().signal
+    const generated = await files.generate(ffmpeg, input, clip, signal)
+    expect(generated).toMatchObject({
+      width: 1920, height: 1080, frameRate: 30, pixelFormat: 'yuv420p', audioRate: 48000, audioChannels: 2,
+    })
+    expect(await files.cached(ffmpeg, signal)).toEqual(generated)
+  })
+})
+
 it('publishes a validated normalized output and reuses the cache', async () => {
   const directory = await temporaryDirectory()
   const inputPath = join(directory, 'source.mp4')
@@ -114,7 +140,7 @@ it('removes staged output when normalization is cancelled', async () => {
     await writeFile(output, 'partial')
     started.resolve(true)
     return new Promise<string>((_, reject) => {
-      options.signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+      options.signal?.addEventListener('abort', () => { reject(new Error('cancelled')) }, { once: true })
     })
   })
   const ffmpeg = { run, probe: vi.fn<FFmpeg.Ffmpeg['probe']>() } as Pick<FFmpeg.Ffmpeg, 'run' | 'probe'>
