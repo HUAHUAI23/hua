@@ -11,6 +11,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@hua/story-assets/types'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-media/client'
+import {
+  ASSET_IMAGE_UPLOAD_PATH,
+  MAX_ASSET_IMAGE_UPLOAD_BYTES,
+  type UploadAssetImageRequest,
+} from '../types.ts'
+import type { AssetImage } from '@hua/story-assets/types'
 import { AssetDetailPanel, type AssetDetailPanelProps } from './AssetDetailPanel.tsx'
 import { en, zh, type AssetsLocaleKey } from './locales.ts'
 import {
@@ -37,6 +43,7 @@ export {
   useOpenAssetImageNodeMutation,
   useRemoveAssetImageMutation,
   useReservedAssetRefsQuery,
+  useSaveVariantMutation,
   useStoryAssetDetailQuery,
   useStoryAssetsQuery,
   useUpdateAssetImageMutation,
@@ -50,18 +57,21 @@ export {
   type UpsertStoryAssetVariables,
 } from './queries.ts'
 export {
+  ASSET_MEDIA_ROUTE_PREFIX,
+  ASSET_MEDIA_THUMB_REV,
   ASSET_TYPES,
+  assetMediaThumbUrl,
   assetTypeLocaleKey,
   countAssetsByType,
   filterStoryAssets,
   findDuplicateStoryAsset,
   isAllowedAssetImageMime,
+  isAllowedAssetImageSize,
   mapAssetErrorKey,
   normalizeAssetNameKey,
   orderAssetVariants,
   previewAssetRefKey,
   previewVariantRefKey,
-  readFileAsBase64,
   resolveVariantImages,
   resolveVariantInheritanceChain,
   sortVariantImages,
@@ -110,6 +120,29 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   }
 }
 
+async function uploadAssetImageBinary(request: UploadAssetImageRequest): Promise<AssetImage> {
+  if (request.file.size === 0 || request.file.size > MAX_ASSET_IMAGE_UPLOAD_BYTES) {
+    const error = new Error('HUA_ASSET_MEDIA_INVALID') as Error & { code?: string }
+    error.code = 'HUA_ASSET_MEDIA_INVALID'
+    throw error
+  }
+  const params = new URLSearchParams({ variantId: request.variantId })
+  if (request.caption !== undefined) params.set('caption', request.caption)
+  if (request.isPrimary !== undefined) params.set('isPrimary', request.isPrimary ? 'true' : 'false')
+  const response = await fetch(`${ASSET_IMAGE_UPLOAD_PATH}?${params.toString()}`, {
+    method: 'POST',
+    headers: { 'content-type': request.mimeType },
+    body: request.file,
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { code?: string; message?: string } | null
+    const error = new Error(body?.code ?? body?.message ?? 'HUA_ASSET_MEDIA_INVALID') as Error & { code?: string }
+    if (body?.code) error.code = body.code
+    throw error
+  }
+  return response.json() as Promise<AssetImage>
+}
+
 function registerAssets(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-assets: locales')
 
@@ -151,12 +184,13 @@ function registerAssets(ctx: Context): void {
     listReservedRefs: (scope) => ctx.remote.storyAssets.reservedRefs(scope).then(unwrap),
     getAsset: (id) => ctx.remote.storyAssets.get(id).then(unwrap),
     upsertAsset: (scope, input) => ctx.remote.storyAssets.upsert(scope, input).then(unwrap),
+    saveVariant: (request) => ctx.remote.assetActions.saveVariant(request).then(unwrap),
     deleteAsset: (id) => ctx.remote.storyAssets.delete(id).then(unwrap),
     deleteVariant: (id) => ctx.remote.storyAssets.deleteVariant(id).then(unwrap),
     addImage: (variantId, input) => ctx.remote.storyAssets.addImage(variantId, input).then(unwrap),
     updateImage: (id, input) => ctx.remote.storyAssets.updateImage(id, input).then(unwrap),
     removeImage: (imageId) => ctx.remote.storyAssets.removeImage(imageId).then(unwrap),
-    uploadImage: (request) => ctx.remote.assetActions.uploadImage(request).then(unwrap),
+    uploadImage: uploadAssetImageBinary,
     openImageNode: (request) => ctx.remote.assetActions.openImageNode(request).then(unwrap),
     openMedia: (request) => {
       const media = ctx.get('huaMedia')

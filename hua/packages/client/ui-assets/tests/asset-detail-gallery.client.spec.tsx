@@ -21,15 +21,22 @@ import {
   type VariantId,
 } from '@hua/story-assets'
 import * as uiMedia from '@hua/ui-media/client'
-import { mediaThumbUrl, type MediaViewerOpenRequest } from '@hua/ui-media/client'
+import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import type { CanvasFocus } from '@hua/ui-layout/client'
-import type { OpenAssetImageNodeRequest, UploadAssetImageRequest } from '../src/types.ts'
+import {
+  MAX_ASSET_IMAGE_UPLOAD_BYTES,
+  type OpenAssetImageNodeRequest,
+  type SaveAssetVariantRequest,
+  type UploadAssetImageRequest,
+} from '../src/types.ts'
 import * as uiAssets from '../src/client/index.ts'
 import {
   ASSETS_PANEL_ID,
+  assetMediaThumbUrl,
   createStoryAssetsQueryClient,
   en,
   isAllowedAssetImageMime,
+  isAllowedAssetImageSize,
   orderAssetVariants,
   previewVariantRefKey,
   resolveVariantImages,
@@ -63,6 +70,15 @@ function createFullFakeActions(canvases: readonly CanvasMeta[]) {
     listReservedRefs: vi.fn(async (scope: AssetScope) => store.reservedRefs(scope)),
     getAsset: vi.fn(async (id: AssetId) => store.get(id)),
     upsertAsset: vi.fn(async (scope: AssetScope, input: AssetInput) => store.upsert(scope, input, { author: 'person' })),
+    saveVariant: vi.fn(async (request: SaveAssetVariantRequest) => {
+      const current = store.get(request.assetId)
+      return store.upsert(current.scope, {
+        id: current.id,
+        type: current.type,
+        name: current.name,
+        variants: [request.variant],
+      }, { author: 'person' })
+    }),
     deleteAsset: vi.fn(async (id: AssetId) => { store.delete(id) }),
     deleteVariant: vi.fn(async (id: VariantId) => { store.deleteVariant(id) }),
     addImage: vi.fn(async (variantId: VariantId, input: AddImageRequest) => store.addImage(variantId, input.mediaId, input)),
@@ -139,6 +155,9 @@ describe('variant and gallery pure helpers', () => {
     expect(sortVariantImages([secondImage, baseImage]).map(item => item.id)).toEqual([baseImage.id, secondImage.id])
     expect(isAllowedAssetImageMime('image/png')).toBe(true)
     expect(isAllowedAssetImageMime('text/plain')).toBe(false)
+    expect(isAllowedAssetImageSize(1024)).toBe(true)
+    expect(isAllowedAssetImageSize(0)).toBe(false)
+    expect(isAllowedAssetImageSize(MAX_ASSET_IMAGE_UPLOAD_BYTES + 1)).toBe(false)
   })
 })
 
@@ -269,7 +288,7 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
 
     // Thumbnail uses same-origin thumb URL (?v=thumb&rev=1)
     const imgEl = within(detailPanel).getByTestId(`hua-gallery-image-${initialImage.refKey}`).querySelector('img')
-    expect(imgEl?.getAttribute('src')).toBe(mediaThumbUrl(initialMediaId))
+    expect(imgEl?.getAttribute('src')).toBe(assetMediaThumbUrl(initialMediaId))
 
     // Clicking image opens @hua/ui-media viewer
     fireEvent.click(within(within(detailPanel).getByTestId(`hua-gallery-image-${initialImage.refKey}`)).getByRole('button', {
@@ -291,14 +310,28 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     })
     expect(actions.uploadImage).not.toHaveBeenCalled()
 
-    // Upload valid PNG file -> binds new image
-    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'alice-turnaround.png', { type: 'image/png' })
-    Object.defineProperty(pngFile, 'arrayBuffer', {
-      value: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+    // Reject oversized file (> 20 MiB) before reading or sending it
+    const oversizedFile = new File([new Uint8Array([137, 80, 78, 71])], 'huge.png', { type: 'image/png' })
+    Object.defineProperty(oversizedFile, 'size', { value: MAX_ASSET_IMAGE_UPLOAD_BYTES + 1 })
+    const arrayBufferSpy = vi.fn(async () => new ArrayBuffer(0))
+    Object.defineProperty(oversizedFile, 'arrayBuffer', { value: arrayBufferSpy })
+    fireEvent.change(fileInput, { target: { files: [oversizedFile] } })
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId('hua-gallery-upload-error').textContent).toBe(en.galleryFileTooLarge)
     })
+    expect(arrayBufferSpy).not.toHaveBeenCalled()
+    expect(actions.uploadImage).not.toHaveBeenCalled()
+
+    // Upload valid PNG file as raw Blob -> binds new image without base64 encoding
+    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'alice-turnaround.png', { type: 'image/png' })
     fireEvent.change(fileInput, { target: { files: [pngFile] } })
     await waitFor(() => {
       expect(actions.uploadImage).toHaveBeenCalledTimes(1)
+    })
+    expect(actions.uploadImage).toHaveBeenCalledWith({
+      variantId: alice.defaultVariantId,
+      file: pngFile,
+      mimeType: 'image/png',
     })
 
     // Wait for second image to appear in gallery, then promote to primary and remove the first image
@@ -427,7 +460,18 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
         })),
       },
       assetActions: {
-        uploadImage: vi.fn(async () => ({ ok: true as const, value: bound })),
+        saveVariant: vi.fn(async (request: SaveAssetVariantRequest) => {
+          const current = store.get(request.assetId)
+          return {
+            ok: true as const,
+            value: store.upsert(current.scope, {
+              id: current.id,
+              type: current.type,
+              name: current.name,
+              variants: [request.variant],
+            }, { author: 'person' }),
+          }
+        }),
         openImageNode: vi.fn(async (request: OpenAssetImageNodeRequest) => ({
           ok: true as const,
           value: { canvasId: request.canvasId, nodeId: targetNodeId, created: false },
@@ -474,5 +518,88 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     await waitFor(() => {
       expect(navigated).toEqual([{ canvasId, nodeId: targetNodeId }])
     })
+  })
+
+  it('preserves concurrent asset rename when submitting a stale variant form', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const canvases: CanvasMeta[] = [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }]
+    const { store, actions } = createFullFakeActions(canvases)
+    const alice = store.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
+
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    const view = render(
+      <StoryAssetsBoard
+        actions={actions}
+        initialSelectedAssetId={alice.id}
+        queryClient={queryClient}
+        t={t}
+      />,
+    )
+
+    const detailPanel = await waitFor(() => view.getByTestId('hua-asset-detail-panel'))
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId('hua-variant-add-btn')).toBeTruthy()
+    })
+
+    // Open variant form while panel still shows the old snapshot name "Alice".
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-add-btn'))
+    const form = within(detailPanel).getByTestId('hua-variant-form')
+
+    // Another window / Agent renames the asset on Host before the variant form is submitted.
+    store.upsert(scope, { id: alice.id, type: 'character', name: 'Alice Renamed' }, { author: 'agent' })
+
+    fireEvent.change(within(form).getByLabelText(en.variantStateKey), { target: { value: 'ep03' } })
+    fireEvent.change(within(form).getByLabelText(en.variantTitle), { target: { value: 'Episode 3 Suit' } })
+    fireEvent.click(within(form).getByRole('button', { name: en.variantCreate }))
+
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId('hua-variant-item-ep03')).toBeTruthy()
+    })
+    expect(store.get(alice.id).name).toBe('Alice Renamed')
+    expect(within(detailPanel).getByRole('heading', { name: 'Alice Renamed' })).toBeTruthy()
+  })
+
+  it('virtualizes large image galleries instead of mounting every card in the DOM', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const canvases: CanvasMeta[] = [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }]
+    const { store, actions, openedMedia } = createFullFakeActions(canvases)
+    const alice = store.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
+
+    const totalImages = 60
+    const boundImages = Array.from({ length: totalImages }, (_, idx) =>
+      store.addImage(alice.defaultVariantId, newMediaObjectId(), {
+        caption: `Look ${idx + 1}`,
+        isPrimary: idx === 0,
+      }),
+    )
+
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    const view = render(
+      <StoryAssetsBoard
+        actions={actions}
+        initialSelectedAssetId={alice.id}
+        queryClient={queryClient}
+        t={t}
+      />,
+    )
+
+    const gallery = await waitFor(() => view.getByTestId('hua-asset-gallery-grid'))
+    const mountedCards = within(gallery).getAllByRole('listitem')
+    expect(mountedCards.length).toBeGreaterThan(0)
+    expect(mountedCards.length).toBeLessThan(totalImages)
+
+    // Clicking the first visible card opens the viewer with the full memoized 60-item gallery list.
+    fireEvent.click(within(gallery).getByRole('button', { name: 'Look 1' }))
+    expect(openedMedia).toHaveLength(1)
+    expect(openedMedia[0]?.items).toHaveLength(totalImages)
+    expect(openedMedia[0]?.items[0]?.mediaId).toBe(boundImages[0]?.mediaId)
   })
 })

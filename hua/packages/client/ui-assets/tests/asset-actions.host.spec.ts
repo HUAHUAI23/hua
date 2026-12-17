@@ -1,4 +1,4 @@
-/** Host unit tests for AssetActionsRemote: local image upload/binding and canvas image-node locate/create. */
+/** Host unit tests for AssetActionsRemote: binary upload route, variant save rename preservation, and canvas image-node locate/create. */
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasOp, CanvasService, CanvasSnapshot } from '@hua/canvas'
@@ -6,9 +6,15 @@ import type { CanvasNode } from '@hua/contracts'
 import { newCanvasId, newMediaObjectId, newNodeId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { ImportOptions, MediaObject, MediaStoreHost } from '@hua/media-store'
 import { createFakeStoryAssets, newVariantId, type AssetScope } from '@hua/story-assets'
-import { AssetActionsRemote } from '../src/index.ts'
+import {
+  ASSET_IMAGE_UPLOAD_PATH,
+  AssetActionsRemote,
+  MAX_ASSET_IMAGE_UPLOAD_BYTES,
+} from '../src/index.ts'
 
-const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const TINY_PNG_BYTES = Uint8Array.from(
+  Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+)
 
 function createHostFixture() {
   const ctx = new Context()
@@ -17,16 +23,23 @@ function createHostFixture() {
   const storyAssets = createFakeStoryAssets()
   const importedIds: MediaObjectId[] = []
   const importStreamSpy = vi.fn(async (
-    _stream: ReadableStream<Uint8Array>,
+    stream: ReadableStream<Uint8Array>,
     options: ImportOptions & { mimeHint?: string },
   ) => {
+    const reader = stream.getReader()
+    let bytes = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+    }
     const id = newMediaObjectId()
     importedIds.push(id)
     return {
       id,
       sha256: 'a'.repeat(64),
       mime: options.mimeHint ?? 'image/png',
-      bytes: 68,
+      bytes,
       width: 1,
       height: 1,
       fps: null,
@@ -77,31 +90,66 @@ function createHostFixture() {
     }),
   } as Pick<CanvasService, 'read' | 'apply'> as CanvasService
 
+  const registeredRoutes: Array<{
+    readonly path: string
+    readonly methods: readonly string[]
+    readonly requestBody: string
+    readonly fetch: (request: Request) => Promise<Response>
+  }> = []
+  const connection = {
+    fetch: {
+      register: vi.fn((route: (typeof registeredRoutes)[number]) => {
+        registeredRoutes.push(route)
+        return () => {
+          const index = registeredRoutes.indexOf(route)
+          if (index >= 0) registeredRoutes.splice(index, 1)
+        }
+      }),
+    },
+  }
+
   ctx.provide('remoteAccess', {} as never)
   ctx.provide('typert', {} as never)
   ctx.provide('typertGateway', {} as never)
   ctx.provide('storyAssets', storyAssets)
   ctx.provide('mediaStore', mediaStore)
   ctx.provide('canvas', canvas)
+  ctx.provide('connection', connection as never)
 
   const service = new AssetActionsRemote(ctx)
-  return { service, storyAssets, importStreamSpy, canvas, canvasId, nodes, importedIds }
+  return { ctx, service, storyAssets, importStreamSpy, canvas, canvasId, nodes, importedIds, registeredRoutes }
 }
 
 describe('AssetActionsRemote (Host)', () => {
-  it('imports a valid local image into mediaStore and binds it to the target variant', async () => {
-    const { service, storyAssets, importStreamSpy, canvasId, importedIds } = createHostFixture()
+  it('registers a streaming binary upload route and imports + binds valid raw PNG bytes', async () => {
+    const { storyAssets, importStreamSpy, canvasId, importedIds, registeredRoutes } = createHostFixture()
+    await Promise.resolve()
+    expect(registeredRoutes).toHaveLength(1)
+    expect(registeredRoutes[0]?.path).toBe(ASSET_IMAGE_UPLOAD_PATH)
+    expect(registeredRoutes[0]?.methods).toEqual(['POST'])
+    expect(registeredRoutes[0]?.requestBody).toBe('streaming')
+
     const scope: AssetScope = { kind: 'canvas', id: canvasId }
     const alice = storyAssets.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
 
-    const bound = await service.uploadImage({
-      variantId: alice.defaultVariantId,
-      dataBase64: TINY_PNG_BASE64,
-      mimeType: 'image/png',
-      caption: 'Front portrait',
-      isPrimary: true,
-    })
+    const uploadUrl = `http://127.0.0.1${ASSET_IMAGE_UPLOAD_PATH}?variantId=${encodeURIComponent(alice.defaultVariantId)}&caption=Front+portrait&isPrimary=true`
+    const response = await registeredRoutes[0]!.fetch(new Request(uploadUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'image/png',
+        'content-length': String(TINY_PNG_BYTES.byteLength),
+      },
+      body: TINY_PNG_BYTES,
+    }))
 
+    expect(response.status).toBe(200)
+    const bound = await response.json() as {
+      id: string
+      variantId: string
+      mediaId: string
+      caption?: string
+      isPrimary: boolean
+    }
     expect(importStreamSpy).toHaveBeenCalledTimes(1)
     expect(bound.variantId).toBe(alice.defaultVariantId)
     expect(bound.mediaId).toBe(importedIds[0])
@@ -113,25 +161,105 @@ describe('AssetActionsRemote (Host)', () => {
     expect(detail.images[0]?.id).toBe(bound.id)
   })
 
-  it('rejects unsupported MIME types and invalid base64 payloads with HUA_ASSET_MEDIA_INVALID', async () => {
-    const { service, storyAssets, canvasId } = createHostFixture()
+  it('rejects unsupported MIME types, empty bodies, and oversized uploads (both Content-Length and streaming)', async () => {
+    const { service, storyAssets, importStreamSpy, canvasId } = createHostFixture()
     const scope: AssetScope = { kind: 'canvas', id: canvasId }
     const alice = storyAssets.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
+    const uploadUrl = `http://127.0.0.1${ASSET_IMAGE_UPLOAD_PATH}?variantId=${encodeURIComponent(alice.defaultVariantId)}`
 
-    await expect(service.uploadImage({
-      variantId: alice.defaultVariantId,
-      dataBase64: TINY_PNG_BASE64,
-      mimeType: 'application/pdf',
-    })).rejects.toMatchObject({ code: 'HUA_ASSET_MEDIA_INVALID' })
+    // Unsupported MIME type -> 415 without invoking mediaStore
+    const badMime = await service.handleUploadHttp(new Request(uploadUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/pdf' },
+      body: TINY_PNG_BYTES,
+    }))
+    expect(badMime.status).toBe(415)
+    expect(await badMime.json()).toMatchObject({ code: 'HUA_ASSET_MEDIA_INVALID' })
+    expect(importStreamSpy).not.toHaveBeenCalled()
 
-    await expect(service.uploadImage({
-      variantId: alice.defaultVariantId,
-      dataBase64: '***not-base64***',
-      mimeType: 'image/png',
-    })).rejects.toMatchObject({ code: 'HUA_ASSET_MEDIA_INVALID' })
+    // Declared Content-Length exceeding 20 MiB -> 413 without reading or invoking mediaStore
+    const oversizedHeader = await service.handleUploadHttp(new Request(uploadUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'image/png',
+        'content-length': String(MAX_ASSET_IMAGE_UPLOAD_BYTES + 1),
+      },
+      body: TINY_PNG_BYTES,
+    }))
+    expect(oversizedHeader.status).toBe(413)
+    expect(await oversizedHeader.json()).toMatchObject({ code: 'HUA_ASSET_MEDIA_INVALID' })
+    expect(importStreamSpy).not.toHaveBeenCalled()
+
+    // Streaming body exceeding 20 MiB without Content-Length -> 413 and aborts stream
+    const chunkSize = 1024 * 1024
+    let chunksSent = 0
+    let cancelled = false
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (chunksSent >= 25) {
+          controller.close()
+          return
+        }
+        chunksSent += 1
+        controller.enqueue(new Uint8Array(chunkSize))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const oversizedBody = await service.handleUploadHttp(new Request(uploadUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'image/png' },
+      body: oversizedStream,
+      duplex: 'half',
+    } as RequestInit))
+    expect(oversizedBody.status).toBe(413)
+    expect(await oversizedBody.json()).toMatchObject({ code: 'HUA_ASSET_MEDIA_INVALID' })
+    expect(cancelled).toBe(true)
+    expect(chunksSent).toBeLessThan(25)
+
+    // Empty body -> 400
+    const emptyRes = await service.handleUploadHttp(new Request(uploadUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'image/png' },
+    }))
+    expect(emptyRes.status).toBe(400)
+    expect(await emptyRes.json()).toMatchObject({ code: 'HUA_ASSET_MEDIA_INVALID' })
   })
 
-  it('creates an associated image_generation node when none exists and locates it on subsequent requests', () => {
+  it('preserves concurrent asset rename when saving a variant via saveVariant', () => {
+    const { service, storyAssets, canvasId } = createHostFixture()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const alice = storyAssets.upsert(scope, {
+      type: 'character',
+      name: 'Alice',
+      description: 'Red coat detective',
+    }, { author: 'person' })
+
+    // Another window or Agent renames the asset after the client loaded its detail snapshot.
+    storyAssets.upsert(scope, {
+      id: alice.id,
+      type: 'character',
+      name: 'Alice Prime',
+    }, { author: 'agent' })
+
+    const saved = service.saveVariant({
+      assetId: alice.id,
+      variant: {
+        stateKey: 'ep02',
+        title: 'Episode 2 Rain Coat',
+        inheritsFromVariantId: alice.defaultVariantId,
+      },
+    })
+
+    expect(saved.name).toBe('Alice Prime')
+    const detail = storyAssets.get(alice.id)
+    expect(detail.name).toBe('Alice Prime')
+    expect(detail.description).toBe('Red coat detective')
+    expect(detail.variants.some(item => item.stateKey === 'ep02' && item.title === 'Episode 2 Rain Coat')).toBe(true)
+  })
+
+  it('creates a new variant node instead of jumping to an existing default-state node when a non-default variant is selected', () => {
     const { service, storyAssets, canvasId, nodes } = createHostFixture()
     const scope: AssetScope = { kind: 'canvas', id: canvasId }
     const alice = storyAssets.upsert(scope, {
@@ -143,30 +271,49 @@ describe('AssetActionsRemote (Host)', () => {
     const detail = storyAssets.get(alice.id)
     const ep02 = detail.variants.find(item => item.stateKey === 'ep02')!
 
-    const created = service.openImageNode({ canvasId, assetId: alice.id, variantId: ep02.id })
-    expect(created.created).toBe(true)
-    expect(created.canvasId).toBe(canvasId)
-    expect(nodes).toHaveLength(1)
-    expect(nodes[0]?.data.nodeType).toBe('image_generation')
-    if (nodes[0]?.data.nodeType === 'image_generation') {
-      expect(nodes[0].data.prompt).toContain(`@${ep02.refKey}`)
-      expect(nodes[0].data.title).toContain('Rain coat')
+    // A default-state node referencing @char_alice already exists on the canvas.
+    const defaultNodeId = newNodeId()
+    nodes.push({
+      id: defaultNodeId,
+      createdBy: { author: 'person' },
+      data: {
+        nodeType: 'image_generation',
+        title: 'Alice',
+        prompt: `@${detail.refKey} Red coat detective`,
+        params: {},
+        mediaSlots: {},
+        mediaView: { versions: [] },
+      },
+      frame: { position: { x: 80, y: 80 } },
+    })
+
+    // Default variant locates the existing @char_alice node.
+    const locatedBase = service.openImageNode({ canvasId, assetId: alice.id, variantId: alice.defaultVariantId })
+    expect(locatedBase).toEqual({ canvasId, nodeId: defaultNodeId, created: false })
+
+    // Non-default variant ep02 must NOT fall back to the default-state node; it creates a new node with @var_*.
+    const createdEp02 = service.openImageNode({ canvasId, assetId: alice.id, variantId: ep02.id })
+    expect(createdEp02.created).toBe(true)
+    expect(createdEp02.nodeId).not.toBe(defaultNodeId)
+    expect(nodes).toHaveLength(2)
+    const ep02Node = nodes.find(node => node.id === createdEp02.nodeId)
+    expect(ep02Node?.data.nodeType).toBe('image_generation')
+    if (ep02Node?.data.nodeType === 'image_generation') {
+      expect(ep02Node.data.prompt).toContain(`@${ep02.refKey}`)
+      expect(ep02Node.data.title).toContain('Rain coat')
     }
 
-    const located = service.openImageNode({ canvasId, assetId: alice.id, variantId: ep02.id })
-    expect(located).toEqual({ canvasId, nodeId: created.nodeId, created: false })
-    expect(nodes).toHaveLength(1)
+    // Subsequent request for ep02 locates the newly created ep02 node.
+    const locatedEp02 = service.openImageNode({ canvasId, assetId: alice.id, variantId: ep02.id })
+    expect(locatedEp02).toEqual({ canvasId, nodeId: createdEp02.nodeId, created: false })
+    expect(nodes).toHaveLength(2)
   })
 
-  it('locates an existing image_generation node that already contains a bound variant mediaId', async () => {
+  it('locates an existing image_generation node that already contains a bound variant mediaId', () => {
     const { service, storyAssets, canvasId, nodes } = createHostFixture()
     const scope: AssetScope = { kind: 'canvas', id: canvasId }
     const alice = storyAssets.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
-    const bound = await service.uploadImage({
-      variantId: alice.defaultVariantId,
-      dataBase64: TINY_PNG_BASE64,
-      mimeType: 'image/png',
-    })
+    const bound = storyAssets.addImage(alice.defaultVariantId, newMediaObjectId())
 
     const existingId = newNodeId()
     nodes.push({

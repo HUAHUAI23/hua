@@ -21,6 +21,7 @@ import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import type {
   OpenAssetImageNodeRequest,
   OpenAssetImageNodeResult,
+  SaveAssetVariantRequest,
   UploadAssetImageRequest,
 } from '../types.ts'
 
@@ -69,6 +70,8 @@ export interface StoryAssetsActions {
   readonly getAsset?: (id: AssetId) => Promise<AssetDetail>
   /** Create or update an asset (and optionally merge variants) in a scope. */
   readonly upsertAsset: (scope: AssetScope, input: AssetInput) => Promise<AssetView>
+  /** Create or update a single variant on Host while preserving the asset's current metadata (such as name). */
+  readonly saveVariant?: (request: SaveAssetVariantRequest) => Promise<AssetView>
   /** Soft-delete an asset and its children. */
   readonly deleteAsset: (id: AssetId) => Promise<void>
   /** Soft-delete a non-default variant and its image bindings. */
@@ -212,6 +215,26 @@ export function useUpsertStoryAssetMutation(actions: StoryAssetsActions) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async ({ scope, input }: UpsertStoryAssetVariables) => actions.upsertAsset(scope, input),
+    onSuccess: (saved) => {
+      const change: StoryAssetsChange = { kind: 'upsert', scope: saved.scope, assetId: saved.id }
+      invalidateStoryAssetsChange(queryClient, change)
+      actions.emitChanged?.(change)
+    },
+  })
+}
+
+/**
+ * Mutation hook for creating or updating one variant while preserving the asset's authoritative Host name.
+ * @param actions - Injected remote actions.
+ * @returns TanStack Query mutation handle.
+ */
+export function useSaveVariantMutation(actions: StoryAssetsActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (request: SaveAssetVariantRequest) => {
+      if (!actions.saveVariant) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      return actions.saveVariant(request)
+    },
     onSuccess: (saved) => {
       const change: StoryAssetsChange = { kind: 'upsert', scope: saved.scope, assetId: saved.id }
       invalidateStoryAssetsChange(queryClient, change)

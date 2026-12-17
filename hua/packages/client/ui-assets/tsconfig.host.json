@@ -11,6 +11,7 @@
   ],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/client/connection/tsconfig.host.json" },
     { "path": "../../../../packages/typert/protocol/tsconfig.json" },
     { "path": "../../canvas/canvas" },
     { "path": "../../content/story-assets" },

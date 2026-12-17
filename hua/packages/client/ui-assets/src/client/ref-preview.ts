@@ -1,4 +1,5 @@
 /** Pure presentation helpers for story assets: stable @ref/@var previews, inheritance chains, filtering, and error mapping. */
+import type { MediaObjectId } from '@hua/ids'
 import type {
   AssetDetail,
   AssetErrorCode,
@@ -9,7 +10,23 @@ import type {
   AssetView,
   VariantId,
 } from '@hua/story-assets/types'
+import { MAX_ASSET_IMAGE_UPLOAD_BYTES } from '../types.ts'
 import type { AssetsLocaleKey } from './locales.ts'
+
+/** Same-origin prefix served by `@hua/media-store`'s `mediaRoute`. */
+export const ASSET_MEDIA_ROUTE_PREFIX = '/hua/media'
+
+/** Thumbnail recipe revision matching `@hua/media-store`. */
+export const ASSET_MEDIA_THUMB_REV = '1'
+
+/**
+ * Build the same-origin thumbnail route URL for a persisted media object.
+ * @param id - Stable media object ID.
+ * @returns Same-origin `/hua/media/<id>?v=thumb&rev=1` URL.
+ */
+export function assetMediaThumbUrl(id: MediaObjectId): string {
+  return `${ASSET_MEDIA_ROUTE_PREFIX}/${encodeURIComponent(id)}?v=thumb&rev=${ASSET_MEDIA_THUMB_REV}`
+}
 
 /** Ordered asset categories rendered in filters and creation controls. */
 export const ASSET_TYPES: readonly AssetType[] = ['character', 'scene', 'prop']
@@ -262,20 +279,12 @@ export function isAllowedAssetImageMime(mime: string): boolean {
 }
 
 /**
- * Encode a browser `Blob`/`File` into a bare base64 string for Host upload RPC.
- * @param file - Selected image file.
- * @returns Base64-encoded bytes without a `data:` prefix.
+ * Check whether a picked image file size is within the allowed binary upload limit (> 0 and <= 20 MiB).
+ * @param bytes - File byte size (`File.size`).
+ * @returns `true` when non-empty and within {@link MAX_ASSET_IMAGE_UPLOAD_BYTES}.
  */
-export async function readFileAsBase64(file: Blob): Promise<string> {
-  const buffer = await file.arrayBuffer()
-  const bytes = new Uint8Array(buffer)
-  const chunks: string[] = []
-  const chunkSize = 0x8000
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const slice = bytes.subarray(offset, offset + chunkSize)
-    chunks.push(String.fromCharCode(...slice))
-  }
-  return btoa(chunks.join(''))
+export function isAllowedAssetImageSize(bytes: number): boolean {
+  return Number.isFinite(bytes) && bytes > 0 && bytes <= MAX_ASSET_IMAGE_UPLOAD_BYTES
 }
 
 const KNOWN_CODES: Readonly<Record<AssetErrorCode, AssetsLocaleKey>> = {

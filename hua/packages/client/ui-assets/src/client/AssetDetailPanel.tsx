@@ -1,5 +1,6 @@
 /** Asset detail panel: variant management (add/edit/delete/inheritance/copy @var_*), image gallery (thumbnails/upload/primary/remove), media viewer trigger, and canvas image-node jump. */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type SubmitEvent } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasId } from '@hua/ids'
 import type {
@@ -11,26 +12,28 @@ import type {
   VariantId,
   VariantInput,
 } from '@hua/story-assets/types'
-import { mediaThumbUrl, type MediaViewerItem, type MediaViewerOpenRequest } from '@hua/ui-media/client'
+import type { MediaViewerItem, MediaViewerOpenRequest } from '@hua/ui-media/client'
 import {
   useDeleteVariantMutation,
   useOpenAssetImageNodeMutation,
   useRemoveAssetImageMutation,
+  useSaveVariantMutation,
   useStoryAssetDetailQuery,
   useUpdateAssetImageMutation,
   useUploadAssetImageMutation,
-  useUpsertStoryAssetMutation,
   type StoryAssetsActions,
 } from './queries.ts'
 import {
+  assetMediaThumbUrl,
   assetTypeLocaleKey,
   isAllowedAssetImageMime,
+  isAllowedAssetImageSize,
   mapAssetErrorKey,
   orderAssetVariants,
   previewVariantRefKey,
-  readFileAsBase64,
   resolveVariantImages,
 } from './ref-preview.ts'
+import { MAX_ASSET_IMAGE_UPLOAD_BYTES } from '../types.ts'
 import css from './assets.module.css'
 
 type Translate = PropsLocale<'huaAssets'>['t']
@@ -79,6 +82,77 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+const GALLERY_COLUMNS = 2
+const OWN_GALLERY_ROW_HEIGHT = 236
+const INHERITED_GALLERY_ROW_HEIGHT = 196
+const GALLERY_INITIAL_RECT = { width: 360, height: 360 }
+
+interface VirtualizedGalleryGridProps<T> {
+  readonly items: readonly T[]
+  readonly estimatedRowHeight: number
+  readonly testId?: string
+  readonly renderItem: (item: T, index: number) => ReactNode
+}
+
+function VirtualizedGalleryGrid<T>({
+  items,
+  estimatedRowHeight,
+  testId,
+  renderItem,
+}: VirtualizedGalleryGridProps<T>) {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const rowCount = Math.ceil(items.length / GALLERY_COLUMNS)
+
+  const rowVirtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => estimatedRowHeight,
+    overscan: 2,
+    initialRect: GALLERY_INITIAL_RECT,
+    observeElementRect: (instance, cb) => {
+      const element = instance.scrollElement
+      if (!element) {
+        cb(GALLERY_INITIAL_RECT)
+        return
+      }
+      const emit = () => {
+        const rect = element.getBoundingClientRect()
+        cb(rect.height > 0 ? { width: rect.width, height: rect.height } : GALLERY_INITIAL_RECT)
+      }
+      emit()
+      if (typeof ResizeObserver === 'undefined') return
+      const observer = new ResizeObserver(emit)
+      observer.observe(element)
+      return () => { observer.disconnect() }
+    },
+  })
+
+  return (
+    <div className={css.galleryScrollViewport} data-testid={testId} ref={scrollRef}>
+      <div
+        className={css.galleryVirtualTrack}
+        role="list"
+        style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+      >
+        {rowVirtualizer.getVirtualItems().map(virtualRow => {
+          const startIndex = virtualRow.index * GALLERY_COLUMNS
+          const rowItems = items.slice(startIndex, startIndex + GALLERY_COLUMNS)
+          return (
+            <div
+              className={css.galleryVirtualRow}
+              data-index={virtualRow.index}
+              key={virtualRow.key}
+              style={{ transform: `translateY(${virtualRow.start}px)` }}
+            >
+              {rowItems.map((item, offset) => renderItem(item, startIndex + offset))}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 function buildViewerItems(
   detail: AssetDetail,
   variantTitle: string,
@@ -107,7 +181,7 @@ export function AssetDetailPanel({
   onClose,
 }: AssetDetailPanelProps) {
   const detailQuery = useStoryAssetDetailQuery(actions, asset.id)
-  const upsertMutation = useUpsertStoryAssetMutation(actions)
+  const saveVariantMutation = useSaveVariantMutation(actions)
   const deleteVariantMutation = useDeleteVariantMutation(actions)
   const uploadMutation = useUploadAssetImageMutation(actions)
   const updateImageMutation = useUpdateAssetImageMutation(actions)
@@ -187,6 +261,24 @@ export function AssetDetailPanel({
     [activeVariant, detail],
   )
 
+  const ownViewerItems = useMemo<readonly MediaViewerItem[]>(
+    () => (detail && activeVariant && imageResolution
+      ? buildViewerItems(detail, activeVariant.title, imageResolution.own)
+      : []),
+    [activeVariant, detail, imageResolution],
+  )
+
+  const inheritedViewerItems = useMemo<readonly MediaViewerItem[]>(
+    () => (detail && imageResolution
+      ? imageResolution.inherited.map(({ image, fromVariant }) => ({
+          mediaId: image.mediaId,
+          kind: 'image' as const,
+          title: image.caption?.trim() || `${detail.name} · ${fromVariant.title} (@${image.refKey})`,
+        }))
+      : []),
+    [detail, imageResolution],
+  )
+
   const handleCopyRef = useCallback(async (bareRefKey: string): Promise<void> => {
     const ok = await copyTextToClipboard(`@${bareRefKey}`)
     setCopyFeedback({ key: bareRefKey, status: ok ? 'copied' : 'failed' })
@@ -195,20 +287,20 @@ export function AssetDetailPanel({
   }, [])
 
   const openCreateVariant = useCallback((): void => {
-    upsertMutation.reset()
+    saveVariantMutation.reset()
     setVariantForm({ kind: 'create' })
     setStateKeyInput('')
     setTitleInput('')
     setParentVariantId(activeVariant?.id ?? asset.defaultVariantId)
-  }, [activeVariant?.id, asset.defaultVariantId, upsertMutation])
+  }, [activeVariant?.id, asset.defaultVariantId, saveVariantMutation])
 
   const openEditVariant = useCallback((variant: AssetVariant): void => {
-    upsertMutation.reset()
+    saveVariantMutation.reset()
     setVariantForm({ kind: 'edit', variant })
     setStateKeyInput(variant.stateKey)
     setTitleInput(variant.title)
     setParentVariantId(variant.inheritsFromVariantId ?? '')
-  }, [upsertMutation])
+  }, [saveVariantMutation])
 
   const closeVariantForm = useCallback((): void => {
     setVariantForm(null)
@@ -232,7 +324,7 @@ export function AssetDetailPanel({
     && titleInput.trim().length > 0
     && !isBaseReserved
     && !isDuplicateStateKey
-    && !upsertMutation.isPending
+    && !saveVariantMutation.isPending
 
   const handleVariantSubmit = useCallback((event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
@@ -247,20 +339,15 @@ export function AssetDetailPanel({
           stateKey: variantForm.variant.stateKey,
           title: titleInput.trim(),
         }
-    upsertMutation.mutate({
-      scope: detail.scope,
-      input: {
-        id: detail.id,
-        type: detail.type,
-        name: detail.name,
-        variants: [variantInput],
-      },
+    saveVariantMutation.mutate({
+      assetId: detail.id,
+      variant: variantInput,
     }, {
       onSuccess: () => {
         setVariantForm(null)
       },
     })
-  }, [canSubmitVariant, detail, normalizedStateKey, parentVariantId, titleInput, upsertMutation, variantForm])
+  }, [canSubmitVariant, detail, normalizedStateKey, parentVariantId, saveVariantMutation, titleInput, variantForm])
 
   const handleDeleteVariant = useCallback((variant: AssetVariant): void => {
     if (!detail) return
@@ -278,7 +365,7 @@ export function AssetDetailPanel({
     })
   }, [deleteVariantMutation, detail, selectedVariantId])
 
-  const handleFileChange = useCallback(async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+  const handleFileChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
     if (!file || !detail || !activeVariant) return
@@ -289,24 +376,27 @@ export function AssetDetailPanel({
       setUploadValidationError(t('galleryInvalidFile'))
       return
     }
+    if (file.size > MAX_ASSET_IMAGE_UPLOAD_BYTES) {
+      setUploadValidationError(t('galleryFileTooLarge'))
+      return
+    }
+    if (!isAllowedAssetImageSize(file.size)) {
+      setUploadValidationError(t('galleryInvalidFile'))
+      return
+    }
     if (!actions.uploadImage) {
       setUploadValidationError(t('galleryUploadUnavailable'))
       return
     }
-    try {
-      const dataBase64 = await readFileAsBase64(file)
-      uploadMutation.mutate({
-        scope: detail.scope,
-        assetId: detail.id,
-        request: {
-          variantId: activeVariant.id,
-          dataBase64,
-          mimeType: file.type,
-        },
-      })
-    } catch {
-      setUploadValidationError(t('galleryInvalidFile'))
-    }
+    uploadMutation.mutate({
+      scope: detail.scope,
+      assetId: detail.id,
+      request: {
+        variantId: activeVariant.id,
+        file,
+        mimeType: file.type,
+      },
+    })
   }, [actions.uploadImage, activeVariant, detail, t, uploadMutation])
 
   const handleSetPrimary = useCallback((image: AssetImage): void => {
@@ -328,15 +418,15 @@ export function AssetDetailPanel({
     })
   }, [detail, removeImageMutation])
 
-  const handleOpenViewer = useCallback((images: readonly AssetImage[], index: number, variantTitle: string): void => {
-    if (!detail || !actions.openMedia) return
+  const handleOpenViewer = useCallback((items: readonly MediaViewerItem[], index: number): void => {
+    if (!actions.openMedia || items.length === 0) return
     const request: MediaViewerOpenRequest = {
-      items: buildViewerItems(detail, variantTitle, images),
+      items,
       index,
       source: 'gallery',
     }
     actions.openMedia(request)
-  }, [actions, detail])
+  }, [actions])
 
   const handleGenerateOrLocateOnCanvas = useCallback((): void => {
     if (!detail) return
@@ -367,6 +457,131 @@ export function AssetDetailPanel({
       return next
     })
   }, [])
+
+  const renderOwnGalleryItem = useCallback((image: AssetImage, index: number): ReactNode => {
+    if (!detail || !activeVariant) return null
+    const thumbUrl = assetMediaThumbUrl(image.mediaId)
+    const thumbFailed = failedThumbIds.has(image.id)
+    return (
+      <div
+        className={css.galleryCard}
+        data-testid={`hua-gallery-image-${image.refKey}`}
+        key={image.id}
+        role="listitem"
+      >
+        <button
+          aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} (@${image.refKey})`}
+          className={css.galleryThumbButton}
+          onClick={() => {
+            handleOpenViewer(ownViewerItems, index)
+          }}
+          type="button"
+        >
+          {!thumbFailed ? (
+            <img
+              alt={image.caption?.trim() || `${detail.name} ${activeVariant.title}`}
+              className={css.galleryThumbImage}
+              loading="lazy"
+              onError={() => { markThumbFailed(image.id) }}
+              src={thumbUrl}
+            />
+          ) : (
+            <span className={css.galleryThumbFallback}>{t('galleryThumbError')}</span>
+          )}
+          {image.isPrimary ? (
+            <span className={css.primaryPill}>{t('galleryPrimaryBadge')}</span>
+          ) : null}
+        </button>
+
+        <div className={css.galleryCardMeta}>
+          <code className={css.refBadge}>@{image.refKey}</code>
+          {image.caption ? (
+            <p className={css.galleryCaption} title={image.caption}>{image.caption}</p>
+          ) : null}
+        </div>
+
+        <div className={css.galleryCardActions}>
+          {!image.isPrimary ? (
+            <button
+              className={css.cardActionButton}
+              disabled={updateImageMutation.isPending || !actions.updateImage}
+              onClick={() => { handleSetPrimary(image) }}
+              type="button"
+            >
+              {t('gallerySetPrimary')}
+            </button>
+          ) : null}
+          <button
+            className={css.dangerGhostButton}
+            data-testid={`hua-gallery-remove-${image.refKey}`}
+            disabled={removeImageMutation.isPending || !actions.removeImage}
+            onClick={() => { handleRemoveImage(image) }}
+            type="button"
+          >
+            {t('galleryRemove')}
+          </button>
+        </div>
+      </div>
+    )
+  }, [
+    actions.removeImage,
+    actions.updateImage,
+    activeVariant,
+    detail,
+    failedThumbIds,
+    handleOpenViewer,
+    handleRemoveImage,
+    handleSetPrimary,
+    markThumbFailed,
+    ownViewerItems,
+    removeImageMutation.isPending,
+    t,
+    updateImageMutation.isPending,
+  ])
+
+  const renderInheritedGalleryItem = useCallback(
+    ({ image, fromVariant }: { readonly image: AssetImage; readonly fromVariant: AssetVariant }, index: number): ReactNode => {
+      if (!detail) return null
+      const thumbUrl = assetMediaThumbUrl(image.mediaId)
+      const thumbFailed = failedThumbIds.has(image.id)
+      return (
+        <div
+          className={css.galleryCard}
+          data-testid={`hua-gallery-inherited-${image.refKey}`}
+          key={image.id}
+          role="listitem"
+        >
+          <button
+            aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} (@${image.refKey})`}
+            className={css.galleryThumbButton}
+            onClick={() => {
+              handleOpenViewer(inheritedViewerItems, index)
+            }}
+            type="button"
+          >
+            {!thumbFailed ? (
+              <img
+                alt={image.caption?.trim() || `${detail.name} ${fromVariant.title}`}
+                className={css.galleryThumbImage}
+                loading="lazy"
+                onError={() => { markThumbFailed(image.id) }}
+                src={thumbUrl}
+              />
+            ) : (
+              <span className={css.galleryThumbFallback}>{t('galleryThumbError')}</span>
+            )}
+            <span className={css.inheritedPill}>
+              {t('galleryInheritedBadge', { title: fromVariant.title })}
+            </span>
+          </button>
+          <div className={css.galleryCardMeta}>
+            <code className={css.refBadge}>@{image.refKey}</code>
+          </div>
+        </div>
+      )
+    },
+    [detail, failedThumbIds, handleOpenViewer, inheritedViewerItems, markThumbFailed, t],
+  )
 
   const displayAsset = detail ?? asset
 
@@ -500,7 +715,7 @@ export function AssetDetailPanel({
                     </label>
                     <input
                       className={css.textInput}
-                      disabled={variantForm.kind === 'edit' || upsertMutation.isPending}
+                      disabled={variantForm.kind === 'edit' || saveVariantMutation.isPending}
                       id={stateKeyFieldId}
                       onChange={event => { setStateKeyInput(event.currentTarget.value) }}
                       placeholder={t('variantStateKeyPlaceholder')}
@@ -538,7 +753,7 @@ export function AssetDetailPanel({
                     </label>
                     <input
                       className={css.textInput}
-                      disabled={upsertMutation.isPending}
+                      disabled={saveVariantMutation.isPending}
                       id={titleFieldId}
                       onChange={event => { setTitleInput(event.currentTarget.value) }}
                       placeholder={t('variantTitlePlaceholder')}
@@ -554,7 +769,7 @@ export function AssetDetailPanel({
                     </label>
                     <select
                       className={css.scopeSelect}
-                      disabled={variantForm.kind === 'edit' || upsertMutation.isPending}
+                      disabled={variantForm.kind === 'edit' || saveVariantMutation.isPending}
                       id={parentFieldId}
                       onChange={event => {
                         const value = event.currentTarget.value
@@ -574,16 +789,16 @@ export function AssetDetailPanel({
                     ) : null}
                   </div>
 
-                  {upsertMutation.error ? (
+                  {saveVariantMutation.error ? (
                     <p className={css.errorText} role="alert">
-                      {t(mapAssetErrorKey(upsertMutation.error))}
+                      {t(mapAssetErrorKey(saveVariantMutation.error))}
                     </p>
                   ) : null}
 
                   <div className={css.dialogFooter}>
                     <button
                       className={css.secondaryButton}
-                      disabled={upsertMutation.isPending}
+                      disabled={saveVariantMutation.isPending}
                       onClick={closeVariantForm}
                       type="button"
                     >
@@ -594,7 +809,7 @@ export function AssetDetailPanel({
                       disabled={!canSubmitVariant}
                       type="submit"
                     >
-                      {upsertMutation.isPending
+                      {saveVariantMutation.isPending
                         ? t('saving')
                         : t(variantForm.kind === 'create' ? 'variantCreate' : 'variantSave')}
                     </button>
@@ -722,7 +937,7 @@ export function AssetDetailPanel({
                       accept="image/png,image/jpeg,image/webp,image/gif"
                       className={css.hiddenFileInput}
                       data-testid="hua-gallery-file-input"
-                      onChange={event => { void handleFileChange(event) }}
+                      onChange={handleFileChange}
                       ref={fileInputRef}
                       type="file"
                     />
@@ -755,72 +970,12 @@ export function AssetDetailPanel({
                 ) : null}
 
                 {imageResolution.own.length > 0 ? (
-                  <ul className={css.galleryGrid} data-testid="hua-asset-gallery-grid">
-                    {imageResolution.own.map((image, index) => {
-                      const thumbUrl = mediaThumbUrl(image.mediaId)
-                      const thumbFailed = failedThumbIds.has(image.id)
-                      return (
-                        <li
-                          className={css.galleryCard}
-                          data-testid={`hua-gallery-image-${image.refKey}`}
-                          key={image.id}
-                        >
-                          <button
-                            aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} (@${image.refKey})`}
-                            className={css.galleryThumbButton}
-                            onClick={() => {
-                              handleOpenViewer(imageResolution.own, index, activeVariant.title)
-                            }}
-                            type="button"
-                          >
-                            {!thumbFailed ? (
-                              <img
-                                alt={image.caption?.trim() || `${detail.name} ${activeVariant.title}`}
-                                className={css.galleryThumbImage}
-                                loading="lazy"
-                                onError={() => { markThumbFailed(image.id) }}
-                                src={thumbUrl}
-                              />
-                            ) : (
-                              <span className={css.galleryThumbFallback}>{t('galleryThumbError')}</span>
-                            )}
-                            {image.isPrimary ? (
-                              <span className={css.primaryPill}>{t('galleryPrimaryBadge')}</span>
-                            ) : null}
-                          </button>
-
-                          <div className={css.galleryCardMeta}>
-                            <code className={css.refBadge}>@{image.refKey}</code>
-                            {image.caption ? (
-                              <p className={css.galleryCaption} title={image.caption}>{image.caption}</p>
-                            ) : null}
-                          </div>
-
-                          <div className={css.galleryCardActions}>
-                            {!image.isPrimary ? (
-                              <button
-                                className={css.cardActionButton}
-                                disabled={updateImageMutation.isPending || !actions.updateImage}
-                                onClick={() => { handleSetPrimary(image) }}
-                                type="button"
-                              >
-                                {t('gallerySetPrimary')}
-                              </button>
-                            ) : null}
-                            <button
-                              className={css.dangerGhostButton}
-                              data-testid={`hua-gallery-remove-${image.refKey}`}
-                              disabled={removeImageMutation.isPending || !actions.removeImage}
-                              onClick={() => { handleRemoveImage(image) }}
-                              type="button"
-                            >
-                              {t('galleryRemove')}
-                            </button>
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
+                  <VirtualizedGalleryGrid
+                    estimatedRowHeight={OWN_GALLERY_ROW_HEIGHT}
+                    items={imageResolution.own}
+                    renderItem={renderOwnGalleryItem}
+                    testId="hua-asset-gallery-grid"
+                  />
                 ) : (
                   <p className={css.fieldHint} data-testid="hua-asset-gallery-empty">
                     {imageResolution.inherited.length > 0
@@ -832,47 +987,11 @@ export function AssetDetailPanel({
                 {imageResolution.inherited.length > 0 ? (
                   <div className={css.inheritedGallery} data-testid="hua-asset-gallery-inherited">
                     <h4 className={css.inheritedTitle}>{t('galleryInheritedTitle')}</h4>
-                    <ul className={css.galleryGrid}>
-                      {imageResolution.inherited.map(({ image, fromVariant }, index) => {
-                        const thumbUrl = mediaThumbUrl(image.mediaId)
-                        const thumbFailed = failedThumbIds.has(image.id)
-                        const inheritedImages = imageResolution.inherited.map(item => item.image)
-                        return (
-                          <li
-                            className={css.galleryCard}
-                            data-testid={`hua-gallery-inherited-${image.refKey}`}
-                            key={image.id}
-                          >
-                            <button
-                              aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} (@${image.refKey})`}
-                              className={css.galleryThumbButton}
-                              onClick={() => {
-                                handleOpenViewer(inheritedImages, index, fromVariant.title)
-                              }}
-                              type="button"
-                            >
-                              {!thumbFailed ? (
-                                <img
-                                  alt={image.caption?.trim() || `${detail.name} ${fromVariant.title}`}
-                                  className={css.galleryThumbImage}
-                                  loading="lazy"
-                                  onError={() => { markThumbFailed(image.id) }}
-                                  src={thumbUrl}
-                                />
-                              ) : (
-                                <span className={css.galleryThumbFallback}>{t('galleryThumbError')}</span>
-                              )}
-                              <span className={css.inheritedPill}>
-                                {t('galleryInheritedBadge', { title: fromVariant.title })}
-                              </span>
-                            </button>
-                            <div className={css.galleryCardMeta}>
-                              <code className={css.refBadge}>@{image.refKey}</code>
-                            </div>
-                          </li>
-                        )
-                      })}
-                    </ul>
+                    <VirtualizedGalleryGrid
+                      estimatedRowHeight={INHERITED_GALLERY_ROW_HEIGHT}
+                      items={imageResolution.inherited}
+                      renderItem={renderInheritedGalleryItem}
+                    />
                   </div>
                 ) : null}
               </section>

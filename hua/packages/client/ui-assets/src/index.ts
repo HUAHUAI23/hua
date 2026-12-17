@@ -1,29 +1,50 @@
-/** Host-side remote operations for `@hua/ui-assets`: local image upload/binding and canvas image-node jump. */
-import { ReadableStream } from 'node:stream/web'
+/** Host-side remote operations and binary upload route for `@hua/ui-assets`. */
+import { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-connection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/canvas'
 import { CanvasIdSchema, type CanvasNode } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type {} from '@hua/media-store'
-import { AssetError, type AssetDetail, type AssetImage, type AssetVariant } from '@hua/story-assets'
-import type { OpenAssetImageNodeRequest, OpenAssetImageNodeResult, UploadAssetImageRequest } from './types.ts'
+import {
+  AssetError,
+  type AssetDetail,
+  type AssetVariant,
+  type AssetView,
+  type VariantId,
+} from '@hua/story-assets'
+import {
+  ASSET_IMAGE_UPLOAD_PATH,
+  MAX_ASSET_IMAGE_UPLOAD_BYTES,
+  type OpenAssetImageNodeRequest,
+  type OpenAssetImageNodeResult,
+  type SaveAssetVariantRequest,
+} from './types.ts'
 
-export type {
-  OpenAssetImageNodeRequest,
-  OpenAssetImageNodeResult,
-  UploadAssetImageRequest,
+export {
+  ASSET_IMAGE_UPLOAD_PATH,
+  MAX_ASSET_IMAGE_UPLOAD_BYTES,
+  type OpenAssetImageNodeRequest,
+  type OpenAssetImageNodeResult,
+  type SaveAssetVariantRequest,
+  type UploadAssetImageRequest,
 } from './types.ts'
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
-const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const DEFAULT_NODE_WIDTH = 280
 const DEFAULT_NODE_HEIGHT = 240
 const NODE_COLUMN_STEP = 320
 const NODE_ROW_STEP = 280
 const NODE_START_X = 80
 const NODE_START_Y = 80
+
+class UploadLimitError extends Error {
+  constructor(readonly status: 400 | 413, readonly code: 'HUA_ASSET_MEDIA_INVALID', message: string) {
+    super(message)
+  }
+}
 
 function isImageGenerationNode(
   node: CanvasNode,
@@ -59,10 +80,10 @@ function findAssociatedImageNode(
   const imageNodes = nodes.filter(isImageGenerationNode)
   if (imageNodes.length === 0) return undefined
 
+  const isDefaultVariant = variant.id === detail.defaultVariantId || variant.stateKey === 'base'
   const variantMediaIds = new Set(
     detail.images.filter(image => image.variantId === variant.id).map(image => image.mediaId),
   )
-  const assetMediaIds = new Set(detail.images.map(image => image.mediaId))
 
   // Priority 1: image node referencing the specific variant @var_* or its bound media.
   for (const node of imageNodes) {
@@ -75,7 +96,11 @@ function findAssociatedImageNode(
     }
   }
 
-  // Priority 2: image node referencing the asset @refKey or any media bound to the asset.
+  // Only fall back to asset-level @ref / asset-wide media when targeting the default variant.
+  // Explicitly selected non-default variants must not jump to a default-state node.
+  if (!isDefaultVariant) return undefined
+
+  const assetMediaIds = new Set(detail.images.map(image => image.mediaId))
   for (const node of imageNodes) {
     if (promptReferencesKey(node.data.prompt, detail.refKey)) return node.id
     if (assetMediaIds.size > 0) {
@@ -118,51 +143,171 @@ function buildNodeTitle(detail: AssetDetail, variant: AssetVariant): string {
   return trimmed.length <= 120 ? trimmed : trimmed.slice(0, 120)
 }
 
-function decodeImageBase64(dataBase64: string): Uint8Array {
-  const cleaned = dataBase64.replace(/\s+/g, '')
-  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) {
-    throw new AssetError('HUA_ASSET_MEDIA_INVALID')
-  }
-  const bytes = Buffer.from(cleaned, 'base64')
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_UPLOAD_BYTES) {
-    throw new AssetError('HUA_ASSET_MEDIA_INVALID')
-  }
-  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+function parseContentType(header: string | null): string {
+  if (!header) return ''
+  return header.split(';', 1)[0]?.trim().toLowerCase() ?? ''
 }
 
-/** Host remote service providing local image import/binding and canvas image-node navigation for `@hua/ui-assets`. */
+function createBoundedBinaryStream(
+  source: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  onLimitError: (error: UploadLimitError) => void,
+): NodeReadableStream<Uint8Array> {
+  const reader = source.getReader()
+  let totalBytes = 0
+
+  return new NodeReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read()
+      if (done) {
+        if (totalBytes === 0) {
+          const emptyError = new UploadLimitError(400, 'HUA_ASSET_MEDIA_INVALID', 'Image upload body is empty.')
+          onLimitError(emptyError)
+          controller.error(emptyError)
+          return
+        }
+        controller.close()
+        return
+      }
+      totalBytes += value.byteLength
+      if (totalBytes > maxBytes) {
+        const limitError = new UploadLimitError(
+          413,
+          'HUA_ASSET_MEDIA_INVALID',
+          `Image upload exceeds the ${maxBytes}-byte limit.`,
+        )
+        onLimitError(limitError)
+        await reader.cancel(limitError).catch((_cancelError: unknown) => {
+          // Stream may already be closed by the peer; the limit error is reported to the caller.
+        })
+        controller.error(limitError)
+        return
+      }
+      controller.enqueue(value)
+    },
+    async cancel(reason) {
+      await reader.cancel(reason).catch((_cancelError: unknown) => {
+        // Ignore downstream cancel errors after aborting or exceeding the byte limit.
+      })
+    },
+  })
+}
+
+function jsonError(status: number, code: string, message: string): Response {
+  return Response.json({ code, message }, { status })
+}
+
+/** Host remote service providing variant save, binary image upload route, and canvas image-node jump for `@hua/ui-assets`. */
 export class AssetActionsRemote extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'storyAssets', 'mediaStore', 'canvas']
 
   constructor(ctx: Context) {
     super(ctx, 'assetActionsRemote', { namespace: 'assetActions' })
+    ctx.inject(['connection'], scope => {
+      scope.effect(
+        () => scope.connection.fetch.register({
+          path: ASSET_IMAGE_UPLOAD_PATH,
+          methods: ['POST'],
+          requestBody: 'streaming',
+          fetch: request => this.handleUploadHttp(request),
+        }),
+        'hua-ui-assets: binary image upload route',
+      )
+    })
   }
 
   /**
-   * Import a locally uploaded image into `@hua/media-store` and bind it to an asset variant.
-   * @param request - Target variant, base64-encoded image bytes, MIME type, and optional caption/primary flags.
-   * @returns Persisted asset image binding.
+   * Handle an authenticated streaming binary POST upload on {@link ASSET_IMAGE_UPLOAD_PATH}.
+   * Validates MIME type and enforces {@link MAX_ASSET_IMAGE_UPLOAD_BYTES} before and during streaming.
+   * @param request - Incoming Fetch request with raw image bytes in the body.
+   * @returns JSON response with the persisted `AssetImage` binding or structured error payload.
    */
-  @Remote('uploadImage')
-  async uploadImage(request: UploadAssetImageRequest): Promise<AssetImage> {
-    if (!ALLOWED_IMAGE_MIMES.has(request.mimeType)) {
-      throw new AssetError('HUA_ASSET_MEDIA_INVALID')
+  async handleUploadHttp(request: Request): Promise<Response> {
+    if (request.method !== 'POST') {
+      return jsonError(405, 'HUA_ASSET_INVALID_INPUT', 'Only POST is supported for asset image uploads.')
     }
-    const bytes = decodeImageBase64(request.dataBase64)
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(bytes)
-        controller.close()
-      },
-    })
-    const media = await this.ctx.mediaStore.importStream(stream, {
-      purpose: 'upload',
-      mimeHint: request.mimeType,
-    })
-    return this.ctx.storyAssets.addImage(request.variantId, media.id, {
-      ...(request.caption !== undefined ? { caption: request.caption } : {}),
-      ...(request.isPrimary !== undefined ? { isPrimary: request.isPrimary } : {}),
-    })
+
+    const url = new URL(request.url)
+    const variantIdParam = url.searchParams.get('variantId')?.trim()
+    if (!variantIdParam) {
+      return jsonError(400, 'HUA_ASSET_INVALID_INPUT', 'Missing required variantId query parameter.')
+    }
+    const variantId = variantIdParam as VariantId
+    const caption = url.searchParams.get('caption') ?? undefined
+    const isPrimaryParam = url.searchParams.get('isPrimary')
+    const isPrimary = isPrimaryParam === null ? undefined : (isPrimaryParam === 'true' || isPrimaryParam === '1')
+
+    const mimeType = parseContentType(request.headers.get('content-type'))
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+      return jsonError(415, 'HUA_ASSET_MEDIA_INVALID', 'Unsupported image MIME type.')
+    }
+
+    const contentLengthHeader = request.headers.get('content-length')
+    if (contentLengthHeader !== null) {
+      const declaredLength = Number(contentLengthHeader)
+      if (!Number.isFinite(declaredLength) || declaredLength < 0) {
+        return jsonError(400, 'HUA_ASSET_MEDIA_INVALID', 'Invalid Content-Length header.')
+      }
+      if (declaredLength === 0) {
+        return jsonError(400, 'HUA_ASSET_MEDIA_INVALID', 'Image upload body is empty.')
+      }
+      if (declaredLength > MAX_ASSET_IMAGE_UPLOAD_BYTES) {
+        return jsonError(413, 'HUA_ASSET_MEDIA_INVALID', `Image upload exceeds the ${MAX_ASSET_IMAGE_UPLOAD_BYTES}-byte limit.`)
+      }
+    }
+
+    if (!request.body) {
+      return jsonError(400, 'HUA_ASSET_MEDIA_INVALID', 'Image upload body is empty.')
+    }
+
+    let limitError: UploadLimitError | undefined
+    const boundedStream = createBoundedBinaryStream(
+      request.body,
+      MAX_ASSET_IMAGE_UPLOAD_BYTES,
+      error => { limitError = error },
+    )
+
+    try {
+      const media = await this.ctx.mediaStore.importStream(boundedStream, {
+        purpose: 'upload',
+        mimeHint: mimeType,
+        signal: request.signal,
+      })
+      const bound = this.ctx.storyAssets.addImage(variantId, media.id, {
+        ...(caption !== undefined ? { caption } : {}),
+        ...(isPrimary !== undefined ? { isPrimary } : {}),
+      })
+      return Response.json(bound, { status: 200 })
+    } catch (error) {
+      if (limitError) {
+        return jsonError(limitError.status, limitError.code, limitError.message)
+      }
+      if (error instanceof AssetError) {
+        const status = error.code === 'HUA_ASSET_VARIANT_NOT_FOUND' || error.code === 'HUA_ASSET_NOT_FOUND'
+          ? 404
+          : 400
+        return jsonError(status, error.code, error.message)
+      }
+      const message = error instanceof Error ? error.message : 'Failed to upload asset image.'
+      return jsonError(400, 'HUA_ASSET_MEDIA_INVALID', message)
+    }
+  }
+
+  /**
+   * Create or update a single variant while reading and preserving the asset's authoritative Host metadata
+   * (such as its current name) so stale client detail snapshots never revert concurrent renames.
+   * @param request - Target asset ID and variant input.
+   * @returns Updated asset view.
+   */
+  @Remote('saveVariant')
+  saveVariant(request: SaveAssetVariantRequest): AssetView {
+    const current = this.ctx.storyAssets.get(request.assetId)
+    return this.ctx.storyAssets.upsert(current.scope, {
+      id: current.id,
+      type: current.type,
+      name: current.name,
+      variants: [request.variant],
+    }, { author: 'person' })
   }
 
   /**
@@ -207,7 +352,7 @@ export class AssetActionsRemote extends TypertRemoteService {
   }
 }
 
-/** Register the Host remote actions for `@hua/ui-assets`. */
+/** Register the Host remote actions and binary upload route for `@hua/ui-assets`. */
 export function apply(ctx: Context): void {
   ctx.plugin(AssetActionsRemote)
 }
