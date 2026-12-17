@@ -1,0 +1,44 @@
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { assert, expect, it } from 'vitest'
+import { host } from './host.ts'
+
+it('connects, groups and removes nodes on the bound Host canvas with one undo per call', async () => {
+  const { ctx, open, create } = await host()
+  const agent = await open('canvas-graph')
+  const { id } = ctx.canvas.create({ title: '分镜' })
+  ctx.canvas.bindSession(id, agent.session.id)
+  const { created: { a, b } } = ctx.canvas.apply(id, [
+    { op: 'add_node', tempId: 'a', node: { nodeType: 'video_generation', title: '开场' } },
+    { op: 'add_node', tempId: 'b', node: { nodeType: 'video_generation', title: '接续' } },
+  ], { author: 'person', clientId: 'canvas' })
+  assert.isDefined(a)
+  assert.isDefined(b)
+  const invoke = (name: string, args: unknown, call = name) => executeModelToolFixture(ctx, {
+    name, agent, arguments: args, callId: ToolCallId(call), signal: new AbortController().signal,
+  })
+  for (const name of ['canvas_connect', 'canvas_group', 'canvas_remove_nodes']) {
+    expect(ctx.huaTools.get(name, agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
+  }
+  const edge = { kind: 'continuation', source: a, target: b }
+  const before = ctx.canvas.read(id)
+  expect((await invoke('canvas_connect', { ...edge, targetSlot: 'firstFrame' }, 'bad-edge')).isError).toBe(true)
+  expect((await invoke('canvas_remove_nodes', { nodeIds: [a, a] }, 'duplicate')).isError).toBe(true)
+  expect((await invoke('canvas_group', { nodeIds: [] }, 'empty')).isError).toBe(true)
+  expect(ctx.canvas.read(id)).toEqual(before)
+  expect((await invoke('canvas_connect', edge)).isError).toBe(false)
+  expect(ctx.canvas.read(id).edges).toMatchObject([edge])
+  const grouped = await invoke('canvas_group', { nodeIds: [a, b] })
+  const snapshot = ctx.canvas.read(id)
+  const group = snapshot.nodes.find(node => node.data.nodeType === 'flow_group')
+  assert.isDefined(group)
+  expect(grouped).toMatchObject({ isError: false, value: { groupId: group.id, seq: snapshot.seq } })
+  expect(snapshot.nodes.filter(node => node.frame.parentId === group.id).map(node => node.id).sort()).toEqual([a, b].sort())
+  expect((await invoke('canvas_remove_nodes', { nodeIds: [a, b] }, 'empty-group')).isError).toBe(true)
+  expect(ctx.canvas.read(id)).toEqual(snapshot)
+  expect((await invoke('canvas_remove_nodes', { nodeIds: [group.id, b] })).isError).toBe(false)
+  expect(ctx.canvas.read(id)).toMatchObject({ nodes: [{ id: a }], edges: [] })
+  expect(ctx.canvas.undoAgentCall(id, 'canvas_remove_nodes')).toBe('undone')
+  expect(ctx.canvas.read(id).edges).toMatchObject([edge])
+  expect(create).not.toHaveBeenCalled()
+})

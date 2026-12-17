@@ -4,7 +4,7 @@ Hua profile 默认绑定 `hua-general`。并列的 `hua-director` 使用固定 `
 
 Host 通过 `locale` 选择通用助手的中英文名称、描述和估价文案。通用助手的静态 Persona 由 `personaVersion` 标记，画布变化由 facts 在当前 Step 注入。
 
-声明沿用同一 profile 的 standard 工具及其条件和分组，排除原身份、代码仓库指令和时间上下文。Hua 的工具、facts、wake 与审批适配器在同一个 preset 版本内挂载。画布、资产和文档工具在 preset 上注册，因此 Agent 的限制和空会话切换对它们生效。会话选择及恢复由 Harness 的 preset registry 负责。
+声明沿用同一 profile 的 standard 工具及其条件和分组，排除原身份、代码仓库指令和时间上下文。Hua 的工具、facts、wake 与审批适配器在同一个 preset 版本内挂载。画布、流程、资产和文档工具在 preset 上注册，因此 Agent 的限制和空会话切换对它们生效。会话选择及恢复由 Harness 的 preset registry 负责。
 
 `@hua/agent-kit` 在 `hua-domain` 中注册作用域内工具，并继承 profile 提供的 `huaSpendPolicy`。单独设置 `isolate.huaSpendPolicy` 时，preset 定义阶段报错。
 
