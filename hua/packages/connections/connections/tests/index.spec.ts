@@ -76,6 +76,13 @@ describe('ConnectionSelector', () => {
     selector.register(first)
     expect(() => selector.register(first)).toThrow(expect.objectContaining({ code: 'HUA_GEN_DUPLICATE_CONNECTION' }))
     expect(() => selector.register(connection('002', 'byok', { baseUrl: 'ftp://api.example.test' }))).toThrow()
+    for (const baseUrl of [
+      'https://user:password@api.example.test',
+      'https://api.example.test/v1?key=demo-only',
+      'https://api.example.test/v1#fragment',
+    ]) {
+      expect(() => selector.register(connection('003', 'byok', { baseUrl }))).toThrow()
+    }
   })
 
   it('returns copies without exposing mutable arrays', () => {
@@ -128,8 +135,45 @@ it('stores a submitted BYOK secret in the keychain and omits it from the remote 
   })
   expect(set).toHaveBeenCalledWith(saved.record?.secretRef, 'top-secret-value')
   expect(result).toMatchObject({ credentialConfigured: true, maskedSecret: '••••cret' })
+  expect(result.baseUrl).toBe('https://••••')
   expect(result).not.toHaveProperty('secretRef')
   expect(JSON.stringify(result)).not.toContain('top-secret-value')
+  await ctx.fiber.dispose()
+})
+
+it('rejects an unsupported LLM update before changing the stored credential', async () => {
+  const ctx = new Context()
+  const existing = connection('011', 'byok', { kind: 'llm', format: 'openai-compatible', secretRef: 'HUA_CONNECTION_OLD' })
+  const set = vi.fn(async (_ref: string, _value: string) => {})
+  const upsert = vi.fn()
+  ctx.provide('connections', { list: () => [existing], upsert } as never)
+  ctx.provide('credentials', { set } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  await expect(controller.upsert({
+    id: existing.id, kind: 'llm', source: 'byok', upstream: 'provider', format: 'unsupported',
+    baseUrl: 'https://api.example.test/v1', models: ['chat/example'], secret: 'replacement-secret',
+  })).rejects.toMatchObject({ code: 'HUA_GEN_UNSUPPORTED' })
+  expect(set).not.toHaveBeenCalled()
+  expect(upsert).not.toHaveBeenCalled()
+  await ctx.fiber.dispose()
+})
+
+it('uses a staged credential reference and cleans it up when persistence fails', async () => {
+  const ctx = new Context()
+  const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
+  const set = vi.fn(async (_ref: string, _value: string) => {})
+  const unset = vi.fn(async (_ref: string) => {})
+  const upsert = vi.fn(() => { throw new Error('database unavailable') })
+  ctx.provide('connections', { list: () => [existing], upsert } as never)
+  ctx.provide('credentials', { set, unset } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  await expect(controller.upsert({
+    id: existing.id, kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',
+    baseUrl: 'https://api.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'replacement-secret',
+  })).rejects.toThrow('database unavailable')
+  expect(set.mock.calls[0]?.[0]).not.toBe('HUA_CONNECTION_OLD')
+  expect(unset).toHaveBeenCalledWith(set.mock.calls[0]?.[0])
+  expect(existing.secretRef).toBe('HUA_CONNECTION_OLD')
   await ctx.fiber.dispose()
 })
 

@@ -38,6 +38,23 @@ export class LlmRoutes {
   readonly #routes = new Map<ConnectionId, PiAiProviderRegistration>()
   #providers: PiAiProviders | undefined
 
+  /** Validate a BYOK LLM record before persisting credentials or connection state. */
+  static validate(record: ConnectionRecord): PiAiProviderRegistration | undefined {
+    if (!record.enabled || record.kind !== 'llm' || record.source !== 'byok') return undefined
+    const api = protocol(record.format)
+    if (!api) throw new GenerationError('Unsupported LLM protocol', 'HUA_GEN_UNSUPPORTED')
+    if (!record.secretRef || !isCredentialRefName(record.secretRef) || !record.models.length) {
+      throw new GenerationError('Provide a credential reference and at least one model', 'HUA_GEN_INVALID_CONFIG')
+    }
+    return {
+      api,
+      apiKeyEnv: record.secretRef,
+      baseURL: endpoint(record.baseUrl, api),
+      displayName: record.upstream,
+      models: [...new Set(record.models)].map(model => ({ id: model })),
+    }
+  }
+
   /** Republish existing connections when the adapter or credential service mounts. */
   bind(providers: PiAiProviders, records: readonly ConnectionRecord[]): () => void {
     this.#providers = providers
@@ -63,15 +80,8 @@ export class LlmRoutes {
       this.#routes.delete(id)
       return
     }
-    const api = protocol(record.format)
-    if (!api) throw new GenerationError('Unsupported LLM protocol', 'HUA_GEN_UNSUPPORTED')
-    if (!record.secretRef || !isCredentialRefName(record.secretRef) || !record.models.length) {
-      throw new GenerationError('Provide a credential reference and at least one model', 'HUA_GEN_INVALID_CONFIG')
-    }
-    const profile = {
-      api, apiKeyEnv: record.secretRef, baseURL: endpoint(record.baseUrl, api),
-      displayName: record.upstream, models: [...new Set(record.models)].map(model => ({ id: model })),
-    }
+    const profile = LlmRoutes.validate(record)
+    if (!profile) { route?.(); this.#routes.delete(id); return }
     if (route) route.replace(profile)
     else if (this.#providers) this.#routes.set(id, this.#providers.register(`hua-${id}`, profile))
   }
