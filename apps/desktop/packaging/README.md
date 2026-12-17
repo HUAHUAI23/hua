@@ -105,6 +105,8 @@ Each target owns its packed package inputs, prepared runtime, package set, dsh t
 
 `prepare:packages` reads manifests and lists archive members by running `tar` in each archive's directory with its filename. GNU tar interprets the colon in a Windows drive path as a remote host separator.
 
+On Intel macOS, Hua unsigned CI gives each Office conversion 120 seconds in the temporary Host profile and each PDF request 180 seconds. Both the prepared runtime and the assembled app run the same checks. The installed app keeps its 60-second conversion limit.
+
 <a id="windows-actions"></a>
 
 ## Windows Actions packaging
