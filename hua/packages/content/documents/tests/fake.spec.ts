@@ -19,7 +19,7 @@ describe('ctx.documents with an in-memory service', () => {
 
 it('emits an immutable update for every committed version', () => {
   const events: unknown[] = []
-  const docs = createFakeDocuments({ emit: version => events.push(version) })
+  const docs = createFakeDocuments({ emit: version => { events.push(version) } })
   const view = docs.create(eventProject, eventInput)
   const saved = docs.save(view.id, '第二版', eventWrite)
   docs.restoreVersion(view.id, 1, { expectedVersion: 2, author: 'system' })
@@ -35,7 +35,7 @@ it('returns committed results when a fake update listener throws', () => {
   onTestFinished(async () => { await ctx.fiber.dispose() })
   ctx.provide('documents', createFakeDocuments({
     logger: ctx.logger('hua-documents'),
-    emit: version => ctx.emit('hua/documents/updated', version),
+    emit: version => { ctx.emit('hua/documents/updated', version) },
   }))
   checkListenerFailure(ctx)
 })

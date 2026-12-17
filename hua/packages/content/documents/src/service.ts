@@ -1,7 +1,7 @@
 /** SQLite-backed document service with atomic versioned writes. */
 import type { Context } from '@deepseek-ai/cordis'
 import { notify } from './notify.ts'
-import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
 import {
@@ -21,10 +21,10 @@ function text(value: unknown): string {
   return value
 }
 
-function id<T extends Branded<string>>(value: unknown): T {
+function id(value: unknown): string {
   const valueText = text(value)
   if (!isUuidV7(valueText)) throw new DocumentError('HUA_DOC_STORAGE_FAILED')
-  return brandString<T>(valueText)
+  return valueText
 }
 
 function basis(value: unknown): readonly BasisRef[] {
@@ -41,13 +41,13 @@ function basis(value: unknown): readonly BasisRef[] {
     const record = item as Record<string, unknown>
     const version = integer(record.version)
     if (version < 1) throw new DocumentError('HUA_DOC_STORAGE_FAILED')
-    return { documentId: id<DocumentId>(record.documentId), version }
+    return { documentId: brandString<DocumentId>(id(record.documentId)), version }
   })
 }
 
 function scope(row: SqliteRow): DocumentScope {
   const kind = text(row.scope_kind)
-  const value = id<ProjectId | CanvasId>(row.scope_id)
+  const value = brandString<ProjectId | CanvasId>(id(row.scope_id))
   if (kind === 'project') return { kind, id: value as ProjectId }
   if (kind === 'canvas') return { kind, id: value as CanvasId }
   throw new DocumentError('HUA_DOC_STORAGE_FAILED')
@@ -57,7 +57,7 @@ function view(row: SqliteRow): DocumentView {
   const kind = text(row.kind)
   if (kind !== 'script' && kind !== 'storyboard' && kind !== 'text') throw new DocumentError('HUA_DOC_STORAGE_FAILED')
   return {
-    id: id<DocumentId>(row.id), scope: scope(row), kind: kind as DocumentKind, title: text(row.title),
+    id: brandString<DocumentId>(id(row.id)), scope: scope(row), kind, title: text(row.title),
     currentVersion: integer(row.current_version), createdAt: integer(row.created_at), updatedAt: integer(row.updated_at),
   }
 }
@@ -70,7 +70,7 @@ function author(value: unknown): DocumentAuthor {
 
 function versionMeta(row: SqliteRow): DocumentVersionMeta {
   return {
-    id: id<DocumentVersionId>(row.id), documentId: id<DocumentId>(row.document_id), version: integer(row.version),
+    id: brandString<DocumentVersionId>(id(row.id)), documentId: brandString<DocumentId>(id(row.document_id)), version: integer(row.version),
     author: author(row.author), basisRefs: basis(row.basis_refs_json), createdAt: integer(row.created_at),
   }
 }
@@ -194,7 +194,7 @@ class DocumentsService implements Documents {
     return result
   }
 
-  #appendInTransaction(db: SqliteSession, current: DocumentVersion, author: DocumentAuthor, content: string, refs: readonly BasisRef[]): DocumentVersion {
+  #appendInTransaction(db: SqliteSession, current: DocumentVersionMeta, author: DocumentAuthor, content: string, refs: readonly BasisRef[]): DocumentVersion {
     validateBasis(refs)
     const versionNumber = current.version + 1
     const versionId = newDocumentVersionId()
@@ -206,12 +206,13 @@ class DocumentsService implements Documents {
     return version(rowOrThrow(db.get('SELECT * FROM document_versions WHERE id=?', [versionId]), 'HUA_DOC_VERSION_NOT_FOUND'))
   }
 
-  #current(db: SqliteSession, documentId: DocumentId, expectedVersion?: number): DocumentVersion {
+  #current(db: SqliteSession, documentId: DocumentId, expectedVersion?: number): DocumentVersionMeta {
     const row = rowOrThrow(db.get(
-      `SELECT v.* FROM documents d JOIN document_versions v ON v.document_id=d.id AND v.version=d.current_version
+      `SELECT v.id, v.document_id, v.version, v.author, v.basis_refs_json, v.created_at
+       FROM documents d JOIN document_versions v ON v.document_id=d.id AND v.version=d.current_version
        WHERE d.id=? AND d.deleted_at IS NULL AND v.deleted_at IS NULL`, [documentId],
     ), 'HUA_DOC_NOT_FOUND')
-    const current = version(row)
+    const current = versionMeta(row)
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new DocumentError('HUA_DOC_VERSION_CONFLICT', current.version)
     }
@@ -247,6 +248,6 @@ class DocumentsService implements Documents {
 /** Build the persistent service and event sink used by the Cordis plugin. */
 export function createDocumentsService(ctx: Context): Documents {
   const logger = ctx.logger('hua-documents')
-  const emit = (version: DocumentVersion) => ctx.emit('hua/documents/updated', version)
-  return new DocumentsService(ctx.huaDb, version => notify(version, emit, logger))
+  const emit = (version: DocumentVersion) => { ctx.emit('hua/documents/updated', version) }
+  return new DocumentsService(ctx.huaDb, version => { notify(version, emit, logger) })
 }

@@ -8,6 +8,12 @@ const project = { kind: 'project', id: newProjectId() } as const
 const input = { kind: 'script', title: '序幕', content: '夜🌙雨', author: 'person' } as const
 const write = { expectedVersion: 1, author: 'agent' } as const
 
+function isListenerWarning(value: unknown): value is { documentId: string; version: number; error: unknown } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return typeof record.documentId === 'string' && typeof record.version === 'number' && 'error' in record
+}
+
 /**
  * @param setup - 为各用例提供独立的空文档服务。
  */
@@ -162,13 +168,17 @@ export function checkListenerFailure(ctx: Context): void {
   const restored = docs.restoreVersion(id, 1, { expectedVersion: 2, author: 'system' })
   expect(restored).toMatchObject({ version: 3, content: input.content })
   expect(docs.read(id)).toMatchObject(restored)
-  const conflict = expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 })
-  expect(() => docs.save(id, '冲突', write)).toThrow(conflict)
-  expect(() => docs.restoreVersion(id, 1, write)).toThrow(conflict)
+  expect(() => docs.save(id, '冲突', write)).toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 }))
+  expect(() => docs.restoreVersion(id, 1, write)).toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 }))
   expect(docs.history(id).map(item => item.version)).toEqual([3, 2, 1])
   expect(notifications).toEqual([1, 2, 3])
   const warnings = ctx.logger.buffer.filter(message => message.name === 'hua-documents' && message.type === 'warn')
-  expect(warnings.map(message => message.args[1])).toEqual([1, 2, 3].map(version => ({
-    documentId: id, version, error: expect.any(AggregateError),
-  })))
+  expect(warnings).toHaveLength(3)
+  expect(isListenerWarning(null)).toBe(false)
+  warnings.forEach((message, index) => {
+    if (!isListenerWarning(message.args[1])) throw new Error('listener warning must include version metadata')
+    expect(message.args[1].documentId).toBe(id)
+    expect(message.args[1].version).toBe(index + 1)
+    expect(message.args[1].error).toBeInstanceOf(AggregateError)
+  })
 }

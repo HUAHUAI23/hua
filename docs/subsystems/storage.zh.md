@@ -295,6 +295,22 @@ A run was created or its state changed after a successful commit.
 
 Source: [`hua/packages/canvas/flows/src/contract.ts`](../../hua/packages/canvas/flows/src/contract.ts)
 
+<a id="huadocumentsupdated--emit"></a>
+
+#### `hua/documents/updated` — emit
+
+A document version was committed, including the initial version.
+
+```ts cordis-catalog
+/** A document version was committed, including the initial version.
+ * @mode emit
+ * @param version - The committed immutable version.
+ */
+'hua/documents/updated'(version: import('./contract.ts').DocumentVersion): void
+```
+
+Source: [`hua/packages/content/documents/src/index.ts`](../../hua/packages/content/documents/src/index.ts)
+
 <a id="huagenerationconnection-health--emit"></a>
 
 #### `hua/generation/connection-health` — emit

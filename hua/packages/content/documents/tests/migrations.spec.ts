@@ -143,7 +143,7 @@ it('provides a persistent Documents service with atomic updates and domain event
   const events: unknown[] = []
   ctx.on('hua/documents/updated', version => { events.push(version) })
   const service = ctx.documents
-  const id = document.id as import('@hua/documents').DocumentId
+  const id = document.id
   expect(service.read(id)).toMatchObject({ documentId: id, version: 1, content: first.content })
   const saved = service.save(id, '持久化第二版', { expectedVersion: 1, author: 'agent' })
   expect(saved).toMatchObject({ documentId: id, version: 2, content: '持久化第二版' })
