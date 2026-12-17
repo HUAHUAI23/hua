@@ -2,14 +2,28 @@
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type {
+  AddImageRequest,
+  AssetDetail,
   AssetFilter,
   AssetId,
+  AssetImage,
+  AssetImageId,
   AssetInput,
   AssetScope,
   AssetType,
   AssetView,
   StoryAssetsChange,
+  UpdateImageInput,
+  VariantId,
 } from '@hua/story-assets/types'
+import type { CanvasFocus } from '@hua/ui-layout/client'
+import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
+import type {
+  OpenAssetImageNodeRequest,
+  OpenAssetImageNodeResult,
+  SaveAssetVariantRequest,
+  UploadAssetImageRequest,
+} from '../types.ts'
 
 /**
  * Resolve the story-asset scope for a canvas: project canvases share their project scope,
@@ -52,10 +66,30 @@ export interface StoryAssetsActions {
   readonly listAssets: (scope: AssetScope, filter?: AssetFilter) => Promise<readonly AssetView[]>
   /** Fetch all reserved ref keys in a scope, including soft-deleted tombstones. */
   readonly listReservedRefs?: (scope: AssetScope) => Promise<readonly string[]>
-  /** Create or update an asset in a scope. */
+  /** Fetch a full asset detail snapshot with variants and image bindings. */
+  readonly getAsset?: (id: AssetId) => Promise<AssetDetail>
+  /** Create or update an asset (and optionally merge variants) in a scope. */
   readonly upsertAsset: (scope: AssetScope, input: AssetInput) => Promise<AssetView>
+  /** Create or update a single variant on Host while preserving the asset's current metadata (such as name). */
+  readonly saveVariant?: (request: SaveAssetVariantRequest) => Promise<AssetView>
   /** Soft-delete an asset and its children. */
   readonly deleteAsset: (id: AssetId) => Promise<void>
+  /** Soft-delete a non-default variant and its image bindings. */
+  readonly deleteVariant?: (id: VariantId) => Promise<void>
+  /** Bind an existing media object to a variant. */
+  readonly addImage?: (variantId: VariantId, input: AddImageRequest) => Promise<AssetImage>
+  /** Upload a local image to `@hua/media-store` and bind it to a variant. */
+  readonly uploadImage?: (request: UploadAssetImageRequest) => Promise<AssetImage>
+  /** Update caption or primary status of an image binding. */
+  readonly updateImage?: (id: AssetImageId, input: UpdateImageInput) => Promise<AssetImage>
+  /** Remove an image binding from its variant. */
+  readonly removeImage?: (imageId: AssetImageId) => Promise<void>
+  /** Locate or create an image-generation node for an asset/variant on the target canvas. */
+  readonly openImageNode?: (request: OpenAssetImageNodeRequest) => Promise<OpenAssetImageNodeResult>
+  /** Open the frame-wide `@hua/ui-media` viewer overlay. */
+  readonly openMedia?: (request: MediaViewerOpenRequest) => void
+  /** Navigate the canvas panel to a specific canvas and node. */
+  readonly navigateCanvas?: (target: CanvasFocus) => void
   /** Emit a client-side `hua/story-assets/changed` notification after a local write. */
   readonly emitChanged?: (change: StoryAssetsChange) => void
 }
@@ -145,6 +179,25 @@ export function useReservedAssetRefsQuery(actions: StoryAssetsActions, scope: As
   })
 }
 
+/**
+ * Query full hydrated detail (variants and images) for one selected story asset.
+ * @param actions - Injected remote actions.
+ * @param assetId - Selected asset ID, or `null` when detail is closed.
+ * @returns TanStack Query result with `AssetDetail`.
+ */
+export function useStoryAssetDetailQuery(actions: StoryAssetsActions, assetId: AssetId | null) {
+  return useQuery({
+    queryKey: assetId ? storyAssetsKeys.detail(assetId) : [...storyAssetsKeys.all, 'detail', 'none'],
+    queryFn: () => {
+      if (!assetId || !actions.getAsset) {
+        return Promise.reject(new Error('HUA_ASSET_NOT_FOUND'))
+      }
+      return actions.getAsset(assetId)
+    },
+    enabled: assetId !== null && actions.getAsset !== undefined,
+  })
+}
+
 /** Variables for {@link useUpsertStoryAssetMutation}. */
 export interface UpsertStoryAssetVariables {
   /** Explicit target scope locked when the form opened. */
@@ -154,7 +207,7 @@ export interface UpsertStoryAssetVariables {
 }
 
 /**
- * Mutation hook for creating or editing a story asset in an explicit target scope.
+ * Mutation hook for creating or editing a story asset (or merging its variants) in an explicit target scope.
  * @param actions - Injected remote actions.
  * @returns TanStack Query mutation handle.
  */
@@ -162,6 +215,26 @@ export function useUpsertStoryAssetMutation(actions: StoryAssetsActions) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async ({ scope, input }: UpsertStoryAssetVariables) => actions.upsertAsset(scope, input),
+    onSuccess: (saved) => {
+      const change: StoryAssetsChange = { kind: 'upsert', scope: saved.scope, assetId: saved.id }
+      invalidateStoryAssetsChange(queryClient, change)
+      actions.emitChanged?.(change)
+    },
+  })
+}
+
+/**
+ * Mutation hook for creating or updating one variant while preserving the asset's authoritative Host name.
+ * @param actions - Injected remote actions.
+ * @returns TanStack Query mutation handle.
+ */
+export function useSaveVariantMutation(actions: StoryAssetsActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (request: SaveAssetVariantRequest) => {
+      if (!actions.saveVariant) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      return actions.saveVariant(request)
+    },
     onSuccess: (saved) => {
       const change: StoryAssetsChange = { kind: 'upsert', scope: saved.scope, assetId: saved.id }
       invalidateStoryAssetsChange(queryClient, change)
@@ -186,6 +259,149 @@ export function useDeleteStoryAssetMutation(actions: StoryAssetsActions) {
       const change: StoryAssetsChange = { kind: 'delete', scope: deleted.scope, assetId: deleted.id }
       invalidateStoryAssetsChange(queryClient, change)
       actions.emitChanged?.(change)
+    },
+  })
+}
+
+/** Variables for {@link useDeleteVariantMutation}. */
+export interface DeleteVariantVariables {
+  /** Owning asset scope for cache invalidation. */
+  readonly scope: AssetScope
+  /** Owning asset ID. */
+  readonly assetId: AssetId
+  /** Non-default variant ID to soft-delete. */
+  readonly variantId: VariantId
+}
+
+/**
+ * Mutation hook for soft-deleting a non-default variant.
+ * @param actions - Injected remote actions.
+ * @returns TanStack Query mutation handle.
+ */
+export function useDeleteVariantMutation(actions: StoryAssetsActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ variantId, scope, assetId }: DeleteVariantVariables) => {
+      if (!actions.deleteVariant) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      await actions.deleteVariant(variantId)
+      return { scope, assetId }
+    },
+    onSuccess: ({ scope, assetId }) => {
+      const change: StoryAssetsChange = { kind: 'upsert', scope, assetId }
+      invalidateStoryAssetsChange(queryClient, change)
+      actions.emitChanged?.(change)
+    },
+  })
+}
+
+/** Variables for {@link useUploadAssetImageMutation}. */
+export interface UploadAssetImageVariables {
+  /** Owning asset scope for cache invalidation. */
+  readonly scope: AssetScope
+  /** Owning asset ID. */
+  readonly assetId: AssetId
+  /** Upload request payload. */
+  readonly request: UploadAssetImageRequest
+}
+
+/**
+ * Mutation hook for uploading a local image and binding it to a variant.
+ * @param actions - Injected remote actions.
+ * @returns TanStack Query mutation handle.
+ */
+export function useUploadAssetImageMutation(actions: StoryAssetsActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ scope, assetId, request }: UploadAssetImageVariables) => {
+      if (!actions.uploadImage) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      const image = await actions.uploadImage(request)
+      return { scope, assetId, image }
+    },
+    onSuccess: ({ scope, assetId }) => {
+      const change: StoryAssetsChange = { kind: 'upsert', scope, assetId }
+      invalidateStoryAssetsChange(queryClient, change)
+      actions.emitChanged?.(change)
+    },
+  })
+}
+
+/** Variables for {@link useUpdateAssetImageMutation}. */
+export interface UpdateAssetImageVariables {
+  /** Owning asset scope for cache invalidation. */
+  readonly scope: AssetScope
+  /** Owning asset ID. */
+  readonly assetId: AssetId
+  /** Image binding ID to update. */
+  readonly imageId: AssetImageId
+  /** Metadata update payload. */
+  readonly input: UpdateImageInput
+}
+
+/**
+ * Mutation hook for updating an image binding (e.g. setting primary image or caption).
+ * @param actions - Injected remote actions.
+ * @returns TanStack Query mutation handle.
+ */
+export function useUpdateAssetImageMutation(actions: StoryAssetsActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ scope, assetId, imageId, input }: UpdateAssetImageVariables) => {
+      if (!actions.updateImage) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      const image = await actions.updateImage(imageId, input)
+      return { scope, assetId, image }
+    },
+    onSuccess: ({ scope, assetId }) => {
+      const change: StoryAssetsChange = { kind: 'upsert', scope, assetId }
+      invalidateStoryAssetsChange(queryClient, change)
+      actions.emitChanged?.(change)
+    },
+  })
+}
+
+/** Variables for {@link useRemoveAssetImageMutation}. */
+export interface RemoveAssetImageVariables {
+  /** Owning asset scope for cache invalidation. */
+  readonly scope: AssetScope
+  /** Owning asset ID. */
+  readonly assetId: AssetId
+  /** Image binding ID to remove. */
+  readonly imageId: AssetImageId
+}
+
+/**
+ * Mutation hook for removing an image binding from a variant.
+ * @param actions - Injected remote actions.
+ * @returns TanStack Query mutation handle.
+ */
+export function useRemoveAssetImageMutation(actions: StoryAssetsActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ scope, assetId, imageId }: RemoveAssetImageVariables) => {
+      if (!actions.removeImage) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      await actions.removeImage(imageId)
+      return { scope, assetId }
+    },
+    onSuccess: ({ scope, assetId }) => {
+      const change: StoryAssetsChange = { kind: 'upsert', scope, assetId }
+      invalidateStoryAssetsChange(queryClient, change)
+      actions.emitChanged?.(change)
+    },
+  })
+}
+
+/**
+ * Mutation hook for locating or creating an associated image-generation node on a canvas and navigating to it.
+ * @param actions - Injected remote actions.
+ * @returns TanStack Query mutation handle.
+ */
+export function useOpenAssetImageNodeMutation(actions: StoryAssetsActions) {
+  return useMutation({
+    mutationFn: async (request: OpenAssetImageNodeRequest) => {
+      if (!actions.openImageNode) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      return actions.openImageNode(request)
+    },
+    onSuccess: (result) => {
+      actions.navigateCanvas?.({ canvasId: result.canvasId, nodeId: result.nodeId })
     },
   })
 }

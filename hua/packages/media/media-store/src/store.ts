@@ -88,6 +88,13 @@ export class Store extends References implements MediaStoreHost {
     source: MediaObject['sourceKind'], signal: AbortSignal, hint?: string) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.deriveTimeoutMs)])
     const meta = await probe(path, hint, this.ffmpeg, deadline)
+    if (options.purpose === 'generation_output'
+      && (meta.mime === 'text/plain' || meta.mime === 'text/markdown' || meta.mime === 'application/pdf')) {
+      throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+    }
+    if (options.maxDurationMs !== undefined && meta.durationMs !== null && meta.durationMs > options.maxDurationMs) {
+      throw new MediaError('HUA_MEDIA_DURATION_LIMIT')
+    }
     const identity = { ...meta, sha256, bytes }
     const target = original(this.home, identity)
     const existing = this.database.read(db => byHash(db, sha256))

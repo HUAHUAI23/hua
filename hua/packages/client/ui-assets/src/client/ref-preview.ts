@@ -1,6 +1,32 @@
-/** Pure presentation helpers for story assets: stable @ref preview, duplicate detection, filtering, and error mapping. */
-import type { AssetErrorCode, AssetId, AssetType, AssetView } from '@hua/story-assets/types'
+/** Pure presentation helpers for story assets: stable @ref/@var previews, inheritance chains, filtering, and error mapping. */
+import type { MediaObjectId } from '@hua/ids'
+import type {
+  AssetDetail,
+  AssetErrorCode,
+  AssetId,
+  AssetImage,
+  AssetType,
+  AssetVariant,
+  AssetView,
+  VariantId,
+} from '@hua/story-assets/types'
+import { MAX_ASSET_IMAGE_UPLOAD_BYTES } from '../types.ts'
 import type { AssetsLocaleKey } from './locales.ts'
+
+/** Same-origin prefix served by `@hua/media-store`'s `mediaRoute`. */
+export const ASSET_MEDIA_ROUTE_PREFIX = '/hua/media'
+
+/** Thumbnail recipe revision matching `@hua/media-store`. */
+export const ASSET_MEDIA_THUMB_REV = '1'
+
+/**
+ * Build the same-origin thumbnail route URL for a persisted media object.
+ * @param id - Stable media object ID.
+ * @returns Same-origin `/hua/media/<id>?v=thumb&rev=1` URL.
+ */
+export function assetMediaThumbUrl(id: MediaObjectId): string {
+  return `${ASSET_MEDIA_ROUTE_PREFIX}/${encodeURIComponent(id)}?v=thumb&rev=${ASSET_MEDIA_THUMB_REV}`
+}
 
 /** Ordered asset categories rendered in filters and creation controls. */
 export const ASSET_TYPES: readonly AssetType[] = ['character', 'scene', 'prop']
@@ -10,6 +36,8 @@ const REF_PREFIXES: Record<AssetType, string> = {
   scene: 'scene',
   prop: 'prop',
 }
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 
 function slug(value: string): string {
   return value
@@ -35,6 +63,28 @@ export function previewAssetRefKey(
   const normalized = name.normalize('NFKC').trim()
   if (!normalized) return null
   const base = `${REF_PREFIXES[type]}_${slug(normalized) || '1'}`
+  let candidate = base
+  for (let suffix = 2; takenRefKeys.has(candidate); suffix += 1) {
+    candidate = `${base}-${suffix}`
+  }
+  return candidate
+}
+
+/**
+ * Predict the stable `var_*` reference key assigned by the Host for a new variant.
+ * @param assetRefKey - Bare `refKey` of the owning asset (without leading `@`).
+ * @param stateKey - User-entered variant state key (e.g. `ep02` or `winter`).
+ * @param takenRefKeys - Known reserved ref keys in the active scope.
+ * @returns The bare `var_*` ref key, or `null` when `stateKey` is blank or `'base'`.
+ */
+export function previewVariantRefKey(
+  assetRefKey: string,
+  stateKey: string,
+  takenRefKeys: ReadonlySet<string> = new Set(),
+): string | null {
+  const normalized = stateKey.normalize('NFKC').trim()
+  if (!normalized || normalized === 'base') return null
+  const base = `var_${slug(`${assetRefKey}-${normalized}`) || '1'}`
   let candidate = base
   for (let suffix = 2; takenRefKeys.has(candidate); suffix += 1) {
     candidate = `${base}-${suffix}`
@@ -123,12 +173,126 @@ export function assetTypeLocaleKey(type: AssetType): AssetsLocaleKey {
   }
 }
 
+/**
+ * Order variants with the default (`base`) state first while preserving Host order for others.
+ * @param variants - Live variants belonging to one asset.
+ * @param defaultVariantId - Asset's default variant ID.
+ * @returns Ordered variants.
+ */
+export function orderAssetVariants(
+  variants: readonly AssetVariant[],
+  defaultVariantId: VariantId,
+): readonly AssetVariant[] {
+  const base: AssetVariant[] = []
+  const others: AssetVariant[] = []
+  for (const variant of variants) {
+    if (variant.id === defaultVariantId || variant.stateKey === 'base') base.push(variant)
+    else others.push(variant)
+  }
+  return [...base, ...others]
+}
+
+/**
+ * Walk a variant's inheritance chain from child to root, guarded against cycles.
+ * @param variants - All live variants of the asset.
+ * @param variantId - Starting variant ID.
+ * @returns Ordered chain `[variant, parent, ..., root]`.
+ */
+export function resolveVariantInheritanceChain(
+  variants: readonly AssetVariant[],
+  variantId: VariantId,
+): readonly AssetVariant[] {
+  const byId = new Map(variants.map(variant => [variant.id, variant]))
+  const chain: AssetVariant[] = []
+  const visited = new Set<VariantId>()
+  let cursor = byId.get(variantId)
+  while (cursor && !visited.has(cursor.id)) {
+    visited.add(cursor.id)
+    chain.push(cursor)
+    cursor = cursor.inheritsFromVariantId ? byId.get(cursor.inheritsFromVariantId) : undefined
+  }
+  return chain
+}
+
+/**
+ * Sort variant images with the primary image first, preserving relative order for the rest.
+ * @param images - Images bound to a single variant.
+ * @returns Ordered images.
+ */
+export function sortVariantImages(images: readonly AssetImage[]): readonly AssetImage[] {
+  const primary: AssetImage[] = []
+  const rest: AssetImage[] = []
+  for (const image of images) {
+    if (image.isPrimary) primary.push(image)
+    else rest.push(image)
+  }
+  return [...primary, ...rest]
+}
+
+/** One image inherited from an ancestor variant along the inheritance chain. */
+export interface InheritedVariantImage {
+  /** Image binding owned by an ancestor variant. */
+  readonly image: AssetImage
+  /** Ancestor variant that owns this image. */
+  readonly fromVariant: AssetVariant
+}
+
+/** Resolved own and inherited images for a selected variant. */
+export interface VariantImageResolution {
+  /** Images directly bound to the selected variant (primary first). */
+  readonly own: readonly AssetImage[]
+  /** Images inherited from ancestor variants in nearest-parent-first order. */
+  readonly inherited: readonly InheritedVariantImage[]
+  /** Inheritance chain starting at the selected variant. */
+  readonly chain: readonly AssetVariant[]
+}
+
+/**
+ * Resolve own images and inherited preview images for a variant.
+ * @param detail - Hydrated asset detail.
+ * @param variantId - Selected variant ID.
+ * @returns Own images, inherited ancestor images, and inheritance chain.
+ */
+export function resolveVariantImages(
+  detail: AssetDetail,
+  variantId: VariantId,
+): VariantImageResolution {
+  const chain = resolveVariantInheritanceChain(detail.variants, variantId)
+  const own = sortVariantImages(detail.images.filter(image => image.variantId === variantId))
+  const inherited: InheritedVariantImage[] = []
+  for (const ancestor of chain.slice(1)) {
+    const ancestorImages = sortVariantImages(detail.images.filter(image => image.variantId === ancestor.id))
+    for (const image of ancestorImages) {
+      inherited.push({ image, fromVariant: ancestor })
+    }
+  }
+  return { own, inherited, chain }
+}
+
+/**
+ * Check whether a MIME type is accepted for local asset image upload.
+ * @param mime - File MIME type string.
+ * @returns `true` for PNG, JPEG, WebP, or GIF.
+ */
+export function isAllowedAssetImageMime(mime: string): boolean {
+  return ALLOWED_IMAGE_MIMES.has(mime)
+}
+
+/**
+ * Check whether a picked image file size is within the allowed binary upload limit (> 0 and <= 20 MiB).
+ * @param bytes - File byte size (`File.size`).
+ * @returns `true` when non-empty and within {@link MAX_ASSET_IMAGE_UPLOAD_BYTES}.
+ */
+export function isAllowedAssetImageSize(bytes: number): boolean {
+  return Number.isFinite(bytes) && bytes > 0 && bytes <= MAX_ASSET_IMAGE_UPLOAD_BYTES
+}
+
 const KNOWN_CODES: Readonly<Record<AssetErrorCode, AssetsLocaleKey>> = {
   HUA_ASSET_CONFLICT: 'errorConflict',
   HUA_ASSET_INVALID_INPUT: 'errorInvalidInput',
   HUA_ASSET_NOT_FOUND: 'errorNotFound',
   HUA_ASSET_VARIANT_NOT_FOUND: 'errorNotFound',
-  HUA_ASSET_MEDIA_INVALID: 'errorInvalidInput',
+  HUA_ASSET_MEDIA_INVALID: 'errorMediaInvalid',
   HUA_ASSET_STORAGE_FAILED: 'errorStorage',
 }
 

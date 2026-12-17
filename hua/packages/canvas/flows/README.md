@@ -4,7 +4,7 @@ Host 通过 `ctx.flows` 发起或取消画布流程，并查询运行、成员�
 
 接口与存储约定见 [FLW 模块规格](../../../docs/modules/FLW.md)。
 
-Host 加载 `@hua/flows` 插件时，`ctx.huaDb` 执行 `flows` 模块的待应用迁移。该入口只注册本地表和索引，卸载后保留数据。真实调度服务由后续 provider 挂载。
+Host 加载 `@hua/flows` 插件时，`ctx.huaDb` 执行 `flows` 模块的待应用迁移。画布、生成与任务服务就绪后，Host 支持由用户或 Agent 发起单个图片或视频节点的运行。节点使用本地 BYOK 连接。成功结果以运行 ID 对应的 plan 来源追加到当前节点，保留已选输出。失败、取消或结果未知时不改动画布。重新加载时核对未结束任务，不自动重新提交。
 
 ## 供 B5 和 B6 测试
 
@@ -26,3 +26,7 @@ fake.settleNode(run.id, nodeId, { status: 'succeeded', genTaskId: taskId })
 `resolveNodeMediaInputs(ctx, snapshot, nodeId)` 从一次已校验的画布快照解析显式槽位，返回 `GenerationTaskDraft.media`。生图使用 `inputImages`，视频依次读取首帧、尾帧和图像、视频、音频参考。每个槽位按 `order`、条目 ID 排序。直接引用的媒体对象按槽位确定类型，上传节点按其媒体类型检查。
 
 有选定输出时仅取选定项，否则展开最新成功版本的全部媒体。可选输入缺失时跳过，必填项缺失报 `HUA_FLOW_NO_OUTPUT`。按 `ctx.generation.spec(model)` 检查角色支持和展开后的输入数与参考数，分别报 `HUA_FLOW_INPUT_UNSUPPORTED` 或 `HUA_FLOW_INPUT_LIMIT`。接续边的尾帧派生由接续处理负责。
+
+## 订阅运行状态
+
+Remote 的 `flows/follow({ canvasId })` 按提交顺序发送该画布订阅后的 `FlowRunView`。断开或卸载时停止订阅。历史状态通过 Host 的 `ctx.flows.status` 和 `ctx.flows.nodeState` 查询。

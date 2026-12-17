@@ -1,8 +1,10 @@
+import { createReadStream } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import sharp from 'sharp'
 import { z } from 'zod'
+import { byteStream } from './files.ts'
 import { MediaError, type MediaMetadata } from './types.ts'
 
 /** B1 owns binary selection, protocol restrictions and subprocess termination. */
@@ -27,7 +29,7 @@ const details = z.object({
   })),
 })
 
-async function inspect(path: string, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal): Promise<MediaMetadata> {
+async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal): Promise<MediaMetadata> {
   const file = await open(path, 'r')
   const header = Buffer.alloc(16)
   try {
@@ -36,7 +38,33 @@ async function inspect(path: string, ffmpeg: FfmpegProbe | undefined, signal: Ab
     await file.close()
   }
   const tag = header.toString('latin1')
-  if (tag.startsWith('\x89PNG') || tag.startsWith('\xff\xd8\xff') || tag.startsWith('GIF8') || tag.slice(8, 12) === 'WEBP') {
+  const pdf = tag.startsWith('%PDF-')
+  const raster = tag.startsWith('\x89PNG') || tag.startsWith('\xff\xd8\xff') || tag.startsWith('GIF8') || tag.slice(8, 12) === 'WEBP'
+  const mp4 = tag.slice(4, 8) === 'ftyp'
+  const webm = tag.startsWith('\x1a\x45\xdf\xa3')
+  const wav = tag.startsWith('RIFF') && tag.slice(8, 12) === 'WAVE'
+  const mp3 = tag.startsWith('ID3') || (header[0] === 255 && ((header[1] ?? 0) & 224) === 224)
+  const ogg = tag.startsWith('OggS')
+  const audiovisual = mp4 || webm || wav || mp3 || ogg
+  if (hint === 'text/plain' || hint === 'text/markdown') {
+    if (pdf || raster || audiovisual) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    try {
+      for await (const chunk of byteStream(createReadStream(path, { signal }))) {
+        if (chunk.includes(0)) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+        decoder.decode(chunk, { stream: true })
+      }
+      decoder.decode()
+    } catch (error) {
+      if (error instanceof TypeError) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+      throw error
+    }
+    return { mime: hint, width: null, height: null, durationMs: null, fps: null, hasAudio: false }
+  }
+  if (pdf) {
+    return { mime: 'application/pdf', width: null, height: null, durationMs: null, fps: null, hasAudio: false }
+  }
+  if (raster) {
     const image = await sharp(path).metadata()
     const format = image.format
     if (format === 'png' || format === 'jpeg' || format === 'webp' || format === 'gif') {
@@ -44,12 +72,7 @@ async function inspect(path: string, ffmpeg: FfmpegProbe | undefined, signal: Ab
         durationMs: image.delay?.reduce((sum, n) => sum + n, 0) ?? null, fps: null, hasAudio: false }
     }
   }
-  const mp4 = tag.slice(4, 8) === 'ftyp'
-  const webm = tag.startsWith('\x1a\x45\xdf\xa3')
-  const wav = tag.startsWith('RIFF') && tag.slice(8, 12) === 'WAVE'
-  const mp3 = tag.startsWith('ID3') || (header[0] === 255 && ((header[1] ?? 0) & 224) === 224)
-  const ogg = tag.startsWith('OggS')
-  if (!(mp4 || webm || wav || mp3 || ogg)) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+  if (!audiovisual) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
   if (!ffmpeg) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
   const result = details.parse(await ffmpeg.probe(path, signal))
   const video = result.streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic)
@@ -70,7 +93,7 @@ async function inspect(path: string, ffmpeg: FfmpegProbe | undefined, signal: Ab
 /** Probe only the staged file, comparing any declared type with its actual content. */
 export async function probe(path: string, hint: string | undefined, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal): Promise<MediaMetadata> {
   signal.throwIfAborted()
-  const meta = await inspect(path, ffmpeg, signal).catch((error: unknown) => {
+  const meta = await inspect(path, hint?.split(';')[0]?.trim().toLowerCase() ?? undefined, ffmpeg, signal).catch((error: unknown) => {
     if (error instanceof MediaError) throw error
     if (error instanceof HarnessError && error.code === 'HUA_FFMPEG_UNAVAILABLE') {
       throw new MediaError('HUA_MEDIA_UNAVAILABLE')

@@ -1,6 +1,7 @@
 /** Client plugin registering the Hua Story Assets board main panel and sidebar switcher. */
 import canvasRemote from '@hua/canvas-yjs/remote'
 import storyAssetsRemote from '@hua/story-assets/remote'
+import assetActionsRemote from '@hua/ui-assets/remote'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -8,6 +9,15 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@hua/story-assets/types'
+import type {} from '@hua/ui-layout/client'
+import type {} from '@hua/ui-media/client'
+import {
+  ASSET_IMAGE_UPLOAD_PATH,
+  MAX_ASSET_IMAGE_UPLOAD_BYTES,
+  type UploadAssetImageRequest,
+} from '../types.ts'
+import type { AssetImage } from '@hua/story-assets/types'
+import { AssetDetailPanel, type AssetDetailPanelProps } from './AssetDetailPanel.tsx'
 import { en, zh, type AssetsLocaleKey } from './locales.ts'
 import {
   createStoryAssetsQueryClient,
@@ -17,6 +27,7 @@ import {
 } from './queries.ts'
 import { StoryAssetsBoard } from './StoryAssetsBoard.tsx'
 
+export { AssetDetailPanel, type AssetDetailPanelProps }
 export { AssetFormModal, type AssetFormModalProps, type FormTargetStatus } from './AssetFormModal.tsx'
 export { DeleteAssetDialog, type DeleteAssetDialogProps } from './DeleteAssetDialog.tsx'
 export { en, zh, type AssetsLocaleKey } from './locales.ts'
@@ -28,21 +39,44 @@ export {
   storyAssetsKeys,
   useCanvasScopesQuery,
   useDeleteStoryAssetMutation,
+  useDeleteVariantMutation,
+  useOpenAssetImageNodeMutation,
+  useRemoveAssetImageMutation,
   useReservedAssetRefsQuery,
+  useSaveVariantMutation,
+  useStoryAssetDetailQuery,
   useStoryAssetsQuery,
+  useUpdateAssetImageMutation,
+  useUploadAssetImageMutation,
   useUpsertStoryAssetMutation,
+  type DeleteVariantVariables,
+  type RemoveAssetImageVariables,
   type StoryAssetsActions,
+  type UpdateAssetImageVariables,
+  type UploadAssetImageVariables,
   type UpsertStoryAssetVariables,
 } from './queries.ts'
 export {
+  ASSET_MEDIA_ROUTE_PREFIX,
+  ASSET_MEDIA_THUMB_REV,
   ASSET_TYPES,
+  assetMediaThumbUrl,
   assetTypeLocaleKey,
   countAssetsByType,
   filterStoryAssets,
   findDuplicateStoryAsset,
+  isAllowedAssetImageMime,
+  isAllowedAssetImageSize,
   mapAssetErrorKey,
   normalizeAssetNameKey,
+  orderAssetVariants,
   previewAssetRefKey,
+  previewVariantRefKey,
+  resolveVariantImages,
+  resolveVariantInheritanceChain,
+  sortVariantImages,
+  type InheritedVariantImage,
+  type VariantImageResolution,
 } from './ref-preview.ts'
 export { StoryAssetsBoard, type StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 
@@ -64,7 +98,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount story-assets and canvas remotes, then register the Story Assets main panel and sidebar entry.
+ * Mount story-assets, canvas, and asset-actions remotes, then register the Story Assets main panel and sidebar entry.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
@@ -72,12 +106,41 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeAssets = await ctx.remote.$mount(storyAssetsRemote)
   try {
     const disposeCanvas = await ctx.remote.$mount(canvasRemote)
-    ctx.inject(['remote.storyAssets', 'remote.canvas'], registerAssets)
-    return async () => { await Promise.all([disposeAssets(), disposeCanvas()]) }
+    try {
+      const disposeActions = await ctx.remote.$mount(assetActionsRemote)
+      ctx.inject(['remote.storyAssets', 'remote.canvas'], registerAssets)
+      return async () => { await Promise.all([disposeAssets(), disposeCanvas(), disposeActions()]) }
+    } catch (error) {
+      await disposeCanvas()
+      throw error
+    }
   } catch (error) {
     await disposeAssets()
     throw error
   }
+}
+
+async function uploadAssetImageBinary(request: UploadAssetImageRequest): Promise<AssetImage> {
+  if (request.file.size === 0 || request.file.size > MAX_ASSET_IMAGE_UPLOAD_BYTES) {
+    const error = new Error('HUA_ASSET_MEDIA_INVALID') as Error & { code?: string }
+    error.code = 'HUA_ASSET_MEDIA_INVALID'
+    throw error
+  }
+  const params = new URLSearchParams({ variantId: request.variantId })
+  if (request.caption !== undefined) params.set('caption', request.caption)
+  if (request.isPrimary !== undefined) params.set('isPrimary', request.isPrimary ? 'true' : 'false')
+  const response = await fetch(`${ASSET_IMAGE_UPLOAD_PATH}?${params.toString()}`, {
+    method: 'POST',
+    headers: { 'content-type': request.mimeType },
+    body: request.file,
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { code?: string; message?: string } | null
+    const error = new Error(body?.code ?? body?.message ?? 'HUA_ASSET_MEDIA_INVALID') as Error & { code?: string }
+    if (body?.code) error.code = body.code
+    throw error
+  }
+  return response.json() as Promise<AssetImage>
 }
 
 function registerAssets(ctx: Context): void {
@@ -119,8 +182,27 @@ function registerAssets(ctx: Context): void {
     listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
     listAssets: (scope, filter) => ctx.remote.storyAssets.list(scope, filter).then(unwrap),
     listReservedRefs: (scope) => ctx.remote.storyAssets.reservedRefs(scope).then(unwrap),
+    getAsset: (id) => ctx.remote.storyAssets.get(id).then(unwrap),
     upsertAsset: (scope, input) => ctx.remote.storyAssets.upsert(scope, input).then(unwrap),
+    saveVariant: (request) => ctx.remote.assetActions.saveVariant(request).then(unwrap),
     deleteAsset: (id) => ctx.remote.storyAssets.delete(id).then(unwrap),
+    deleteVariant: (id) => ctx.remote.storyAssets.deleteVariant(id).then(unwrap),
+    addImage: (variantId, input) => ctx.remote.storyAssets.addImage(variantId, input).then(unwrap),
+    updateImage: (id, input) => ctx.remote.storyAssets.updateImage(id, input).then(unwrap),
+    removeImage: (imageId) => ctx.remote.storyAssets.removeImage(imageId).then(unwrap),
+    uploadImage: uploadAssetImageBinary,
+    openImageNode: (request) => ctx.remote.assetActions.openImageNode(request).then(unwrap),
+    openMedia: (request) => {
+      const media = ctx.get('huaMedia')
+      if (media) {
+        media.open(request)
+        return
+      }
+      ctx.emit('hua/media/open', request)
+    },
+    navigateCanvas: (target) => {
+      ctx.emit('hua/canvas/navigate', target)
+    },
     emitChanged: (change) => { ctx.emit('hua/story-assets/changed', change) },
   }
 
