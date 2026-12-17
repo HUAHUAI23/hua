@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
@@ -14,9 +15,12 @@ import { en, zh } from '../src/client/locales.ts'
 import {
   matchHuaSpendApproval,
   SpendApprovalCard,
+  SpendApprovalComposer,
   SpendApprovalHistoryView,
   type PendingApprovalLike,
+  type SpendApprovalActions,
 } from '../src/client/spend-approval-card.tsx'
+import type { CardSpendApprovalStatus } from '../src/types.ts'
 
 afterEach(cleanup)
 
@@ -380,5 +384,215 @@ describe('SpendApprovalHistoryView', () => {
     expect(view.getByText(statusLabel)).toBeTruthy()
     expect(view.getByText(note)).toBeTruthy()
     expect(view.queryAllByRole('button')).toHaveLength(0)
+  })
+})
+
+function createTestPendingApproval(
+  key: string,
+  sessionId: string,
+  callId: string,
+  toolName: string,
+  reason: string,
+  signal: AbortSignal,
+): PendingApprovalLike & { delegate(): void; abort(reason: unknown): void } {
+  const delegated = Symbol('delegated')
+  let settled = false
+  const completion = Promise.withResolvers<'allowed-once' | 'rejected'>()
+  const onAbort = () => {
+    if (settled) return
+    settled = true
+    completion.reject(signal.reason ?? new Error('aborted'))
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  if (signal.aborted) onAbort()
+  return {
+    kind: 'approval',
+    key,
+    sessionId,
+    callId,
+    toolName,
+    reason,
+    result: completion.promise,
+    get answerable() {
+      return !settled
+    },
+    async answer(outcome) {
+      if (settled) throw new Error('already settled')
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      completion.resolve(outcome)
+    },
+    delegate() {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      completion.reject(delegated)
+    },
+    abort(err) {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      completion.reject(err)
+    },
+  }
+}
+
+describe('SpendApprovalComposer timing regressions', () => {
+  const spendReason = 'generate_image，目标 Shot 1，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。'
+  const emptyUseChat = ((selector: (snapshot: { nodes: Map<string, unknown> }) => unknown) => (
+    selector({ nodes: new Map() })
+  )) as never
+  const composerProps = (
+    pending: PendingApprovalLike,
+    matched: NonNullable<ReturnType<typeof matchHuaSpendApproval>>,
+    t: ReturnType<typeof createLocale>,
+    actions: SpendApprovalActions,
+  ): Parameters<typeof SpendApprovalComposer>[0] => ({
+    ...({} as Parameters<typeof SpendApprovalComposer>[0]),
+    sessionId: SessionId(pending.sessionId),
+    pendingInteraction: pending as never,
+    matched,
+    useChat: emptyUseChat,
+    t,
+    actions,
+  })
+
+  it('invalidates responder A in-flight session grant after delegation so responder B remains authoritative', async () => {
+    const t = createLocale('zh')
+    const requestController = new AbortController()
+    let leaseCounter = 0
+    let activeLease: string | null = null
+    let hostStatus: CardSpendApprovalStatus = 'pending'
+    let releaseDelayedGrant: (() => void) | undefined
+
+    const hostClaim = (): string | null => {
+      if (hostStatus !== 'pending') return null
+      activeLease = `lease-${++leaseCounter}`
+      return activeLease
+    }
+    const hostRelease = (token: string): boolean => {
+      if (activeLease !== token) return false
+      activeLease = null
+      return true
+    }
+    const hostGrant = (token: string): boolean => {
+      if (hostStatus !== 'pending' || activeLease !== token) return false
+      activeLease = null
+      hostStatus = 'allowed-session'
+      requestController.abort(new Error('Spend approval request settled'))
+      return true
+    }
+
+    const actionsA: SpendApprovalActions = {
+      claimSessionApproval: async () => hostClaim(),
+      releaseSessionApproval: async ({ responderToken }) => hostRelease(responderToken),
+      grantSessionApproval: async ({ responderToken }) => {
+        await new Promise<void>((resolve) => { releaseDelayedGrant = resolve })
+        return hostGrant(responderToken)
+      },
+      getSpendApprovalStatus: async () => hostStatus,
+    }
+    const actionsB: SpendApprovalActions = {
+      claimSessionApproval: async () => hostClaim(),
+      releaseSessionApproval: async ({ responderToken }) => hostRelease(responderToken),
+      grantSessionApproval: async ({ responderToken }) => hostGrant(responderToken),
+      getSpendApprovalStatus: async () => hostStatus,
+    }
+
+    const pendingA = createTestPendingApproval('approval:a', 'sess-1', 'call-delegate', 'generate_image', spendReason, requestController.signal)
+    const matchedA = matchHuaSpendApproval(pendingA as never)!
+    const viewA = render(<SpendApprovalComposer {...composerProps(pendingA, matchedA, t, actionsA)} />)
+    // Wait for A's mount claim to settle.
+    await act(async () => { await Promise.resolve() })
+    expect(activeLease).toBe('lease-1')
+
+    // Click "Allow in this session" on A; RPC is held in flight.
+    await act(async () => {
+      fireEvent.click(viewA.getByRole('button', { name: zh.approvalAllowSession }))
+    })
+    expect(releaseDelayedGrant).toBeTypeOf('function')
+
+    // Unmount A and delegate to B before A's RPC reaches Host.
+    viewA.unmount()
+    pendingA.delegate()
+    await expect(pendingA.result).rejects.toBeDefined()
+
+    const pendingB = createTestPendingApproval('approval:b', 'sess-1', 'call-delegate', 'generate_image', spendReason, requestController.signal)
+    const matchedB = matchHuaSpendApproval(pendingB as never)!
+    const viewB = render(<SpendApprovalComposer {...composerProps(pendingB, matchedB, t, actionsB)} />)
+    await act(async () => { await Promise.resolve() })
+    expect(activeLease).toBe('lease-2')
+
+    // Deliver A's delayed RPC after B has taken over -> Host MUST reject it and keep B answerable.
+    await act(async () => {
+      releaseDelayedGrant?.()
+      await Promise.resolve()
+    })
+    expect(hostStatus).toBe('pending')
+    expect(pendingB.answerable).toBe(true)
+
+    // B rejects -> local result is rejected and Host never granted session.
+    await act(async () => {
+      fireEvent.click(viewB.getByRole('button', { name: zh.approvalReject }))
+    })
+    await expect(pendingB.result).resolves.toBe('rejected')
+    expect(hostStatus).toBe('pending')
+  })
+
+  it('reconciles lost grant response after Host acceptance and blocks re-selection while unconfirmed', async () => {
+    const t = createLocale('zh')
+    const requestController = new AbortController()
+    let activeLease: string | null = null
+    let hostStatus: CardSpendApprovalStatus = 'pending'
+    let statusQueryFails = true
+
+    const actions: SpendApprovalActions = {
+      claimSessionApproval: async () => {
+        activeLease = 'lease-loss-1'
+        return activeLease
+      },
+      releaseSessionApproval: async ({ responderToken }) => {
+        if (activeLease === responderToken) activeLease = null
+        return true
+      },
+      grantSessionApproval: async ({ responderToken }) => {
+        if (activeLease === responderToken && hostStatus === 'pending') {
+          activeLease = null
+          hostStatus = 'allowed-session'
+        }
+        // Simulate network error dropping the response packet after Host already accepted.
+        throw new Error('simulated lost response')
+      },
+      getSpendApprovalStatus: async () => {
+        if (statusQueryFails) throw new Error('simulated status query offline')
+        return hostStatus
+      },
+    }
+
+    const pending = createTestPendingApproval('approval:loss', 'sess-1', 'call-loss', 'generate_image', spendReason, requestController.signal)
+    const matched = matchHuaSpendApproval(pending as never)!
+    const view = render(<SpendApprovalComposer {...composerProps(pending, matched, t, actions)} />)
+    await act(async () => { await Promise.resolve() })
+
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: zh.approvalAllowSession }))
+    })
+
+    // While outcome is unconfirmed: MUST NOT show grant-failed copy and all 3 decision buttons MUST be disabled.
+    expect(view.container.querySelector('[data-approval-status="unconfirmed"]')).toBeTruthy()
+    expect(view.queryByText(zh.approvalSessionGrantFailed)).toBeNull()
+    expect(view.getByRole('alert').textContent).toBe(zh.approvalNoteUnconfirmed)
+    expect(view.getByRole('button', { name: zh.approvalReject }).hasAttribute('disabled')).toBe(true)
+    expect(view.getByRole('button', { name: zh.approvalAllowOnce }).hasAttribute('disabled')).toBe(true)
+    expect(view.getByRole('button', { name: zh.approvalAllowSession }).hasAttribute('disabled')).toBe(true)
+
+    // Once status reconciliation succeeds, card shows confirmed approved-session and keeps decision buttons disabled.
+    statusQueryFails = false
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: zh.approvalCheckStatus }))
+    })
+    expect(view.container.querySelector('[data-approval-status="approved-session"]')).toBeTruthy()
+    expect(view.getByRole('button', { name: zh.approvalAllowOnce }).hasAttribute('disabled')).toBe(true)
+    expect(view.getByRole('button', { name: zh.approvalReject }).hasAttribute('disabled')).toBe(true)
   })
 })

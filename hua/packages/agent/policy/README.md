@@ -6,7 +6,7 @@ Host 加载 `@hua/policy` 时需要 `huaUsage`、`huaTools` 和 `approval`。插
 
 `ctx.huaPolicy.evaluate(session, tool, estimate)` 按 `session.id` 查询最新用量，并读取 Host 设置中的三个实时字段。用量只包括已入账的费用，决策本身不预占或扣减额度。
 
-用户选择「本会话内同意同类操作」后，Host 通过 `ctx.huaPolicy.requestSessionGrant(session, callId, tool)` 将会话授权意向绑定到当前仍有效的待审批花费请求，只有在该请求确认收到 `allowed-once` 且通过审批后复核时才写入 `ctx.huaPolicy.grant(session, tool)` 并在 `hua/approval` 结果事件中记录 `userConclusion: 'allowed-session'`；取消、提交失败、超时或过期请求不会留下授权。调用 `revoke(session, tool)` 撤销。恢复或派生的会话不继承授权。单次批准只对当次已估价的调用有效，不能写入同类授权。每次调用仍需重新估价，确认后再次核对报价和额度来源。
+当前审批答复方挂载时通过 `ctx.huaPolicy.claimSessionGrantResponder(session, callId, tool)` 领取租约令牌，卸载或转交时通过 `releaseSessionGrantResponder(session, callId, tool, token)` 释放，后继答复方领取新令牌也会立即使旧令牌失效。用户选择「本会话内同意同类操作」后，Host 通过 `ctx.huaPolicy.requestSessionGrant(session, callId, tool, token)` 校验当前答复方租约并原子结算待审批请求，同时中止该请求的交互信号以结束待答复卡片；只有在该请求通过审批后复核且 `hua/approval` 结果事件成功写入后才调用 `ctx.huaPolicy.grant(session, tool)`。客户端在回包丢失时可通过 `getSpendApprovalStatus(session, callId, tool)` 核对最终状态。取消、转交、提交失败、超时或过期请求不会留下授权。调用 `revoke(session, tool)` 撤销。恢复或派生的会话不继承授权。单次批准只对当次已估价的调用有效，不能写入同类授权。每次调用仍需重新估价，确认后再次核对报价和额度来源。
 
 `@hua/agent-kit` 的 spend 元数据必须提供 `estimate(args, exec)` 和 `approvalDetails(args, exec)`。详情回调根据估价使用的输入返回审批卡所需的目标、模型和额度来源。估价或详情读取失败时策略停止派发。
 

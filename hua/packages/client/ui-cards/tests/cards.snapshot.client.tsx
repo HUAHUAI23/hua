@@ -293,7 +293,14 @@ it('replays durable hua/approval events as read-only conclusion cards without wr
   for (let boot = 0; boot < 2; boot++) {
     const { runtime, view } = await mountReplay('approval.session.v4.jsonl', `approval-cards-${boot}`, {
       canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
-      cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: write, grantSessionApproval: write },
+      cardTasks: {
+        get: vi.fn(async () => ({ ok: true, value: null })),
+        retry: write,
+        claimSessionApproval: write,
+        releaseSessionApproval: write,
+        grantSessionApproval: write,
+        getSpendApprovalStatus: vi.fn(async () => ({ ok: true, value: 'unknown' })),
+      },
       genTasks: { create: write },
       mediaDerive: write,
     })
@@ -334,10 +341,20 @@ it('replays durable hua/approval events as read-only conclusion cards without wr
 
 it('takes over only Hua spend approval and delegates subsequent non-spend approvals for the same callId to default panel', async () => {
   stubDomApis()
+  const claimSessionApproval = vi.fn(async () => ({ ok: true, value: 'lease-live-1' }))
+  const releaseSessionApproval = vi.fn(async () => ({ ok: true, value: true }))
   const grantSessionApproval = vi.fn(async () => ({ ok: true, value: true }))
+  const getSpendApprovalStatus = vi.fn(async () => ({ ok: true, value: 'allowed-session' }))
   const { runtime, view, approvalListener } = await mountReplay('approval.session.v4.jsonl', 'approval-live', {
     canvas: { canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), apply: vi.fn() },
-    cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: vi.fn(), grantSessionApproval },
+    cardTasks: {
+      get: vi.fn(async () => ({ ok: true, value: null })),
+      retry: vi.fn(),
+      claimSessionApproval,
+      releaseSessionApproval,
+      grantSessionApproval,
+      getSpendApprovalStatus,
+    },
   })
   onTestFinished(() => runtime.dispose())
   expect(approvalListener).toBeTypeOf('function')
@@ -368,10 +385,16 @@ it('takes over only Hua spend approval and delegates subsequent non-spend approv
     fireEvent.click(allowSessionBtn)
     expect(await spendPromise).toBe('allowed-once')
   })
+  expect(claimSessionApproval).toHaveBeenCalledWith({
+    sessionId: 'approval-live',
+    callId: 'live-call-1',
+    toolName: 'generate_image',
+  })
   expect(grantSessionApproval).toHaveBeenCalledWith({
     sessionId: 'approval-live',
     callId: 'live-call-1',
     toolName: 'generate_image',
+    responderToken: 'lease-live-1',
   })
 
   // Same toolName and same callId asking a downstream non-spend approval must fall back to default ApprovalPanel.

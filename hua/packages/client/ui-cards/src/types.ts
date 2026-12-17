@@ -74,9 +74,24 @@ export interface DocumentNavigateTarget {
   readonly version?: number
 }
 
-/** Session-scoped spend approval grant request bound to an active pending approval call. */
-export interface CardApprovalGrantTarget {
+/** Target identifying an active pending spend approval call on the Host. */
+export interface CardApprovalTarget {
   readonly sessionId: string
   readonly callId: string
   readonly toolName: string
 }
+
+/** Session-scoped spend approval grant or lease release bound to the active responder. */
+export interface CardApprovalGrantTarget extends CardApprovalTarget {
+  readonly responderToken: string
+}
+
+/** Reconcilable Host-side spend approval status returned when a grant response is lost. */
+export type CardSpendApprovalStatus =
+  | 'pending'
+  | 'allowed-once'
+  | 'allowed-session'
+  | 'rejected'
+  | 'cancelled'
+  | 'unavailable'
+  | 'unknown'

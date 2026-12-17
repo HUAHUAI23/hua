@@ -273,24 +273,47 @@ describe('CardTasksRemote', () => {
     expect(remote.getDocument('not-a-uuid' as typeof documentId)).toBeNull()
   })
 
-  it('binds session-scoped spend approval to an active pending call and rejects missing fields or services', () => {
+  it('binds session-scoped spend approval to an active responder lease and rejects missing fields or services', () => {
     const { ctx, remote } = setup()
-    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image' })).toBe(false)
+    expect(remote.claimSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image' })).toBeNull()
+    expect(remote.grantSessionApproval({
+      sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image', responderToken: 'tok-1',
+    })).toBe(false)
+    expect(remote.getSpendApprovalStatus({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image' })).toBe('unknown')
 
     const session = { id: 'sess-1' }
-    const requestSessionGrant = vi.fn((_session: unknown, callId: string, toolName: string) => (
-      callId === 'call-1' && toolName === 'generate_image'
+    const claimSessionGrantResponder = vi.fn((_session: unknown, callId: string, toolName: string) => (
+      callId === 'call-1' && toolName === 'generate_image' ? 'tok-1' : null
     ))
-    ctx.provide('huaPolicy', { evaluate: vi.fn(), grant: vi.fn(), requestSessionGrant, revoke: vi.fn() } as never)
+    const releaseSessionGrantResponder = vi.fn((_session: unknown, callId: string, toolName: string, token: string) => (
+      callId === 'call-1' && toolName === 'generate_image' && token === 'tok-1'
+    ))
+    const requestSessionGrant = vi.fn((_session: unknown, callId: string, toolName: string, token: string) => (
+      callId === 'call-1' && toolName === 'generate_image' && token === 'tok-1'
+    ))
+    const getSpendApprovalStatus = vi.fn(() => 'allowed-session' as const)
+    ctx.provide('huaPolicy', {
+      evaluate: vi.fn(),
+      grant: vi.fn(),
+      claimSessionGrantResponder,
+      releaseSessionGrantResponder,
+      requestSessionGrant,
+      getSpendApprovalStatus,
+      revoke: vi.fn(),
+    } as never)
     ctx.provide('agents', { get: vi.fn((id: string) => (id === 'sess-1' ? { session } : undefined)) } as never)
 
-    expect(remote.grantSessionApproval({ sessionId: '   ', callId: 'call-1', toolName: 'generate_image' })).toBe(false)
-    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: '   ', toolName: 'generate_image' })).toBe(false)
-    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: '' })).toBe(false)
-    expect(remote.grantSessionApproval({ sessionId: 'missing', callId: 'call-1', toolName: 'generate_image' })).toBe(false)
-    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: 'stale-call', toolName: 'generate_image' })).toBe(false)
-    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image' })).toBe(true)
-    expect(requestSessionGrant).toHaveBeenCalledWith(session, 'call-1', 'generate_image')
+    expect(remote.grantSessionApproval({ sessionId: '   ', callId: 'call-1', toolName: 'generate_image', responderToken: 'tok-1' })).toBe(false)
+    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: '   ', toolName: 'generate_image', responderToken: 'tok-1' })).toBe(false)
+    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: '', responderToken: 'tok-1' })).toBe(false)
+    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image', responderToken: '   ' })).toBe(false)
+    expect(remote.grantSessionApproval({ sessionId: 'missing', callId: 'call-1', toolName: 'generate_image', responderToken: 'tok-1' })).toBe(false)
+    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: 'stale-call', toolName: 'generate_image', responderToken: 'tok-1' })).toBe(false)
+    expect(remote.claimSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image' })).toBe('tok-1')
+    expect(remote.grantSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image', responderToken: 'tok-1' })).toBe(true)
+    expect(remote.releaseSessionApproval({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image', responderToken: 'tok-1' })).toBe(true)
+    expect(remote.getSpendApprovalStatus({ sessionId: 'sess-1', callId: 'call-1', toolName: 'generate_image' })).toBe('allowed-session')
+    expect(requestSessionGrant).toHaveBeenCalledWith(session, 'call-1', 'generate_image', 'tok-1')
   })
 
   it('binds CardTasksRemote session grant to real @hua/policy pending request across cancel, delegation, failure, and accept', async () => {
@@ -360,11 +383,14 @@ describe('CardTasksRemote', () => {
     // 1. Cancelled before answer -> current call fails, late grant is rejected, next evaluate still requires approval.
     const cancelController = new AbortController()
     const disposeCancel = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string }) => {
+      const token = remote.claimSessionApproval({ sessionId, callId: req.callId!, toolName: req.toolName })
+      expect(token).toBeTruthy()
       cancelController.abort(new Error('cancelled before answer'))
       expect(remote.grantSessionApproval({
         sessionId,
         callId: req.callId!,
         toolName: req.toolName,
+        responderToken: token!,
       })).toBe(false)
       return 'cancelled'
     }) as never)
@@ -379,30 +405,52 @@ describe('CardTasksRemote', () => {
     expect(cancelledOutcome).toBe(false)
     expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
 
-    // 2. First responder delegates to next responder who chooses allowed-once -> records allowed-once and no session grant.
-    const disposeDelegate1 = ctx.on('approval/request' as never, (async (_req: unknown, next: () => Promise<string>) => {
+    // 2. First responder delegates with in-flight RPC -> second responder takes over, stale grant fails, B rejects.
+    let staleToken: string | null = null
+    const disposeDelegate1 = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string }, next: () => Promise<string>) => {
+      staleToken = remote.claimSessionApproval({ sessionId, callId: req.callId!, toolName: req.toolName })
+      expect(staleToken).toBeTruthy()
       return await next()
     }) as never)
-    const disposeDelegate2 = ctx.on('approval/request' as never, (async () => 'allowed-once') as never)
+    const disposeDelegate2 = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string; signal?: AbortSignal }) => {
+      const tokenB = remote.claimSessionApproval({ sessionId, callId: req.callId!, toolName: req.toolName })
+      expect(tokenB).toBeTruthy()
+      expect(remote.grantSessionApproval({
+        sessionId,
+        callId: req.callId!,
+        toolName: req.toolName,
+        responderToken: staleToken!,
+      })).toBe(false)
+      expect(req.signal?.aborted).toBe(false)
+      return 'rejected'
+    }) as never)
     const delegatedOutcome = await ctx.huaSpendPolicy.approve({
       agent: agent as never,
       name: 'generate_image',
-      callId: 'call-delegated-once',
+      callId: 'call-delegated-reject',
       arguments: {},
       signal: new AbortController().signal,
     } as never, estimate)
     disposeDelegate1()
     disposeDelegate2()
-    expect(delegatedOutcome).toBe(true)
+    expect(delegatedOutcome).toBe(false)
     expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
+    expect(remote.getSpendApprovalStatus({
+      sessionId,
+      callId: 'call-delegated-reject',
+      toolName: 'generate_image',
+    })).toBe('rejected')
 
     // 3. Result append throws after session grant -> approve rejects and leaves no session grant.
     failResultCallId = 'call-append-failed'
     const disposeAppendFail = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string }) => {
+      const token = remote.claimSessionApproval({ sessionId, callId: req.callId!, toolName: req.toolName })
+      expect(token).toBeTruthy()
       expect(remote.grantSessionApproval({
         sessionId,
         callId: req.callId!,
         toolName: req.toolName,
+        responderToken: token!,
       })).toBe(true)
       return new Promise(() => {})
     }) as never)
@@ -417,12 +465,17 @@ describe('CardTasksRemote', () => {
     failResultCallId = null
     expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
 
-    // 4. Grant atomically settles request -> appends allowed-session and commits session grant.
-    const disposeAccept = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string }) => {
+    // 4. Grant atomically settles request, aborts interaction signal, appends allowed-session, and commits grant.
+    let acceptedSignal: AbortSignal | undefined
+    const disposeAccept = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string; signal?: AbortSignal }) => {
+      acceptedSignal = req.signal
+      const token = remote.claimSessionApproval({ sessionId, callId: req.callId!, toolName: req.toolName })
+      expect(token).toBeTruthy()
       expect(remote.grantSessionApproval({
         sessionId,
         callId: req.callId!,
         toolName: req.toolName,
+        responderToken: token!,
       })).toBe(true)
       return new Promise(() => {})
     }) as never)
@@ -435,13 +488,19 @@ describe('CardTasksRemote', () => {
     } as never, estimate)
     disposeAccept()
     expect(acceptedOutcome).toBe(true)
+    expect(acceptedSignal?.aborted).toBe(true)
     expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'allow' })
+    expect(remote.getSpendApprovalStatus({
+      sessionId,
+      callId: 'call-accept-session',
+      toolName: 'generate_image',
+    })).toBe('allowed-session')
     expect(recorded.filter(e => e.type === 'hua/approval' && e.data.stage === 'result').map(e => ({
       callId: e.data.callId,
       userConclusion: e.data.userConclusion,
     }))).toEqual([
       { callId: 'call-cancel-after-grant', userConclusion: 'cancelled' },
-      { callId: 'call-delegated-once', userConclusion: 'allowed-once' },
+      { callId: 'call-delegated-reject', userConclusion: 'rejected' },
       { callId: 'call-accept-session', userConclusion: 'allowed-session' },
     ])
   })

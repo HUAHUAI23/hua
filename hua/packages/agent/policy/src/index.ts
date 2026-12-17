@@ -1,5 +1,6 @@
 /** Host 花费策略。每次按当前设置、已入账费用和本次估价重新决策。 */
 
+import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { isDeepStrictEqual } from 'node:util'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -103,16 +104,44 @@ export interface HuaPolicy {
    */
   grant(session: Session, tool: string): void
   /**
+   * Claim the active responder lease for a pending spend approval request.
+   * Issuing a new token invalidates any earlier responder's undelivered session grant.
+   * @param session - Session owning the active spend approval request.
+   * @param callId - Tool call ID of the active spend approval request.
+   * @param tool - Tool name expected to match the active spend approval request.
+   * @returns Opaque responder lease token, or null when no matching pending request is active.
+   */
+  claimSessionGrantResponder(session: Session, callId: string, tool: string): string | null
+  /**
+   * Release a previously claimed responder lease when that responder unmounts or delegates.
+   * @param session - Session owning the active spend approval request.
+   * @param callId - Tool call ID of the active spend approval request.
+   * @param tool - Tool name expected to match the active spend approval request.
+   * @param responderToken - Lease token previously issued to the releasing responder.
+   * @returns True if this call cleared the matching active lease, otherwise false.
+   */
+  releaseSessionGrantResponder(session: Session, callId: string, tool: string, responderToken: string): boolean
+  /**
    * Atomically settle an active spend approval request with session-scoped approval.
+   * Only the responder holding the current lease token can settle the request.
    * The session grant only takes effect after this settled request passes post-approval
    * validation and its `hua/approval` result event is appended; cancelled, delegated,
    * rejected, or failed requests leave no grant.
    * @param session - Session owning the active spend approval request.
    * @param callId - Tool call ID of the active spend approval request.
    * @param tool - Tool name expected to match the active spend approval request.
+   * @param responderToken - Lease token issued to the current responder by {@link claimSessionGrantResponder}.
    * @returns True if this call settled the active matching spend request, otherwise false.
    */
-  requestSessionGrant(session: Session, callId: string, tool: string): boolean
+  requestSessionGrant(session: Session, callId: string, tool: string, responderToken: string): boolean
+  /**
+   * Query the current spend approval status for one call so clients can reconcile lost RPC responses.
+   * @param session - Session owning the spend approval request.
+   * @param callId - Tool call ID to inspect.
+   * @param tool - Tool name expected to match the spend approval request.
+   * @returns `'pending'` while awaiting decision, the durable conclusion after settlement, or `'unknown'`.
+   */
+  getSpendApprovalStatus(session: Session, callId: string, tool: string): SpendApprovalStatus
   /**
    * @param session - 撤销同类授权的会话实例。
    * @param tool - 恢复按自主度询问的工具名。
@@ -122,6 +151,9 @@ export interface HuaPolicy {
 
 /** Durable user conclusion recorded on `hua/approval` result events. */
 export type HuaApprovalConclusion = ApprovalOutcome | 'allowed-session'
+
+/** Reconcilable Host-side status for a spend approval call. */
+export type SpendApprovalStatus = 'pending' | HuaApprovalConclusion | 'unknown'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { huaPolicy: HuaPolicy }
@@ -157,6 +189,7 @@ interface PendingSpendApproval {
   readonly signal: AbortSignal
   settled: boolean
   acceptedScope: 'once' | 'session' | null
+  activeResponderToken: string | null
   resolveSession: (() => boolean) | null
 }
 
@@ -167,6 +200,12 @@ interface PendingSpendApproval {
 export function apply(ctx: Context, config: Config): void {
   const grants = new WeakMap<Session, Set<string>>()
   const pendingRequests = new WeakMap<Session, Map<string, PendingSpendApproval>>()
+  const settledConclusions = new WeakMap<Session, Map<string, { readonly toolName: string; readonly conclusion: HuaApprovalConclusion }>>()
+  const recordConclusion = (session: Session, callId: string, toolName: string, conclusion: HuaApprovalConclusion): void => {
+    const map = settledConclusions.get(session) ?? new Map<string, { readonly toolName: string; readonly conclusion: HuaApprovalConclusion }>()
+    map.set(callId, { toolName, conclusion })
+    settledConclusions.set(session, map)
+  }
   ctx.provide('huaPolicy', {
     evaluate(session, tool, estimate) {
       let usage: UsageSummary
@@ -182,12 +221,49 @@ export function apply(ctx: Context, config: Config): void {
       tools.add(tool)
       grants.set(session, tools)
     },
-    requestSessionGrant(session, callId, tool) {
+    claimSessionGrantResponder(session, callId, tool) {
       const pending = pendingRequests.get(session)?.get(callId)
-      if (!pending || pending.toolName !== tool || pending.signal.aborted || pending.settled || !pending.resolveSession) {
+      if (!pending || pending.toolName !== tool || pending.signal.aborted || pending.settled) {
+        return null
+      }
+      const token = randomUUID()
+      pending.activeResponderToken = token
+      return token
+    },
+    releaseSessionGrantResponder(session, callId, tool, responderToken) {
+      const pending = pendingRequests.get(session)?.get(callId)
+      if (!pending || pending.toolName !== tool || pending.settled || !responderToken || pending.activeResponderToken !== responderToken) {
         return false
       }
+      pending.activeResponderToken = null
+      return true
+    },
+    requestSessionGrant(session, callId, tool, responderToken) {
+      const pending = pendingRequests.get(session)?.get(callId)
+      if (
+        !pending
+        || pending.toolName !== tool
+        || pending.signal.aborted
+        || pending.settled
+        || !pending.resolveSession
+        || !responderToken
+        || pending.activeResponderToken !== responderToken
+      ) {
+        return false
+      }
+      pending.activeResponderToken = null
       return pending.resolveSession()
+    },
+    getSpendApprovalStatus(session, callId, tool) {
+      const pending = pendingRequests.get(session)?.get(callId)
+      if (pending && pending.toolName === tool && !pending.settled && !pending.signal.aborted) {
+        return 'pending'
+      }
+      const recorded = settledConclusions.get(session)?.get(callId)
+      if (recorded && recorded.toolName === tool) {
+        return recorded.conclusion
+      }
+      return 'unknown'
     },
     revoke(session, tool) {
       grants.get(session)?.delete(tool)
@@ -243,19 +319,29 @@ export function apply(ctx: Context, config: Config): void {
       const target = fields.target ? `，目标 ${fields.target}` : ''
       const model = fields.model ? `，模型 ${fields.model}` : ''
       const reason = `${exec.name}${target}${model}，估算 ${estimate.amount} ${estimate.currency}，额度来源：${details.quotaSource}。`
+      const requestController = new AbortController()
+      const onExecAbort = () => {
+        requestController.abort(exec.signal.reason)
+      }
+      if (exec.signal.aborted) {
+        requestController.abort(exec.signal.reason)
+      } else {
+        exec.signal.addEventListener('abort', onExecAbort, { once: true })
+      }
       const approvalRequest: ApprovalRequest = {
         agent,
         toolName: exec.name,
         callId: exec.callId,
         reason,
         displayReason: { en: `Approve ${reason}`, zh: `批准${reason}` },
-        signal: exec.signal,
+        signal: requestController.signal,
       }
       const pending: PendingSpendApproval = {
         toolName: exec.name,
         signal: exec.signal,
         settled: false,
         acceptedScope: null,
+        activeResponderToken: null,
         resolveSession: null,
       }
       const sessionPending = pendingRequests.get(agent.session) ?? new Map<string, PendingSpendApproval>()
@@ -303,21 +389,29 @@ export function apply(ctx: Context, config: Config): void {
       } catch (_error) {
         if (exec.signal.aborted) {
           agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'cancelled' }, { ignorable: true })
+          recordConclusion(agent.session, exec.callId, exec.name, 'cancelled')
           return false
         }
         ctx.logger(name).warn('Spend approval request failed', { tool: exec.name })
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'unavailable' }, { ignorable: true })
+        recordConclusion(agent.session, exec.callId, exec.name, 'unavailable')
         return false
       } finally {
         pending.settled = true
+        pending.activeResponderToken = null
         pending.resolveSession = null
         disposeListener()
+        exec.signal.removeEventListener('abort', onExecAbort)
+        if (!requestController.signal.aborted) {
+          requestController.abort(new Error('Spend approval request settled'))
+        }
         if (sessionPending.get(exec.callId) === pending) {
           sessionPending.delete(exec.callId)
         }
       }
       if (outcome !== 'allowed-once') {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        recordConclusion(agent.session, exec.callId, exec.name, outcome)
         return false
       }
 
@@ -331,14 +425,17 @@ export function apply(ctx: Context, config: Config): void {
       } catch (error) {
         if (error instanceof ToolArgsError) {
           agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+          recordConclusion(agent.session, exec.callId, exec.name, outcome)
           throw error
         }
         if (!exec.signal.aborted) ctx.logger(name).warn('Spend details changed during approval', { tool: exec.name })
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        recordConclusion(agent.session, exec.callId, exec.name, outcome)
         return false
       }
       if (!isDeepStrictEqual(finalEstimate, estimate) || !isDeepStrictEqual(finalDetails, details)) {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        recordConclusion(agent.session, exec.callId, exec.name, outcome)
         return false
       }
 
@@ -348,15 +445,18 @@ export function apply(ctx: Context, config: Config): void {
       } catch (_error) {
         ctx.logger(name).warn('Spend budget recheck failed', { tool: exec.name })
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        recordConclusion(agent.session, exec.callId, exec.name, outcome)
         return false
       }
       const sessionGranted = pending.acceptedScope === 'session' && finalDecision.kind !== 'deny_budget'
+      const finalConclusion: HuaApprovalConclusion = sessionGranted ? 'allowed-session' : outcome
       agent.session.append('hua/approval', {
         ...fields,
         stage: 'result',
         budgetDecision: finalDecision.kind,
-        userConclusion: sessionGranted ? 'allowed-session' : outcome,
+        userConclusion: finalConclusion,
       }, { ignorable: true })
+      recordConclusion(agent.session, exec.callId, exec.name, finalConclusion)
       if (sessionGranted) {
         ctx.huaPolicy.grant(agent.session, exec.name)
       }

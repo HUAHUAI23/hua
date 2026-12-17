@@ -319,17 +319,21 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   }))
   agent.session.append('turn/start', { turn: 1 })
 
-  // Without an active pending spend request, requesting a session grant is rejected.
-  expect(ctx.huaPolicy.requestSessionGrant(agent.session, 'missing-call', image)).toBe(false)
+  // Without an active pending spend request, claiming or requesting a session grant is rejected.
+  expect(ctx.huaPolicy.claimSessionGrantResponder(agent.session, 'missing-call', image)).toBeNull()
+  expect(ctx.huaPolicy.requestSessionGrant(agent.session, 'missing-call', image, 'stale-token')).toBe(false)
+  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, 'missing-call', image)).toBe('unknown')
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
 
   // Case 1: cancelled before answer -> must NOT leave a grant and rejects late grant attempts.
   const cancelController = new AbortController()
   const cancelCallId = ToolCallId('session-grant-cancelled')
   const disposeCancelListener = ctx.on('approval/request', async (req) => {
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool')).toBe(false)
+    const token = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
+    expect(token).toBeTruthy()
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool', token!)).toBe(false)
     cancelController.abort(new Error('user cancelled'))
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(false)
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, token!)).toBe(false)
     return 'cancelled'
   })
   const cancelledResult = await executeModelToolFixture(ctx, {
@@ -339,15 +343,26 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   expect(cancelledResult.isError).toBe(true)
   expect(execute).not.toHaveBeenCalled()
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-  expect(ctx.huaPolicy.requestSessionGrant(agent.session, cancelCallId, image)).toBe(false)
+  expect(ctx.huaPolicy.requestSessionGrant(agent.session, cancelCallId, image, 'any-token')).toBe(false)
+  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, cancelCallId, image)).toBe('cancelled')
 
-  // Case 2: first responder delegates to next responder who chooses allowed-once -> records allowed-once and no session grant.
+  // Case 2: responder A claims lease, delegates to responder B, then A's in-flight grant arrives -> must be rejected and B decides.
   const delegatedCallId = ToolCallId('session-grant-delegated')
-  const disposeResponder1 = ctx.on('approval/request', async (_req, next) => {
+  let tokenFromA: string | null = null
+  const disposeResponder1 = ctx.on('approval/request', async (req, next) => {
+    tokenFromA = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
+    expect(tokenFromA).toBeTruthy()
+    expect(ctx.huaPolicy.releaseSessionGrantResponder(agent.session, req.callId!, image, tokenFromA!)).toBe(true)
     return await next()
   })
   const disposeResponder2 = ctx.on('approval/request', async (req) => {
     expect(req.callId).toBe(delegatedCallId)
+    const tokenFromB = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
+    expect(tokenFromB).toBeTruthy()
+    // Delayed RPC from responder A arrives after B has taken over -> must fail and leave request pending.
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, tokenFromA!)).toBe(false)
+    expect(req.signal?.aborted).toBe(false)
+    expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, req.callId!, image)).toBe('pending')
     return 'allowed-once'
   })
   const delegatedResult = await executeModelToolFixture(ctx, {
@@ -358,12 +373,41 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   expect(delegatedResult.isError).toBe(false)
   expect(execute).toHaveBeenCalledTimes(1)
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
-  expect(ctx.huaPolicy.requestSessionGrant(agent.session, delegatedCallId, image)).toBe(false)
+  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, delegatedCallId, image)).toBe('allowed-once')
+
+  // Case 2b: responder A delegates without releasing (dropped release); responder B claims and rejects -> A's stale grant fails.
+  const delegatedRejectCallId = ToolCallId('session-grant-delegated-reject')
+  let staleTokenA: string | null = null
+  const disposeDelegateNoReleaseA = ctx.on('approval/request', async (req, next) => {
+    staleTokenA = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
+    expect(staleTokenA).toBeTruthy()
+    return await next()
+  })
+  const disposeDelegateNoReleaseB = ctx.on('approval/request', async (req) => {
+    const tokenB = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
+    expect(tokenB).toBeTruthy()
+    expect(tokenB).not.toBe(staleTokenA)
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, staleTokenA!)).toBe(false)
+    expect(req.signal?.aborted).toBe(false)
+    return 'rejected'
+  })
+  const delegatedRejectResult = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: delegatedRejectCallId, arguments: {}, signal: new AbortController().signal,
+  })
+  disposeDelegateNoReleaseA()
+  disposeDelegateNoReleaseB()
+  expect(delegatedRejectResult.isError).toBe(true)
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, delegatedRejectCallId, image)).toBe('rejected')
 
   // Case 3: failed session grant attempt leaves request answerable; fallback allowed-once must NOT grant session.
   const fallbackCallId = ToolCallId('session-grant-fallback-once')
   const disposeFallbackListener = ctx.on('approval/request', async (req) => {
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool')).toBe(false)
+    const token = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
+    expect(token).toBeTruthy()
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool', token!)).toBe(false)
+    expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, req.callId!, image)).toBe('pending')
     return 'allowed-once'
   })
   const fallbackResult = await executeModelToolFixture(ctx, {
@@ -376,8 +420,9 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
 
   // Case 4: session grant accepted, but appending hua/approval result throws -> must NOT grant session.
   const appendFailCallId = ToolCallId('session-grant-append-fail')
-  const originalAppend = agent.session.append.bind(agent.session)
-  const appendSpy = vi.spyOn(agent.session, 'append').mockImplementation(((type: string, data: unknown, options?: unknown) => {
+  const originalAppend = agent.session.append
+  const appendSpy = vi.spyOn(agent.session, 'append').mockImplementation(function (this: typeof agent.session, ...args: readonly unknown[]) {
+    const [type, data] = args
     if (
       type === 'hua/approval'
       && typeof data === 'object'
@@ -387,10 +432,14 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
     ) {
       throw new Error('simulated session append failure')
     }
-    return originalAppend(type as never, data as never, options as never)
-  }) as typeof agent.session.append)
+    return Reflect.apply(originalAppend, this, args)
+  } as typeof agent.session.append)
+  let appendFailSignal: AbortSignal | undefined
   const disposeAppendFailListener = ctx.on('approval/request', async (req) => {
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(true)
+    appendFailSignal = req.signal
+    const token = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
+    expect(token).toBeTruthy()
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, token!)).toBe(true)
     return new Promise(() => {})
   })
   await expect(ctx.huaSpendPolicy.approve({
@@ -402,14 +451,20 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   } as never, quote)).rejects.toThrow('simulated session append failure')
   disposeAppendFailListener()
   appendSpy.mockRestore()
+  expect(appendFailSignal?.aborted).toBe(true)
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, appendFailCallId, image)).toBe('unknown')
 
-  // Case 5: session grant atomically settles request -> appends allowed-session and then grants session.
+  // Case 5: session grant atomically settles request, aborts downstream interaction signal, appends allowed-session, and commits grant.
   const acceptedCallId = ToolCallId('session-grant-accepted')
+  let acceptedSignal: AbortSignal | undefined
   const disposeAcceptListener = ctx.on('approval/request', async (req) => {
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(true)
+    acceptedSignal = req.signal
+    const token = ctx.huaPolicy.claimSessionGrantResponder(agent.session, req.callId!, image)
+    expect(token).toBeTruthy()
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, token!)).toBe(true)
     // Duplicate grant attempt after atomic settlement must be rejected.
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(false)
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image, token!)).toBe(false)
     return new Promise(() => {})
   })
   const acceptedResult = await executeModelToolFixture(ctx, {
@@ -417,9 +472,11 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   })
   disposeAcceptListener()
   expect(acceptedResult.isError).toBe(false)
+  expect(acceptedSignal?.aborted).toBe(true)
   expect(execute).toHaveBeenCalledTimes(3)
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('allow')
-  expect(ctx.huaPolicy.requestSessionGrant(agent.session, acceptedCallId, image)).toBe(false)
+  expect(ctx.huaPolicy.requestSessionGrant(agent.session, acceptedCallId, image, 'any-token')).toBe(false)
+  expect(ctx.huaPolicy.getSpendApprovalStatus(agent.session, acceptedCallId, image)).toBe('allowed-session')
 
   const approvalEvents = (await agent.session.readEvents())
     .filter(event => event.type === 'hua/approval')
@@ -429,6 +486,9 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   ])
   expect(approvalEvents.filter(event => event.callId === delegatedCallId && event.stage === 'result')).toEqual([
     expect.objectContaining({ callId: delegatedCallId, stage: 'result', userConclusion: 'allowed-once' }),
+  ])
+  expect(approvalEvents.filter(event => event.callId === delegatedRejectCallId && event.stage === 'result')).toEqual([
+    expect.objectContaining({ callId: delegatedRejectCallId, stage: 'result', userConclusion: 'rejected' }),
   ])
   expect(approvalEvents.filter(event => event.callId === fallbackCallId && event.stage === 'result')).toEqual([
     expect.objectContaining({ callId: fallbackCallId, stage: 'result', userConclusion: 'allowed-once' }),
