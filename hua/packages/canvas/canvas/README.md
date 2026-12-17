@@ -26,3 +26,5 @@ CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前�
 | 任一镜有阻塞引用或错误诊断 | `HUA_CANVAS_PLAN_BLOCKED` |
 
 拒绝时整图零写入。画布改变后需重新审阅。重投按文档、镜号和节点键复用节点，分组按镜头复用。保留已有布局、成功输出和手改提示词。`@hua/contracts` 的 `InsertPlanResult` 按输入顺序返回逐镜输入指纹、分组与节点映射、更新或跳过原因和输出过期标记。只报告本次涉及文档中不再出现的投影节点，不自动删除。无变更时序号不增加。
+
+`createFakePlanCanvas({ id, projectId })` 提供一张内存画布，省略 `projectId` 可模拟独立画布。通过 `editNode` 模拟移动、改写提示词和注入已成功的输出，通过 `origins` 检查实际提交的计划事务。fake 不依赖 Y.Doc、持久化或任务执行器。
