@@ -1,5 +1,5 @@
 /** Main Documents workspace panel combining document list, Plate editor shell, and conflict resolution. */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { DocumentAuthor, DocumentContent, DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
 import { buildDocumentConflict, type DocumentConflictState } from './conflict.ts'
@@ -54,6 +54,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedDocumentId, setSelectedDocumentId] = useState<DocumentId | undefined>()
+  const navigatedDocIdRef = useRef<DocumentId | undefined>(undefined)
   const [createOpen, setCreateOpen] = useState(false)
   const [createError, setCreateError] = useState<string | undefined>()
 
@@ -95,11 +96,34 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
     return items.filter(item => item.title.toLowerCase().includes(needle))
   }, [listQuery.data, searchQuery])
 
-  // Clear selection if active document no longer exists in the active scope.
+  // Subscribe to cross-panel document navigation requests (e.g. from canvas document_ref cards).
+  useEffect(() => {
+    if (!actions.onNavigate) return
+    return actions.onNavigate(target => {
+      if (target.scope) setSelectedScope(target.scope)
+      setKindFilter('all')
+      setSearchQuery('')
+      navigatedDocIdRef.current = target.documentId
+      setSelectedDocumentId(target.documentId)
+      void queryClient.invalidateQueries({ queryKey: documentsKeys.content(target.documentId) })
+      void queryClient.invalidateQueries({ queryKey: documentsKeys.staleness(target.documentId) })
+    })
+  }, [actions, queryClient])
+
+  // Clear selection if active document no longer exists in the active scope,
+  // unless it was explicitly navigated to (so deleted documents still surface a clear error state).
   useEffect(() => {
     if (!selectedDocumentId) return
     const items = listQuery.data
-    if (items && items.length > 0 && !items.some(item => item.id === selectedDocumentId)) {
+    if (!items) return
+    if (items.some(item => item.id === selectedDocumentId)) {
+      if (navigatedDocIdRef.current === selectedDocumentId) {
+        navigatedDocIdRef.current = undefined
+      }
+      return
+    }
+    if (navigatedDocIdRef.current === selectedDocumentId) return
+    if (items.length > 0) {
       setSelectedDocumentId(undefined)
     }
   }, [listQuery.data, selectedDocumentId])

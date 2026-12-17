@@ -8,6 +8,7 @@ import type { CanvasEdit } from '@hua/canvas-yjs/types'
 import type { CanvasNode, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
+import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasFlowActions,
   CanvasFlowRunHandle,
@@ -77,6 +78,7 @@ type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & Pr
   images: Images
   registry?: NodeUiRegistry
   generation?: CanvasGenerationBridge
+  documents?: CanvasDocumentBridge
   models?: readonly GenerationModelOption[]
   flows?: CanvasFlowActions
   onChangeNode?: (id: NodeId, nextData: CanvasNode['data']) => void
@@ -154,6 +156,7 @@ export function Surface({
   images,
   registry: providedRegistry,
   generation,
+  documents,
   models,
   flows,
   onChangeNode,
@@ -789,8 +792,10 @@ export function Surface({
       ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
+      ...(documents ? { documents } : {}),
+      canvasId,
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const selectedCards = graph ? graph.nodes.filter(item => item.selected) : []
   const selectedId = selectedCards.length === 1 ? selectedCards[0]?.data.nodeId : undefined
