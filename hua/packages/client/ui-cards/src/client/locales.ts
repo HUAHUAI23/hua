@@ -1,6 +1,8 @@
 export const en = {
   locating: 'Locating…', empty: 'No nodes in this result.', untitled: 'Untitled node',
-  textNode: 'Text', image_generation: 'Image generation', local_upload: 'Local upload',
+  textNode: 'Text', image_generation: 'Image generation', video_generation: 'Video generation',
+  local_upload: 'Local upload', flow_group: 'Flow group', node_group: 'Node group',
+  document_ref: 'Document reference',
   added: 'Nodes added', updated: 'Node updated', read: 'Canvas read', locate: 'Locate',
   unavailable: 'This canvas or node is unavailable.', oneNode: '1 node', count: '{count} nodes', agent: 'Agent',
   title: 'Title', text: 'Text', frame: 'Layout', retry: 'Retry',
@@ -14,7 +16,9 @@ export type CanvasCardsLocaleKey = keyof typeof en
 
 export const zh: Record<CanvasCardsLocaleKey, string> = {
   locating: '定位中…', empty: '本次未读取到节点。', untitled: '未命名节点',
-  textNode: '文本', image_generation: '图片生成', local_upload: '本地上传',
+  textNode: '文本', image_generation: '图片生成', video_generation: '视频生成',
+  local_upload: '本地上传', flow_group: '流程组', node_group: '节点组',
+  document_ref: '文档引用',
   added: '已添加节点', updated: '已修改节点', read: '已读取画布', locate: '定位',
   unavailable: '无法定位到该画布或节点。', oneNode: '1 个节点', count: '{count} 个节点', agent: '智能体',
   title: '标题', text: '正文', frame: '布局', retry: '重试',
