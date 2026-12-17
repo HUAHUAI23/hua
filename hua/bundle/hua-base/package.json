@@ -18,6 +18,7 @@
     "@hua/db": "workspace:^",
     "@hua/ffmpeg": "workspace:^",
     "@hua/media-store": "workspace:^",
+    "@hua/attachments-media": "workspace:^",
     "@hua/story-assets": "workspace:~",
     "@hua/account": "workspace:^",
     "@hua/account-platform": "workspace:^",

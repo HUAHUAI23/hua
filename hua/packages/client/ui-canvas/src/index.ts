@@ -24,6 +24,7 @@ import type {
   CanvasNodeRunStateUpdate,
   CanvasRunTarget,
   GenerationModelOption,
+  GroupCanvasNodesRequest,
   ImageField,
   ImageModel,
   ImageTarget,
@@ -33,9 +34,11 @@ import type {
   ModelParamValue,
   ModelParamsUi,
   ReconcileModelParamsRequest,
+  RunCanvasGroupRequest,
   RunCanvasNodeRequest,
   RunImage,
   SelectCanvasOutputRequest,
+  UngroupCanvasNodeRequest,
   UpdateCanvasNodeRequest,
   ValidateModelParamsRequest,
 } from './types.ts'
@@ -133,6 +136,62 @@ function projectNodeRunState(state: NodeRunState): CanvasNodeRunStateUpdate {
   }
 }
 
+function projectGroupRunState(view: FlowRunView): CanvasNodeRunStateUpdate | undefined {
+  if (!('groupId' in view.target)) return undefined
+  let succeeded = 0
+  let running = 0
+  let queued = 0
+  let failed = 0
+  let cancelled = 0
+  let unknown = 0
+  for (const member of view.nodes) {
+    switch (member.status) {
+      case 'succeeded':
+        succeeded += 1
+        break
+      case 'running':
+        running += 1
+        break
+      case 'queued':
+        queued += 1
+        break
+      case 'failed':
+        failed += 1
+        break
+      case 'cancelled':
+      case 'skipped':
+        cancelled += 1
+        break
+      case 'unknown':
+        unknown += 1
+        break
+    }
+  }
+  const failedMember = view.nodes.find(
+    member => member.status === 'failed' && (member.errorDetail !== undefined || member.errorCode !== undefined),
+  ) ?? view.nodes.find(member => member.status === 'failed')
+  return {
+    nodeId: view.target.groupId,
+    runId: view.id,
+    status: view.status,
+    createdAt: view.createdAt,
+    updatedAt: view.updatedAt,
+    groupProgress: {
+      total: view.nodes.length,
+      succeeded,
+      running,
+      queued,
+      failed,
+      cancelled,
+      unknown,
+    },
+    ...(failedMember?.errorDetail !== undefined ? { error: failedMember.errorDetail } : {}),
+    ...(failedMember?.errorCode !== undefined ? { errorCode: failedMember.errorCode } : {}),
+  }
+}
+
+const GroupKindSchema = z.enum(['flow_group', 'node_group'])
+
 /** The Client cannot choose the initiator, connection source or result URLs. */
 export class CanvasImages extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'generation', 'connections', 'genTasks', 'mediaStore']
@@ -212,6 +271,25 @@ export class CanvasImages extends TypertRemoteService {
     return this.ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch }], origin).seq
   }
 
+  /** Group selected canvas nodes into a flow_group or node_group under the person origin. */
+  @Remote('groupNodes')
+  groupNodes(request: GroupCanvasNodesRequest): number {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const nodeIds = z.array(NodeIdSchema).min(1).parse(request.nodeIds)
+    const kind = GroupKindSchema.parse(request.kind)
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return this.ctx.canvas.apply(canvasId, [{ op: 'group', nodeIds, kind }], origin).seq
+  }
+
+  /** Ungroup a flow_group or node_group and restore its members to the group's parent under the person origin. */
+  @Remote('ungroupNode')
+  ungroupNode(request: UngroupCanvasNodeRequest): number {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const groupId = NodeIdSchema.parse(request.groupId)
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return this.ctx.canvas.apply(canvasId, [{ op: 'ungroup', groupId }], origin).seq
+  }
+
   /** Start a single-node flow run under the authenticated person origin. */
   @Remote('runNode')
   runNode(request: RunCanvasNodeRequest): CanvasFlowRunHandle {
@@ -239,6 +317,19 @@ export class CanvasImages extends TypertRemoteService {
     return { id: run.id, createdAt: run.createdAt }
   }
 
+  /** Start a flow_group DAG run under the authenticated person origin. */
+  @Remote('runGroup')
+  runGroup(request: RunCanvasGroupRequest): CanvasFlowRunHandle {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    this.ctx.canvas.get(canvasId)
+    const groupId = NodeIdSchema.parse(request.groupId)
+    const flows = this.ctx.get('flows')
+    if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    const run = flows.run(canvasId, { groupId }, origin)
+    return { id: run.id, createdAt: run.createdAt }
+  }
+
   /** Request cancellation of an active flow run via ctx.flows.cancel. */
   @Remote('cancelRun')
   async cancelRun(request: CancelCanvasRunRequest): Promise<void> {
@@ -261,21 +352,48 @@ export class CanvasImages extends TypertRemoteService {
     flows.selectOutput(canvasId, nodeId, selected, origin)
   }
 
-  /** Return the latest flow run state for each node currently in the canvas. */
+  /** Return the latest flow run state for each node and flow_group currently in the canvas. */
   @Remote('nodeRunStates')
   nodeRunStates(target: CanvasRunTarget): CanvasNodeRunStateUpdate[] {
     const canvasId = CanvasIdSchema.parse(target.canvasId)
     const flows = this.ctx.get('flows')
     if (!flows) return []
     const updates: CanvasNodeRunStateUpdate[] = []
-    for (const node of this.ctx.canvas.read(canvasId).nodes) {
+    const nodes = this.ctx.canvas.read(canvasId).nodes
+    const flowGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'flow_group').map(node => node.id))
+    const latestGroupRuns = new Map<string, FlowRunView>()
+    for (const node of nodes) {
       const state = flows.nodeState(canvasId, node.id)
-      if (state) updates.push(projectNodeRunState(state))
+      if (!state) continue
+      updates.push(projectNodeRunState(state))
+      const parentId = node.frame.parentId
+      if (parentId && flowGroupIds.has(parentId)) {
+        let view: FlowRunView | undefined
+        try {
+          view = flows.status(state.runId)
+        } catch (_missingRun) {
+          // Skip historical run IDs that are no longer indexed in flows.status.
+        }
+        if (view && 'groupId' in view.target && view.target.groupId === parentId) {
+          const existing = latestGroupRuns.get(parentId)
+          if (
+            !existing
+            || view.createdAt > existing.createdAt
+            || (view.createdAt === existing.createdAt && view.updatedAt >= existing.updatedAt)
+          ) {
+            latestGroupRuns.set(parentId, view)
+          }
+        }
+      }
+    }
+    for (const view of latestGroupRuns.values()) {
+      const projected = projectGroupRunState(view)
+      if (projected) updates.push(projected)
     }
     return updates
   }
 
-  /** Stream committed per-node run-state updates for one canvas until aborted. */
+  /** Stream committed per-node and flow_group run-state updates for one canvas until aborted. */
   @Remote({ mode: 'stream' })
   async *followRuns(target: CanvasRunTarget, signal: AbortSignal): RemoteStream<CanvasNodeRunStateUpdate> {
     const canvasId = CanvasIdSchema.parse(target.canvasId)
@@ -290,6 +408,11 @@ export class CanvasImages extends TypertRemoteService {
       if (view.canvasId !== canvasId) return
       const flows = this.ctx.get('flows')
       let pushed = false
+      const groupUpdate = projectGroupRunState(view)
+      if (groupUpdate) {
+        queue.push(groupUpdate)
+        pushed = true
+      }
       for (const member of view.nodes) {
         const latest = flows?.nodeState(canvasId, member.nodeId)
         if (latest && latest.runId !== member.runId) continue

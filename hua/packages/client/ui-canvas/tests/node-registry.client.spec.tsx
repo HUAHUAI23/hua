@@ -118,6 +118,8 @@ describe('NodeUiRegistry', () => {
     const registry = createDefaultNodeUiRegistry()
     expect(registry.has('text')).toBe(true)
     expect(registry.has('video_generation')).toBe(true)
+    expect(registry.has('flow_group')).toBe(true)
+    expect(registry.has('node_group')).toBe(true)
 
     const listener = vi.fn()
     const unsubscribe = registry.subscribe(listener)
@@ -133,7 +135,7 @@ describe('NodeUiRegistry', () => {
     const dispose = registry.register(customDef)
     expect(registry.get('document_ref')).toBe(customDef)
     expect(listener).toHaveBeenCalledTimes(1)
-    expect(Object.keys(buildNodeTypes(registry))).toEqual(['text', 'video_generation', 'document_ref'])
+    expect(Object.keys(buildNodeTypes(registry))).toEqual(['text', 'video_generation', 'flow_group', 'node_group', 'document_ref'])
 
     expect(() => registry.register(customDef)).toThrow(/already registered/)
     expect(() => registry.register({ ...customDef, type: '   ' })).toThrow(/non-empty/)

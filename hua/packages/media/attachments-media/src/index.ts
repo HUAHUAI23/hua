@@ -1,13 +1,18 @@
 /** 保存会话图片和其他媒体附件，并转换可用的模型输入。 */
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModelModality, ContentBlock } from '@deepseek-ai/dsh-llm'
 import {
   AttachmentStore,
   type ImageAttachmentLimits,
   type ImageAttachmentRef,
+  type ImageRequestTarget,
+  type RequestImageAttachment,
   type SaveImageAttachment,
   type StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
+import { readRequestImageFile } from '@deepseek-ai/dsh-attachment-local'
+import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { Config, imageAdmission } from './admission.ts'
 import { publish, read, registerImages } from './images.ts'
 import { saveMedia, toModelInput, type MediaAttachmentRef, type SaveMediaAttachment } from './media.ts'
@@ -27,12 +32,17 @@ export class MediaAttachmentStore extends AttachmentStore {
   static Config = Config
 
   private readonly config: Config
+  private readonly legacyRoot: string
+  private readonly requestCacheRoot: string
   readonly imageLimits: ImageAttachmentLimits
   private readonly admission: ReturnType<typeof imageAdmission>
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
     this.config = config
+    const dshHome = resolveDshHome(config.dshHome)
+    this.legacyRoot = join(dshHome, 'attachments', 'v1')
+    this.requestCacheRoot = dshCachePath({ dshHome }, 'attachments')
     registerImages(ctx)
     this.admission = imageAdmission(config)
     this.imageLimits = this.admission.limits
@@ -62,7 +72,22 @@ export class MediaAttachmentStore extends AttachmentStore {
   }
 
   readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {
-    return read(this.ctx, ref, signal)
+    return read(this.ctx, ref, this.legacyRoot, signal)
+  }
+
+  override async readImageRequest(
+    ref: ImageAttachmentRef,
+    target: ImageRequestTarget,
+    signal?: AbortSignal,
+  ): Promise<RequestImageAttachment> {
+    signal?.throwIfAborted()
+    return this.admission.run(async () => {
+      const image = await this.readImage(ref, signal)
+      return readRequestImageFile(this.requestCacheRoot, image, target, {
+        minShrinkFactor: this.config.requestImageMinShrinkFactor,
+        byteHeadroom: this.config.requestImageByteHeadroom,
+      }, signal)
+    })
   }
 
   /**

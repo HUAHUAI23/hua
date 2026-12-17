@@ -718,6 +718,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
   it('forwards selectOutput to ctx.flows.selectOutput with person origin and validates missing flows', () => {
     const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
     const canvasId = newCanvasId()
     const nodeId = newNodeId()
     const taskId = newGenTaskId()
@@ -765,5 +766,164 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     expect(() => host.selectOutput({ canvasId, nodeId, selected: { taskId, index: 3 } }))
       .toThrow(/HUA_FLOW_NO_OUTPUT/)
+  })
+
+  it('forwards groupNodes, ungroupNode, runGroup and projects group run states in nodeRunStates and followRuns', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const groupId = newNodeId()
+    const memberA = newNodeId()
+    const memberB = newNodeId()
+    const appliedOps: Array<{ ops: readonly CanvasOp[]; origin: CanvasOrigin }> = []
+    let seq = 10
+    const canvasNodes = [
+      {
+        id: groupId,
+        createdBy: 'person' as const,
+        frame: { position: { x: 0, y: 0 } },
+        data: { nodeType: 'flow_group' as const, title: '流程组' },
+      },
+      {
+        id: memberA,
+        createdBy: 'person' as const,
+        frame: { position: { x: 20, y: 60 }, parentId: groupId },
+        data: {
+          nodeType: 'video_generation' as const,
+          title: '镜头 1',
+          prompt: 'Rainy street',
+          model: volcengineSeedance20MiniSpec.key,
+          params: {},
+          mediaSlots: {},
+          mediaView: { versions: [] },
+        },
+      },
+      {
+        id: memberB,
+        createdBy: 'person' as const,
+        frame: { position: { x: 340, y: 60 }, parentId: groupId },
+        data: {
+          nodeType: 'image_generation' as const,
+          title: '镜头 2',
+          prompt: 'Neon reflection',
+          model: volcengineSeedream55Spec.key,
+          params: {},
+          mediaSlots: {},
+          mediaView: { versions: [] },
+        },
+      },
+    ]
+
+    const fakeFlows = createFakeFlows({
+      groupNodes: (_cid, gid) => (gid === groupId ? [memberA, memberB] : undefined),
+    })
+    const runSpy = vi.spyOn(fakeFlows, 'run')
+    const cancelSpy = vi.spyOn(fakeFlows, 'cancel')
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('canvas', {
+      get: () => ({ id: canvasId }),
+      read: () => ({ id: canvasId, seq, nodes: canvasNodes, edges: [] }),
+      apply: (_cid: typeof canvasId, ops: readonly CanvasOp[], origin: CanvasOrigin) => {
+        seq += 1
+        appliedOps.push({ ops, origin })
+        return { seq, nodeIds: {} }
+      },
+    } as never)
+    ctx.provide('generation', {
+      models: {
+        list: () => [],
+        get: () => volcengineSeedance20MiniSpec,
+      },
+    } as never)
+    ctx.provide('genTasks', {} as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('flows', fakeFlows)
+
+    const host = new CanvasImages(ctx)
+
+    expect(host.groupNodes({ canvasId, nodeIds: [memberA, memberB], kind: 'flow_group' })).toBe(11)
+    expect(appliedOps[0]?.ops).toEqual([{ op: 'group', nodeIds: [memberA, memberB], kind: 'flow_group' }])
+    expect(appliedOps[0]?.origin.author).toBe('person')
+
+    expect(host.ungroupNode({ canvasId, groupId })).toBe(12)
+    expect(appliedOps[1]?.ops).toEqual([{ op: 'ungroup', groupId }])
+
+    const handle = host.runGroup({ canvasId, groupId })
+    expect(runSpy).toHaveBeenCalledWith(canvasId, { groupId }, { author: 'person', clientId: 'local' })
+    expect(handle.id).toBeTruthy()
+
+    const snapshot = host.nodeRunStates({ canvasId })
+    expect(snapshot.find(item => item.nodeId === groupId)).toMatchObject({
+      nodeId: groupId,
+      runId: handle.id,
+      status: 'running',
+      groupProgress: {
+        total: 2,
+        succeeded: 0,
+        running: 2,
+        queued: 0,
+        failed: 0,
+        cancelled: 0,
+        unknown: 0,
+      },
+    })
+    expect(snapshot.find(item => item.nodeId === memberA)?.status).toBe('running')
+    expect(snapshot.find(item => item.nodeId === memberB)?.status).toBe('running')
+
+    const controller = new AbortController()
+    const stream = host.followRuns({ canvasId }, controller.signal)
+    const received: Array<{ nodeId: string; status: string; error?: string; groupProgress?: unknown }> = []
+    const reader = (async () => {
+      for await (const update of stream) {
+        received.push({
+          nodeId: update.nodeId,
+          status: update.status,
+          ...(update.error ? { error: update.error } : {}),
+          ...(update.groupProgress ? { groupProgress: update.groupProgress } : {}),
+        })
+        if (received.length >= 3) controller.abort()
+      }
+    })()
+
+    const now = Date.now()
+    const failedView: FlowRunView = {
+      id: handle.id as never,
+      canvasId,
+      target: { groupId },
+      origin: { author: 'person', clientId: 'local' },
+      status: 'failed',
+      createdAt: now,
+      updatedAt: now + 10,
+      nodes: [
+        { runId: handle.id as never, nodeId: memberA, status: 'failed', errorDetail: 'upstream timeout', createdAt: now, updatedAt: now + 10 },
+        { runId: handle.id as never, nodeId: memberB, status: 'skipped', createdAt: now, updatedAt: now + 10 },
+      ],
+    }
+    ctx.emit('hua/canvas/run-state', failedView)
+    await reader
+
+    expect(received[0]).toEqual({
+      nodeId: groupId,
+      status: 'failed',
+      error: 'upstream timeout',
+      groupProgress: {
+        total: 2,
+        succeeded: 0,
+        running: 0,
+        queued: 0,
+        failed: 1,
+        cancelled: 1,
+        unknown: 0,
+      },
+    })
+    expect(received.find(item => item.nodeId === memberA)?.status).toBe('failed')
+    expect(received.find(item => item.nodeId === memberB)?.status).toBe('cancelled')
+
+    await host.cancelRun({ runId: handle.id })
+    expect(cancelSpy).toHaveBeenCalledWith(handle.id)
   })
 })

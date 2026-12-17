@@ -6,6 +6,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import type {
   CanvasFlowActions,
+  CanvasGroupRunProgress,
   GenerationModelOption,
   ModelParamJsonValue,
   ModelParamValidationResult,
@@ -42,6 +43,7 @@ export interface CanvasNodeRuntimeState {
   error?: string
   errorCode?: string
   durationMs?: number
+  groupProgress?: CanvasGroupRunProgress
 }
 
 /** Props passed to a registered canvas node card renderer. */
@@ -63,6 +65,13 @@ export interface CanvasNodeUiProps {
   hasAttributionBadge?: boolean | undefined
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
   flows?: CanvasFlowActions | undefined
+  groupCollapsed?: boolean | undefined
+  groupMembers?: readonly CanvasNode[] | undefined
+  onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
+  onUngroup?: ((groupId: NodeId) => void) | undefined
+  onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
+  getMemberRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
+  subscribeMemberRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
 }
 
 /** Props passed to an optional node inspector panel when the node is selected. */

@@ -1441,6 +1441,9 @@ importers:
       '@hua/agent-wake':
         specifier: workspace:~
         version: link:../../packages/agent/agent-wake
+      '@hua/attachments-media':
+        specifier: workspace:^
+        version: link:../../packages/media/attachments-media
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
@@ -3069,6 +3072,9 @@ importers:
       '@deepseek-ai/dsh-attachment-local':
         specifier: workspace:^
         version: link:../../../../packages/attachment/attachment-local
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:^
+        version: link:../../../../packages/util/home-paths
       '@deepseek-ai/dsh-llm':
         specifier: workspace:^
         version: link:../../../../packages/llm/llm
@@ -3094,6 +3100,15 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-app-boot':
+        specifier: workspace:~
+        version: link:../../../../packages/boot/app-boot
+      '@deepseek-ai/dsh-llm-pi-ai':
+        specifier: workspace:^
+        version: link:../../../../packages/llm/llm-pi-ai
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
@@ -3106,6 +3121,12 @@ importers:
       '@deepseek-ai/dsh-session-store':
         specifier: workspace:~
         version: link:../../../../packages/core/session-store
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../../agent/agent-kit
+      '@hua/tool-media':
+        specifier: workspace:~
+        version: link:../../agent/tool-media
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@22.20.1)
