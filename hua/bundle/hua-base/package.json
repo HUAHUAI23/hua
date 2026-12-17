@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-agent-preset": "workspace:*",
+    "@deepseek-ai/dsh-tool-skill": "workspace:~",
     "@hua/credentials-keychain": "workspace:^",
     "@hua/db": "workspace:^",
     "@hua/ffmpeg": "workspace:^",
@@ -38,6 +39,7 @@
     "@hua/ui-layout": "workspace:^",
     "@hua/ui-brand": "workspace:~",
     "@hua/prompt-presets": "workspace:~",
+    "@hua/skills": "workspace:~",
     "@hua/preset-general": "workspace:~",
     "@hua/agent-kit": "workspace:~",
     "@hua/policy": "workspace:~",

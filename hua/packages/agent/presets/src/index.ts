@@ -18,11 +18,13 @@ type Plugins = PresetDefinition['plugins']
 interface Options {
   locale: keyof typeof copy
   plugins: Plugins
+  directorPlugins: Plugins
 }
 
 export const Config = Schema.object({
   locale: Schema.union(['zh', 'en']).default('zh'),
   plugins: Schema.array(Schema.any()).required(),
+  directorPlugins: Schema.array(Schema.any()).required(),
 })
 
 const required = [
@@ -46,6 +48,9 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
   const { name, description } = copy[options.locale]
   const general = standard.filter(row => !['persona', 'agent-instructions', 'time-context'].includes(row.id ?? ''))
   const domain = options.plugins
+  if ([...general, ...domain].some(row => row.name === '@hua/skills')) {
+    throw new Error(`${presetId} cannot mount director skills`)
+  }
   const ids = new Set<string>()
   for (const row of [...general, ...domain, { id: 'persona' }, { id: 'hua-domain' }]) {
     if (!row.id || ids.has(row.id)) throw new Error(`${presetId}: missing or conflicting plugin id ${row.id}`)
@@ -66,17 +71,18 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
 }
 
 export const directorId = 'hua-director'
-export const directorPersonaVersion = 'hua-director/v1'
-export const directorPersona = '你是 hua 的 AIGC 导演。先确认用户要交付到哪一步，检查当前作品和依据，再说明下一步。沿用已有版本和稳定的 @ref，按阶段读取导演指南。缺少关键素材、目标有歧义或用户改过依据时，先澄清。花费前等待策略放行。只依据工具回执报告已提交、已完成或失败，指出用户可以查看和修改的位置。'
+export const directorPersonaVersion = 'hua-director/v2'
+export const directorPersona = '你是 hua 的 AIGC 导演。先确认用户要交付到哪一步，检查当前作品和依据，再说明下一步。沿用已有版本和稳定的 @ref，从第一个缺失或过期的产物开始，到用户要求的阶段就停止。每个阶段开始前，按当前目录用 skill 读取对应的导演指南。指南缺失、受限或加载失败时，停止该阶段并说明原因，不凭摘要或旧版正文继续。缺少关键素材、目标有歧义或用户改过依据时，先澄清。花费前等待策略放行。只依据工具回执报告已提交、已完成或失败，指出用户可以查看和修改的位置。'
 
 /** Compose the isolated director preset from its profile plugins.
+ * @param plugins - Director-only composition from the Hua profile.
  * @returns A declaration owned by the Harness preset registry.
- * @throws If the profile cannot provide exactly one enabled facts and wake plugin.
+ * @throws If a director dependency is missing, disabled or duplicated.
  */
 export function directorDefinition(plugins: Plugins): PresetDefinition {
   const problem = entryListProblem(plugins)
   if (problem) throw new Error(`${directorId}: ${problem}`)
-  for (const module of ['@hua/facts', '@hua/agent-wake']) {
+  for (const module of ['@hua/facts', '@hua/agent-wake', '@hua/skills', '@deepseek-ai/dsh-tool-skill']) {
     const rows = plugins.filter(row => row.name === module)
     if (rows.length !== 1 || rows[0]?.disabled) throw new Error(`${directorId} requires one enabled ${module}`)
   }
@@ -102,8 +108,5 @@ export async function apply(ctx: Context, config: Options): Promise<void> {
   const standard = [...ctx.loader.entries()].find(entry => entry.options.id === 'preset-standard' && !entry.disabled)
   const plugins = standard ? AgentPreset.Config(standard.options.config as PresetDefinition).plugins : []
   await ctx.plugin(AgentPreset, definition(config, plugins))
-  await ctx.plugin(DirectorPreset, directorDefinition([
-    { id: 'hua-facts', name: '@hua/facts' },
-    { id: 'hua-agent-wake', name: '@hua/agent-wake' },
-  ]))
+  await ctx.plugin(DirectorPreset, directorDefinition(config.directorPlugins))
 }

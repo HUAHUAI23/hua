@@ -33,14 +33,16 @@ it('rejects a disabled domain plugin and duplicate scope entries', () => {
 })
 
 it('declares a separate director identity and rejects missing domain plugins', () => {
-  const director = directorDefinition([
-    { id: 'hua-facts', name: '@hua/facts' },
-    { id: 'hua-agent-wake', name: '@hua/agent-wake' },
-  ])
+  const plugins: PresetDefinition['plugins'] = generalConfig.directorPlugins
+  const director = directorDefinition(plugins)
   expect(director).toMatchObject({ id: directorId, order: 1 })
   expect(director.plugins.map(row => row.id)).toEqual(['persona', 'hua-domain'])
   expect(director.plugins[0]).toMatchObject({ config: { prefix: directorPersona } })
-  expect(directorPersonaVersion).toBe('hua-director/v1')
+  expect(directorPersonaVersion).toBe('hua-director/v2')
+  for (const name of ['@hua/skills', '@deepseek-ai/dsh-tool-skill']) {
+    expect(() => directorDefinition(plugins.filter(row => row.name !== name))).toThrow(name)
+  }
+  expect(() => definition(generalConfig, [{ id: 'leak', name: '@hua/skills' }])).toThrow('director skills')
   expect(() => directorDefinition([{ id: 'hua-facts', name: '@hua/facts' }])).toThrow('@hua/agent-wake')
 })
 
@@ -73,6 +75,30 @@ it('keeps hua-general as default while selecting and locking the director', asyn
     },
   })).rejects.toMatchObject({ code: 'agent-preset/not-found' })
   expect(ctx.agentPresets.composedPreset(restored.agent.ctx)).toBe(directorId)
+})
+
+it('loads only versioned director guides and stops when the skill tool is restricted', async () => {
+  const { ctx, open } = await host()
+  const director = await open('director-guide')
+  await ctx.agentPresets.select(director, directorId)
+  const general = await open('general-guide')
+  expect(ctx.tools.get('skill', director)).toBeDefined()
+  expect(ctx.tools.get('skill', general)).toBeUndefined()
+  const loaded = await executeModelToolFixture(ctx, {
+    agent: director, name: 'skill', callId: ToolCallId('director-guide'),
+    arguments: { name: 'director-board' }, signal: new AbortController().signal,
+  })
+  expect(loaded.isError).toBe(false)
+  expect(JSON.stringify(loaded.content)).toContain('# director-board/v1')
+  director.ctx.tools.restrict({ deny: ['skill'] })
+  const restricted = await executeModelToolFixture(ctx, {
+    agent: director, name: 'skill', callId: ToolCallId('restricted-guide'),
+    arguments: { name: 'director-board' }, signal: new AbortController().signal,
+  })
+  expect(restricted.isError).toBe(true)
+  await expect(ctx.skills.get('director-board', { scope: director })).resolves.toMatchObject({
+    metadata: { version: 'director-board/v1' },
+  })
 })
 
 it('denies spend tools when the profile approval service is absent', async () => {
