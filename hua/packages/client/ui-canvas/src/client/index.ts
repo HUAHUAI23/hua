@@ -94,11 +94,21 @@ function register(ctx: Context) {
         )
         if (target.callId) {
           const escaped = escape(target.callId)
-          selectors.push(`[data-call-id="${escaped}"]`, `[title="${escaped}"]`)
+          selectors.push(
+            `[data-call-id="${escaped}"]`,
+            `[data-chat-call-id="${escaped}"]`,
+            `[data-chat-anchor-key="call:${escaped}"]`,
+            `[title="${escaped}"]`,
+          )
         }
         if (target.planRunId) {
           const escaped = escape(target.planRunId)
-          selectors.push(`[data-plan-run-id="${escaped}"]`, `[data-run-id="${escaped}"]`, `[title="${escaped}"]`)
+          selectors.push(
+            `[data-plan-card="${escaped}"]`,
+            `[data-plan-run-id="${escaped}"]`,
+            `[data-run-id="${escaped}"]`,
+            `[title="${escaped}"]`,
+          )
         }
         if (selectors.length) {
           const element = document.querySelector(selectors.join(', '))

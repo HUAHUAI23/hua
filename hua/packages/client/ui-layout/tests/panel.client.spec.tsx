@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useSyncExternalStore } from 'react'
 import { act, fireEvent } from '@testing-library/react'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -75,12 +76,72 @@ it('retains the first draft on failure and releases the bound Session on return 
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
 })
 
-it('expands conversation, switches to source session, scrolls to tool call or plan message, and reports missing targets', async () => {
+it('expands conversation, pages older history to locate agent calls, and reports missing plan or failed session', async () => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const sourceSession = SessionId('sess-source')
   const brokenSession = SessionId('sess-broken')
-  await runtime.sessions.add({ id: sourceSession, session: { prompt: vi.fn() } })
+
+  // Simulate a 3-page session history: page 0 (latest) -> page 1 (middle) -> page 2 (oldest, pendingConsumption)
+  const pages: readonly (readonly { readonly callId: string; readonly label: string }[])[] = [
+    [{ callId: 'call-42', label: 'Latest agent tool card' }],
+    [{ callId: 'call-middle', label: 'Middle history card' }],
+    [{ callId: 'call-old-1', label: 'Oldest history card' }],
+  ]
+  let loadedPageCount = 1
+  let pendingConsumption = false
+  const listeners = new Set<() => void>()
+  const emit = () => { for (const listener of listeners) listener() }
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  }
+  const getVisibleItems = () => pages.slice(0, loadedPageCount).flat()
+  let cachedItems = getVisibleItems()
+
+  const loadOlder = vi.fn(async () => {
+    if (loadedPageCount === 1) {
+      loadedPageCount = 2
+      pendingConsumption = true
+      cachedItems = getVisibleItems()
+      emit()
+    }
+  })
+  const consumeOlder = vi.fn(() => {
+    if (!pendingConsumption) return false
+    pendingConsumption = false
+    loadedPageCount = 3
+    cachedItems = getVisibleItems()
+    emit()
+    return true
+  })
+
+  await runtime.sessions.add({
+    id: sourceSession,
+    session: {
+      prompt: vi.fn(),
+      loadOlder,
+      consumeOlder,
+      getSnapshot: () => ({
+        sessionId: sourceSession,
+        pendingSubmissions: [],
+        running: false,
+        subagent: null,
+        removed: false,
+        openState: 'open',
+        openError: null,
+        hasMore: loadedPageCount < pages.length,
+        historyWasPartial: true,
+        loadingOlder: false,
+        historyLoadStatus: pendingConsumption ? 'pendingConsumption' : 'idle',
+        promptError: null,
+        blank: false,
+        lastAgentError: null,
+        promptAttempted: false,
+        awaitingFirstTurn: false,
+      }),
+    },
+  })
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
@@ -125,28 +186,29 @@ it('expands conversation, switches to source session, scrolls to tool call or pl
     children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
-  runtime.slots.register({ name: 'hua.canvas.conversation' }, props => (
-    props.sessionId === sourceSession
-      ? <div>
-        <section
-          data-call-id="call-42"
-          ref={el => { if (el) el.scrollIntoView = scrollIntoView }}
-        >Agent tool card</section>
-        <div
-          data-plan-run-id="plan-run-7"
-          ref={el => { if (el) el.scrollIntoView = scrollIntoView }}
-        >Plan execution card</div>
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, function ConversationView(props) {
+    const items = useSyncExternalStore(subscribe, () => cachedItems)
+    if (props.sessionId !== sourceSession) return <span>empty</span>
+    return (
+      <div>
+        {items.map(item => (
+          <section
+            key={item.callId}
+            data-chat-call-id={item.callId}
+            ref={el => { if (el) el.scrollIntoView = scrollIntoView }}
+          >{item.label}</section>
+        ))}
       </div>
-      : <span>empty</span>
-  ))
+    )
+  })
   runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
 
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Storyboard'))
-  expect(view.queryByText('Agent tool card')).toBeNull()
+  expect(view.queryByText('Latest agent tool card')).toBeNull()
   expect(locate).toBeDefined()
 
-  // 1. Agent locate expands collapsed conversation, retains sessionId, mounts card, and scrolls to it
+  // 1. Agent locate expands collapsed conversation, retains sessionId, and scrolls to latest card
   const agentResult = await locate!({
     canvasId,
     nodeId: newNodeId(),
@@ -156,29 +218,33 @@ it('expands conversation, switches to source session, scrolls to tool call or pl
   })
   expect(agentResult).toEqual({ ok: true })
   expect(saveView).toHaveBeenCalledWith({ canvasId, width: 360, mode: 'docked' })
-  const card = view.getByText('Agent tool card')
-  expect(card.getAttribute('data-conversation-located')).toBe('true')
+  expect(view.getByText('Latest agent tool card').getAttribute('data-conversation-located')).toBe('true')
+  expect(loadOlder).not.toHaveBeenCalled()
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
 
-  // 2. Plan locate finds matching data-plan-run-id element
-  const planResult = await locate!({
+  // 2. Agent call in an older history page triggers loadOlder and consumeOlder until mounted and scrolled
+  expect(view.queryByText('Oldest history card')).toBeNull()
+  const olderResult = await locate!({
     canvasId,
     nodeId: newNodeId(),
-    author: 'plan',
-    planRunId: 'plan-run-7',
+    author: 'agent',
+    sessionId: sourceSession,
+    callId: 'call-old-1',
   })
-  expect(planResult).toEqual({ ok: true })
-  expect(view.getByText('Plan execution card').getAttribute('data-conversation-located')).toBe('true')
+  expect(olderResult).toEqual({ ok: true })
+  expect(loadOlder).toHaveBeenCalledTimes(1)
+  expect(consumeOlder).toHaveBeenCalledTimes(1)
+  expect(view.getByText('Oldest history card').getAttribute('data-conversation-located')).toBe('true')
   expect(scrollIntoView).toHaveBeenCalledTimes(2)
 
-  // 3. Missing plan message returns explicit not-found
-  const missingResult = await locate!({
+  // 3. Plan without a corresponding conversation message returns explicit not-found
+  const missingPlanResult = await locate!({
     canvasId,
     nodeId: newNodeId(),
     author: 'plan',
-    planRunId: 'plan-missing',
+    planRunId: 'plan-run-missing',
   })
-  expect(missingResult).toEqual({ ok: false, reason: 'not-found' })
+  expect(missingPlanResult).toEqual({ ok: false, reason: 'not-found' })
 
   // 4. Failed session open returns explicit session-failed
   const failedSessionResult = await locate!({

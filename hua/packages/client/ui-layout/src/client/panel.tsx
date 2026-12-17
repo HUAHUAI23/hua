@@ -51,15 +51,27 @@ function escapeCssAttr(value: string): string {
     : value.replace(/["\\]/g, '\\$&')
 }
 
+const MAX_HISTORY_LOAD_PAGES = 50
+
 function findConversationMessage(root: ParentNode, target: ConversationLocateTarget): HTMLElement | null {
   const selectors: string[] = []
   if (target.callId) {
     const escaped = escapeCssAttr(target.callId)
-    selectors.push(`[data-call-id="${escaped}"]`, `[title="${escaped}"]`)
+    selectors.push(
+      `[data-call-id="${escaped}"]`,
+      `[data-chat-call-id="${escaped}"]`,
+      `[data-chat-anchor-key="call:${escaped}"]`,
+      `[title="${escaped}"]`,
+    )
   }
   if (target.planRunId) {
     const escaped = escapeCssAttr(target.planRunId)
-    selectors.push(`[data-plan-run-id="${escaped}"]`, `[data-run-id="${escaped}"]`, `[title="${escaped}"]`)
+    selectors.push(
+      `[data-plan-card="${escaped}"]`,
+      `[data-plan-run-id="${escaped}"]`,
+      `[data-run-id="${escaped}"]`,
+      `[title="${escaped}"]`,
+    )
   }
   if (!selectors.length) return null
   const found = root.querySelector(selectors.join(', '))
@@ -272,10 +284,11 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
           return { ok: false, reason: 'session-failed' }
         }
       }
+      let binding: Awaited<SessionReference['ready']> | undefined
       if (targetSessionId && activeSessionRef.current?.sessionId !== targetSessionId) {
         const reference = actions.retain(targetSessionId)
         try {
-          await reference.ready
+          binding = await reference.ready
           if (!isMounted()) {
             reference.release()
             return { ok: false, reason: 'session-failed' }
@@ -288,8 +301,31 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
           reference.release()
           return { ok: false, reason: 'session-failed' }
         }
+      } else if (activeSessionRef.current) {
+        try {
+          binding = await activeSessionRef.current.ready
+          if (!isMounted()) return { ok: false, reason: 'session-failed' }
+        } catch {
+          return { ok: false, reason: 'session-failed' }
+        }
       }
-      const element = await waitForConversationMessage(() => conversationRef.current, target)
+      let element = await waitForConversationMessage(() => conversationRef.current, target)
+      if (!element && binding) {
+        const session = binding.session
+        for (let page = 0; !element && page < MAX_HISTORY_LOAD_PAGES && isMounted(); page++) {
+          const snapshot = typeof session.getSnapshot === 'function' ? session.getSnapshot() : undefined
+          if (!snapshot) break
+          if (snapshot.historyLoadStatus === 'pendingConsumption') {
+            if (typeof session.consumeOlder !== 'function' || !session.consumeOlder()) break
+          } else {
+            if (!snapshot.hasMore || snapshot.historyLoadStatus === 'error' || typeof session.loadOlder !== 'function') break
+            await session.loadOlder()
+            if (!isMounted()) return { ok: false, reason: 'session-failed' }
+            if (session.getSnapshot().historyLoadStatus === 'error') break
+          }
+          element = await waitForConversationMessage(() => conversationRef.current, target, 150)
+        }
+      }
       if (!element) return { ok: false, reason: 'not-found' }
       const details = element.closest('details')
       if (details && !details.open) details.open = true
