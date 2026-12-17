@@ -148,7 +148,7 @@ def checks_need_fix(pr, vote):
     failures = failed_checks(pr)
     if not failures:
         return False
-    # 签名失败会阻止自动变基，仍需作者处理。已批准的旧基线先交给 auto-merge。
+    # 签名失败会阻止自动同步，仍需作者处理。已批准的旧基线先交给 auto-merge。
     if "commit-check" in failures or vote != "approve" or pr["baseRefName"] != "main":
         return True
     return not behind_main(pr, compare_main(pr))
@@ -200,7 +200,7 @@ def stage(job, issue, pr):
         return
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
-    # 失败记录只由已获批准的自动更新写入，原批准可能沿用自上一次自动变基。
+    # 失败记录只由已获批准的自动更新写入，原批准可能沿用自上一次自动同步。
     rebase = vote != "changes" and needs_rebase(pr)
     if rebase and job.get("rebase_head") == job["head"]:
         if job["state"] == "running":

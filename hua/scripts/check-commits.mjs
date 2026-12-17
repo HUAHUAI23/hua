@@ -21,11 +21,28 @@ for (const block of readFileSync('.github/engineers.yml', 'utf8').split(/\n\s*- 
 const errors = []
 let checked = 0
 
-const shas = git('rev-list', '--no-merges', `${base}..${head}`).trim().split('\n').filter(Boolean)
-for (const sha of shas) {
+// 只信任 GitHub 对该 SHA 的验证结果，提交者姓名和邮箱可以自行填写。
+function isMainSync(sha, parents) {
+  if (parents.length !== 2 || (process.env.GITHUB_BASE_REF && process.env.GITHUB_BASE_REF !== 'main')) return false
+  if (!parents.some(parent => spawnSync('git', ['merge-base', '--is-ancestor', parent, base]).status === 0)) return false
+
+  const merge = spawnSync('git', ['merge-tree', '--write-tree', ...parents], { encoding: 'utf8' })
+  if (merge.status !== 0 || merge.stdout.trim() !== git('rev-parse', `${sha}^{tree}`).trim()) return false
+
+  const verification = spawnSync('gh', [
+    'api', `repos/{owner}/{repo}/commits/${sha}`,
+    '--jq', '.committer.login == "web-flow" and .commit.verification.verified == true',
+  ], { encoding: 'utf8' })
+  return verification.status === 0 && verification.stdout.trim() === 'true'
+}
+
+const shas = git('rev-list', '--parents', `${base}..${head}`).trim().split('\n').filter(Boolean)
+for (const line of shas) {
+  const [sha, ...parents] = line.split(' ')
+  checked++
+  if (isMainSync(sha, parents)) continue
   const short = sha.slice(0, 8)
   const authorName = git('log', '-1', '--format=%an', sha).trim()
-  checked++
 
   const subject = git('log', '-1', '--format=%s', sha).trim()
   const trailer = (key) => git('log', '-1', `--format=%(trailers:key=${key},valueonly)`, sha).trim()
