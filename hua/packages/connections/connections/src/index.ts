@@ -139,6 +139,8 @@ export interface ConnectionsService {
   readonly remove: (id: ConnectionId) => void
   /** Current source selected for one capability. */
   readonly sourceFor: (kind: ConnectionKind) => 'byok' | 'cloud'
+  /** Resolve the selected source for one model and fail when it has no usable connection. */
+  readonly resolveSource: (kind: ConnectionKind, model: string) => 'byok' | 'cloud'
   /** Select BYOK or cloud for one capability. */
   readonly setSourceFor: (kind: ConnectionKind, source: 'byok' | 'cloud') => void
   /** Choose an enabled connection without crossing the requested source. */
@@ -562,6 +564,13 @@ export function apply(ctx: Context, config?: Config): void {
     },
     remove: id => selector.remove(id),
     sourceFor: kind => sourceSelection.get(kind) ?? 'byok',
+    resolveSource(kind, model) {
+      const source = sourceSelection.get(kind) ?? 'byok'
+      if (!selector.candidates({ kind, model, source }).length) {
+        throw new GenerationError(`No enabled ${source} connection supports ${kind}/${model}`, 'HUA_GEN_CONNECTION_MISSING')
+      }
+      return source
+    },
     setSourceFor(kind, source) {
       sourceSelection.set(kind, source)
       ctx.huaDb.transaction(db => db.run('INSERT INTO hua_connection_sources (kind, source) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET source=excluded.source', [kind, source]))

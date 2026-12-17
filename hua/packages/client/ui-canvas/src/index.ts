@@ -133,7 +133,7 @@ function projectNodeRunState(state: NodeRunState): CanvasNodeRunStateUpdate {
 
 /** The Client cannot choose the initiator, connection source or result URLs. */
 export class CanvasImages extends TypertRemoteService {
-  static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'generation', 'genTasks', 'mediaStore']
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'generation', 'connections', 'genTasks', 'mediaStore']
 
   constructor(ctx: Context) {
     super(ctx, 'canvasImagesRemote', { namespace: 'canvasImages' })
@@ -324,7 +324,7 @@ export class CanvasImages extends TypertRemoteService {
     return this.project(this.ctx.genTasks.create({
       draft: { model, params: { ...parsed.data } },
       origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
-      source: 'byok',
+      source: this.ctx.connections.resolveSource('image', String(model)),
       idempotencyKey: request.key,
     }))
   }
