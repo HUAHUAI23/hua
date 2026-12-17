@@ -1525,6 +1525,9 @@ importers:
       '@hua/tool-documents':
         specifier: workspace:~
         version: link:../../packages/agent/tool-documents
+      '@hua/tool-flows':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-flows
       '@hua/tool-generate':
         specifier: workspace:~
         version: link:../../packages/agent/tool-generate
@@ -1970,6 +1973,9 @@ importers:
       '@hua/tool-documents':
         specifier: workspace:~
         version: link:../tool-documents
+      '@hua/tool-flows':
+        specifier: workspace:~
+        version: link:../tool-flows
       '@hua/tool-generate':
         specifier: workspace:~
         version: link:../tool-generate
@@ -2227,6 +2233,61 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+
+  hua/packages/agent/tool-flows:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:~
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../canvas/flows
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      big.js:
+        specifier: ^7.0.1
+        version: 7.0.1
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@hua/generation-openai-images':
+        specifier: workspace:~
+        version: link:../../generation/generation-openai-images
+      '@types/big.js':
+        specifier: ^6.2.2
+        version: 6.2.2
 
   hua/packages/agent/tool-generate:
     dependencies:

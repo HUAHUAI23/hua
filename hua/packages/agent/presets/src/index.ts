@@ -29,7 +29,7 @@ export const Config = Schema.object({
 
 const required = [
   '@hua/facts', '@hua/agent-wake',
-  '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-documents', '@hua/tool-media', '@hua/tool-generate',
+  '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-documents', '@hua/tool-media', '@hua/tool-generate', '@hua/tool-flows',
 ]
 
 /** Compose the profile's enabled general tools, preserving group isolation and conditions.
