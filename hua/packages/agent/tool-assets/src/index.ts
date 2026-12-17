@@ -6,7 +6,7 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError } from '@hua/media-store'
-import type { AssetScope, AssetType, ResolvedRef } from '@hua/story-assets'
+import type { AssetScope, ResolvedRef } from '@hua/story-assets'
 import { AssetError } from '@hua/story-assets'
 
 export const name = 'hua-tool-assets'
@@ -111,7 +111,7 @@ export function apply(ctx: Context): void {
     execute(args, exec) {
       try {
         const scope = scopeFor(ctx, agentFor(exec))
-        const filter = args.type ? { type: args.type as AssetType } : undefined
+        const filter = args.type ? { type: args.type } : undefined
         const assets = ctx.storyAssets.list(scope, filter).map(item => ({
           ref: item.refKey, type: item.type, name: item.name,
           ...(item.description ? { description: item.description } : {}),
@@ -205,7 +205,7 @@ export function apply(ctx: Context): void {
         const scope = scopeFor(ctx, agent)
         const input = {
           ...(args.ref === undefined ? {} : { id: assetId(ctx, scope, args.ref) }),
-          type: args.type as AssetType, name: args.name,
+          type: args.type, name: args.name,
           ...(args.description === undefined ? {} : { description: args.description }),
         }
         const saved = ctx.storyAssets.upsert(scope, input, { author: 'agent', sessionId: agent.session.id, callId: exec.rootCallId })

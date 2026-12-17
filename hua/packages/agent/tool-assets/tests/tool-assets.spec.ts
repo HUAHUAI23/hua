@@ -79,12 +79,14 @@ describe('story asset tools', () => {
     const created = storyAssets.upsert(scope, { type: 'character', name: '林花', description: '穿蓝色外套' }, { author: 'person' })
     const listed = await invoke('asset_list', { type: 'character' })
     expect(listed).toMatchObject({ isError: false, value: { assets: [{ ref: created.refKey, name: '林花' }] } })
-    expect(listed.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining(created.refKey) })
+    expect(listed.content).toEqual([{ type: 'text', text: `1 个故事资产：${created.refKey} 林花` }])
 
+    const base = storyAssets.get(created.id).variants.find(variant => variant.stateKey === 'base')
+    if (!base) throw new Error('Missing default state')
     const read = await invoke('asset_read', { ref: created.refKey })
     expect(read).toMatchObject({
       isError: false,
-      value: { asset: { ref: created.refKey, name: '林花', variants: [{ ref: expect.any(String), stateKey: 'base' }] } },
+      value: { asset: { ref: created.refKey, name: '林花', variants: [{ ref: base.refKey, stateKey: 'base' }] } },
     })
     expect(storyAssets.resolveRef(scope, created.refKey)).toMatchObject({ kind: 'asset', assetId: created.id })
   })
