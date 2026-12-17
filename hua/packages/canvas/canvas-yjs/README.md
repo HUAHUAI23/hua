@@ -26,4 +26,4 @@ Host 配置 `ackTimeoutMs` 默认 30 秒。每发送一笔更新后单独等待�
 
 卡片定位前调用只读 Remote 方法 `hasNode` 检查目标。画布或节点不存在时返回 `false`。
 
-`canvas.edit` 的 `add_image` 接收标题、可选模型和画布坐标，返回提交序号与 Host 分配的节点 ID。写入归属当前连接的用户撤销栈。
+`canvas.edit` 的 `add_image` 接收标题、可选模型和画布坐标，返回提交序号与 Host 分配的节点 ID。写入归属当前连接的用户撤销栈。同一连接可用返回的序号调用 `undo_add_image`，仅当画布没有后续提交时通过反向删除撤销该次新建。

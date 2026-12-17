@@ -23,6 +23,7 @@ export interface CanvasView {
 /** M0 mutations omit caller identity and preserve stored node sizes. */
 export type CanvasEdit =
   | { readonly op: 'add'; readonly title: string; readonly text: string }
+  | { readonly op: 'undo_add_image'; readonly seq: number }
   | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }
   | { readonly op: 'move'; readonly positions: readonly { readonly id: string; readonly x: number; readonly y: number }[] }
 

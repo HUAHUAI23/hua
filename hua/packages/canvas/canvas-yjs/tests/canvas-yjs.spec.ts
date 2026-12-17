@@ -43,6 +43,17 @@ describe('@hua/canvas-yjs', () => {
     expect(nodes).toMatchObject([{ data: { nodeType: 'image_generation', model: 'test', prompt: '' },
       frame: { position: { x: -12, y: 60 } } }])
     expect((await context.canvasYjs.nextDelta(id, 0, signal))?.origin).toEqual({ author: 'person', clientId: 'peer' })
+    const undo = { op: 'undo_add_image', seq: 1 } as const
+    const peer = invocation.peer
+    Object.assign(invocation, { peer: { ...peer, id: 'other', signal: new AbortController().signal } })
+    expect(() => remote.edit({ canvasId: id }, undo)).toThrow()
+    Object.assign(invocation, { peer })
+    expect(remote.edit({ canvasId: id }, undo)).toBe(2)
+    expect(context.canvas.read(id).nodes).toHaveLength(0)
+    remote.edit({ canvasId: id }, { op: 'add_image', title: 'Image', x: 0, y: 0 })
+    remote.edit({ canvasId: id }, { op: 'add', title: 'Text', text: 'Later' })
+    expect(() => remote.edit({ canvasId: id }, { ...undo, seq: 3 })).toThrow()
+    expect(context.canvas.read(id).nodes).toHaveLength(2)
   })
 
   it('registers the module migration and internal service through the plugin entry', () => {
