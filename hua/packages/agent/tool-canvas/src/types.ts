@@ -3,10 +3,10 @@ import type { CanvasId, NodeId } from '@hua/ids'
 import type { NodeType } from '@hua/contracts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
-/** One text node created by a recorded canvas tool call. */
+/** One node created by a recorded canvas tool call. */
 export interface AddedCanvasNode {
   readonly id: NodeId
-  readonly type: 'text'
+  readonly type: 'text' | 'image_generation'
   readonly title: string
   readonly summary: string
 }
@@ -146,9 +146,9 @@ export function readCanvasNodesAddedPresentation(value: unknown): CanvasNodesAdd
     || !Array.isArray(raw.nodes) || raw.nodes.length === 0) return null
   const nodes: AddedCanvasNode[] = []
   for (const entry of raw.nodes) {
-    if (!isRecord(entry) || !NodeIdSchema.safeParse(entry.id).success || entry.type !== 'text'
+    if (!isRecord(entry) || !NodeIdSchema.safeParse(entry.id).success || (entry.type !== 'text' && entry.type !== 'image_generation')
       || typeof entry.title !== 'string' || typeof entry.summary !== 'string') return null
-    nodes.push({ id: NodeIdSchema.parse(entry.id), type: 'text', title: entry.title, summary: entry.summary })
+    nodes.push({ id: NodeIdSchema.parse(entry.id), type: entry.type, title: entry.title, summary: entry.summary })
   }
   return { schema: raw.schema, version: 1, canvasId: CanvasIdSchema.parse(raw.canvasId), seq: raw.seq, nodes }
 }

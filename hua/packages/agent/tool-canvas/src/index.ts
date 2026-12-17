@@ -1,4 +1,4 @@
-/** Agent tool for adding explicit text nodes through the Host Canvas Service. */
+/** Agent tool for adding text and image-generation nodes through the Host Canvas Service. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
@@ -6,6 +6,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ApplyResult, CanvasService } from '@hua/canvas'
+import { ModelKeySchema, type ModelKey } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { createCanvasReadTool } from './read.ts'
 import type { AddedCanvasNode } from './types.ts'
@@ -48,7 +49,7 @@ const output = {
           type: 'object', additionalProperties: false,
           properties: {
             id: { type: 'string', required: true },
-            type: { type: 'string', required: true, const: 'text' },
+            type: { type: 'string', required: true, enum: ['text', 'image_generation'] },
             title: { type: 'string', required: true },
             summary: { type: 'string', required: true },
           },
@@ -57,9 +58,9 @@ const output = {
     },
     additionalProperties: false,
   } as const,
-  render: (_args: { nodes: { title: string; text: string }[] }, value: CanvasAddResult) => [{
+  render: (_args: unknown, value: CanvasAddResult) => [{
     type: 'text' as const,
-    text: `Added ${value.nodes.length} text node${value.nodes.length === 1 ? '' : 's'} to the canvas at sequence ${value.seq}.\n`
+    text: `Added ${value.nodes.length} ${value.nodes.every(node => node.type === 'text') ? 'text ' : ''}node${value.nodes.length === 1 ? '' : 's'} to the canvas at sequence ${value.seq}.\n`
       + value.nodes.map(node => `${node.id} [${node.type}] ${node.title}: ${node.summary}`).join('\n'),
   }],
   presentationMeta: (_args: unknown, value: CanvasAddResult): JsonValue => ({
@@ -71,20 +72,24 @@ const output = {
   }),
 }
 
-/** Define one batched text-node action over the Host Canvas Service. */
+/** Define one batched node action over the Host Canvas Service. */
 export function createCanvasAddNodesTool(canvas: CanvasToolWriter, logger?: CanvasToolLogger): ToolDefinition {
   return defineTool({
     name: 'canvas_add_nodes',
-    description: 'Add one or more text nodes to the current main-session canvas when the user has clearly specified their content. The canvas must already be bound to this conversation. Hua assigns node IDs and positions, and this action has no monetary cost.',
+    description: 'Add text or image_generation nodes to the current main-session canvas when the user has clearly specified their content. The canvas must already be bound to this conversation. Hua assigns node IDs and positions, and this free action does not generate images.',
     parameters: {
       nodes: {
         type: 'array', required: true,
-        description: 'Text nodes to add. Give each node a concise title and its complete text.',
+        description: 'Give each node a title and either text (default) or an image_generation prompt.',
         items: {
           type: 'object', additionalProperties: false,
           properties: {
             title: { type: 'string', required: true, description: 'Short node title.' },
-            text: { type: 'string', required: true, description: 'Complete text for this node.' },
+            nodeType: { type: 'string', enum: ['text', 'image_generation'], description: 'Defaults to text.' },
+            text: { type: 'string', description: 'Required for text nodes only.' },
+            prompt: { type: 'string', description: 'Required for image_generation nodes only.' },
+            model: { type: 'string', description: 'Optional image model key.' },
+            size: { type: 'string', description: 'Optional image size supported by the model, e.g. 1024x1024.' },
           },
         },
       },
@@ -95,14 +100,14 @@ export function createCanvasAddNodesTool(canvas: CanvasToolWriter, logger?: Canv
       if (Object.keys(args).some(key => key !== 'nodes')) {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add. Hua assigns author, Session, call ID, node IDs, and positions.')
       }
-      validateNodes(args.nodes)
+      if (args.nodes.length === 0) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one node.')
+      const nodes = args.nodes.map(parseNode)
       const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_add_nodes')
       const origin = {
         author: 'agent',
         sessionId: agent.session.id,
         callId: exec.rootCallId,
       } as const
-      const nodes = args.nodes.map(node => ({ title: node.title.trim(), text: node.text }))
       const result = applyNodes(canvas, canvasId, nodes, origin, logger)
       return Promise.resolve(toToolResult(canvasId, result, nodes))
     },
@@ -117,21 +122,47 @@ export function apply(ctx: Context): void {
   for (const tool of tools) ctx.tools.register(tool)
 }
 
-function validateNodes(nodes: readonly { readonly title: string; readonly text: string }[]): void {
-  if (nodes.length === 0) {
-    throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one text node with a title and complete text.')
-  }
-  for (const [index, node] of nodes.entries()) {
-    if (node.title.trim() === '' || node.text.trim() === '') {
-      throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Text node ${index + 1} needs a non-empty title and complete text.`)
+interface NodeInput {
+  title: string
+  nodeType?: 'text' | 'image_generation'
+  text?: string
+  prompt?: string
+  model?: string
+  size?: string
+}
+
+type DraftNode =
+  | { nodeType: 'text'; title: string; text: string }
+  | { nodeType: 'image_generation'; title: string; prompt: string; model?: ModelKey; params?: { size: string } }
+
+function parseNode(node: NodeInput, index: number): DraftNode {
+  const invalid = (message: string) => new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Node ${index + 1}: ${message}`)
+  const title = node.title.trim()
+  if (!title) throw invalid('Provide a non-empty title.')
+  if (node.nodeType === 'image_generation') {
+    if (!node.prompt?.trim() || node.text !== undefined) throw invalid('Provide an image prompt and omit text.')
+    const draft: DraftNode = { nodeType: 'image_generation', title, prompt: node.prompt }
+    if (node.model !== undefined) {
+      const model = ModelKeySchema.safeParse(node.model.trim())
+      if (!model.success) throw invalid('Provide a valid image model key.')
+      draft.model = model.data
     }
+    if (node.size !== undefined) {
+      if (!node.size.trim()) throw invalid('Provide a non-empty image size.')
+      draft.params = { size: node.size.trim() }
+    }
+    return draft
   }
+  if (!node.text?.trim() || node.prompt !== undefined || node.model !== undefined || node.size !== undefined) {
+    throw invalid('Provide complete text. For an image prompt, set nodeType to image_generation.')
+  }
+  return { nodeType: 'text', title, text: node.text }
 }
 
 function applyNodes(
   canvas: CanvasToolWriter,
   canvasId: CanvasId,
-  nodes: readonly { readonly title: string; readonly text: string }[],
+  nodes: readonly DraftNode[],
   origin: Extract<Parameters<CanvasService['apply']>[2], { author: 'agent' }>,
   logger?: CanvasToolLogger,
 ): ApplyResult {
@@ -139,7 +170,7 @@ function applyNodes(
     return canvas.apply(canvasId, nodes.map((node, index) => ({
       op: 'add_node' as const,
       tempId: String(index),
-      node: { nodeType: 'text' as const, title: node.title, text: node.text },
+      node,
     })), origin)
   } catch (error) {
     throw canvasFailure(error, logger, 'canvas_add_nodes')
@@ -149,7 +180,7 @@ function applyNodes(
 function toToolResult(
   canvasId: CanvasId,
   result: ApplyResult,
-  input: readonly { readonly title: string; readonly text: string }[],
+  input: readonly DraftNode[],
 ): CanvasAddResult {
   const nodes = input.map((node, index): AddedCanvasNode => {
     const id: NodeId | undefined = result.created[String(index)]
@@ -159,7 +190,7 @@ function toToolResult(
         'Canvas accepted the write but did not return every node ID. Read the canvas before retrying this action.',
       )
     }
-    return { id, type: 'text', title: node.title, summary: summarize(node.text) }
+    return { id, type: node.nodeType, title: node.title, summary: summarize(node.nodeType === 'text' ? node.text : node.prompt) }
   })
   return { canvasId, seq: result.seq, nodes }
 }

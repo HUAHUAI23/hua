@@ -17,13 +17,16 @@ export function recordings(image: string, note: string, mediaId: string) {
       prompt: '给橘猫起个名字。', replies: ['叫它小橘吧。'], tools: [], errors: [],
     },
     canvas: {
-      prompt: '查看画布，把便签改为「橘猫」，再添加一张写着「午睡」的便签。',
+      prompt: '查看画布，把便签改为「橘猫」，再添加一张写着「午睡」的便签和一个橘猫午睡的生图节点。',
       replies: [
         { name: 'canvas_read', args: {} },
         { name: 'canvas_update_node', args: { nodeId: note } },
         { name: 'canvas_update_node', args: { nodeId: note, patch: { nodeType: 'text', text: '橘猫' } } },
-        { name: 'canvas_add_nodes', args: { nodes: [{ title: '动作', text: '午睡' }] } },
-        '已修改并新增便签。',
+        { name: 'canvas_add_nodes', args: { nodes: [
+          { title: '动作', text: '午睡' },
+          { nodeType: 'image_generation', title: '分镜', prompt: '橘猫午睡', size: '1024x1024' },
+        ] } },
+        '已修改便签，新增便签和生图节点。',
       ],
       tools: ['canvas_read', 'canvas_update_node', 'canvas_update_node', 'canvas_add_nodes'], errors: [1],
     },

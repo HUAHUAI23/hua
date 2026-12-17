@@ -1,8 +1,9 @@
 export const zh = {
   'card.failed': '未能确认添加结果，请检查画布',
   'card.text': '文本',
+  'card.image': '图片生成',
   'card.pending': '正在添加画布节点',
-  'card.added': '已添加文本节点',
+  'card.added': '已添加节点',
   'card.nodeCount': '新增节点数',
   'card.readPending': '正在读取画布',
   'card.read': '已读取画布',
@@ -15,8 +16,9 @@ export const zh = {
 export const en = {
   'card.failed': 'Could not confirm the result. Check the canvas.',
   'card.text': 'Text',
+  'card.image': 'Image generation',
   'card.pending': 'Adding canvas nodes',
-  'card.added': 'Text nodes added',
+  'card.added': 'Nodes added',
   'card.nodeCount': 'Nodes added',
   'card.readPending': 'Reading canvas',
   'card.read': 'Canvas read',
