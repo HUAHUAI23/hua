@@ -6,7 +6,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { HuaSpendPolicy } from '@hua/agent-kit'
 import type { CostEstimate } from '@hua/generation'
 import type { UsageSummary } from '@hua/usage'
@@ -103,13 +103,14 @@ export interface HuaPolicy {
    */
   grant(session: Session, tool: string): void
   /**
-   * Bind a session-scoped approval intent to a currently active spend approval request.
-   * The session grant only takes effect after this exact pending request receives `allowed-once`
-   * and passes post-approval validation; cancelled, failed, or expired requests leave no grant.
+   * Atomically settle an active spend approval request with session-scoped approval.
+   * The session grant only takes effect after this settled request passes post-approval
+   * validation and its `hua/approval` result event is appended; cancelled, delegated,
+   * rejected, or failed requests leave no grant.
    * @param session - Session owning the active spend approval request.
    * @param callId - Tool call ID of the active spend approval request.
    * @param tool - Tool name expected to match the active spend approval request.
-   * @returns True if an active matching pending spend request accepted the intent.
+   * @returns True if this call settled the active matching spend request, otherwise false.
    */
   requestSessionGrant(session: Session, callId: string, tool: string): boolean
   /**
@@ -154,7 +155,9 @@ export const inject = ['huaUsage', 'huaTools', 'approval']
 interface PendingSpendApproval {
   readonly toolName: string
   readonly signal: AbortSignal
-  sessionGrantRequested: boolean
+  settled: boolean
+  acceptedScope: 'once' | 'session' | null
+  resolveSession: (() => boolean) | null
 }
 
 /**
@@ -181,9 +184,10 @@ export function apply(ctx: Context, config: Config): void {
     },
     requestSessionGrant(session, callId, tool) {
       const pending = pendingRequests.get(session)?.get(callId)
-      if (!pending || pending.toolName !== tool || pending.signal.aborted) return false
-      pending.sessionGrantRequested = true
-      return true
+      if (!pending || pending.toolName !== tool || pending.signal.aborted || pending.settled || !pending.resolveSession) {
+        return false
+      }
+      return pending.resolveSession()
     },
     revoke(session, tool) {
       grants.get(session)?.delete(tool)
@@ -239,20 +243,63 @@ export function apply(ctx: Context, config: Config): void {
       const target = fields.target ? `，目标 ${fields.target}` : ''
       const model = fields.model ? `，模型 ${fields.model}` : ''
       const reason = `${exec.name}${target}${model}，估算 ${estimate.amount} ${estimate.currency}，额度来源：${details.quotaSource}。`
+      const approvalRequest: ApprovalRequest = {
+        agent,
+        toolName: exec.name,
+        callId: exec.callId,
+        reason,
+        displayReason: { en: `Approve ${reason}`, zh: `批准${reason}` },
+        signal: exec.signal,
+      }
       const pending: PendingSpendApproval = {
         toolName: exec.name,
         signal: exec.signal,
-        sessionGrantRequested: false,
+        settled: false,
+        acceptedScope: null,
+        resolveSession: null,
       }
       const sessionPending = pendingRequests.get(agent.session) ?? new Map<string, PendingSpendApproval>()
       sessionPending.set(exec.callId, pending)
       pendingRequests.set(agent.session, sessionPending)
+      const disposeListener = ctx.on('approval/request', (req, next) => {
+        if (req !== approvalRequest) return next()
+        if (pending.signal.aborted) {
+          pending.settled = true
+          return Promise.resolve<ApprovalOutcome>('cancelled')
+        }
+        return new Promise<ApprovalOutcome>((resolve, reject) => {
+          const onAbort = () => {
+            pending.settled = true
+          }
+          pending.signal.addEventListener('abort', onAbort, { once: true })
+          const finish = (accepted: ApprovalOutcome, scope: 'once' | 'session'): boolean => {
+            if (pending.settled) return false
+            pending.settled = true
+            pending.acceptedScope = scope
+            pending.signal.removeEventListener('abort', onAbort)
+            resolve(accepted)
+            return true
+          }
+          pending.resolveSession = () => {
+            if (pending.signal.aborted) return false
+            return finish('allowed-once', 'session')
+          }
+          void Promise.resolve().then(next).then(
+            (accepted) => {
+              finish(accepted, 'once')
+            },
+            (error) => {
+              if (pending.settled) return
+              pending.settled = true
+              pending.signal.removeEventListener('abort', onAbort)
+              reject(error)
+            },
+          )
+        })
+      }, { prepend: true })
       let outcome: ApprovalOutcome
       try {
-        outcome = await ctx.approval.request({
-          agent, toolName: exec.name, callId: exec.callId, reason,
-          displayReason: { en: `Approve ${reason}`, zh: `批准${reason}` }, signal: exec.signal,
-        })
+        outcome = await ctx.approval.request(approvalRequest)
       } catch (_error) {
         if (exec.signal.aborted) {
           agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'cancelled' }, { ignorable: true })
@@ -262,6 +309,9 @@ export function apply(ctx: Context, config: Config): void {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'unavailable' }, { ignorable: true })
         return false
       } finally {
+        pending.settled = true
+        pending.resolveSession = null
+        disposeListener()
         if (sessionPending.get(exec.callId) === pending) {
           sessionPending.delete(exec.callId)
         }
@@ -300,16 +350,16 @@ export function apply(ctx: Context, config: Config): void {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
         return false
       }
-      const sessionGranted = pending.sessionGrantRequested && finalDecision.kind !== 'deny_budget'
-      if (sessionGranted) {
-        ctx.huaPolicy.grant(agent.session, exec.name)
-      }
+      const sessionGranted = pending.acceptedScope === 'session' && finalDecision.kind !== 'deny_budget'
       agent.session.append('hua/approval', {
         ...fields,
         stage: 'result',
         budgetDecision: finalDecision.kind,
         userConclusion: sessionGranted ? 'allowed-session' : outcome,
       }, { ignorable: true })
+      if (sessionGranted) {
+        ctx.huaPolicy.grant(agent.session, exec.name)
+      }
       return finalDecision.kind === 'deny_budget' ? 'budget-exceeded' : true
     },
   }

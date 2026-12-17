@@ -397,7 +397,7 @@ it('takes over only Hua spend approval and delegates subsequent non-spend approv
 it('cold-replays a session-scoped approval as approved-session without writes', async () => {
   stubDomApis()
   const baseLog = readFileSync(join(import.meta.dirname, 'approval.session.v4.jsonl'), 'utf8')
-  const baseEvents = parseSessionLog(baseLog).filter(event => event.type !== 'hua/approval')
+  const baseEvents = parseSessionLog(baseLog).filter(event => String(event.type) !== 'hua/approval')
   const sessionEvents = [
     ...baseEvents.slice(0, 7),
     {

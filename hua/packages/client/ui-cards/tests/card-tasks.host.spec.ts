@@ -293,19 +293,27 @@ describe('CardTasksRemote', () => {
     expect(requestSessionGrant).toHaveBeenCalledWith(session, 'call-1', 'generate_image')
   })
 
-  it('binds CardTasksRemote session grant to real @hua/policy pending request and prevents grant leaks on cancel', async () => {
+  it('binds CardTasksRemote session grant to real @hua/policy pending request across cancel, delegation, failure, and accept', async () => {
     const { ctx, remote } = setup()
     const recorded: Array<{ type: string; data: Record<string, unknown> }> = []
     const sessionId = SessionId('sess-live-policy')
+    let failResultCallId: string | null = null
     const session = {
       id: sessionId,
       append(type: string, data: Record<string, unknown>) {
+        if (
+          type === 'hua/approval'
+          && failResultCallId !== null
+          && data.callId === failResultCallId
+          && data.stage === 'result'
+        ) {
+          throw new Error('simulated append failure')
+        }
         recorded.push({ type, data })
       },
     }
     const agent = { session }
     const estimate = { currency: 'USD', amount: 0.25, metrics: { images: 1 } }
-    const approvalHandlers: Array<(req: { callId?: string; toolName: string; signal?: AbortSignal }) => Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>> = []
 
     ctx.provide('huaUsage', {
       summary: () => ({ groups: [], totals: {} }),
@@ -321,9 +329,26 @@ describe('CardTasksRemote', () => {
         : undefined),
     } as never)
     ctx.provide('approval', {
-      request: async (req: { callId?: string; toolName: string; signal?: AbortSignal }) => {
-        const handler = approvalHandlers.shift()
-        return handler ? await handler(req) : 'unavailable'
+      request: async (req: { agent: object; callId?: string; toolName: string; signal?: AbortSignal }) => {
+        if (req.signal?.aborted) return 'cancelled'
+        const answer = ctx.waterfall(
+          req.agent as never,
+          'approval/request' as never,
+          req as never,
+          () => Promise.resolve('unavailable'),
+        ) as Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>
+        if (!req.signal) return await answer
+        return await new Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>((resolve) => {
+          const onAbort = () => {
+            req.signal?.removeEventListener('abort', onAbort)
+            resolve('cancelled')
+          }
+          req.signal?.addEventListener('abort', onAbort, { once: true })
+          void answer.then((outcome) => {
+            req.signal?.removeEventListener('abort', onAbort)
+            resolve(outcome)
+          })
+        })
       },
     } as never)
     ctx.provide('agents', {
@@ -332,17 +357,17 @@ describe('CardTasksRemote', () => {
 
     await ctx.plugin(policy)
 
-    // 1. Grant requested, then cancelled before answer -> current call fails, next evaluate still requires approval.
+    // 1. Cancelled before answer -> current call fails, late grant is rejected, next evaluate still requires approval.
     const cancelController = new AbortController()
-    approvalHandlers.push(async (req) => {
+    const disposeCancel = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string }) => {
+      cancelController.abort(new Error('cancelled before answer'))
       expect(remote.grantSessionApproval({
         sessionId,
         callId: req.callId!,
         toolName: req.toolName,
-      })).toBe(true)
-      cancelController.abort(new Error('cancelled before answer'))
+      })).toBe(false)
       return 'cancelled'
-    })
+    }) as never)
     const cancelledOutcome = await ctx.huaSpendPolicy.approve({
       agent: agent as never,
       name: 'generate_image',
@@ -350,23 +375,57 @@ describe('CardTasksRemote', () => {
       arguments: {},
       signal: cancelController.signal,
     } as never, estimate)
+    disposeCancel()
     expect(cancelledOutcome).toBe(false)
     expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
-    expect(remote.grantSessionApproval({
-      sessionId,
-      callId: 'call-cancel-after-grant',
-      toolName: 'generate_image',
-    })).toBe(false)
 
-    // 2. Grant requested, then accepted -> commits session grant and records allowed-session in hua/approval.
-    approvalHandlers.push(async (req) => {
+    // 2. First responder delegates to next responder who chooses allowed-once -> records allowed-once and no session grant.
+    const disposeDelegate1 = ctx.on('approval/request' as never, (async (_req: unknown, next: () => Promise<string>) => {
+      return await next()
+    }) as never)
+    const disposeDelegate2 = ctx.on('approval/request' as never, (async () => 'allowed-once') as never)
+    const delegatedOutcome = await ctx.huaSpendPolicy.approve({
+      agent: agent as never,
+      name: 'generate_image',
+      callId: 'call-delegated-once',
+      arguments: {},
+      signal: new AbortController().signal,
+    } as never, estimate)
+    disposeDelegate1()
+    disposeDelegate2()
+    expect(delegatedOutcome).toBe(true)
+    expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
+
+    // 3. Result append throws after session grant -> approve rejects and leaves no session grant.
+    failResultCallId = 'call-append-failed'
+    const disposeAppendFail = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string }) => {
       expect(remote.grantSessionApproval({
         sessionId,
         callId: req.callId!,
         toolName: req.toolName,
       })).toBe(true)
-      return 'allowed-once'
-    })
+      return new Promise(() => {})
+    }) as never)
+    await expect(ctx.huaSpendPolicy.approve({
+      agent: agent as never,
+      name: 'generate_image',
+      callId: 'call-append-failed',
+      arguments: {},
+      signal: new AbortController().signal,
+    } as never, estimate)).rejects.toThrow('simulated append failure')
+    disposeAppendFail()
+    failResultCallId = null
+    expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
+
+    // 4. Grant atomically settles request -> appends allowed-session and commits session grant.
+    const disposeAccept = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string }) => {
+      expect(remote.grantSessionApproval({
+        sessionId,
+        callId: req.callId!,
+        toolName: req.toolName,
+      })).toBe(true)
+      return new Promise(() => {})
+    }) as never)
     const acceptedOutcome = await ctx.huaSpendPolicy.approve({
       agent: agent as never,
       name: 'generate_image',
@@ -374,6 +433,7 @@ describe('CardTasksRemote', () => {
       arguments: {},
       signal: new AbortController().signal,
     } as never, estimate)
+    disposeAccept()
     expect(acceptedOutcome).toBe(true)
     expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'allow' })
     expect(recorded.filter(e => e.type === 'hua/approval' && e.data.stage === 'result').map(e => ({
@@ -381,6 +441,7 @@ describe('CardTasksRemote', () => {
       userConclusion: e.data.userConclusion,
     }))).toEqual([
       { callId: 'call-cancel-after-grant', userConclusion: 'cancelled' },
+      { callId: 'call-delegated-once', userConclusion: 'allowed-once' },
       { callId: 'call-accept-session', userConclusion: 'allowed-session' },
     ])
   })

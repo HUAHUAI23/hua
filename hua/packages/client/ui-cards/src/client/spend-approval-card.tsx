@@ -419,7 +419,9 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
     if (!granted) {
       throw new Error('Host rejected session spend approval grant')
     }
-    await approval.answer('allowed-once')
+    if (approval.answerable) {
+      await approval.answer('allowed-once')
+    }
   }, [actions, approval])
 
   return (

@@ -305,7 +305,7 @@ it('rechecks current session usage after approval and audits the final budget de
   ])
 })
 
-it('binds session grant to the active pending spend request and commits allowed-session only on acceptance', async () => {
+it('atomically settles session grants and keeps once-only scope on delegation, failed grant, cancel, or append failure', async () => {
   const { ctx, agent } = await setup()
   await ctx.plugin(policy)
   const execute = vi.fn(async () => 'done')
@@ -317,39 +317,107 @@ it('binds session grant to the active pending spend request and commits allowed-
     },
     output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
   }))
+  agent.session.append('turn/start', { turn: 1 })
 
   // Without an active pending spend request, requesting a session grant is rejected.
   expect(ctx.huaPolicy.requestSessionGrant(agent.session, 'missing-call', image)).toBe(false)
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
 
-  // Case 1: session grant requested, then approval cancelled before answer -> must NOT leave a grant.
+  // Case 1: cancelled before answer -> must NOT leave a grant and rejects late grant attempts.
   const cancelController = new AbortController()
   const cancelCallId = ToolCallId('session-grant-cancelled')
-  const approvalSpy = vi.spyOn(ctx.approval, 'request').mockImplementationOnce(async (req) => {
+  const disposeCancelListener = ctx.on('approval/request', async (req) => {
     expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool')).toBe(false)
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(true)
     cancelController.abort(new Error('user cancelled'))
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(false)
     return 'cancelled'
   })
   const cancelledResult = await executeModelToolFixture(ctx, {
     agent, name: image, callId: cancelCallId, arguments: {}, signal: cancelController.signal,
   })
+  disposeCancelListener()
   expect(cancelledResult.isError).toBe(true)
   expect(execute).not.toHaveBeenCalled()
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
   expect(ctx.huaPolicy.requestSessionGrant(agent.session, cancelCallId, image)).toBe(false)
 
-  // Case 2: session grant requested, then approval accepted -> grants session and audits allowed-session.
-  const acceptedCallId = ToolCallId('session-grant-accepted')
-  approvalSpy.mockImplementationOnce(async (req) => {
-    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(true)
+  // Case 2: first responder delegates to next responder who chooses allowed-once -> records allowed-once and no session grant.
+  const delegatedCallId = ToolCallId('session-grant-delegated')
+  const disposeResponder1 = ctx.on('approval/request', async (_req, next) => {
+    return await next()
+  })
+  const disposeResponder2 = ctx.on('approval/request', async (req) => {
+    expect(req.callId).toBe(delegatedCallId)
     return 'allowed-once'
+  })
+  const delegatedResult = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: delegatedCallId, arguments: {}, signal: new AbortController().signal,
+  })
+  disposeResponder1()
+  disposeResponder2()
+  expect(delegatedResult.isError).toBe(false)
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  expect(ctx.huaPolicy.requestSessionGrant(agent.session, delegatedCallId, image)).toBe(false)
+
+  // Case 3: failed session grant attempt leaves request answerable; fallback allowed-once must NOT grant session.
+  const fallbackCallId = ToolCallId('session-grant-fallback-once')
+  const disposeFallbackListener = ctx.on('approval/request', async (req) => {
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool')).toBe(false)
+    return 'allowed-once'
+  })
+  const fallbackResult = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: fallbackCallId, arguments: {}, signal: new AbortController().signal,
+  })
+  disposeFallbackListener()
+  expect(fallbackResult.isError).toBe(false)
+  expect(execute).toHaveBeenCalledTimes(2)
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+
+  // Case 4: session grant accepted, but appending hua/approval result throws -> must NOT grant session.
+  const appendFailCallId = ToolCallId('session-grant-append-fail')
+  const originalAppend = agent.session.append.bind(agent.session)
+  const appendSpy = vi.spyOn(agent.session, 'append').mockImplementation(((type: string, data: unknown, options?: unknown) => {
+    if (
+      type === 'hua/approval'
+      && typeof data === 'object'
+      && data !== null
+      && (data as { callId?: string; stage?: string }).callId === appendFailCallId
+      && (data as { stage?: string }).stage === 'result'
+    ) {
+      throw new Error('simulated session append failure')
+    }
+    return originalAppend(type as never, data as never, options as never)
+  }) as typeof agent.session.append)
+  const disposeAppendFailListener = ctx.on('approval/request', async (req) => {
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(true)
+    return new Promise(() => {})
+  })
+  await expect(ctx.huaSpendPolicy.approve({
+    agent,
+    name: image,
+    callId: appendFailCallId,
+    arguments: {},
+    signal: new AbortController().signal,
+  } as never, quote)).rejects.toThrow('simulated session append failure')
+  disposeAppendFailListener()
+  appendSpy.mockRestore()
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+
+  // Case 5: session grant atomically settles request -> appends allowed-session and then grants session.
+  const acceptedCallId = ToolCallId('session-grant-accepted')
+  const disposeAcceptListener = ctx.on('approval/request', async (req) => {
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(true)
+    // Duplicate grant attempt after atomic settlement must be rejected.
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(false)
+    return new Promise(() => {})
   })
   const acceptedResult = await executeModelToolFixture(ctx, {
     agent, name: image, callId: acceptedCallId, arguments: {}, signal: new AbortController().signal,
   })
+  disposeAcceptListener()
   expect(acceptedResult.isError).toBe(false)
-  expect(execute).toHaveBeenCalledOnce()
+  expect(execute).toHaveBeenCalledTimes(3)
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('allow')
   expect(ctx.huaPolicy.requestSessionGrant(agent.session, acceptedCallId, image)).toBe(false)
 
@@ -359,6 +427,13 @@ it('binds session grant to the active pending spend request and commits allowed-
   expect(approvalEvents.filter(event => event.callId === cancelCallId && event.stage === 'result')).toEqual([
     expect.objectContaining({ callId: cancelCallId, stage: 'result', userConclusion: 'cancelled' }),
   ])
+  expect(approvalEvents.filter(event => event.callId === delegatedCallId && event.stage === 'result')).toEqual([
+    expect.objectContaining({ callId: delegatedCallId, stage: 'result', userConclusion: 'allowed-once' }),
+  ])
+  expect(approvalEvents.filter(event => event.callId === fallbackCallId && event.stage === 'result')).toEqual([
+    expect.objectContaining({ callId: fallbackCallId, stage: 'result', userConclusion: 'allowed-once' }),
+  ])
+  expect(approvalEvents.filter(event => event.callId === appendFailCallId && event.stage === 'result')).toEqual([])
   expect(approvalEvents.filter(event => event.callId === acceptedCallId && event.stage === 'result')).toEqual([
     expect.objectContaining({ callId: acceptedCallId, stage: 'result', userConclusion: 'allowed-session' }),
   ])

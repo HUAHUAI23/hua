@@ -172,9 +172,9 @@ export class CardTasksRemote extends TypertRemoteService {
   }
 
   /**
-   * Bind a session-scoped spend approval intent to an active pending spend request on the Host.
+   * Atomically settle an active pending spend approval request on the Host with session scope.
    * @param target - Session identifier, active tool call ID, and spend tool name confirmed by the user.
-   * @returns True when the Host policy bound the intent to an active pending spend request, otherwise false.
+   * @returns True when the Host policy settled the active pending spend request, otherwise false.
    */
   @Remote('grantSessionApproval')
   grantSessionApproval(target: CardApprovalGrantTarget): boolean {
