@@ -16,10 +16,10 @@ it('persists provider calls idempotently and summarizes a session over a time ra
   onTestFinished(async () => { await ctx.fiber.dispose() })
   ctx.provide('huaDb', fixture.database)
   await ctx.plugin(plugin)
-  const event = {
+  const event: plugin.UsageRecordInput = {
     callRef: 'llm:session-a:1', operation: 'llm', sessionId: SessionId('session-a'),
-    source: 'byok' as const, modelKey: 'provider/model', currency: 'USD', metric: 'token',
-    quantity: 25, latencyMs: 140, outcome: 'succeeded' as const, createdAt: 100,
+    source: 'byok', modelKey: 'provider/model', currency: 'USD', metric: 'token',
+    quantity: 25, latencyMs: 140, outcome: 'succeeded', createdAt: 100,
   }
   ctx.emit('hua/generation/call-finished', event)
   ctx.emit('hua/generation/call-finished', event)
