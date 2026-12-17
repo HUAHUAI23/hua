@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createPackagingRun, packagingOutputRedactor } from '../scripts/packaging-run.mjs'
 
 const environment = Object.fromEntries(Object.entries(process.env)
@@ -82,17 +82,26 @@ describe('packaging run records', () => {
 
   it('records successful stages without creating a release completion record', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-package-success-'))
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
+      vi.stubEnv('HUA_ROLE', 'CI')
       const run = createPackagingRun(root, {})
       await run.run('version', process.execPath, ['--version'], { cwd: root, env: environment })
       run.finish(true)
       expect(JSON.parse(await readFile(join(run.directory, 'result.json'), 'utf8'))).toMatchObject({ success: true })
       expect(await readFile(join(run.directory, 'events.jsonl'), 'utf8')).toContain('stage-spawn')
-    } finally { await rm(root, { recursive: true, force: true }) }
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[\d{4}-.+Z\] stage-start version$/u))
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[\d{4}-.+Z\] stage-end version \(\d+ ms\)$/u))
+    } finally {
+      vi.unstubAllEnvs()
+      log.mockRestore()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('records a stage deadline separately from child exit and refuses subsequent stages', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-package-deadline-'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const run = createPackagingRun(root, {})
       await expect(run.run('deadline', process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -101,10 +110,17 @@ describe('packaging run records', () => {
       const events = (await readFile(join(run.directory, 'events.jsonl'), 'utf8')).trim().split('\n')
         .map(line => JSON.parse(line) as { type: string; childPid?: number })
       expect(events.at(-1)).toMatchObject({ type: 'stage-end', timedOut: true, fatalObserved: true, terminationError: false })
-      expect(() => process.kill(events.find(row => row.type === 'stage-spawn')!.childPid!, 0)).toThrow()
+      const pid = events.find(row => row.type === 'stage-spawn')!.childPid!
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('deadline timed out'))
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(`live pid=${pid} ppid=`))
+      expect(JSON.stringify(log.mock.calls)).not.toContain('setInterval')
+      expect(() => process.kill(pid, 0)).toThrow()
       await expect(run.run('later', process.execPath, ['--version'], { cwd: root, env: environment })).rejects.toThrow('blocked')
       run.finish(false)
-    } finally { await rm(root, { recursive: true, force: true }) }
+    } finally {
+      log.mockRestore()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })
 
