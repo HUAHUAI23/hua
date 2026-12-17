@@ -8,7 +8,13 @@
 - `read` 默认读取已存分镜，指定 `runId` 读取分析候选。游标限于本绑定的文档版本或指定运行的序号。收到 `HUA_REF_INVALID_RANGE` 时检查页大小并从首页重读。按镜号读取时省略游标和页大小。
 - `sample` 使用原片上的整数毫秒半开区间。先用 `estimate` 确认外发内容和费用上限，再由 Host 提供与当前会话、请求键、指纹和预算匹配的审批。只有 `analyze` 可能产生费用。同域同键同输入重放返回原运行，改变输入报 `HUA_REF_KEY_CONFLICT`。更换请求键需要重新审批。
 - `save` 只采纳本绑定成功运行中的指定镜头，整批校验后只写一次 DOC。遇到 `HUA_DOC_VERSION_CONFLICT` 先读最新稿，写入结果不明时先核对历史。候选不自动覆盖手改稿。
-- `hua/reference/changed` 按绑定的 `rev` 去重，`hua/reference/progress` 按运行的 `seq` 去重。断线或跳号后重读。事件用于同步视图，不直接进入模型输入。
+
+## 事件
+
+- 绑定或解除提交后，`hua/reference/changed` 发送 `ReferenceChanged`，包含作用域、绑定 ID、文档 ID、操作和修订号。按绑定的 `rev` 去重。
+- 状态变化或一批结果提交后，`hua/reference/progress` 发送 `RefProgress`，包含作用域、绑定 ID、运行 ID、序号、状态、已完成批数、总批数和可选错误码。按运行的 `seq` 去重。
+
+断线或跳号后用 `read` 重读。事件用于同步视图，不直接进入模型输入。
 
 ## 契约测试
 
