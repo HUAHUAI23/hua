@@ -27,6 +27,7 @@ import {
   type ConnectionRejectionReason,
   type ConnectionValidationResult,
 } from './connection-policy.ts'
+import { collectDownstreamRunnablePlan } from './continuation.ts'
 import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasFlowActions,
@@ -86,6 +87,7 @@ export interface CanvasGenerationBridge {
   connectEdge?(canvasId: CanvasId, edge: EdgeInit): Promise<number>
   disconnectEdge?(canvasId: CanvasId, edgeId: EdgeId): Promise<number>
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
+  runDownstream?(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId): Promise<CanvasFlowRunHandle>
   retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
   retryNodeSave?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasNodeRunStateUpdate>
@@ -448,6 +450,7 @@ export function Surface({
         {
           runId: update.runId,
           status: update.status,
+          ...(update.stale !== undefined ? { stale: update.stale } : {}),
           ...(update.createdAt !== undefined ? { createdAt: update.createdAt } : {}),
           ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
           ...(update.error !== undefined ? { error: update.error } : {}),
@@ -690,6 +693,43 @@ export function Surface({
         if (postValidationHandle) return postValidationHandle
         return generation.runNode(canvasId, nodeId)
       },
+      ...(generation.runDownstream ? {
+        runDownstream: async ({ nodeId }) => {
+          if (!generation.runDownstream) throw new Error('HUA_FLOW_UNAVAILABLE')
+          if (activeCanvasRef.current !== canvasId) {
+            throw new Error('HUA_CANVAS_UNMOUNTED')
+          }
+          if (runStateSyncRef.current === 'syncing') {
+            throw new Error('HUA_FLOW_STATE_SYNC_PENDING')
+          }
+          if (runStateSyncRef.current === 'failed') {
+            throw new Error('HUA_FLOW_STATE_SYNC_FAILED')
+          }
+          const latestRemote = runtimeStore.getRemote(nodeId)
+          if (isBusyRuntimeState(latestRemote)) {
+            if (latestRemote?.runId) {
+              return {
+                id: latestRemote.runId,
+                ...(latestRemote.createdAt !== undefined ? { createdAt: latestRemote.createdAt } : {}),
+              }
+            }
+            throw new Error('HUA_FLOW_ALREADY_RUNNING')
+          }
+          if (latestRemote?.status === 'unknown' && !latestRemote.unknownConfirmed) {
+            throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+          }
+          if (mirror) {
+            const plan = collectDownstreamRunnablePlan(nodeId, mirror.listNodes(), mirror.listEdges())
+            await Promise.all(plan.order.map(memberId => pendingEdits.flush(memberId)))
+          } else {
+            await pendingEdits.flush(nodeId)
+          }
+          if (activeCanvasRef.current !== canvasId) {
+            throw new Error('HUA_CANVAS_UNMOUNTED')
+          }
+          return generation.runDownstream(canvasId, nodeId)
+        },
+      } : {}),
       ...(generation.runGroup ? {
         runGroup: async ({ groupId }) => {
           if (!generation.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
