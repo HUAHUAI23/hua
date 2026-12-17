@@ -1,17 +1,32 @@
 /** 自由对话绑定随 Session 日志恢复，派生会话不继承检索权限。 */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-agent'
+import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { CollectionId } from '@hua/knowledge'
+import Schema from '@deepseek-ai/schemastery'
+import type { CollectionId, EntryId } from '@hua/knowledge'
 import type { PromptPresetId } from '@hua/prompt-presets'
 import { z } from 'zod'
+import { checkPreset, prepareContext } from './context.ts'
 import type { FreeChat, FreeChatBinding, PresetSelection } from './types.ts'
 
 export type { FreeChat, FreeChatBinding, PresetSelection } from './types.ts'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'hua-free-chat': {
+      kind: 'hua-free-chat'
+      form: 'snapshot'
+      sections: readonly { name: string; text: string }[]
+      presetId: PromptPresetId | null
+      collectionId: CollectionId | null
+      entryIds: readonly EntryId[]
+    }
+  }
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context { freeChat: FreeChat }
@@ -28,7 +43,14 @@ declare module '@deepseek-ai/dsh-session/types' {
 }
 
 export const name = 'hua-free-chat'
-export const inject = ['agents', 'sessionProjections', 'knowledge', 'promptPresets']
+export const inject = ['agents', 'sessionProjections', 'knowledge', 'promptPresets', 'tokenMeter']
+
+/** 每个用户输入 Step 共用的消息预算和检索条数。 */
+export const Config = Schema.object({
+  maxTokens: Schema.natural().min(1).max(16_384).default(2048),
+  topK: Schema.natural().min(1).max(32).default(5),
+})
+export type Config = ReturnType<typeof Config>
 
 const stateSchema = z.object({
   sessionId: z.string(),
@@ -40,8 +62,9 @@ const stateSchema = z.object({
 
 /** 注册当前选择的 Host 投影。
  * @param ctx - 提供会话和本地内容服务的 Host。
+ * @param config - 消息和检索上限。
  */
-export async function apply(ctx: Context): Promise<void> {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   const handle = await ctx.sessionProjections.register({
     key: 'huaFreeChat',
     stateVersion: 1,
@@ -50,12 +73,28 @@ export async function apply(ctx: Context): Promise<void> {
     apply: (state, event) => event.type === 'hua/free-chat-binding' && event.data.sessionId === state.sessionId
       ? event.data : state,
   })
-  new FreeChatController(ctx, session => handle.stateOf(session).binding)
+  ctx.fiber.assertActive()
+  const read = (session: Session) => handle.stateOf(session).binding
+  new FreeChatController(ctx, read, config.maxTokens)
+  ctx.on('agent/pre-step', async ({ agent, signal }, next): Promise<PreStepDecision> => {
+    const decision = await next()
+    if (decision.kind === 'reject' || signal.aborted) return decision
+    const index = decision.messages.findLastIndex(message => message.source.kind === 'user')
+    const user = decision.messages[index]
+    if (!user) return decision
+    const context = prepareContext(ctx, read(agent.session), user, config)
+    if (!context) return decision
+    return { ...decision, messages: decision.messages.toSpliced(index + 1, 0, context) }
+  }, { prepend: true })
 }
 
 /** 只有通过集合检查或预设渲染的选择才写入日志。 */
 export class FreeChatController extends TypertRemoteService implements FreeChat {
-  constructor(ctx: Context, private readonly read: (session: Session) => FreeChatBinding) {
+  constructor(
+    ctx: Context,
+    private readonly read: (session: Session) => FreeChatBinding,
+    private readonly maxTokens: number,
+  ) {
     super(ctx, 'freeChat')
   }
 
@@ -85,7 +124,9 @@ export class FreeChatController extends TypertRemoteService implements FreeChat 
     const preset = selection === null ? null : {
       id: selection.id, text: this.ctx.promptPresets.render(selection.id, selection.values),
     }
-    return save(session, { ...this.read(session), preset })
+    const binding = { ...this.read(session), preset }
+    checkPreset(this.ctx, binding, this.maxTokens)
+    return save(session, binding)
   }
 }
 

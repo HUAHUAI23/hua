@@ -1468,6 +1468,9 @@ importers:
       '@hua/flows':
         specifier: workspace:~
         version: link:../../packages/canvas/flows
+      '@hua/free-chat':
+        specifier: workspace:~
+        version: link:../../packages/agent/free-chat
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../packages/generation/gen-tasks

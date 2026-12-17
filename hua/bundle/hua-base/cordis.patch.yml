@@ -113,6 +113,9 @@
     - id: hua-knowledge
       name: '@hua/knowledge'
 
+    - id: free-chat
+      name: '@hua/free-chat'
+
     - id: hua-generation
       name: '@hua/generation'
 
