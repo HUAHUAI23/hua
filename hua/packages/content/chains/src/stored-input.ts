@@ -1,0 +1,99 @@
+/** 校验 SQLite 中冻结的请求，保留原字段顺序以外的全部输入。 */
+import { createHash } from 'node:crypto'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import {
+  CanvasIdSchema, DocumentIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema,
+  ProjectIdSchema, ShotIdSchema, TaskInitiatorSchema, type TaskInitiator,
+} from '@hua/contracts'
+import { UUID_V7_PATTERN } from '@hua/ids'
+import { z } from 'zod'
+import type { PlaybookRunId } from './contract.ts'
+import { ChainError } from './errors.ts'
+import type { ChainRequest, ChainRunId } from './requests.ts'
+
+/** Host 在审批时锁定的业务请求与归属。 */
+export interface ChainInput {
+  readonly request: ChainRequest
+  readonly initiator: TaskInitiator
+  readonly playbookRunId?: PlaybookRunId
+  readonly packDigest: string
+}
+
+/** 业务键涵盖原请求和采纳权限，重试时不随当前提示词或会话变动。 */
+export function requestHash({ request, playbookRunId }: ChainInput): string {
+  const json = JSON.stringify([request, playbookRunId], (_, value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+    const record: Record<string, unknown> = { ...value }
+    return Object.fromEntries(Object.keys(record).sort().map(key => [key, record[key]]))
+  })
+  return createHash('sha256').update(json).digest('hex')
+}
+
+export const uuid = z.string().regex(UUID_V7_PATTERN)
+export const runId = uuid.transform(id => brandString<ChainRunId>(id))
+export const basis = z.strictObject({ documentId: DocumentIdSchema, version: z.int().positive() })
+export const style = z.strictObject({ id: uuid, rev: z.int().positive() })
+export const segment = z.strictObject({ mediaId: MediaObjectIdSchema, fromMs: z.int().nonnegative(), toMs: z.int().positive() })
+export const assetType = z.enum(['character', 'scene', 'prop'])
+export const usageSchema = z.strictObject({
+  currency: z.string().min(1), amount: z.number().nonnegative(), metrics: z.record(z.string(), z.number()),
+})
+
+const source = basis.extend({ range: z.strictObject({ from: z.int().nonnegative(), to: z.int().nonnegative() }).optional() })
+const target = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('create'), title: z.string() }),
+  z.strictObject({ kind: z.literal('save'), documentId: DocumentIdSchema, expectedVersion: z.int().positive() }),
+])
+const model = z.strictObject({ model: ModelKeySchema, params: ModelParamsSchema })
+const context = {
+  assets: z.strictObject({ type: assetType.optional(), includeImages: z.boolean().optional(), maxTokens: z.int().optional() }),
+  style: style.optional(),
+}
+const shots = { storyboard: source, shotIds: z.array(ShotIdSchema).min(1) }
+const intents = {
+  screenplay: z.strictObject({
+    instruction: z.string(), target, source: source.optional(), draft: source.optional(), continuity: z.array(source).optional(),
+  }),
+  style: z.strictObject({ description: z.string().optional(), script: source.optional(), current: style.optional() })
+    .refine(value => value.description !== undefined || value.script !== undefined),
+  assets_extract: z.strictObject({ ...context, script: source }),
+  storyboard: z.strictObject({ ...context, script: source, draft: source.optional(), target }),
+  shots_compile: z.strictObject({
+    ...shots, ...context, canvasId: CanvasIdSchema, video: model, firstFrame: model.optional(),
+    script: source.optional(), uploads: z.array(MediaObjectIdSchema).optional(),
+  }),
+  review: z.strictObject({
+    ...shots, subject: z.strictObject({ kind: z.enum(['plan', 'watch']), runId }), requirements: z.string().optional(),
+  }),
+  watch: z.strictObject({ segments: z.array(segment).min(1), referenceText: z.string().optional() }),
+} satisfies Record<ChainRequest['chain'], z.ZodType>
+
+const inputSchema = z.strictObject({
+  request: z.strictObject({
+    chain: z.enum(Object.keys(intents) as (keyof typeof intents)[]),
+    scope: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('canvas'), id: CanvasIdSchema }),
+      z.strictObject({ kind: z.literal('project'), id: ProjectIdSchema }),
+    ]),
+    locale: z.enum(['zh-Hans', 'en']), idempotencyKey: z.string().min(1), intent: z.unknown(),
+  }),
+  initiator: TaskInitiatorSchema, playbookRunId: z.string().min(1).optional(), packDigest: z.string().min(1),
+})
+
+/** 按业务键校验意图并恢复品牌类型。 */
+export function storedInput(json: unknown): ChainInput {
+  const value = inputSchema.parse(JSON.parse(z.string().parse(json)))
+  intents[value.request.chain].parse(value.request.intent)
+  if (value.playbookRunId !== undefined && value.request.chain !== 'screenplay') throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  return value as ChainInput
+}
+
+/** SQLite 失败或快照损坏均不得被当成查无记录。 */
+export function storage<T>(action: () => T): T {
+  try {
+    return action()
+  } catch (cause) {
+    if (cause instanceof ChainError) throw cause
+    throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN', { cause })
+  }
+}

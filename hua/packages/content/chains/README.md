@@ -21,3 +21,5 @@ Host 只向工作台 provider 交付 `PlaybookChains`。工作台使用自己的
 ## 本机存储
 
 Host 加载 `@hua/chains` 时向 `huaDb` 登记 `chains` 第 1 版迁移。运行、编译计划、逐镜结果和应用回执只保存在本机。提示词覆盖与风格档案由 `@hua/prompt-packs` 和 `@hua/style-profiles` 分别迁移和备份，重置提示词保留墓碑。
+
+`ChainStore` 只供 Host 使用。provider 复核访问、快照与审批后调用 `reserve`。只有 `created` 为真时才能派发并调用 `attachJob`，重放沿用首次的发起人、会话和包摘要。空 job ID 表示尚未记录派发结果，恢复时需核对。进度和累计用量随 `progress` 一起提交，调用返回后才能用已提交的序号发通知。
