@@ -20,6 +20,28 @@ const origin = { author: 'agent', sessionId: 'session', callId: 'call' } as cons
  * @param setup - creates a two-member group with an optional media view on the first member.
  */
 export function flowsContract(setup: (view?: NodeMediaView) => Fixture | Promise<Fixture>): void {
+  singleNodeContract(setup)
+  it('tracks the newest run per member when a previous group is cancelled', async () => {
+    const { flows, canvasId, nodeId, siblingId, groupId } = await setup()
+    const group = flows.run(canvasId, { groupId }, origin)
+    expect(group.target).toEqual({ groupId })
+    expect(flows.status(group.id).nodes.map(node => node.nodeId).sort()).toEqual([nodeId, siblingId].sort())
+    const newer = flows.run(canvasId, { nodeId }, origin)
+    expect(newer.id).not.toBe(group.id)
+    await flows.cancel(group.id)
+    expect(flows.nodeState(canvasId, siblingId)).toMatchObject({ runId: group.id, status: 'cancelled' })
+    expect(flows.nodeState(canvasId, nodeId)?.runId).toBe(newer.id)
+    expect(flows.status(newer.id).status).toBe('running')
+  })
+}
+
+type NodeFixture = Omit<Fixture, 'siblingId' | 'groupId'>
+
+/**
+ * Shared cases for providers with single-node execution.
+ * @param setup - Creates a runnable node with optional successful versions.
+ */
+export function singleNodeContract(setup: (view?: NodeMediaView) => NodeFixture | Promise<NodeFixture>): void {
   it('publishes the accepted node run and keeps its snapshot stable across cancellation', async () => {
     const { flows, canvasId, nodeId, events } = await setup()
     expect(flows.nodeState(canvasId, nodeId)).toBeUndefined()
@@ -41,19 +63,6 @@ export function flowsContract(setup: (view?: NodeMediaView) => Fixture | Promise
     expect(initial.status).toBe('running')
     expect(initial.nodes[0]?.settledAt).toBeUndefined()
     expect(events).toEqual([initial, cancelled])
-  })
-
-  it('tracks the newest run per member when a previous group is cancelled', async () => {
-    const { flows, canvasId, nodeId, siblingId, groupId } = await setup()
-    const group = flows.run(canvasId, { groupId }, origin)
-    expect(group.target).toEqual({ groupId })
-    expect(flows.status(group.id).nodes.map(node => node.nodeId).sort()).toEqual([nodeId, siblingId].sort())
-    const newer = flows.run(canvasId, { nodeId }, origin)
-    expect(newer.id).not.toBe(group.id)
-    await flows.cancel(group.id)
-    expect(flows.nodeState(canvasId, siblingId)).toMatchObject({ runId: group.id, status: 'cancelled' })
-    expect(flows.nodeState(canvasId, nodeId)?.runId).toBe(newer.id)
-    expect(flows.status(newer.id).status).toBe('running')
   })
 
   it('reports absent invocations consistently for synchronous reads and asynchronous cancellation', async () => {

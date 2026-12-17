@@ -142,3 +142,6 @@
 
     - id: hua-tool-assets
       name: '@hua/tool-assets'
+
+    - id: hua-flows
+      name: '@hua/flows'
