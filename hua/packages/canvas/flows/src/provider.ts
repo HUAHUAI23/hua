@@ -1,15 +1,16 @@
 /** Host execution for individual generators and flow groups. */
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CanvasOrigin, CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
-import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import type { MediaInput } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
-import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
+import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeApproval, type NodeRunState, type NodeTaskInput } from './contract.ts'
 import { checkSelection, effectiveOutput, planNodeMediaInputs } from './media.ts'
-import { dependencyLookup, type Dependencies } from './dependencies.ts'
+import { dependencyLookup } from './dependencies.ts'
 import { trackFreshness } from './freshness.ts'
 import { planGroup } from './graph.ts'
 import { FlowStore } from './store.ts'
@@ -43,11 +44,7 @@ function appendOutput(ctx: Context, snapshot: CanvasSnapshot, runId: FlowRunId, 
   }])
 }
 
-interface TaskInput {
-  request: Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
-  dependencies: Dependencies
-}
-type PlannedInput = TaskInput | ((signal: AbortSignal) => Promise<TaskInput>)
+type PlannedInput = NodeTaskInput | ((signal: AbortSignal) => Promise<NodeTaskInput>)
 
 /**
  * @param ctx - Host model and connection services.
@@ -56,6 +53,10 @@ type PlannedInput = TaskInput | ((signal: AbortSignal) => Promise<TaskInput>)
  * @returns The draft and billing source, deferred for video continuation.
  */
 export function resolveNodeTaskInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId): PlannedInput {
+  return planTaskInput(ctx, snapshot, nodeId)
+}
+
+function planTaskInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, frame?: MediaInput): PlannedInput {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
@@ -63,10 +64,31 @@ export function resolveNodeTaskInput(ctx: Context, snapshot: CanvasSnapshot, nod
   const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
   const inputs = planNodeMediaInputs(ctx, snapshot, nodeId)
   const dependencies = dependencyLookup(snapshot)(nodeId)
-  const ready = (media: MediaInput[]): TaskInput => ({
+  const ready = (media: MediaInput[]): NodeTaskInput => ({
     request: { source, draft: { ...draft, media } }, dependencies,
   })
-  return typeof inputs === 'function' ? async signal => ready(await inputs(signal)) : ready(inputs)
+  if (Array.isArray(inputs)) return ready(inputs)
+  const withFrame = (image: MediaInput) => ({ ...ready(inputs.withFrame(image)), continuation: inputs.continuation })
+  return frame ? withFrame(frame) : async signal => withFrame(await inputs.derive(signal))
+}
+
+// No await between checking the live inputs and binding the task. The frame is
+// reusable only for the same upstream node and selected video.
+function approvedInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, approval: NodeApproval): NodeTaskInput {
+  const { input, config, estimate } = approval
+  const frame = input.continuation ? input.request.draft.media?.[0] : undefined
+  try {
+    const current = planTaskInput(ctx, snapshot, nodeId, frame)
+    if (typeof current === 'function' || !isDeepStrictEqual(current, input)) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
+    const validated = ctx.generation.validate(current.request.draft)
+    if (!isDeepStrictEqual(validated.config, config) || !isDeepStrictEqual(ctx.generation.estimate(validated), estimate)) {
+      throw new FlowError('HUA_FLOW_INPUT_CHANGED')
+    }
+    return current
+  } catch (cause) {
+    if (cause instanceof FlowError && cause.code === 'HUA_FLOW_INPUT_CHANGED') throw cause
+    throw new FlowError('HUA_FLOW_INPUT_CHANGED', { cause })
+  }
 }
 
 /**
@@ -147,7 +169,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       ctx.logger.error('Failed to commit continuation state', run.id, nodeId, error)
     })
 
-    function complete(ready?: TaskInput): void {
+    function complete(ready?: NodeTaskInput): void {
       if (controller.signal.aborted || cancelling.has(run.id)) return
       deriving.delete(key)
       if (ready) createTask(run, nodeId, ready, false)
@@ -156,7 +178,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     }
   }
 
-  function createTask(run: FlowRunView, nodeId: NodeId, input: TaskInput, immediate: boolean): void {
+  function createTask(run: FlowRunView, nodeId: NodeId, input: NodeTaskInput, immediate: boolean): void {
     store.recordInputs(run.id, nodeId, input.dependencies)
     let task: GenTask
     try {
@@ -233,17 +255,19 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   })
 
   const flows: Flows = {
-    run(canvasId, target, origin) {
+    run(canvasId, target, origin, approval) {
       const snapshot = ctx.canvas.read(canvasId)
       if (origin.author === 'plan') throw new FlowError('HUA_FLOW_TARGET_INVALID')
       if ('nodeId' in target) {
         const { nodeId } = target
-        const input = resolveNodeTaskInput(ctx, snapshot, nodeId)
+        const input = approval ? approvedInput(ctx, snapshot, nodeId, approval) : resolveNodeTaskInput(ctx, snapshot, nodeId)
+        approval?.signal.throwIfAborted()
         const id = store.start(canvasId, origin, target)
         submit(store.status(id), nodeId, input)
         if (typeof input === 'function') publish(id)
         return status(id)
       }
+      if (approval) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const plan = planGroup(snapshot, target.groupId)
       const id = store.start(canvasId, origin, { ...target, plan })
       publish(id)

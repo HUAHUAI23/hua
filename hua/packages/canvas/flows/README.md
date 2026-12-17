@@ -35,6 +35,8 @@ fake.settleNode(run.id, nodeId, { status: 'succeeded', genTaskId: taskId })
 
 `resolveNodeTaskInput(ctx, snapshot, nodeId)` 返回当前节点的生成草稿和计费来源，供 Agent 估价和单节点运行共用。
 
+单节点调用 `flows.run(canvasId, { nodeId }, origin, approval)` 可传入审批时的输入、配置、估价和取消信号。Host 复用已导入的尾帧，同步核对上游节点和视频、草稿、依赖、计费来源、配置和费用。输入变化时抛出 `HUA_FLOW_INPUT_CHANGED`，取消或核对失败时不创建运行。核对通过后，任务在返回前绑定到运行成员。
+
 `resolveNodeMediaInputs(ctx, snapshot, nodeId)` 从一次已校验的画布快照解析显式槽位，返回 `GenerationTaskDraft.media`。生图使用 `inputImages`，视频依次读取首帧、尾帧和图像、视频、音频参考。每个槽位按 `order`、条目 ID 排序。直接引用的媒体对象按槽位确定类型，上传节点按其媒体类型检查。
 
 有选定输出时仅取选定项，否则展开最新成功版本的全部媒体。可选输入缺失时跳过，必填项缺失报 `HUA_FLOW_NO_OUTPUT`。按 `ctx.generation.spec(model)` 检查角色支持和展开后的输入数与参考数，分别报 `HUA_FLOW_INPUT_UNSUPPORTED` 或 `HUA_FLOW_INPUT_LIMIT`。
