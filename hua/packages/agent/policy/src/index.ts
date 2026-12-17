@@ -1,6 +1,7 @@
 /** Host 花费策略。每次按当前设置、已入账费用和本次估价重新决策。 */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { isDeepStrictEqual } from 'node:util'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
@@ -215,8 +216,41 @@ export function apply(ctx: Context, config: Config): void {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'unavailable' }, { ignorable: true })
         return false
       }
-      agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
-      return outcome === 'allowed-once'
+      if (outcome !== 'allowed-once') {
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        return false
+      }
+
+      let finalEstimate: CostEstimate
+      let finalDetails: typeof details
+      try {
+        exec.signal.throwIfAborted()
+        finalEstimate = await metadata.estimate(exec.arguments, exec)
+        finalDetails = await metadata.approvalDetails(exec.arguments, exec)
+        exec.signal.throwIfAborted()
+      } catch (error) {
+        if (error instanceof ToolArgsError) throw error
+        if (!exec.signal.aborted) ctx.logger(name).warn('Spend details changed during approval', { tool: exec.name })
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        return false
+      }
+      if (!isDeepStrictEqual(finalEstimate, estimate) || !isDeepStrictEqual(finalDetails, details)) {
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        return false
+      }
+
+      let finalDecision: SpendDecision
+      try {
+        finalDecision = ctx.huaPolicy.evaluate(agent.session, exec.name, finalEstimate)
+      } catch (_error) {
+        ctx.logger(name).warn('Spend budget recheck failed', { tool: exec.name })
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        return false
+      }
+      agent.session.append('hua/approval', {
+        ...fields, stage: 'result', budgetDecision: finalDecision.kind, userConclusion: outcome,
+      }, { ignorable: true })
+      return finalDecision.kind === 'deny_budget' ? 'budget-exceeded' : true
     },
   }
   ctx.provide('huaSpendPolicy', spendPolicy)

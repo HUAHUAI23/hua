@@ -264,3 +264,43 @@ it.each(['rejected', 'unavailable', 'cancelled'] as const)('fails closed on appr
   expect(result.isError).toBe(true)
   expect(execute).not.toHaveBeenCalled()
 })
+
+it('rechecks current session usage after approval and audits the final budget denial', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy, { sessionBudget: 1 })
+  const estimate = { currency: 'USD', amount: 0.25, metrics: { images: 1 } }
+  const request = vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
+    usage.recordUsage(ctx, {
+      callRef: 'concurrent-charge', sessionId: agent.session.id, source: 'byok', modelKey: 'image-model',
+      metric: 'image', quantity: 1, currency: 'USD', costRef: 0.9, latencyMs: 1, outcome: 'succeeded',
+    })
+    return 'allowed-once'
+  })
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => estimate,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: ToolCallId('budget-after-approval'), arguments: {},
+    signal: new AbortController().signal,
+  })
+  expect(request).toHaveBeenCalledOnce()
+  expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+  expect(execute).not.toHaveBeenCalled()
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
+    {
+      callId: ToolCallId('budget-after-approval'), stage: 'request', action: image, target: 'node-1',
+      model: 'image-model', estimate, quotaSource: 'byok', budgetDecision: 'require_approval',
+    },
+    {
+      callId: ToolCallId('budget-after-approval'), stage: 'result', action: image, target: 'node-1',
+      model: 'image-model', estimate, quotaSource: 'byok', budgetDecision: 'deny_budget',
+      userConclusion: 'allowed-once',
+    },
+  ])
+})
