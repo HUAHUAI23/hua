@@ -85,6 +85,7 @@ export function chainsContract(create: (setup: Setup) => Services): void {
   function setup(execute: ChainExecutor = async () => success(script)) {
     const policy = { allowed: true, approved: true, priced: true }
     const dispatch = vi.fn(execute)
+    const getQuote = vi.fn(() => policy.priced ? quote : undefined)
     const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
       key, execute: dispatch, protocols: {
         en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' },
@@ -100,10 +101,10 @@ export function chainsContract(create: (setup: Setup) => Services): void {
       registry, insertPlan,
       canAccess: (domain, input) => policy.allowed && domain.id === canvasId
         && (input?.chain !== 'shots_compile' || input.intent.canvasId === canvasId),
-      quote: () => policy.priced ? quote : undefined,
+      quote: getQuote,
       approved: () => policy.approved,
     })
-    return { ...services, policy, dispatch, insertPlan }
+    return { ...services, policy, getQuote, dispatch, insertPlan }
   }
 
   it('列出七键，报价和查询均不派发，缺价与未获审批不占键', () => {
@@ -180,6 +181,26 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     })).toThrow('HUA_CHAIN_INVALID_INPUT')
     expect(chains.findByKey(scope, 'review')).toBeUndefined()
     expect(dispatch).toHaveBeenCalledOnce()
+  })
+
+  it('同域保存目标类型不符时不报价、不派发，保留原稿和版本', () => {
+    const { chains, documents, getQuote, dispatch } = setup()
+    const source = documents.create(scope, { kind: 'script', title: '剧本', content: script.content, author: 'person' })
+    for (const [chain, kind] of [
+      ['screenplay', 'storyboard'], ['screenplay', 'text'], ['storyboard', 'script'], ['storyboard', 'text'],
+    ] as const) {
+      const doc = documents.create(scope, { kind, title: '目标', content: '原稿', author: 'person' })
+      const target = { kind: 'save', documentId: doc.id, expectedVersion: 1 } as const
+      const input: ChainRequest = chain === 'screenplay'
+        ? { ...screenplay, intent: { ...screenplay.intent, target } }
+        : { ...base, chain, idempotencyKey: 'board', intent: { script: { documentId: source.id, version: 1 }, assets: {}, target } }
+      expect(() => chains.estimate(input)).toThrow('HUA_CHAIN_INVALID_INPUT')
+      expect(() => chains.run(input)).toThrow('HUA_CHAIN_INVALID_INPUT')
+      expect(chains.findByKey(scope, input.idempotencyKey)).toBeUndefined()
+      expect(documents.read(doc.id)).toMatchObject({ document: { kind, currentVersion: 1 }, content: '原稿' })
+    }
+    expect(getQuote).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
   })
 
   it('未知运行明确报错，取消保留已发生用量，晚到候选不覆盖终态', async () => {

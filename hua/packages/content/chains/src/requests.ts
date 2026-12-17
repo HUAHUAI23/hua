@@ -19,7 +19,7 @@ export type ChainScope = DocumentScope
 /** 必读指定版本，区间按 UTF-16 计数，含起点、不含终点。 */
 export type DocumentSource = BasisRef & Pick<ReadDocumentOptions, 'range'>
 
-/** 新建标题或向已知版本追加一稿。 */
+/** 新建标题或向同域同类型文档的已知版本追加一稿。剧本对应 script，分镜对应 storyboard。 */
 export type DocumentTarget =
   | { readonly kind: 'create'; readonly title: string }
   | { readonly kind: 'save'; readonly documentId: DocumentId; readonly expectedVersion: number }

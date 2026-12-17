@@ -7,7 +7,7 @@ import type { TaskInitiator } from '@hua/contracts'
 import type { CostEstimate } from '@hua/generation'
 import type { Chains, PlaybookChains, PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
-import { writeCandidate, type FakeChainTargets } from './fake-apply.ts'
+import { documentKinds, writeCandidate, type FakeChainTargets } from './fake-apply.ts'
 import type { ChainRegistry } from './registry.ts'
 import { newChainRunId, type ChainRequest, type ChainRunId, type ChainScope } from './requests.ts'
 import type { ApplyReceipt, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
@@ -101,8 +101,10 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
     }
     if (request?.chain === 'screenplay' || request?.chain === 'storyboard') {
       const { target } = request.intent
-      if (target.kind === 'save' && !options.targets.documents.list(scope).some(doc => doc.id === target.documentId)) {
-        throw new ChainError('HUA_CHAIN_FORBIDDEN')
+      if (target.kind === 'save') {
+        const document = options.targets.documents.list(scope).find(doc => doc.id === target.documentId)
+        if (!document) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+        if (document.kind !== documentKinds[request.chain]) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
       }
     }
     if (request?.chain === 'review') {

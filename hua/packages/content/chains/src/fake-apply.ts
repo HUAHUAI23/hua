@@ -8,6 +8,9 @@ import { ChainError } from './errors.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
 
+/** 新建和追加稿件使用同一文档类型。 */
+export const documentKinds = { screenplay: 'script', storyboard: 'storyboard' } as const
+
 /** 测试方提供目标服务，画布只需返回插入回执。 */
 export interface FakeChainTargets {
   readonly documents: Pick<Documents, 'list' | 'create' | 'save'>
@@ -41,7 +44,7 @@ export function writeCandidate(
     const { content, basisRefs } = candidate
     const author = origin.author
     if (target.kind === 'create') {
-      const kind = request.chain === 'screenplay' ? 'script' : 'storyboard'
+      const kind = documentKinds[request.chain]
       const doc = targets.documents.create(scope, { kind, title: target.title, content, basisRefs, author })
       return { kind: 'document', runId, documentId: doc.id, version: doc.currentVersion }
     }
