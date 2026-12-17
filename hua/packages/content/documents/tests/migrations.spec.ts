@@ -155,3 +155,30 @@ it('provides a persistent Documents service with atomic updates and domain event
   expect(events.map(event => (event as { version: number }).version)).toEqual([2, 3])
   await plugin.dispose()
 })
+
+
+it('returns committed results when document update listeners throw', async () => {
+  const { plugin, ctx } = await fixture()
+  let notifications = 0
+  ctx.on('hua/documents/updated', () => {
+    notifications++
+    throw new Error('listener failed')
+  })
+  const service = ctx.documents
+  const created = service.create(
+    { kind: 'project', id: newProjectId() },
+    { kind: 'script', title: '草稿', content: '第一版', author: 'person' },
+  )
+  expect(service.read(created.id)).toMatchObject({ version: 1, content: '第一版' })
+  const saved = service.save(created.id, '第二版', { expectedVersion: 1, author: 'agent' })
+  expect(saved).toMatchObject({ version: 2, content: '第二版' })
+  expect(service.read(created.id)).toMatchObject(saved)
+  expect(service.restoreVersion(created.id, 1, { expectedVersion: 2, author: 'system' }))
+    .toMatchObject({ version: 3, content: '第一版' })
+  expect(service.read(created.id)).toMatchObject({ version: 3, content: '第一版' })
+  expect(service.history(created.id).map(item => item.version)).toEqual([3, 2, 1])
+  expect(() => service.save(created.id, '冲突', { expectedVersion: 2, author: 'agent' }))
+    .toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 }))
+  expect(notifications).toBe(3)
+  await plugin.dispose()
+})

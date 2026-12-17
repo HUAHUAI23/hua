@@ -35,6 +35,15 @@ function append(entry: Entry, author: DocumentAuthor, content: string, basisRefs
   return structuredClone(next)
 }
 
+function notify(options: FakeDocumentsOptions, version: DocumentVersion): void {
+  try {
+    options.emit?.(structuredClone(version))
+  } catch (error) {
+    // Match the persistent service when a post-commit listener fails.
+    void error
+  }
+}
+
 function readRange(content: string, range: ReadDocumentOptions['range']): string {
   if (!range) return content
   const { from, to } = range
@@ -70,7 +79,7 @@ export function createFakeDocuments(options: FakeDocumentsOptions = {}): Documen
         id, scope: structuredClone(scope), kind, title, currentVersion: 1, createdAt: first.createdAt, updatedAt: first.createdAt,
       }
       entries.set(id, { view, versions: [first] })
-      options.emit?.(structuredClone(first))
+      notify(options, first)
       return structuredClone(view)
     },
     list(scope, filter) {
@@ -89,7 +98,7 @@ export function createFakeDocuments(options: FakeDocumentsOptions = {}): Documen
       const entry = forWrite(id, writeOptions.expectedVersion)
       const { author, basisRefs = versionAt(entry).basisRefs } = writeOptions
       const result = append(entry, author, content, basisRefs)
-      options.emit?.(structuredClone(result))
+      notify(options, result)
       return result
     },
     history(id) {
@@ -100,7 +109,7 @@ export function createFakeDocuments(options: FakeDocumentsOptions = {}): Documen
       const entry = forWrite(id, expectedVersion)
       const source = versionAt(entry, version)
       const result = append(entry, author, source.content, source.basisRefs)
-      options.emit?.(structuredClone(result))
+      notify(options, result)
       return result
     },
     staleness(id) {

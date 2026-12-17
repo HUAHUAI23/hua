@@ -242,5 +242,14 @@ class DocumentsService implements Documents {
 
 /** Build the persistent service and event sink used by the Cordis plugin. */
 export function createDocumentsService(ctx: Context): Documents {
-  return new DocumentsService(ctx.huaDb, { emit: version => { ctx.emit('hua/documents/updated', version) } })
+  const logger = ctx.logger('hua-documents')
+  return new DocumentsService(ctx.huaDb, {
+    emit: version => {
+      try {
+        ctx.emit('hua/documents/updated', version)
+      } catch (error) {
+        logger.warn('Document update listener failed after commit', { documentId: version.documentId, version: version.version, error })
+      }
+    },
+  })
 }

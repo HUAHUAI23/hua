@@ -29,3 +29,17 @@ it('emits an immutable update for every committed version', () => {
   expect(events[1]).toMatchObject({ id: saved.id, content: '第二版' })
   expect(events[0]).not.toBe(events[1])
 })
+
+
+it('returns committed results when a fake update listener throws', () => {
+  const docs = createFakeDocuments({ emit: () => { throw new Error('listener failed') } })
+  const view = docs.create(eventProject, eventInput)
+  expect(docs.read(view.id)).toMatchObject({ version: 1, content: '开场' })
+  const saved = docs.save(view.id, '第二版', eventWrite)
+  expect(docs.read(view.id)).toMatchObject(saved)
+  expect(docs.restoreVersion(view.id, 1, { expectedVersion: 2, author: 'system' }))
+    .toMatchObject({ version: 3, content: '开场' })
+  expect(docs.history(view.id).map(item => item.version)).toEqual([3, 2, 1])
+  expect(() => docs.save(view.id, '冲突', eventWrite))
+    .toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 }))
+})
