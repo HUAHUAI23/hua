@@ -32,39 +32,6 @@ def review_since(pr, reviewer):
     return reviewed_sync(pr, reviewer).get("since", pr["commits"][-1]["committedDate"])
 
 
-def package(path):
-    """工作区按包比较，其他目录按子树保守比较。"""
-    parts = path.split("/")
-    for prefix, depth in (("hua/packages/", 4), ("packages/", 3), ("hua/bundle/", 3),
-                          ("vendor/im/", 3), ("hua/", 2), ("apps/", 2), ("cloud/", 2),
-                          ("vendor/", 2)):
-        if path.startswith(prefix):
-            return tuple(parts[:depth])
-    return (parts[0],)
-
-
-def independent_update(head, base):
-    """从 main 首个未合入提交起算落后时间。无法确认时重新同步。"""
-    def touched(start, end):
-        paths = run("git", "diff", "--no-renames", "--name-only", "-z", start, end)
-        return {package(path) for path in paths.split("\0") if path}
-
-    try:
-        fork = run("git", "merge-base", "--all", head, base)
-        if len(fork.splitlines()) != 1:
-            return False
-        dates = run("git", "log", "--first-parent", "--format=%ct", f"{fork}..{base}")
-        age = time.time() - min(map(int, dates.splitlines()))
-        if not 0 <= age <= 24 * 3600:
-            return False
-        topic = touched(fork, head)
-        main = touched(fork, base)
-        return bool(topic and main and topic.isdisjoint(main))
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
-        print(f"无法确认 main 变更范围，重新同步：{error}", file=sys.stderr)
-        return False
-
-
 def waiting_for_checks(pr, comparison):
     """已决定跳过同步的提交若检查失败，应直接回派修复。"""
     record = read(record_path(pr), {})
@@ -155,11 +122,12 @@ def ready(pr, reviewer, engineer):
             raise
         request_fix(pr, engineer)
         return False
-    if sync and sync["since"] == since and independent_update(head, base):
+    now = time.time()
+    if sync.get("since") == since and 0 <= now - sync.get("synced_at", 0) <= 24 * 3600:
         if not waiting_for_checks(pr, comparison):
             save(record_path(pr), dict(sync, checked_head=head, checked_base=base))
         return True
-    record = dict(tree=tree, since=since, reviewer=reviewer)
+    record = dict(tree=tree, since=since, reviewer=reviewer, synced_at=now)
     try:
         run("gh", "pr", "update-branch", number)
     except subprocess.TimeoutExpired:
