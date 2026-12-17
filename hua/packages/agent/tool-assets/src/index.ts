@@ -78,7 +78,7 @@ export function apply(ctx: Context): void {
 
   register(defineHuaTool({
     name: 'asset_list',
-    description: 'List story assets in the current canvas or its project. Use this to find stable asset and state references before reading or editing an asset. This does not change data.',
+    description: 'List story assets in the current canvas or its project. Use asset_read on an asset reference to find its states and images. This does not change data.',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-list'] },
     parameters: {
       type: { type: 'string', enum: ['character', 'scene', 'prop'], description: 'Optional asset category filter.' },
@@ -116,7 +116,7 @@ export function apply(ctx: Context): void {
 
   register(defineHuaTool({
     name: 'asset_read',
-    description: 'Read one story asset, state or image reference from asset_list. Returns its current description, states and image references. This does not change data.',
+    description: 'Read an asset from asset_list, or a state or image from asset_read. Returns its current description, states and image references. This does not change data.',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-detail'] },
     parameters: { ref: { type: 'string', required: true, description: 'A reference returned by asset_list or another asset_read.' } },
     output: {
@@ -154,8 +154,15 @@ export function apply(ctx: Context): void {
             mediaId: item.mediaId, ...(item.caption ? { caption: item.caption } : {}), isPrimary: item.isPrimary,
           })),
         }
-        const summaryText = `${asset.refKey} ${asset.name}（${asset.type}），${asset.variants.length} 个状态，${asset.images.length} 张图片。`
-        return Promise.resolve({ asset: detail, summary: summaryText })
+        const summary = [
+          `${detail.ref} ${summarize(detail.name)}（${detail.type}）${detail.description ? summarize(detail.description) : ''}`,
+          ...detail.variants.map(state => `状态 ${state.ref} ${summarize(state.title)}（${state.stateKey}）`),
+          ...detail.images.map(image => [
+            image.isPrimary ? '主图' : '图片', image.ref, image.variantRef, image.mediaId,
+            ...(image.caption ? [summarize(image.caption)] : []),
+          ].join(' ')),
+        ].join('\n')
+        return Promise.resolve({ asset: detail, summary })
       } catch (error) {
         throw serviceFailure(error, 'asset_read')
       }

@@ -76,6 +76,31 @@ describe('story asset tools', () => {
     expect(storyAssets.resolveRef(scope, created.refKey)).toMatchObject({ kind: 'asset', assetId: created.id })
   })
 
+  it('renders only the requested asset, state or image in model content', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const asset = storyAssets.upsert(scope, {
+      type: 'character', name: '林花', description: '穿蓝色外套',
+      variants: [{ stateKey: 'rain', title: '雨天' }],
+    }, { author: 'person' })
+    const [base, rain] = storyAssets.get(asset.id).variants
+    if (!base || !rain) throw new Error('Missing test states')
+    const front = storyAssets.addImage(rain.id, newMediaObjectId(), { caption: '撑伞正面' })
+    const side = storyAssets.addImage(rain.id, newMediaObjectId(), { caption: '侧面' })
+    const header = `${asset.refKey} 林花（character）穿蓝色外套`
+    const baseLine = `状态 ${base.refKey} 默认（base）`
+    const rainLine = `状态 ${rain.refKey} 雨天（rain）`
+    const frontLine = `主图 ${front.refKey} ${rain.refKey} ${front.mediaId} 撑伞正面`
+    const sideLine = `图片 ${side.refKey} ${rain.refKey} ${side.mediaId} 侧面`
+    for (const [ref, lines] of [
+      [asset.refKey, [header, baseLine, rainLine, frontLine, sideLine]],
+      [rain.refKey, [header, rainLine, frontLine, sideLine]],
+      [side.refKey, [header, rainLine, sideLine]],
+    ] as const) {
+      const result = await invoke('asset_read', { ref })
+      expect(result.content).toEqual([{ type: 'text', text: lines.join('\n') }])
+    }
+  })
+
   it('matches UI service upsert and image attachment results and persists versioned metadata', async () => {
     const { storyAssets, scope, invoke } = await setup()
     const mediaId = newMediaObjectId()
