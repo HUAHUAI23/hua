@@ -56,9 +56,12 @@ const entries = composeEntries([
   patch('packages/bundle/web-app/presets/standard.patch.yml'),
   patch('hua/bundle/hua-base/cordis.patch.yml'),
 ])
-export const general = entries.find(row => row.id === 'hua-preset-general')!
-export const standard = entries.find(row => row.id === 'preset-standard')!
+const general = entries.find(row => row.id === 'hua-preset-general')!
+export const generalConfig = preset.Config(general.config as Parameters<typeof preset.Config>[0])
+const standard = entries.find(row => row.id === 'preset-standard')!
+export const standardConfig = AgentPreset.Config(standard.config as Parameters<typeof AgentPreset.Config>[0])
 export const registry = entries.find(row => row.id === 'agent-preset-registry')!
+export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
 export async function host(missing?: 'approval' | 'storyAssets') {
@@ -104,9 +107,9 @@ export async function host(missing?: 'approval' | 'storyAssets') {
   ctx.provide('sessionController', { resolveAgent: vi.fn() })
   ctx.provide('jobs', { events: { subscribe: vi.fn() } })
   await mountAgentLoopTestHarness(ctx)
-  await ctx.plugin(Registry, registry.config)
+  await ctx.plugin(Registry, registryConfig)
   // Use one real general tool without pulling in shell, networking or the Web UI.
-  const plugins = standard.config.plugins.filter((row: { id: string }) => row.id === 'tool-todo' || row.id === 'persona')
+  const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([{ ...standard, config: { id: 'standard', plugins } }, general]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()

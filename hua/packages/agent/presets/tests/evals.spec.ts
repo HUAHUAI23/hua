@@ -69,8 +69,10 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     }
     expect(create).toHaveBeenCalledTimes(Number(approved))
     expect(attachJob).toHaveBeenCalledTimes(Number(approved))
+    const submission = create.mock.results[0]
+    const task = submission?.type === 'return' ? submission.value : undefined
     if (approved) {
-      const task = create.mock.results[0]!.value
+      assert.isDefined(task)
       expect(task.origin).toMatchObject({ canvasId: id, nodeId: created.image, initiator: { sessionId: agent.session.id } })
       expect(events.find(event => event.type === 'tool/result')?.data.meta).toMatchObject({ taskId: task.id, status: 'queued' })
     }
@@ -87,7 +89,7 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     metrics.push({
       name, steps: prefixes.length, calls: tools.length, errors: errors.length, asks: asks.length,
       first: result.firstTokens, input: result.inputTokens, toolResults: result.resultTokens, facts,
-      estimatedUSD: create.mock.results[0]?.value.estimate.amount ?? 0,
+      estimatedUSD: task?.estimate.amount ?? 0,
     })
   }
   expect(keys.size).toBe(1)

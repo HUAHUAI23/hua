@@ -4,13 +4,13 @@ import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { expect, it } from 'vitest'
 import { definition, persona, personaVersion, presetId } from '../src/index.ts'
-import { general, host, registry, standard } from './host.ts'
+import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
 
 it('keeps the versioned identity static and inherits installed general tools', () => {
   expect(registry.disabled).toBe(false)
-  expect(registry.config.default).toBe('hua-general')
-  const zh = definition(general.config, standard.config.plugins)
-  const en = definition({ ...general.config, locale: 'en' }, [])
+  expect(registryConfig.default).toBe('hua-general')
+  const zh = definition(generalConfig, standardConfig.plugins)
+  const en = definition({ ...generalConfig, locale: 'en' }, [])
   expect(zh).toMatchObject({ id: 'hua-general', name: 'Hua 通用助手' })
   expect(en.name).toBe('Hua general assistant')
   expect(en.description).not.toBe(zh.description)
@@ -24,14 +24,14 @@ it('keeps the versioned identity static and inherits installed general tools', (
 })
 
 it('rejects a disabled spend gate and duplicate scope entries', () => {
-  const plugins: PresetDefinition['plugins'] = general.config.plugins
+  const plugins: PresetDefinition['plugins'] = generalConfig.plugins
   expect(() => definition({ locale: 'zh', plugins: plugins.slice(1) }, [])).toThrow('/spend')
-  expect(() => definition(general.config, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
+  expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
 })
 
 it.each(['approval', 'storyAssets'] as const)('fails binding when %s is absent', async missing => {
   const { ctx, open } = await host(missing)
-  expect(await ctx.agentPresets.resolve()).toMatchObject({ broken: expect.stringContaining(missing) })
+  expect((await ctx.agentPresets.resolve()).broken).toContain(missing)
   await expect(open('broken')).rejects.toThrow(missing)
 })
 

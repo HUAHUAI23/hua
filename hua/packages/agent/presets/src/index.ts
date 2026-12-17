@@ -68,6 +68,6 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
  */
 export async function apply(ctx: Context, config: Options): Promise<void> {
   const standard = [...ctx.loader.entries()].find(entry => entry.options.id === 'preset-standard' && !entry.disabled)
-  const plugins: Plugins = standard?.options.config?.plugins ?? []
+  const plugins = standard ? AgentPreset.Config(standard.options.config as PresetDefinition).plugins : []
   await ctx.plugin(AgentPreset, definition(config, plugins))
 }
