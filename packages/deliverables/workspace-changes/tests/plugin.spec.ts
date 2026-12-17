@@ -1,5 +1,6 @@
 /** The plugin records each top-level turn's file changes from real git snapshots and whole-file captures, and serves their comparisons. */
 import { cp, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { execFileSync, spawn as spawnChild } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -8,7 +9,8 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { type SessionId, type Session } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
-import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import type { SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as WorkspaceChanges from '../src/index.ts'
 import { changes, endTurn, git, mutate, scratchDir, settle, startTurn, toolCall } from './support.ts'
@@ -29,7 +31,7 @@ beforeAll(async () => {
   git(repositoryTemplate, 'add', '-A')
   git(repositoryTemplate, 'commit', '-q', '-m', 'init')
 })
-afterAll(async () => rm(repositoryParent, { recursive: true, force: true }))
+afterAll(async () => { if (repositoryParent !== undefined) await rm(repositoryParent, { recursive: true, force: true }) })
 afterEach(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup()
   cleanups.length = 0
@@ -43,10 +45,50 @@ async function boot(config: Partial<WorkspaceChanges.Config> = {}) {
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
   await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(LocalSubprocessRuntime)
+  await ctx.plugin(FastSubprocessRuntime)
   await ctx.plugin(LocalFileSystem)
   const fiber = await ctx.plugin(WorkspaceChanges, config as WorkspaceChanges.Config)
   return { ctx, fiber }
+}
+
+/** Direct child-process runner for Git tests without the production containment bootstrap. */
+class FastSubprocessRuntime extends SubprocessRuntime {
+  async terminalEnvironment() { return { platform: 'posix' as const } }
+  async resolveExecutable(command: string): Promise<string> {
+    return execFileSync('which', [command], { encoding: 'utf8' }).trim()
+  }
+  spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
+    const child = spawnChild(spec.argv[0]!, spec.argv.slice(1), {
+      cwd: spec.cwd, env: { ...process.env, ...spec.env },
+      stdio: [spec.stdio.stdin === 'ignore' ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    })
+    const chunks = { stdout: [] as Buffer[], stderr: [] as Buffer[] }
+    child.stdout?.on('data', chunk => chunks.stdout.push(Buffer.from(chunk)))
+    child.stderr?.on('data', chunk => chunks.stderr.push(Buffer.from(chunk)))
+    if (typeof spec.stdio.stdin === 'object') child.stdin?.end(spec.stdio.stdin.data)
+    const reader = (stream: 'stdout' | 'stderr'): SubprocessOutputReader => ({
+      readFrom: (fromByte) => {
+        const bytes = Buffer.concat(chunks[stream])
+        return { text: bytes.subarray(fromByte).toString(), nextOffset: bytes.length, lossy: false }
+      },
+    })
+    const done = new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', (exitCode, signal) => resolve({ exitCode, signal }))
+    })
+    const abort = (): void => { child.kill('SIGTERM') }
+    spec.signal?.addEventListener('abort', abort, { once: true })
+    void done.then(() => spec.signal?.removeEventListener('abort', abort), () => spec.signal?.removeEventListener('abort', abort))
+    void done.catch(() => {})
+    return {
+      control: null, stdin: null, stdout: null, stderr: null,
+      collected: { stdout: reader('stdout'), stderr: reader('stderr') }, done,
+      terminate: () => { child.kill('SIGTERM') }, waitForExit: async () => { await done; return true },
+    }
+  }
+  async spawnTerminal(_spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {
+    throw new Error('terminal spawning is not used by workspace-changes tests')
+  }
 }
 
 /** Loose objects the repository itself holds. */
@@ -136,27 +178,36 @@ describe('workspace-changes in a repository', () => {
     await settle(ctx, session)
     await rename(join(cwd, 'b.txt'), join(cwd, 'moved.txt'))
     await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
+    await rm(join(cwd, 'same.txt'))
+    await mutate(ctx, session, 1, 'write', { file_path: '.env', content: 'A=1\n' }, '.env', () => writeFile(join(cwd, '.env'), 'A=1\n'))
+    await writeFile(join(cwd, 'new.txt'), 'new\n')
     toolCall(session, 1, 'bash', { command: 'x' })
     endTurn(session, 1)
     await settle(ctx, session)
     const seq = announcedSeq(session)
     const [recorded] = changes(ctx, session)
-    expect(recorded!.files.map(file => file.display)).toEqual(['a.txt', 'moved.txt'])
+    expect(recorded!.files.map(file => file.display)).toEqual(['.env', 'a.txt', 'moved.txt', 'new.txt', 'same.txt'])
     const diff = (index: number) => ctx.workspaceChanges.diff(session.id, seq, index, signal)
     expect(await diff(0)).toEqual({
+      kind: 'text', path: '.env', display: '.env', before: false, after: true, coarse: false,
+      hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: ['+A=1'] }],
+    })
+    expect(await diff(1)).toEqual({
       kind: 'text', path: 'a.txt', display: 'a.txt', before: true, after: true, coarse: false,
       hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' l1', '-l2', '+l2 model', ' l3'] }],
     })
-    expect(await diff(1)).toMatchObject({
+    expect(await diff(2)).toMatchObject({
       kind: 'text', path: 'moved.txt', display: 'moved.txt', before: true, after: true, coarse: false, hunks: [],
     })
-    expect(await diff(2)).toBeUndefined()
+    expect(await diff(3)).toMatchObject({ kind: 'text', path: 'new.txt', display: 'new.txt', before: false, after: true, hunks: [{ lines: ['+new'] }] })
+    expect(await diff(4)).toMatchObject({ kind: 'text', path: 'same.txt', display: 'same.txt', before: true, after: false, hunks: [{ lines: ['-same'] }] })
+    expect(await diff(5)).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(session.id, seq + 1, 0, signal)).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(brandString<SessionId>('elsewhere'), seq, 0, signal)).toBeUndefined()
     // A caller's abort fails the read while the Session lives; disposal under a running read answers undefined.
     const aborted = AbortSignal.abort()
-    await expect(ctx.workspaceChanges.diff(session.id, seq, 0, aborted)).rejects.toThrow()
-    await expect(ctx.workspaceChanges.diff(session.id, seq, 0, aborted)).rejects.toThrow('aborted')
+    await expect(ctx.workspaceChanges.diff(session.id, seq, 1, aborted)).rejects.toThrow()
+    await expect(ctx.workspaceChanges.diff(session.id, seq, 1, aborted)).rejects.toThrow('aborted')
     const pending = ctx.workspaceChanges.diff(session.id, seq, 0, signal)
     ctx.emit('session/disposed', session)
     expect(await pending).toBeUndefined()
@@ -372,7 +423,7 @@ describe('workspace-changes in a repository', () => {
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
     await ctx.plugin(SessionStore)
-    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.plugin(FastSubprocessRuntime)
     await ctx.plugin(LocalFileSystem)
     await expect(ctx.plugin(WorkspaceChanges, { maxFiles: 0 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer maxFiles')
     await expect(ctx.plugin(WorkspaceChanges, { diffTimeoutMs: 1.5 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer diffTimeoutMs')
