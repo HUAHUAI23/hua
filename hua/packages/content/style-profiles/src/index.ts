@@ -21,10 +21,6 @@ declare module '@deepseek-ai/cordis' {
     /** Scoped style profile persistence. */
     styleProfiles: StyleProfiles
   }
-  interface Events {
-    /** A style profile was committed. */
-    'hua/style-profiles/updated'(profile: StyleProfile): void
-  }
 }
 
 /** Register the migration, backup table and Host service. */
