@@ -1,3 +1,4 @@
+import type { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import * as canvas from '@hua/canvas-yjs'
@@ -36,10 +37,9 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
       },
     },
   }])
-  ctx.provide('generation', {
-    spec: () => ({ kind, capabilities: { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true } }),
-  })
   ctx.provide('connections', { resolveSource: () => 'byok' })
+  const capabilities = { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true }
+  ctx.provide('generation', { spec: () => ({ kind, capabilities }) })
   const derive = vi.fn()
   const importStream = vi.fn()
   ctx.provide('mediaDerive', { derive })
@@ -69,7 +69,10 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
   })
   const plugin = ctx.plugin(flows, config)
   await plugin
-  return { ctx, plugin, flows: ctx.flows, canvasId, nodeId, nodeType, events, create, cancel, settle, input, database, derive, importStream }
+  return {
+    ctx, plugin, flows: ctx.flows, canvasId, nodeId, nodeType, events, create, cancel, settle, input, database,
+    derive, importStream, capabilities,
+  }
 }
 
 describe('Host single-node service', () => {
@@ -291,8 +294,10 @@ it('streams only the requested canvas in commit order and releases an idle subsc
   expect((await idle).done).toBe(true)
 })
 
-async function setupGroup(members: readonly string[], edges: readonly (readonly [string, string])[], groupConcurrency = 2) {
-  const fixture = await setup({ versions: [] }, 'image', { groupConcurrency })
+async function setupGroup(
+  members: readonly string[], edges: readonly (readonly [string, string])[], groupConcurrency = 2, kind: 'image' | 'video' = 'image',
+) {
+  const fixture = await setup({ versions: [] }, kind, { groupConcurrency })
   const { ctx, canvasId, create, settle } = fixture
   const groupId = newNodeId()
   const nodes = new Map(members.map(label => [label, newNodeId()]))
@@ -308,14 +313,16 @@ async function setupGroup(members: readonly string[], edges: readonly (readonly 
   const generators = [...nodes].map(([prompt, nodeId]): CanvasNode => ({
     id: nodeId, createdBy: 'person', frame: { ...frame, parentId: groupId },
     data: {
-      nodeType: 'image_generation', title: prompt, prompt, model, params: {},
+      nodeType: fixture.nodeType, title: prompt, prompt, model, params: {},
       mediaSlots: {}, mediaView: { versions: [] },
     },
   }))
   ctx.canvasYjs.transact(canvasId, origin, [group, ...generators].map(node => ({ kind: 'write_node', node })))
   if (edges.length) {
     ctx.canvas.apply(canvasId, edges.map(([source, target]) => ({
-      op: 'connect', edge: { kind: 'media', source: id(source), target: id(target), targetSlot: 'inputImages' },
+      op: 'connect', edge: kind === 'video'
+        ? { kind: 'continuation', source: id(source), target: id(target) }
+        : { kind: 'media', source: id(source), target: id(target), targetSlot: 'inputImages' },
     })), origin)
   }
 
@@ -528,4 +535,110 @@ it('does not submit an unbound reservation after cancellation survives a restart
   await ctx.plugin(flows)
   expect(ctx.flows.status(id).status).toBe('cancelled')
   expect(create).not.toHaveBeenCalled()
+})
+
+function shots() {
+  return setupGroup(['A', 'B', 'C'], [['A', 'B'], ['B', 'C']], 2, 'video')
+}
+
+it('derives and imports each predecessor’s tail before submitting the next of three shots', async () => {
+  const { ctx, canvasId, id, create, runGroup, submitted, succeed, derive, importStream } = await shots()
+  const frames = [newMediaObjectId(), newMediaObjectId()]
+  const pngs = [Buffer.from('tail A'), Buffer.from('tail B')]
+  const imported: Uint8Array[] = []
+  derive.mockResolvedValueOnce({ bytes: pngs[0] }).mockResolvedValueOnce({ bytes: pngs[1] })
+  importStream.mockImplementation(async (stream: ReadableStream<Uint8Array>) => {
+    const imageId = frames[imported.length]
+    for await (const chunk of stream) imported.push(chunk)
+    return { id: imageId }
+  })
+  const run = runGroup()
+  expect(submitted()).toEqual(['A'])
+  expect(derive).not.toHaveBeenCalled()
+  const first = succeed('A')
+  await vi.waitFor(() => expect(submitted()).toEqual(['A', 'B']))
+  const second = succeed('B')
+  await vi.waitFor(() => expect(submitted()).toEqual(['A', 'B', 'C']))
+  const third = succeed('C')
+  expect(derive.mock.calls).toEqual([first, second].map(mediaId => [mediaId, { kind: 'tail_frame' }, expect.any(AbortSignal)]))
+  expect(imported).toEqual(pngs)
+  expect(importStream).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ purpose: 'derived', mimeHint: 'image/png' }))
+  expect(create.mock.calls.map(([request]) => request.draft.media)).toEqual([
+    [], ...frames.map(mediaObjectId => [{ mediaObjectId, kind: 'image', role: 'first_frame' }]),
+  ])
+  expect(ctx.flows.status(run.id).status).toBe('succeeded')
+  expect(ctx.flows.effectiveOutput(canvasId, id('C'))).toEqual([third])
+})
+
+it('continues a selected video in a batch and follows the first latest video after clearing selection', async () => {
+  const { ctx, canvasId, id, task, settle, derive, importStream } = await shots()
+  const nodeId = id('A')
+  ctx.flows.run(canvasId, { nodeId }, origin)
+  const taskId = task('A').id
+  const videos = [newMediaObjectId(), newMediaObjectId()]
+  settle(taskId, 'succeeded', videos.map((mediaId, ordinal) => ({ ordinal, mediaId, role: 'output', slot: 'main' })))
+  const image = newMediaObjectId()
+  derive.mockResolvedValue({ bytes: Buffer.from('png') })
+  importStream.mockResolvedValue({ id: image })
+  ctx.flows.selectOutput(canvasId, nodeId, { taskId, index: 1 }, origin)
+  const run = ctx.flows.run(canvasId, { nodeId: id('B') }, origin)
+  await vi.waitFor(() => expect(ctx.flows.status(run.id).nodes[0]?.genTaskId).toBeDefined())
+  ctx.flows.selectOutput(canvasId, nodeId, null, origin)
+  await expect(flows.resolveNodeMediaInputs(ctx, ctx.canvas.read(canvasId), id('B'))).resolves.toEqual([
+    { kind: 'image', role: 'first_frame', mediaObjectId: image },
+  ])
+  expect(derive.mock.calls.map(([video]) => video)).toEqual([videos[1], videos[0]])
+})
+
+it('rejects missing outputs and unsupported or over-limit first frames before derivation or submission', async () => {
+  const { ctx, canvasId, id, capabilities, derive, submitted, succeed } = await shots()
+  const run = () => ctx.flows.run(canvasId, { nodeId: id('B') }, origin)
+  expect(run).toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
+  ctx.flows.run(canvasId, { nodeId: id('A') }, origin)
+  succeed('A')
+  capabilities.supportsFirstFrame = false
+  expect(run).toThrow(expect.objectContaining({ code: 'HUA_FLOW_INPUT_UNSUPPORTED' }))
+  capabilities.supportsFirstFrame = true
+  capabilities.maxInputImages = 0
+  expect(run).toThrow(expect.objectContaining({ code: 'HUA_FLOW_INPUT_LIMIT' }))
+  expect(derive).not.toHaveBeenCalled()
+  expect(submitted()).toEqual(['A'])
+})
+
+it.each(['derive', 'import'] as const)('fails a continuation on %s error and skips its descendants', async stage => {
+  const { ctx, runGroup, derive, importStream, submitted, succeed, events } = await shots()
+  const error = new Error('private media path')
+  if (stage === 'derive') derive.mockRejectedValue(error)
+  else {
+    derive.mockResolvedValue({ bytes: Buffer.from('png') })
+    importStream.mockRejectedValue(error)
+  }
+  const run = runGroup()
+  succeed('A')
+  await vi.waitFor(() => expect(ctx.flows.status(run.id)).toMatchObject({
+    status: 'failed', nodes: [
+      { status: 'succeeded' },
+      { status: 'failed', errorCode: 'HUA_FLOW_TAIL_FRAME_FAILED' },
+      { status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
+    ],
+  }))
+  expect(submitted()).toEqual(['A'])
+  expect(JSON.stringify(events)).not.toContain(error.message)
+})
+
+it('cancels a pending tail frame and ignores a late result before task creation', async () => {
+  const { ctx, runGroup, derive, importStream, submitted, succeed, cancel } = await shots()
+  const tail = Promise.withResolvers<{ bytes: Buffer }>()
+  derive.mockReturnValue(tail.promise)
+  const run = runGroup()
+  succeed('A')
+  expect(derive).toHaveBeenCalledOnce()
+  await ctx.flows.cancel(run.id)
+  expect(derive.mock.calls[0]?.[2].aborted).toBe(true)
+  tail.resolve({ bytes: Buffer.from('late') })
+  await tail.promise
+  expect(ctx.flows.status(run.id).status).toBe('cancelled')
+  expect(cancel).not.toHaveBeenCalled()
+  expect(importStream).not.toHaveBeenCalled()
+  expect(submitted()).toEqual(['A'])
 })
