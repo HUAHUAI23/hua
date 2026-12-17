@@ -70,10 +70,11 @@ async function setup(model = route.model) {
   const get = vi.spyOn(ctx.mediaStore, 'get')
   const open = vi.spyOn(ctx.mediaStore, 'open')
   const save = vi.spyOn(ctx.attachments, 'saveImages')
+  const derive = vi.spyOn(ctx.mediaDerive, 'derive')
   const invoke = (args: object) => executeModelToolFixture(ctx, {
     name: 'media_view', callId, arguments: args, agent, signal: new AbortController().signal,
   })
-  return { ctx, adapter, agent, registration, home, get, open, save, invoke }
+  return { ctx, adapter, agent, registration, home, get, open, save, derive, invoke }
 }
 
 it('persists the image before tool/result and projects the reopened attachment into a pi-ai tool result', async () => {
@@ -158,7 +159,7 @@ it('rejects text-only models before media access', async () => {
   expect(save).not.toHaveBeenCalled()
 })
 
-it.each([{ mediaId: 'invalid' }, { mediaId: missingId, frameTimesMs: [0] }])('rejects invalid image arguments %o', async args => {
+it.each([{ mediaId: 'invalid' }, { mediaId: missingId, path: '/private/video' }])('rejects invalid media arguments %o', async args => {
   const { invoke, get } = await setup()
   expect(await invoke(args)).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_INVALID_ARGS' } } })
   expect(get).not.toHaveBeenCalled()
@@ -170,4 +171,75 @@ it('keeps host failure details out of the tool response', async () => {
   const result = await invoke({ mediaId: missingId })
   expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_UNAVAILABLE' } } })
   expect(JSON.stringify(result)).not.toContain('private/path.png')
+})
+
+async function importVideo(ctx: Context, home: string) {
+  const file = join(home, 'original.mp4')
+  ctx.provide('ffmpeg', {
+    resolve: () => ({ ffmpeg: '/ffmpeg', ffprobe: '/ffprobe', version: 'test' }),
+    async probe() {
+      return { format: { format_name: 'mp4', duration: '2' }, streams: [{ codec_type: 'video', width: 64, height: 32 }] }
+    },
+    async run(args) {
+      const output = args.at(-1)
+      assert.isDefined(output)
+      const background = args[args.indexOf('-ss') + 1] === '0.000' ? 'red' : 'blue'
+      await sharp({ create: { width: 64, height: 32, channels: 3, background } }).png().toFile(output)
+      return ''
+    },
+  })
+  await writeFile(file, Buffer.from('0000ftypmp42video'))
+  return ctx.mediaStore.importFile(file, { purpose: 'compose_output' })
+}
+
+it('rejects missing, empty, fractional and out-of-range times before decoding', async () => {
+  const { ctx, home, invoke, derive, save } = await setup()
+  const { id: mediaId } = await importVideo(ctx, home)
+  for (const frameTimesMs of [undefined, [], [-1], [0.5], [0, 2000], [2001]]) {
+    expect(await invoke({ mediaId, frameTimesMs })).toMatchObject({
+      isError: true, error: { info: { code: 'HUA_MEDIA_INVALID_ARGS' } },
+    })
+  }
+  const frameTimesMs = Array.from({ length: ctx.attachments.imageLimits.maxImagesPerMessage + 1 }, () => 0)
+  expect(await invoke({ mediaId, frameTimesMs })).toMatchObject({
+    isError: true, error: { info: { code: 'TOO_MANY_IMAGES' } },
+  })
+  expect(derive).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('rejects frame selection on a still image before reading its bytes', async () => {
+  const { ctx, home, invoke, open, derive, save } = await setup()
+  const file = join(home, 'still.png')
+  await sharp({ create: { width: 23, height: 17, channels: 3, background: 'red' } }).png().toFile(file)
+  const { id: mediaId } = await ctx.mediaStore.importFile(file, { purpose: 'upload' })
+  expect(await invoke({ mediaId, frameTimesMs: [0] })).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_MEDIA_INVALID_ARGS' } },
+  })
+  expect(open).not.toHaveBeenCalled()
+  expect(derive).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('honors a Host denial for an existing video before accessing MED', async () => {
+  const { ctx, home, invoke, get, derive, save } = await setup()
+  const { id: mediaId } = await importVideo(ctx, home)
+  get.mockClear()
+  ctx.on('tools/pre-execute', async () => ({ kind: 'deny' as const, reason: 'Video access denied' }))
+  expect(await invoke({ mediaId, frameTimesMs: [0] })).toMatchObject({
+    isError: true, error: { message: 'Video access denied' },
+  })
+  expect(get).not.toHaveBeenCalled()
+  expect(derive).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('does not publish images or expose paths when MED refuses frame access', async () => {
+  const { ctx, home, invoke, derive, save } = await setup()
+  const { id: mediaId } = await importVideo(ctx, home)
+  derive.mockRejectedValueOnce(new Error('EACCES: /private/video.mp4'))
+  const result = await invoke({ mediaId, frameTimesMs: [0, 1000] })
+  expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_UNAVAILABLE' } } })
+  expect(JSON.stringify(result)).not.toContain('/private')
+  expect(save).not.toHaveBeenCalled()
 })
