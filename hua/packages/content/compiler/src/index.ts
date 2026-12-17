@@ -3,6 +3,7 @@ import { durationKeys, readDuration, stripMarks, type ShotDuration } from './set
 
 export type { ShotDuration } from './settings.ts'
 export * from './envelope.ts'
+export * from './references.ts'
 
 /** One independently readable shot extracted from storyboard text. */
 export interface CompiledShotText {

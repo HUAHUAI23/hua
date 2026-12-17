@@ -10,6 +10,10 @@
     },
     "./package.json": "./package.json"
   },
+  "dependencies": {
+    "@hua/contracts": "workspace:~",
+    "@hua/story-assets": "workspace:~"
+  },
   "files": [
     "lib/index.js",
     "lib/types/**/*.js",

@@ -3114,7 +3114,14 @@ importers:
         specifier: workspace:~
         version: link:../../../../packages/llm/llm-pi-ai
 
-  hua/packages/content/compiler: {}
+  hua/packages/content/compiler:
+    dependencies:
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../story-assets
 
   hua/packages/content/documents:
     dependencies:
