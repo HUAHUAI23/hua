@@ -10,6 +10,7 @@ import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
 import { checkSelection, effectiveOutput, planNodeMediaInputs } from './media.ts'
 import { dependencyLookup, type Dependencies } from './dependencies.ts'
+import { trackFreshness } from './freshness.ts'
 import { planGroup } from './graph.ts'
 import { FlowStore } from './store.ts'
 
@@ -83,12 +84,13 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     deriving.clear()
   }, 'flows tail frames')
 
-  function publish(id: FlowRunId): void {
-    ctx.emit('hua/canvas/run-state', store.status(id))
-  }
+  const { status, nodeState, publish, refresh, observe } = trackFreshness(ctx, store)
 
   function finish(...args: Parameters<FlowStore['finish']>): void {
-    if (store.finish(...args)) publish(args[0].id)
+    if (!store.finish(...args)) return
+    const [run, , outcome] = args
+    if (outcome === 'succeeded') refresh(ctx.canvas.read(run.canvasId), run.id)
+    else publish(run.id)
   }
 
   function settle(run: FlowRunView, member: NodeRunState, task: GenTask): void {
@@ -238,13 +240,13 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         const id = store.start(canvasId, origin, target)
         submit(store.status(id), nodeId, input)
         if (typeof input === 'function') publish(id)
-        return store.status(id)
+        return status(id)
       }
       const plan = planGroup(snapshot, target.groupId)
       const id = store.start(canvasId, origin, { ...target, plan })
       publish(id)
       pump(id)
-      return store.status(id)
+      return status(id)
     },
 
     async cancel(id) {
@@ -274,19 +276,22 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       return cancellation
     },
 
-    status: id => store.status(id),
-    nodeState: (canvas, node) => store.latest(canvas, node),
+    status,
+    nodeState,
     effectiveOutput(canvasId, nodeId) {
       const data = ctx.canvas.read(canvasId).nodes.find(node => node.id === nodeId)?.data
       return effectiveOutput(data && 'mediaView' in data ? data.mediaView : undefined)
     },
     selectOutput(canvasId, nodeId, selected, origin) {
-      const data = ctx.canvas.read(canvasId).nodes.find(node => node.id === nodeId)?.data
+      const snapshot = ctx.canvas.read(canvasId)
+      const data = snapshot.nodes.find(node => node.id === nodeId)?.data
       if (!data || !('mediaView' in data)) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       checkSelection(data.mediaView, selected)
+      observe(snapshot)
       ctx.canvas.apply(canvasId, [{
         op: 'update_node', nodeId, patch: { nodeType: data.nodeType, selectedOutput: selected },
       }], origin)
+      refresh(ctx.canvas.read(canvasId))
     },
   }
   ctx.provide('flows', flows)

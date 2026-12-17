@@ -327,7 +327,7 @@ async function setupGroup(
   }
 
   function task(label: string): GenTask {
-    const result = create.mock.results.find(({ type, value }) => type === 'return' && value.origin.nodeId === id(label))
+    const result = create.mock.results.findLast(({ type, value }) => type === 'return' && value.origin.nodeId === id(label))
     if (!result || result.type !== 'return') throw new Error('Member was not submitted')
     return result.value
   }
@@ -652,4 +652,95 @@ it('cancels a pending tail frame and ignores a late result before task creation'
   expect(cancel).not.toHaveBeenCalled()
   expect(importStream).not.toHaveBeenCalled()
   expect(submitted()).toEqual(['A'])
+})
+
+it('propagates media changes once per run, clears on reselection and retains the baseline on failed retry', async () => {
+  const { ctx, canvasId, id, task, settle, succeed, runGroup, events } =
+    await setupGroup(['A', 'B', 'C', 'D'], [['A', 'B'], ['B', 'C']])
+  const run = runGroup()
+  const initial = { taskId: task('A').id, index: 0 }
+  for (const label of ['A', 'B', 'C', 'D']) succeed(label)
+  const stale = (label: string) => ctx.flows.nodeState(canvasId, id(label))?.stale
+  const rerun = (label: string) => ctx.flows.run(canvasId, { nodeId: id(label) }, origin)
+  const select = (selected: typeof initial | null) => ctx.flows.selectOutput(canvasId, id('A'), selected, origin)
+  select(initial)
+  const next = rerun('A')
+  events.length = 0
+  succeed('A')
+  expect(events.map(event => event.id)).toEqual([next.id])
+  expect(stale('B')).toBe(false)
+
+  events.length = 0
+  select(null)
+  expect(events.map(event => event.id)).toEqual([run.id])
+  expect(events[0]?.nodes.filter(node => node.stale).map(node => node.nodeId)).toEqual([id('B'), id('C')])
+  expect(['A', 'B', 'C', 'D'].map(stale)).toEqual([false, true, true, false])
+  select(initial)
+  expect(events).toHaveLength(2)
+  expect(events[1]?.nodes.every(node => node.stale === false)).toBe(true)
+  select(initial)
+  expect(events).toHaveLength(2)
+
+  select(null)
+  rerun('B')
+  expect(stale('B')).toBe(true)
+  settle(task('B').id, 'failed')
+  expect(stale('B')).toBe(true)
+  rerun('B')
+  succeed('B')
+  expect(stale('B')).toBe(false)
+  expect(stale('C')).toBe(true)
+  rerun('C')
+  succeed('C')
+  expect(stale('C')).toBe(false)
+  rerun('B')
+  succeed('B')
+  expect(stale('C')).toBe(true)
+})
+
+it('restores successful inputs after reload and observes direct canvas edits without duplicate flow events', async () => {
+  const { ctx, canvasId, id, task, succeed, plugin, runGroup, events } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  const selectedOutput = { taskId: task('A').id, index: 0 }
+  succeed('A')
+  succeed('B')
+  ctx.flows.run(canvasId, { nodeId: id('A') }, origin)
+  succeed('A')
+  expect(ctx.flows.nodeState(canvasId, id('B'))?.stale).toBe(true)
+  await plugin.dispose()
+  await ctx.plugin(flows)
+  expect(ctx.flows.status(run.id).nodes[1]?.stale).toBe(true)
+  events.length = 0
+  ctx.canvas.apply(canvasId, [{
+    op: 'update_node', nodeId: id('A'), patch: { nodeType: 'image_generation', selectedOutput },
+  }], origin)
+  await vi.waitFor(() => { expect(events).toHaveLength(1) })
+  expect(events[0]).toMatchObject({ id: run.id, nodes: [{ stale: false }, { stale: false }] })
+})
+
+it('compares continuation videos captured before derivation and reports the person’s second-shot choice to facts', async () => {
+  const { ctx, canvasId, id, task, settle, succeed, runGroup, derive, importStream, events } = await shots()
+  derive.mockResolvedValue({ bytes: Buffer.from('tail') })
+  importStream.mockResolvedValue({ id: newMediaObjectId() })
+  const run = runGroup()
+  succeed('A')
+  await vi.waitFor(() => { expect(task('B')).toBeDefined() })
+  const taskId = task('B').id
+  const videos = [newMediaObjectId(), newMediaObjectId()]
+  settle(taskId, 'succeeded', videos.map((mediaId, ordinal) => ({ ordinal, mediaId, role: 'output', slot: 'main' })))
+  const select = (index: number) => ctx.flows.selectOutput(canvasId, id('B'), { taskId, index }, origin)
+  const before = ctx.canvas.read(canvasId).seq
+  select(1)
+  await vi.waitFor(() => { expect(task('C')).toBeDefined() })
+  succeed('C')
+  expect(ctx.flows.status(run.id).nodes[2]).toMatchObject({ status: 'succeeded', stale: true })
+  expect(ctx.canvas.describeChanges(canvasId, before, { excludeOrigin: 'agent' })).toContainEqual({
+    seq: before + 1, nodeId: id('B'), origin, kind: 'output_selected', field: 'mediaView',
+    summary: `Task ${taskId}, output 2`,
+  })
+  events.length = 0
+  select(0)
+  select(1)
+  expect(events.map(event => event.nodes[2]?.stale)).toEqual([false, true])
+  expect(ctx.flows.nodeState(canvasId, id('B'))?.stale).toBe(false)
 })

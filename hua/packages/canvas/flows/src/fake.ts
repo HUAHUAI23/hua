@@ -81,7 +81,7 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
         status: 'running', createdAt: now, updatedAt: now,
       }
       const nodes = members.map((nodeId): NodeRunState => ({
-        runId: id, nodeId, status: 'running', createdAt: now, updatedAt: now, startedAt: now,
+        runId: id, nodeId, status: 'running', stale: false, createdAt: now, updatedAt: now, startedAt: now,
       }))
       for (const nodeId of members) latest.set(`${canvasId}:${nodeId}`, id)
       publish({ ...run, nodes })

@@ -68,6 +68,8 @@ export interface NodeRunState {
   readonly runId: FlowRunId
   readonly nodeId: NodeId
   readonly status: NodeRunStatus
+  /** Live freshness of the node's last success, independent of this attempt's execution status. */
+  readonly stale?: boolean
   readonly genTaskId?: GenTaskId
   readonly errorCode?: FlowErrorCode
   /** Safe diagnostic summary without provider payloads or credentials. */
@@ -136,7 +138,7 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * A run was created or its state changed after a successful commit.
+     * A run was created, its execution changed, or a member’s output freshness changed.
      * @mode emit
      * @param view - committed snapshot including member states.
      */
