@@ -110,8 +110,11 @@ it('loads only versioned director guides and stops when the skill tool is restri
     arguments: { name: 'director-board' }, signal: new AbortController().signal,
   })
   expect(restricted.isError).toBe(true)
-  const downstream = vi.fn()
-  if (!restricted.isError) downstream()
+  const downstream = vi.fn(() => executeModelToolFixture(ctx, {
+    agent: director, name: 'canvas_read', callId: ToolCallId('restricted-downstream'),
+    arguments: {}, signal: new AbortController().signal,
+  }))
+  if (!restricted.isError) await downstream()
   expect(downstream).not.toHaveBeenCalled()
   await expect(ctx.skills.get('director-board', { scope: director })).resolves.toMatchObject({
     metadata: { version: 'director-board/v1' },
@@ -149,6 +152,8 @@ it('rebuilds recorded guide history without loading a replacement body', async (
     name: 'director-board', description: 'replacement', invocation: { modelInvocable: true, userInvocable: false },
     source: 'bundled', provider: 'replacement', content: '# director-board/v2', metadata: { version: 'director-board/v2' },
   }))
+  await expect(ctx.skills.get('director-board', { scope: director })).resolves.toMatchObject({ metadata: { version: 'director-board/v2' } })
+  replacement.mockClear()
   const seed = structuredClone(events)
   const data = await ctx.sessionData.create(SessionId('director-history-restored'), { agentPreset: directorId }, { seed })
   const restored = await ctx.agents.createFromData(data, {
