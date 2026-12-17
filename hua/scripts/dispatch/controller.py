@@ -14,6 +14,7 @@ from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
                     next_stage, priority, ready, retry)
 from rebase import behind_main, compare_main, needs_rebase
+from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
 HEALTH = STATE / "health.json"
@@ -426,7 +427,20 @@ def maintenance(only=None):
     for line in run(HERE.parent / "b0-pending.sh").splitlines():
         key, _, text = line.partition(" ")
         alert(key, text)
-    today = dt.datetime.now(dt.UTC).date().isoformat()
+    now = dt.datetime.now(dt.UTC)
+    beijing = now.astimezone(BEIJING)
+    updates = [("overview-hour", now.isoformat(timespec="hours"), "--project")]
+    if beijing.hour >= 9:
+        updates.append(("status-date", beijing.date().isoformat(), "--status"))
+    for marker, period, option in updates:
+        if read(STATE / marker, "") == period:
+            continue
+        try:
+            print(run(HERE.parent / "progress-report.sh", option, timeout=240))
+            save(STATE / marker, period)
+        except (OSError, subprocess.SubprocessError):
+            traceback.print_exc()
+    today = now.date().isoformat()
     if read(STATE / "reported", "") != today:
         print(run(HERE.parent / "progress-report.sh", timeout=240))
         print(run(HERE.parent / "sync-plan.py", timeout=300))

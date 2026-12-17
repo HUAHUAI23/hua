@@ -129,5 +129,78 @@ class FixSlot(unittest.TestCase):
         self.assertIn("e10/TEST-1", self.job["reason"])
 
 
+class OverviewSchedule(unittest.TestCase):
+    @patch("controller.traceback.print_exc")
+    @patch("controller.run")
+    @patch("controller.dt")
+    def test_retry_project_independently_of_daily_report(self, clock, run, log):
+        import datetime as dt
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from controller import maintenance
+
+        calls = []
+
+        def execute(path, *args, **kwargs):
+            calls.append((path.name, *args))
+            if args == ("--project",) and calls.count((path.name, *args)) == 1:
+                raise OSError("project unavailable")
+            return ""
+
+        run.side_effect = execute
+        now = dt.datetime(2026, 12, 17, 10, tzinfo=dt.UTC)
+        clock.datetime.now.return_value = now
+        with TemporaryDirectory() as directory, patch("controller.STATE", Path(directory)):
+            maintenance()
+            log.assert_called_once()
+            self.assertFalse((Path(directory) / "overview-hour").exists())
+            self.assertTrue((Path(directory) / "reported").exists())
+            maintenance()
+            maintenance()
+            self.assertEqual(calls.count(("progress-report.sh", "--project")), 2)
+            clock.datetime.now.return_value = now + dt.timedelta(hours=1)
+            maintenance()
+        self.assertEqual(calls.count(("progress-report.sh", "--project")), 3)
+        self.assertEqual(calls.count(("progress-report.sh",)), 1)
+        self.assertEqual(calls.count(("sync-plan.py",)), 1)
+
+    @patch("controller.traceback.print_exc")
+    @patch("controller.run")
+    @patch("controller.dt")
+    def test_status_after_nine_beijing_retries_until_success(self, clock, run, log):
+        import datetime as dt
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from controller import maintenance
+
+        attempts = []
+
+        def execute(path, *args, **kwargs):
+            if args == ("--status",):
+                attempts.append(path.name)
+                if len(attempts) == 1:
+                    raise OSError("status unavailable")
+            return ""
+
+        run.side_effect = execute
+        nine = dt.datetime(2026, 12, 17, 1, tzinfo=dt.UTC)
+        with TemporaryDirectory() as directory, patch("controller.STATE", Path(directory)):
+            clock.datetime.now.return_value = nine - dt.timedelta(seconds=1)
+            maintenance()
+            self.assertFalse(attempts)
+            clock.datetime.now.return_value = nine
+            maintenance()
+            log.assert_called_once()
+            self.assertEqual(len(attempts), 1)
+            maintenance()
+            maintenance()
+            self.assertEqual(attempts, ["progress-report.sh"] * 2)
+            clock.datetime.now.return_value = nine + dt.timedelta(days=1)
+            maintenance()
+            self.assertEqual(len(attempts), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

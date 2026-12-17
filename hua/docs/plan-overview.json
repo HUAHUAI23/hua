@@ -1,4 +1,5 @@
 {
+  "status": "ON_TRACK",
   "overall": "约 35%",
   "milestones": {
     "M0": { "name": "地基", "eta": "已验收" },

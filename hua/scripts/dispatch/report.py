@@ -1,14 +1,16 @@
-"""根据 GitHub 实际进度与任务用量更新同一张置顶 Issue。"""
+"""生成计划表工程总览与置顶 Issue 日报。"""
 
 import argparse
 from collections import Counter
 import csv
 import datetime as dt
-import math
 import subprocess
 
-from common import POOLS, TASKS, gh, run
+from common import HERE, POOLS, STATE, TASKS, gh, read, run
+from policy import limits
 
+BEIJING = dt.timezone(dt.timedelta(hours=8))
+STATUS_TEXT = {"ON_TRACK": "按计划推进", "AT_RISK": "存在风险", "OFF_TRACK": "偏离计划"}
 TITLE = "进度总表"
 
 
@@ -41,26 +43,97 @@ def pages(endpoint):
             for i in page]
 
 
-def report(today):
-    milestones = pages("milestones?state=all&per_page=100")
-    issues = pages("issues?state=all&per_page=100")
-    lines = [f"更新于 {today}（UTC） · [查看里程碑时间线](https://github.com/users/HUAHUAI23/projects/1/views/4)",
-             "", "## 里程碑", "", "| 阶段 | 完成 | 目标日期 | 预计完成 |", "|---|---|---|---|"]
-    since = (today - dt.timedelta(days=6)).isoformat()
-    for m in sorted(milestones, key=lambda m: m["title"]):
-        remaining, done = m["open_issues"], m["closed_issues"]
-        total = remaining + done
-        recent = sum(1 for i in issues if (i["milestone"] or {}).get("number") == m["number"]
-                     and i["closed_at"] and i["closed_at"][:10] >= since)
-        completion = f"{done}/{total}（{done / total:.0%}）" if total else "尚无任务"
-        forecast = "样本不足"
-        if not remaining:
-            forecast = "已完成" if total else "待排期"
-        elif recent:
-            forecast = today + dt.timedelta(days=math.ceil(7 * remaining / recent))
-        lines.append(f"| {m['title']} | {completion} | {(m['due_on'] or '未设置')[:10]} | {forecast} |")
-    lines += ["", "预计日期按最近七个自然日关闭的 Issue 和 PR 数量推算，未计入尚未拆分的任务。",
-              "", "## 今天合并", ""]
+def progress_rows(plan, milestones):
+    by_title = {m["title"]: m for m in milestones}
+    for key, info in plan["milestones"].items():
+        m = by_title[key]
+        done = m["closed_issues"]
+        total = done + m["open_issues"]
+        yield key, info, m, done, total
+
+
+def recent_merges(now, issues):
+    for issue in issues:
+        stamp = issue.get("pull_request", {}).get("merged_at")
+        if stamp and now - dt.timedelta(hours=24) <= dt.datetime.fromisoformat(stamp) <= now:
+            yield issue
+
+
+def status_body(now, plan, milestones, issues):
+    lines = [f"**整体{plan['overall']} · {STATUS_TEXT[plan['status']]}**", "",
+             "| 里程碑 | 进度 | 预计完成 |", "|---|---|---|"]
+    for key, info, _, done, total in progress_rows(plan, milestones):
+        eta = info["eta"]
+        progress = f"{done / total:.0%}（{done} / {total}）" if total else "未拆分"
+        if eta == "已验收":
+            progress, eta = "✅ 已验收", "—"
+        lines.append(f"| {key} {info['name']} | {progress} | {eta} |")
+
+    merged = list(recent_merges(now, issues))
+    risks, decisions = [], []
+    for issue in issues:
+        if "pull_request" in issue or issue["state"] != "open":
+            continue
+        labels = {label["name"] for label in issue["labels"]}
+        item = f"#{issue['number']} {issue['title']}"
+        if "blocked" in labels:
+            risks.append(item)
+        if "owner-decision" in labels:
+            decisions.append(item)
+    merged.sort(key=lambda i: i["pull_request"]["merged_at"], reverse=True)
+    completed = "、".join(f"#{i['number']} {i['title']}" for i in merged[:5])
+    if len(merged) > 5:
+        completed = "最近 5 项：" + completed
+    lines += ["", f"**近 24 小时**：合并 {len(merged)} 个 PR。{completed}",
+              "", "**风险**：" + ("、".join(risks) or "暂无标记为受阻的任务。"),
+              "", "**需要你做的**：" + ("、".join(decisions) or "暂无。")]
+    return "\n".join(lines)
+
+
+def overview(now, plan, milestones, issues, pools):
+    beijing = now.astimezone(BEIJING)
+    lines = ["## 🎯 hua 工程总览", "", f"> 更新于 {beijing:%m-%d %H:%M}（北京时间）", "",
+             f"### 整体进度：{plan['overall']}", "",
+             "| 里程碑 | 进度 | 完成 / 总数 | 计划截止 | 预计完成 |", "|---|---|---|---|---|"]
+    summary = [f"整体{plan['overall']}"]
+    for key, info, m, done, total in progress_rows(plan, milestones):
+        progress, count = "未拆分", "—"
+        if total:
+            filled = round(10 * done / total)
+            bar = "█" * filled + "░" * (10 - filled)
+            progress, count = f"`{bar}` {done / total:.0%}", f"{done} / {total}"
+            if key in ("M1", "M2"):
+                name = info["name"].split("（")[0]
+                summary.append(f"{key} {name} {done / total:.0%}（预计 {info['eta'].removeprefix('约 ')}）")
+        due = m["due_on"][5:10] if m["due_on"] else "未设置"
+        lines.append(f"| **{key}** {info['name']} | {progress} | {count} | {due} | {info['eta']} |")
+
+    counts = Counter()
+    decisions = []
+    merged = sum(1 for _ in recent_merges(now, issues))
+    for issue in issues:
+        if "pull_request" not in issue and issue["state"] == "open":
+            labels = {label["name"] for label in issue["labels"]}
+            counts.update(labels)
+            if "owner-decision" in labels:
+                number = issue["number"]
+                decisions.append(f"- [#{number}](https://github.com/HUAHUAI23/hua/issues/{number}) {issue['title']}")
+
+    concurrency = "、".join(f"{pool} {pools[pool]}" for pool in POOLS)
+    lines += ["", "### 现在", f"- 近 24 小时合并 **{merged}** 个 PR",
+              f"- 审查中 **{counts['in-review']}** · 开发中 **{counts['in-progress']}** · "
+              f"排队待派 **{counts['ready']}** · 卡住 **{counts['blocked']}**",
+              f"- 工程师并发：{concurrency}", "", "### 需要你做的"]
+    lines += decisions or ["- 暂无待拍板事项"]
+    lines += ["", "### 怎么看", "- **里程碑** 视图列出各阶段的任务和状态",
+              "- **派活看板** 显示待派 → 开发中 → 审查中 → 完成",
+              "- [时间线](https://github.com/users/HUAHUAI23/projects/1/views/4) 显示各任务的计划起止日期",
+              "- 每日进度汇总见置顶 Issue [#116](https://github.com/HUAHUAI23/hua/issues/116)"]
+    return " · ".join(summary), "\n".join(lines)
+
+
+def report(today, body, issues):
+    lines = [body, "", f"## 今天合并（{today} UTC）", ""]
     lines += [f"- #{i['number']} {i['title']}" for i in issues
               if ((i.get("pull_request") or {}).get("merged_at") or "")[:10] == str(today)] or ["今天尚无合并。"]
     lines += ["", "## 卡住与待拍板", ""]
@@ -78,6 +151,39 @@ def report(today):
     else:
         lines += tokens([])
     return "\n".join(lines) + "\n"
+
+
+def publish_status(now, status, body):
+    query = """query {
+      user(login:"HUAHUAI23") { projectV2(number:1) {
+        id statusUpdates(first:1, orderBy:{field:CREATED_AT,direction:DESC}) { nodes { createdAt } }
+      } }
+    }"""
+    project = gh("api", "graphql", "-f", f"query={query}")["data"]["user"]["projectV2"]
+    latest = project["statusUpdates"]["nodes"]
+    if latest:
+        created = dt.datetime.fromisoformat(latest[0]["createdAt"])
+        if created.astimezone(BEIJING).date() == now.astimezone(BEIJING).date():
+            return
+    mutation = """mutation($id:ID!, $status:ProjectV2StatusUpdateStatus!, $body:String!) {
+      createProjectV2StatusUpdate(input:{projectId:$id, status:$status, body:$body,
+        startDate:"2026-12-14", targetDate:"2027-02-05"}) { statusUpdate { id } }
+    }"""
+    result = gh("api", "graphql", "-f", f"query={mutation}", "-f", f"id={project['id']}",
+                "-f", f"status={status}", "-f", f"body={body}")
+    if not result["data"]["createProjectV2StatusUpdate"]["statusUpdate"]["id"]:
+        raise ValueError("未收到项目状态更新 ID")
+
+
+def publish_project(summary, body):
+    project = gh("project", "view", "1", "--owner", "HUAHUAI23", "--format", "json")
+    mutation = """mutation($id:ID!, $summary:String!, $body:String!) {
+      updateProjectV2(input:{projectId:$id, shortDescription:$summary, readme:$body}) {
+        projectV2 { id }
+      }
+    }"""
+    gh("api", "graphql", "-f", f"query={mutation}", "-f", f"id={project['id']}",
+       "-f", f"summary={summary}", "-f", f"body={body}")
 
 
 def publish(body):
@@ -100,9 +206,30 @@ def publish(body):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--preview", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_true", help="发布计划表每日状态")
+    mode.add_argument("--project", action="store_true", help="更新计划表简介与 README")
     args = parser.parse_args()
-    body = report(dt.datetime.now(dt.UTC).date())
-    if args.preview:
-        print(body)
+    milestones = pages("milestones?state=all&per_page=100")
+    issues = pages("issues?state=all&per_page=100")
+    now = dt.datetime.now(dt.UTC)
+    plan = read(HERE.parents[1] / "docs/plan-overview.json")
+    if args.status:
+        body = status_body(now, plan, milestones, issues)
+        if args.preview:
+            print(body)
+        else:
+            publish_status(now, plan["status"], body)
     else:
-        publish(body)
+        pools = limits((STATE / "pools.conf").read_text())
+        summary, body = overview(now, plan, milestones, issues, pools)
+        if not args.project:
+            body = report(now.date(), body, issues)
+        if args.preview:
+            if args.project:
+                print(summary)
+            print(body)
+        elif args.project:
+            publish_project(summary, body)
+        else:
+            publish(body)
