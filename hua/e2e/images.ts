@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 
 /** Replay B3's Images HTTP recording without forwarding any request. */
-export async function replayImages(apiKey: string) {
+export async function replayImages(apiKey: string, beforeImage?: () => Promise<void>) {
   const requests: unknown[] = []
   const server = createServer((request, response) => {
     if (request.method !== recording.request.method || request.url !== recording.request.path) {
@@ -11,7 +11,7 @@ export async function replayImages(apiKey: string) {
     }
     const chunks: Buffer[] = []
     request.on('data', (chunk: Buffer) => chunks.push(chunk))
-    request.on('end', () => {
+    request.on('end', async () => {
       let result: keyof typeof recording.responses = 'unauthorized'
       if (request.headers.authorization === 'Bearer ' + apiKey) {
         try {
@@ -21,6 +21,7 @@ export async function replayImages(apiKey: string) {
           result = 'invalid'
         }
       }
+      if (result === 'success') await beforeImage?.()
       const { status, body } = recording.responses[result]
       response.writeHead(status, { 'content-type': 'application/json' }).end(body)
     })

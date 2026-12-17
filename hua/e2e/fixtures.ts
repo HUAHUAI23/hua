@@ -11,6 +11,11 @@ import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desk
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
 import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 
+interface ReplayOptions {
+  llm?: typeof startHuaMockLlmServer
+  beforeImage?: () => Promise<void>
+}
+
 const root = resolve(import.meta.dirname, '../..')
 const desktop = join(root, 'apps/desktop')
 const requireDesktop = createRequire(join(desktop, 'package.json'))
@@ -36,7 +41,7 @@ function project(home: string, electron: string) {
 }
 
 /** Only loopback providers and per-run dummy keys are available to the test profile. */
-export async function configureByok(home: string) {
+export async function configureByok(home: string, options: ReplayOptions = {}) {
   const patch = join(home, 'providers.yml')
   const llmPatch = await readFile(join(root, 'hua/profiles/hua/mock.patch.yml'), 'utf8')
   await writeFile(patch, llmPatch + `
@@ -53,8 +58,8 @@ export async function configureByok(home: string) {
 `)
 
   const apiKey = randomUUID()
-  const llm = await startHuaMockLlmServer({ apiKey, defaultReply: 'Hua mock reply' })
-  const image = await replayImages(apiKey).catch(async error => {
+  const llm = await (options.llm ?? startHuaMockLlmServer)({ apiKey, defaultReply: 'Hua mock reply' })
+  const image = await replayImages(apiKey, options.beforeImage).catch(async error => {
     await llm.close()
     throw error
   })
@@ -93,12 +98,12 @@ function workspace(page: Page, home: string, requests: unknown[]) {
 }
 
 /** Launch the real built Electron main, Host and renderer with independent profile and browser state. */
-export async function withApp(run: (app: ReturnType<typeof workspace>) => Promise<void>) {
+export async function withApp(run: (app: ReturnType<typeof workspace>) => Promise<void>, options: ReplayOptions = {}) {
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-'))
   try {
     const executablePath: string = requireDesktop('electron')
     const projectDir = project(home, executablePath)
-    const providers = await configureByok(home)
+    const providers = await configureByok(home, options)
     try {
       const userData = join(home, 'electron')
       const app = await _electron.launch({
