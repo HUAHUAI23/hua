@@ -1,5 +1,6 @@
 /** SQLite-backed document service with atomic versioned writes. */
 import type { Context } from '@deepseek-ai/cordis'
+import { notify } from './notify.ts'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
@@ -9,10 +10,6 @@ import {
   type DocumentKind, type Documents, type DocumentScope, type DocumentVersion, type DocumentVersionId,
   type DocumentVersionMeta, type DocumentView, type ReadDocumentOptions, type SaveDocumentOptions,
 } from './contract.ts'
-
-interface DocumentEventSink {
-  emit(version: DocumentVersion): void
-}
 
 function integer(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new DocumentError('HUA_DOC_STORAGE_FAILED')
@@ -105,11 +102,11 @@ function rowOrThrow(row: SqliteRow | undefined, error: 'HUA_DOC_NOT_FOUND' | 'HU
 /** Host service backed by the registered documents SQLite tables. */
 class DocumentsService implements Documents {
   readonly #database: HuaDb
-  readonly #events: DocumentEventSink
+  readonly #notify: (version: DocumentVersion) => void
 
-  constructor(database: HuaDb, events: DocumentEventSink) {
+  constructor(database: HuaDb, notifyUpdate: (version: DocumentVersion) => void) {
     this.#database = database
-    this.#events = events
+    this.#notify = notifyUpdate
   }
 
   create(scopeValue: DocumentScope, input: CreateDocumentInput): DocumentView {
@@ -128,7 +125,7 @@ class DocumentsService implements Documents {
       })
       return this.#readCreated(db, documentId, versionId)
     })
-    this.#events.emit(result.version)
+    this.#notify(result.version)
     return result.view
   }
 
@@ -172,7 +169,7 @@ class DocumentsService implements Documents {
       ), 'HUA_DOC_VERSION_NOT_FOUND'))
       return this.#appendInTransaction(db, current, options.author, source.content, source.basisRefs)
     })
-    this.#events.emit(result)
+    this.#notify(result)
     return result
   }
 
@@ -193,7 +190,7 @@ class DocumentsService implements Documents {
       const current = this.#current(db, documentId, expectedVersion)
       return this.#appendInTransaction(db, current, author, content, refs ?? current.basisRefs)
     })
-    this.#events.emit(result)
+    this.#notify(result)
     return result
   }
 
@@ -250,13 +247,6 @@ class DocumentsService implements Documents {
 /** Build the persistent service and event sink used by the Cordis plugin. */
 export function createDocumentsService(ctx: Context): Documents {
   const logger = ctx.logger('hua-documents')
-  return new DocumentsService(ctx.huaDb, {
-    emit: version => {
-      try {
-        ctx.emit('hua/documents/updated', version)
-      } catch (error) {
-        logger.warn('Document update listener failed after commit', { documentId: version.documentId, version: version.version, error })
-      }
-    },
-  })
+  const emit = (version: DocumentVersion) => ctx.emit('hua/documents/updated', version)
+  return new DocumentsService(ctx.huaDb, version => notify(version, emit, logger))
 }

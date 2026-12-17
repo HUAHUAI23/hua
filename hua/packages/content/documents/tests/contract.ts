@@ -1,4 +1,5 @@
 /** 内存和持久化服务共用的文档行为用例。 */
+import type { Context } from '@deepseek-ai/cordis'
 import { DocumentError, newDocumentId, type Documents } from '@hua/documents'
 import { isUuidV7, newCanvasId, newProjectId } from '@hua/ids'
 import { expect, it } from 'vitest'
@@ -140,4 +141,34 @@ export function documentsContract(setup: () => Documents | Promise<Documents>): 
     expect(docs.read(view.id).document.scope).toEqual(project)
     expect(docs.history(view.id).map(item => item.basisRefs[0]?.version)).toEqual([1, 1])
   })
+}
+
+/**
+ * @param ctx - 提供文档服务和更新日志的测试环境。
+ */
+export function checkListenerFailure(ctx: Context): void {
+  const docs = ctx.documents
+  const notifications: number[] = []
+  ctx.on('hua/documents/updated', version => {
+    notifications.push(version.version)
+    throw new Error('listener failed')
+  })
+  const created = docs.create(project, input)
+  const { id } = created
+  expect(docs.read(id)).toMatchObject({ document: created, version: 1, content: input.content })
+  const saved = docs.save(id, '第二版', write)
+  expect(saved).toMatchObject({ version: 2, content: '第二版' })
+  expect(docs.read(id)).toMatchObject(saved)
+  const restored = docs.restoreVersion(id, 1, { expectedVersion: 2, author: 'system' })
+  expect(restored).toMatchObject({ version: 3, content: input.content })
+  expect(docs.read(id)).toMatchObject(restored)
+  const conflict = expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 })
+  expect(() => docs.save(id, '冲突', write)).toThrow(conflict)
+  expect(() => docs.restoreVersion(id, 1, write)).toThrow(conflict)
+  expect(docs.history(id).map(item => item.version)).toEqual([3, 2, 1])
+  expect(notifications).toEqual([1, 2, 3])
+  const warnings = ctx.logger.buffer.filter(message => message.name === 'hua-documents' && message.type === 'warn')
+  expect(warnings.map(message => message.args[1])).toEqual([1, 2, 3].map(version => ({
+    documentId: id, version, error: expect.any(AggregateError),
+  })))
 }

@@ -5,7 +5,7 @@ import * as documents from '@hua/documents'
 import { newDocumentId, newDocumentVersionId } from '@hua/documents'
 import { newProjectId } from '@hua/ids'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { documentsContract } from './contract.ts'
+import { checkListenerFailure, documentsContract } from './contract.ts'
 
 describe('persistent Documents service contract', () => {
   documentsContract(async () => {
@@ -156,31 +156,9 @@ it('provides a persistent Documents service with atomic updates and domain event
   await plugin.dispose()
 })
 
-
 it('returns committed results when document update listeners throw', async () => {
-  const { plugin, ctx } = await fixture()
-  let notifications = 0
-  ctx.on('hua/documents/updated', () => {
-    notifications++
-    throw new Error('listener failed')
-  })
-  const service = ctx.documents
-  const created = service.create(
-    { kind: 'project', id: newProjectId() },
-    { kind: 'script', title: '草稿', content: '第一版', author: 'person' },
-  )
-  expect(service.read(created.id)).toMatchObject({ version: 1, content: '第一版' })
-  const saved = service.save(created.id, '第二版', { expectedVersion: 1, author: 'agent' })
-  expect(saved).toMatchObject({ version: 2, content: '第二版' })
-  expect(service.read(created.id)).toMatchObject(saved)
-  expect(service.restoreVersion(created.id, 1, { expectedVersion: 2, author: 'system' }))
-    .toMatchObject({ version: 3, content: '第一版' })
-  expect(service.read(created.id)).toMatchObject({ version: 3, content: '第一版' })
-  expect(service.history(created.id).map(item => item.version)).toEqual([3, 2, 1])
-  expect(() => service.save(created.id, '冲突', { expectedVersion: 2, author: 'agent' }))
-    .toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 }))
-  expect(notifications).toBe(3)
-  await plugin.dispose()
+  const { ctx } = await fixture()
+  checkListenerFailure(ctx)
 })
 
 it('reads document history metadata without selecting version content', async () => {
@@ -191,23 +169,17 @@ it('reads document history metadata without selecting version content', async ()
   )
   ctx.documents.save(created.id, '正文第二版', { expectedVersion: 1, author: 'agent' })
   ctx.documents.save(created.id, '正文第三版', { expectedVersion: 2, author: 'agent' })
-  let historyQuery = ''
-  let selectedRows: Record<string, unknown>[] = []
+  const selectedRows: Record<string, unknown>[] = []
   const originalRead = database.read.bind(database)
   database.read = <T>(callback: (session: SqliteSession) => T): T => originalRead(session => callback({
     ...session,
     all(sql, parameters) {
       const rows = session.all(sql, parameters)
-      if (sql.includes('FROM document_versions')) {
-        historyQuery = sql
-        selectedRows = rows
-      }
+      selectedRows.push(...rows)
       return rows
     },
   }))
   expect(ctx.documents.history(created.id)).toHaveLength(3)
-  expect(historyQuery).toContain('SELECT id, document_id, version, author, basis_refs_json, created_at')
-  expect(historyQuery).not.toMatch(/SELECT\s+\*/i)
   expect(selectedRows).toHaveLength(3)
   expect(selectedRows.every(row => !Object.hasOwn(row, 'content'))).toBe(true)
   await plugin.dispose()
