@@ -2312,6 +2312,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

@@ -5,6 +5,7 @@ import {
   type AssetVariant, type AssetView, type StoryAssets, type VariantInput,
 } from './contract.ts'
 import { buildAssetManifest } from './manifest.ts'
+import { selectAssetImage } from './image-selection.ts'
 
 const prefixes = { character: 'char', scene: 'scene', prop: 'prop' }
 
@@ -144,6 +145,23 @@ export function createFakeStoryAssets(): StoryAssets {
       records.set(asset.id, { ...asset, images })
       return { ...image }
     },
+    updateImage(imageId, input) {
+      const asset = [...records.values()].find(record => record.images.some(image => image.id === imageId))
+      const prior = asset?.images.find(image => image.id === imageId)
+      if (!asset || !prior) throw new AssetError('HUA_ASSET_NOT_FOUND')
+      const updated: AssetImage = {
+        ...prior,
+        ...(input.caption === undefined ? {} : { caption: input.caption }),
+        ...(input.isPrimary === undefined ? {} : { isPrimary: input.isPrimary }),
+      }
+      records.set(asset.id, {
+        ...asset,
+        images: asset.images.map(image => image.variantId === prior.variantId
+          ? { ...image, isPrimary: image.id === imageId ? updated.isPrimary : input.isPrimary ? false : image.isPrimary }
+          : image),
+      })
+      return { ...updated }
+    },
     removeImage(imageId) {
       const asset = [...records.values()].find(record => record.images.some(image => image.id === imageId))
       if (!asset) throw new AssetError('HUA_ASSET_NOT_FOUND')
@@ -152,8 +170,18 @@ export function createFakeStoryAssets(): StoryAssets {
     manifest(scope, opts) {
       return buildAssetManifest(select(scope, opts), opts?.includeImages)
     },
-    resolveRef(scope, ref) {
-      return buildAssetManifest(select(scope)).refs.get(ref.replace(/^@/, ''))
+    resolveRef(scope, ref, options) {
+      if (ref.startsWith('@@')) return undefined
+      const key = ref.replace(/^@/, '')
+      if (options) {
+        const asset = select(scope).find(record => record.refKey === key)
+        const image = asset && selectAssetImage(asset, options)
+        return image ? {
+          kind: 'image', assetId: image.assetId, variantId: image.variantId,
+          imageId: image.id, mediaId: image.mediaId,
+        } : undefined
+      }
+      return buildAssetManifest(select(scope)).refs.get(key)
     },
   }
 }

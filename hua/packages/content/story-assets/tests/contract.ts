@@ -125,6 +125,53 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
     expect(assets.resolveRef(project, '@@' + image.refKey)).toBeUndefined()
   })
 
+  it('selects an image by explicit variant, text state, episode binding, then default state', async () => {
+    const { assets, canvas, images: [baseMedia, wetMedia, formalMedia] } = await setup()
+    const asset = assets.upsert(canvas, {
+      ...character,
+      variants: [
+        { stateKey: 'wet', title: '雨天' },
+        { stateKey: 'formal', title: '正装' },
+        { stateKey: 'unpictured', title: '未绘制' },
+      ],
+    }, origin)
+    const variants = assets.get(asset.id).variants
+    const wet = variants.find(item => item.stateKey === 'wet')
+    const formal = variants.find(item => item.stateKey === 'formal')
+    const unpictured = variants.find(item => item.stateKey === 'unpictured')
+    if (!wet || !formal || !unpictured) throw new Error('Missing asset state')
+    const baseImage = assets.addImage(asset.defaultVariantId, baseMedia)
+    const wetImage = assets.addImage(wet.id, wetMedia)
+    const formalImage = assets.addImage(formal.id, formalMedia)
+    const selected = (text?: string, episodeVariantId?: typeof formal.id) =>
+      assets.resolveRef(canvas, asset.refKey, { text, episodeVariantId })
+
+    expect(selected(`@${wet.refKey} 正装`, formal.id)).toMatchObject({ imageId: wetImage.id })
+    expect(selected('雨天', formal.id)).toMatchObject({ imageId: wetImage.id })
+    expect(selected(undefined, formal.id)).toMatchObject({ imageId: formalImage.id })
+    expect(selected()).toMatchObject({ imageId: baseImage.id })
+    expect(selected(`@${unpictured.refKey} 雨天`, formal.id)).toMatchObject({ imageId: wetImage.id })
+  })
+
+  it('updates and removes image bindings without reusing their reference keys', async () => {
+    const { assets, canvas, images: [one, two, three] } = await setup()
+    const asset = assets.upsert(canvas, {
+      ...character, variants: [{ stateKey: 'wet', title: '雨天' }],
+    }, origin)
+    const wet = assets.get(asset.id).variants.find(item => item.stateKey === 'wet')
+    if (!wet) throw new Error('Missing wet state')
+    const first = assets.addImage(asset.defaultVariantId, one)
+    const second = assets.addImage(asset.defaultVariantId, two)
+    expect(assets.updateImage(second.id, { caption: '背面', isPrimary: true })).toMatchObject({
+      caption: '背面', isPrimary: true,
+    })
+    expect(assets.get(asset.id).images).toContainEqual({ ...first, isPrimary: false })
+    assets.removeImage(second.id)
+    expect(assets.resolveRef(canvas, second.refKey)).toBeUndefined()
+    const replacement = assets.addImage(wet.id, three)
+    expect(replacement.refKey).not.toBe(second.refKey)
+  })
+
   it('rejects invalid references, renames and partial state updates without changing any records', async () => {
     const { assets, canvas, images, voice } = await setup()
     expect(() => assets.get(newAssetId())).toThrow(AssetError)

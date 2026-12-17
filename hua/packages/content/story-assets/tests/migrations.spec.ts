@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { Config, HuaDatabase, openTestDatabase, type HuaDb, type SyncableRow } from '@hua/db'
 import { isUuidV7, newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
+import type { MediaStore } from '@hua/media-store'
 import * as assets from '@hua/story-assets'
 import { expect, it, onTestFinished } from 'vitest'
 
@@ -9,6 +10,11 @@ async function install(database: HuaDb) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   ctx.provide('huaDb', database)
+  ctx.provide('mediaStore', {
+    registerOwnerKind: () => () => undefined,
+    ref() {},
+    unref() {},
+  } as Pick<MediaStore, 'registerOwnerKind' | 'ref' | 'unref'> as MediaStore)
   const plugin = ctx.plugin(assets)
   await plugin
   return { plugin }
@@ -83,7 +89,8 @@ it('reopens the same schema and resumes revisions without replaying inserts', as
   expect(reopened.deviceId).toBe(database.deviceId)
   reopened.transaction(db => { db.writeSyncable('story_asset_images', { id: image.id, caption: '侧面' }) })
   reopened.read(db => {
-    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'story_assets'")).toEqual([{ version: 1 }])
+    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'story_assets' ORDER BY version"))
+      .toEqual([{ version: 1 }, { version: 2 }])
     expect(db.all('SELECT * FROM story_asset_images')).toEqual([expect.objectContaining({ ...image, rev: 2, caption: '侧面' })])
     expect(db.get('SELECT COUNT(*) AS total FROM cloud_outbox')).toEqual({ total: 4 })
   })
@@ -124,7 +131,13 @@ it('validates IDs, scope, reference namespaces and live uniqueness without recyc
   }
   expect(() => { write('story_assets', { ...asset, id: 'invalid' }) }).toThrow(/CHECK/)
   expect(() => { write('story_assets', { id: asset.id, scope_kind: 'global' }) }).toThrow(/CHECK/)
-  expect(() => { write('story_assets', { id: asset.id, ref_key: 'img_li' }) }).toThrow(/CHECK/)
+  expect(() => { write('story_assets', { id: asset.id, ref_key: 'img_li' }) }).toThrow(/invalid story asset ref key/)
+  expect(() => { write('story_assets', { ...asset, id: assets.newAssetId(), ref_key: 'char_bad!' }) })
+    .toThrow(/invalid story asset ref key/)
+  expect(() => { write('story_asset_variants', { ...variant, id: assets.newVariantId(), ref_key: 'var_bad-' }) })
+    .toThrow(/invalid story asset ref key/)
+  expect(() => { write('story_asset_images', { ...image, id: assets.newAssetImageId(), ref_key: 'img_bad--key' }) })
+    .toThrow(/invalid story asset ref key/)
   expect(() => { write('story_assets', { ...asset, id: assets.newAssetId(), ref_key: 'char_other' }) }).toThrow(/UNIQUE/)
   write('story_assets', { ...asset, id: assets.newAssetId(), scope_kind: 'project' })
   expect(() => { write('story_asset_variants', { ...variant, id: assets.newVariantId(), ref_key: 'var_other' }) }).toThrow(/UNIQUE/)
