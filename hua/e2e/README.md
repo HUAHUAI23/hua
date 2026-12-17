@@ -13,7 +13,7 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @h
 source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test draw-a-cat.electron.ts
 ```
 
-CI 接入：M1 演示脚本（`draw-a-cat.electron.ts`）已接入 `.github/workflows/hua-full-checks.yml`（随 `main` 推送及每日夜间定时任务执行，不阻塞 PR 快速 `hua-pr-checks` 流水线）；失败时会自动上传 `hua/e2e/.results` 截图与日志产物。
+CI 接入：全部 `@hua/e2e` 端到端用例（含「画一只猫」M1 演示脚本）已接入 `.github/workflows/hua-full-checks.yml`（随 `main` 推送及每日夜间定时任务执行，不阻塞 PR 快速 `hua-pr-checks` 流水线）；失败时会自动上传 `hua/e2e/.results` 截图与日志产物。
 
 Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web 产物。首次安装 Electron 时需要预先缓存对应版本的发行包。测试运行时不下载浏览器或创作运行时，也不使用真实模型密钥。截图写入 `hua/e2e/.results/`。
 

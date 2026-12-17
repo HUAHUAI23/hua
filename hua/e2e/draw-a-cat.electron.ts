@@ -177,6 +177,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       await expect(nodes).toHaveCount(0)
       await expect(agentCard.getByRole('status')).toContainText(/Already undone|已撤销/)
       await expect(undoButton).toBeDisabled()
+      // TODO(#443): CNV-REDO 补齐 Host/Remote/UI 重做能力后，在此补充「重做 → 节点恢复」断言。
       await page.screenshot({ path: test.info().outputPath('agent-undo.png') })
     }, { llm: catServer })
   })

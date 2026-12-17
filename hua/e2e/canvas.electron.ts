@@ -15,7 +15,7 @@ test('画布首条消息由本地模型回放', async () => {
   await withApp(async ({ openCanvas, chat, page }) => {
     await openCanvas()
     await chat('你好')
-    await expect(page.getByText('Hua mock reply', { exact: true })).toBeVisible()
+    await expect(page.getByText(/已在画布上添加文本节点「(Untitled canvas 1|未命名画布 1)」。/)).toBeVisible()
   })
 })
 
