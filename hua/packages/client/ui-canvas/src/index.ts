@@ -131,7 +131,6 @@ interface DownloadRecoveryTarget {
 interface DownloadRecoveryError {
   readonly code: string
   readonly detail?: string
-  readonly updatedAt: number
 }
 
 function isActiveTaskStage(status: GenTask['status']): status is 'queued' | 'submitting' | 'running' | 'downloading' {
@@ -159,7 +158,7 @@ function projectNodeRunState(
   let status: CanvasNodeRunStatus = state.status
   let errorCode: string | undefined
   let error: string | undefined
-  let updatedAt = task && task.updatedAt > state.updatedAt ? task.updatedAt : state.updatedAt
+  const updatedAt = task && task.updatedAt > state.updatedAt ? task.updatedAt : state.updatedAt
 
   if (state.status === 'running' && task && isActiveTaskStage(task.status)) {
     status = task.status
@@ -171,7 +170,6 @@ function projectNodeRunState(
         status = 'failed'
         errorCode = recoveryError.code
         error = recoveryError.detail
-        if (recoveryError.updatedAt > updatedAt) updatedAt = recoveryError.updatedAt
       } else {
         status = 'succeeded'
       }
@@ -557,7 +555,6 @@ export class CanvasImages extends TypertRemoteService {
       const recorded: DownloadRecoveryError = {
         code: error instanceof FlowError ? error.code : 'HUA_FLOW_STORAGE_FAILED',
         ...(error instanceof Error && error.message ? { detail: error.message } : {}),
-        updatedAt: Math.max(Date.now(), task.updatedAt),
       }
       this.recoveryErrors.set(task.id, recorded)
       return recorded

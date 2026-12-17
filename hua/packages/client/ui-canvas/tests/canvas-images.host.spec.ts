@@ -19,6 +19,7 @@ import {
   volcengineSeedream55Spec,
 } from '@hua/model-catalog'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
 import { CanvasImages } from '../src/index.ts'
 import {
   collectValidatedModelParams,
@@ -1014,6 +1015,28 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       return { ctx, host: new CanvasImages(ctx) }
     }
 
+    const clientStore = createNodeRuntimeStore()
+    let syncEpoch = 0
+    const applySnapshotToClient = (host: CanvasImages) => {
+      const epoch = ++syncEpoch
+      const updates = host.nodeRunStates({ canvasId })
+      for (const item of updates) {
+        clientStore.setRemote(
+          item.nodeId,
+          {
+            runId: item.runId,
+            status: item.status,
+            ...(item.createdAt !== undefined ? { createdAt: item.createdAt } : {}),
+            ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
+            ...(item.error !== undefined ? { error: item.error } : {}),
+            ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
+          },
+          { source: 'snapshot', syncEpoch: epoch },
+        )
+      }
+      return updates
+    }
+
     // Host 1: download succeeds, but writing the result into Y.Doc throws.
     const first = createHost()
     first.host.retryDownload({ canvasId, nodeId, runId })
@@ -1026,27 +1049,43 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     }
     first.ctx.emit('hua/task/settled', currentTask)
 
-    expect(first.host.nodeRunStates({ canvasId })).toEqual([
-      expect.objectContaining({
+    expect(applySnapshotToClient(first.host)).toEqual([
+      {
         nodeId,
         runId,
         status: 'failed',
         errorCode: 'HUA_FLOW_STORAGE_FAILED',
-      }),
+        error: 'disk full',
+        createdAt: 1_000,
+        updatedAt: 2_500,
+      },
     ])
+    expect(clientStore.get(nodeId)).toEqual({
+      runId,
+      status: 'failed',
+      errorCode: 'HUA_FLOW_STORAGE_FAILED',
+      error: 'disk full',
+      createdAt: 1_000,
+      updatedAt: 2_500,
+    })
     expect(nodeData.mediaView.versions).toEqual([])
     await first.ctx.fiber.dispose()
 
     // Host 2: rebuilt with the same persisted state while storage still fails; must NOT report succeeded.
     const second = createHost()
-    expect(second.host.nodeRunStates({ canvasId })).toEqual([
-      expect.objectContaining({
+    expect(applySnapshotToClient(second.host)).toEqual([
+      {
         nodeId,
         runId,
         status: 'failed',
         errorCode: 'HUA_FLOW_STORAGE_FAILED',
-      }),
+        error: 'disk full',
+        createdAt: 1_000,
+        updatedAt: 2_500,
+      },
     ])
+    expect(clientStore.get(nodeId)?.status).toBe('failed')
+    expect(clientStore.get(nodeId)?.errorCode).toBe('HUA_FLOW_STORAGE_FAILED')
     expect(nodeData.mediaView.versions).toEqual([])
     await second.ctx.fiber.dispose()
 
@@ -1055,16 +1094,30 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     transactSpy.mockClear()
     const third = createHost()
     onTestFinished(async () => { await third.ctx.fiber.dispose() })
-    expect(third.host.nodeRunStates({ canvasId })).toEqual([
+    expect(applySnapshotToClient(third.host)).toEqual([
       { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
+    expect(clientStore.get(nodeId)).toEqual({
+      runId,
+      status: 'succeeded',
+      createdAt: 1_000,
+      updatedAt: 2_500,
+    })
+    expect(clientStore.get(nodeId)?.error).toBeUndefined()
+    expect(clientStore.get(nodeId)?.errorCode).toBeUndefined()
     expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
     expect(transactSpy).toHaveBeenCalledTimes(1)
 
-    // Subsequent snapshot reads see the persisted output and do not rewrite Y.Doc.
-    expect(third.host.nodeRunStates({ canvasId })).toEqual([
+    // Subsequent reconnect snapshot reads keep succeeded in the same client store and do not rewrite Y.Doc.
+    expect(applySnapshotToClient(third.host)).toEqual([
       { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
+    expect(clientStore.get(nodeId)).toEqual({
+      runId,
+      status: 'succeeded',
+      createdAt: 1_000,
+      updatedAt: 2_500,
+    })
     expect(transactSpy).toHaveBeenCalledTimes(1)
     expect(flowRunSpy).not.toHaveBeenCalled()
     expect(generationSubmitCount).toBe(1)

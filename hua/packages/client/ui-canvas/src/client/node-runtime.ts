@@ -181,6 +181,12 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       && liveEpochByNode.get(nodeId) === options.syncEpoch
 
     if (prev.runId && incoming.runId && prev.runId === incoming.runId) {
+      if (prev.status === 'succeeded' && incoming.status !== 'succeeded') {
+        return true
+      }
+      if (incoming.status === 'succeeded' && prev.status !== 'succeeded') {
+        return false
+      }
       if (prev.updatedAt !== undefined && incoming.updatedAt !== undefined) {
         if (incoming.updatedAt < prev.updatedAt) return true
         if (sameEpochLiveSeen && incoming.updatedAt <= prev.updatedAt) return true

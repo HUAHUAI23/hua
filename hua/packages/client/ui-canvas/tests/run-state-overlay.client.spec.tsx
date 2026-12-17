@@ -6,6 +6,7 @@ import * as Y from 'yjs'
 import type { CanvasFlowActions, CanvasNodeRunStateUpdate, CanvasNodeRunStatus } from '../src/types.ts'
 import type { CanvasTranslate } from '../src/client/node-registry.ts'
 import { NodeRunOverlay } from '../src/client/node-run-overlay.tsx'
+import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
 import { Surface, type CanvasGenerationBridge } from '../src/client/surface.tsx'
 import type { Actions } from '../src/client/sync.ts'
 import type { Images } from '../src/client/preview-host.ts'
@@ -512,6 +513,166 @@ describe('Surface event-driven run-state subscription, reconnect, and Y.Doc isol
     await waitFor(() => {
       expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('succeeded')
     })
+    expect(generationSubmitCount).toBe(1)
+  })
+
+  it('clears storage failure error and retry action on reconnect when recovered output succeeds, while blocking stale snapshots', async () => {
+    // Unit-level store checks: accept confirmed succeeded recovery even with an earlier updatedAt,
+    // while keeping stale-snapshot protection against overwriting newer live events.
+    const store = createNodeRuntimeStore()
+    const unitNodeId = newNodeId()
+    store.setRemote(
+      unitNodeId,
+      { runId: 'run-rec', status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
+      { source: 'live', syncEpoch: 1 },
+    )
+    // Stale same-epoch snapshot must not regress live downloading -> running.
+    store.setRemote(
+      unitNodeId,
+      { runId: 'run-rec', status: 'running', createdAt: 1_000, updatedAt: 1_500 },
+      { source: 'snapshot', syncEpoch: 1 },
+    )
+    expect(store.get(unitNodeId)?.status).toBe('downloading')
+
+    // Storage write fails with a later timestamp than task completion.
+    store.setRemote(
+      unitNodeId,
+      {
+        runId: 'run-rec',
+        status: 'failed',
+        errorCode: 'HUA_FLOW_STORAGE_FAILED',
+        error: 'disk full',
+        createdAt: 1_000,
+        updatedAt: 2_505,
+      },
+      { source: 'live', syncEpoch: 1 },
+    )
+    expect(store.get(unitNodeId)?.status).toBe('failed')
+    expect(store.get(unitNodeId)?.errorCode).toBe('HUA_FLOW_STORAGE_FAILED')
+
+    // Reconnect snapshot delivers persisted succeeded state at original task completion time.
+    store.setRemote(
+      unitNodeId,
+      { runId: 'run-rec', status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+      { source: 'snapshot', syncEpoch: 2 },
+    )
+    expect(store.get(unitNodeId)).toEqual({
+      runId: 'run-rec',
+      status: 'succeeded',
+      createdAt: 1_000,
+      updatedAt: 2_500,
+    })
+
+    // Once succeeded, a stale failed snapshot cannot regress it even with a newer timestamp.
+    store.setRemote(
+      unitNodeId,
+      {
+        runId: 'run-rec',
+        status: 'failed',
+        errorCode: 'HUA_FLOW_STORAGE_FAILED',
+        createdAt: 1_000,
+        updatedAt: 3_000,
+      },
+      { source: 'snapshot', syncEpoch: 2 },
+    )
+    expect(store.get(unitNodeId)?.status).toBe('succeeded')
+
+    // Surface + NodeRunOverlay integration: reconnect clears error summary and retry button without re-running.
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const doc = buildTextDoc(nodeId, 'Storage Recovery Shot')
+    const initialSnapshot = Y.encodeStateAsUpdate(doc)
+    const resetListeners = new Set<() => void>()
+    const actions: Actions = {
+      changed: vi.fn(),
+      snapshot: vi.fn().mockResolvedValue({ ok: true, value: { seq: 1, update: initialSnapshot } }),
+      follow: vi.fn<Actions['follow']>((_id, _seq, signal) => ({
+        send: vi.fn(),
+        end: vi.fn(),
+        dispose: vi.fn(),
+        async *[Symbol.asyncIterator]() {
+          await new Promise<void>(resolve => {
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        },
+      })),
+      edit: vi.fn().mockResolvedValue({ ok: true, value: 2 }),
+      onReset: listener => {
+        resetListeners.add(listener)
+        return () => { resetListeners.delete(listener) }
+      },
+    }
+    const images: Images = {
+      models: vi.fn().mockResolvedValue([]),
+      run: vi.fn(),
+      read: vi.fn(),
+    }
+
+    let generationSubmitCount = 1
+    const runNodeSpy = vi.fn(async () => {
+      generationSubmitCount += 1
+      return { id: 'run-rebill', createdAt: 9_000 }
+    })
+    let snapshotCall = 0
+    const nodeRunStatesSpy = vi.fn(async (): Promise<CanvasNodeRunStateUpdate[]> => {
+      snapshotCall += 1
+      if (snapshotCall === 1) {
+        return [{
+          nodeId,
+          runId: 'run-rec-ui',
+          status: 'failed',
+          errorCode: 'HUA_FLOW_STORAGE_FAILED',
+          error: 'disk full',
+          createdAt: 1_000,
+          updatedAt: 2_505,
+        }]
+      }
+      return [{
+        nodeId,
+        runId: 'run-rec-ui',
+        status: 'succeeded',
+        createdAt: 1_000,
+        updatedAt: 2_500,
+      }]
+    })
+    const generation: CanvasGenerationBridge = {
+      models: vi.fn().mockResolvedValue([]),
+      updateNode: vi.fn().mockResolvedValue(1),
+      runNode: runNodeSpy,
+      cancelRun: vi.fn().mockResolvedValue(undefined),
+      nodeRunStates: nodeRunStatesSpy,
+      followRuns: vi.fn<NonNullable<CanvasGenerationBridge['followRuns']>>((_cid, signal) => new AsyncQueue<CanvasNodeRunStateUpdate>().iterate(signal)),
+    }
+
+    render(
+      <Surface
+        canvasId={canvasId}
+        actions={actions}
+        images={images}
+        generation={generation}
+        t={t}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('failed')
+      expect(screen.getByTestId('node-run-error-summary')).toBeTruthy()
+      expect(screen.getByTestId('node-run-retry-button')).toBeTruthy()
+    })
+
+    // Reconnect after storage recovers: Surface shows succeeded and clears error + retry button.
+    act(() => {
+      for (const listener of resetListeners) listener()
+    })
+
+    await waitFor(() => {
+      expect(nodeRunStatesSpy).toHaveBeenCalledTimes(2)
+      expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('succeeded')
+    })
+    expect(screen.queryByTestId('node-run-bar')).toBeNull()
+    expect(screen.queryByTestId('node-run-error-summary')).toBeNull()
+    expect(screen.queryByTestId('node-run-retry-button')).toBeNull()
+    expect(runNodeSpy).not.toHaveBeenCalled()
     expect(generationSubmitCount).toBe(1)
   })
 })
