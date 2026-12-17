@@ -2035,15 +2035,27 @@ importers:
 
   hua/packages/client/ui-cards:
     dependencies:
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../../agent/tool-canvas
@@ -2087,9 +2099,6 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../../../packages/core/session
-      '@deepseek-ai/dsh-typert-protocol':
-        specifier: workspace:^
-        version: link:../../../../packages/typert/protocol
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

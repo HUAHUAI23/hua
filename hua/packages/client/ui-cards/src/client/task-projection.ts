@@ -1,0 +1,178 @@
+import type { GenTaskStatus } from '@hua/contracts'
+import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
+import type { CardTaskMedia, CardTaskSnapshot, CardTaskSource } from '../types.ts'
+import type { GenerateImageEstimate, GenerateImagePresentation } from './router.ts'
+
+/** Projected state rendered by a generate_image task card. */
+export interface ProjectedTask {
+  readonly taskId: GenTaskId
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly jobId: string
+  readonly modelName: string
+  readonly estimate: GenerateImageEstimate
+  readonly status: GenTaskStatus
+  readonly statusVersion: number
+  readonly fromHost: boolean
+  readonly errorCode?: string
+  readonly source?: CardTaskSource
+  readonly mediaIds: readonly MediaObjectId[]
+  readonly media: readonly CardTaskMedia[]
+}
+
+/**
+ * Construct initial task card state purely from persisted Session metadata.
+ * @param meta - validated hua.generate-image.v1 presentation payload.
+ * @returns Initial projected task state prior to Host reconciliation.
+ */
+export function initialTaskProjection(meta: GenerateImagePresentation): ProjectedTask {
+  return {
+    taskId: meta.taskId,
+    canvasId: meta.canvasId,
+    nodeId: meta.nodeId,
+    jobId: meta.jobId,
+    modelName: meta.modelName,
+    estimate: meta.estimate,
+    status: meta.status,
+    statusVersion: meta.statusVersion ?? 0,
+    fromHost: false,
+    ...(meta.errorCode === undefined ? {} : { errorCode: meta.errorCode }),
+    ...(meta.source === undefined ? {} : { source: meta.source }),
+    mediaIds: meta.mediaIds,
+    media: [],
+  }
+}
+
+/**
+ * Merge a Host task snapshot using monotonic statusVersion ordering.
+ * Out-of-order (lower version) and duplicate (same version after Host hydration) snapshots are ignored.
+ * @param current - current projected task state.
+ * @param incoming - incoming Host snapshot from remote.get, remote.retry, or remote.watch.
+ * @returns Next projected task state (same reference when ignored).
+ */
+export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnapshot): ProjectedTask {
+  if (incoming.taskId !== current.taskId) return current
+  if (incoming.statusVersion < current.statusVersion) return current
+  if (incoming.statusVersion === current.statusVersion && current.fromHost) return current
+  const mediaIds = incoming.media.length > 0
+    ? incoming.media.map(item => item.id)
+    : incoming.status === 'succeeded'
+      ? current.mediaIds
+      : []
+  const source = incoming.source ?? current.source
+  return {
+    taskId: current.taskId,
+    canvasId: current.canvasId,
+    nodeId: current.nodeId,
+    jobId: current.jobId,
+    modelName: current.modelName,
+    estimate: current.estimate,
+    status: incoming.status,
+    statusVersion: incoming.statusVersion,
+    fromHost: true,
+    ...(incoming.errorCode === undefined ? {} : { errorCode: incoming.errorCode }),
+    ...(source === undefined ? {} : { source }),
+    mediaIds,
+    media: incoming.media,
+  }
+}
+
+/**
+ * Shared projection store ensuring one rendered card per taskId and deduplicated versioned updates.
+ */
+export class TaskProjectionStore {
+  readonly #tasks = new Map<GenTaskId, ProjectedTask>()
+  readonly #owners = new Map<GenTaskId, string>()
+  readonly #listeners = new Map<GenTaskId, Set<(state: ProjectedTask) => void>>()
+
+  /**
+   * Claim rendering ownership for a taskId. Only one mounted card may render a given taskId.
+   * @param taskId - persistent generation task identifier.
+   * @param ownerId - unique mounted card instance identifier.
+   * @returns True if this owner renders the card, false if another active card already owns it.
+   */
+  claim(taskId: GenTaskId, ownerId: string): boolean {
+    const existing = this.#owners.get(taskId)
+    if (existing === undefined || existing === ownerId) {
+      this.#owners.set(taskId, ownerId)
+      return true
+    }
+    return false
+  }
+
+  /**
+   * Release rendering ownership when a card unmounts.
+   * @param taskId - persistent generation task identifier.
+   * @param ownerId - mounted card instance identifier releasing ownership.
+   */
+  release(taskId: GenTaskId, ownerId: string): void {
+    if (this.#owners.get(taskId) === ownerId) {
+      this.#owners.delete(taskId)
+    }
+  }
+
+  /**
+   * Seed state from Session metadata without downgrading an already-newer Host projection.
+   * @param meta - validated hua.generate-image.v1 presentation payload.
+   * @returns Current projected state for the task.
+   */
+  seed(meta: GenerateImagePresentation): ProjectedTask {
+    const existing = this.#tasks.get(meta.taskId)
+    const seeded = initialTaskProjection(meta)
+    if (!existing) {
+      this.#tasks.set(meta.taskId, seeded)
+      return seeded
+    }
+    if (!existing.fromHost && seeded.statusVersion > existing.statusVersion) {
+      this.#tasks.set(meta.taskId, seeded)
+      return seeded
+    }
+    return existing
+  }
+
+  /**
+   * Merge a Host snapshot into the store and notify subscribers when state advances.
+   * @param snapshot - incoming Host task snapshot.
+   * @returns Updated projected state, or undefined if the task is not tracked.
+   */
+  apply(snapshot: CardTaskSnapshot): ProjectedTask | undefined {
+    const current = this.#tasks.get(snapshot.taskId)
+    if (!current) return undefined
+    const next = mergeTaskSnapshot(current, snapshot)
+    if (next === current) return current
+    this.#tasks.set(snapshot.taskId, next)
+    const set = this.#listeners.get(snapshot.taskId)
+    if (set) {
+      for (const listener of set) listener(next)
+    }
+    return next
+  }
+
+  /**
+   * Read the current projected state for a task.
+   * @param taskId - persistent generation task identifier.
+   * @returns Current projected state, or undefined if absent.
+   */
+  get(taskId: GenTaskId): ProjectedTask | undefined {
+    return this.#tasks.get(taskId)
+  }
+
+  /**
+   * Subscribe to state advances for one taskId.
+   * @param taskId - persistent generation task identifier.
+   * @param listener - callback invoked when statusVersion advances.
+   * @returns Unsubscribe disposer.
+   */
+  subscribe(taskId: GenTaskId, listener: (state: ProjectedTask) => void): () => void {
+    let set = this.#listeners.get(taskId)
+    if (!set) {
+      set = new Set()
+      this.#listeners.set(taskId, set)
+    }
+    set.add(listener)
+    return () => {
+      set.delete(listener)
+      if (set.size === 0) this.#listeners.delete(taskId)
+    }
+  }
+}

@@ -3,14 +3,18 @@ import type { AgentUndoStatus } from '@hua/canvas/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout/client'
+import cardTasksRemote from '@hua/ui-cards/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { useEffect, useRef, useState } from 'react'
 import type { CanvasId, NodeId } from '@hua/ids'
+import type { CardTaskRetryTarget, CardTaskTarget } from '../types.ts'
 import { en, zh, type CanvasCardsLocaleKey } from './locales.ts'
 import { routeCanvasCard, type CanvasCardMeta } from './router.ts'
+import { GenerateImageCard, type TaskCardActions } from './generate-image-card.tsx'
+import { TaskProjectionStore } from './task-projection.ts'
 import css from './cards.module.css'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -19,21 +23,28 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
-interface Actions {
+interface Actions extends TaskCardActions {
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
-  locate(canvasId: CanvasId, nodeId: NodeId): Promise<boolean>
   subscribe(canvasId: CanvasId, refresh: () => void): () => void
 }
 
 type Props = ToolCallViewProps & PropsLocale<'huaCards'> & InjectFace<{ actions: Actions }>
-type CardProps = Pick<Props, 't' | 'actions' | 'callId'> & { meta: CanvasCardMeta; title: string }
+type CanvasOnlyMeta = Exclude<CanvasCardMeta, { schema: 'hua.generate-image.v1' }>
+type CardProps = Pick<Props, 't' | 'actions' | 'callId'> & { meta: CanvasOnlyMeta; title: string }
 
-/** Use the owner-supplied generic row for pending calls, errors and unsupported results. */
+/**
+ * Use the owner-supplied generic row for pending calls, errors and unsupported results.
+ * @param props - tool call view props, locale binding, and injected Host actions.
+ * @returns Versioned tool card or the generic Harness fallback row.
+ */
 export function Card(props: Props) {
   if (props.phase !== 'result' || props.block.isError) return props.fallback
   const meta = routeCanvasCard(props.toolName, props.block.meta)
   if (!meta) return props.fallback
+  if (meta.schema === 'hua.generate-image.v1') {
+    return <GenerateImageCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+  }
   let title = ''
   if (meta.schema === 'hua.canvas.node-updated.v1' && meta.fields.includes('title')) {
     const patch = props.block.args.value('patch')
@@ -126,14 +137,24 @@ function Undo({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'
   </footer>
 }
 
-/** Register the three versioned canvas tool views and listen for confirmed edits. */
-export function apply(ctx: Context): void {
+function unwrap<T>(result: RemoteResult<T>): T {
+  if (!result.ok) throw new Error(result.error.message)
+  return result.value
+}
+
+function registerCards(ctx: Context): void {
   const listeners = new Map<() => void, CanvasId>()
+  const resetListeners = new Set<() => void>()
+  const tasks = new TaskProjectionStore()
   ctx.on('hua/canvas/changed', id => {
     for (const [refresh, canvasId] of listeners) if (canvasId === id) refresh()
   })
-  ctx.on('connection/reset', () => { for (const refresh of listeners.keys()) refresh() })
+  ctx.on('connection/reset', () => {
+    for (const refresh of listeners.keys()) refresh()
+    for (const refresh of resetListeners) refresh()
+  })
   const actions: Actions = {
+    tasks,
     canUndo: (canvasId, callId) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId),
     undo: (canvasId, callId) => ctx.remote.canvas.undoAgentCall({ canvasId }, callId),
     locate: async (canvasId, nodeId) => {
@@ -146,12 +167,63 @@ export function apply(ctx: Context): void {
       listeners.set(refresh, canvasId)
       return () => { listeners.delete(refresh) }
     },
+    onReset: refresh => {
+      resetListeners.add(refresh)
+      return () => { resetListeners.delete(refresh) }
+    },
+    getTask: async (target: CardTaskTarget) => {
+      const service = ctx.remote.cardTasks
+      if (!service) throw new Error('Task service unavailable')
+      return unwrap(await service.get(target))
+    },
+    retryTask: async (target: CardTaskRetryTarget) => {
+      const service = ctx.remote.cardTasks
+      if (!service) throw new Error('Task service unavailable')
+      return unwrap(await service.retry(target))
+    },
+    watchTask: (target, onSnapshot, onError) => {
+      const service = ctx.remote.cardTasks
+      if (!service || typeof service.watch !== 'function') {
+        return () => {}
+      }
+      const controller = new AbortController()
+      const handle = service.watch(target, controller.signal)
+      void (async () => {
+        try {
+          for await (const snapshot of handle) {
+            if (controller.signal.aborted) break
+            onSnapshot(snapshot)
+          }
+        } catch {
+          if (!controller.signal.aborted) onError()
+        }
+      })()
+      return () => {
+        controller.abort()
+      }
+    },
   }
   ctx.effect(() => ctx.locale.register('huaCards', { en, zh }), 'hua canvas card dictionaries')
-  for (const key of ['canvas_add_nodes', 'canvas_update_node', 'canvas_read']) {
+  for (const key of ['canvas_add_nodes', 'canvas_update_node', 'canvas_read', 'generate_image']) {
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
       name: 'tool.call.toolview', key, locale: 'huaCards',
       inject: () => ({ actions }),
     }, Card))
   }
+}
+
+/**
+ * Register the versioned canvas and generate_image tool views and mount the Host task remote.
+ * @param ctx - Cordis Client context.
+ * @returns Optional async disposer when this plugin mounts the cardTasks remote client.
+ */
+export function apply(ctx: Context): Promise<() => Promise<void>> | void {
+  if (ctx.remote.cardTasks || typeof ctx.remote.$mount !== 'function') {
+    registerCards(ctx)
+    return
+  }
+  return ctx.remote.$mount(cardTasksRemote).then(dispose => {
+    ctx.inject(['remote.cardTasks'], registerCards)
+    return dispose
+  })
 }
