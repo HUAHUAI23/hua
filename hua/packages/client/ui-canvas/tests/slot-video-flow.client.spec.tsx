@@ -175,6 +175,11 @@ function stubCanvasDom() {
     unobserve() {}
     disconnect() {}
   })
+  if (typeof globalThis.DOMMatrixReadOnly === 'undefined') {
+    vi.stubGlobal('DOMMatrixReadOnly', class {
+      m22 = 1
+    })
+  }
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
     width: 1200,
     height: 800,
@@ -451,22 +456,7 @@ function ok<T>(value: T): Promise<{ ok: true; value: T }> {
 
 describe('hua.canvas.surface slot integration with generation bridge', () => {
   it('blocks both card and inspector when connection is missing, persists edits, shares run state across acceptance gap, and runs/cancels via bridge', async () => {
-    vi.stubGlobal('ResizeObserver', class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    })
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      width: 1200,
-      height: 800,
-      top: 0,
-      left: 0,
-      right: 1200,
-      bottom: 800,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    })
+    stubCanvasDom()
 
     const canvasId = newCanvasId()
     const nodeId = newNodeId()

@@ -4,7 +4,7 @@ import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
-import { countNodeSlotEffectiveItems, resolveModelCapabilities, resolveNodeHandles } from './connection-policy.ts'
+import { countNodeSlotEffectiveItems, effectiveNodeOutputCount, resolveModelCapabilities, resolveNodeHandles } from './connection-policy.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import type {
@@ -70,8 +70,20 @@ export function CanvasNodeProvider({ value, children }: { value: CanvasNodeConte
 }
 
 const noopSubscribe = () => () => {}
+const EMPTY_IDS: readonly string[] = []
 const EMPTY_NODES: readonly CanvasNode[] = []
 const EMPTY_EDGES: readonly CanvasEdge[] = []
+
+function collectMediaSlotSourceIds(node: CanvasNode | undefined): readonly string[] {
+  if (!node || !('mediaSlots' in node.data)) return EMPTY_IDS
+  const ids = new Set<string>()
+  for (const items of Object.values(node.data.mediaSlots)) {
+    for (const item of items) {
+      if (item.source.type === 'node_output') ids.add(item.source.nodeId)
+    }
+  }
+  return ids.size ? Array.from(ids).sort() : EMPTY_IDS
+}
 
 /** Built-in memoized card for text canvas nodes. */
 export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasAttributionBadge }: CanvasNodeUiProps) {
@@ -266,6 +278,33 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [ctx, isGeneration],
   )
   const allEdges = useSyncExternalStore(subscribeEdges, getAllEdges, getAllEdges)
+  const slotSourceIdsKey = useMemo(() => collectMediaSlotSourceIds(node).join('|'), [node])
+  const slotSourceIds = useMemo(
+    () => (slotSourceIdsKey ? slotSourceIdsKey.split('|') : EMPTY_IDS),
+    [slotSourceIdsKey],
+  )
+  const subscribeSlotSources = useCallback(
+    (listener: () => void) => {
+      if (!ctx || !slotSourceIds.length) return noopSubscribe()
+      const unsubs = slotSourceIds.map(sourceId => (
+        ctx.subscribeNode ? ctx.subscribeNode(sourceId, listener) : ctx.mirror.subscribeNode(sourceId, listener)
+      ))
+      return () => {
+        for (const unsub of unsubs) unsub()
+      }
+    },
+    [ctx, slotSourceIds],
+  )
+  const getSlotSourceSignature = useCallback(() => {
+    if (!ctx || !slotSourceIds.length) return ''
+    return slotSourceIds
+      .map(sourceId => {
+        const sourceNode = ctx.getNode ? ctx.getNode(sourceId) : ctx.mirror.getNode(sourceId)
+        return `${sourceId}:${effectiveNodeOutputCount(sourceNode)}`
+      })
+      .join('|')
+  }, [ctx, slotSourceIds])
+  useSyncExternalStore(subscribeSlotSources, getSlotSourceSignature, getSlotSourceSignature)
   const groupMembers = useMemo(
     () => (isGroup && nodeId ? allNodes.filter(item => item.frame.parentId === nodeId) : EMPTY_NODES),
     [allNodes, isGroup, nodeId],
@@ -294,9 +333,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [resolvedHandles],
   )
   useEffect(() => {
-    if (!node) return
+    if (!nodeId) return
     updateNodeInternals(id)
-  }, [handleSignature, id, node, updateNodeInternals])
+  }, [handleSignature, id, nodeId, updateNodeInternals])
 
   if (!ctx || !node) return null
 
@@ -322,7 +361,12 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     />
   ) : null
 
-  const handleNodes = ctx.mirror.listNodes()
+  const handleNodes = slotSourceIds.length
+    ? slotSourceIds.flatMap(sourceId => {
+      const sourceNode = ctx.getNode ? ctx.getNode(sourceId) : ctx.mirror.getNode(sourceId)
+      return sourceNode ? [sourceNode] : []
+    })
+    : EMPTY_NODES
   if (!definition) {
     return (
       <div

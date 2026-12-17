@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { Position, ReactFlowProvider } from '@xyflow/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
@@ -908,5 +908,120 @@ describe('effective multi-output capacity validation and incompatible edge reten
     }
     expect(countNodeSlotEffectiveItems(shot2, 'firstFrame', [shot1, shot2], [contEdge])).toBe(1)
     expect(countNodeSlotEffectiveItems(shot2, 'firstFrame', [shot1, shot2], [])).toBe(0)
+  })
+
+  it('refreshes target slot counts when connected source output selection or versions change without edge edits', () => {
+    const doc = new Y.Doc()
+    const mirror = new Mirror()
+    const sourceId = newNodeId()
+    const targetId = newNodeId()
+    const task1 = newGenTaskId()
+    const task2 = newGenTaskId()
+    const slotItemId = newSlotItemId()
+    const versions1 = [{ taskId: task1, mediaIds: [newMediaObjectId(), newMediaObjectId()] }]
+
+    const srcNode = new Y.Map<unknown>()
+    doc.getMap('nodes').set(sourceId, srcNode)
+    srcNode.set('id', sourceId)
+    srcNode.set('createdBy', 'person')
+    const srcData = new Y.Map<unknown>()
+    srcNode.set('data', srcData)
+    srcData.set('nodeType', 'image_generation')
+    srcData.set('title', 'Multi source')
+    srcData.set('prompt', new Y.Text('Two frames'))
+    srcData.set('params', {})
+    srcData.set('mediaSlots', {})
+    srcData.set('mediaView', { versions: versions1, selected: { taskId: task1, index: 0 } })
+    const srcFrame = new Y.Map<unknown>()
+    doc.getMap('nodeFrames').set(sourceId, srcFrame)
+    srcFrame.set('position', { x: 0, y: 0 })
+
+    const dstNode = new Y.Map<unknown>()
+    doc.getMap('nodes').set(targetId, dstNode)
+    dstNode.set('id', targetId)
+    dstNode.set('createdBy', 'person')
+    const dstData = new Y.Map<unknown>()
+    dstNode.set('data', dstData)
+    dstData.set('nodeType', 'video_generation')
+    dstData.set('title', 'Shot 2')
+    dstData.set('model', 'video/first-only')
+    dstData.set('prompt', new Y.Text('Target shot'))
+    dstData.set('params', {})
+    dstData.set('mediaSlots', {
+      firstFrame: [{ id: slotItemId, order: 0, required: true, source: { type: 'node_output', nodeId: sourceId } }],
+    })
+    dstData.set('mediaView', { versions: [] })
+    const dstFrame = new Y.Map<unknown>()
+    doc.getMap('nodeFrames').set(targetId, dstFrame)
+    dstFrame.set('position', { x: 360, y: 0 })
+
+    const graph = mirror.receive({ seq: 1, update: Y.encodeStateAsUpdate(doc) }, true)
+    const targetCard = graph.nodes.find(item => item.id === targetId)!
+    const registry = createDefaultNodeUiRegistry()
+    const models = [
+      makeModelOption('video/first-only', 'video', {
+        outputKind: 'video',
+        supportsFirstFrame: true,
+        supportsLastFrame: false,
+        supportsReferenceImages: false,
+        supportsLastFrameOutput: true,
+      }),
+    ]
+
+    const { container } = render(
+      <ReactFlowProvider>
+        <CanvasNodeProvider value={{ mirror, registry, urlFor: defaultMediaUrlFor, t: translate, models }}>
+          <RegisteredNodeView
+            id={targetCard.id}
+            data={targetCard.data}
+            type="video_generation"
+            selected={false}
+            dragging={false}
+            isConnectable
+            zIndex={0}
+            positionAbsoluteX={360}
+            positionAbsoluteY={0}
+            draggable
+            selectable
+            deletable={false}
+          />
+        </CanvasNodeProvider>
+      </ReactFlowProvider>,
+    )
+
+    const readFirstFrameLabel = () =>
+      container.querySelector('[data-handle-id="firstFrame"]')?.getAttribute('aria-label') ?? ''
+
+    // Initially 1 image selected on upstream source -> 1/1
+    expect(readFirstFrameLabel()).toContain('(1/1)')
+
+    // Deselect upstream output without changing edges or target node -> refreshes to 2/1
+    act(() => {
+      srcData.set('mediaView', { versions: versions1 })
+      mirror.receive({ seq: 2, update: Y.encodeStateAsUpdate(doc) })
+    })
+    expect(readFirstFrameLabel()).toContain('(2/1)')
+
+    // Re-select one image on upstream source -> refreshes back to 1/1
+    act(() => {
+      srcData.set('mediaView', { versions: versions1, selected: { taskId: task1, index: 1 } })
+      mirror.receive({ seq: 3, update: Y.encodeStateAsUpdate(doc) })
+    })
+    expect(readFirstFrameLabel()).toContain('(1/1)')
+
+    // New successful version with 3 images (no selection) -> refreshes to 3/1
+    act(() => {
+      srcData.set('mediaView', {
+        versions: [
+          ...versions1,
+          { taskId: task2, mediaIds: [newMediaObjectId(), newMediaObjectId(), newMediaObjectId()] },
+        ],
+      })
+      mirror.receive({ seq: 4, update: Y.encodeStateAsUpdate(doc) })
+    })
+    expect(readFirstFrameLabel()).toContain('(3/1)')
+
+    mirror.dispose()
+    doc.destroy()
   })
 })

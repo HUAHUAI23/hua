@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { newCanvasId, newNodeId } from '@hua/ids'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { CanvasFlowActions, CanvasNodeRunStateUpdate, CanvasNodeRunStatus } from '../src/types.ts'
 import type { CanvasTranslate } from '../src/client/node-registry.ts'
@@ -10,6 +10,21 @@ import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
 import { Surface, type CanvasGenerationBridge } from '../src/client/surface.tsx'
 import type { Actions } from '../src/client/sync.ts'
 import type { Images } from '../src/client/preview-host.ts'
+
+beforeAll(() => {
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+  }
+  if (typeof globalThis.DOMMatrixReadOnly === 'undefined') {
+    vi.stubGlobal('DOMMatrixReadOnly', class {
+      m22 = 1
+    })
+  }
+})
 
 afterEach(() => {
   cleanup()

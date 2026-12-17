@@ -650,6 +650,47 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       }).__huaConnectionFixture.connectCalls.length)
       expect(connectCountAfterSelected).toBe(4)
 
+      // 6b. Deselecting and re-selecting upstream multi-image output refreshes shot2[firstFrame] count without edge edits
+      const readShot2FirstFrameLabel = () => page.evaluate((shot2Id: string) => {
+        const handle = document.querySelector(`[data-node-id="${shot2Id}"] [data-handle-id="firstFrame"]`)
+        return handle?.getAttribute('aria-label') ?? handle?.textContent ?? ''
+      }, ids.shot2Id)
+      const waitForShot2FirstFrameText = (expectedSubstring: string) => page.evaluate(
+        ({ shot2Id, needle }: { shot2Id: string; needle: string }) => new Promise<void>(resolveCheck => {
+          const start = Date.now()
+          const poll = () => {
+            const handle = document.querySelector(`[data-node-id="${shot2Id}"] [data-handle-id="firstFrame"]`)
+            const label = handle?.getAttribute('aria-label') ?? handle?.textContent ?? ''
+            if (label.includes(needle) || Date.now() - start > 3_000) {
+              resolveCheck()
+              return
+            }
+            setTimeout(poll, 40)
+          }
+          poll()
+        }),
+        { shot2Id: ids.shot2Id, needle: expectedSubstring },
+      )
+
+      await waitForShot2FirstFrameText('(1/1)')
+      expect(await readShot2FirstFrameLabel()).toContain('(1/1)')
+
+      await page.evaluate((nodeId: string) => {
+        (window as unknown as {
+          __huaConnectionFixture: { selectNodeOutput(id: string, sel: null): void }
+        }).__huaConnectionFixture.selectNodeOutput(nodeId, null)
+      }, multi.id)
+      await waitForShot2FirstFrameText('(2/1)')
+      expect(await readShot2FirstFrameLabel()).toContain('(2/1)')
+
+      await page.evaluate(({ nodeId, taskId }: { nodeId: string; taskId: string }) => {
+        (window as unknown as {
+          __huaConnectionFixture: { selectNodeOutput(id: string, sel: { taskId: string; index: number }): void }
+        }).__huaConnectionFixture.selectNodeOutput(nodeId, { taskId, index: 1 })
+      }, { nodeId: multi.id, taskId: multi.taskId })
+      await waitForShot2FirstFrameText('(1/1)')
+      expect(await readShot2FirstFrameLabel()).toContain('(1/1)')
+
       // 7. Connect upload -> shot1[referenceImages], then switch shot1 model to frames-only:
       // edge must stay visible and disconnectable, new connection to referenceImages must be blocked,
       // and clicking disconnect must clear mediaSlots.referenceImages and remove the unsupported handle.
