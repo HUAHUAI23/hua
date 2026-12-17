@@ -664,7 +664,7 @@ it('propagates media changes once per run, clears on reselection and retains the
   for (const label of ['A', 'B', 'C', 'D']) succeed(label)
   const stale = (label: string) => ctx.flows.nodeState(canvasId, id(label))?.stale
   const rerun = (label: string) => ctx.flows.run(canvasId, { nodeId: id(label) }, origin)
-  const select = (selected: typeof initial | null) => ctx.flows.selectOutput(canvasId, id('A'), selected, origin)
+  const select = (selected: typeof initial | null) => { ctx.flows.selectOutput(canvasId, id('A'), selected, origin) }
   select(initial)
   const next = rerun('A')
   events.length = 0
@@ -730,7 +730,7 @@ it('compares continuation videos captured before derivation and reports the pers
   const taskId = task('B').id
   const videos = [newMediaObjectId(), newMediaObjectId()]
   settle(taskId, 'succeeded', videos.map((mediaId, ordinal) => ({ ordinal, mediaId, role: 'output', slot: 'main' })))
-  const select = (index: number) => ctx.flows.selectOutput(canvasId, id('B'), { taskId, index }, origin)
+  const select = (index: number) => { ctx.flows.selectOutput(canvasId, id('B'), { taskId, index }, origin) }
   const sessionId = ctx.canvas.bindSession(canvasId, SessionId('second-shot'))
   const facts = new HuaFactsService(ctx, factsConfig({}))
   const before = ctx.canvas.read(canvasId).seq

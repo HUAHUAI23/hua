@@ -51,7 +51,8 @@ export function trackFreshness(ctx: Context, store: FlowStore) {
   async function follow(canvasId: CanvasId, state: Tracking): Promise<void> {
     while (!lifetime.signal.aborted) {
       const delta = await ctx.canvasYjs.nextDelta(canvasId, state.seq, lifetime.signal)
-      if (lifetime.signal.aborted || (delta && delta.seq <= state.seq)) continue
+      lifetime.signal.throwIfAborted()
+      if (delta && delta.seq <= state.seq) continue
       refresh(ctx.canvas.read(canvasId))
     }
   }
