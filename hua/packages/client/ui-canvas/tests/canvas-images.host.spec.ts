@@ -2134,7 +2134,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     const settle = (targetId: ReturnType<typeof newNodeId>, status: 'succeeded' | 'failed') => {
       const current = states.get(targetId)!
-      const next: NodeRunState = { ...current, status, stale: false, updatedAt: current.updatedAt + 1, settledAt: current.updatedAt + 1 }
+      const settledAt = current.updatedAt + 1
+      const next: NodeRunState = { ...current, status, stale: false, updatedAt: settledAt, settledAt }
       states.set(targetId, next)
       ctx.emit('hua/canvas/run-state', {
         id: current.runId,
@@ -2143,8 +2144,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
         origin: { author: 'person', clientId: 'local' },
         status,
         createdAt: current.createdAt,
-        updatedAt: next.updatedAt,
-        settledAt: next.settledAt,
+        updatedAt: settledAt,
+        settledAt,
         nodes: [next],
       })
     }

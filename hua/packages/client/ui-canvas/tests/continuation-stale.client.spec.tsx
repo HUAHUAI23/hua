@@ -4,7 +4,7 @@ import { ReactFlowProvider } from '@xyflow/react'
 import * as Y from 'yjs'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
-import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, type MediaObjectId, type NodeId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type MediaObjectId, type NodeId } from '@hua/ids'
 import {
   collectDownstreamRunnablePlan,
   continuationRunOrder,
@@ -209,7 +209,10 @@ function writeEdgeToDoc(doc: Y.Doc, edge: CanvasEdge): void {
     yEdge.set('source', edge.source)
     yEdge.set('target', edge.target)
     yEdge.set('kind', edge.kind)
-    if (edge.targetSlot) yEdge.set('targetSlot', edge.targetSlot)
+    if (edge.kind === 'media') {
+      yEdge.set('targetSlot', edge.targetSlot)
+      yEdge.set('targetSlotItemId', edge.targetSlotItemId)
+    }
     doc.getMap('edges').set(edge.id, yEdge)
   })
 }
@@ -223,7 +226,7 @@ describe('continuation and downstream pure domain logic (ported from mina)', () 
     const edges: CanvasEdge[] = [
       { id: newEdgeId(), source: a.id, target: b.id, kind: 'continuation' },
       { id: newEdgeId(), source: b.id, target: c.id, kind: 'continuation' },
-      { id: newEdgeId(), source: a.id, target: img.id, kind: 'media', targetSlot: 'inputImages' },
+      { id: newEdgeId(), source: a.id, target: img.id, kind: 'media', targetSlot: 'inputImages', targetSlotItemId: newSlotItemId() },
     ]
 
     expect(continuationSourceOf(a, edges)).toBeUndefined()
@@ -307,9 +310,9 @@ describe('continuation and downstream pure domain logic (ported from mina)', () 
     const nodes = [a, b, c, d, note]
     const edges: CanvasEdge[] = [
       { id: newEdgeId(), source: a.id, target: b.id, kind: 'continuation' },
-      { id: newEdgeId(), source: a.id, target: c.id, kind: 'media', targetSlot: 'inputImages' },
+      { id: newEdgeId(), source: a.id, target: c.id, kind: 'media', targetSlot: 'inputImages', targetSlotItemId: newSlotItemId() },
       { id: newEdgeId(), source: b.id, target: d.id, kind: 'continuation' },
-      { id: newEdgeId(), source: c.id, target: d.id, kind: 'media', targetSlot: 'referenceImages' },
+      { id: newEdgeId(), source: c.id, target: d.id, kind: 'media', targetSlot: 'referenceImages', targetSlotItemId: newSlotItemId() },
       { id: newEdgeId(), source: d.id, target: note.id, kind: 'reference' },
     ]
     const byId = new Map(nodes.map(n => [n.id, n]))
@@ -367,9 +370,12 @@ describe('VideoGenerationCard continuation tail-frame preview', () => {
           <RegisteredNodeView
             id={downstream.id}
             type="video_generation"
-            data={{ id: downstream.id }}
+            data={{ nodeId: downstream.id, nodeType: 'video_generation', title: downstream.data.title }}
             selected={false}
             dragging={false}
+            draggable
+            selectable
+            deletable
             zIndex={0}
             isConnectable
             positionAbsoluteX={0}
@@ -613,6 +619,7 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
           snapshot: async () => ({ ok: true, value: { seq: 1, update: initialUpdate } }),
           follow: (_cid, _seq, signal) => ({
             send: () => {},
+            end: () => {},
             dispose: () => {},
             async *[Symbol.asyncIterator]() {
               await new Promise<void>(resolve => {
@@ -621,7 +628,7 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
               })
             },
           }),
-          edit: async () => ({ ok: true, value: { seq: 1 } }),
+          edit: async () => ({ ok: true, value: 1 }),
           onReset: () => () => {},
         }}
         images={{
