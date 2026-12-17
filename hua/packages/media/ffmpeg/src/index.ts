@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
-import { access, realpath, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import Schema from '@deepseek-ai/schemastery'
 import { execute, limitedArgs } from './process.ts'
+import { verifyResource } from './resource.ts'
 
 export { checkComposeCapabilities } from './compose.ts'
 
@@ -28,6 +28,8 @@ export type Config = ReturnType<typeof Config>
 
 export interface RunOptions {
   signal?: AbortSignal
+  /** Private Fontconfig file for isolated subtitle rendering. */
+  fontConfigFile?: string
   timeoutMs?: number
   niceness?: number
 }
@@ -49,12 +51,8 @@ declare module '@deepseek-ai/cordis' {
 
 async function binary(root: string, tool: string, expected: string) {
   const path = join(root, 'bin', process.platform === 'win32' ? tool + '.exe' : tool)
-  if (await realpath(path) !== path || !(await stat(path)).isFile()) throw new Error('Invalid binary: ' + tool)
+  await verifyResource(path, expected)
   await access(path, constants.X_OK)
-  const digest = createHash('sha256')
-  const stream: AsyncIterable<Uint8Array> = createReadStream(path)
-  for await (const chunk of stream) digest.update(chunk)
-  if (digest.digest('hex') !== expected.toLowerCase()) throw new Error('SHA-256 mismatch: ' + tool)
   return path
 }
 

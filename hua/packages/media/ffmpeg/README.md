@@ -19,4 +19,6 @@ Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按
 
 ## 成片预检
 
-Host 在入队前调用 `checkComposeCapabilities(ctx.ffmpeg, { dissolve }, signal)`。预检用受控程序生成临时 MP4，再用 `probe` 的 `codec_name` 核对 H.264、AAC。编码参数为 `-c:v h264 -c:a aac`，由发行包选择 H.264 实现。需要叠化时才运行 `xfade` 和 `acrossfade`。缺少程序、编码器、滤镜或输出流时抛出 `HUA_COMPOSE_UNSUPPORTED`，保留调用方取消与子进程超时原因。
+Host 在入队前调用 `checkComposeCapabilities(ctx.ffmpeg, { dissolve, captions }, signal)`。预检用受控程序生成临时 MP4，再用 `probe` 的 `codec_name` 核对 H.264、AAC。编码参数为 `-c:v h264 -c:a aac`，由发行包选择 H.264 实现。需要叠化时才运行 `xfade` 和 `acrossfade`。缺少程序、编码器、滤镜或输出流时抛出 `HUA_COMPOSE_UNSUPPORTED`，保留调用方取消与子进程超时原因。
+
+仅在有字幕时校验 `fonts/NotoSansCJK-Regular.ttc` 和执行 `subtitles`。该目录只放这份字体。预检使用独立的空 Fontconfig 配置，比较“中”“文”和空白三帧的 SHA-256，缺帧、空白字幕或相同替代字形均报 `HUA_COMPOSE_UNSUPPORTED`。临时文件写入返回 ENOSPC 时报告 `HUA_COMPOSE_NO_SPACE`。

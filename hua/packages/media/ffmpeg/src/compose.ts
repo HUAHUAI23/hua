@@ -1,8 +1,9 @@
 /** 成片入队前，用发行包实际编码并回读一段本地 MP4。 */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import { checkCaptionFrames, verifyCaptionFont } from './captions.ts'
 import type { Ffmpeg } from './index.ts'
 
 function sample(dissolve: boolean, output: string) {
@@ -33,12 +34,14 @@ function hasStreams(result: unknown) {
  * @param needs - 清单使用的可选效果。
  * @param signal - 取消本次探测。
  */
-export async function checkComposeCapabilities(ffmpeg: Ffmpeg, needs: { dissolve: boolean }, signal: AbortSignal) {
+export async function checkComposeCapabilities(ffmpeg: Ffmpeg, needs: { dissolve: boolean; captions: boolean }, signal: AbortSignal) {
   signal.throwIfAborted()
   try {
-    ffmpeg.resolve()
+    const paths = ffmpeg.resolve()
+    if (needs.captions) await verifyCaptionFont(dirname(dirname(paths.ffmpeg)))
     const dir = await mkdtemp(join(tmpdir(), 'hua-ffmpeg-'))
     try {
+      if (needs.captions) await checkCaptionFrames(ffmpeg, dir, signal)
       const output = join(dir, 'sample.mp4')
       await ffmpeg.run(sample(needs.dissolve, output), { signal })
       if (!hasStreams(await ffmpeg.probe(output, signal))) throw new Error('Missing H.264 or AAC stream')
@@ -48,6 +51,9 @@ export async function checkComposeCapabilities(ffmpeg: Ffmpeg, needs: { dissolve
   } catch (cause) {
     signal.throwIfAborted()
     if (cause instanceof DOMException && (cause.name === 'TimeoutError' || cause.name === 'AbortError')) throw cause
+    if (cause instanceof Error && 'code' in cause && cause.code === 'ENOSPC') {
+      throw new HarnessError('Insufficient space for FFmpeg sample', 'HUA_COMPOSE_NO_SPACE', { cause })
+    }
     throw new HarnessError('FFmpeg compose capability check failed', 'HUA_COMPOSE_UNSUPPORTED', { cause })
   }
 }
