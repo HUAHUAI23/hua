@@ -57,4 +57,4 @@ Host 同时提供 `piAiProviders` 和 `credentials` 时，选择器将启用的 
 
 `connections` Typert namespace 暴露模型目录查询、掩码连接列表、增删改、连通性测试和各能力的 BYOK/cloud 来源选择。BYOK 密钥只由 Host controller 接收并写入 `ctx.credentials`。响应使用 provider 生成的掩码预览，不返回密钥值或 `secretRef`。连接配置与来源选择保存在本地 SQLite，密钥值单独保存在钥匙串。
 
-连接地址禁止携带凭据、查询串或片段，Remote 只显示协议和掩码。更换密钥时先校验配置，再写入独立的钥匙串项，保存失败时撤销新项。卸载插件只释放运行中的路由和探测，显式删除才移除保存的记录。画布与 Agent 创建任务前通过 `resolveSource` 检查所选来源，缺少可用连接时报 `HUA_GEN_CONNECTION_MISSING`，已有任务沿用保存的来源。
+连接地址禁止携带凭据、查询串或片段，Remote 只显示协议和掩码。编辑 BYOK 连接时，同源地址可沿用已保存的密钥。协议、主机或端口变更导致来源改变时，须重新提供密钥。更换密钥时先校验配置，再写入独立的钥匙串项，保存失败时撤销新项。卸载插件只释放运行中的路由和探测，显式删除才移除保存的记录。画布与 Agent 创建任务前通过 `resolveSource` 检查所选来源，缺少可用连接时报 `HUA_GEN_CONNECTION_MISSING`，已有任务沿用保存的来源。

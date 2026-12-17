@@ -158,7 +158,45 @@ it('rejects an unsupported LLM update before changing the stored credential', as
   await ctx.fiber.dispose()
 })
 
-it('uses a staged credential reference and cleans it up when persistence fails', async () => {
+it('keeps the saved key for same-origin edits and requires a new key for a different origin', async () => {
+  const ctx = new Context()
+  const database = openTestDatabase()
+  onTestFinished(() => { database.cleanup() })
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database.database)
+  const set = vi.fn(async (_ref: string, _value: string) => {})
+  const unset = vi.fn(async (_ref: string) => {})
+  ctx.provide('credentials', {
+    set, unset,
+    describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain' })),
+  } as never)
+  await ctx.plugin(connections)
+  const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
+  ctx.connections.upsert(existing)
+  const controller: unknown = ctx.get('connectionsRemote')
+  if (!(controller instanceof ConnectionsRemoteController)) throw new Error('Connections controller was not installed')
+  const { id, kind, source, upstream, format, models } = existing
+  const input = { id, kind, source, upstream, format, models }
+  const sameOrigin = 'https://api.example.test:443/v2'
+  await controller.upsert({ ...input, baseUrl: sameOrigin })
+  expect(ctx.connections.list()).toEqual([expect.objectContaining({ baseUrl: sameOrigin, secretRef: 'HUA_CONNECTION_OLD' })])
+
+  const newOrigin = 'https://new.example.test/v2'
+  await expect(controller.upsert({ ...input, baseUrl: newOrigin })).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+  expect(ctx.connections.list()).toEqual([expect.objectContaining({ baseUrl: sameOrigin, secretRef: 'HUA_CONNECTION_OLD' })])
+  expect(set).not.toHaveBeenCalled()
+  expect(unset).not.toHaveBeenCalled()
+
+  await controller.upsert({ ...input, baseUrl: newOrigin, secret: 'replacement-secret' })
+  const [saved] = ctx.connections.list()
+  expect(saved?.baseUrl).toBe(newOrigin)
+  expect(typeof saved?.secretRef).toBe('string')
+  expect(saved?.secretRef).not.toBe('HUA_CONNECTION_OLD')
+  expect(set).toHaveBeenCalledWith(saved?.secretRef, 'replacement-secret')
+  expect(unset).toHaveBeenCalledWith('HUA_CONNECTION_OLD')
+})
+
+it('keeps the original endpoint and key when a cross-origin update fails to persist', async () => {
   const ctx = new Context()
   const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
   const set = vi.fn(async (_ref: string, _value: string) => {})
@@ -169,11 +207,14 @@ it('uses a staged credential reference and cleans it up when persistence fails',
   const controller = new ConnectionsRemoteController(ctx)
   await expect(controller.upsert({
     id: existing.id, kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',
-    baseUrl: 'https://api.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'replacement-secret',
+    baseUrl: 'https://new.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'replacement-secret',
   })).rejects.toThrow('database unavailable')
   expect(set.mock.calls[0]?.[0]).not.toBe('HUA_CONNECTION_OLD')
   expect(unset).toHaveBeenCalledWith(set.mock.calls[0]?.[0])
   expect(unset).not.toHaveBeenCalledWith('HUA_CONNECTION_OLD')
+  expect(ctx.connections.list()).toEqual([expect.objectContaining({
+    baseUrl: 'https://api.example.test', secretRef: 'HUA_CONNECTION_OLD',
+  })])
   await ctx.fiber.dispose()
 })
 

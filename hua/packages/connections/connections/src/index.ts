@@ -429,15 +429,23 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     }))
   }
 
-  /** Create or update a connection and store an optional secret in the keychain. */
+  /** Create or update a connection. Moving a saved BYOK key to another origin requires a new secret. */
   @Remote('upsert')
   async upsert(input: z.input<typeof ConnectionSettingsInputSchema>): Promise<ConnectionSettingsView> {
     const parsed = ConnectionSettingsInputSchema.parse(input)
     const id = parsed.id ?? newConnectionId()
     const existing = this.ctx.connections.list().find(record => record.id === id)
-    const secretRef = parsed.source !== 'byok' ? undefined
-      : parsed.secret === undefined ? existing?.secretRef
-      : `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
+    let secretRef: string | undefined
+    if (parsed.source === 'byok') {
+      if (parsed.secret !== undefined) {
+        secretRef = `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
+      } else if (existing?.source === 'byok' && existing.secretRef !== undefined) {
+        if (new URL(existing.baseUrl).origin !== new URL(parsed.baseUrl).origin) {
+          throw new GenerationError('Enter a new API key when changing the connection origin', 'HUA_GEN_INVALID_CONFIG')
+        }
+        secretRef = existing.secretRef
+      }
+    }
     const candidate = {
       id,
       kind: parsed.kind,
