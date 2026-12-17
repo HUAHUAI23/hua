@@ -64,6 +64,20 @@ import {
 } from './model-params.ts'
 import { ModelParamsForm, type ModelParamsFormProps } from './model-params-form.tsx'
 import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
+import {
+  VersionGallery,
+  type VersionGalleryProps,
+} from './version-gallery.tsx'
+import {
+  buildNodeVersionGallery,
+  buildVersionViewerRequest,
+  formatVersionLabel,
+  resolveEffectiveMediaId,
+  versionSelectionKey,
+  type EffectiveOutputMode,
+  type NodeVersionGalleryItem,
+  type NodeVersionGalleryModel,
+} from './version-gallery-model.ts'
 import type {
   CanvasFlowActions,
   CanvasFlowRunHandle,
@@ -107,6 +121,12 @@ export {
   ModelParamsForm,
   GenerationNodeInspector,
   localizeGenerationError,
+  VersionGallery,
+  buildNodeVersionGallery,
+  buildVersionViewerRequest,
+  formatVersionLabel,
+  resolveEffectiveMediaId,
+  versionSelectionKey,
   imageModelToParamsUi,
   isFieldValueCompatible,
   parseSelectOptionValue,
@@ -140,7 +160,11 @@ export type {
   ModelParamsFormProps,
   ModelParamsUi,
   NodeUiDefinition,
+  NodeVersionGalleryItem,
+  NodeVersionGalleryModel,
+  EffectiveOutputMode,
   RunStateSyncStatus,
+  VersionGalleryProps,
 }
 
 const en = {
@@ -177,6 +201,19 @@ const en = {
   runStateSyncFailed: 'Could not load run state. Retry before running.',
   retrySync: 'Retry',
   recheckConnection: 'Recheck connection',
+  versionGallery: 'Output versions',
+  versionEmpty: 'No generated versions yet.',
+  effectiveManual: 'Manual selection',
+  effectiveAuto: 'Following latest',
+  effectiveBadgeManual: 'Effective · Manual',
+  effectiveBadgeAuto: 'Effective · Latest',
+  followLatest: 'Follow latest',
+  selectVersion: 'Use as output',
+  openInViewer: 'Open in viewer',
+  versionSelectFailed: 'Could not switch output version.',
+  thumbUnavailable: 'Thumbnail unavailable',
+  videoOutput: 'Video',
+  imageOutput: 'Image',
 }
 const zh: Record<keyof typeof en, string> = {
   preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
@@ -212,6 +249,19 @@ const zh: Record<keyof typeof en, string> = {
   runStateSyncFailed: '无法加载运行状态，请重试后再运行。',
   retrySync: '重试',
   recheckConnection: '重新检查连接',
+  versionGallery: '输出版本',
+  versionEmpty: '暂无生成版本。',
+  effectiveManual: '手动选定',
+  effectiveAuto: '自动跟随最新',
+  effectiveBadgeManual: '有效输出 · 手动',
+  effectiveBadgeAuto: '有效输出 · 最新',
+  followLatest: '跟随最新',
+  selectVersion: '设为有效输出',
+  openInViewer: '打开查看器',
+  versionSelectFailed: '无法切换输出版本。',
+  thumbUnavailable: '缩略图不可用',
+  videoOutput: '视频',
+  imageOutput: '图片',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -418,6 +468,7 @@ function register(ctx: Context) {
     },
     runNode: (canvasId, nodeId) => ctx.remote.canvasImages.runNode({ canvasId, nodeId }).then(unwrap),
     cancelRun: runId => ctx.remote.canvasImages.cancelRun({ runId }).then(unwrap),
+    selectOutput: (canvasId, nodeId, selected) => ctx.remote.canvasImages.selectOutput({ canvasId, nodeId, selected }).then(unwrap),
     nodeRunStates: canvasId => ctx.remote.canvasImages.nodeRunStates({ canvasId }).then(unwrap),
     followRuns: async function* (canvasId, signal) {
       const stream = ctx.remote.canvasImages.followRuns({ canvasId }, signal)

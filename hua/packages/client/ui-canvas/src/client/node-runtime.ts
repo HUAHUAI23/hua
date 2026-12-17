@@ -393,6 +393,11 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
           flows.confirmUnknown?.(target)
           notify(target.nodeId)
         },
+
+        ...(flows.selectOutput ? (() => {
+          const selectOutput = flows.selectOutput
+          return { selectOutput: (target: Parameters<typeof selectOutput>[0]) => selectOutput(target) }
+        })() : {}),
       }
     },
   }

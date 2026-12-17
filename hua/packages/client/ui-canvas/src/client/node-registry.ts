@@ -86,6 +86,7 @@ export interface CanvasInspectorProps {
   ) => Promise<ModelParamValidationResult> | ModelParamValidationResult) | undefined
   flows?: CanvasFlowActions | undefined
   onChangeNode?: ((nextData: CanvasNode['data']) => void) | undefined
+  onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
 }
 
 /** Registration entry describing how a node type renders on the canvas and in the inspector. */

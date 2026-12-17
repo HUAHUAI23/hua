@@ -1,10 +1,11 @@
 /** Dynamic ModelSpec inspector panel with Run and Cancel actions for video and image generation nodes. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { isSettledGenTaskStatus, ModelKeySchema, type CanvasNode } from '@hua/contracts'
+import { isSettledGenTaskStatus, ModelKeySchema, type CanvasNode, type SelectedOutput } from '@hua/contracts'
 import type { CanvasInspectorProps, CanvasTranslate } from './node-registry.ts'
 import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
 import { evaluateGenerationRunReadiness, reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
+import { VersionGallery } from './version-gallery.tsx'
 import css from './surface.module.css'
 
 type GenerationNodeData = Extract<CanvasNode['data'], { nodeType: 'video_generation' | 'image_generation' }>
@@ -50,6 +51,7 @@ export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVi
 export function GenerationNodeInspector({
   id,
   node,
+  urlFor,
   t,
   models = [],
   runtime,
@@ -60,6 +62,7 @@ export function GenerationNodeInspector({
   validateParams,
   flows,
   onChangeNode,
+  onOpenMedia,
 }: CanvasInspectorProps) {
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -175,6 +178,23 @@ export function GenerationNodeInspector({
     },
     [data, onChangeNode],
   )
+
+  const handleSelectOutput = useCallback(
+    async (selected: SelectedOutput | null) => {
+      if (flows?.selectOutput) {
+        await flows.selectOutput({ nodeId: id, selected })
+        return
+      }
+      const current = dataRef.current
+      if (!current || !onChangeNode) return
+      const nextMediaView = selected
+        ? { ...current.mediaView, selected }
+        : { versions: current.mediaView.versions }
+      onChangeNode({ ...current, mediaView: nextMediaView })
+    },
+    [flows, id, onChangeNode],
+  )
+  const canSelectOutput = Boolean(flows?.selectOutput || onChangeNode)
 
   if (!data) return null
 
@@ -516,6 +536,17 @@ export function GenerationNodeInspector({
           )}
         </div>
       </form>
+
+      <VersionGallery
+        nodeId={id}
+        nodeTitle={data.title}
+        kind={expectedKind}
+        mediaView={data.mediaView}
+        urlFor={urlFor}
+        t={t}
+        onSelectOutput={canSelectOutput ? handleSelectOutput : undefined}
+        onOpenMedia={onOpenMedia}
+      />
     </aside>
   )
 }
