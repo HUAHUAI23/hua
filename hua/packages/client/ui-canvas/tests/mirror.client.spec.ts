@@ -104,9 +104,7 @@ it('restores persisted node attributions from a reopened Yjs snapshot without or
 
   const nodes = host.getMap<Y.Map<unknown>>('nodes')
   const frames = host.getMap<Y.Map<unknown>>('nodeFrames')
-  const meta = host.getMap<unknown>('meta')
-  const attributions = new Y.Map<unknown>()
-  meta.set('nodeAttributions', attributions)
+  const attributions = host.getMap<unknown>('nodeAttributions')
 
   const writeNode = (id: string, createdBy: 'person' | 'agent' | 'plan', title: string) => {
     const node = new Y.Map<unknown>()
@@ -151,4 +149,90 @@ it('restores persisted node attributions from a reopened Yjs snapshot without or
   expect(snapshot.nodes.find(n => n.id === planCreatedId)?.data.attribution).toEqual({
     author: 'plan', action: 'created', seq: 4, planRunId: 'plan-run-9',
   })
+})
+
+it('keeps attribution consistent between live mirror and reopened snapshot after undoing agent calls', () => {
+  const host = new Y.Doc()
+  const live = new Mirror()
+  const reopenedAfterFirstUndo = new Mirror()
+  const reopenedAfterModifyUndo = new Mirror()
+  onTestFinished(() => {
+    host.destroy()
+    live.dispose()
+    reopenedAfterFirstUndo.dispose()
+    reopenedAfterModifyUndo.dispose()
+  })
+
+  const nodes = host.getMap<Y.Map<unknown>>('nodes')
+  const frames = host.getMap<Y.Map<unknown>>('nodeFrames')
+  const attributions = host.getMap<unknown>('nodeAttributions')
+  const originA = { author: 'agent' as const, sessionId: 'sess-undo', callId: 'call-A' }
+  const originB = { author: 'agent' as const, sessionId: 'sess-undo', callId: 'call-B' }
+  const undoA = new Y.UndoManager(host, { trackedOrigins: new Set([originA]), captureTimeout: 0 })
+  const undoB = new Y.UndoManager(host, { trackedOrigins: new Set([originB]), captureTimeout: 0 })
+  onTestFinished(() => { undoA.destroy(); undoB.destroy() })
+
+  const writeNode = (id: string, createdBy: 'person' | 'agent', title: string) => {
+    const node = new Y.Map<unknown>()
+    nodes.set(id, node)
+    node.set('id', id)
+    node.set('createdBy', createdBy)
+    const data = new Y.Map<unknown>()
+    node.set('data', data)
+    data.set('nodeType', 'text')
+    data.set('title', title)
+    data.set('text', new Y.Text('Body'))
+    const frame = new Y.Map<unknown>()
+    frames.set(id, frame)
+    frame.set('position', { x: 0, y: 0 })
+  }
+
+  // Case 1: Person creates P, call A adds node A, call B modifies P, then undo A -> B's attribution remains
+  const personId = newNodeId()
+  const agentNodeId = newNodeId()
+  host.transact(() => { writeNode(personId, 'person', 'Human Title') }, 'person-1')
+  live.receive({ seq: 1, update: Y.encodeStateAsUpdate(host) }, true)
+
+  const v1 = Y.encodeStateVector(host)
+  host.transact(() => {
+    writeNode(agentNodeId, 'agent', 'Created by A')
+    attributions.set(agentNodeId, { author: 'agent', action: 'created', seq: 2, sessionId: 'sess-undo', callId: 'call-A' })
+  }, originA)
+  live.receive({ seq: 2, update: Y.encodeStateAsUpdate(host, v1), origin: originA })
+
+  const v2 = Y.encodeStateVector(host)
+  host.transact(() => {
+    (nodes.get(personId)!.get('data') as Y.Map<unknown>).set('title', 'Modified by B')
+    attributions.set(personId, { author: 'agent', action: 'modified', seq: 3, sessionId: 'sess-undo', callId: 'call-B' })
+  }, originB)
+  const afterB = live.receive({ seq: 3, update: Y.encodeStateAsUpdate(host, v2), origin: originB })
+  expect(afterB.highlightedNodeIds).toEqual([personId])
+  expect(afterB.nodes.find(n => n.id === personId)?.data.attribution?.callId).toBe('call-B')
+
+  const v3 = Y.encodeStateVector(host)
+  undoA.undo()
+  const afterUndoA = live.receive({ seq: 4, update: Y.encodeStateAsUpdate(host, v3), origin: originA })
+  expect(afterUndoA.nodes.find(n => n.id === agentNodeId)).toBeUndefined()
+  expect(afterUndoA.nodes.find(n => n.id === personId)?.data.title).toBe('Modified by B')
+  expect(afterUndoA.nodes.find(n => n.id === personId)?.data.attribution).toEqual({
+    author: 'agent', action: 'modified', seq: 3, sessionId: 'sess-undo', callId: 'call-B',
+  })
+  expect(afterUndoA.highlightedNodeIds).toEqual([])
+
+  const reopened1 = reopenedAfterFirstUndo.receive({ seq: 4, update: Y.encodeStateAsUpdate(host) }, true)
+  expect(reopened1.nodes.find(n => n.id === personId)?.data.attribution).toEqual({
+    author: 'agent', action: 'modified', seq: 3, sessionId: 'sess-undo', callId: 'call-B',
+  })
+
+  // Case 2: Undo call B -> live mirror reverts title AND clears attribution without re-highlighting
+  const v4 = Y.encodeStateVector(host)
+  undoB.undo()
+  const afterUndoB = live.receive({ seq: 5, update: Y.encodeStateAsUpdate(host, v4), origin: originB })
+  expect(afterUndoB.nodes.find(n => n.id === personId)?.data.title).toBe('Human Title')
+  expect(afterUndoB.nodes.find(n => n.id === personId)?.data.attribution).toBeUndefined()
+  expect(afterUndoB.highlightedNodeIds).toEqual([])
+
+  const reopened2 = reopenedAfterModifyUndo.receive({ seq: 5, update: Y.encodeStateAsUpdate(host) }, true)
+  expect(reopened2.nodes.find(n => n.id === personId)?.data.title).toBe('Human Title')
+  expect(reopened2.nodes.find(n => n.id === personId)?.data.attribution).toBeUndefined()
 })

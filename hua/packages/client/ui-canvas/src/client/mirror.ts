@@ -29,6 +29,7 @@ export interface Graph {
   nodes: Card[]
   edges: Edge[]
   readonly changedNodeIds?: readonly string[]
+  readonly highlightedNodeIds?: readonly string[]
   readonly origin?: CanvasOrigin
   readonly snapshot?: boolean
 }
@@ -63,10 +64,11 @@ export class Mirror {
   readonly #nodes = this.#doc.getMap<Y.Map<unknown>>('nodes')
   readonly #frames = this.#doc.getMap<Y.Map<unknown>>('nodeFrames')
   readonly #edges = this.#doc.getMap<Y.Map<unknown>>('edges')
-  readonly #meta = this.#doc.getMap<unknown>('meta')
+  readonly #attributionsMap = this.#doc.getMap<unknown>('nodeAttributions')
   readonly #dirty = new Set<string>()
   readonly #cards = new Map<string, Card>()
   readonly #attributions = new Map<string, AgentAttribution>()
+  #attributionMapSeen = false
   #seq = -1
 
   constructor() {
@@ -79,16 +81,12 @@ export class Mirror {
     }
     this.#nodes.observeDeep(collect)
     this.#frames.observeDeep(collect)
-    this.#meta.observeDeep(events => {
+    this.#attributionsMap.observeDeep(events => {
+      this.#attributionMapSeen = true
       for (const event of events) {
-        if (event.path[0] === 'nodeAttributions') {
-          for (const id of event.changes.keys.keys()) this.#dirty.add(id)
-        } else if (event.path.length === 0 && event.changes.keys.has('nodeAttributions')) {
-          const map = this.#meta.get('nodeAttributions')
-          if (map instanceof Y.Map) {
-            for (const id of map.keys()) this.#dirty.add(id)
-          }
-        }
+        const key = event.path[0]
+        if (typeof key === 'string') this.#dirty.add(key)
+        else for (const id of event.changes.keys.keys()) this.#dirty.add(id)
       }
     })
   }
@@ -100,8 +98,10 @@ export class Mirror {
   receive(delta: CanvasDelta, snapshot = false): Graph {
     if (snapshot ? delta.seq < this.#seq : delta.seq !== this.#seq + 1) throw new Error('Unexpected canvas sequence')
     Y.applyUpdate(this.#doc, delta.update)
+    if (this.#attributionsMap.size > 0) this.#attributionMapSeen = true
     const origin = delta.origin
     const changedNodeIds: string[] = []
+    const highlightedNodeIds: string[] = []
     for (const id of this.#dirty) {
       const node = this.#nodes.get(id)
       if (!node) {
@@ -115,6 +115,9 @@ export class Mirror {
       const { frame, data } = parsed
       if (id !== parsed.id || data.nodeType !== 'text') throw new Error('Unsupported canvas node')
       const attribution = this.#resolveAttribution(id, existed, parsed.createdBy, delta.seq, origin)
+      if (!snapshot && (origin?.author === 'agent' || origin?.author === 'plan') && attribution?.seq === delta.seq) {
+        highlightedNodeIds.push(id)
+      }
       this.#cards.set(id, {
         id, type: 'card', position: frame.position, width: frame.size?.width ?? 280, height: frame.size?.height ?? 132,
         data: {
@@ -132,6 +135,7 @@ export class Mirror {
       nodes: Array.from(this.#cards.values()),
       edges,
       changedNodeIds,
+      highlightedNodeIds,
       ...(origin ? { origin } : {}),
       snapshot,
     }
@@ -144,9 +148,8 @@ export class Mirror {
     seq: number,
     origin?: CanvasOrigin,
   ): AgentAttribution | undefined {
-    const storedMap = this.#meta.get('nodeAttributions')
-    if (storedMap instanceof Y.Map) {
-      const stored = parseStoredAttribution(storedMap.get(id))
+    if (this.#attributionMapSeen) {
+      const stored = parseStoredAttribution(this.#attributionsMap.get(id))
       if (stored) {
         this.#attributions.set(id, stored)
         return stored

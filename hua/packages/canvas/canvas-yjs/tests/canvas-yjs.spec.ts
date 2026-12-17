@@ -662,19 +662,92 @@ describe('@hua/canvas-yjs', () => {
     const snapshot = restored.snapshot(canvas.id)
     const replica = new Y.Doc()
     Y.applyUpdate(replica, snapshot.update)
-    const attributions = replica.getMap('meta').get('nodeAttributions')
-    expect(attributions).toBeInstanceOf(Y.Map)
-    expect((attributions as Y.Map<unknown>).get(agentNode.id)).toEqual({
+    const attributions = replica.getMap('nodeAttributions')
+    expect(attributions.get(agentNode.id)).toEqual({
       author: 'agent', action: 'created', seq: 2, sessionId, callId: 'call-create',
     })
-    expect((attributions as Y.Map<unknown>).get(personNode.id)).toEqual({
+    expect(attributions.get(personNode.id)).toEqual({
       author: 'agent', action: 'modified', seq: 3, sessionId, callId: 'call-modify',
     })
-    expect((attributions as Y.Map<unknown>).get(planNode.id)).toEqual({
+    expect(attributions.get(planNode.id)).toEqual({
       author: 'plan', action: 'created', seq: 4, planRunId: 'plan-run-1',
     })
     replica.destroy()
     restored.dispose()
+  })
+
+  it('preserves other nodes attributions when undoing the first agent call', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const canvas = provider.create({ title: 'Undo First Call Canvas' })
+    const sessionId = SessionId('sess-undo-first')
+    provider.bindSession(canvas.id, sessionId)
+
+    const personNode = createTextNodeProjection(newNodeId())
+    const agentNodeA = {
+      ...createTextNodeProjection(newNodeId()),
+      createdBy: 'agent' as const,
+      data: { nodeType: 'text' as const, title: 'Added by A', text: 'From call A' },
+    }
+
+    provider.transact(canvas.id, { author: 'person', clientId: 'c1' }, [{ kind: 'write_node', node: personNode }])
+    provider.transact(canvas.id, { author: 'agent', sessionId, callId: 'call-A' }, [{ kind: 'write_node', node: agentNodeA }])
+    provider.transact(canvas.id, { author: 'agent', sessionId, callId: 'call-B' }, [{
+      kind: 'write_node',
+      node: { ...personNode, data: { ...personNode.data, title: 'Updated by B' } },
+    }])
+
+    expect(provider.undoAgentCall(canvas.id, 'call-A')).toBe('undone')
+
+    const readAfterUndo = provider.read(canvas.id)
+    expect(readAfterUndo.nodes.find(n => n.id === agentNodeA.id)).toBeUndefined()
+    expect(readAfterUndo.nodes.find(n => n.id === personNode.id)?.data.title).toBe('Updated by B')
+
+    const replica = new Y.Doc()
+    Y.applyUpdate(replica, provider.snapshot(canvas.id).update)
+    const attributions = replica.getMap('nodeAttributions')
+    expect(attributions.get(agentNodeA.id)).toBeUndefined()
+    expect(attributions.get(personNode.id)).toEqual({
+      author: 'agent', action: 'modified', seq: 3, sessionId, callId: 'call-B',
+    })
+    replica.destroy()
+  })
+
+  it('clears a person node attribution in both live delta and snapshot when its agent edit is undone', async () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const canvas = provider.create({ title: 'Undo Modify Canvas' })
+    const sessionId = SessionId('sess-undo-modify')
+    provider.bindSession(canvas.id, sessionId)
+
+    const personNode = createTextNodeProjection(newNodeId())
+    provider.transact(canvas.id, { author: 'person', clientId: 'c1' }, [{ kind: 'write_node', node: personNode }])
+    const seqAfterEdit = provider.transact(canvas.id, { author: 'agent', sessionId, callId: 'call-A' }, [{
+      kind: 'write_node',
+      node: { ...personNode, data: { ...personNode.data, title: 'Modified by A' } },
+    }])
+
+    const liveDoc = new Y.Doc()
+    Y.applyUpdate(liveDoc, provider.snapshot(canvas.id).update)
+    expect(liveDoc.getMap('nodeAttributions').get(personNode.id)).toEqual({
+      author: 'agent', action: 'modified', seq: seqAfterEdit, sessionId, callId: 'call-A',
+    })
+
+    const controller = new AbortController()
+    const nextDeltaPromise = provider.nextDelta(canvas.id, seqAfterEdit, controller.signal)
+    expect(provider.undoAgentCall(canvas.id, 'call-A')).toBe('undone')
+    const undoDelta = await nextDeltaPromise
+    expect(undoDelta).not.toBeNull()
+    Y.applyUpdate(liveDoc, undoDelta!.update)
+    expect(liveDoc.getMap('nodeAttributions').get(personNode.id)).toBeUndefined()
+
+    const reopenedDoc = new Y.Doc()
+    Y.applyUpdate(reopenedDoc, provider.snapshot(canvas.id).update)
+    expect(reopenedDoc.getMap('nodeAttributions').get(personNode.id)).toBeUndefined()
+    expect(provider.read(canvas.id).nodes.find(n => n.id === personNode.id)?.data.title).toBe(personNode.data.title)
+
+    liveDoc.destroy()
+    reopenedDoc.destroy()
   })
 })
 

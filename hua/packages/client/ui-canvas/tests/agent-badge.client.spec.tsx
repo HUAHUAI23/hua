@@ -345,15 +345,13 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     const canvasId = newCanvasId()
     const personModifiedId = newNodeId()
     addTextNode(host, personModifiedId, 'person', 'Human Refined', 'Edited by Agent earlier', 0)
-    const attributions = new Y.Map<unknown>()
-    attributions.set(personModifiedId, {
+    host.getMap<unknown>('nodeAttributions').set(personModifiedId, {
       author: 'agent',
       action: 'modified',
       seq: 5,
       sessionId: 'sess-persisted',
       callId: 'call-persisted-5',
     })
-    host.getMap('meta').set('nodeAttributions', attributions)
 
     const locateConversation = vi.fn(async () => ({ ok: true as const }))
     const actions: Actions = {

@@ -1026,6 +1026,7 @@ function createDocument(): Y.Doc {
   doc.getMap('nodeFrames')
   doc.getMap('edges')
   doc.getMap('meta')
+  doc.getMap('nodeAttributions')
   return doc
 }
 
@@ -1040,9 +1041,7 @@ function cloneDocument(doc: Y.Doc): Y.Doc {
 }
 
 function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], seq: number, origin: CanvasOrigin): void {
-  const meta = doc.getMap<unknown>('meta')
-  const existing = meta.get('nodeAttributions')
-  let attributions = isYMap(existing) ? existing : undefined
+  const attributions = doc.getMap<unknown>('nodeAttributions')
   const added = new Set<string>()
   for (const change of changes) {
     if (change.kind === 'node_added' && change.nodeId !== undefined) added.add(change.nodeId)
@@ -1050,15 +1049,11 @@ function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], se
   for (const change of changes) {
     if (change.nodeId === undefined) continue
     if (change.kind === 'node_removed') {
-      attributions?.delete(change.nodeId)
+      attributions.delete(change.nodeId)
       continue
     }
     if (origin.author === 'person') continue
     if (change.kind !== 'node_added' && change.kind !== 'field_changed') continue
-    if (!attributions) {
-      attributions = new Y.Map<unknown>()
-      meta.set('nodeAttributions', attributions)
-    }
     const action = added.has(change.nodeId) ? 'created' : 'modified'
     if (origin.author === 'agent') {
       attributions.set(change.nodeId, {

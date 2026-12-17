@@ -87,14 +87,16 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
       confirmed.current = next
       actions.changed(canvasId)
       if (!next.snapshot && next.changedNodeIds?.length) {
-        if (isAgentOrigin(next.origin)) {
+        const highlighted = next.highlightedNodeIds
+          ?? (isAgentOrigin(next.origin) ? next.changedNodeIds : [])
+        if (highlighted.length) {
           clearHighlightTimer()
-          setHighlightedIds(new Set(next.changedNodeIds))
+          setHighlightedIds(new Set(highlighted))
           highlightTimer.current = setTimeout(() => {
             setHighlightedIds(new Set())
             highlightTimer.current = null
           }, AGENT_HIGHLIGHT_DURATION_MS)
-        } else if (next.origin?.author === 'person') {
+        } else {
           const touched = new Set(next.changedNodeIds)
           setHighlightedIds(previous => {
             if (!previous.size) return previous
