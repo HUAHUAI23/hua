@@ -7,3 +7,7 @@
 `toModelInput()` 按模型声明的输入模态生成有序内容块。图片只在模型声明支持图片时直传。视频在时长范围内按 `videoFrameIntervalMs` 和 `maxVideoFrames` 确定采样点，并以持久化图片块及媒体 ID、时长和帧时间说明组成输入；不支持图片时只返回带媒体引用的元数据。音频始终返回名称、格式、时长和媒体 ID，不发送原始音频。纯文本与 Markdown 按 `maxDocumentTokens` 的固定字符预算截断，并附截断提示。PDF 只返回元数据和媒体引用，本包不解析 PDF。
 
 图片限制继承 Harness provider 配置。视频、音频字节上限、时长上限、帧数、帧间隔和文档文本预算均通过本包的 `Config` 校验。媒体帧仍受 `mediaStore` 的抽帧时长、帧总数和总字节限制。
+
+模型请求按路由指定的尺寸和硬字节上限生成图片版本，沿用 Harness 的编码策略和 `DSH_HOME/cache/attachments` 缓存。请求转换和上传规范化共享 `imageCompressionConcurrency`。可配置 `requestImageMinShrinkFactor`（默认 1.1）和 `requestImageByteHeadroom`（默认 0.95）。
+
+Session 恢复和事件读取保留原有图片引用。显式读取时先查媒体索引，索引中缺少引用时才在 `DSH_HOME/attachments/v1` 校验并读取旧 provider 保存的原件。旧原件留在原目录，读取不会将其导入媒体库。若原 provider 配置了自定义 `dshHome`，切换时应沿用该配置。

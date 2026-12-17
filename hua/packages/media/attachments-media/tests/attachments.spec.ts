@@ -72,6 +72,24 @@ async function fixture(config: Partial<Config> = {}, initialVersion: 'current' |
   return { ctx: await start(initialVersion), input, home, start }
 }
 
+it('resizes request images within route limits and rejects an impossible byte cap', async () => {
+  const { ctx } = await fixture()
+  const data = await sharp({ create: { width: 320, height: 240, channels: 3, background: 'red' } }).png().toBuffer()
+  const ref = await ctx.attachments.saveImage({ data, mediaType: 'image/png' })
+  const target = { width: 160, height: 100, maxImageBytes: 320, imageTargetBytes: 300 }
+  expect(ref.bytes).toBeGreaterThan(target.maxImageBytes)
+  const request = await ctx.attachments.readImageRequest(ref, target)
+  const actual = await sharp(request.data).metadata()
+  expect(actual.width).toBe(request.width)
+  expect(actual.height).toBe(request.height)
+  expect(actual.width).toBeLessThanOrEqual(target.width)
+  expect(actual.height).toBeLessThanOrEqual(target.height)
+  expect(request.data.byteLength).toBeLessThanOrEqual(target.maxImageBytes)
+  expect(Buffer.from((await ctx.attachments.readImage(ref)).data)).toEqual(data)
+  await expect(ctx.attachments.readImageRequest(ref, { ...target, maxImageBytes: 1, imageTargetBytes: 1 }))
+    .rejects.toMatchObject({ code: 'IMAGE_REQUEST_TOO_LARGE' })
+})
+
 it('stores video, audio, text, Markdown, and PDF under stable media IDs and projects bounded model input', async () => {
   const { ctx, input } = await fixture({ maxVideoFrames: 2, maxDocumentTokens: 2 })
   const video = await ctx.mediaAttachments.saveMedia({

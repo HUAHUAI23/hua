@@ -8,6 +8,7 @@
     { "path": "../../../../vendor/schemastery" },
     { "path": "../../../../packages/attachment/attachment" },
     { "path": "../../../../packages/attachment/attachment-local" },
+    { "path": "../../../../packages/util/home-paths" },
     { "path": "../../../../packages/llm/llm" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
