@@ -11,6 +11,7 @@
     { "path": "packages/client/ui-hello" },
     { "path": "packages/agent/sample-notes/tsconfig.client.json" },
     { "path": "packages/client/ui-account" },
+    { "path": "packages/client/ui-settings-models" },
     { "path": "packages/client/ui-brand" },
     { "path": "packages/agent/tool-canvas/tsconfig.client.json" }
   ]
