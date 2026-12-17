@@ -40,6 +40,10 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
     spec: () => ({ kind, capabilities: { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true } }),
   })
   ctx.provide('connections', { resolveSource: () => 'byok' })
+  const derive = vi.fn()
+  const importStream = vi.fn()
+  ctx.provide('mediaDerive', { derive })
+  ctx.provide('mediaStore', { importStream })
   const tasks = new Map<GenTaskId, GenTask>()
   const create = vi.fn((request: Parameters<GenTasks['create']>[0]): GenTask => {
     const task: GenTask = {
@@ -65,7 +69,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
   })
   const plugin = ctx.plugin(flows, config)
   await plugin
-  return { ctx, plugin, flows: ctx.flows, canvasId, nodeId, nodeType, events, create, cancel, settle, input, database }
+  return { ctx, plugin, flows: ctx.flows, canvasId, nodeId, nodeType, events, create, cancel, settle, input, database, derive, importStream }
 }
 
 describe('Host single-node service', () => {

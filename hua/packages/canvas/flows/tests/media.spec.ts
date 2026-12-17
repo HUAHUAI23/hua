@@ -1,3 +1,4 @@
+import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import {
   ModelKeySchema, type CanvasNode, type MediaSlotItem, type NodeData, type NodeMediaSlots, type NodeMediaView,
@@ -31,7 +32,9 @@ function fixture(mediaSlots: NodeMediaSlots, sources: CanvasNode[], capabilities
   const target = node({ ...base, nodeType, mediaSlots })
   const snapshot = { id: newCanvasId(), seq: 1, nodes: [...sources, target], edges: [] }
   const spec = vi.fn(() => ({ kind: capabilities.outputKind, capabilities }))
-  const resolve = () => resolveNodeMediaInputs({ generation: { spec } }, snapshot, target.id)
+  const ctx = new Context()
+  ctx.provide('generation', { spec })
+  const resolve = () => resolveNodeMediaInputs(ctx, snapshot, target.id)
   return { resolve, spec }
 }
 
@@ -59,14 +62,14 @@ describe('resolveNodeMediaInputs', () => {
     expect(inputImages.map(item => item.order)).toEqual([2, 1, 0])
   })
 
-  it('uses every item of the latest success and checks limits after expansion', () => {
+  it('uses every item of the latest success and checks limits after expansion', async () => {
     const latest = [newMediaObjectId(), newMediaObjectId()]
     const generated = node({ ...base, nodeType: 'image_generation', mediaView: { versions: [
       { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] },
       { taskId: newGenTaskId(), mediaIds: latest },
     ] } })
     const slots = { inputImages: [from(generated.id)] }
-    expect(fixture(slots, [generated], images).resolve().map(input => input.mediaObjectId)).toEqual(latest)
+    expect((await fixture(slots, [generated], images).resolve()).map(input => input.mediaObjectId)).toEqual(latest)
     for (const limits of [{ maxInputImages: 1 }, { maxReferenceImages: 1 }]) {
       expect(fixture(slots, [generated], { ...images, ...limits }).resolve)
         .toThrow(expect.objectContaining({ code: 'HUA_FLOW_INPUT_LIMIT' }))
