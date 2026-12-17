@@ -1,5 +1,6 @@
 /** fake 和持久化 provider 共用的本地任务黑盒用例。 */
 import type { Context } from '@deepseek-ai/cordis'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { TaskInitiatorSchema } from '@hua/contracts'
 import {
@@ -18,6 +19,19 @@ interface Fixture {
 const progress = { stage: 'transcode', completed: 1, total: 2 } as const
 const success = { status: 'succeeded', outputMediaId: newMediaObjectId() } as const
 const conflict = { code: 'HUA_TASK_STATE_CONFLICT' }
+
+async function installJobs(ctx: Context) {
+  const owner = SessionId('owner')
+  const scope = ctx.plugin(() => {})
+  const append = vi.fn<(event: string, data: object) => void>()
+  const agent = { id: owner, ctx: scope.ctx, session: { append } }
+  ctx.provide('agents', { get: (id: string) => id === owner ? agent : undefined })
+  await ctx.plugin(LocalJobRegistry, {})
+  ctx.jobs.attachController('local-task-test')
+  const initiator = TaskInitiatorSchema.parse({ author: 'agent', sessionId: owner, callId: 'call' })
+  const input = { ...request(), initiator, idempotencyKey: 'owner:call' }
+  return { input, append, owner, scope }
+}
 
 function request(): LocalTaskRequest {
   return { projectId: newProjectId(), kind: 'compose', initiator: { author: 'person' }, idempotencyKey: uuidv7(), inputDigest: 'edl-1' }
@@ -152,5 +166,90 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     expect(onSettled).toHaveBeenCalledOnce()
     expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(failure))
     expect(() => active.reportProgress(progress)).toThrow(expect.objectContaining(conflict))
+  })
+
+  it('终态回调返回后提交失败，不发结算事件，排队取消可以重试且只生效一次', async () => {
+    const { ctx, run } = await setup()
+    const { localTasks, huaDb } = ctx
+    const input = request()
+    const { projectId } = input
+    huaDb.transaction(db => db.exec(`
+      CREATE TABLE refs(id TEXT PRIMARY KEY);
+      CREATE TABLE released(id TEXT REFERENCES refs(id) DEFERRABLE INITIALLY DEFERRED);
+    `))
+    const visible: unknown[] = []
+    ctx.on('hua/task/local-settled', event => {
+      visible.push(event.status, huaDb.read(db => db.all('SELECT id FROM released')))
+    })
+    const execute = vi.fn(async () => success)
+    ctx.effect(() => localTasks.registerExecutor('compose', {
+      run: execute,
+      onSettled(db, task) { db.run('INSERT INTO released VALUES (?)', [task.taskId]) },
+    }))
+    const queued = localTasks.enqueue(input, () => {})
+    const { taskId } = queued
+    await expect(localTasks.cancel(projectId, taskId)).rejects.toThrow()
+    expect(visible).toEqual([])
+    expect(huaDb.read(db => db.all('SELECT id FROM released'))).toEqual([])
+    expect(localTasks.get(projectId, taskId)).toEqual(queued)
+    huaDb.transaction(db => db.run('INSERT INTO refs VALUES (?)', [taskId]))
+    const cancelled = await localTasks.cancel(projectId, taskId)
+    expect(cancelled.status).toBe('cancelled')
+    expect(await localTasks.cancel(projectId, taskId)).toEqual(cancelled)
+    await expect(run(projectId, taskId)).rejects.toMatchObject(conflict)
+    expect(execute).not.toHaveBeenCalled()
+    expect(visible).toEqual(['cancelled', [{ id: taskId }]])
+  })
+
+  it('仅原 Session 复用 Job，显式 kill 中止执行并在资源释放后丢弃迟到的成片', async () => {
+    const { ctx, run } = await setup()
+    const { input, owner, append } = await installJobs(ctx)
+    const { projectId } = input
+    const { localTasks, jobs } = ctx
+    const release = Promise.withResolvers<LocalTaskOutcome>()
+    const execute = vi.fn((_execution: LocalTaskExecution) => release.promise)
+    const settled = vi.fn()
+    ctx.on('hua/task/local-settled', settled)
+    ctx.effect(() => localTasks.registerExecutor('compose', { run: execute }))
+    const { taskId } = localTasks.enqueue(input, () => {})
+    const job = localTasks.attachJob(projectId, taskId, owner)
+    expect(localTasks.attachJob(projectId, taskId, owner)).toBe(job)
+    expect(() => localTasks.attachJob(projectId, taskId, SessionId('other'))).toThrow('HUA_TASK_OWNER_MISMATCH')
+    expect(jobs.get(job, owner)).toMatchObject({ kind: 'hua-compose', owner })
+    expect(append).toHaveBeenCalledExactlyOnceWith('job/registered', expect.objectContaining({
+      jobId: job, owner, toolCall: { callId: 'call', rootCallId: 'call' },
+    }))
+    const running = run(projectId, taskId)
+    const execution = execute.mock.calls[0]![0]
+    execution.reportProgress(progress)
+    expect(append).toHaveBeenCalledOnce()
+    expect(jobs.kill(job, owner)).toBe('requested')
+    expect(execution.signal.aborted).toBe(true)
+    const pending = localTasks.get(projectId, taskId)
+    expect(pending).toMatchObject({ status: 'running', cancelRequested: true })
+    expect(await localTasks.cancel(projectId, taskId)).toEqual(pending)
+    expect(() => execution.reportProgress(progress)).toThrow(expect.objectContaining(conflict))
+    expect(settled).not.toHaveBeenCalled()
+    release.resolve(success)
+    const final = await running
+    expect(final.status).toBe('cancelled')
+    expect(final).not.toHaveProperty('outputMediaId')
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'cancelled', initiator: input.initiator }))
+    await expect(jobs.wait(job, 1000, owner)).resolves.toMatchObject({ status: 'killed' })
+    expect(append.mock.calls.map(([event]) => event)).toEqual(['job/registered', 'job/settled'])
+  })
+
+  it('Session 卸载只释放监视 Job，排队任务仍可执行', async () => {
+    const { ctx, run } = await setup()
+    const { input, owner, scope } = await installJobs(ctx)
+    const { projectId } = input
+    const { localTasks } = ctx
+    ctx.effect(() => localTasks.registerExecutor('compose', { run: async () => success }))
+    const queued = localTasks.enqueue(input, () => {})
+    localTasks.attachJob(projectId, queued.taskId, owner)
+    await scope.dispose()
+    expect(ctx.jobs.list(owner)).toEqual([])
+    expect(localTasks.get(projectId, queued.taskId)).toEqual(queued)
+    await expect(run(projectId, queued.taskId)).resolves.toMatchObject(success)
   })
 }

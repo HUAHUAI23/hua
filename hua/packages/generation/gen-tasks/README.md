@@ -34,3 +34,5 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 入队、开工和进度提交后发 `hua/task/local-updated`，终态提交后发 `hua/task/local-settled`，对账完成后发 `hua/task/local-recovered`。订阅方按项目过滤，按 statusVersion 去重，重连用 get/list 补读。事件不含清单、临时路径、提交键或摘要，进度不写入模型上下文。本包的生成任务插件不自动安装本地任务服务。
 
 `createFakeLocalTasks({ database, events: ctx, startJob: spec => ctx.jobs.start(spec) })` 使用内存快照和夹具提供的事务。注册执行器后，用 `run(projectId, taskId)` 认领一项任务。可在执行器挂起时调用 `recover(projectId, taskId)` 撤销执行权，然后重新认领。fake 不自动调度，不持久化队列和投递收据。
+
+`tests/local-contract.ts` 导出 `localTaskContract`。夹具提供独立的 `ctx.huaDb`、`ctx.localTasks` 和手动调度入口。用例通过真实 SQLite 写事务验证回滚和提交后的可见性，通过 Host Job 注册表验证原 Session 归属、取消和卸载。
