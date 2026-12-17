@@ -334,9 +334,9 @@ export function Surface({
     {graph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
         nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
-        deleteKeyCode={null} nodesDraggable={!disabled} onNodesChange={changes} onInit={init} onMove={moved}
-        onMoveEnd={stopped} onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu}
-        onMoveStart={closeContextMenu}>
+        deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} nodesDraggable={!disabled}
+        onNodesChange={changes} onInit={init} onMove={moved} onMoveEnd={stopped}
+        onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
         {overview && <Overview nodes={graph.nodes} edges={graph.edges} />}
       </ReactFlow>
     </CanvasNodeProvider>}

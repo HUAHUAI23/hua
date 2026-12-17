@@ -1,0 +1,303 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as Y from 'yjs'
+import { newCanvasId, newNodeId } from '@hua/ids'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+import {
+  CANVAS_NODE_REFERENCE_SOURCE,
+  CanvasNodeReference,
+  canvasNodeReferenceRule,
+  createCanvasNodeTriggerSource,
+  extractCanvasNodeMentions,
+  formatCanvasNodeMention,
+  parseCanvasNodeMention,
+  toCanvasNodeReferenceInsert,
+} from '../src/client/node-reference.tsx'
+import { Surface } from '../src/client/surface.tsx'
+import type { Actions } from '../src/client/sync.ts'
+import { imageService } from './images.client.ts'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const dict: Record<string, string> = {
+  preview: 'Node preview', add: 'Add text', title: 'Text', fit: 'Fit view',
+  loading: 'Opening canvas…', empty: 'Add a text node to begin.',
+  offline: 'Canvas disconnected.', retry: 'Reconnect', failed: 'Could not save the change.',
+  input: 'Text for a new node', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
+  agentBadge: 'Agent', planBadge: 'Plan',
+  sendToAgent: 'Send to Agent', mentionThisOnly: 'Mention this node only',
+  nodeContextMenu: 'Node actions', selectionActions: 'Selected node actions',
+  selectedCount: 'nodes selected',
+  referenceFailed: 'Could not insert node reference into the conversation.',
+  close: 'Close',
+}
+const translate = (key: string): string => dict[key] ?? key
+
+function stubFlowViewport() {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  if (typeof globalThis.DOMMatrixReadOnly === 'undefined') {
+    vi.stubGlobal('DOMMatrixReadOnly', class {
+      m22 = 1
+    })
+  }
+  Object.defineProperties(HTMLElement.prototype, {
+    offsetHeight: { configurable: true, value: 600 },
+    offsetWidth: { configurable: true, value: 900 },
+  })
+}
+
+function addTextNode(doc: Y.Doc, id: string, title: string, text: string, x: number, y = 0) {
+  const node = new Y.Map<unknown>()
+  doc.getMap('nodes').set(id, node)
+  node.set('id', id)
+  node.set('createdBy', 'person')
+  const data = new Y.Map<unknown>()
+  node.set('data', data)
+  data.set('nodeType', 'text')
+  data.set('title', title)
+  data.set('text', new Y.Text(text))
+  const frame = new Y.Map<unknown>()
+  doc.getMap('nodeFrames').set(id, frame)
+  frame.set('position', { x, y })
+}
+
+function createStaticActions(
+  update: Uint8Array,
+  referenceNodes?: Actions['referenceNodes'],
+): Actions {
+  return {
+    changed: vi.fn(),
+    snapshot: vi.fn(async () => ({ ok: true as const, value: { seq: 1, update } })),
+    follow: () => ({
+      send: vi.fn(),
+      dispose: vi.fn(),
+      end: vi.fn(),
+      async *[Symbol.asyncIterator]() {
+        await new Promise(() => {})
+      },
+    }),
+    edit: vi.fn(async () => ({ ok: true as const, value: 2 })),
+    onReset: () => () => {},
+    ...(referenceNodes ? { referenceNodes } : {}),
+  }
+}
+
+describe('canvas node reference codec and session-log reconstruction', () => {
+  it('formats, parses, serializes, and reconstructs single and multi-node mentions', async () => {
+    const firstId = newNodeId()
+    const secondId = newNodeId()
+    const insertA = toCanvasNodeReferenceInsert({ nodeId: firstId, title: '  开场 [分镜] \n 01 ' })
+    const insertB = toCanvasNodeReferenceInsert({ nodeId: secondId, title: '   ' })
+
+    expect(insertA).toEqual({
+      source: CANVAS_NODE_REFERENCE_SOURCE,
+      label: '开场 (分镜) 01',
+      ref: `@[开场 (分镜) 01](node:${firstId})`,
+      clipboardText: `@[开场 (分镜) 01](node:${firstId})`,
+    })
+    expect(insertB.label).toBe(secondId)
+    expect(insertB.ref).toBe(`@[${secondId}](node:${secondId})`)
+
+    const onOpenNode = vi.fn(() => true)
+    const source = createCanvasNodeTriggerSource({ onOpenNode })
+    const controller = new AbortController()
+    const serializedA = await source.codec!.serialize(insertA.ref, controller.signal)
+    const serializedB = await source.codec!.serialize(insertB.ref, controller.signal)
+    expect(serializedA).toBe(insertA.ref)
+    expect(source.codec!.clipboardText(insertA.ref)).toBe(insertA.clipboardText)
+    expect(source.openReference?.({ sessionId: SessionId('sess-1') }, { ref: insertA.ref })).toBe(true)
+    expect(onOpenNode).toHaveBeenCalledWith(firstId)
+
+    // Reconstruct from persisted Session log user message text
+    const persistedMessage = `请结合 ${serializedA} 和 ${serializedB} 生成过渡镜头`
+    const extracted = extractCanvasNodeMentions(persistedMessage)
+    expect(extracted).toHaveLength(2)
+    expect(extracted[0]).toMatchObject({ nodeId: firstId, title: '开场 (分镜) 01' })
+    expect(extracted[1]).toMatchObject({ nodeId: secondId, title: secondId })
+
+    const firstRuleMatch = canvasNodeReferenceRule.match(persistedMessage, 0)
+    expect(firstRuleMatch).toEqual({
+      id: 'canvasNode',
+      start: extracted[0]!.start,
+      end: extracted[0]!.end,
+      data: { nodeId: firstId, title: '开场 (分镜) 01' },
+    })
+    const secondRuleMatch = canvasNodeReferenceRule.match(persistedMessage, firstRuleMatch!.end)
+    expect(secondRuleMatch?.data).toEqual({ nodeId: secondId, title: secondId })
+    expect(parseCanvasNodeMention(formatCanvasNodeMention({ nodeId: firstId, title: '镜头一' }))).toEqual({
+      nodeId: firstId,
+      title: '镜头一',
+    })
+
+    const { container } = render(
+      <CanvasNodeReference
+        node={{ id: 'canvasNode', start: 0, end: insertA.ref.length, data: { nodeId: firstId, title: '开场 (分镜) 01' } }}
+        raw={insertA.ref}
+        interactive
+        sessionId={SessionId('sess-1')}
+        useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+      />,
+    )
+    const chip = container.querySelector(`[data-canvas-node-ref="${firstId}"]`)
+    expect(chip).not.toBeNull()
+    expect(chip?.textContent).toContain('开场 (分镜) 01')
+    expect(chip?.getAttribute('title')).toBe(insertA.ref)
+  })
+})
+
+describe('Surface node context menu and selection floating bar', () => {
+  it('opens node context menu on right-click and inserts a stable node reference', async () => {
+    stubFlowViewport()
+    const doc = new Y.Doc()
+    const nodeA = newNodeId()
+    addTextNode(doc, nodeA, '开场镜头', '雨夜霓虹街道', 40, 40)
+    const canvasId = newCanvasId()
+    const referenceNodes = vi.fn(async () => ({ ok: true as const, count: 1, expanded: true }))
+    const actions = createStaticActions(Y.encodeStateAsUpdate(doc), referenceNodes)
+
+    render(
+      <Surface
+        canvasId={canvasId}
+        actions={actions}
+        images={imageService()}
+        t={translate as never}
+      />,
+    )
+
+    const card = await screen.findByText('开场镜头')
+    const flowNode = card.closest('.react-flow__node')
+    expect(flowNode).not.toBeNull()
+
+    fireEvent.contextMenu(flowNode!, { clientX: 160, clientY: 140 })
+    const menu = await screen.findByRole('menu', { name: 'Node actions' })
+    expect(menu.getAttribute('data-target-node-id')).toBe(nodeA)
+
+    const sendButton = screen.getByRole('menuitem', { name: /Send to Agent/ })
+    await act(async () => {
+      fireEvent.click(sendButton)
+    })
+
+    expect(referenceNodes).toHaveBeenCalledTimes(1)
+    expect(referenceNodes).toHaveBeenCalledWith({
+      canvasId,
+      nodes: [{
+        nodeId: nodeA,
+        title: '开场镜头',
+        nodeType: 'text',
+        reference: toCanvasNodeReferenceInsert({ nodeId: nodeA, title: '开场镜头' }),
+      }],
+    })
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('supports single and multi-node references via selection floating bar and context menu', async () => {
+    stubFlowViewport()
+    const doc = new Y.Doc()
+    const nodeA = newNodeId()
+    const nodeB = newNodeId()
+    addTextNode(doc, nodeA, '分镜 A', '主角出场', 40, 40)
+    addTextNode(doc, nodeB, '分镜 B', '特写镜头', 360, 40)
+    const canvasId = newCanvasId()
+    const referenceNodes = vi.fn(async () => ({ ok: true as const, count: 2, expanded: false }))
+    const actions = createStaticActions(Y.encodeStateAsUpdate(doc), referenceNodes)
+
+    render(
+      <Surface
+        canvasId={canvasId}
+        actions={actions}
+        images={imageService()}
+        t={translate as never}
+      />,
+    )
+
+    const cardA = (await screen.findByText('分镜 A')).closest('.react-flow__node')!
+    const cardB = (await screen.findByText('分镜 B')).closest('.react-flow__node')!
+
+    // Single select shows floating bar with node title
+    fireEvent.click(cardA)
+    const barSingle = await screen.findByRole('toolbar', { name: 'Selected node actions' })
+    expect(barSingle.getAttribute('data-selected-count')).toBe('1')
+    expect(barSingle.textContent).toContain('分镜 A')
+
+    // Multi-select second node while holding Shift (React Flow tracks multiSelectionKeyCode via keydown)
+    fireEvent.keyDown(document, { key: 'Shift' })
+    fireEvent.click(cardB, { shiftKey: true })
+    fireEvent.keyUp(document, { key: 'Shift' })
+    const barMulti = await screen.findByRole('toolbar', { name: 'Selected node actions' })
+    expect(barMulti.getAttribute('data-selected-count')).toBe('2')
+    expect(barMulti.textContent).toContain('2 nodes selected')
+
+    // Click floating bar action -> sends both selected nodes
+    await act(async () => {
+      fireEvent.click(barMulti.querySelector('[data-action="reference-agent"]')!)
+    })
+    expect(referenceNodes).toHaveBeenCalledTimes(1)
+    expect(referenceNodes.mock.calls[0]?.[0]).toEqual({
+      canvasId,
+      nodes: [
+        {
+          nodeId: nodeA,
+          title: '分镜 A',
+          nodeType: 'text',
+          reference: toCanvasNodeReferenceInsert({ nodeId: nodeA, title: '分镜 A' }),
+        },
+        {
+          nodeId: nodeB,
+          title: '分镜 B',
+          nodeType: 'text',
+          reference: toCanvasNodeReferenceInsert({ nodeId: nodeB, title: '分镜 B' }),
+        },
+      ],
+    })
+
+    // Right-click within multi-selection offers both multi-node and single-node actions
+    fireEvent.contextMenu(cardB, { clientX: 200, clientY: 160 })
+    const singleOnly = await screen.findByRole('menuitem', { name: 'Mention this node only' })
+    expect(screen.getByRole('menuitem', { name: /Send to Agent \(2\)/ })).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(singleOnly)
+    })
+    expect(referenceNodes).toHaveBeenCalledTimes(2)
+    expect(referenceNodes.mock.calls[1]?.[0]?.nodes.map(item => item.nodeId)).toEqual([nodeB])
+  })
+
+  it('dismisses context menu on Escape and reports insertion failure', async () => {
+    stubFlowViewport()
+    const doc = new Y.Doc()
+    const nodeA = newNodeId()
+    addTextNode(doc, nodeA, '失败测试节点', '内容', 40, 40)
+    const canvasId = newCanvasId()
+    const referenceNodes = vi.fn(async () => ({ ok: false as const, reason: 'insert-unavailable' as const }))
+    const actions = createStaticActions(Y.encodeStateAsUpdate(doc), referenceNodes)
+
+    render(
+      <Surface
+        canvasId={canvasId}
+        actions={actions}
+        images={imageService()}
+        t={translate as never}
+      />,
+    )
+
+    const card = (await screen.findByText('失败测试节点')).closest('.react-flow__node')!
+    fireEvent.contextMenu(card, { clientX: 120, clientY: 120 })
+    expect(await screen.findByRole('menu')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    fireEvent.contextMenu(card, { clientX: 120, clientY: 120 })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Send to Agent/ }))
+    })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Could not insert node reference')
+  })
+})
