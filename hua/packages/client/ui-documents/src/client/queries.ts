@@ -12,6 +12,7 @@ import type {
   DocumentVersion,
   DocumentVersionMeta,
   DocumentView,
+  DocumentWriteOptions,
   ReadDocumentOptions,
   SaveDocumentOptions,
 } from '@hua/documents/types'
@@ -23,6 +24,20 @@ export interface DocumentCanvasSummary {
   readonly title: string
 }
 
+/** Request payload when asking the Agent to synchronize a stale document with updated upstream basis documents. */
+export interface DocumentAgentSyncRequest {
+  readonly documentId: DocumentId
+  readonly documentTitle: string
+  readonly changes: BasisStaleness['changes']
+  readonly prompt: string
+}
+
+/** Result of requesting an Agent-driven document synchronization. */
+export interface DocumentAgentSyncResult {
+  readonly handled: boolean
+  readonly message?: string
+}
+
 /** Remote document and canvas-scope operations consumed by the Documents workspace. */
 export interface DocumentsActions {
   listCanvases(): Promise<readonly DocumentCanvasSummary[]>
@@ -31,7 +46,16 @@ export interface DocumentsActions {
   createDocument(scope: DocumentScope, input: CreateDocumentInput): Promise<DocumentView>
   saveDocument(id: DocumentId, content: string, options: SaveDocumentOptions): Promise<DocumentVersion>
   history?(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
+  restoreVersion?(id: DocumentId, version: number, options: DocumentWriteOptions): Promise<DocumentVersion>
   staleness?(id: DocumentId): Promise<BasisStaleness>
+  requestAgentSync?(request: DocumentAgentSyncRequest): Promise<DocumentAgentSyncResult>
+}
+
+/** Variables for restoring a historical document version as a new version. */
+export interface RestoreDocumentVersionVariables {
+  readonly id: DocumentId
+  readonly version: number
+  readonly options: DocumentWriteOptions
 }
 
 /** Variables for creating a new document. */
@@ -150,6 +174,8 @@ export const documentsKeys = {
     ['hua', 'documents', 'list', scope.kind, scope.id, kind ?? 'all'] as const,
   contents: () => ['hua', 'documents', 'content'] as const,
   content: (id: DocumentId) => ['hua', 'documents', 'content', id] as const,
+  version: (id: DocumentId, version: number) => ['hua', 'documents', 'version', id, version] as const,
+  history: (id: DocumentId) => ['hua', 'documents', 'history', id] as const,
   staleness: (id: DocumentId) => ['hua', 'documents', 'staleness', id] as const,
 }
 
@@ -205,6 +231,55 @@ export function useDocumentContentQuery(actions: DocumentsActions, id: DocumentI
 }
 
 /**
+ * Query version history metadata for a document when supported by actions.
+ * @param actions - Remote document actions.
+ * @param id - Target document id.
+ * @param enabled - Whether the history drawer is open and should fetch.
+ * @returns TanStack Query result with descending `DocumentVersionMeta` list.
+ */
+export function useDocumentHistoryQuery(
+  actions: DocumentsActions,
+  id: DocumentId | undefined,
+  enabled = true,
+) {
+  const hasHistory = typeof actions.history === 'function'
+  return useQuery({
+    queryKey: id ? documentsKeys.history(id) : ['hua', 'documents', 'history', 'none'],
+    enabled: Boolean(id) && hasHistory && enabled,
+    queryFn: () => {
+      if (!id || !actions.history) return Promise.resolve([])
+      return actions.history(id)
+    },
+  })
+}
+
+/**
+ * Query a specific historical version snapshot of a document.
+ * @param actions - Remote document actions.
+ * @param id - Target document id.
+ * @param version - 1-based version number to load.
+ * @param enabled - Whether this version snapshot should be fetched.
+ * @returns TanStack Query result with `DocumentContent` at the requested version.
+ */
+export function useDocumentVersionQuery(
+  actions: DocumentsActions,
+  id: DocumentId | undefined,
+  version: number | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: id && version !== undefined
+      ? documentsKeys.version(id, version)
+      : ['hua', 'documents', 'version', 'none'],
+    enabled: Boolean(id) && version !== undefined && version >= 1 && enabled,
+    queryFn: () => {
+      if (!id || version === undefined) return Promise.reject(new Error('HUA_DOC_VERSION_NOT_FOUND'))
+      return actions.readDocument(id, { version })
+    },
+  })
+}
+
+/**
  * Query upstream staleness for the selected document when supported by actions.
  * @param actions - Remote document actions.
  * @param id - Selected document id.
@@ -249,7 +324,29 @@ export function useSaveDocumentMutation(actions: DocumentsActions) {
     onSuccess: (saved) => {
       void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
       void queryClient.invalidateQueries({ queryKey: documentsKeys.content(saved.documentId) })
+      void queryClient.invalidateQueries({ queryKey: documentsKeys.history(saved.documentId) })
       void queryClient.invalidateQueries({ queryKey: documentsKeys.staleness(saved.documentId) })
+    },
+  })
+}
+
+/**
+ * Mutation restoring a historical document version as a new version and refreshing caches on success.
+ * @param actions - Remote document actions.
+ * @returns TanStack Mutation handle.
+ */
+export function useRestoreDocumentVersionMutation(actions: DocumentsActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, version, options }: RestoreDocumentVersionVariables) => {
+      if (!actions.restoreVersion) return Promise.reject(new Error('HUA_DOC_STORAGE_FAILED'))
+      return actions.restoreVersion(id, version, options)
+    },
+    onSuccess: (restored) => {
+      void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
+      void queryClient.invalidateQueries({ queryKey: documentsKeys.content(restored.documentId) })
+      void queryClient.invalidateQueries({ queryKey: documentsKeys.history(restored.documentId) })
+      void queryClient.invalidateQueries({ queryKey: documentsKeys.staleness(restored.documentId) })
     },
   })
 }
