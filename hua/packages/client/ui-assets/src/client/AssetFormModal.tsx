@@ -21,6 +21,10 @@ export interface AssetFormModalProps {
   readonly existingAssets: readonly AssetView[]
   /** Existing `refKey` values (including soft-deleted tombstones) in the active scope for accurate collision previews. */
   readonly takenRefKeys: ReadonlySet<string>
+  /** Query readiness of the active scope's assets and reserved ref keys for create mode. */
+  readonly scopeDataState?: 'ready' | 'loading' | 'error'
+  /** Retry callback when scope data failed to load while the create modal is open. */
+  readonly onRetryScopeData?: () => void
   /** Whether the save mutation is currently in flight. */
   readonly submitting: boolean
   /** Error returned by the most recent save attempt, if any. */
@@ -44,6 +48,8 @@ export function AssetFormModal({
   asset,
   existingAssets,
   takenRefKeys,
+  scopeDataState = 'ready',
+  onRetryScopeData,
   submitting,
   error,
   t,
@@ -70,26 +76,29 @@ export function AssetFormModal({
     return () => { window.removeEventListener('keydown', onKeyDown) }
   }, [onClose, submitting])
 
+  const effectiveScopeState = isEdit ? 'ready' : scopeDataState
+  const createBlockedByScope = !isEdit && effectiveScopeState !== 'ready'
+
   const duplicateAsset = useMemo(
-    () => findDuplicateStoryAsset(existingAssets, type, name, asset?.id),
-    [asset?.id, existingAssets, name, type],
+    () => (createBlockedByScope ? undefined : findDuplicateStoryAsset(existingAssets, type, name, asset?.id)),
+    [asset?.id, createBlockedByScope, existingAssets, name, type],
   )
 
   const previewRef = useMemo(() => {
     if (isEdit) return asset.refKey
-    if (duplicateAsset) return null
+    if (createBlockedByScope || duplicateAsset) return null
     return previewAssetRefKey(type, name, takenRefKeys)
-  }, [asset, duplicateAsset, isEdit, name, takenRefKeys, type])
+  }, [asset, createBlockedByScope, duplicateAsset, isEdit, name, takenRefKeys, type])
 
   const trimmedName = name.trim()
-  const canSubmit = trimmedName.length > 0 && duplicateAsset === undefined && !submitting
+  const canSubmit = trimmedName.length > 0 && !createBlockedByScope && duplicateAsset === undefined && !submitting
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
     if (!canSubmit) return
     const trimmedDescription = description.trim()
     const input: AssetInput = {
-      ...(isEdit ? { id: asset.id } : {}),
+      ...(isEdit ? { id: asset.id } : { createOnly: true }),
       type,
       name: trimmedName,
       description: trimmedDescription.length > 0 ? trimmedDescription : null,
@@ -128,6 +137,26 @@ export function AssetFormModal({
         </div>
 
         <form className={css.form} onSubmit={handleSubmit}>
+          {effectiveScopeState === 'error' ? (
+            <div className={css.conflictBox} data-testid="hua-assets-form-scope-error" role="alert">
+              <p className={css.conflictText}>{t('scopeDataError')}</p>
+              {onRetryScopeData ? (
+                <button
+                  className={css.secondaryButton}
+                  disabled={submitting}
+                  onClick={onRetryScopeData}
+                  type="button"
+                >
+                  {t('retry')}
+                </button>
+              ) : null}
+            </div>
+          ) : effectiveScopeState === 'loading' ? (
+            <p className={css.fieldHint} data-testid="hua-assets-form-scope-loading" role="status">
+              {t('scopeDataLoading')}
+            </p>
+          ) : null}
+
           <div className={css.field}>
             <span className={css.fieldLabel}>{t('fieldType')}</span>
             <div aria-label={t('fieldType')} className={css.radioRow} role="radiogroup">
@@ -194,7 +223,15 @@ export function AssetFormModal({
               {previewRef ? (
                 <code className={css.refPreviewValue}>@{previewRef}</code>
               ) : (
-                <span className={css.refPreviewPlaceholder}>{t('fieldRefPlaceholder')}</span>
+                <span className={css.refPreviewPlaceholder}>
+                  {t(
+                    effectiveScopeState === 'loading'
+                      ? 'scopeDataLoading'
+                      : effectiveScopeState === 'error'
+                        ? 'scopeDataError'
+                        : 'fieldRefPlaceholder',
+                  )}
+                </span>
               )}
             </div>
             <p className={css.fieldHint}>

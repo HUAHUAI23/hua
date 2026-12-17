@@ -80,6 +80,20 @@ function StoryAssetsBoardContent({
   const upsertMutation = useUpsertStoryAssetMutation(actions, activeScope)
   const deleteMutation = useDeleteStoryAssetMutation(actions)
 
+  const usesReservedRefs = actions.listReservedRefs !== undefined
+  const scopeDataState: 'ready' | 'loading' | 'error' = useMemo(() => {
+    if (activeScope === null) return 'loading'
+    if (assetsQuery.isError || (usesReservedRefs && reservedRefsQuery.isError)) return 'error'
+    if (assetsQuery.isPending || (usesReservedRefs && reservedRefsQuery.isPending)) return 'loading'
+    return 'ready'
+  }, [activeScope, assetsQuery.isError, assetsQuery.isPending, reservedRefsQuery.isError, reservedRefsQuery.isPending, usesReservedRefs])
+  const canCreate = activeScope !== null && scopeDataState === 'ready'
+
+  const retryScopeData = useCallback((): void => {
+    if (assetsQuery.isError) void assetsQuery.refetch()
+    if (usesReservedRefs && reservedRefsQuery.isError) void reservedRefsQuery.refetch()
+  }, [assetsQuery, reservedRefsQuery, usesReservedRefs])
+
   const assets = assetsQuery.data ?? []
   const reservedRefs = reservedRefsQuery.data ?? []
   const counts = useMemo(() => countAssetsByType(assets), [assets])
@@ -94,6 +108,7 @@ function StoryAssetsBoardContent({
   }, [assets, reservedRefs])
 
   const openCreate = (): void => {
+    if (!canCreate) return
     upsertMutation.reset()
     setFormState({ open: true, asset: null })
   }
@@ -166,7 +181,7 @@ function StoryAssetsBoardContent({
 
           <button
             className={css.primaryButton}
-            disabled={activeScope === null}
+            disabled={!canCreate}
             onClick={openCreate}
             type="button"
           >
@@ -255,80 +270,97 @@ function StoryAssetsBoardContent({
             <p className={css.errorText}>{t('loadError')}</p>
             <button
               className={css.secondaryButton}
-              onClick={() => { void assetsQuery.refetch() }}
+              onClick={retryScopeData}
               type="button"
             >
               {t('retry')}
             </button>
           </div>
-        ) : assets.length === 0 ? (
-          <div className={css.stateBox} data-testid="hua-assets-empty">
-            <h2 className={css.stateTitle}>{t('emptyTitle')}</h2>
-            <p className={css.stateDescription}>{t('emptyDescription')}</p>
-            <button className={css.primaryButton} onClick={openCreate} type="button">
-              {t('newAsset')}
-            </button>
-          </div>
-        ) : filteredAssets.length === 0 ? (
-          <div className={css.stateBox} data-testid="hua-assets-empty-filtered">
-            <h2 className={css.stateTitle}>{t('emptyFilteredTitle')}</h2>
-            <p className={css.stateDescription}>{t('emptyFilteredDescription')}</p>
-            {hasFilters ? (
-              <button
-                className={css.secondaryButton}
-                onClick={() => {
-                  setTypeFilter('all')
-                  setSearch('')
-                }}
-                type="button"
-              >
-                {t('clearFilters')}
-              </button>
-            ) : null}
-          </div>
         ) : (
-          <ul className={css.grid} data-testid="hua-assets-list">
-            {filteredAssets.map(asset => (
-              <li className={css.card} data-testid={`hua-asset-card-${asset.refKey}`} key={asset.id}>
-                <div className={css.cardTop}>
-                  <div className={css.badgeRow}>
-                    <span className={css.typeBadge}>{t(assetTypeLocaleKey(asset.type))}</span>
-                    {asset.origin.author === 'agent' ? (
-                      <span className={css.originBadge}>{t('originAgent')}</span>
-                    ) : null}
-                  </div>
-                  <code className={css.refBadge} title={`@${asset.refKey}`}>@{asset.refKey}</code>
-                </div>
+          <>
+            {usesReservedRefs && reservedRefsQuery.isError ? (
+              <div className={css.inlineErrorBanner} data-testid="hua-assets-reserved-refs-error" role="alert">
+                <p className={css.errorText}>{t('reservedRefsError')}</p>
+                <button
+                  className={css.secondaryButton}
+                  onClick={retryScopeData}
+                  type="button"
+                >
+                  {t('retry')}
+                </button>
+              </div>
+            ) : null}
 
-                <h2 className={css.cardName} title={asset.name}>
-                  {asset.name}
-                </h2>
-
-                {asset.description ? (
-                  <p className={css.cardDescription}>{asset.description}</p>
-                ) : (
-                  <p className={css.cardDescriptionEmpty}>{t('noDescription')}</p>
-                )}
-
-                <div className={css.cardFooter}>
+            {assets.length === 0 ? (
+              <div className={css.stateBox} data-testid="hua-assets-empty">
+                <h2 className={css.stateTitle}>{t('emptyTitle')}</h2>
+                <p className={css.stateDescription}>{t('emptyDescription')}</p>
+                <button className={css.primaryButton} disabled={!canCreate} onClick={openCreate} type="button">
+                  {t('newAsset')}
+                </button>
+              </div>
+            ) : filteredAssets.length === 0 ? (
+              <div className={css.stateBox} data-testid="hua-assets-empty-filtered">
+                <h2 className={css.stateTitle}>{t('emptyFilteredTitle')}</h2>
+                <p className={css.stateDescription}>{t('emptyFilteredDescription')}</p>
+                {hasFilters ? (
                   <button
-                    className={css.cardActionButton}
-                    onClick={() => { openEdit(asset) }}
+                    className={css.secondaryButton}
+                    onClick={() => {
+                      setTypeFilter('all')
+                      setSearch('')
+                    }}
                     type="button"
                   >
-                    {t('edit')}
+                    {t('clearFilters')}
                   </button>
-                  <button
-                    className={css.dangerGhostButton}
-                    onClick={() => { openDelete(asset) }}
-                    type="button"
-                  >
-                    {t('delete')}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+                ) : null}
+              </div>
+            ) : (
+              <ul className={css.grid} data-testid="hua-assets-list">
+                {filteredAssets.map(asset => (
+                  <li className={css.card} data-testid={`hua-asset-card-${asset.refKey}`} key={asset.id}>
+                    <div className={css.cardTop}>
+                      <div className={css.badgeRow}>
+                        <span className={css.typeBadge}>{t(assetTypeLocaleKey(asset.type))}</span>
+                        {asset.origin.author === 'agent' ? (
+                          <span className={css.originBadge}>{t('originAgent')}</span>
+                        ) : null}
+                      </div>
+                      <code className={css.refBadge} title={`@${asset.refKey}`}>@{asset.refKey}</code>
+                    </div>
+
+                    <h2 className={css.cardName} title={asset.name}>
+                      {asset.name}
+                    </h2>
+
+                    {asset.description ? (
+                      <p className={css.cardDescription}>{asset.description}</p>
+                    ) : (
+                      <p className={css.cardDescriptionEmpty}>{t('noDescription')}</p>
+                    )}
+
+                    <div className={css.cardFooter}>
+                      <button
+                        className={css.cardActionButton}
+                        onClick={() => { openEdit(asset) }}
+                        type="button"
+                      >
+                        {t('edit')}
+                      </button>
+                      <button
+                        className={css.dangerGhostButton}
+                        onClick={() => { openDelete(asset) }}
+                        type="button"
+                      >
+                        {t('delete')}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         )}
       </section>
 
@@ -340,7 +372,9 @@ function StoryAssetsBoardContent({
           key={formState.asset?.id ?? 'create'}
           onClose={closeForm}
           onEditExisting={openEdit}
+          onRetryScopeData={retryScopeData}
           onSubmit={handleFormSubmit}
+          scopeDataState={scopeDataState}
           submitting={upsertMutation.isPending}
           t={t}
           takenRefKeys={takenRefKeys}
