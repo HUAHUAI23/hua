@@ -876,6 +876,25 @@ describe('@hua/gen-tasks', () => {
     expect(submit).not.toHaveBeenCalled()
   })
 
+  it('rechecks the submission block after resolving a route and releases the unused selection', async () => {
+    const gate = Promise.withResolvers<undefined>()
+    const releaseConnection = vi.fn<GenTaskDependencies['releaseConnection']>()
+    const { service, id, submit, env } = await remote({}, {
+      releaseConnection,
+      async resolveRoute(connection, taskId, submissionToken, signal) {
+        await gate.promise
+        return { taskId, submissionToken, connectionId: connection.id, source: connection.source, format: connection.format,
+          transport: { request: async () => new Response('{}') }, signal }
+      },
+    })
+    env.database.transaction(db => { service.blockSubmission(db, 'agent') })
+    gate.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.get(id)?.status).toBe('cancelled')
+    expect(releaseConnection).toHaveBeenCalledExactlyOnceWith(videoBinding)
+    expect(submit).not.toHaveBeenCalled()
+  })
+
   it('requires confirmation to retry a timed-out submission', async () => {
     const { service, id } = await remote({}, { submit: () => new Promise<never>(() => {}) })
     await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')
@@ -1033,7 +1052,7 @@ describe('@hua/gen-tasks', () => {
       expect(submit.mock.calls[0]?.[1]).toMatchObject({
         connectionId, taskId: id, baseUrl: binding.baseUrl, source: 'byok',
       })
-      expect(env.database.read(db => db.get("SELECT version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(1)
+      expect(env.database.read(db => db.get("SELECT MAX(version) AS version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(2)
       await context.fiber.dispose()
       expect(env.database.read(db => db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='gen_tasks'")?.name)).toBe('gen_tasks')
       env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)()

@@ -364,16 +364,18 @@ export class SessionCommandController {
       request.content,
       receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
     )
-    // Encoded images and image upload receipts both make an image prompt.
+    const hasMedia = admission.content.some(part => part.type === 'media')
     const hasImage = admission.content.some(part => part.type === 'image')
     const admit = async (): Promise<SessionPromptValue> => {
       try {
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
-        if (hasImage) {
+        let supportsImages = false
+        if (hasImage || hasMedia) {
           const current = agent.model.current()
           if (current !== undefined) {
             const model = await this.ctx.llm.resolveModelInfo(current.provider, current.model)
-            if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
+            supportsImages = model.inputModalities?.includes('image') === true
+            if (hasImage && model.inputModalities !== undefined && !supportsImages) {
               throw new RemoteError(
                 'session/attachment-invalid',
                 `Model "${current.model}" does not support image input.`,
@@ -382,7 +384,23 @@ export class SessionCommandController {
             }
           }
         }
-        const content = await this.ctx.attachments.admitPromptContent(admission.content)
+        const parts: AttachmentAdmissionPart[] = []
+        for (const part of admission.content) {
+          if (part.type !== 'media') {
+            parts.push(part)
+            continue
+          }
+          try {
+            for (const block of await part.project(supportsImages)) {
+              parts.push(block.type === 'text' ? block : { ...block, encodedBytes: block.attachment.bytes })
+            }
+          } catch (cause) {
+            throw new RemoteError('session/attachment-invalid', 'Media processing failed. Retry sending.', {
+              reason: 'MEDIA_PROCESSING_FAILED',
+            }, { cause })
+          }
+        }
+        const content = await this.ctx.attachments.admitPromptContent(parts)
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
         if (this.ctx.agents.get(agent.id) !== agent) {
@@ -407,7 +425,7 @@ export class SessionCommandController {
       }
       return { accepted: true }
     }
-    return hasImage ? this.agents.serializeImageAdmission(agent, admit) : admit()
+    return hasImage || hasMedia ? this.agents.serializeImageAdmission(agent, admit) : admit()
   }
 
   /** Recover first input acceptance, including claimed or removed messages, from unseen log entries. */
@@ -604,13 +622,15 @@ export class SessionCommandController {
   }
 }
 
-/** Replace each file part with the file or image its staged receipt names. */
+type ResolvedPart = AttachmentAdmissionPart | StagedAttachment
+
+/** Resolve receipts in place before asynchronous model selection and media conversion. */
 function resolvePromptFileReceipts(
   content: SessionPromptRequest['content'],
   staged: (receiptId: FileUploadReceiptId) => StagedAttachment | undefined,
-): { readonly content: AttachmentAdmissionPart[]; readonly receiptIds: readonly FileUploadReceiptId[] } {
+): { readonly content: ResolvedPart[]; readonly receiptIds: readonly FileUploadReceiptId[] } {
   const receiptIds = new Set<FileUploadReceiptId>()
-  const resolved = content.map((part): AttachmentAdmissionPart => {
+  const resolved = content.map((part): ResolvedPart => {
     if (part.type !== 'file') return part
     const attachment = staged(part.receiptId)
     if (attachment === undefined) {

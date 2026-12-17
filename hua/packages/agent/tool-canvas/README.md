@@ -23,3 +23,5 @@ These M1 tools require a canvas already bound to the Agent Session. `canvas_read
 ## Tests
 
 Run the package tests with `source hua/scripts/engineer-env.sh E4 >/dev/null && pnpm exec vitest run hua/packages/agent/tool-canvas/tests/tool-canvas.spec.ts hua/packages/agent/tool-canvas/tests/tool-canvas-card.client.spec.tsx`.
+
+工具由 Hua preset 在自己的作用域注册，继承该 preset 的 Agent 可以进一步限制可见工具。根作用域不能直接挂载此插件。

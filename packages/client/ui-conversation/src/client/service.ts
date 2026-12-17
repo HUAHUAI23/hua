@@ -330,9 +330,12 @@ export class ConversationController extends Service implements IConversation {
    * @param sessionId - target Agent-scope identity.
    * @param files - browser files to register.
    * @param uploadImages - whether the Session accepts image uploads; a subagent continuation does not.
+   * @param mediaTypes - desktop files requiring media storage and prompt conversion.
    * @returns ordered draft descriptors.
    */
-  createDrafts(sessionId: SessionId, files: readonly File[], uploadImages: boolean): readonly ComposerAttachment[] {
+  createDrafts(
+    sessionId: SessionId, files: readonly File[], uploadImages: boolean, mediaTypes?: ReadonlyMap<File, string>,
+  ): readonly ComposerAttachment[] {
     return files.map((file) => {
       if (isImageMediaType(file.type)) {
         const attachment = browserDraftAttachment(file)
@@ -341,7 +344,9 @@ export class ConversationController extends Service implements IConversation {
         if (uploadImages) this.beginFileUpload(sessionId, attachment)
         return attachment
       }
+      const promptMediaType = mediaTypes?.get(file)
       const attachment: ComposerFileAttachment = {
+        ...(promptMediaType === undefined ? {} : { promptMediaType }),
         kind: 'file',
         id: randomUUID() as DraftAttachmentId,
         file,
@@ -410,7 +415,9 @@ export class ConversationController extends Service implements IConversation {
           ? await this.ctx.fileUpload.uploadImage(
             sessionId, attachment.file, imageMediaType(attachment.file.type), name, controller.signal, onProgress,
           )
-          : await this.ctx.fileUpload.upload(sessionId, attachment.file, name, controller.signal, onProgress)
+          : await this.ctx.fileUpload.upload(
+            sessionId, attachment.file, name, controller.signal, onProgress, attachment.promptMediaType,
+          )
         if (this.fileUploadOperations.get(attachment.id)?.controller !== controller) return
         this.fileUploads.update((draft) => {
           if (!(attachment.id in draft)) return
