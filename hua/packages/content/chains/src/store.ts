@@ -134,8 +134,9 @@ export class ChainStore {
   outcome(id: ChainRunId): ChainOutcome | undefined {
     return storage(() => this.database.read(db => {
       const row = runRow(db, id)
-      const result = readCompletion(db, snapshot(row), row)
-      return result && { ...result, runId: id, receipts: receipts(db, id) }
+      const entry = snapshot(row)
+      const result = readCompletion(db, entry, row)
+      return result && { ...result, runId: id, receipts: receipts(db, entry) }
     }))
   }
 
@@ -155,9 +156,11 @@ export class ChainStore {
 
   /** 只有目标明确拒绝、未产生写入时才允许重试。 */
   releaseApplication(id: ChainApplicationId): void {
-    storage(() => this.database.transaction(db => {
-      db.run("DELETE FROM chain_applications WHERE id=? AND state='pending'", [id])
-    }))
+    storage(() => {
+      this.database.transaction(db => {
+        db.run("DELETE FROM chain_applications WHERE id=? AND state='pending'", [id])
+      })
+    })
   }
 
   /** 重启后核对未完成的目标写入。 */

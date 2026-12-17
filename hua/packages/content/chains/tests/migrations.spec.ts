@@ -52,8 +52,8 @@ it('outbox 插入失败时回滚同一事务的墓碑', async () => {
   const ctx = await install(database)
   const key = ['writing.screenplay', 'en', 'continuity'] as const
   const saved = ctx.promptPacks.save(...key, { content: 'Keep', isEnabled: true }, null)
-  database.transaction(db => db.exec(`CREATE TRIGGER refuse_delete BEFORE INSERT ON cloud_outbox
-    WHEN NEW.op = 'delete' BEGIN SELECT RAISE(ABORT, 'outbox failure'); END`))
+  database.transaction(db => { db.exec(`CREATE TRIGGER refuse_delete BEFORE INSERT ON cloud_outbox
+    WHEN NEW.op = 'delete' BEGIN SELECT RAISE(ABORT, 'outbox failure'); END`) })
   expect(() => ctx.promptPacks.reset(...key, saved.rev)).toThrow()
   expect(ctx.promptPacks.list('writing.screenplay', 'en').find(m => m.key === 'continuity')).toEqual(saved)
   expect(database.read(db => db.all('SELECT rev, op FROM cloud_outbox'))).toEqual([{ rev: 1, op: 'upsert' }])

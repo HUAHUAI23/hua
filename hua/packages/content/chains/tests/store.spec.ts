@@ -36,8 +36,7 @@ it('两个线程同时登记只有一个可派发，另一个取回同一运行'
   const result = once(worker, 'message')
   worker.postMessage('start')
   const first = store.reserve(input, sessionId, 'CNY')
-  const [other] = await result
-  expect(other).toEqual({ ...first, created: !first.created })
+  expect(await result).toEqual([{ ...first, created: !first.created }])
   expect(database.read(db => db.all('SELECT id FROM chain_runs'))).toEqual([{ id: first.run.id }])
   expect(() => database.transaction(db => db.run(`INSERT INTO chain_runs
     SELECT ?, created_at, updated_at, scope_kind, scope_id, chain_key, idempotency_key, request_hash,
@@ -130,8 +129,8 @@ it('重启后按原顺序返回逐镜图与阻塞报告，不覆盖首个终态'
 it('第二镜写入失败时回滚终态和首镜，恢复后可提交整图', () => {
   const { store, database } = setup()
   const { run } = store.reserve({ ...input, request: compile }, sessionId, 'CNY')
-  database.transaction(db => db.exec(`CREATE TRIGGER refuse_item BEFORE INSERT ON plan_items
-    WHEN NEW.ordinal=1 BEGIN SELECT RAISE(ABORT, 'second item'); END`))
+  database.transaction(db => { db.exec(`CREATE TRIGGER refuse_item BEFORE INSERT ON plan_items
+    WHEN NEW.ordinal=1 BEGIN SELECT RAISE(ABORT, 'second item'); END`) })
   expect(() => store.settle(run.id, compiled, 'v1')).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
   expect(store.get(run.id)).toMatchObject({ run, seq: 1, usage: { amount: 0 } })
   expect(store.outcome(run.id)).toBeUndefined()
@@ -139,7 +138,7 @@ it('第二镜写入失败时回滚终态和首镜，恢复后可提交整图', (
     expect(db.all('SELECT id FROM plans')).toEqual([])
     expect(db.all('SELECT id FROM plan_items')).toEqual([])
   })
-  database.transaction(db => db.exec('DROP TRIGGER refuse_item'))
+  database.transaction(db => { db.exec('DROP TRIGGER refuse_item') })
   store.settle(run.id, compiled, 'v1')
   expect(store.outcome(run.id)).toMatchObject(compiled)
 })
@@ -177,12 +176,12 @@ it('工作台专属意图跨重启保留，回执失败回滚序号，补记成�
   const intent = store.beginApplication(id, all, input.initiator, owner)
   if (intent.state !== 'pending') throw new Error('缺少待核对的意图')
   const receipt = { kind: 'document', runId: id, documentId: newDocumentId(), version: 1 } as const
-  database.transaction(db => db.exec(`CREATE TRIGGER refuse_receipt BEFORE UPDATE ON chain_applications
-    BEGIN SELECT RAISE(ABORT, 'receipt'); END`))
+  database.transaction(db => { db.exec(`CREATE TRIGGER refuse_receipt BEFORE UPDATE ON chain_applications
+    BEGIN SELECT RAISE(ABORT, 'receipt'); END`) })
   expect(() => store.commitApplication(intent.id, receipt)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
   expect(store.get(id).seq).toBe(2)
   expect(store.outcome(id)?.receipts).toEqual([])
-  database.transaction(db => db.exec('DROP TRIGGER refuse_receipt'))
+  database.transaction(db => { db.exec('DROP TRIGGER refuse_receipt') })
   database.close()
 
   const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
@@ -249,8 +248,8 @@ it('只读报告可跨调用查询，禁止申请写入', () => {
   expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_FORBIDDEN')
 })
 
-it('风格候选与档案修订回执可重放', () => {
-  const { store } = setup()
+it('风格候选与档案修订回执可重放，损坏的目标不能被采纳', () => {
+  const { store, database } = setup()
   const style: ChainRequest<'style'> = {
     ...request, chain: 'style', intent: { description: '暮色', current: { id: newStyleProfileId(), rev: 2 } },
   }
@@ -264,6 +263,14 @@ it('风格候选与档案修订回执可重放', () => {
   expect(() => store.commitApplication(intent.id, { ...receipt, id: newStyleProfileId() })).toThrow('HUA_CHAIN_OUTPUT_INVALID')
   store.commitApplication(intent.id, receipt)
   expect(store.outcome(id)).toEqual({ ...result, runId: id, receipts: [receipt] })
+  database.transaction(db => db.run("UPDATE chain_applications SET receipt_json=json_set(receipt_json, '$.receipt.id', ?)", [newStyleProfileId()]))
+  expect(() => store.outcome(id)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  database.transaction(db => {
+    db.run("UPDATE chain_applications SET receipt_json=json_set(receipt_json, '$.receipt.id', ?)", [receipt.id])
+    db.run("UPDATE chain_runs SET outcome_json=json_set(outcome_json, '$.candidate.profile.extra', 1)")
+  })
+  expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
 })
 
 it('分镜候选保留文档版本、镜号和依据', () => {

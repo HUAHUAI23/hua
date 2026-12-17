@@ -40,10 +40,13 @@ export function writePlan(
 export function readPlan(db: SqliteSession, id: ChainRunId, intent: ChainRequest<'shots_compile'>['intent']): PlanGraph {
   const rows = db.all(`SELECT i.*, p.status AS plan_status FROM plan_items i JOIN plans p ON p.id=i.plan_id
     WHERE p.run_id=? AND p.canvas_id=? ORDER BY i.ordinal`, [id, intent.canvasId])
-  const graph = PlanGraphSchema.parse({ items: rows.map(row => ({
-    ...JSON.parse(z.string().parse(row.graph_json)),
-    inputFingerprint: row.fingerprint, report: JSON.parse(z.string().parse(row.report_json)),
-  })) })
+  const items = rows.map(row => {
+    const part: unknown = JSON.parse(z.string().parse(row.graph_json))
+    const report: unknown = JSON.parse(z.string().parse(row.report_json))
+    if (!part || typeof part !== 'object' || Array.isArray(part)) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    return { ...part, inputFingerprint: row.fingerprint, report }
+  })
+  const graph = PlanGraphSchema.parse({ items })
   if (!matches(graph, intent) || graph.items.some((item, index) => {
     const row = rows[index]
     return !row || row.ordinal !== index || row.identity_key !== planItemIdentityKey(item.identity)

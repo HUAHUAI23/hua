@@ -22,9 +22,13 @@ const items = z.array(z.strictObject({
 })).refine(list => new Set(list.map(item => item.itemId)).size === list.length)
 const strings = z.array(z.string())
 const document = { content: z.string(), basisRefs: z.array(basis) }
+// 候选保留可选字段的缺省状态，保存档案时才补默认值。
+const profile = StyleProfileInputSchema.extend({
+  referenceNotes: StyleProfileInputSchema.shape.referenceNotes.unwrap().optional(),
+}).strict()
 const candidateSchema = z.discriminatedUnion('chain', [
   z.strictObject({ chain: z.literal('screenplay'), ...document }),
-  z.strictObject({ chain: z.literal('style'), profile: StyleProfileInputSchema }),
+  z.strictObject({ chain: z.literal('style'), profile }),
   z.strictObject({ chain: z.literal('assets_extract'), items }),
   z.strictObject({
     chain: z.literal('storyboard'), ...document, shots: z.array(z.strictObject({
@@ -72,14 +76,14 @@ export function settleRun(db: SqliteSession, entry: StoredChainRun, result: Chai
 export function readCompletion(db: SqliteSession, entry: StoredChainRun, row: SqliteRow): ChainCompletion | undefined {
   const { run: { status, id }, request, usage } = entry
   if (status === 'running') return
-  const raw = JSON.parse(z.string().parse(row.outcome_json))
-  const { candidate } = outcomeSchema.parse(raw)
-  const diagnostics: ChainCompletion['diagnostics'] = raw.diagnostics
+  const parsed = outcomeSchema.parse(JSON.parse(z.string().parse(row.outcome_json)))
+  const { candidate } = parsed
+  const diagnostics = parsed.diagnostics as ChainCompletion['diagnostics']
   if (status === 'succeeded') {
     if (candidate?.chain !== request.chain) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
     const value: ChainCandidate = request.chain === 'shots_compile'
       ? { chain: request.chain, graph: readPlan(db, id, request.intent) }
-      : raw.candidate
+      : candidate as ChainCandidate
     return { status, usage, diagnostics, candidate: value }
   }
   if (candidate) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
