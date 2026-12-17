@@ -17,3 +17,5 @@
 `packShotSlots(references, model, settings)` 分别分配视频和首帧图片的输入。Host 在 `ShotCapabilities` 中提供当前模型与分辨率下各模式可用的正秒数列表、默认时长、有效参考图音视频上限和首帧生图的输入图上限。上限取 GEN 总输入限制与对应参考限制的较小值，不支持时传 0。模式缺省或列表为空表示不可用。确认的分镜时长优先于草稿，包括明确指定默认时长。选取最近的可用秒数，距离相同时取较短值。
 
 未指定模式时，有素材用参考模式，无素材用文生视频。参考图不可用且支持首帧时可退至首帧，多余素材仍阻塞。仅显式首尾帧模式把第二张图用于尾帧。报告用 `before`、`after` 记录模式、时长调整和同媒体别名合并。槽位按图、视频、音频分组，各组按首次出现编号。媒体绑定保留全部清单键，前镜尾帧和本镜首帧保留来源供建边。阻塞镜头仍可预览，调用方用 `isPlanItemBlocked` 判断是否禁止插入。
+
+`renderShotPrompts(references, model, settings, locale)` 先调用 `packShotSlots`，最后按解析时的原文位置替换引用。返回的 `video` 与可选 `keyframe` 各自包含提示词 `prompt`、按首次绑定顺序排列的槽位与编号对照 `promptMentions`、输入 `mediaSlots` 和清单绑定 `bindings`。中文用图、视频和音频，英文用 image、video 和 audio。接续或首帧未在正文标出时，提示词开头补充对应帧的用途。未分配的引用不生成编号，原因保留在 `report`，写作和修复继续使用原稿。

@@ -1,7 +1,7 @@
 /** Exercise packing with resolved manifests, actual shared report validation and model snapshots. */
 import { CompileReportSchema, isPlanItemBlocked, MediaObjectIdSchema, PlanBindingSchema, ShotIdSchema } from '@hua/contracts'
 import { expect, it } from 'vitest'
-import { packShotSlots, resolveShotReferences, type ShotCapabilities } from '../src/index.ts'
+import { packShotSlots, renderShotPrompts, resolveShotReferences, type ShotCapabilities } from '../src/index.ts'
 import { loadCompilerFixtureDataset } from './fixtures/loader.ts'
 import { fixtureShot, snapshot } from './fixtures/snapshot.ts'
 import type { FixtureModelProfile } from './fixtures/types.ts'
@@ -32,8 +32,8 @@ for (const file of ['slots-and-capabilities.fixtures.json', 'references.fixtures
         const before = structuredClone(refs)
         const model = capabilities(fixture.modelProfile)
         const settings = { ...shot, ...(input.sourceDuration && { sourceDuration: input.sourceDuration }) }
-        const packed = packShotSlots(refs, model, settings)
-        expect(JSON.stringify(packShotSlots(refs, model, settings))).toBe(JSON.stringify(packed))
+        const packed = renderShotPrompts(refs, model, settings, fixture.locale)
+        expect(JSON.stringify(renderShotPrompts(refs, model, settings, fixture.locale))).toBe(JSON.stringify(packed))
         expect(refs).toEqual(before)
         const { report } = packed
         expect(CompileReportSchema.parse(report)).toEqual(report)
@@ -45,7 +45,14 @@ for (const file of ['slots-and-capabilities.fixtures.json', 'references.fixtures
         expect(report.blockedRefs.map(({ refKey, reason }) => ({ refKey, reason }))).toEqual(expected.blockedRefs)
         expect(report.issues).toEqual(expected.issues.map(({ code, severity, refKey }) => ({ code, severity, message: refKey })))
         expect(packed.video.mediaSlots).toMatchObject(expected.mediaSlots)
-        if (expected.keyframeNode) expect(packed.keyframe?.mediaSlots).toMatchObject(expected.keyframeNode.mediaSlots)
+        expect(packed.video.promptMentions).toEqual(expected.promptMentions)
+        for (const text of expected.renderedPromptContains) expect(packed.video.prompt).toContain(text)
+        for (const text of expected.renderedPromptExcludes) expect(packed.video.prompt).not.toContain(text)
+        if (expected.keyframeNode) {
+          expect(packed.keyframe?.mediaSlots).toMatchObject(expected.keyframeNode.mediaSlots)
+          for (const text of expected.keyframeNode.renderedPromptContains) expect(packed.keyframe?.prompt).toContain(text)
+          for (const text of expected.keyframeNode.renderedPromptExcludes) expect(packed.keyframe?.prompt).not.toContain(text)
+        }
       })
     }
   }
@@ -116,4 +123,45 @@ it('blocks excess videos, still inputs and lost upstream frames without inventin
     { refKey: 'upload_one', expectedKind: 'video', reason: 'reference_video_unsupported' },
   ])
   expect(report.issues).toContainEqual({ code: 'reference_image_cap_exceeded', severity: 'error', message: 'keyframe' })
+})
+
+it('renders aliases and normalized occurrences without matching prefixes or rewriting literal text', () => {
+  const body = '🎬 @upload_upload_two and @upload_one. @upload_alias @upload_two\n@@upload_one @upload_one_bad @prev-x'
+  const refs = resolveShotReferences({ ...context, body }, manifest)
+  expect(renderShotPrompts(refs, model, {}, 'en').video.prompt)
+    .toBe('🎬 (image1) and (image2). (image2) (image1)\n@@upload_one @upload_one_bad @prev-x')
+  expect(refs.video.text).toBe(body)
+})
+
+it('numbers audio and video aliases independently and never assigns overflow a token', () => {
+  const refs = resolveShotReferences({ ...context, body: '@voice_a @upload_clip @voice_b @upload_b @upload_no' }, {
+    assets: [],
+    voices: ['voice_a', 'voice_b'].map(refKey => ({ refKey, authorized: true, mediaId })),
+    uploads: [
+      { refKey: 'upload_clip', kind: 'video', authorized: true, mediaId: second },
+      { refKey: 'upload_b', kind: 'video', authorized: true, mediaId: second },
+      { refKey: 'upload_no', kind: 'audio', authorized: true, mediaId: second },
+    ],
+  })
+  const result = renderShotPrompts(refs, model, {}, 'en')
+  expect(result.video.prompt).toBe('(voice ref audio1) (reference video1) (voice ref audio1) (reference video1)')
+  expect(result.video.bindings.map(binding => binding.refKeys)).toEqual([['upload_clip', 'upload_b'], ['voice_a', 'voice_b']])
+  expect(result.report.blockedRefs).toEqual([{ refKey: 'upload_no', expectedKind: 'audio', reason: 'reference_audio_cap_exceeded' }])
+})
+
+it('describes implicit frames separately and keeps generated sources out of manifest bindings', () => {
+  const previous = ShotIdSchema.parse('sh_prev')
+  const refs = resolveShotReferences({
+    ...context, body: 'Run @upload_two', keyframe: { prompt: 'Still @upload_one' },
+    continuesFromShotId: previous, precedingShotIds: new Set([previous]),
+  }, manifest)
+  const result = renderShotPrompts(refs, model, {}, 'en')
+  expect(result.video.prompt.split('\n')).toEqual([
+    '(image1) is the last frame of the previous shot. This video starts from that frame.',
+    "(image2) is this shot's opening composition. The action continues from that frame.",
+    'Run (image3)',
+  ])
+  expect(result.video.bindings).toMatchObject([{ order: 2, refKeys: ['upload_two'] }])
+  expect(result.keyframe?.prompt).toBe('Still (image1)')
+  expect(renderShotPrompts(refs, model, {}, 'zh-Hans').video.prompt).toContain('(图2)是本镜的起幅构图')
 })
