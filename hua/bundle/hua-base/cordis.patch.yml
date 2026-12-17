@@ -24,6 +24,9 @@
 - id: ui-account-notifications
   disabled: true
 
+- id: attachment-local
+  disabled: true
+
 - id: credentials
   disabled: true
 
@@ -44,6 +47,9 @@
 
     - id: hua-media-store
       name: '@hua/media-store'
+
+    - id: hua-attachments-media
+      name: '@hua/attachments-media'
 
     - id: hua-story-assets
       name: '@hua/story-assets'
