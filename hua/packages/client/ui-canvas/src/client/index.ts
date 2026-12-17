@@ -244,13 +244,13 @@ export type {
 }
 
 const en = {
-  preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
+  newNode: 'New node', undoImage: 'Undo creation', preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
   prompt: 'Prompt', model: 'Model', run: 'Run', remove: 'Remove', cancel: 'Cancel',
   invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', cancelling: 'Cancelling…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
   taskError: 'Generation failed. Check your connection and try again.', succeeded: 'Completed', versions: 'Versions', body: 'Text content',
   size: 'Image size', quality: 'Quality', missing: 'Enter a prompt.',
   add: 'Add text', title: 'Text', fit: 'Fit view', loading: 'Opening canvas…',
-  empty: 'Add a text node to begin.', offline: 'Canvas disconnected.', retry: 'Reconnect',
+  empty: 'Add an image or text node to begin.', offline: 'Canvas disconnected.', retry: 'Reconnect',
   failed: 'Could not save the change.', input: 'Text for a new node', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
   agentBadge: 'Agent', planBadge: 'Plan',
   agentCreated: 'Created by Agent', agentModified: 'Modified by Agent',
@@ -335,13 +335,13 @@ const en = {
   flowStorageFailed: 'Failed to save the generated result locally.',
 }
 const zh: Record<keyof typeof en, string> = {
-  preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
+  newNode: '新建节点', undoImage: '撤销新建', preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
   prompt: '提示词', model: '模型', run: '运行', remove: '移除', cancel: '取消',
   invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
   taskError: '生成失败，请检查模型连接后重试。', succeeded: '已完成', versions: '版本', body: '正文',
   size: '图片尺寸', quality: '质量', missing: '请输入提示词。',
   add: '添加文本', title: '文本', fit: '适应视图', loading: '正在打开画布…',
-  empty: '添加文本节点以开始创作。', offline: '画布连接已断开。', retry: '重新连接',
+  empty: '添加生图或文本节点以开始创作。', offline: '画布连接已断开。', retry: '重新连接',
   failed: '无法保存更改。', input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
   agentBadge: 'Agent', planBadge: '计划',
   agentCreated: '由 Agent 创建', agentModified: '由 Agent 修改',
