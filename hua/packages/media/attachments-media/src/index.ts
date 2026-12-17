@@ -1,9 +1,10 @@
 /** 保存会话图片和其他媒体附件，并转换可用的模型输入。 */
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ModelModality, ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ModelModality, ImageBlock, TextBlock } from '@deepseek-ai/dsh-llm'
 import {
   AttachmentStore,
+  AttachmentId,
   type ImageAttachmentLimits,
   type ImageAttachmentRef,
   type ImageRequestTarget,
@@ -15,7 +16,8 @@ import { readRequestImageFile } from '@deepseek-ai/dsh-attachment-local'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { Config, imageAdmission } from './admission.ts'
 import { publish, read, registerImages } from './images.ts'
-import { saveMedia, toModelInput, type MediaAttachmentRef, type SaveMediaAttachment } from './media.ts'
+import { MediaError } from '@hua/media-store'
+import { MEDIA_TYPES, saveMedia, toModelInput, type MediaAttachmentRef, type SaveMediaAttachment } from './media.ts'
 
 export { Config }
 export type { MediaAttachmentRef, SaveMediaAttachment }
@@ -34,6 +36,7 @@ export class MediaAttachmentStore extends AttachmentStore {
   private readonly config: Config
   private readonly legacyRoot: string
   private readonly requestCacheRoot: string
+  override readonly promptMedia: NonNullable<AttachmentStore['promptMedia']>
   readonly imageLimits: ImageAttachmentLimits
   private readonly admission: ReturnType<typeof imageAdmission>
 
@@ -47,6 +50,21 @@ export class MediaAttachmentStore extends AttachmentStore {
     this.admission = imageAdmission(config)
     this.imageLimits = this.admission.limits
     ctx.provide('mediaAttachments', this)
+    this.promptMedia = {
+      maxBytes: config.maxAttachmentBytes,
+      stage: async input => {
+        const mediaType = MEDIA_TYPES.find(type => type === input.mediaType)
+        if (!mediaType) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+        const ref = await ctx.mediaAttachments.saveMedia({ ...input, mediaType })
+        const object = ctx.mediaStore.get(ref.mediaId)
+        if (!object) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+        return {
+          type: 'media',
+          file: { attachmentId: AttachmentId(`sha256:${object.sha256}`), name: ref.name, bytes: ref.bytes },
+          project: images => ctx.mediaAttachments.toModelInput(ref, images ? ['text', 'image'] : ['text']),
+        }
+      },
+    }
   }
 
   async validateImage(input: SaveImageAttachment): Promise<void> {
@@ -110,7 +128,7 @@ export class MediaAttachmentStore extends AttachmentStore {
     ref: MediaAttachmentRef | ImageAttachmentRef,
     inputModalities: readonly ModelModality[] | undefined,
     signal?: AbortSignal,
-  ): Promise<readonly ContentBlock[]> {
+  ): Promise<readonly (TextBlock | ImageBlock)[]> {
     return toModelInput(this.ctx, ref, inputModalities, this.config, signal)
   }
 }

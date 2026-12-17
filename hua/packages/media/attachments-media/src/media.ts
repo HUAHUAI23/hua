@@ -4,9 +4,10 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import { MediaError } from '@hua/media-store'
-import type { ContentBlock, ImageBlock, ModelModality, TextBlock } from '@deepseek-ai/dsh-llm'
+import type { ImageBlock, ModelModality, TextBlock } from '@deepseek-ai/dsh-llm'
 
-const MEDIA_TYPES = [
+/** 允许由对话上传的非图片媒体类型。 */
+export const MEDIA_TYPES = [
   'video/mp4', 'video/webm', 'audio/mpeg', 'audio/wav', 'audio/mp4', 'audio/ogg',
   'text/plain', 'text/markdown', 'application/pdf',
 ] as const
@@ -55,7 +56,7 @@ export async function toModelInput(
     maxDocumentTokens: number
   },
   signal?: AbortSignal,
-): Promise<readonly ContentBlock[]> {
+): Promise<readonly (TextBlock | ImageBlock)[]> {
   signal?.throwIfAborted()
   if ('attachmentId' in ref) {
     if (inputModalities?.includes('image')) return [{ type: 'image', attachment: ref }]
