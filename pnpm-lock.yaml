@@ -1489,6 +1489,9 @@ importers:
       '@hua/sample-notes':
         specifier: workspace:~
         version: link:../../packages/agent/sample-notes
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../packages/content/story-assets
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../../packages/agent/tool-canvas

@@ -23,6 +23,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-db', '@hua/db'],
     ['hua-ffmpeg', '@hua/ffmpeg'],
     ['hua-media-store', '@hua/media-store'],
+    ['hua-story-assets', '@hua/story-assets'],
     ['hua-hello', '@hua/hello'],
     ['hua-account-typert', '@hua/account/typert'],
     ['hua-account-platform', '@hua/account-platform'],
