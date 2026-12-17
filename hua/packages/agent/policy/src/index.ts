@@ -230,7 +230,7 @@ export function apply(ctx: Context, config: Config): void {
       }
       if (outcome !== 'allowed-once') {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
-        return false
+        return outcome === 'rejected' ? 'approval-denied' : false
       }
 
       let finalEstimate: CostEstimate

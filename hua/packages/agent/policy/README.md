@@ -2,7 +2,7 @@
 
 Host 加载 `@hua/policy` 时需要 `huaUsage`、`huaTools` 和 `approval`。插件提供 `huaSpendPolicy`，由 `@hua/agent-kit` 在调用工具前使用。spend 工具按经过 schema 校验的参数估价，再按实时设置和已入账用量决定放行、拒绝或通过 `ctx.approval.request()` 请求用户确认。agent-kit 会拒绝没有策略放行结论的 spend 调用。
 
-审批请求的说明包括动作、目标、模型、估算金额和额度来源，供 interaction answerer 展示。每次策略请求和结果都会写入 `hua/approval` Session 事件，包含相同的调用 ID、估价和额度来源，以及预算决策与可用的用户结论。用户批准后会重新读取完整的工具输入快照、估价、额度来源和会话用量。报价、输入或来源变化时拒绝派发，等待期间新增费用超预算时以 `HUA_POLICY_BUDGET_EXCEEDED` 拒绝，并在结果事件记录最终预算决策。该事件用于恢复后的审计，不包含工具参数或凭据。
+审批请求的说明包括动作、目标、模型、估算金额和额度来源，供 interaction answerer 展示。每次策略请求和结果都会写入 `hua/approval` Session 事件，包含相同的调用 ID、估价和额度来源，以及预算决策与可用的用户结论。用户明确拒绝时返回 `HUA_POLICY_APPROVAL_DENIED` 并提示模型不要自动重试。用户批准后会重新读取完整的工具输入快照、估价、额度来源和会话用量。报价、输入或来源变化时拒绝派发，等待期间新增费用超预算时以 `HUA_POLICY_BUDGET_EXCEEDED` 拒绝，并在结果事件记录最终预算决策。该事件用于恢复后的审计，不包含工具参数或凭据。
 
 `ctx.huaPolicy.evaluate(session, tool, estimate)` 按 `session.id` 查询最新用量，并读取 Host 设置中的三个实时字段。用量只包括已入账的费用，决策本身不预占或扣减额度。
 

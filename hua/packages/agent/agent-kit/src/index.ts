@@ -135,9 +135,9 @@ export interface HuaSpendPolicy {
   /**
    * @param exec - Current invocation, including caller and cancellation.
    * @param estimate - Estimated cost of the validated arguments.
-   * @returns True for one approval, false for refusal, or a distinct budget denial.
+   * @returns Only true authorizes dispatch. User and budget denials have distinct model feedback.
    */
-  approve(exec: ToolExecution, estimate: CostEstimate): Promise<boolean | 'budget-exceeded'>
+  approve(exec: ToolExecution, estimate: CostEstimate): Promise<boolean | 'budget-exceeded' | 'approval-denied'>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -160,7 +160,7 @@ export function apply(ctx: Context): void {
   new HuaToolRegistry(ctx)
   const denied = {
     kind: 'deny',
-    reason: 'Spend approval is missing or was declined. Do not retry automatically.',
+    reason: '未获有效审批，不能提交。请勿自动重试，确认参数和费用后需重新审批。',
     info: { name: 'HuaSpendError', code: 'HUA_SPEND_NOT_APPROVED' },
   } as const
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
@@ -185,7 +185,13 @@ export function apply(ctx: Context): void {
           info: { name: 'HuaSpendError', code: 'HUA_POLICY_BUDGET_EXCEEDED' },
         }
       }
-      if (!allowed) return denied
+      if (allowed === 'approval-denied') {
+        return {
+          kind: 'deny', reason: '用户已拒绝本次花费，未提交任务。请勿自动重试。',
+          info: { name: 'HuaSpendError', code: 'HUA_POLICY_APPROVAL_DENIED' },
+        }
+      }
+      if (allowed !== true) return denied
     } catch (error) {
       if (error instanceof ToolArgsError) throw error
       if (exec.signal.aborted) return { kind: 'cancel' }
