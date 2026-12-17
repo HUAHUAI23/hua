@@ -119,7 +119,7 @@ gen_task_deliveries(
 | `submitting` | 同步 caller 返回结果 | `downloading` | 在事务内以当前 submission token 匹配，保存 provider result 地址或临时文件引用 |
 | `submitting` | 请求结果不确定且无法按 token 对账 | `unknown` | 保留 submission token 和连接绑定，不自动重新提交 |
 | `submitting` | caller 返回永久错误 | `failed` | 条件更新当前状态并记录 GEN 的 `HUA_GEN_*` 错误 |
-| `submitting` | 用户取消且请求尚未发出 | `cancelled` | 只有提交调用尚未开始时本地取消安全；请求已发出时先完成对账 |
+| `submitting` | 用户取消且请求尚未发出或已明确拒收 | `cancelled` | 已发出的请求先核对回执，`submission_blocked = 1` 时禁止改走备用连接 |
 | `running` | caller 报告任务完成 | `downloading` | 在同一事务持久化 provider result 地址、过期时间和预期媒体信息 |
 | `running` | caller 返回永久错误 | `failed` | 条件更新当前状态并保留 GEN 的 `HUA_GEN_*` 错误码 |
 | `running` | 达到 deadline | `failed` | 条件更新当前状态并记录 `HUA_TASK_DEADLINE_EXCEEDED` |

@@ -876,6 +876,25 @@ describe('@hua/gen-tasks', () => {
     expect(submit).not.toHaveBeenCalled()
   })
 
+  it('rechecks the submission block after resolving a route and releases the unused selection', async () => {
+    const gate = Promise.withResolvers<undefined>()
+    const releaseConnection = vi.fn<GenTaskDependencies['releaseConnection']>()
+    const { service, id, submit, env } = await remote({}, {
+      releaseConnection,
+      async resolveRoute(connection, taskId, submissionToken, signal) {
+        await gate.promise
+        return { taskId, submissionToken, connectionId: connection.id, source: connection.source, format: connection.format,
+          transport: { request: async () => new Response('{}') }, signal }
+      },
+    })
+    env.database.transaction(db => { service.blockSubmission(db, 'agent') })
+    gate.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.get(id)?.status).toBe('cancelled')
+    expect(releaseConnection).toHaveBeenCalledExactlyOnceWith(videoBinding)
+    expect(submit).not.toHaveBeenCalled()
+  })
+
   it('requires confirmation to retry a timed-out submission', async () => {
     const { service, id } = await remote({}, { submit: () => new Promise<never>(() => {}) })
     await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')

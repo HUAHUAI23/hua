@@ -365,9 +365,14 @@ export class GenTasksService implements GenTasks {
       WHERE idempotency_key=? AND status IN ('queued','submitting') AND submission_blocked=0`, [this.#now(), idempotencyKey])
   }
 
-  #submissionBlocked(id: GenTaskId): boolean {
-    return this.dependencies.database.read(db =>
-      db.get('SELECT submission_blocked FROM gen_tasks WHERE id=?', [id])?.submission_blocked === 1)
+  // Only safe before sending or after the provider confirms it did not accept the request.
+  #cancelIfBlocked(task: GenTask, unusedSelection?: ConnectionRecord): boolean {
+    const blocked = this.dependencies.database.read(db =>
+      db.get('SELECT submission_blocked FROM gen_tasks WHERE id=?', [task.id])?.submission_blocked === 1)
+    if (!blocked) return false
+    if (unusedSelection) this.dependencies.releaseConnection(unusedSelection)
+    this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
+    return true
   }
 
   async cancel(id: GenTaskId): Promise<void> {
@@ -601,10 +606,7 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) return
     const task = this.get(id)
     if (!task || task.status !== 'queued') return
-    if (this.#submissionBlocked(id)) {
-      this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
-      return
-    }
+    if (this.#cancelIfBlocked(task)) return
     if (task.deadlineAt <= this.#now()) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
@@ -650,6 +652,7 @@ export class GenTasksService implements GenTasks {
       try {
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
+        if (this.#cancelIfBlocked(submitting, attempt.selection)) return
         attempt.submission = 'sent'
         const startedAt = this.#now()
         try {
@@ -663,6 +666,7 @@ export class GenTasksService implements GenTasks {
         if (this.#active.get(id) !== attempt) return
         if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
           this.dependencies.reportConnectionFailure(attempt.selection ?? attempt.connection, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING')
+          if (this.#cancelIfBlocked(submitting)) return
           excluded.add(String(attempt.connection.id))
           let next: ConnectionRecord
           try {

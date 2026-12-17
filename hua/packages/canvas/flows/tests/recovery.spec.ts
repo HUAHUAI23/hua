@@ -4,8 +4,10 @@ import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { openTestDatabase } from '@hua/db'
 import type { GenTaskDependencies } from '@hua/gen-tasks'
+import { RetryableSubmissionRejection } from '@hua/generation'
+import { newNodeId } from '@hua/ids'
 import { expect, it, vi } from 'vitest'
-import { reopen } from '../../../generation/gen-tasks/tests/fixture.ts'
+import { binding, model, reopen } from '../../../generation/gen-tasks/tests/fixture.ts'
 import { FlowStore } from '../src/store.ts'
 import { installHost } from './recovery-host.ts'
 
@@ -125,3 +127,50 @@ it('never submits a queued task killed immediately after committing flow cancell
     fixture.cleanup()
   }
 }, 30_000)
+
+it.each(['rejected', 'accepted', 'unknown'] as const)(
+  'reconciles a %s submission after cancellation without sending to the backup connection',
+  async outcome => {
+    const fixture = openTestDatabase()
+    vi.stubEnv('HUA_HOME', dirname(fixture.path))
+    const ctx = new Context()
+    try {
+      const receipt = Promise.withResolvers<Awaited<ReturnType<GenTaskDependencies['submit']>>>()
+      const accepted = { status: 'running', providerTaskId: 'remote' } as const
+      const submit = vi.fn<GenTaskDependencies['submit']>()
+        .mockImplementationOnce(() => receipt.promise)
+        .mockResolvedValue(accepted)
+      const cancel = vi.fn(async () => {})
+      await installHost(ctx, fixture.database, { cancel, poll: async () => accepted }, submit)
+      const origin = { author: 'person', clientId: 'test' } as const
+      const canvasId = ctx.canvas.create({ title: 'Cancellation' }).id
+      const nodeId = newNodeId()
+      ctx.canvasYjs.transact(canvasId, origin, [{
+        kind: 'write_node', node: {
+          id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+          data: {
+            nodeType: 'image_generation', title: 'Image', prompt: 'A', model,
+            params: {}, mediaSlots: {}, mediaView: { versions: [] },
+          },
+        },
+      }])
+      const run = ctx.flows.run(canvasId, { nodeId }, origin)
+      await vi.waitFor(() => { expect(submit).toHaveBeenCalledOnce() })
+      await ctx.flows.cancel(run.id)
+      expect(ctx.genTasks.list()[0]?.status).toBe('submitting')
+      expect(cancel).not.toHaveBeenCalled()
+      if (outcome === 'rejected') receipt.reject(new RetryableSubmissionRejection('rejected before acceptance'))
+      else if (outcome === 'unknown') receipt.reject(new Error('connection lost'))
+      else receipt.resolve(accepted)
+      const status = outcome === 'unknown' ? 'unknown' : 'cancelled'
+      await vi.waitFor(() => { expect(ctx.flows.status(run.id).status).toBe(status) })
+      expect(submit.mock.calls.map(([, route]) => route.connectionId)).toEqual([binding.id])
+      expect(ctx.genTasks.list()).toMatchObject([{ status, attempt: 1, connectionId: binding.id }])
+      expect(cancel).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0)
+    } finally {
+      await ctx.fiber.dispose()
+      vi.unstubAllEnvs()
+      fixture.cleanup()
+    }
+  },
+)
