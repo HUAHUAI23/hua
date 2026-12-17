@@ -11,6 +11,7 @@
     "src/types.ts"
   ],
   "references": [
+    { "path": "../../connections/connections" },
     {
       "path": "../../../../vendor/cordis"
     },

@@ -1258,6 +1258,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   GenTask: 'hua/packages/generation/gen-tasks/README.md',
   GenTaskId: 'hua/packages/foundation/ids/README.md',
   GenTaskStatus: 'hua/packages/foundation/contracts/README.md',
+  GenerationCallFinishedEvent: 'hua/packages/generation/gen-tasks/README.md',
   MediaObject: 'hua/packages/media/media-store/README.md',
   MediaObjectId: 'hua/packages/foundation/ids/README.md',
   StoryAssetsChange: 'hua/packages/content/story-assets/README.md',

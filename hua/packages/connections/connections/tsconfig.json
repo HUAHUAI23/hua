@@ -8,7 +8,9 @@
     { "path": "../../../../packages/llm/llm-pi-ai" },
     { "path": "../../foundation/ids" },
     { "path": "../../foundation/contracts" },
+    { "path": "../../../../packages/typert/protocol" },
     { "path": "../../generation/generation" },
+    { "path": "../../foundation/db" },
     { "path": "../../provider-callers/provider-callers" }
   ]
 }

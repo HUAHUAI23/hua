@@ -11,5 +11,8 @@
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/provider-callers": "workspace:~"
+  },
+  "devDependencies": {
+    "@hua/db": "workspace:~"
   }
 }

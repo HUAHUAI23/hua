@@ -6,12 +6,13 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { CanvasError } from '@hua/canvas'
+import type {} from '@hua/connections'
 import { GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
 import type { GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 
 export const name = 'hua-tool-generate'
-export const inject = ['huaTools', 'canvas', 'generation', 'genTasks']
+export const inject = ['huaTools', 'canvas', 'generation', 'connections', 'genTasks']
 
 // agent-kit 允许可修正的参数错误穿过审批门控，其他估价异常一律拒绝。
 class NodeInputError extends ToolArgsError {
@@ -33,10 +34,11 @@ function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution) {
     const canvasId = ctx.canvas.canvasForSession(sessionId)
     if (!canvasId) throw new NodeInputError('HUA_CANVAS_NOT_BOUND', '请先打开已绑定画布的会话。')
     const draft = ctx.generation.fromCanvasNode(canvasId, nodeId)
+    const source = ctx.connections.resolveSource('image', String(draft.model))
     const validated = ctx.generation.validate(draft)
     const estimate = ctx.generation.estimate(validated)
     const modelName = ctx.generation.spec(draft.model).displayName
-    return { sessionId, canvasId, nodeId, draft, config: validated.config, estimate, modelName }
+    return { sessionId, canvasId, nodeId, draft, config: validated.config, estimate, modelName, source }
   } catch (error) {
     if (error instanceof NodeInputError) throw error
     if (error instanceof CanvasError) {
@@ -120,13 +122,13 @@ export function apply(ctx: Context): void {
       if (!previous || !isDeepStrictEqual(previous, quote(ctx, args, exec))) {
         throw new HarnessError('节点或费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
       }
-      const { sessionId, canvasId, nodeId, draft, modelName } = previous
+      const { sessionId, canvasId, nodeId, draft, modelName, source } = previous
       const callId = exec.callId
       exec.signal.throwIfAborted()
       let task: GenTask | undefined
       try {
         task = ctx.genTasks.create({
-          draft, source: 'byok', idempotencyKey: `${sessionId}:${callId}`,
+          draft, source, idempotencyKey: `${sessionId}:${callId}`,
           origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'agent', sessionId, callId } },
         })
         const jobId = ctx.genTasks.attachJob(task.id, sessionId)

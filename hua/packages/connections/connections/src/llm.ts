@@ -1,6 +1,6 @@
 /** Translate BYOK records into routes owned by the Host's pi-ai adapter. */
 
-import type { PiAiProviderRegistration, PiAiProviders } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { PiAiProviderProfile, PiAiProviderRegistration, PiAiProviders } from '@deepseek-ai/dsh-llm-pi-ai'
 import { isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import { GenerationError } from '@hua/generation'
 import type { ConnectionId } from '@hua/ids'
@@ -38,16 +38,38 @@ export class LlmRoutes {
   readonly #routes = new Map<ConnectionId, PiAiProviderRegistration>()
   #providers: PiAiProviders | undefined
 
+  /** Validate a BYOK LLM record before persisting credentials or connection state. */
+  static validate(record: ConnectionRecord): PiAiProviderProfile | undefined {
+    if (!record.enabled || record.kind !== 'llm' || record.source !== 'byok') return undefined
+    const api = protocol(record.format)
+    if (!api) throw new GenerationError('Unsupported LLM protocol', 'HUA_GEN_UNSUPPORTED')
+    if (!record.secretRef || !isCredentialRefName(record.secretRef) || !record.models.length) {
+      throw new GenerationError('Provide a credential reference and at least one model', 'HUA_GEN_INVALID_CONFIG')
+    }
+    return {
+      api,
+      apiKeyEnv: record.secretRef,
+      baseURL: endpoint(record.baseUrl, api),
+      displayName: record.upstream,
+      models: [...new Set(record.models)].map(model => ({ id: model })),
+    }
+  }
+
+  /** Unpublish the live routes while retaining the adapter binding. */
+  clear(): void {
+    for (const dispose of this.#routes.values()) dispose()
+    this.#routes.clear()
+  }
+
   /** Republish existing connections when the adapter or credential service mounts. */
-  bind(providers: PiAiProviders, records: readonly ConnectionRecord[]): () => void {
+  bind(providers: PiAiProviders, records: readonly ConnectionRecord[], source: ConnectionRecord['source']): () => void {
     this.#providers = providers
     const unbind = (): void => {
       this.#providers = undefined
-      for (const dispose of this.#routes.values()) dispose()
-      this.#routes.clear()
+      this.clear()
     }
     try {
-      for (const record of records) this.update(record.id, record)
+      this.publish(records, source)
     } catch (error) {
       unbind()
       throw error
@@ -55,22 +77,19 @@ export class LlmRoutes {
     return unbind
   }
 
-  /** Publish before committing the selector change so a rejected replacement keeps both views intact. */
-  update(id: ConnectionId, record?: ConnectionRecord): void {
+  /** Publish saved records for the selected LLM source. */
+  publish(records: readonly ConnectionRecord[], source: ConnectionRecord['source']): void {
+    for (const record of records) this.update(source, record.id, record)
+  }
+
+  /** Validate before committing the selector change and publish only for the BYOK selection. */
+  update(source: ConnectionRecord['source'], id: ConnectionId, record?: ConnectionRecord): void {
     const route = this.#routes.get(id)
-    if (!record?.enabled || record.kind !== 'llm' || record.source !== 'byok') {
+    const profile = record && LlmRoutes.validate(record)
+    if (source !== 'byok' || !profile) {
       route?.()
       this.#routes.delete(id)
       return
-    }
-    const api = protocol(record.format)
-    if (!api) throw new GenerationError('Unsupported LLM protocol', 'HUA_GEN_UNSUPPORTED')
-    if (!record.secretRef || !isCredentialRefName(record.secretRef) || !record.models.length) {
-      throw new GenerationError('Provide a credential reference and at least one model', 'HUA_GEN_INVALID_CONFIG')
-    }
-    const profile = {
-      api, apiKeyEnv: record.secretRef, baseURL: endpoint(record.baseUrl, api),
-      displayName: record.upstream, models: [...new Set(record.models)].map(model => ({ id: model })),
     }
     if (route) route.replace(profile)
     else if (this.#providers) this.#routes.set(id, this.#providers.register(`hua-${id}`, profile))

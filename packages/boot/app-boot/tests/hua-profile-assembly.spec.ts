@@ -2,19 +2,16 @@
 
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import { composeEntries, loadOverlayPatches } from '../src/index.ts'
 import * as connections from '../../../../hua/packages/connections/connections/src/index.ts'
+import { openTestDatabase } from '../../../../hua/packages/foundation/db/src/index.ts'
 import * as generation from '../../../../hua/packages/generation/generation/src/index.ts'
 import * as generationRoute from '../../../../hua/packages/generation/generation-route/src/index.ts'
+import * as usage from '../../../../hua/packages/generation/usage/src/index.ts'
 import * as modelCatalog from '../../../../hua/packages/model-catalog/model-catalog/src/index.ts'
 
 const HUA_BASE_PATCH = fileURLToPath(new URL('../../../../hua/bundle/hua-base/cordis.patch.yml', import.meta.url))
-
-const contexts: Context[] = []
-afterEach(async () => {
-  for (const context of contexts.splice(0)) await context.fiber.dispose()
-})
 
 it('composes and mounts the generation services from the Hua base profile', async () => {
   const patches = loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH)
@@ -54,6 +51,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-generation-volcengine-ark', '@hua/generation-volcengine-ark'],
     ['hua-generation-route', '@hua/generation-route'],
     ['hua-gen-tasks', '@hua/gen-tasks'],
+    ['hua-usage', '@hua/usage'],
     ['hua-agent-wake', '@hua/agent-wake'],
     ['hua-tool-generate', '@hua/tool-generate'],
     ['hua-tool-assets', '@hua/tool-assets'],
@@ -61,14 +59,24 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   ])
 
   const context = new Context()
-  contexts.push(context)
+  const database = openTestDatabase()
+  onTestFinished(async () => {
+    try {
+      await context.fiber.dispose()
+    } finally {
+      database.cleanup()
+    }
+  })
+  context.provide('huaDb', database.database)
   await context.plugin(generation)
   await context.plugin(modelCatalog)
   await context.plugin(connections)
+  await context.plugin(usage)
   context.provide('credentials', { resolve: async () => undefined })
   await context.plugin(generationRoute)
   expect(context.generationRouteResolver).toBeDefined()
   expect(context.generation).toBeDefined()
+  expect(context.huaUsage.summary({})).toEqual({ groups: [] })
   for (const kind of ['image', 'video'] as const) {
     const expectedKeys = modelCatalog.BUILT_IN_CATALOG
       .filter(entry => entry.kind === kind)
