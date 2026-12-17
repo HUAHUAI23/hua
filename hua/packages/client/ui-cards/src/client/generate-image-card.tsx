@@ -164,10 +164,13 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
         target,
         snapshot => {
           if (!sub.active || disposed) return
-          watchFailures = 0
-          setSyncError(false)
+          const previous = actions.tasks.get(currentMeta.taskId)
           const merged = actions.tasks.apply(snapshot)
-          if (merged) setTask(merged)
+          if (merged && merged !== previous) {
+            watchFailures = 0
+            setSyncError(false)
+            setTask(merged)
+          }
         },
         () => {
           if (!sub.active || disposed) return

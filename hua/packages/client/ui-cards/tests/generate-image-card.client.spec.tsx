@@ -562,6 +562,126 @@ describe('GenerateImageCard', () => {
     expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
   })
 
+  it('caps watch recovery when repeated streams only yield the same initial snapshot before EOF, then recovers on manual refresh', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const locale = new LocaleRuntime(ctx)
+    locale.setLocale('en')
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const taskId = newGenTaskId()
+    const mediaId = newMediaObjectId()
+
+    let injectedActions: ComponentProps<typeof Card>['actions'] | undefined
+    ctx.provide('locale', locale)
+    ctx.provide('slots', {
+      inject: (_name: string, factory: () => () => void) => factory(),
+      register: (meta: { key: string; inject: () => { actions: ComponentProps<typeof Card>['actions'] } }) => {
+        if (meta.key === 'generate_image') injectedActions = meta.inject().actions
+        return () => {}
+      },
+    })
+    let stayOpen = false
+    let pushRecovered: ((snapshot: CardTaskSnapshot) => void) | undefined
+    const runningSnapshot: CardTaskSnapshot = {
+      taskId,
+      status: 'running',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    }
+    const get = vi.fn(async () => ({ ok: true as const, value: runningSnapshot }))
+    const watch = vi.fn((_target: unknown, signal: AbortSignal) => {
+      if (!stayOpen) {
+        return (async function* () {
+          yield runningSnapshot
+        })()
+      }
+      return (async function* () {
+        yield runningSnapshot
+        const queue: CardTaskSnapshot[] = []
+        let wake: (() => void) | undefined
+        pushRecovered = snapshot => {
+          queue.push(snapshot)
+          wake?.()
+          wake = undefined
+        }
+        signal.addEventListener('abort', () => { wake?.(); wake = undefined }, { once: true })
+        while (!signal.aborted) {
+          const next = queue.shift()
+          if (next) {
+            yield next
+            continue
+          }
+          await new Promise<void>(resolve => { wake = resolve })
+        }
+      })()
+    })
+    ctx.provide('remote', { cardTasks: { get, retry: vi.fn(), watch } })
+    ctx.provide('remote.canvas', {
+      canUndoAgentCall: vi.fn(),
+      undoAgentCall: vi.fn(),
+      hasNode: vi.fn(),
+    })
+    await applyCards(ctx)
+    expect(injectedActions).toBeTruthy()
+
+    const cardProps = {
+      actions: injectedActions!,
+      callId: 'gen-call-repeated-eof',
+      toolName: 'generate_image',
+      phase: 'result',
+      block: {
+        meta: {
+          schema: 'hua.generate-image.v1',
+          version: 1,
+          taskId,
+          jobId: 'job-repeated-eof',
+          canvasId,
+          nodeId,
+          status: 'queued',
+          modelName: 'GPT Image 1',
+          estimate: { amount: 0.25, currency: 'USD' },
+          mediaIds: [],
+        },
+      },
+      fallback: <span>Generic tool result</span>,
+      t: locale.bind('huaCards'),
+    }
+    const view = render(<Card {...cardProps as ComponentProps<typeof Card>} />)
+    for (let i = 0; i < 6; i++) {
+      await act(async () => { await Promise.resolve() })
+    }
+    expect(watch).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+    expect(view.getByText(en.taskSyncFailed)).toBeTruthy()
+
+    // Manual refresh re-subscribes and receives completion once stream stays open
+    stayOpen = true
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.refreshTask })) })
+    await act(async () => { await Promise.resolve() })
+    expect(view.queryByText(en.taskSyncFailed)).toBeNull()
+    expect(watch).toHaveBeenCalledTimes(3)
+
+    await act(async () => {
+      pushRecovered?.({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+      await Promise.resolve()
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
   it('falls back to generic tool result for rejected or pending generate_image calls', () => {
     const { props, actions } = fixture('en')
     const errored = { ...props, block: { ...props.block, isError: true } }
