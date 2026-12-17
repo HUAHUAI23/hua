@@ -22,6 +22,7 @@ import * as canvas from '@hua/canvas-yjs'
 import * as db from '@hua/db'
 import * as documents from '@hua/documents'
 import * as facts from '@hua/facts'
+import * as flows from '@hua/flows'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import type { GenTasks } from '@hua/gen-tasks'
@@ -108,8 +109,10 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
   })
   const attachJob = vi.fn(() => JobId('cat'))
   ctx.provide('genTasks', {
-    create, attachJob, deliveryReceipts: () => ({ scan: () => ({ sessions: [], next: Infinity }) }),
+    create, attachJob, list: () => [], get: (id: string) => create.mock.results.find(row => row.type === 'return' && row.value.id === id)?.value,
+    deliveryReceipts: () => ({ scan: () => ({ sessions: [], next: Infinity }) }),
   })
+  await ctx.plugin(flows)
   ctx.provide('sessionController', { resolveAgent: vi.fn() })
   ctx.provide('jobs', { events: { subscribe: vi.fn() } })
   await mountAgentLoopTestHarness(ctx)

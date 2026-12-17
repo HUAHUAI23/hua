@@ -2,5 +2,6 @@
 export * from './contract.ts'
 export * from './fake.ts'
 export { apply, Config, FLOW_MIGRATIONS, inject, name } from './migrations.ts'
+export { resolveNodeTaskInput } from './provider.ts'
 export { resolveNodeMediaInputs } from './media.ts'
 export { FlowsRemoteController } from './remote.ts'
