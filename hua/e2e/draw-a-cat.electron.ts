@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { Locator } from 'playwright/test'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect, test } from 'playwright/test'
+import { expect, test, type Locator } from 'playwright/test'
+import { catServer, draw, orange, redraw } from './cat-script.ts'
 import { withApp } from './fixtures.ts'
 
 test.describe('「画一只猫」演示脚本（第 1–6 步）', () => {
@@ -38,28 +38,43 @@ test.describe('「画一只猫」演示脚本（第 1–6 步）', () => {
     })
   })
 
-  // 前置依赖：#327（TOOL-CNVb：canvas_add_nodes 支持生图节点）与 #328（TOOL-GENd：generate_image 经 flows.run 回写节点）。
-  test.fixme('第 3–4 步：对话让 Agent 放生图节点画戴墨镜橘猫并生成，节点带 Agent 标记、回写图片、结果卡定位', async () => {
-    await withApp(async ({ openCanvas, chat }) => {
+  test('第 3–5 步：Agent 生图、卡片定位与按提示词变更重新生成', async () => {
+    const gate = Promise.withResolvers<void>()
+    await withApp(async ({ openCanvas, chat, page, home, requests }) => {
       await openCanvas()
-      await chat('在画布上放一个生图节点，画一只戴墨镜的橘猫，然后生成')
-      // 1. 脚本化 mock LLM 先调用 canvas_add_nodes 添加 image_generation 节点，再调用 generate_image
-      // 2. 在对话区同意花费审批，等待节点状态进入运行中并完成回写
-      // 3. 断言节点可见 Agent 标记、图片 naturalWidth > 0、对话结果卡点击「定位」高亮并聚焦该节点
-      // 4. 产出 draw-a-cat-step3-4-agent-generate.png 截图
-    })
-  })
-
-  // 前置依赖：#327（TOOL-CNVb）与 #328（TOOL-GENd）。
-  test.fixme('第 5 步：人手修改节点提示词为「黑猫」后通知 Agent，验证事实注入触发重新生成', async () => {
-    await withApp(async ({ openCanvas, chat }) => {
-      await openCanvas()
-      // 1. 选中第 3–4 步生成的生图节点，在 GenerationNodeInspector 中将提示词修改为「黑猫」
-      await chat('我改了提示词，按新的再生成一次')
-      // 2. 断言 mock LLM 请求中收到 @hua/facts 注入的 prompt 变更事实
-      // 3. Agent 识别修改后再次调用 generate_image，同意审批并等待新图片回写
-      // 4. 断言图片回放服务器收到「黑猫」请求，产出 draw-a-cat-step5-fact-injection.png 截图
-    })
+      const node = page.locator('.react-flow__node-image_generation')
+      const approve = page.getByRole('button', { name: /Allow once|允许一次/ })
+      try {
+        await chat(draw)
+        await expect(node.locator('[data-author="agent"]')).toBeVisible()
+        await page.screenshot({ path: test.info().outputPath('agent-badge.png') })
+        await approve.click()
+        await expect(node.locator('[data-run-status="submitting"], [data-run-status="running"]').first()).toBeVisible()
+        await page.screenshot({ path: test.info().outputPath('running.png') })
+      } finally {
+        gate.resolve()
+      }
+      await completed(node, home, 'agent', 1)
+      const cards = page.locator('[data-task-status="succeeded"]')
+      await expect(cards).toHaveCount(1)
+      await expect(page.getByText('橘猫已生成', { exact: true })).toBeVisible()
+      await page.locator('button[data-turn-process][aria-expanded="false"]').first().click()
+      await page.locator('[data-step-process]').filter({ has: cards }).locator('button[data-process-activity]').click()
+      await cards.getByRole('button', { name: /Locate|定位/ }).click()
+      await expect(node).toHaveClass(/selected/)
+      await page.screenshot({ path: test.info().outputPath('agent.png') })
+      await page.getByTestId('generation-node-inspector').getByRole('textbox', { name: /Prompt|提示词/ }).fill('黑猫')
+      await expect(node).toContainText('黑猫')
+      await page.getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ }).fill(redraw)
+      await page.getByRole('button', { name: /Send message|发送消息/ }).click()
+      await approve.click()
+      await expect(page.getByText('黑猫已生成', { exact: true })).toBeVisible()
+      await expect(cards).toHaveCount(2)
+      await completed(node, home, 'agent', 2)
+      await expect(page.getByTestId(/^version-item-/)).toHaveCount(2)
+      expect(requests).toMatchObject([{ prompt: orange }, { prompt: '黑猫' }])
+      await page.screenshot({ path: test.info().outputPath('redraw.png') })
+    }, { llm: catServer, beforeImage: () => gate.promise })
   })
 
   test('第 6 步：手动创建并运行生图节点', async () => {
@@ -87,7 +102,7 @@ async function completed(node: Locator, home: string, author: 'person' | 'agent'
       JOIN gen_task_resources r ON t.id = r.task_id
       WHERE t.status = 'succeeded' AND json_extract(t.origin_json, '$.initiator.author') = ?
       AND json_extract(t.origin_json, '$.nodeId') = ?`).all(author, await node.getAttribute('data-id'))
-    expect(tasks).toHaveLength(count)
+    expect(new Set(tasks.map(task => task.id)).size).toBe(count)
     expect(tasks.map(task => task.media)).toContain((await node.getByRole('img').first().getAttribute('src'))?.split('/').at(-1))
   } finally {
     db.close()
