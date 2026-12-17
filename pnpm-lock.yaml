@@ -1501,12 +1501,12 @@ importers:
       '@hua/model-catalog':
         specifier: workspace:~
         version: link:../../packages/model-catalog/model-catalog
-      '@hua/preset-general':
-        specifier: workspace:~
-        version: link:../../packages/agent/presets
       '@hua/policy':
         specifier: workspace:~
         version: link:../../packages/agent/policy
+      '@hua/preset-general':
+        specifier: workspace:~
+        version: link:../../packages/agent/presets
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../packages/agent/prompt-presets
@@ -2282,6 +2282,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
 
   hua/packages/agent/tool-media:
     dependencies:

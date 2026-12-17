@@ -22,7 +22,8 @@
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
-    "@hua/ids": "workspace:~"
+    "@hua/ids": "workspace:~",
+    "@hua/model-catalog": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/dsh-error": "workspace:~",

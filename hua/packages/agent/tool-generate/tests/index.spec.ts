@@ -15,6 +15,7 @@ import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { volcengineSeedance20Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
@@ -29,8 +30,12 @@ const image = {
   nodeType: 'image_generation', title: '生图', model: openAIImageSpec.key, prompt: 'private prompt',
   params: { quality: 'high', size: '1536x1024' }, mediaSlots: {}, mediaView: { versions: [] },
 } satisfies CanvasNode['data']
+const video = {
+  nodeType: 'video_generation', title: '视频生成', model: volcengineSeedance20Spec.key, prompt: 'private video prompt',
+  params: { durationSeconds: 5, resolution: '720p' }, mediaSlots: {}, mediaView: { versions: [] },
+} satisfies CanvasNode['data']
 
-async function setup(status: GenTaskStatus = 'queued') {
+async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' = 'image') {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   onTestFinished(async () => {
@@ -43,7 +48,7 @@ async function setup(status: GenTaskStatus = 'queued') {
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(kit)
   const nodes: CanvasNode[] = [{
-    id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } }, data: image,
+    id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } }, data: kind === 'image' ? image : video,
   }]
   const canvasForSession = vi.fn<CanvasService['canvasForSession']>(() => canvasId)
   ctx.provide('canvas', {
@@ -53,6 +58,7 @@ async function setup(status: GenTaskStatus = 'queued') {
   } satisfies CanvasService)
   await ctx.plugin(generation)
   ctx.generation.models.register(openAIImageSpec)
+  ctx.generation.models.register(volcengineSeedance20Spec)
   let submitted: GenTask | undefined
   const create = vi.fn<GenTasks['create']>(input => {
     const validated = ctx.generation.validate(input.draft)
@@ -67,9 +73,12 @@ async function setup(status: GenTaskStatus = 'queued') {
   })
   const attachJob = vi.fn<GenTasks['attachJob']>(() => jobId)
   const retry = vi.fn<GenTasks['retry']>()
+  const cancel = vi.fn<GenTasks['cancel']>(async () => {
+    if (submitted) submitted = { ...submitted, status: 'cancelled', updatedAt: 2 }
+  })
   const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
   ctx.provide('connections', { resolveSource } as never)
-  ctx.provide('genTasks', { create, attachJob, retry, cancel: vi.fn(), get: () => submitted, list: () => submitted ? [submitted] : [] })
+  ctx.provide('genTasks', { create, attachJob, retry, cancel, get: () => submitted, list: () => submitted ? [submitted] : [] })
   await ctx.plugin(flows)
   const registration = ctx.plugin(plugin)
   await registration
@@ -81,7 +90,10 @@ async function setup(status: GenTaskStatus = 'queued') {
   const invoke = (args: unknown = { nodeId }) => executeModelToolFixture(ctx, {
     name: 'generate_image', agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, nodes, canvasForSession, create, attachJob, retry, approve, removePolicy, controller, invoke, resolveSource }
+  const invokeTool = (name: string, args: unknown) => executeModelToolFixture(ctx, {
+    name, agent, callId, arguments: args, signal: controller.signal,
+  })
+  return { ctx, agent, registration, nodes, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
 }
 
 describe('generate_image', () => {
@@ -229,5 +241,60 @@ describe('generate_image', () => {
     expect(create).toHaveBeenCalledOnce()
     expect(attachJob).toHaveBeenCalledOnce()
     expect(retry).not.toHaveBeenCalled()
+  })
+})
+
+describe('Agent video generation tasks', () => {
+  it('estimates, approves, runs and attaches an asynchronous video task with safe metadata', async () => {
+    const { ctx, agent, approve, create, attachJob, invokeTool, resolveSource } = await setup('queued', 'video')
+    const result = await invokeTool('generate_video', { nodeId })
+    const validated = ctx.generation.validate({
+      model: volcengineSeedance20Spec.key, params: { prompt: 'private video prompt', durationSeconds: 5, resolution: '720p' },
+    })
+    const estimate = ctx.generation.estimate(validated)
+    expect(ctx.huaTools.get('generate_video', agent)).toMatchObject({ sideEffect: 'spend', kind: 'job' })
+    expect(approve).toHaveBeenCalledOnce()
+    expect(approve).toHaveBeenCalledWith(expect.objectContaining({ callId }), estimate)
+    expect(approve).toHaveBeenCalledBefore(create)
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      draft: { model: volcengineSeedance20Spec.key, params: { prompt: 'private video prompt', durationSeconds: 5, resolution: '720p' }, media: [] },
+      source: 'byok',
+    }))
+    expect(resolveSource).toHaveBeenCalledWith('video', String(volcengineSeedance20Spec.key))
+    expect(attachJob).toHaveBeenCalledExactlyOnceWith(taskId, sessionId)
+    expect(result).toMatchObject({
+      isError: false, concludesTurn: true,
+      value: { taskId, jobId, status: 'queued', summary: '已提交后台视频生成任务。' },
+      meta: { schema: 'hua.generate-video.v1', taskId, jobId, canvasId, nodeId, status: 'queued' },
+    })
+    expect(JSON.stringify(result)).not.toContain('private video prompt')
+  })
+
+  it('does not create a task when approval is refused', async () => {
+    const { approve, create, invokeTool } = await setup('queued', 'video')
+    approve.mockResolvedValue(false)
+    expect(await invokeTool('generate_video', { nodeId })).toMatchObject({ isError: true })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('returns an owned task summary with media IDs while omitting provider details', async () => {
+    const { invoke, invokeTool } = await setup('succeeded')
+    await invoke()
+    const result = await invokeTool('task_status', { taskId })
+    expect(result).toMatchObject({
+      isError: false,
+      value: { taskId, status: 'succeeded', mediaIds: [mediaId], model: openAIImageSpec.key },
+    })
+    expect(JSON.stringify(result)).not.toContain('private-provider-id')
+    expect(JSON.stringify(result)).not.toContain('private-connection')
+    expect(JSON.stringify(result)).not.toContain('provider.invalid')
+  })
+
+  it('cancels an owned task only through the explicit cancel tool and returns its new state', async () => {
+    const { invoke, invokeTool, cancel } = await setup()
+    await invoke()
+    const result = await invokeTool('task_cancel', { taskId })
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
+    expect(result).toMatchObject({ isError: false, value: { taskId, status: 'cancelled' } })
   })
 })
