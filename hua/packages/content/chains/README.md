@@ -9,3 +9,5 @@ Host 只向工作台 provider 交付 `PlaybookChains`。工作台使用自己的
 `ChainRegistry` 按传入的模块顺序生成目录。每个键必须有唯一执行器和完整的中英文系统、输出协议，缺项在装配时失败。运行期不可用的模块保留在目录中，`resolve` 抛出同一个不可用原因。协议和执行器只供 Host 派发使用。
 
 `createFakeChains` 返回独立的 `chains` 与 `playbooks` 入口。测试注入注册表、访问检查、报价与审批，以及 DOC、AST、风格和计划插入的内存目标。访问检查须按当前绑定复核请求引用的资源和目标画布，按键查无记录时只检查域。执行器可用 `progress` 报告累计用量，取消后迟到的结果不会覆盖终态。fake 仅在内存中登记与去重，不创建真实 job 或调用模型。
+
+`tests/contract.ts` 导出 `chainsContract(create)`。每例创建独立的服务和写入目标，接入用例提供的注册表、权限、报价、审批与计划插入函数。内存实现的接法见 `tests/fake.spec.ts`，持久 provider 可用同一个入口运行这些用例。
