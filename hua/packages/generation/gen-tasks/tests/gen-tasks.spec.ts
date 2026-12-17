@@ -14,7 +14,7 @@ import { binding, connectionId, model, origin, reopen, validate } from './fixtur
 import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
-import { GenerationError, HuaGenerationService } from '@hua/generation'
+import { GenerationError, HuaGenerationService, RetryableSubmissionRejection } from '@hua/generation'
 import { volcengineSeedreamProSpec } from '@hua/model-catalog'
 import {
   ProviderCallerError,
@@ -515,7 +515,7 @@ describe('@hua/gen-tasks', () => {
   })
 
   it('switches on a confirmed unaccepted response and pins poll and cancel to the accepted connection', async () => {
-    const second = { ...binding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009'), healthScore: 0.8 }
+    const second = { ...videoBinding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009'), healthScore: 0.8 }
     const selections: string[] = []
     const selectConnection: GenTaskDependencies['selectConnection'] = request => {
       expect(request.source).toBe('byok')
@@ -529,7 +529,7 @@ describe('@hua/gen-tasks', () => {
         transport: { request: async () => new Response('{}') }, signal }
     }
     const submit = vi.fn<GenTaskDependencies['submit']>()
-      .mockRejectedValueOnce(new GenerationError('rejected before acceptance', 'HUA_GEN_PROVIDER_RETRYABLE'))
+      .mockRejectedValueOnce(new RetryableSubmissionRejection('rejected before acceptance'))
       .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
     const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockResolvedValue()
     const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
@@ -547,6 +547,9 @@ describe('@hua/gen-tasks', () => {
       { attempt: 1, connection_id: binding.id, state: 'failed' },
       { attempt: 2, connection_id: second.id, state: 'running' },
     ])
+    await vi.advanceTimersByTimeAsync(10)
+    expect(poll).toHaveBeenCalledOnce()
+    expect(poll.mock.calls[0]?.[1]).toMatchObject({ connectionId: second.id })
     await service.cancel(id)
     expect(cancel).toHaveBeenCalledOnce()
     expect(cancel.mock.calls[0]?.[1]).toMatchObject({ connectionId: second.id })
@@ -554,8 +557,28 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(id)?.connectionId).toBe(second.id)
   })
 
+  it.each([
+    ['different source', { ...binding, source: 'cloud' as const }],
+    ['different kind', { ...binding, kind: 'video' as const }],
+    ['already excluded', binding],
+  ] as const)('does not persist an invalid selector result (%s)', async (_name, selected) => {
+    const { deps, env } = await fixture()
+    const selections = vi.fn<GenTaskDependencies['selectConnection']>(request => {
+      return request.excludedConnectionIds?.length ? selected : binding
+    })
+    const submit = vi.fn<GenTaskDependencies['submit']>()
+      .mockRejectedValue(new RetryableSubmissionRejection('rejected before acceptance'))
+    const service = new GenTasksService({ ...deps, selectConnection: selections, submit, now: () => 1_000 })
+    const { id } = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'invalid-candidate' })
+    await vi.waitFor(() => { expect(selections).toHaveBeenCalledTimes(2) })
+    expect(submit).toHaveBeenCalledOnce()
+    expect(env.database.read(db => db.all('SELECT attempt,connection_id,state FROM gen_task_attempts WHERE task_id=? ORDER BY attempt', [id])))
+      .toEqual([{ attempt: 1, connection_id: binding.id, state: 'submitting' }])
+    service.dispose()
+  })
+
   it('switches after route resolution fails before sending', async () => {
-    const second = { ...binding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009') }
+    const second = { ...videoBinding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009') }
     const selectConnection: GenTaskDependencies['selectConnection'] = request =>
       request.excludedConnectionIds?.includes(binding.id) ? second : binding
     let routeCount = 0
@@ -575,15 +598,19 @@ describe('@hua/gen-tasks', () => {
     expect(submit).toHaveBeenCalledOnce()
   })
 
-  it('keeps an ambiguous sent submission unknown without trying another connection', async () => {
-    const second = { ...binding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009') }
+  it.each([
+    new Error('connection lost after send'),
+    new GenerationError('request timed out', 'HUA_GEN_PROVIDER_RETRYABLE'),
+  ])('keeps an ambiguous sent submission unknown without trying another connection (%s)', async error => {
+    const second = { ...videoBinding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009') }
     const selectConnection = vi.fn<GenTaskDependencies['selectConnection']>(() => binding)
-    const submit = vi.fn<GenTaskDependencies['submit']>().mockRejectedValue(new Error('connection lost after send'))
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockRejectedValue(error)
     const { service, id } = await remote({}, {
       selectConnection, submit,
       listConnections: () => [binding, second],
     })
-    expect(service.get(id)).toMatchObject({ status: 'unknown', connectionId: binding.id })
+    expect(service.get(id)).toMatchObject({ status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN', connectionId: binding.id })
+    expect(() => service.retry(id)).toThrow('HUA_TASK_STATE_CONFLICT')
     expect(selectConnection).toHaveBeenCalledOnce()
     expect(submit).toHaveBeenCalledOnce()
   })

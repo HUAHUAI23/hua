@@ -1,6 +1,6 @@
 /** OpenAI Images wire mapping. The Host supplies one request-scoped BYOK connection. */
 
-import { GenerationError, type ModelCaller, type ProviderCallContext, type ProviderStart } from '@hua/generation'
+import { GenerationError, RetryableSubmissionRejection, type ModelCaller, type ProviderCallContext, type ProviderStart } from '@hua/generation'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
 import { format, imageConfig, model, openAIImageSpec } from './model.ts'
@@ -26,7 +26,7 @@ function checkCancellation(signal?: AbortSignal, error?: unknown): void {
 }
 
 function invalidResponse(): GenerationError {
-  return new GenerationError('Invalid image generation response', 'HUA_GEN_PROVIDER_FAILED')
+  return new GenerationError('Invalid image generation response', 'HUA_GEN_PROVIDER_RETRYABLE')
 }
 
 async function submit(target: RequestTarget, body: string, signal?: AbortSignal): Promise<ProviderStart> {
@@ -47,10 +47,10 @@ async function submit(target: RequestTarget, body: string, signal?: AbortSignal)
   checkCancellation(signal)
   if (!response.ok) {
     const { status } = response
-    const retryable = status === 408 || status === 429 || status >= 500
     await response.body?.cancel().catch(() => undefined)
-    throw new GenerationError(`Image provider returned HTTP ${status}`,
-      retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED')
+    const message = `Image provider returned HTTP ${status}`
+    if (status === 429) throw new RetryableSubmissionRejection(message)
+    throw new GenerationError(message, status === 408 || status >= 500 ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED')
   }
   let json: unknown
   try {

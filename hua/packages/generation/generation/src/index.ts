@@ -54,6 +54,14 @@ export class GenerationError extends HarnessError {
   }
 }
 
+/** The provider explicitly declined this submission and another connection may safely retry it. */
+export class RetryableSubmissionRejection extends GenerationError {
+  constructor(message: string) {
+    super(message, 'HUA_GEN_PROVIDER_RETRYABLE')
+    this.name = 'RetryableSubmissionRejection'
+  }
+}
+
 /** Generation output kind. */
 export type GenerationKind = 'image' | 'video' | 'audio'
 

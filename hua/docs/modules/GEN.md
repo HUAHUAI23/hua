@@ -93,7 +93,7 @@ GEN 提供模型目录和连接视图给 B5 的设置页。连接列表返回掩
 | 参数或媒体能力不符合 | `HUA_GEN_INVALID_CONFIG` | 返回字段错误，不发请求 |
 | 选择来源没有可用连接 | `HUA_GEN_CONNECTION_MISSING` | 直接失败，不跨来源回退 |
 | caller 不支持参数 | `HUA_GEN_UNSUPPORTED` | 换同来源的其他 caller 或失败 |
-| 厂商明确拒绝受理且可重试 | `HUA_GEN_PROVIDER_RETRYABLE` | TSK 仅在同来源尝试其他连接 |
+| 厂商明确拒绝受理且可重试 | `RetryableSubmissionRejection`（`HUA_GEN_PROVIDER_RETRYABLE`） | TSK 仅在同来源尝试其他连接 |
 | 厂商返回永久错误 | `HUA_GEN_PROVIDER_FAILED` | 由 TSK 结束任务并记录摘要 |
 | 请求已发送但结果未知 | `HUA_TASK_SUBMISSION_UNKNOWN` | 不切换连接，要求显式确认后重试 |
 

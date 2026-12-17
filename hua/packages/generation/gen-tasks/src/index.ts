@@ -6,7 +6,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobHandle, JobHooks, JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
-import { GenerationTaskDraftSchema, GenerationError, HUA_GEN_ERROR_CODES } from '@hua/generation'
+import { GenerationTaskDraftSchema, GenerationError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId } from '@hua/ids'
@@ -604,21 +604,24 @@ export class GenTasksService implements GenTasks {
         start = await this.dependencies.submit(validated, route)
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
-        const knownUnaccepted = attempt.submission === 'unsent'
-          || (error instanceof GenerationError && error.code === 'HUA_GEN_PROVIDER_RETRYABLE')
-        if (knownUnaccepted) {
+        if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
           this.dependencies.reportConnectionFailure(attempt.selection ?? attempt.connection, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING')
           excluded.add(String(attempt.connection.id))
           let next: ConnectionRecord
           try {
             next = this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source,
               excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
+            if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id))) return
           } catch {
             const finalError = error
             this.#transition(submitting, 'failed', {
               errorCode: finalError instanceof GenerationError ? finalError.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
               errorDetail: safeError(finalError),
             })
+            return
+          }
+          if (this.#now() >= submitting.deadlineAt) {
+            this.#expire(id)
             return
           }
           try {
@@ -637,9 +640,12 @@ export class GenTasksService implements GenTasks {
           }
         }
         const permanent = isPermanentGenerationError(error)
-        const unknown = attempt.submission === 'sent' && !permanent
-        this.#transition(submitting, unknown ? 'unknown' : 'failed', {
-          errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : permanent ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+        if (attempt.selection) {
+          this.dependencies.reportConnectionFailure(attempt.selection,
+            error instanceof GenerationError || error instanceof ProviderCallerError ? error.code : 'HUA_GEN_PROVIDER_RETRYABLE')
+        }
+        this.#transition(submitting, permanent ? 'failed' : 'unknown', {
+          errorCode: permanent ? error.code : 'HUA_TASK_SUBMISSION_UNKNOWN',
           errorDetail: safeError(error),
         })
         return

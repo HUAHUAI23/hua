@@ -84,13 +84,15 @@ describe('OpenAI Images HTTP replay', () => {
     ['timeout', 'HUA_GEN_PROVIDER_RETRYABLE'],
     ['limited', 'HUA_GEN_PROVIDER_RETRYABLE'],
     ['unavailable', 'HUA_GEN_PROVIDER_RETRYABLE'],
-    ['unknown', 'HUA_GEN_PROVIDER_FAILED'],
-    ['malformed', 'HUA_GEN_PROVIDER_FAILED'],
+    ['unknown', 'HUA_GEN_PROVIDER_RETRYABLE'],
+    ['malformed', 'HUA_GEN_PROVIDER_RETRYABLE'],
   ] as const)('maps %s without leaking the upstream body or resubmitting', async (name, code) => {
     const { request, submit } = await boot()
     request.mockResolvedValueOnce(replay(name))
     const result = submit()
     await expect(result).rejects.toMatchObject({ code })
+    if (name === 'limited') await expect(result).rejects.toBeInstanceOf(generation.RetryableSubmissionRejection)
+    else await expect(result).rejects.not.toBeInstanceOf(generation.RetryableSubmissionRejection)
     await expect(result).rejects.not.toThrow(/画一只猫|fixture-only/)
     expect(request).toHaveBeenCalledOnce()
   })
