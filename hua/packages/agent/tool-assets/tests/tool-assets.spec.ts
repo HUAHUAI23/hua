@@ -9,7 +9,7 @@ import type { CanvasService } from '@hua/canvas'
 import * as kit from '@hua/agent-kit'
 import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
 import { MediaError, type MediaObject, type MediaStoreHost } from '@hua/media-store'
-import { AssetError, createFakeStoryAssets, type AssetScope } from '@hua/story-assets'
+import { AssetError, createFakeStoryAssets, StoryAssetsController, type AssetScope } from '@hua/story-assets'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
@@ -114,29 +114,48 @@ describe('story asset tools', () => {
     }
   })
 
-  it('matches UI service upsert and image attachment results and persists versioned metadata', async () => {
-    const { storyAssets, scope, invoke, getMedia } = await setup()
-    const media = mediaObject()
-    const mediaId = media.id
-    getMedia.mockReturnValue(media)
-    const uiResult = storyAssets.upsert(scope, { type: 'scene', name: '旧车站' }, { author: 'person' })
-    const write = await invoke('asset_upsert', { ref: uiResult.refKey, type: 'scene', name: '旧车站' })
+  it.each(['base', 'rain'])('matches Remote edits and primary selection for the %s state', async stateKey => {
+    const { ctx, storyAssets, scope, invoke, getMedia } = await setup()
+    const remote = new StoryAssetsController(ctx, createFakeStoryAssets())
+    const input = { type: 'scene', name: '旧车站', description: '老式站台' } as const
+    const seed = { ...input, name: '车站', variants: [{ stateKey: 'rain', title: '雨天' }] }
+    const uiSeed = remote.upsert(scope, seed)
+    const toolSeed = storyAssets.upsert(scope, seed, { author: 'person' })
+    const uiResult = remote.upsert(scope, { ...input, id: uiSeed.id })
+    const write = await invoke('asset_upsert', { ...input, ref: toolSeed.refKey })
     expect(write.value).toMatchObject({ ref: uiResult.refKey, name: uiResult.name, type: uiResult.type })
     expect(write.meta).toEqual({
       schema: 'hua.asset.changed.v1', version: 1, action: 'upsert',
       ref: uiResult.refKey, name: uiResult.name, type: uiResult.type,
     })
 
-    const directImage = storyAssets.addImage(uiResult.defaultVariantId, mediaId, { caption: '站台全景', isPrimary: true })
-    const attachment = await invoke('asset_attach_image', {
-      ref: uiResult.refKey, mediaId, caption: '站台全景', isPrimary: true,
+    const state = remote.get(uiResult.id).variants.find(variant => variant.stateKey === stateKey)
+    if (!state) throw new Error('Missing Remote state')
+    const ref = stateKey === 'base' ? toolSeed.refKey : state.refKey
+    for (const [caption, isPrimary] of [['站台全景', false], ['站台近景', true]] as const) {
+      const media = mediaObject()
+      getMedia.mockReturnValueOnce(media)
+      const request = { mediaId: media.id, caption, isPrimary }
+      const uiImage = remote.addImage(state.id, request)
+      const attachment = await invoke('asset_attach_image', { ref, ...request })
+      const binding = { ref: uiImage.refKey, assetRef: uiResult.refKey, mediaId: media.id }
+      expect(attachment.value).toMatchObject(binding)
+      expect(attachment.meta).toEqual({ schema: 'hua.asset.changed.v1', version: 1, action: 'attach_image', ...binding })
+    }
+
+    const ui = remote.get(uiResult.id)
+    expect(ui.images.map(image => image.isPrimary)).toEqual([false, true])
+    const read = await invoke('asset_read', { ref: toolSeed.refKey })
+    expect(read.value).toMatchObject({
+      asset: {
+        ref: ui.refKey, name: ui.name, type: ui.type, description: ui.description,
+        variants: ui.variants.map(variant => ({ ref: variant.refKey, stateKey: variant.stateKey, title: variant.title })),
+        images: ui.images.map(image => ({
+          ref: image.refKey, variantRef: state.refKey, mediaId: image.mediaId,
+          caption: image.caption, isPrimary: image.isPrimary,
+        })),
+      },
     })
-    expect(attachment.value).toMatchObject({ ref: directImage.refKey, assetRef: uiResult.refKey, mediaId })
-    expect(attachment.meta).toEqual({
-      schema: 'hua.asset.changed.v1', version: 1, action: 'attach_image',
-      ref: directImage.refKey, assetRef: uiResult.refKey, mediaId,
-    })
-    expect(storyAssets.get(uiResult.id).images).toContainEqual(directImage)
   })
 
   it.each([
