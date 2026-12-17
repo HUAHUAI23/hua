@@ -160,3 +160,23 @@ it('never recreates a removed node when generation succeeds', async () => {
   expect(ctx.flows.nodeState(canvasId, nodeId)).toMatchObject({ status: 'failed', errorCode: 'HUA_FLOW_TARGET_INVALID' })
   expect(ctx.canvas.read(canvasId).nodes).toEqual([])
 })
+
+it('streams only the requested canvas in commit order and releases an idle subscription on abort', async () => {
+  const { ctx, canvasId, nodeId, events } = await setup()
+  const remote = new flows.FlowsRemoteController(ctx)
+  const abort = new AbortController()
+  const stream = remote.follow({ canvasId }, abort.signal)[Symbol.asyncIterator]()
+  const next = stream.next()
+  const other = ctx.canvas.create({ title: 'Other' }).id
+  const node = ctx.canvas.read(canvasId).nodes[0]
+  if (!node) throw new Error('Missing fixture node')
+  ctx.canvasYjs.transact(other, origin, [{ kind: 'write_node', node }])
+  ctx.flows.run(other, { nodeId }, origin)
+  const run = ctx.flows.run(canvasId, { nodeId }, origin)
+  await ctx.flows.cancel(run.id)
+  expect(await next).toEqual({ done: false, value: events[1] })
+  expect(await stream.next()).toEqual({ done: false, value: events[2] })
+  const idle = stream.next()
+  abort.abort()
+  expect((await idle).done).toBe(true)
+})

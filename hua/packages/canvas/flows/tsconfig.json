@@ -9,6 +9,7 @@
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
+    { "path": "../../../../packages/typert/protocol" },
     { "path": "../canvas" },
     { "path": "../canvas-yjs" },
     { "path": "../../generation/gen-tasks" },

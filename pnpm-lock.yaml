@@ -1453,6 +1453,9 @@ importers:
       '@hua/ffmpeg':
         specifier: workspace:^
         version: link:../../packages/media/ffmpeg
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../packages/canvas/flows
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../packages/generation/gen-tasks
@@ -2029,6 +2032,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/canvas':
         specifier: workspace:~
         version: link:../canvas

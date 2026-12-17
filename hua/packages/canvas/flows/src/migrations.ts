@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
 import { singleNodeProvider } from './provider.ts'
+import { FlowsRemoteController } from './remote.ts'
 
 /** Only the run and its members share a database ownership lifetime. */
 export const FLOW_MIGRATIONS: readonly ModuleMigration[] = [
@@ -62,4 +63,5 @@ export const inject = ['huaDb']
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('flows', FLOW_MIGRATIONS), 'flows migrations')
   ctx.plugin(singleNodeProvider)
+  ctx.plugin(FlowsRemoteController)
 }
