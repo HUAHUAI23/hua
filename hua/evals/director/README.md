@@ -7,7 +7,7 @@
 - `types.ts`：离线工作区快照、动作序列、暂停门禁、完成证据与候选轨迹类型。
 - `cases.ts`：四个标准场景（雨夜三镜、只要分镜、已有定稿、用户改第二镜）的离线输入与预期动作序列。
 - `validator.ts`：依据 `DIRECTOR.md` §6.1–6.2、§8、§10 的确定性校验器与候选轨迹评测函数。
-- `replay.spec.ts`：离线回归测试，验证四例样本不变量及越权/漏审批/越步/误改等负例拒绝。
+- `replay.ts`：离线回归测试套件，验证四例样本不变量及越权/漏审批/越步/误改等负例拒绝（由 `hua/packages/agent/presets/tests/director-replay.spec.ts` 接入 Vitest，沿用 `hua/evals/README.md` 模式，不依赖 `hua-director` preset）。
 
 ## 四例样本验收矩阵
 
@@ -21,7 +21,7 @@
 ## 聚焦验证命令
 
 ```sh
-source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm exec vitest run --maxWorkers=1 hua/evals/director/replay.spec.ts
+source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm exec vitest run --maxWorkers=1 hua/packages/agent/presets/tests/director-replay.spec.ts
 ```
 
 ## 参考与移植说明
