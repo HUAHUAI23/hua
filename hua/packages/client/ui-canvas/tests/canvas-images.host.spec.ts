@@ -1,6 +1,10 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { CanvasOp, CanvasOrigin } from '@hua/canvas'
+import * as canvasYjs from '@hua/canvas-yjs'
+import * as connections from '@hua/connections'
 import { ConnectionSelector, type ConnectionsService } from '@hua/connections'
+import { openTestDatabase } from '@hua/db'
+import * as flows from '@hua/flows'
 import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
 
@@ -254,6 +258,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     })
     ctx.provide('connections', {
       selector,
+      sourceFor: () => 'byok',
       list: (kind?: Parameters<ConnectionSelector['list']>[0]) => selector.list(kind),
       select: (request: Parameters<ConnectionSelector['select']>[0]) => selector.select(request),
     })
@@ -281,6 +286,64 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await host.cancelRun({ runId: handle.id })
     expect(cancelSpy).toHaveBeenCalledWith(handle.id)
     expect(events.length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    { kind: 'image', nodeType: 'image_generation', spec: volcengineSeedream55Spec },
+    { kind: 'video', nodeType: 'video_generation', spec: volcengineSeedance25Spec },
+  ] as const)('routes $kind node runs through the selected source', async ({ kind, nodeType, spec }) => {
+    const ctx = new Context()
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(() => { cleanup() })
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.provide('huaDb', database)
+    await ctx.plugin(canvasYjs)
+    await ctx.plugin(connections)
+
+    const canvasId = ctx.canvas.create({ title: 'Test' }).id
+    const nodeId = newNodeId()
+    ctx.canvasYjs.transact(canvasId, { author: 'person', clientId: 'local' }, [{
+      kind: 'write_node',
+      node: {
+        id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+        data: {
+          nodeType, title: 'Shot', model: spec.key, prompt: 'A red kite over the bay',
+          params: spec.ui?.defaults ?? {}, mediaSlots: {}, mediaView: { versions: [] },
+        },
+      },
+    }])
+    ctx.provide('generation', {
+      spec: () => ({ kind, capabilities: spec.capabilities }),
+      models: { list: requested => requested === kind ? [spec] : [], get: () => spec },
+    })
+    const create = vi.fn((request: GenTaskCreateInput): GenTask => ({
+      ...request, id: newGenTaskId(), model: spec.key, status: 'queued', statusVersion: 1, attempt: 0, config: {},
+      createdAt: 0, updatedAt: 0, deadlineAt: 1, resources: [], estimate: { amount: 0, currency: 'USD', metrics: {} },
+    }))
+    ctx.provide('genTasks', { create, get: () => undefined })
+    await ctx.plugin(flows)
+    const host = new CanvasImages(ctx)
+
+    const route = {
+      kind, upstream: 'volcengine', format: 'volcengine-ark', baseUrl: 'https://provider.example.test',
+      models: [spec.key], weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+    } as const
+    const cloudId = newConnectionId()
+    ctx.connections.setSourceFor(kind, 'cloud')
+    ctx.connections.upsert({ ...route, id: cloudId, source: 'cloud', models: [...route.models] })
+    expect(host.generationModels()).toMatchObject([{ key: spec.key, hasConnection: true }])
+    ctx.connections.upsert({ ...route, id: newConnectionId(), source: 'byok', models: [...route.models] })
+    const run = host.runNode({ canvasId, nodeId })
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      source: 'cloud', idempotencyKey: `${run.id}:${nodeId}`,
+    }))
+    expect(create.mock.calls[0]?.[0].draft.model).toBe(spec.key)
+
+    ctx.connections.remove(cloudId)
+    expect(host.generationModels()).toMatchObject([{ key: spec.key, hasConnection: false }])
+    expect(() => host.runNode({ canvasId, nodeId })).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(ctx.flows.nodeState(canvasId, nodeId)?.runId).toBe(run.id)
   })
 
   it('filters out stale run-state snapshots in followRuns when flows.nodeState points to a newer run', async () => {
@@ -407,6 +470,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     } as never)
     ctx.provide('connections', {
       selector,
+      sourceFor: () => 'byok',
       list: (kind?: Parameters<ConnectionSelector['list']>[0]) => selector.list(kind),
       select: (request: Parameters<ConnectionSelector['select']>[0]) => selector.select(request),
     })

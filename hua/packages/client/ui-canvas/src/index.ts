@@ -164,16 +164,15 @@ export class CanvasImages extends TypertRemoteService {
   /** Return all image and video generation models with ModelSpec UI metadata and connection status. */
   @Remote('generationModels')
   generationModels(): GenerationModelOption[] {
-    const connections = this.ctx.get('connections')
+    const { connections } = this.ctx
     const specs: Array<{ spec: ReturnType<Context['generation']['models']['list']>[number]; kind: 'image' | 'video' }> = [
       ...this.ctx.generation.models.list('image').map(spec => ({ spec, kind: 'image' as const })),
       ...this.ctx.generation.models.list('video').map(spec => ({ spec, kind: 'video' as const })),
     ]
     return specs.map(({ spec, kind }) => {
       const resolvedUi = this.resolveSpecUi(spec)
-      const hasConnection = connections
-        ? connections.selector.candidates({ kind, model: spec.key, source: 'byok' }).length > 0
-        : true
+      const source = connections.sourceFor(kind)
+      const hasConnection = connections.selector.candidates({ kind, model: spec.key, source }).length > 0
       return {
         key: spec.key,
         kind,

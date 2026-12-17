@@ -37,6 +37,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
   ctx.provide('generation', {
     spec: () => ({ kind, capabilities: { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true } }),
   })
+  ctx.provide('connections', { resolveSource: () => 'byok' })
   const tasks = new Map<GenTaskId, GenTask>()
   const create = vi.fn((request: Parameters<GenTasks['create']>[0]): GenTask => {
     const task: GenTask = {

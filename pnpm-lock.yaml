@@ -2145,6 +2145,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../canvas-yjs
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -2349,6 +2352,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/model-catalog':
         specifier: workspace:~
         version: link:../../model-catalog/model-catalog
