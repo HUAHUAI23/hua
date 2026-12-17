@@ -29,7 +29,8 @@ export type Config = ReturnType<typeof Config>
 export const extensions = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
   'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/wav': 'wav',
-  'audio/mp4': 'm4a', 'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'text/plain': 'txt', 'text/markdown': 'md',
+  'application/pdf': 'pdf',
 } as const
 
 /** SQLite projection, validated before using a stored digest as a path. */
@@ -50,7 +51,8 @@ export type MediaObject = Readonly<z.output<typeof objectSchema>>
 export type MediaMetadata = Pick<MediaObject, 'mime' | 'width' | 'height' | 'durationMs' | 'fps' | 'hasAudio'>
 export type MediaPurpose = MediaObject['purpose']
 export interface MediaOwnerRef { readonly kind: string; readonly id: string; readonly role: string }
-export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal }
+/** Generation outputs reject plain text, Markdown and PDF before publication. */
+export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal; maxDurationMs?: number }
 /** Inclusive byte offsets. */
 export interface ByteRange { start: number; end: number }
 export interface OpenedMedia { object: MediaObject; range: ByteRange; stream: ReadableStream<Uint8Array> }
@@ -75,7 +77,7 @@ export interface MediaStoreHost extends MediaStore { pathFor(id: MediaObjectId):
 
 export type MediaErrorCode = 'HUA_MEDIA_NOT_FOUND' | 'HUA_MEDIA_UNAVAILABLE' | 'HUA_MEDIA_FILE_MISSING'
   | 'HUA_MEDIA_UNSUPPORTED_TYPE' | 'HUA_MEDIA_TOO_LARGE' | 'HUA_MEDIA_IMPORT_FAILED'
-  | 'HUA_MEDIA_REFERENCE_CONFLICT' | 'HUA_MEDIA_IN_USE' | 'HUA_MEDIA_REMOTE_URL_BLOCKED'
+  | 'HUA_MEDIA_DURATION_LIMIT' | 'HUA_MEDIA_REFERENCE_CONFLICT' | 'HUA_MEDIA_IN_USE' | 'HUA_MEDIA_REMOTE_URL_BLOCKED'
   | 'HUA_MEDIA_REMOTE_FETCH_FAILED' | 'HUA_MEDIA_DERIVE_FAILED'
 
 /** Foreign error messages may contain paths, signed URLs or HTTP headers. */
