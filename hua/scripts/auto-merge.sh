@@ -2,7 +2,7 @@
 # 自动 squash 合并已经满足全部条件的 PR（由 notify-engineer.sh keepalive 每轮调用，也可手动运行）。
 # 合并的决定由审查人的 /approve 做出（方向性路径还要 B0 的 /approve，由 review-gate 检查）；本脚本只负责执行。
 # 条件（全部满足才合并）：
-#   1. 非草稿，没有冲突，分支包含当前 main；
+#   1. 非草稿，没有冲突，分支包含当前 main，或在本次批准下同步过且距同步不超过 24 小时；
 #   2. 最新提交上 commit-check、review-gate 和本轮 ci 汇总均成功；
 #   3. Reviewed-by 指定的审查人的 /approve 晚于最新提交（批准覆盖了最新代码）。
 #      仅自动合入 main 且文件树与预期一致时保留原批准。
