@@ -2,7 +2,19 @@
 import { promptPackIndex } from './generated.ts'
 import type { PromptChainKey, PromptLocale, PromptModule, PromptPack } from './types.ts'
 
-export { promptChainKeys, promptLocales, type PromptChainKey, type PromptLocale, type PromptModule, type PromptPack } from './types.ts'
+export { assemblePrompt } from './assembly.ts'
+export {
+  promptChainKeys,
+  promptLocales,
+  type PromptAssemblyInput,
+  type PromptChainKey,
+  type PromptLocale,
+  type PromptModule,
+  type PromptModuleInput,
+  type PromptModuleState,
+  type PromptPack,
+  type PromptProtocols,
+} from './types.ts'
 
 /**
  * @param chain mina 入口键。
