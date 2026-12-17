@@ -110,9 +110,6 @@
     - id: hua-prompt-presets
       name: '@hua/prompt-presets'
 
-    - id: hua-agent-kit
-      name: '@hua/agent-kit'
-
     - id: hua-policy
       name: '@hua/policy'
 
@@ -161,8 +158,6 @@
         locale: zh
         sessionBudget: { USD: 1, CNY: 10 }
         plugins:
-          - id: hua-spend
-            name: '@hua/preset-general/spend'
           - id: hua-agent-kit
             name: '@hua/agent-kit'
           - id: hua-facts

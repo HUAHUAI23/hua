@@ -34,15 +34,16 @@ import * as toolCanvas from '@hua/tool-canvas'
 import * as toolDocuments from '@hua/tool-documents'
 import * as toolGenerate from '@hua/tool-generate'
 import * as toolMedia from '@hua/tool-media'
+import * as usage from '@hua/usage'
+import * as policy from '../../policy/src/index.ts'
 import { onTestFinished, vi } from 'vitest'
 import * as preset from '../src/index.ts'
-import * as spend from '../src/spend.ts'
 
 const modules = new Map<string, unknown>([
   ['cordis:group', Group],
   ['@deepseek-ai/dsh-agent-preset', AgentPreset], ['@deepseek-ai/dsh-persona', persona],
   ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
-  ['@hua/preset-general/spend', spend], ['@hua/agent-kit', kit], ['@hua/facts', facts],
+  ['@hua/agent-kit', kit], ['@hua/facts', facts],
   ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
   ['@hua/tool-documents', toolDocuments], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
 ])
@@ -90,6 +91,8 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
   if (missing !== 'approval') await ctx.plugin(Approval)
   await ctx.plugin(Attachments, { dshHome: home })
   await ctx.plugin(db)
+  await ctx.plugin(usage)
+  if (missing !== 'approval') await ctx.plugin(policy)
   await ctx.plugin(documents)
   await ctx.plugin(canvas)
   await ctx.plugin(media)

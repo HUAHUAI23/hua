@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { expect, it } from 'vitest'
 import { definition, persona, personaVersion, presetId } from '../src/index.ts'
 import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
@@ -25,22 +27,33 @@ it('keeps the versioned identity static and inherits installed general tools', (
 
 it('rejects a disabled spend gate and duplicate scope entries', () => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
-  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('/spend')
+  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('@hua/agent-kit')
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
 })
 
-it.each(['@hua/preset-general/spend', '@hua/agent-kit'])('rejects a separate huaSpendPolicy scope on %s at definition time', module => {
+it.each(['@hua/agent-kit'])('rejects a separate huaSpendPolicy scope on %s at definition time', module => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
   const isolated = plugins.map(row => row.name === module
     ? { ...row, isolate: { ...row.isolate, huaSpendPolicy: true as const } }
     : row)
-  expect(() => definition({ ...generalConfig, plugins: isolated }, [])).toThrow(`${module} must inherit huaSpendPolicy`)
+  expect(() => definition({ ...generalConfig, plugins: isolated }, [])).toThrow(`${module} must inherit huaSpendPolicy from the profile`)
 })
 
-it.each(['approval', 'storyAssets'] as const)('fails binding when %s is absent', async missing => {
-  const { ctx, open } = await host({ missing })
-  expect((await ctx.agentPresets.resolve()).broken).toContain(missing)
-  await expect(open('broken')).rejects.toThrow(missing)
+it('denies spend tools when the profile approval service is absent', async () => {
+  const { ctx, open, create } = await host({ missing: 'approval' })
+  const agent = await open('without-approval')
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: 'generate_image', callId: ToolCallId('without-approval'),
+    arguments: { nodeId: 'node-1' }, signal: new AbortController().signal,
+  })
+  expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('fails binding when storyAssets is absent', async () => {
+  const { ctx, open } = await host({ missing: 'storyAssets' })
+  expect((await ctx.agentPresets.resolve()).broken).toContain('storyAssets')
+  await expect(open('broken')).rejects.toThrow('storyAssets')
 })
 
 it('isolates tools and services across switches and intersects Agent restrictions', async () => {
