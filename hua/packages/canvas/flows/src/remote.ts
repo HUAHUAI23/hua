@@ -43,6 +43,7 @@ export class FlowsRemoteController extends TypertRemoteService {
     this.ctx.canvas.get(canvasId)
     const lifetime = AbortSignal.any([signal, this.lifetime.signal])
     if (lifetime.aborted) return (async function* () {})()
+    this.ctx.flows.observe(canvasId)
     const pending: FlowRunView[] = []
     let ready = Promise.withResolvers<void>()
     const stop = this.ctx.on('hua/canvas/run-state', view => {
@@ -59,7 +60,6 @@ export class FlowsRemoteController extends TypertRemoteService {
       ready.resolve()
     }
     lifetime.addEventListener('abort', close, { once: true })
-    this.ctx.flows.observe(canvasId)
     return (async function* () {
       try {
         while (!lifetime.aborted) {
