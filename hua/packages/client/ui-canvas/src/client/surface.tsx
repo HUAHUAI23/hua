@@ -15,7 +15,6 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { CanvasEdit } from '@hua/canvas-yjs/types'
 import type { CanvasNode, EdgeInit, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
@@ -596,15 +595,15 @@ export function Surface({
     })
   }, [])
 
-  const edit = useCallback(async (operation: CanvasEdit) => {
+  const edit = useCallback(async (operation: Parameters<Actions['edit']>[1]) => {
     setSaving(true)
     setFailed(false)
     try {
       const result = await actions.edit(canvasId, operation)
       if (!result.ok) throw new Error(result.error.message)
-      if (activeCanvasRef.current !== canvasId) return
+      if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return
       if (operation.op === 'add') setDraft('')
-      if (operation.op === 'add_image' && typeof result.value !== 'number') {
+      if (operation.op === 'add_image' && typeof result.value === 'object') {
         pendingSelection.current = result.value.nodeId
         setAddition(result.value)
       }
@@ -1196,6 +1195,10 @@ export function Surface({
   }, [actions.referenceNodes, hasGroupAction, hasUngroupAction])
 
   const closeContextMenu = useCallback(() => { setContextMenu(null); setAddMenu(undefined) }, [])
+  const focusPane = useCallback(() => {
+    closeContextMenu()
+    area.current?.focus({ preventScroll: true })
+  }, [closeContextMenu])
 
   const contextIncludesSelection = Boolean(
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
@@ -1254,6 +1257,7 @@ export function Surface({
   const createImage = (point = imagePosition()) => {
     if (!point || disabled) return
     setAddMenu(undefined)
+    area.current?.focus({ preventScroll: true })
     void edit({ op: 'add_image', title: t('image'), x: point.x, y: point.y, ...(imageModel && { model: imageModel.key }) })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
@@ -1280,7 +1284,18 @@ export function Surface({
     }),
     [disabled, handleDisconnectEdge, hasDisconnectAction, t],
   )
-  return <div className={css.surface} data-canvas-surface="true" ref={area}
+  return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1}
+    onKeyDown={event => {
+      if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
+        !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return
+      const target = event.target
+      if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
+        target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.currentTarget.focus({ preventScroll: true })
+      void edit(event.shiftKey ? 'redo' : 'undo')
+    }}
     role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
@@ -1291,7 +1306,7 @@ export function Surface({
           deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
           isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart}
           onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}
-          onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
+          onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu} onPaneClick={focusPane} onMoveStart={closeContextMenu}>
           {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
         </ReactFlow>
       </CanvasEdgeProvider>

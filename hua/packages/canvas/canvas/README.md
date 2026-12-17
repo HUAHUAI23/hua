@@ -8,4 +8,6 @@ Host callers resolve the active canvas with `canvasForSession`. A binding can pr
 
 `fingerprint` hashes the canonical node and edge projection. `describeChanges` returns bounded per-sequence changes and can exclude a trusted origin author. Cursors invalidated by compaction or rows created before change details were recorded return stable Canvas errors so callers can rebuild their watermark.
 
-`canUndoAgentCall` 和 `undoAgentCall` 仅接受画布与调用 ID。Host 按画布主会话匹配已记录的 Agent 写入。未绑定或不匹配返回 `unknown-call`，可撤销返回 `available`，撤销成功返回 `undone`。重复撤销、变更被覆盖、Host 重启分别返回 `already-undone`、`superseded`、`history-cleared`。
+`undo` 和 `redo` 按连接回退或恢复一次用户操作，也可指定主会话的一次 Agent 调用。空栈不增加画布序号。
+
+`canUndoAgentCall`、`undoAgentCall` 和 `redoAgentCall` 仅接受画布与调用 ID。Host 按画布主会话匹配已记录的 Agent 写入。未绑定或不匹配返回 `unknown-call`，可撤销返回 `available`，撤销成功返回 `undone`。重做仅在 `already-undone` 状态下执行，成功后返回 `available`。重复撤销、变更被覆盖、Host 重启分别返回 `already-undone`、`superseded`、`history-cleared`。

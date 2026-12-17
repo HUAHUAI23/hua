@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
 import { type RemoteStream, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot, ChangeOptions } from '@hua/canvas'
+import type { AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot, ChangeOptions, UndoScope } from '@hua/canvas'
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
@@ -23,11 +23,12 @@ import { newCanvasId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow } from '@hua/db'
 import * as Y from 'yjs'
 import { invalidOperation, stageOperations } from './operations.ts'
+import { captureStep, previewHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
 
 /** Provider settings for update-log compaction. */
 export interface Config {
-  /** Merge interval for gestures from the same authenticated client. */
+  /** Merge interval for consecutive edits to the same text field. */
   readonly captureTimeout?: number
   /** Number of un-compacted updates that triggers a snapshot. */
   readonly snapshotUpdateThreshold: number
@@ -99,7 +100,7 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
 }]
 
 /** Internal methods shared by the Canvas service and sync implementation. */
-export interface CanvasYjsProvider {
+export interface CanvasYjsProvider extends Pick<CanvasService, 'undo' | 'redo' | 'canUndoAgentCall' | 'undoAgentCall' | 'redoAgentCall'> {
   /** Creates canvas metadata and an empty Host-owned room. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta
   /** Lists non-deleted canvas metadata. */
@@ -122,10 +123,6 @@ export interface CanvasYjsProvider {
   nextDelta(id: CanvasId, cursor: number, signal: AbortSignal): Promise<CanvasDelta | null>
   /** Persists a validated Host transaction before publishing it to the room. */
   transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[]): number
-  /** Reports whether the Host has a live undo group for one recorded Agent call. */
-  canUndoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus
-  /** Applies the live undo group for one recorded Agent call. */
-  undoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus
   /** Writes a compacted snapshot and removes update rows covered by it. */
   compact(id: CanvasId): void
 }
@@ -150,6 +147,8 @@ interface CanvasRoom {
   readonly doc: Y.Doc
   readonly calls: Map<string, AgentHistory>
   readonly clients: Map<string, Y.UndoManager>
+  lastTextEdit?: CanvasChange
+  writeVersions: Map<string, number>
   seq: number
   lastActivityAt: number
 }
@@ -266,6 +265,24 @@ export class CanvasRemoteController extends TypertRemoteService {
     }
   }
 
+  /** Undo the connected person's latest gesture. */
+  @Remote('undo')
+  undo(target: CanvasTarget): void {
+    this.ctx.canvas.undo(historyTarget(target), this.personOrigin())
+  }
+
+  /** Redo the connected person's last undone gesture. */
+  @Remote('redo')
+  redo(target: CanvasTarget): void {
+    this.ctx.canvas.redo(historyTarget(target), this.personOrigin())
+  }
+
+  private personOrigin() {
+    const peer = this.ctx.invocation?.peer
+    if (!peer) throw invalidOperation('Canvas history requires a connection')
+    return { author: 'person', clientId: peer.id } as const
+  }
+
   /** Query the Host-owned undo state for one recorded Agent call.
    * @param target - target canvas.
    * @param callId - recorded Agent tool call ID.
@@ -273,7 +290,7 @@ export class CanvasRemoteController extends TypertRemoteService {
    */
   @Remote('canUndoAgentCall')
   canUndoAgentCall(target: CanvasTarget, callId: string): AgentUndoStatus {
-    return this.ctx.canvas.canUndoAgentCall(undoTarget(target), callId)
+    return this.ctx.canvas.canUndoAgentCall(historyTarget(target), callId)
   }
 
   /** Undo only the origin group authorized for one recorded Agent call.
@@ -283,7 +300,13 @@ export class CanvasRemoteController extends TypertRemoteService {
    */
   @Remote('undoAgentCall')
   undoAgentCall(target: CanvasTarget, callId: string): AgentUndoStatus {
-    return this.ctx.canvas.undoAgentCall(undoTarget(target), callId)
+    return this.ctx.canvas.undoAgentCall(historyTarget(target), callId)
+  }
+
+  /** Restore a previously undone call from the bound Session. */
+  @Remote('redoAgentCall')
+  redoAgentCall(target: CanvasTarget, callId: string): AgentUndoStatus {
+    return this.ctx.canvas.redoAgentCall(historyTarget(target), callId)
   }
 
   /** Send one durable update at a time until the receiver needs a fresh snapshot. */
@@ -392,6 +415,18 @@ export class CanvasServiceController extends Service implements CanvasService {
     return this.provider.canvasForSession(sessionId)
   }
 
+  undo(id: CanvasId, scope: UndoScope): void {
+    this.provider.undo(id, scope)
+  }
+
+  redo(id: CanvasId, scope: UndoScope): void {
+    this.provider.redo(id, scope)
+  }
+
+  redoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
+    return this.provider.redoAgentCall(id, callId)
+  }
+
   /** Reports the current authorization state for one Agent call. */
   canUndoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
     return this.provider.canUndoAgentCall(id, callId)
@@ -419,8 +454,8 @@ export class CanvasServiceController extends Service implements CanvasService {
   }
 }
 
-function undoTarget(target: CanvasTarget): CanvasId {
-  if (Object.keys(target).some(key => key !== 'canvasId')) throw invalidOperation('Unexpected canvas undo parameters')
+function historyTarget(target: CanvasTarget): CanvasId {
+  if (Object.keys(target).some(key => key !== 'canvasId')) throw invalidOperation('Unexpected canvas history parameters')
   return target.canvasId
 }
 
@@ -470,6 +505,18 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
     return this.provider.canvasForSession(sessionId)
   }
 
+  undo(id: CanvasId, scope: UndoScope): void {
+    this.provider.undo(id, scope)
+  }
+
+  redo(id: CanvasId, scope: UndoScope): void {
+    this.provider.redo(id, scope)
+  }
+
+  redoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
+    return this.provider.redoAgentCall(id, callId)
+  }
+
   /** Reports the current authorization state for one Agent call. */
   canUndoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
     return this.provider.canUndoAgentCall(id, callId)
@@ -515,6 +562,7 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
 export class CanvasYjsProviderService implements CanvasYjsProvider {
   readonly #database: HuaDb
   readonly #config: Config
+  readonly #steps = new WeakMap<Y.UndoManager['undoStack'][number], HistoryStep>()
   readonly #rooms = new Map<CanvasId, CanvasRoom>()
   readonly #warn: (error: unknown) => void
 
@@ -649,40 +697,85 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     }
   }
 
-  /** Undo the whole call, including multiple writes separated by other origins. */
+  undo(id: CanvasId, scope: UndoScope): void {
+    this.applyHistory(id, scope, 'undo')
+  }
+
+  redo(id: CanvasId, scope: UndoScope): void {
+    this.applyHistory(id, scope, 'redo')
+  }
+
   undoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
+    return this.applyAgentHistory(id, callId, 'undo')
+  }
+
+  redoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
+    return this.applyAgentHistory(id, callId, 'redo')
+  }
+
+  private applyHistory(id: CanvasId, scope: UndoScope, action: 'undo' | 'redo'): void {
+    if (scope.author === 'agent') {
+      if (this.get(id).sessionId === scope.sessionId) this.applyAgentHistory(id, scope.callId, action)
+      return
+    }
+    const room = this.getRoom(id)
+    const manager = room.clients.get(scope.clientId)
+    if (!manager) return
+    const stack = action === 'undo' ? manager.undoStack : manager.redoStack
+    // Graph dependencies throw before the pop so a later retry sees the same gesture.
+    while (stack.length && !this.commitHistory(id, room, scope, manager, action)) {
+      stack.pop()
+    }
+  }
+
+  private applyAgentHistory(id: CanvasId, callId: AgentCallId, action: 'undo' | 'redo'): AgentUndoStatus {
     const status = this.canUndoAgentCall(id, callId)
-    if (status !== 'available') return status
+    if (status !== (action === 'undo' ? 'available' : 'already-undone')) return status
     const room = this.getRoom(id)
     const history = room.calls.get(JSON.stringify([this.get(id).sessionId, callId]))
     if (!history?.manager) return 'history-cleared'
+    if (!this.commitHistory(id, room, history.origin, history.manager, action)) {
+      supersede(history)
+      return 'superseded'
+    }
+    history.status = action === 'undo' ? 'already-undone' : 'available'
+    return action === 'undo' ? 'undone' : 'available'
+  }
+
+  private commitHistory(id: CanvasId, room: CanvasRoom, origin: UndoScope, manager: Y.UndoManager, action: 'undo' | 'redo'): boolean {
+    const stack = action === 'undo' ? manager.undoStack : manager.redoStack
+    const inverse = action === 'undo' ? manager.redoStack : manager.undoStack
+    const items = origin.author === 'agent' ? stack.toReversed() : stack.slice(-1)
+    if (!items.length) return false
+    const steps = items.map(item => this.#steps.get(item)).filter(step => step !== undefined)
+    if (steps.length !== items.length) return false
+    const versions = previewHistory(readDocument(room.doc), room.writeVersions, steps, action)
+    if (!versions) return false
     const beforeVector = Y.encodeStateVector(room.doc)
     const seq = room.seq + 1
     const timestamp = Date.now()
-    const { origin } = history
     try {
-      while (history.manager.canUndo()) history.manager.undo()
+      for (const step of steps) {
+        const popped = manager[action]()
+        const opposite = inverse.at(-1)
+        if (!popped || !opposite || this.#steps.get(popped) !== step) throw invalidOperation('Canvas history no longer matches the recorded edit')
+        this.#steps.set(opposite, step)
+      }
       validateDocument(room.doc)
       const update = Y.encodeStateAsUpdate(room.doc, beforeVector)
-      this.#database.transaction(session => {
-        session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, changes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
-          id, seq, update, JSON.stringify(origin), JSON.stringify([{
-            seq, origin, kind: 'field_changed', field: 'undo', summary: 'Agent changes reverted',
-          } satisfies CanvasChange]), timestamp,
-        ])
-        session.run('UPDATE canvases SET updated_at = ? WHERE id = ?', [timestamp, id])
-      })
+      const changes: CanvasChange[] = [{ seq, origin, kind: 'field_changed', field: action,
+        summary: action === 'undo' ? 'Changes reverted' : 'Changes restored' }]
+      this.persistUpdate(id, seq, timestamp, update, origin, changes)
     } catch (error) {
-      // Replaying the durable log avoids publishing Yjs clocks created by an aborted undo.
+      // Reopen from the durable log so aborted Yjs clocks cannot reach readers.
       this.#rooms.delete(id)
       room.doc.destroy()
-      throw storageError('Canvas undo could not be persisted', error)
+      throw storageError(`Canvas ${action} could not be persisted`, error)
     }
-    room.seq = seq
-    room.lastActivityAt = timestamp
-    finishHistory(history, 'already-undone')
-    for (const wake of this.#readers.get(id) ?? []) wake()
-    return 'undone'
+    room.writeVersions = versions
+    supersedeOverlappingCalls(room, origin, steps.flatMap(step => step.changes))
+    this.publishUpdate(id, room, seq, timestamp)
+    return true
   }
 
   /** Atomically stores the first Session identity associated with a canvas. */
@@ -755,10 +848,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const beforeVector = Y.encodeStateVector(nextDoc)
     // State-vector diffs can include earlier deletions even when this transaction is a no-op.
     const transaction = { emittedUpdate: false }
+    let after: CanvasSnapshot
     nextDoc.once('update', () => { transaction.emittedUpdate = true })
     try {
       nextDoc.transact(() => { applyWrites(nextDoc, writes) }, canonicalOrigin)
-      readSnapshot(id, { ...room, doc: nextDoc })
+      after = readSnapshot(id, { ...room, doc: nextDoc })
     } catch (error) {
       nextDoc.destroy()
       if (error instanceof CanvasError) throw error
@@ -770,71 +864,94 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       return room.seq
     }
     const seq = room.seq + 1
-    const changes = deriveChanges(room.doc, writes, seq, canonicalOrigin)
+    const before = readSnapshot(id, room)
+    const changes = deriveChanges(before, writes, seq, canonicalOrigin)
     nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin) }, canonicalOrigin)
     const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
     const timestamp = Date.now()
     try {
-      this.#database.transaction(session => {
-        session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, changes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
-          id, seq, update, JSON.stringify(canonicalOrigin), JSON.stringify(changes), timestamp,
-        ])
-        session.run('UPDATE canvases SET updated_at = ? WHERE id = ?', [timestamp, id])
-        if (canonicalOrigin.author === 'agent') {
-          session.run('INSERT OR IGNORE INTO canvas_agent_calls (canvas_id, session_id, call_id) VALUES (?, ?, ?)', [
-            id, canonicalOrigin.sessionId, canonicalOrigin.callId,
-          ])
-        }
-      })
+      this.persistUpdate(id, seq, timestamp, update, canonicalOrigin, changes)
     } catch (error) {
       nextDoc.destroy()
       throw new CanvasError('Canvas update could not be persisted', 'HUA_CANVAS_STORAGE_FAILED', { cause: error })
     }
 
     const agent = canonicalOrigin.author === 'agent' ? canonicalOrigin : null
-    for (const history of room.calls.values()) {
-      if (!history.manager || (history.origin.callId === agent?.callId && history.origin.sessionId === agent.sessionId)) continue
-      if (changes.some(next => history.changes.some(prior => overlaps(prior, next)))) finishHistory(history, 'superseded')
-    }
+    supersedeOverlappingCalls(room, canonicalOrigin, changes)
+    let manager: Y.UndoManager | undefined
     let token: CanvasOrigin = canonicalOrigin
     if (agent) {
       const key = JSON.stringify([agent.sessionId, agent.callId])
       const existing = room.calls.get(key)
       if (!existing) {
-        const manager = new Y.UndoManager(room.doc, { trackedOrigins: new Set([agent]), captureTimeout: 0 })
+        manager = new Y.UndoManager(room.doc, { trackedOrigins: new Set([agent]), captureTimeout: 0 })
         room.calls.set(key, { origin: agent, changes: [...changes], manager, status: 'available' })
       } else if (existing.manager) {
+        manager = existing.manager
+        existing.status = 'available'
         token = existing.origin
         existing.changes.push(...changes)
       }
     } else if (canonicalOrigin.author === 'person') {
       const { clientId } = canonicalOrigin
-      if (!room.clients.has(clientId)) {
+      manager = room.clients.get(clientId)
+      if (!manager) {
         const { captureTimeout } = this.#config
-        room.clients.set(clientId, new Y.UndoManager(room.doc, {
+        manager = new Y.UndoManager(room.doc, {
           trackedOrigins: new Set([clientId]), ...(captureTimeout === undefined ? {} : { captureTimeout }),
-        }))
+        })
+        room.clients.set(clientId, manager)
+      }
+      const edit = changes.length === 1 ? changes[0] : undefined
+      const previous = room.lastTextEdit
+      if (edit?.kind === 'field_changed' && (edit.field === 'text' || edit.field === 'prompt')) {
+        if (previous?.seq !== room.seq || previous.origin.author !== 'person' || previous.origin.clientId !== clientId ||
+            previous.nodeId !== edit.nodeId || previous.field !== edit.field) manager.stopCapturing()
+        room.lastTextEdit = edit
+      } else {
+        manager.stopCapturing()
       }
     }
     Y.applyUpdate(room.doc, update, canonicalOrigin.author === 'person' ? canonicalOrigin.clientId : token)
+    const previousVersions = recordWrites(room.writeVersions, changes)
+    const item = manager?.undoStack.at(-1)
+    if (item) this.#steps.set(item, captureStep(changes, previousVersions, before, after, this.#steps.get(item)))
+    nextDoc.destroy()
+    this.publishUpdate(id, room, seq, timestamp)
+    return seq
+  }
+
+  private persistUpdate(id: CanvasId, seq: number, timestamp: number, update: Uint8Array, origin: CanvasOrigin, changes: readonly CanvasChange[]): void {
+    this.#database.transaction(session => {
+      session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, changes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
+        id, seq, update, JSON.stringify(origin), JSON.stringify(changes), timestamp,
+      ])
+      session.run('UPDATE canvases SET updated_at = ? WHERE id = ?', [timestamp, id])
+      if (origin.author === 'agent') {
+        session.run('INSERT OR IGNORE INTO canvas_agent_calls (canvas_id, session_id, call_id) VALUES (?, ?, ?)', [
+          id, origin.sessionId, origin.callId,
+        ])
+      }
+    })
+  }
+
+  private publishUpdate(id: CanvasId, room: CanvasRoom, seq: number, timestamp: number): void {
     room.seq = seq
     room.lastActivityAt = timestamp
-    nextDoc.destroy()
     for (const wake of this.#readers.get(id) ?? []) wake()
     let updateCount: number
     try {
       updateCount = this.updateCount(id)
     } catch (error) {
       this.#warn(error)
-      return seq
+      return
     }
-    if (updateCount < this.#config.snapshotUpdateThreshold) return seq
+    if (updateCount < this.#config.snapshotUpdateThreshold) return
     try {
       this.compact(id)
     } catch (error) {
       this.#warn(error)
     }
-    return seq
   }
 
   /** Replaces the latest snapshot and removes only updates it covers. */
@@ -943,17 +1060,25 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   }
 }
 
+function supersedeOverlappingCalls(room: CanvasRoom, origin: CanvasOrigin, changes: readonly CanvasChange[]): void {
+  const agent = origin.author === 'agent' ? origin : null
+  for (const history of room.calls.values()) {
+    if (!history.manager || (history.origin.callId === agent?.callId && history.origin.sessionId === agent.sessionId)) continue
+    if (changes.some(next => history.changes.some(prior => overlaps(prior, next)))) supersede(history)
+  }
+}
+
 function overlaps(prior: CanvasChange, next: CanvasChange): boolean {
   if (prior.nodeId !== next.nodeId) return false
   return prior.field === undefined || next.field === undefined || prior.field === next.field
 }
 
-function finishHistory(history: AgentHistory, status: 'superseded' | 'already-undone'): void {
+function supersede(history: AgentHistory): void {
   history.manager?.clear()
   history.manager?.destroy()
   history.manager = null
   history.changes.length = 0
-  history.status = status
+  history.status = 'superseded'
 }
 
 function createDocument(): Y.Doc {
@@ -967,7 +1092,7 @@ function createDocument(): Y.Doc {
 }
 
 function createRoom(doc: Y.Doc, seq: number, lastActivityAt: number): CanvasRoom {
-  return { doc, seq, lastActivityAt, calls: new Map(), clients: new Map() }
+  return { doc, seq, lastActivityAt, calls: new Map(), clients: new Map(), writeVersions: new Map() }
 }
 
 function cloneDocument(doc: Y.Doc): Y.Doc {
@@ -1240,8 +1365,7 @@ function isCanvasChangeKind(value: unknown): value is CanvasChange['kind'] {
     value === 'edge_changed' || value === 'output_selected'
 }
 
-function deriveChanges(doc: Y.Doc, writes: readonly CanvasWrite[], seq: number, origin: CanvasOrigin): readonly CanvasChange[] {
-  const before = readDocument(doc)
+function deriveChanges(before: CanvasSnapshot, writes: readonly CanvasWrite[], seq: number, origin: CanvasOrigin): readonly CanvasChange[] {
   const nodes = new Map(before.nodes.map(node => [node.id, node]))
   const edges = new Map(before.edges.map(edge => [edge.id, edge]))
   const changes: CanvasChange[] = []

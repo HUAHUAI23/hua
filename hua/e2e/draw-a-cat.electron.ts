@@ -147,7 +147,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
     })
   })
 
-  test('第 8 步（撤销部分）：人与 Agent 撤销互不干扰，撤销 Agent 添加的节点后节点消失', async () => {
+  test('第 8 步：人与 Agent 分别撤销和重做，恢复原节点与作者标记', async () => {
     await withApp(async ({ openCanvas, chat, page }) => {
       await openCanvas()
       const nodes = page.locator('.react-flow__node-image_generation')
@@ -156,11 +156,19 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       await expect(nodes.locator('[data-author="agent"]')).toBeVisible()
       await expect(page.getByText('已添加生图节点', { exact: true })).toBeVisible()
 
-      // 人手新建一个生图节点并撤销：只移除人手节点，不影响 Agent 节点。
+      const agentNodeId = await nodes.getAttribute('data-id')
+      expect(agentNodeId).toBeTruthy()
+
+      // 画布快捷键只操作当前连接的历史。
       await page.getByRole('button', { name: /New node|新建节点/ }).click()
       await page.getByRole('menuitem', { name: /Generate image|生成图片/ }).click()
       await expect(nodes).toHaveCount(2)
-      await page.getByRole('button', { name: /Undo creation|撤销新建/ }).click()
+      await page.keyboard.press('ControlOrMeta+z')
+      await expect(nodes).toHaveCount(1)
+      await expect(nodes).toHaveAttribute('data-id', agentNodeId!)
+      await page.keyboard.press('ControlOrMeta+Shift+z')
+      await expect(nodes).toHaveCount(2)
+      await page.keyboard.press('ControlOrMeta+z')
       await expect(nodes).toHaveCount(1)
       await expect(nodes.locator('[data-author="agent"]')).toBeVisible()
 
@@ -176,9 +184,15 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
 
       await expect(nodes).toHaveCount(0)
       await expect(agentCard.getByRole('status')).toContainText(/Already undone|已撤销/)
-      await expect(undoButton).toBeDisabled()
-      // TODO(#443): CNV-REDO 补齐 Host/Remote/UI 重做能力后，在此补充「重做 → 节点恢复」断言。
+      const redoButton = agentCard.getByRole('button', { name: /^(Redo|重做)$/ })
+      await expect(redoButton).toBeEnabled()
       await page.screenshot({ path: test.info().outputPath('agent-undo.png') })
+      await redoButton.click()
+      await expect(nodes).toHaveCount(1)
+      await expect(nodes).toHaveAttribute('data-id', agentNodeId!)
+      await expect(nodes.locator('[data-author="agent"]')).toBeVisible()
+      await expect(undoButton).toBeEnabled()
+      await page.screenshot({ path: test.info().outputPath('agent-redo.png') })
     }, { llm: catServer })
   })
 })

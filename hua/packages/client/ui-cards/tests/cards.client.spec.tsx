@@ -25,6 +25,7 @@ function fixture(language: 'en' | 'zh' = 'en') {
   const actions = {
     canUndo: vi.fn(async () => ({ ok: true, value: 'available' })),
     undo: vi.fn(async () => ({ ok: true, value: 'undone' })),
+    redo: vi.fn(async () => ({ ok: true, value: 'available' })),
     locate: vi.fn(async () => false),
     subscribe: vi.fn((_id: string, _refresh: () => void) => vi.fn()),
   }
@@ -77,7 +78,11 @@ it('queries without writing on replay and submits only the recorded call on expl
   fireEvent.click(button)
   await view.findByText(en.alreadyUndone)
   expect(actions.undo).toHaveBeenCalledWith(canvasId, 'call')
-  expect(button.hasAttribute('disabled')).toBe(true)
+  expect(actions.redo).not.toHaveBeenCalled()
+  fireEvent.click(view.getByRole('button', { name: en.redo }))
+  expect(actions.redo).toHaveBeenCalledExactlyOnceWith(canvasId, 'call')
+  await view.findByRole('button', { name: en.undo })
+  expect(view.queryByText(en.alreadyUndone)).toBeNull()
 })
 
 it('refreshes after a change and shows unavailable destinations without losing the card', async () => {
@@ -100,7 +105,6 @@ it('refreshes after a change and shows unavailable destinations without losing t
 it.each([
   ['history-cleared', zh.historyCleared],
   ['superseded', zh.superseded],
-  ['already-undone', zh.alreadyUndone],
 ] as const)('explains %s without submitting an undo', async (value, reason) => {
   const { actions, props } = fixture('zh')
   actions.canUndo.mockResolvedValueOnce({ ok: true, value })
@@ -109,6 +113,21 @@ it.each([
   const undo = view.getByRole('button', { name: zh.undo })
   expect(undo.hasAttribute('disabled')).toBe(true)
   fireEvent.click(undo)
+  expect(actions.undo).not.toHaveBeenCalled()
+})
+
+it('offers redo for an undone call and rechecks authorization after a failed redo', async () => {
+  const { actions, props } = fixture('zh')
+  actions.canUndo.mockResolvedValueOnce({ ok: true, value: 'already-undone' })
+  actions.redo.mockRejectedValueOnce(new Error('offline'))
+  const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+  await view.findByText(zh.alreadyUndone)
+  expect(actions.redo).not.toHaveBeenCalled()
+  fireEvent.click(view.getByRole('button', { name: zh.redo }))
+  await view.findByText(zh.undoFailed)
+  fireEvent.click(view.getByRole('button', { name: zh.retry }))
+  await view.findByRole('button', { name: zh.undo })
+  expect(actions.redo).toHaveBeenCalledTimes(1)
   expect(actions.undo).not.toHaveBeenCalled()
 })
 
@@ -135,12 +154,13 @@ it('only opens the recorded destination after the host confirms both canvas and 
   const emit = vi.fn()
   const canUndoAgentCall = vi.fn(async () => ({ ok: true, value: 'available' }))
   const undoAgentCall = vi.fn(async () => ({ ok: true, value: 'undone' }))
+  const redoAgentCall = vi.fn(async () => ({ ok: true, value: 'available' }))
   const events = new Map<string, (id?: string) => void>()
   type Slot = { key: string; inject(): Pick<ComponentProps<typeof Card>, 'actions'> }
   const register = vi.fn<(slot: Slot) => void>()
   const ctx = {
     emit, on: (name: string, fn: () => void) => events.set(name, fn),
-    remote: { canvas: { hasNode, canUndoAgentCall, undoAgentCall } },
+    remote: { canvas: { hasNode, canUndoAgentCall, undoAgentCall, redoAgentCall } },
     effect: vi.fn(), slots: { inject: (_name: string, run: () => void) => { run() }, register },
   }
   await apply(Object.assign(new Context(), ctx))
@@ -166,6 +186,8 @@ it('only opens the recorded destination after the host confirms both canvas and 
   expect(canUndoAgentCall).toHaveBeenLastCalledWith({ canvasId }, 'call')
   await act(async () => { fireEvent.click(view.getByRole('button', { name: en.undo })) })
   expect(undoAgentCall).toHaveBeenCalledExactlyOnceWith({ canvasId }, 'call')
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: en.redo })) })
+  expect(redoAgentCall).toHaveBeenCalledExactlyOnceWith({ canvasId }, 'call')
   view.unmount()
   events.get('connection/reset')!()
   expect(canUndoAgentCall).toHaveBeenCalledTimes(3)

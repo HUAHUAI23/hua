@@ -82,10 +82,11 @@ async function mountReplay(
 
 it('replays recorded canvas calls through chat and keyed tool views without edits', async () => {
   stubDomApis()
-  const canUndoAgentCall = vi.fn(async () => ({ ok: true, value: 'history-cleared' }))
+  const canUndoAgentCall = vi.fn(async (_target: unknown, callId: string) =>
+    ({ ok: true, value: callId === 'rename-scene' ? 'already-undone' : 'history-cleared' }))
   const write = vi.fn()
   const { runtime, view } = await mountReplay('session.v4.jsonl', 'canvas-cards', {
-    canvas: { canUndoAgentCall, undoAgentCall: write, apply: write },
+    canvas: { canUndoAgentCall, undoAgentCall: write, redoAgentCall: write, apply: write },
     cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: write },
     genTasks: { create: write },
     mediaDerive: write,
@@ -94,11 +95,12 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
   const rows = view.getAllByText('Agent', { selector: 'small[title]' })
   expect(rows.map(row => row.title)).toEqual(['add-scene', 'rename-scene', 'read-scene'])
   expect(rows[2]?.closest('details')?.open).toBe(false)
-  expect(await view.findAllByText('Undo history was cleared on restart.')).toHaveLength(2)
+  await view.findByText('Undo history was cleared on restart.')
+  await view.findByText('Redo', { selector: 'button' })
   expect(rows.map(row => row.closest('section, details')?.textContent)).toMatchInlineSnapshot(`
     [
       "Nodes added · 2AgentSunriseTextLocateCatImage generationLocateUndo history was cleared on restart.Undo",
-      "Node updatedAgentDaybreakTitleLocateUndo history was cleared on restart.Undo",
+      "Node updatedAgentDaybreakTitleLocateAlready undone.Redo",
       "AgentCanvas read · 2 nodesDaybreakTextLocate",
     ]
   `)
@@ -161,7 +163,7 @@ it('cold-recovers generate_image cards from Session events and ctx.remote withou
   let firstTexts: (string | null)[] = []
   for (let boot = 0; boot < 2; boot++) {
     const { runtime, view } = await mountReplay('generate-image.session.v4.jsonl', `gen-cards-${boot}`, {
-      canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
+      canvas: { canUndoAgentCall: write, undoAgentCall: write, redoAgentCall: write, apply: write },
       cardTasks: { get: getTask, retry: write, watch: watchTask },
       genTasks: { create: write },
       mediaDerive: write,
@@ -236,7 +238,7 @@ it('cold-recovers asset and document change cards from Session events without wr
   let firstTexts: (string | null)[] = []
   for (let boot = 0; boot < 2; boot++) {
     const { runtime, view } = await mountReplay('asset-document.session.v4.jsonl', `asset-doc-cards-${boot}`, {
-      canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
+      canvas: { canUndoAgentCall: write, undoAgentCall: write, redoAgentCall: write, apply: write },
       cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: write, getAsset, getDocument },
       storyAssets: { upsert: write, addImage: write },
       documents: { create: write, save: write },

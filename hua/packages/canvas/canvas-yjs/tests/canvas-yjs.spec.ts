@@ -1,4 +1,4 @@
-import type { CanvasOp } from '@hua/canvas'
+import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newCanvasId, newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
 import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
-const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576, ackTimeoutMs: 30_000 }
+const config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576, ackTimeoutMs: 30_000 } satisfies Config
 const origin = { author: 'person', clientId: 'client-1' } as const
 
 describe('@hua/canvas-yjs', () => {
@@ -47,12 +47,23 @@ describe('@hua/canvas-yjs', () => {
     const peer = invocation.peer
     Object.assign(invocation, { peer: { ...peer, id: 'other', signal: new AbortController().signal } })
     expect(() => remote.edit({ canvasId: id }, undo)).toThrow()
+    remote.undo({ canvasId: id })
+    expect(context.canvas.read(id).seq).toBe(1)
     Object.assign(invocation, { peer })
-    expect(remote.edit({ canvasId: id }, undo)).toBe(2)
-    expect(context.canvas.read(id).nodes).toHaveLength(0)
+    remote.undo({ canvasId: id })
+    expect(context.canvas.read(id).nodes).toEqual([])
+    Object.assign(invocation, { peer: { ...peer, id: 'other' } })
+    remote.redo({ canvasId: id })
+    expect(context.canvas.read(id).seq).toBe(2)
+    Object.assign(invocation, { peer })
+    remote.redo({ canvasId: id })
+    expect(context.canvas.read(id).nodes).toEqual(nodes)
+    expect(() => remote.edit({ canvasId: id }, undo)).toThrow()
     remote.edit({ canvasId: id }, { op: 'add_image', title: 'Image', x: 0, y: 0 })
+    expect(remote.edit({ canvasId: id }, { ...undo, seq: 4 })).toBe(5)
+    expect(context.canvas.read(id).nodes).toEqual(nodes)
     remote.edit({ canvasId: id }, { op: 'add', title: 'Text', text: 'Later' })
-    expect(() => remote.edit({ canvasId: id }, { ...undo, seq: 3 })).toThrow()
+    expect(() => remote.edit({ canvasId: id }, { ...undo, seq: 4 })).toThrow()
     expect(context.canvas.read(id).nodes).toHaveLength(2)
   })
 
@@ -275,15 +286,222 @@ describe('@hua/canvas-yjs', () => {
     expect(remote.canUndoAgentCall(target, 'call')).toBe('unknown-call')
     service.bindSession(id, SessionId('main'))
     expect(remote.undoAgentCall(target, 'call')).toBe('unknown-call')
-    for (const extra of [{ author: 'agent' }, { sessionId: 'other' }, { scope: 'all' }]) {
+    expect(remote.redoAgentCall(target, 'call')).toBe('unknown-call')
+    expect(() => { remote.undo(target) }).toThrow()
+    expect(() => { remote.redo(target) }).toThrow()
+    for (const extra of [{ clientId: 'other' }, { author: 'agent' }, { sessionId: 'other' }, { scope: 'all' }]) {
       const forged = { ...target, ...extra }
       expect(() => remote.canUndoAgentCall(forged, 'call')).toThrow()
       expect(() => remote.undoAgentCall(forged, 'call')).toThrow()
+      expect(() => remote.redoAgentCall(forged, 'call')).toThrow()
+      expect(() => { remote.undo(forged) }).toThrow(/Unexpected canvas/)
+      expect(() => { remote.redo(forged) }).toThrow(/Unexpected canvas/)
     }
     service.apply(id, [add], { author: 'agent', sessionId: 'main', callId: 'call' })
     expect(remote.undoAgentCall(target, 'call')).toBe('undone')
     expect(remote.undoAgentCall(target, 'call')).toBe('already-undone')
     expect(service.read(id).nodes).toHaveLength(1)
+    expect(remote.redoAgentCall(target, 'call')).toBe('available')
+    expect(service.read(id).nodes).toHaveLength(2)
+  })
+
+  function historyCanvas() {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const service = new CanvasServiceController(context, provider)
+    const { id } = service.create({ title: 'History' })
+    const sessionId = service.bindSession(id, SessionId('main'))
+    const call = { author: 'agent', sessionId, callId: 'call' } as const
+    return { service, id, call, database, provider }
+  }
+
+  it('separates creation and each drag while grouping consecutive edits of the same text', () => {
+    const { service, id } = historyCanvas()
+    const node = { nodeType: 'text', title: 'Note', text: 'initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node, frame: { position: { x: 0, y: 0 } } }], origin).created.a!
+    for (const x of [100, 200]) {
+      service.apply(id, [{ op: 'move', frames: { [nodeId]: { position: { x, y: 0 } } } }], origin)
+    }
+    for (const text of ['a', 'ab']) {
+      service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', text } }], origin)
+    }
+    for (const x of [200, 100, 0]) {
+      service.undo(id, origin)
+      expect(service.read(id).nodes).toMatchObject([{ data: node, frame: { position: { x } } }])
+    }
+    service.undo(id, origin)
+    expect(service.read(id).nodes).toEqual([])
+    for (const x of [0, 100, 200]) {
+      service.redo(id, origin)
+      expect(service.read(id).nodes).toMatchObject([{ data: node, frame: { position: { x } } }])
+    }
+    service.redo(id, origin)
+    expect(service.read(id).nodes).toMatchObject([{ data: { text: 'ab' } }])
+  })
+
+  it.each([false, true])('rejects a stale person text replacement when the Agent restores the initial value: %s', restore => {
+    const { service, id, call, provider, database } = historyCanvas()
+    const node = { nodeType: 'text', title: 'Note', text: 'initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], { ...call, callId: 'create' }).created.a!
+    const replace = (text: string) => ({ op: 'update_node', nodeId, patch: { nodeType: 'text', text } } as const)
+    service.apply(id, [replace('user')], origin)
+    service.undo(id, origin)
+    service.apply(id, [replace('agent')], call)
+    if (restore) service.apply(id, [replace('initial')], call)
+    const before = service.read(id)
+    service.redo(id, origin)
+    expect(service.read(id)).toEqual(before)
+    expect(service.undoAgentCall(id, call.callId)).toBe('undone')
+    expect(service.read(id).nodes).toMatchObject([{ data: node }])
+    provider.dispose()
+    expect(createProvider(database, providers).read(id)).toMatchObject({ seq: before.seq + 1, nodes: [{ data: node }] })
+  })
+
+  it('keeps unrelated history when another connection moves a node back to the same position', () => {
+    const { service, id, call } = historyCanvas()
+    const other = { ...origin, clientId: 'other' }
+    const node = { nodeType: 'text', title: 'Note' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node, frame: { position: { x: 0, y: 0 } } }], origin).created.a!
+    const move = (x: number) => ({ op: 'move', frames: { [nodeId]: { position: { x, y: 0 } } } } as const)
+    service.apply(id, [move(100)], origin)
+    service.undo(id, origin)
+    service.apply(id, [move(200)], other)
+    service.apply(id, [move(0)], other)
+    service.apply(id, [{ op: 'add_node', node }], call)
+    const before = service.read(id)
+    service.redo(id, origin)
+    expect(service.read(id)).toEqual(before)
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('available')
+    expect(service.undoAgentCall(id, call.callId)).toBe('undone')
+    service.undo(id, other)
+    expect(service.read(id).nodes).toMatchObject([{ id: nodeId, frame: { position: { x: 200 } } }])
+  })
+
+  it('rejects the entire title and text gesture when an Agent writes the initial title again', () => {
+    const { service, id, call, provider, database } = historyCanvas()
+    const node = { nodeType: 'text', title: 'initial', text: 'initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], origin).created.a!
+    service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', title: 'user', text: 'user' } }], origin)
+    service.undo(id, origin)
+    for (const title of ['agent', 'initial']) {
+      service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', title } }], call)
+    }
+    const before = service.read(id)
+    service.redo(id, origin)
+    expect(service.read(id)).toEqual(before)
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('available')
+    provider.dispose()
+    expect(createProvider(database, providers).read(id)).toEqual(before)
+  })
+
+  it.each(['undo', 'redo'] as const)('skips an overwritten text edit to %s an independent creation', action => {
+    const { service, id, call } = historyCanvas()
+    const node = { nodeType: 'text', title: 'Note', text: 'initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], { ...call, callId: 'create' }).created.a!
+    const replace = (text: string) => ({ op: 'update_node', nodeId, patch: { nodeType: 'text', text } } as const)
+    const add = () => service.apply(id, [{ op: 'add_node', tempId: 'b', node }], origin).created.b!
+    if (action === 'redo') service.apply(id, [replace('user')], origin)
+    const independent = add()
+    if (action === 'undo') {
+      service.apply(id, [replace('user')], origin)
+    } else {
+      service.undo(id, origin)
+      service.undo(id, origin)
+    }
+    service.apply(id, [replace('agent')], call)
+    const { seq } = service.read(id)
+    service[action](id, origin)
+    const replayed = service.read(id)
+    expect(replayed.seq).toBe(seq + 1)
+    expect(replayed.nodes.find(entry => entry.id === nodeId)?.data).toEqual({ ...node, text: 'agent' })
+    expect(replayed.nodes.some(entry => entry.id === independent)).toBe(action === 'redo')
+    service[action](id, origin)
+    expect(service.read(id)).toEqual(replayed)
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('available')
+    service[action === 'undo' ? 'redo' : 'undo'](id, origin)
+    expect(service.read(id).nodes.some(entry => entry.id === independent)).toBe(action === 'undo')
+  })
+
+  it('supersedes an undone Agent edit when its target creation is undone', () => {
+    const { service, id, call } = historyCanvas()
+    const node = { nodeType: 'text', title: 'Initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], origin).created.a!
+    service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', title: 'Agent' } }], call)
+    expect(service.undoAgentCall(id, call.callId)).toBe('undone')
+    service.undo(id, origin)
+    expect(service.read(id)).toMatchObject({ nodes: [], seq: 4 })
+    expect(service.redoAgentCall(id, call.callId)).toBe('superseded')
+    expect(service.read(id)).toMatchObject({ nodes: [], seq: 4 })
+    service.redo(id, origin)
+    expect(service.read(id)).toMatchObject({ nodes: [{ id: nodeId, data: node }], seq: 5 })
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('superseded')
+  })
+
+  it('keeps every history when another connection still references a node being undone', () => {
+    const { service, id, call } = historyCanvas()
+    const other = { ...origin, clientId: 'other' }
+    const add = { op: 'add_node', tempId: 'a', node: { nodeType: 'image_generation', title: 'Image' } } as const
+    const source = service.apply(id, [add], origin).created.a!
+    const target = service.apply(id, [add], call).created.a!
+    service.apply(id, [{ op: 'connect', edge: { kind: 'reference', source, target } }], other)
+    const before = service.read(id)
+    expect(() => { service.undo(id, origin) }).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_GRAPH_INVALID' }))
+    expect(service.read(id)).toEqual(before)
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('available')
+    service.undo(id, other)
+    expect(service.read(id).edges).toEqual([])
+    service.undo(id, origin)
+    expect(service.read(id).nodes).toMatchObject([{ id: target }])
+    expect(service.undoAgentCall(id, call.callId)).toBe('undone')
+    expect(service.read(id)).toMatchObject({ nodes: [], seq: 6 })
+  })
+
+  it('isolates person gestures and Agent calls across undo, redo, compaction and restart', async () => {
+    const database = createDatabase(databases)
+    const provider = new CanvasYjsProviderService(database.database, { ...config, captureTimeout: 0 })
+    providers.push(provider)
+    const context = new Context()
+    contexts.push(context)
+    const service = new CanvasServiceController(context, provider)
+    const { id } = service.create({ title: 'Scoped history' })
+    const sessionId = service.bindSession(id, SessionId('main'))
+    const call = { author: 'agent', sessionId, callId: 'call' } as const
+    const add = (title: string) => ({ op: 'add_node', node: { nodeType: 'text', title } } as const)
+    service.apply(id, [add('Person')], origin)
+    service.apply(id, [add('Agent')], call)
+    service.apply(id, [add('More')], origin)
+    const before = service.read(id)
+    service.undo(id, origin)
+    expect(service.read(id).nodes).toHaveLength(2)
+    service.undo(id, call)
+    expect(service.read(id).nodes).toMatchObject([{ data: { title: 'Person' } }])
+    service.redo(id, { ...call, sessionId: 'other' })
+    expect(service.read(id).seq).toBe(5)
+    service.redo(id, origin)
+    expect(service.read(id).nodes.map(node => node.data.title)).toEqual(expect.arrayContaining(['Person', 'More']))
+    const delta = provider.nextDelta(id, 6, new AbortController().signal)
+    service.redo(id, call)
+    expect(await delta).toMatchObject({ seq: 7, origin: call })
+    expect(service.read(id)).toEqual({ ...before, seq: 7 })
+    expect(service.describeChanges(id, 3)).toMatchObject([
+      { origin, field: 'undo' }, { origin: call, field: 'undo' },
+      { origin, field: 'redo' }, { origin: call, field: 'redo' },
+    ])
+    service.redo(id, origin)
+    service.redo(id, call)
+    expect(service.read(id).seq).toBe(7)
+    service.undo(id, origin)
+    service.undo(id, call)
+    const snapshot = service.read(id)
+    provider.compact(id)
+    provider.dispose()
+    const restarted = createProvider(database, providers)
+    expect(restarted.redoAgentCall(id, call.callId)).toBe('history-cleared')
+    restarted.undo(id, origin)
+    restarted.redo(id, origin)
+    expect(restarted.read(id)).toEqual(snapshot)
   })
 
   it('undoes a selected call across unrelated edits, preserving later data and frame changes on replay', () => {
@@ -303,12 +521,17 @@ describe('@hua/canvas-yjs', () => {
     service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', text: 'Keep' } }], second)
     service.apply(id, [add], first)
     service.apply(id, [{ op: 'move', frames: { [nodeId]: { position: { x: 25, y: 30 } } } }], origin)
+    const original = service.read(id)
     expect(service.undoAgentCall(id, first.callId)).toBe('undone')
     expect(service.canUndoAgentCall(id, second.callId)).toBe('available')
     const snapshot = service.read(id)
     expect(snapshot.nodes).toMatchObject([{ data: { title: 'Original', text: 'Keep' }, frame: { position: { x: 25, y: 30 } } }])
+    expect(service.redoAgentCall(id, first.callId)).toBe('available')
+    expect(service.read(id)).toEqual({ ...original, seq: snapshot.seq + 1 })
     provider.dispose()
-    expect(createProvider(database, providers).read(id)).toEqual(snapshot)
+    // A Y.Map may replay in a different iteration order.
+    const byId = (state: CanvasSnapshot) => ({ ...state, nodes: state.nodes.toSorted((a, b) => a.id.localeCompare(b.id)) })
+    expect(byId(createProvider(database, providers).read(id))).toEqual({ ...byId(original), seq: snapshot.seq + 1 })
   })
 
   it('reads pre-M2 data after upgrade and rejects an older reader before opening rooms', () => {
@@ -351,18 +574,19 @@ describe('@hua/canvas-yjs', () => {
     expect(restarted.read(id).seq).toBe(1)
   })
 
-  it('reopens the committed document after an undo storage failure', () => {
+  it.each(['undo', 'redo'] as const)('reopens the committed document after a %s storage failure', action => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
     const { id } = provider.create({ title: 'Undo rollback' })
     const sessionId = provider.bindSession(id, SessionId('main'))
     const call = { author: 'agent', sessionId, callId: 'undo' } as const
     provider.transact(id, call, [{ kind: 'write_node', node: createTextNodeProjection() }])
+    if (action === 'redo') provider.undoAgentCall(id, call.callId)
     const before = provider.read(id)
     database.database.transaction(session => {
       session.exec('CREATE TRIGGER reject_undo BEFORE INSERT ON canvas_updates BEGIN SELECT RAISE(ABORT, "disk full"); END')
     })
-    expect(() => provider.undoAgentCall(id, call.callId)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(() => { provider[action](id, call) }).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
     expect(provider.read(id)).toEqual(before)
     expect(provider.canUndoAgentCall(id, call.callId)).toBe('history-cleared')
   })
