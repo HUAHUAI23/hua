@@ -19,7 +19,18 @@ def command(job):
     template = (HERE / "prompts" / f"{kind}.txt").read_text()
     if job["kind"] == "review" and not job["slot"].startswith("E"):
         raise PermissionError(f"禁止在 {job['slot']} 启动审查")
-    prompt = template.format(**job)
+    followup = ""
+    if job["kind"] != "review":
+        if job.get("self_review"):
+            followup = ("本任务为 review/self。开 PR 前自审，修复、变基或重签后重新自审。在 PR 写一条以 /approve self 开头的自审结论，"
+                        "列出检查项与实际运行的检查。每次推送后更新结论，使用新评论。"
+                        "Reviewed-by 是升级时的交叉审查人，无需请其审查。")
+        elif job.get("rebase_head"):
+            followup = f"请原审查人 {job['reviewer']} 只确认变基结果，回复不以 /approve 或 /changes 开头。"
+        elif job["kind"] == "fix":
+            followup = f"推送后在 PR 回复请 {job['reviewer']} 复审，回复不以 /approve 或 /changes 开头。"
+        followup += "只有 B0 在拆任务时可以添加 review/self，工程师会话不得添加或修改审查等级标签。"
+    prompt = template.format(**job, followup=followup)
     if kind != "resume" and job.get("reason"):
         prompt += "\n" + job["reason"]
     if pool == "agy":

@@ -191,7 +191,18 @@ esac
         self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")])
         self.comparison = dict(status="ahead", behind_by=0)
         self.assertEqual(self.cycle(), "")
+        self.assertIsNone(decision(self.pr, "self"))
+        self.pr.update(state="OPEN", headRefName="e1/TEST", statusCheckRollup=[])
+        issue = dict(number=42, labels={"in-review", "review/self"}, body="")
+        job = new_task(issue, "E5", "codex", "E2-test")
+        with patch("controller.set_label"):
+            stage(job, issue, self.pr)
+            self.assertEqual((job["kind"], job["slot"]), ("work", "E1"))
+            self.pr["statusCheckRollup"] = [dict(name="commit-check", conclusion="FAILURE")]
+            stage(job, issue, self.pr)
+            self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
         self.pr["comments"].append(dict(self.pr["comments"][0], createdAt="4"))
+        self.assertEqual(decision(self.pr, "self"), "approve")
         self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
 
     def test_only_one_merge_pinned_to_checked_head(self):
