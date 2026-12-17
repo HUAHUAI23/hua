@@ -1,14 +1,6 @@
 /** 构建时解析 mina 的 Markdown 模块。标题中的键独立于显示名称和排列位置。 */
 import { createHash } from 'node:crypto'
-
-/** 内置模块的正文、默认启用状态和正文摘要。 */
-export interface PromptModule {
-  readonly key: string
-  readonly name: string
-  readonly content: string
-  readonly isEnabled: boolean
-  readonly digest: string
-}
+import type { PromptModule } from './types.ts'
 
 /** @param text 已规范化的 UTF-8 文本。 @returns 小写十六进制 SHA-256。 */
 export function digest(text: string): string {

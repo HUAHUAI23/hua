@@ -11,7 +11,7 @@ describe('prompt module Markdown', () => {
         key: 'z', name: 'Last', content: 'abc', isEnabled: false,
         digest: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
       },
-      { key: 'a', name: 'First', content: '正文', isEnabled: true, digest: expect.any(String) },
+      { key: 'a', name: 'First', content: '正文', isEnabled: true, digest: 'd661c3d96d53ebc0ca8a55aae24b5df4a4d1bf28d37337b982fe8ebf54846eeb' },
     ])
     expect(parseModules(source.replaceAll('\n', '\r\n'), 'sample.md')).toEqual(modules)
   })
