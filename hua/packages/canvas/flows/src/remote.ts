@@ -38,11 +38,11 @@ export class FlowsRemoteController extends TypertRemoteService {
    * @returns Future run changes in commit order until disconnect or plugin disposal.
    */
   @Remote({ mode: 'stream' })
-  async *follow(target: CanvasTarget, signal: AbortSignal): AsyncIterable<FlowRunView> {
+  follow(target: CanvasTarget, signal: AbortSignal): AsyncIterable<FlowRunView> {
     const canvasId = CanvasIdSchema.parse(target.canvasId)
     this.ctx.canvas.get(canvasId)
     const lifetime = AbortSignal.any([signal, this.lifetime.signal])
-    if (lifetime.aborted) return
+    if (lifetime.aborted) return (async function* () {})()
     const pending: FlowRunView[] = []
     let ready = Promise.withResolvers<void>()
     const stop = this.ctx.on('hua/canvas/run-state', view => {
@@ -59,18 +59,21 @@ export class FlowsRemoteController extends TypertRemoteService {
       ready.resolve()
     }
     lifetime.addEventListener('abort', close, { once: true })
-    try {
-      while (!lifetime.aborted) {
-        const next = pending.shift()
-        if (next) yield next
-        else {
-          await ready.promise
-          ready = Promise.withResolvers<void>()
+    this.ctx.flows.observe(canvasId)
+    return (async function* () {
+      try {
+        while (!lifetime.aborted) {
+          const next = pending.shift()
+          if (next) yield next
+          else {
+            await ready.promise
+            ready = Promise.withResolvers<void>()
+          }
         }
+      } finally {
+        lifetime.removeEventListener('abort', close)
+        close()
       }
-    } finally {
-      lifetime.removeEventListener('abort', close)
-      close()
-    }
+    })()
   }
 }

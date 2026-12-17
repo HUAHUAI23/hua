@@ -720,6 +720,45 @@ it('restores successful inputs after reload and observes direct canvas edits wit
   expect(events[0]).toMatchObject({ id: run.id, nodes: [{ stale: false }, { stale: false }] })
 })
 
+it('tracks direct output changes after reload from a subscription without a prior query', async () => {
+  const { ctx, canvasId, id, task, settle, succeed, plugin, events } = await setupGroup(['A', 'B'], [['A', 'B']])
+  ctx.flows.run(canvasId, { nodeId: id('A') }, origin)
+  const upstreamTask = task('A')
+  const outputs = [newMediaObjectId(), newMediaObjectId()]
+  settle(upstreamTask.id, 'succeeded', outputs.map((mediaId, ordinal) => ({
+    role: 'output', ordinal, slot: 'main', mediaId,
+  })))
+  ctx.flows.selectOutput(canvasId, id('A'), { taskId: upstreamTask.id, index: 0 }, origin)
+  const run = ctx.flows.run(canvasId, { nodeId: id('B') }, origin)
+  succeed('B')
+
+  await plugin.dispose()
+  await ctx.plugin(flows)
+  events.length = 0
+  const observe = vi.spyOn(ctx.flows, 'observe')
+  const remote = new flows.FlowsRemoteController(ctx)
+  const abort = new AbortController()
+  const stream = remote.follow({ canvasId }, abort.signal)[Symbol.asyncIterator]()
+  expect(observe).toHaveBeenCalledWith(canvasId)
+  const first = stream.next()
+  const select = (index: number) => ctx.canvas.apply(canvasId, [{
+    op: 'update_node', nodeId: id('A'), patch: { nodeType: 'image_generation', selectedOutput: { taskId: upstreamTask.id, index } },
+  }], origin)
+
+  select(1)
+  await vi.waitFor(() => { expect(events).toHaveLength(1) })
+  const stale = await first
+  expect(stale).toMatchObject({ done: false, value: { id: run.id, nodes: [{ nodeId: id('B'), stale: true }] } })
+  const freshPromise = stream.next()
+  select(0)
+  await vi.waitFor(() => { expect(events).toHaveLength(2) })
+  const fresh = await freshPromise
+  expect(fresh).toMatchObject({ done: false, value: { id: run.id, nodes: [{ nodeId: id('B'), stale: false }] } })
+  expect(events.filter(event => event.id === run.id)).toHaveLength(2)
+  abort.abort()
+  await stream.next()
+})
+
 it('compares continuation videos captured before derivation and reports the person’s second-shot choice to facts', async () => {
   const { ctx, canvasId, id, task, settle, succeed, runGroup, derive, importStream, events } = await shots()
   derive.mockResolvedValue({ bytes: Buffer.from('tail') })

@@ -71,6 +71,7 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
   }
 
   return {
+    observe() {},
     run(canvasId, target, origin) {
       const members = 'nodeId' in target ? [target.nodeId] : options.groupNodes?.(canvasId, target.groupId)
       if (!members?.length || new Set(members).size !== members.length) throw new FlowError('HUA_FLOW_TARGET_INVALID')

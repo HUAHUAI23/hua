@@ -88,6 +88,11 @@ export interface FlowRunView extends FlowRun {
 /** Host service shared by canvas controls and agent tools. */
 export interface Flows {
   /**
+   * Starts live input tracking for a canvas without reading or publishing run state.
+   * @param canvasId - canvas to observe.
+   */
+  observe(canvasId: CanvasId): void
+  /**
    * Starts a new, potentially billable invocation on every call.
    * @param canvasId - canvas containing the target.
    * @param target - runnable node or nonempty group.

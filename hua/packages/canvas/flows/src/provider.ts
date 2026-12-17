@@ -280,6 +280,9 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
 
     status,
     nodeState,
+    observe(canvasId) {
+      observe(ctx.canvas.read(canvasId))
+    },
     effectiveOutput(canvasId, nodeId) {
       const data = ctx.canvas.read(canvasId).nodes.find(node => node.id === nodeId)?.data
       return effectiveOutput(data && 'mediaView' in data ? data.mediaView : undefined)
