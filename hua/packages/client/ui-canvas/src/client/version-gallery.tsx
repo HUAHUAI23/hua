@@ -4,7 +4,7 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
 import type { NodeMediaView, SelectedOutput } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
@@ -206,6 +206,9 @@ export function VersionGallery({
     estimateSize: () => ROW_ESTIMATE_PX,
     overscan: 4,
     initialRect: VIRTUAL_INITIAL_RECT,
+    observeElementRect: (instance, cb) => observeElementRect(instance, rect => {
+      cb(rect.height > 0 ? rect : VIRTUAL_INITIAL_RECT)
+    }),
   })
 
   const runSelect = useCallback(async (key: string, selected: SelectedOutput | null) => {

@@ -647,4 +647,55 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       runSpy.mockClear()
     }
   })
+
+  it('forwards selectOutput to ctx.flows.selectOutput with person origin and validates missing flows', () => {
+    const ctx = new Context()
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const taskId = newGenTaskId()
+    const mediaId = newMediaObjectId()
+
+    const mediaView = {
+      versions: [{ taskId, mediaIds: [mediaId] }],
+    }
+    const fakeFlows = createFakeFlows({
+      mediaView: (cid, nid) => (cid === canvasId && nid === nodeId ? mediaView : undefined),
+    })
+    const selectSpy = vi.spyOn(fakeFlows, 'selectOutput')
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('genTasks', {} as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('flows', fakeFlows)
+    ctx.provide('canvas', {
+      get: (id: typeof canvasId) => ({ id, title: 'Main', createdAt: 0, updatedAt: 0 }),
+      read: () => ({ id: canvasId, seq: 1, nodes: [], edges: [] }),
+      apply: () => ({ seq: 2, created: {} }),
+    } as never)
+    ctx.provide('generation', { models: { list: () => [], get: () => { throw new Error('unused') } } } as never)
+
+    const host = new CanvasImages(ctx)
+
+    host.selectOutput({ canvasId, nodeId, selected: { taskId, index: 0 } })
+    expect(selectSpy).toHaveBeenCalledWith(
+      canvasId,
+      nodeId,
+      { taskId, index: 0 },
+      { author: 'person', clientId: 'local' },
+    )
+    expect(fakeFlows.effectiveOutput(canvasId, nodeId)).toEqual([mediaId])
+
+    host.selectOutput({ canvasId, nodeId, selected: null })
+    expect(selectSpy).toHaveBeenLastCalledWith(
+      canvasId,
+      nodeId,
+      null,
+      { author: 'person', clientId: 'local' },
+    )
+
+    expect(() => host.selectOutput({ canvasId, nodeId, selected: { taskId, index: 3 } }))
+      .toThrow(/HUA_FLOW_NO_OUTPUT/)
+  })
 })
