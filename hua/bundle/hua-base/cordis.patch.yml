@@ -115,6 +115,8 @@
 
     - id: hua-policy
       name: '@hua/policy'
+      config:
+        sessionBudget: { USD: 1, CNY: 10 }
 
     - id: hua-documents
       name: '@hua/documents'
@@ -161,8 +163,6 @@
         locale: zh
         sessionBudget: { USD: 1, CNY: 10 }
         plugins:
-          - id: hua-agent-kit
-            name: '@hua/agent-kit'
           - id: hua-facts
             name: '@hua/facts'
           - id: hua-agent-wake

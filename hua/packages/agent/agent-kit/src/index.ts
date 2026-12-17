@@ -24,6 +24,8 @@ export type HuaToolMetadata<Args = unknown> = {
       readonly target?: string
       readonly model?: string
       readonly quotaSource: 'byok' | 'cloud'
+      /** Complete input identity used to bind approval to the estimate. */
+      readonly snapshot?: unknown
     }>
   }
 )

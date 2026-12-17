@@ -25,18 +25,10 @@ it('keeps the versioned identity static and inherits installed general tools', (
   expect(en.plugins.map(row => row.id)).toEqual(['persona', 'hua-domain'])
 })
 
-it('rejects a disabled spend gate and duplicate scope entries', () => {
+it('rejects a disabled domain plugin and duplicate scope entries', () => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
-  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('@hua/agent-kit')
+  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('@hua/facts')
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
-})
-
-it.each(['@hua/agent-kit'])('rejects a separate huaSpendPolicy scope on %s at definition time', module => {
-  const plugins: PresetDefinition['plugins'] = generalConfig.plugins
-  const isolated = plugins.map(row => row.name === module
-    ? { ...row, isolate: { ...row.isolate, huaSpendPolicy: true as const } }
-    : row)
-  expect(() => definition({ ...generalConfig, plugins: isolated }, [])).toThrow(`${module} must inherit huaSpendPolicy from the profile`)
 })
 
 it('denies spend tools when the profile approval service is absent', async () => {
@@ -69,7 +61,7 @@ it('isolates tools and services across switches and intersects Agent restriction
   expect(ctx.get('huaTools')).toBeDefined()
   expect(ctx.get('huaSpendPolicy')).toBeDefined()
   expect(ctx.agentPresets.inspectCompositions(agent.ctx)[0]?.leakedServices).toEqual([])
-  expect(ctx.agentPresets.serviceFor(agent, 'huaTools')?.get('generate_image', agent)?.sideEffect).toBe('spend')
+  expect(ctx.huaTools.get('generate_image', agent)?.sideEffect).toBe('spend')
   expect((await ctx.systemPrompt.assemble(assembleContextFor(agent))).sections.map(row => row.text)).toContain(persona)
   await ctx.agentPresets.select(agent, 'standard')
   expect(tools()).toEqual(['todo_write'])

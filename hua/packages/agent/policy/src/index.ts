@@ -16,7 +16,13 @@ import { Big } from 'big.js'
 export const Config = Schema.object({
   autonomy: Schema.union(['ask_every_time', 'auto_within_budget', 'full_auto']).default('ask_every_time').volatile(),
   singleCallThreshold: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001).default(1).volatile(),
-  sessionBudget: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001).default(10).volatile(),
+  sessionBudget: Schema.union([
+    Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001),
+    Schema.object({
+      USD: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001),
+      CNY: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001),
+    }),
+  ]).default(10).volatile(),
 })
 
 /** Cordis 校验并绑定到用户设置的配置引用。 */
@@ -64,7 +70,11 @@ export function decideSpend(config: Config, estimate: CostEstimate, usage: Usage
     spent = spent.plus(costRef)
   }
 
-  const budget = config.sessionBudget.get()
+  const configuredBudget = config.sessionBudget.get()
+  const budget = typeof configuredBudget === 'number'
+    ? configuredBudget
+    : configuredBudget[estimate.currency as keyof typeof configuredBudget]
+  if (budget === undefined) throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
   if (spent.gte(budget) || spent.plus(estimate.amount).gt(budget)) {
     return { kind: 'deny_budget', code: 'HUA_POLICY_BUDGET_EXCEEDED' }
   }
@@ -229,7 +239,10 @@ export function apply(ctx: Context, config: Config): void {
         finalDetails = await metadata.approvalDetails(exec.arguments, exec)
         exec.signal.throwIfAborted()
       } catch (error) {
-        if (error instanceof ToolArgsError) throw error
+        if (error instanceof ToolArgsError) {
+          agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+          throw error
+        }
         if (!exec.signal.aborted) ctx.logger(name).warn('Spend details changed during approval', { tool: exec.name })
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
         return false

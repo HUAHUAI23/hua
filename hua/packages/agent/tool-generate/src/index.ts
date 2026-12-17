@@ -104,14 +104,15 @@ export function apply(ctx: Context): void {
       requires: ['canvas', 'image-generation-node'], produces: ['gen-task', 'image'],
       estimate(args, exec) {
         const current = quote(ctx, args, exec)
-        quotes.set(exec, structuredClone(current))
+        if (!quotes.has(exec)) quotes.set(exec, structuredClone(current))
         return Promise.resolve(current.estimate)
       },
       async approvalDetails(args, exec) {
-        const current = quotes.get(exec)
-        if (!current) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
-        if (current.nodeId !== args.nodeId) throw new HarnessError('节点已变化，请重新估价。', 'HUA_SPEND_NOT_APPROVED')
-        return { target: current.nodeId, model: current.modelName, quotaSource: current.source }
+        const current = quote(ctx, args, exec)
+        return {
+          target: current.nodeId, model: current.modelName, quotaSource: current.source,
+          snapshot: structuredClone({ draft: current.draft, source: current.source }),
+        }
       },
     },
     output: {
