@@ -17,7 +17,7 @@ async function install(database: HuaDb) {
   } as Pick<MediaStore, 'registerOwnerKind' | 'ref' | 'unref'> as MediaStore)
   const plugin = ctx.plugin(assets)
   await plugin
-  return { plugin }
+  return { ctx, plugin }
 }
 
 async function fixture() {
@@ -149,4 +149,42 @@ it('validates IDs, scope, reference namespaces and live uniqueness without recyc
   write('story_asset_images', { id: image.id, deleted: true })
   expect(() => { write('story_asset_images', { ...copy, ref_key: image.ref_key }) }).toThrow(/UNIQUE/)
   write('story_asset_images', copy)
+})
+
+it('publishes one owner invalidation after commit, suppressing duplicate bindings and rejected writes', async () => {
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  const { ctx, plugin } = await install(database)
+  const scope = { kind: 'canvas', id: newCanvasId() } as const
+  const changes: assets.StoryAssetsChange[] = []
+  const visible: number[] = []
+  ctx.on('hua/story-assets/changed', change => {
+    changes.push(change)
+    visible.push(ctx.storyAssets.list(change.scope).length)
+  })
+  const asset = ctx.storyAssets.upsert(scope, {
+    type: 'prop', name: '伞', variants: [{ stateKey: 'wet', title: '雨天' }],
+  }, { author: 'person' })
+  const variant = ctx.storyAssets.get(asset.id).variants.find(item => item.stateKey === 'wet')
+  if (!variant) throw new Error('Missing wet variant')
+  const image = ctx.storyAssets.addImage(variant.id, newMediaObjectId())
+  ctx.storyAssets.addImage(variant.id, image.mediaId)
+  expect(() => ctx.storyAssets.deleteVariant(asset.defaultVariantId)).toThrow(assets.AssetError)
+  ctx.storyAssets.updateImage(image.id, { caption: '伞面' })
+  ctx.storyAssets.removeImage(image.id)
+  ctx.storyAssets.deleteVariant(variant.id)
+  ctx.storyAssets.delete(asset.id)
+  const update = { kind: 'upsert', scope, assetId: asset.id }
+  expect(changes).toEqual([update, update, update, update, update, { ...update, kind: 'delete' }])
+  expect(visible).toEqual([1, 1, 1, 1, 1, 0])
+
+  const move = { canvasId: scope.id, from: scope, to: { kind: 'project', id: newProjectId() } } as const
+  ctx.emit('hua/project/canvas-moved', { ...move, to: scope })
+  ctx.emit('hua/project/canvas-moved', move)
+  await plugin.dispose()
+  ctx.emit('hua/project/canvas-moved', move)
+  expect(changes.slice(6)).toEqual([
+    { kind: 'scope', scope, canvasId: scope.id },
+    { kind: 'scope', scope: move.to, canvasId: scope.id },
+  ])
 })
