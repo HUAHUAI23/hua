@@ -216,11 +216,30 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     expect(localTasks.get(projectId, taskId)).toEqual(queued)
     huaDb.transaction(db => db.run('INSERT INTO refs VALUES (?)', [taskId]))
     const cancelled = await localTasks.cancel(projectId, taskId)
-    expect(cancelled.status).toBe('cancelled')
+    expect(cancelled).toMatchObject({ status: 'cancelled', cancelRequested: true })
     expect(await localTasks.cancel(projectId, taskId)).toEqual(cancelled)
     await expect(run(projectId, taskId)).rejects.toMatchObject(conflict)
     expect(execute).not.toHaveBeenCalled()
     expect(visible).toEqual(['cancelled', [{ id: taskId }]])
+  })
+
+  it('任务与失败事件只保留公开字段，不转发业务对象的字幕、路径和底层错误', async () => {
+    const { ctx, run } = await setup()
+    const { localTasks } = ctx
+    const initiator = { author: 'person', caption: 'private' } as const
+    const input = { ...request(), initiator, draft: { model: 'private' } }
+    const error = { code: 'HUA_COMPOSE_INVALID_OUTPUT', stage: 'mux', message: 'private' } as const
+    const outcome = { status: 'failed', error, path: 'private' } as const
+    const events: LocalTaskSettled[] = []
+    ctx.on('hua/task/local-settled', event => { events.push(event) })
+    ctx.effect(() => localTasks.registerExecutor('compose', { run: async () => outcome }))
+    const queued = localTasks.enqueue(input, () => {})
+    expect(queued).not.toHaveProperty('draft')
+    expect(localTasks.findByKey(input)).toEqual(queued)
+    const final = await run(input.projectId, queued.taskId)
+    expect(final).toMatchObject({ status: 'failed', error: { code: error.code, stage: 'mux' } })
+    expect(events).toHaveLength(1)
+    expect(JSON.stringify([final, events])).not.toContain('private')
   })
 
   it('仅原 Session 复用 Job，显式 kill 中止执行并在资源释放后丢弃迟到的成片', async () => {

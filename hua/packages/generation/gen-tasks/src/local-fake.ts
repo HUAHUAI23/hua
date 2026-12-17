@@ -41,6 +41,11 @@ interface Entry {
 
 const initialProgress: LocalTaskProgress = { stage: 'check', completed: 0, total: 1 }
 
+function initiatorFields(initiator: LocalTaskRequest['initiator']): LocalTaskRequest['initiator'] {
+  if (initiator.author === 'person') return { author: 'person' }
+  return { author: 'agent', sessionId: initiator.sessionId, callId: initiator.callId }
+}
+
 function eventFields({ kind, projectId, taskId, statusVersion }: LocalTask) {
   return { kind, projectId, taskId, statusVersion }
 }
@@ -88,7 +93,7 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
   function findByKey(request: LocalTaskRequest): LocalTask | undefined {
     for (const { task } of entries.values()) {
       if (task.projectId !== request.projectId || task.idempotencyKey !== request.idempotencyKey) continue
-      if (task.kind !== request.kind || task.inputDigest !== request.inputDigest || !isDeepStrictEqual(task.initiator, request.initiator)) {
+      if (task.kind !== request.kind || task.inputDigest !== request.inputDigest || !isDeepStrictEqual(task.initiator, initiatorFields(request.initiator))) {
         throw new LocalTaskError('HUA_TASK_KEY_CONFLICT')
       }
       return structuredClone(task)
@@ -106,7 +111,8 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
     const { task } = entry
     const outcome = outcomeFields(result)
     const progress: LocalTaskProgress = outcome.status === 'succeeded' ? { stage: 'import', completed: 1, total: 1 } : task.progress
-    const final = { ...task, ...outcome, progress, statusVersion: task.statusVersion + 1 }
+    const cancelRequested = task.cancelRequested || (task.status === 'queued' && outcome.status === 'cancelled')
+    const final = { ...task, ...outcome, progress, cancelRequested, statusVersion: task.statusVersion + 1 }
     // 执行器已经交还执行权。即使事务回滚，也只能由对账重新调度。
     delete entry.controller
     database.transaction(db => executor.onSettled?.(db, structuredClone(final)))
@@ -137,8 +143,9 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
       const prior = findByKey(input)
       if (prior) return prior
       const taskId = brandString<LocalTaskId>(uuidv7())
+      const { kind, projectId, initiator, idempotencyKey, inputDigest } = input
       const task: LocalTask = {
-        ...structuredClone(input), taskId, status: 'queued', statusVersion: 1,
+        kind, projectId, initiator: initiatorFields(initiator), idempotencyKey, inputDigest, taskId, status: 'queued', statusVersion: 1,
         generation: 0, cancelRequested: false, progress: initialProgress,
       }
       database.transaction(db => write(db, taskId))
