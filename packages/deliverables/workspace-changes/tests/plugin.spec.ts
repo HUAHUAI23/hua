@@ -1,5 +1,5 @@
 /** The plugin records each top-level turn's file changes from real git snapshots and whole-file captures, and serves their comparisons. */
-import { cp, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -134,19 +134,23 @@ describe('workspace-changes in a repository', () => {
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('compare'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
+    await rename(join(cwd, 'b.txt'), join(cwd, 'moved.txt'))
     await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
     toolCall(session, 1, 'bash', { command: 'x' })
     endTurn(session, 1)
     await settle(ctx, session)
     const seq = announcedSeq(session)
     const [recorded] = changes(ctx, session)
-    expect(recorded!.files.map(file => file.display)).toEqual(['a.txt'])
+    expect(recorded!.files.map(file => file.display)).toEqual(['a.txt', 'moved.txt'])
     const diff = (index: number) => ctx.workspaceChanges.diff(session.id, seq, index, signal)
     expect(await diff(0)).toEqual({
       kind: 'text', path: 'a.txt', display: 'a.txt', before: true, after: true, coarse: false,
       hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' l1', '-l2', '+l2 model', ' l3'] }],
     })
-    expect(await diff(1)).toBeUndefined()
+    expect(await diff(1)).toMatchObject({
+      kind: 'text', path: 'moved.txt', display: 'moved.txt', before: true, after: true, coarse: false, hunks: [],
+    })
+    expect(await diff(2)).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(session.id, seq + 1, 0, signal)).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(brandString<SessionId>('elsewhere'), seq, 0, signal)).toBeUndefined()
     // A caller's abort fails the read while the Session lives; disposal under a running read answers undefined.
@@ -157,6 +161,23 @@ describe('workspace-changes in a repository', () => {
     ctx.emit('session/disposed', session)
     expect(await pending).toBeUndefined()
     expect(await diff(0)).toBeUndefined()
+  })
+
+  it('keeps numstat for oversized snapshot files and refuses their content diff', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot({ maxFileBytes: 4 })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('oversized-snapshot'), meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+    await writeFile(join(cwd, 'a.txt'), 'replacement\n')
+    toolCall(session, 1, 'bash', { command: 'x' })
+    endTurn(session, 1)
+    await settle(ctx, session)
+    const [recorded] = changes(ctx, session)
+    expect(recorded!.files).toEqual([{ path: 'a.txt', display: 'a.txt', added: 1, deleted: 3 }])
+    expect(await ctx.workspaceChanges.diff(session.id, announcedSeq(session), 0, signal)).toEqual({
+      kind: 'oversized', path: 'a.txt', display: 'a.txt',
+    })
   })
 
   it('ignores file-tool calls bound to a non-local environment', async () => {
@@ -220,15 +241,16 @@ describe('workspace-changes in a repository', () => {
   })
 
   it('records the turn when the agent stops before turn/end', async () => {
-    const cwd = await repository()
+    const cwd = await scratchDir('dsh-workspace-changes-stopping-', cleanups)
     const { ctx } = await boot()
+    vi.spyOn(ctx.subprocess, 'resolveExecutable').mockRejectedValue(new Error('git unavailable'))
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('stopping'), meta: { cwd } })
     const agent = { session } as never
     startTurn(session, 1)
+    await settle(ctx, session)
     await ctx.serial('agent/turn-stopping', { agent, turn: 1, signal })
     expect(changes(ctx, session)).toEqual([])
-    await writeFile(join(cwd, 'one.txt'), '1\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await mutate(ctx, session, 1, 'write', { file_path: 'one.txt', content: '1\n' }, 'one.txt', () => writeFile(join(cwd, 'one.txt'), '1\n'))
     await ctx.serial('agent/turn-stopping', { agent, turn: 7, signal })
     await ctx.serial('agent/turn-stopping', { agent, turn: 1, signal })
     const inTurn = session.snapshotEvents().find(event => event.type === 'workspace/changes')
@@ -241,13 +263,13 @@ describe('workspace-changes in a repository', () => {
   })
 
   it('records again after turn/end when a tool settles after the stop record', async () => {
-    const cwd = await repository()
+    const cwd = await scratchDir('dsh-workspace-changes-late-tool-', cleanups)
     const { ctx } = await boot()
+    vi.spyOn(ctx.subprocess, 'resolveExecutable').mockRejectedValue(new Error('git unavailable'))
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('late-tool'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
-    await writeFile(join(cwd, 'two.txt'), '2\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await mutate(ctx, session, 1, 'write', { file_path: 'two.txt', content: '2\n' }, 'two.txt', () => writeFile(join(cwd, 'two.txt'), '2\n'))
     await ctx.serial('agent/turn-stopping', { agent: { session } as never, turn: 1, signal })
     await rm(join(cwd, 'two.txt'))
     toolCall(session, 1, 'bash', { command: 'steered' })
@@ -280,7 +302,12 @@ describe('workspace-changes in a repository', () => {
     endTurn(session, 1, 'blocked')
     startTurn(session, 2)
     await settle(ctx, session)
-    expect(changes(ctx, session).map(data => [data.turn, data.files.map(file => file.display)])).toEqual([[1, ['one.txt']]])
+    await mutate(ctx, session, 2, 'write', { file_path: 'two.txt', content: '2\n' }, 'two.txt', () => writeFile(join(cwd, 'two.txt'), '2\n'))
+    endTurn(session, 2)
+    await settle(ctx, session)
+    expect(changes(ctx, session).map(data => [data.turn, data.files.map(file => file.display)])).toEqual([
+      [1, ['one.txt']], [2, ['two.txt']],
+    ])
   })
 
   it('caps the file list while reporting the complete count', async () => {
