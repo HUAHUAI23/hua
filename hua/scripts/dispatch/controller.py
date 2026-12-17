@@ -300,7 +300,7 @@ def cycle(only=None):
     for j in tasks:
         if j["state"] == "running" and j["pool"]:
             config[j["pool"]] -= 1
-    free = [s for s in roster if s not in busy and idle(s)]
+    free = [s for s in roster if s not in busy and idle(s, alert)]
     if only and not tasks and len(free) < 2:
         print(f"#{only} 等待两个空闲槽位，当前空闲 {free}")
         return
@@ -329,12 +329,12 @@ def cycle(only=None):
                 save(HEALTH, health)
             return pool
 
-    readonly = [s for s in review_clones() if s not in busy and idle(s)]
+    readonly = [s for s in review_clones() if s not in busy and idle(s, alert)]
 
     def launch(job, pool, slot):
         available = readonly if slot in readonly else free
         available.remove(slot)
-        if not idle(slot):
+        if not idle(slot, alert):
             print(f"{slot} 已被占用，推迟 #{job['number']}")
             return
         review = job["kind"] == "review"

@@ -29,7 +29,7 @@ class Dispatch(unittest.TestCase):
         self.enterContext(patch("controller.run"))
 
     def test_reviewers_rotate_across_cycles_with_only_author_free(self):
-        self.idle.side_effect = lambda slot: slot == "E2"
+        self.idle.side_effect = lambda slot, alert: slot == "E2"
         for number in range(4):
             self.issues.return_value = [dict(number=number, labels=[dict(name="ready")], body="")]
             cycle()
@@ -47,7 +47,7 @@ class Dispatch(unittest.TestCase):
 
     def test_same_reviewer_runs_in_parallel_away_from_busy_slot(self):
         self.queue_reviews(3)
-        self.idle.side_effect = lambda slot: slot in ("E3", "E4")
+        self.idle.side_effect = lambda slot, alert: slot in ("E3", "E4")
         cycle()
         self.assertEqual(self.start.call_count, 2)
         for call, slot in zip(self.start.call_args_list, ("E3", "E4")):
@@ -61,7 +61,7 @@ class Dispatch(unittest.TestCase):
     def test_readonly_review_spares_author_slot_and_resumes_only_in_place(self):
         self.queue_reviews(2)
         self.clones.return_value = ["P1"]
-        self.idle.side_effect = lambda slot: slot in ("P1", "E2")
+        self.idle.side_effect = lambda slot, alert: slot in ("P1", "E2")
         self.jobs.return_value[0]["slot"] = "P1"
         cycle()
         first, second = [call.args[0] for call in self.start.call_args_list]
@@ -77,6 +77,15 @@ class Dispatch(unittest.TestCase):
             for slot in ("P1", "P3", "P4", "P5"):
                 (Path(temp) / slot / "hua/.git").mkdir(parents=True)
             self.assertEqual(review_clones(), ["P1", "P3", "P5"])
+
+    def test_running_and_manual_slots_skip_untracked_process_scan(self):
+        self.queue_reviews(2)
+        self.jobs.return_value[0].update(slot="E3", state="running", pool="aiproxy")
+        self.jobs.return_value[1].update(slot="P1", state="manual")
+        self.clones.return_value = ["P1", "P5"]
+        with patch("controller.reconcile"):
+            cycle()
+        self.assertEqual([call.args[0] for call in self.idle.call_args_list], ["E1", "E2", "E4", "P5"])
 
 
 class FailedChecks(unittest.TestCase):

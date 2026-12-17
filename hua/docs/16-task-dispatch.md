@@ -107,6 +107,7 @@ agy 2
 - **计划表**：[GitHub Projects 时间线](https://github.com/users/HUAHUAI23/projects/1/views/4)，按里程碑分组，卡片显示状态、池、估时与计划日期。
 - **里程碑**：GitHub Milestones M1–M5，带截止日期与完成百分比。
 - **进度总表**：置顶 Issue，中文，每天更新：各里程碑完成率与预计完成日、当天合并、卡住与待拍板事项、各池 token 消耗与最费的任务。
+- **查槽位占用**：调度器跳过运行中和人工接管的槽位。其余目录（含子目录）有进程占用时暂停分配，进程运行超过 6 小时后向 `~/pro/hua-mina/.hua-logs/b0-alerts.log` 写入槽位、PID 和运行时长。同一槽位、PID 和启动时间只提醒一次。请 B0 核实进程用途，调度器不会终止该进程。
 - **看工作过程**：`tmux attach -t hua-dispatch`，`Ctrl-b w` 选窗口，`Ctrl-b d` 离开。要插手：在该窗口 `Ctrl-c`（脚本记为人工停止，不自动重试），再在 `hua/scripts/dispatch.sh status` 所示的实际运行目录（审查时按 PR 署名查找目录可能有误）用 `codex resume <会话 ID>` / `cxp aiproxy resume <会话 ID>` / `agy --conversation <ID>` 进入交互会话（会话 ID 写在任务日志开头）；说完后让它继续，PR 开出后脚本照常接管。
 
 ## 6. B0 的工作方式
