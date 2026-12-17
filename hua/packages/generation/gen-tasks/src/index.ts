@@ -588,7 +588,10 @@ export class GenTasksService implements GenTasks {
         VALUES(?,?,?,?,'submitting',?)`, [id, attempt, submissionToken, connection.id, now])
       return true
     })
-    if (!claimed) return
+    if (!claimed) {
+      this.dependencies.reportConnectionSuccess(connection)
+      return
+    }
     let submitting = this.requireTask(id)
     let attempt = this.#activate(submitting, submissionToken, connection, validated, 'unsent', connection)
     this.#notify(submitting, 'queued')
@@ -611,7 +614,10 @@ export class GenTasksService implements GenTasks {
           try {
             next = this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source,
               excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
-            if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id))) return
+            if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id))) {
+              this.dependencies.reportConnectionFailure(next, 'HUA_GEN_CONNECTION_MISSING')
+              return
+            }
           } catch {
             const finalError = error
             this.#transition(submitting, 'failed', {
@@ -621,6 +627,7 @@ export class GenTasksService implements GenTasks {
             return
           }
           if (this.#now() >= submitting.deadlineAt) {
+            this.dependencies.reportConnectionFailure(next, 'HUA_GEN_CONNECTION_MISSING')
             this.#expire(id)
             return
           }
@@ -632,6 +639,7 @@ export class GenTasksService implements GenTasks {
             attempt = this.#activate(switched.task, switched.token, next, validated, 'unsent', next)
             continue
           } catch (switchError) {
+            this.dependencies.reportConnectionFailure(next, 'HUA_GEN_CONNECTION_MISSING')
             this.#transition(submitting, 'failed', {
               errorCode: switchError instanceof GenerationError ? switchError.code : 'HUA_TASK_PERSISTENCE_FAILED',
               errorDetail: safeError(switchError),
