@@ -4,6 +4,10 @@
 
 同域同键重复提交返回原运行，改变意图、语言或应用权限会冲突。用 `findByKey(scope, idempotencyKey)` 恢复遗失的运行 ID，再用 `get` 和 `outcome` 核对进度与回执。查询不会启动 job。报告只读，资产按项确认，文档、风格和可插入的完整计划整体确认。同一运行的同一项正在写入时，再次确认报 `HUA_CHAIN_WRITE_CONFLICT`，提交完成后重放返回原回执。不同资产项可独立确认，回执逐项保留。
 
+模型执行前，Host 将实际解析后的协议、模块状态、上下文、模型路由和完整请求放入 `ChainInputSnapshot`。`freezeChainInput` 会校验无损 JSON 并深度冻结快照。Host 必须将快照写入所属 Session 的 `hua/chain-request` 事件，并经 `ctx.sessions.flush(session)` 确认持久化后，才可调用模型。`callLoggedChainModel` 执行该顺序，落盘失败时报 `HUA_CHAIN_SESSION_LOG_FAILED` 且不调用模型。恢复时，`readChainInputSnapshots` 直接读取事件，不重新解析当前资源。调用方须在创建快照前完成域权限复核和资源解析，并将完整媒体引用保存在请求消息中。
+
+`chainUserMessage` 将已授权媒体读取器返回的附件块按请求顺序加入用户消息，并在每块前添加对应的 `upload_N` 标签。媒体读取错误由读取器向 Host 报告，不由格式化逻辑隐去。
+
 Host 只向工作台 provider 交付 `PlaybookChains`。工作台使用自己的运行 ID 登记剧本请求，采纳时复核活动运行后凭同一 ID 应用。普通入口可以查询有权查看的候选，不能直接采纳工作台稿件。恢复检查点使用回执中的文档 ID 和版本。
 
 `ChainRegistry` 按传入的模块顺序生成目录。每个键必须有唯一执行器和完整的中英文系统、输出协议，缺项在装配时失败。运行期不可用的模块保留在目录中，`resolve` 抛出同一个不可用原因。协议和执行器只供 Host 派发使用。
