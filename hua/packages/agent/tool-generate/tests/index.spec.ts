@@ -195,6 +195,18 @@ describe('generate_image', () => {
     },
   )
 
+  it('blocks a source switch in the flow after the tool has already rechecked approval', async () => {
+    const { ctx, invoke, resolveSource, create, attachJob } = await setup()
+    vi.spyOn(ctx.genTasks, 'list').mockImplementationOnce(() => {
+      resolveSource.mockReturnValue('cloud')
+      return []
+    })
+    expect(await invoke()).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+    expect(ctx.flows.nodeState(canvasId, nodeId)).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+    expect(attachJob).not.toHaveBeenCalled()
+  })
+
   it('reuses the task for a repeated Agent call without another billable run', async () => {
     const { ctx, invoke, create } = await setup()
     const run = vi.spyOn(ctx.flows, 'run')

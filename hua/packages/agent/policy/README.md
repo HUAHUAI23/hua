@@ -8,7 +8,7 @@ Host 加载 `@hua/policy` 时需要 `huaUsage`、`huaTools` 和 `approval`。插
 
 用户选择「本会话内同意同类操作」后，Host 调用 `ctx.huaPolicy.grant(session, tool)`，以当前会话实例和工具名为范围。调用 `revoke(session, tool)` 撤销。恢复或派生的会话不继承授权。单次批准只对当次已估价的调用有效，不能写入同类授权。每次调用仍需重新估价，确认后再次核对报价和额度来源。
 
-`@hua/agent-kit` 的 spend 元数据必须提供 `estimate(args, exec)` 和 `approvalDetails(args, exec)`。详情回调根据估价使用的输入返回审批卡所需的目标、模型和额度来源。估价或详情读取失败时策略停止派发。
+`@hua/agent-kit` 的 spend 元数据必须提供 `estimate(args, exec)` 和 `approvalDetails(args, exec)`。详情回调根据估价使用的输入返回审批卡所需的目标、模型和额度来源。策略在等待用户回复前复制估价和详情，避免后续原地修改覆盖审批依据。生图详情中的输入摘要仅用于本次调用的比较，不写入会话。估价或详情读取失败时策略停止派发。
 
 `decideSpend(config, estimate, usage, granted)` 评估单次 spend 调用。传入经 `Config` 校验的用户设置、本次估价、当前会话的 `@hua/usage` 汇总和同类授权状态。只有 `allow` 可以执行，`require_approval` 需要用户确认。
 

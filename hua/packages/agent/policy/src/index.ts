@@ -165,7 +165,8 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   const spendPolicy: HuaSpendPolicy = {
-    async approve(exec, estimate) {
+    async approve(exec, quoted) {
+      const estimate = structuredClone(quoted)
       const agent = exec.agent
       if (!agent) return false
       const metadata = ctx.huaTools.get(exec.name, agent)
@@ -173,7 +174,7 @@ export function apply(ctx: Context, config: Config): void {
       let details: Awaited<ReturnType<typeof metadata.approvalDetails>>
       try {
         exec.signal.throwIfAborted()
-        details = await metadata.approvalDetails(exec.arguments, exec)
+        details = structuredClone(await metadata.approvalDetails(exec.arguments, exec))
         exec.signal.throwIfAborted()
       } catch (error) {
         if (error instanceof ToolArgsError) throw error

@@ -1,5 +1,6 @@
 /** 注册基于当前 Agent 会话画布的图片、视频生成与后台任务工具。 */
 
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -8,7 +9,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { GenTaskIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
-import { FlowError, resolveNodeTaskInput } from '@hua/flows'
+import { FlowError, resolveNodeTaskInput, type NodeTaskRequest } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 
@@ -21,6 +22,18 @@ class NodeInputError extends ToolArgsError {
     super([guidance])
     this.name = 'NodeInputError'
   }
+}
+
+function price(ctx: Context, { draft, source }: NodeTaskRequest) {
+  const validated = ctx.generation.validate(draft)
+  const estimate = ctx.generation.estimate(validated)
+  // 草稿与模型解析结果都参与绑定，防止同价改词或模型默认值变化沿用授权。
+  const digest = createHash('sha256').update(JSON.stringify({ draft, validated, estimate, source })).digest('hex')
+  return { digest, estimate, source, modelName: ctx.generation.spec(validated.model).displayName }
+}
+
+function approvalExpired() {
+  return new HarnessError('节点或费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
 }
 
 function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution) {
@@ -41,11 +54,7 @@ function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution) {
     if (!data.model || !data.prompt.trim()) throw new NodeInputError('HUA_GEN_INVALID_CONFIG', '请选择模型并填写提示词。')
     const input = resolveNodeTaskInput(ctx, snapshot, nodeId)
     if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
-    const { draft, source } = input.request
-    const validated = ctx.generation.validate(draft)
-    const estimate = ctx.generation.estimate(validated)
-    const modelName = ctx.generation.spec(draft.model).displayName
-    return { sessionId, canvasId, nodeId, draft, config: validated.config, estimate, modelName, source }
+    return { sessionId, callId: exec.callId, canvasId, nodeId, ...price(ctx, input.request) }
   } catch (error) {
     if (exec.signal.aborted) throw error
     if (error instanceof NodeInputError) throw error
@@ -171,8 +180,8 @@ function videoCard(task: GenTask, modelName: string) {
  * @param ctx - 提供画布、生成和任务服务的 Host 上下文。
  */
 export function apply(ctx: Context): void {
-  const quotes = new WeakMap<ToolExecution, ReturnType<typeof quote>>()
-  const initialDetails = new WeakSet<ToolExecution>()
+  type Quote = ReturnType<typeof quote>
+  const quotes = new WeakMap<ToolExecution, { initial: Quote; current: Quote }>()
   // Harness 为每次调用快照参数，execute 和 presentationMeta 共享该参数对象。
   const cards = new WeakMap<object, ReturnType<typeof card>>()
   ctx.huaTools.register(defineHuaTool({
@@ -186,17 +195,15 @@ export function apply(ctx: Context): void {
       requires: ['canvas', 'image-generation-node'], produces: ['gen-task', 'image'],
       estimate(args, exec) {
         const current = quote(ctx, args, exec)
-        if (!quotes.has(exec)) quotes.set(exec, structuredClone(current))
+        quotes.set(exec, { initial: quotes.get(exec)?.initial ?? current, current })
         return Promise.resolve(current.estimate)
       },
-      approvalDetails(args, exec) {
-        const initial = quotes.get(exec)
-        if (!initial) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
-        const current = initialDetails.has(exec) ? quote(ctx, args, exec) : initial
-        initialDetails.add(exec)
+      approvalDetails(_args, exec) {
+        const current = quotes.get(exec)?.current
+        if (!current) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
         return Promise.resolve({
           target: current.nodeId, model: current.modelName, quotaSource: current.source,
-          snapshot: structuredClone({ draft: current.draft, source: current.source }),
+          snapshot: { canvasId: current.canvasId, digest: current.digest },
         })
       },
     },
@@ -216,13 +223,10 @@ export function apply(ctx: Context): void {
       },
     },
     execute(args, exec) {
-      const previous = quotes.get(exec)
+      const previous = quotes.get(exec)?.initial
       quotes.delete(exec)
-      if (!previous || !isDeepStrictEqual(previous, quote(ctx, args, exec))) {
-        throw new HarnessError('节点或费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
-      }
-      const { sessionId, canvasId, nodeId, modelName } = previous
-      const callId = exec.callId
+      if (!previous || !isDeepStrictEqual(previous, quote(ctx, args, exec))) throw approvalExpired()
+      const { sessionId, callId, canvasId, nodeId, modelName } = previous
       exec.signal.throwIfAborted()
       let task: GenTask | undefined
       try {
@@ -230,7 +234,8 @@ export function apply(ctx: Context): void {
         // 每次 run 都会新建计费任务，同一次工具调用重入时复用已提交的任务。
         task = ctx.genTasks.list({ origin: { kind: 'canvas_node', canvasId, nodeId, initiator }, limit: 1 })[0]
         if (!task) {
-          const run = ctx.flows.run(canvasId, { nodeId }, initiator)
+          const run = ctx.flows.run(canvasId, { nodeId }, initiator, request =>
+            price(ctx, request).digest === previous.digest)
           const member = ctx.flows.status(run.id).nodes.find(node => node.nodeId === nodeId)
           task = member?.genTaskId ? ctx.genTasks.get(member.genTaskId) : undefined
           if (!task) throw new HarnessError('无法确认生图任务。', 'HUA_TASK_SUBMISSION_UNKNOWN')
@@ -240,6 +245,7 @@ export function apply(ctx: Context): void {
         exec.concludeTurn()
         return Promise.resolve({ taskId: task.id, jobId, status: task.status, summary: summary(task) })
       } catch (error) {
+        if (error instanceof FlowError && error.code === 'HUA_FLOW_TARGET_INVALID') throw approvalExpired()
         const code = error instanceof HarnessError ? error.code : 'HUA_TASK_SUBMISSION_UNKNOWN'
         ctx.logger(name).warn('生图任务提交或关联失败', { code, taskId: task?.id })
         const reason = task ? `任务 ${task.id} 已创建，但未能关联后台作业` : '无法确认任务是否已创建'
