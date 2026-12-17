@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { expect, it } from 'vitest'
 import { definition, persona, personaVersion, presetId } from '../src/index.ts'
 import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
@@ -23,24 +25,27 @@ it('keeps the versioned identity static and inherits installed general tools', (
   expect(en.plugins.map(row => row.id)).toEqual(['persona', 'hua-domain'])
 })
 
-it('rejects a disabled spend gate and duplicate scope entries', () => {
+it('rejects a disabled domain plugin and duplicate scope entries', () => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
-  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('/spend')
+  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('@hua/facts')
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
 })
 
-it.each(['@hua/preset-general/spend', '@hua/agent-kit'])('rejects a separate huaSpendPolicy scope on %s at definition time', module => {
-  const plugins: PresetDefinition['plugins'] = generalConfig.plugins
-  const isolated = plugins.map(row => row.name === module
-    ? { ...row, isolate: { ...row.isolate, huaSpendPolicy: true as const } }
-    : row)
-  expect(() => definition({ ...generalConfig, plugins: isolated }, [])).toThrow(`${module} must inherit huaSpendPolicy`)
+it('denies spend tools when the profile approval service is absent', async () => {
+  const { ctx, open, create } = await host({ missing: 'approval' })
+  const agent = await open('without-approval')
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: 'generate_image', callId: ToolCallId('without-approval'),
+    arguments: { nodeId: 'node-1' }, signal: new AbortController().signal,
+  })
+  expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(create).not.toHaveBeenCalled()
 })
 
-it.each(['approval', 'storyAssets'] as const)('fails binding when %s is absent', async missing => {
-  const { ctx, open } = await host({ missing })
-  expect((await ctx.agentPresets.resolve()).broken).toContain(missing)
-  await expect(open('broken')).rejects.toThrow(missing)
+it('fails binding when storyAssets is absent', async () => {
+  const { ctx, open } = await host({ missing: 'storyAssets' })
+  expect((await ctx.agentPresets.resolve()).broken).toContain('storyAssets')
+  await expect(open('broken')).rejects.toThrow('storyAssets')
 })
 
 it('isolates tools and services across switches and intersects Agent restrictions', async () => {
@@ -53,10 +58,10 @@ it('isolates tools and services across switches and intersects Agent restriction
     'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'generate_image', 'media_view', 'todo_write',
   ])
   expect(ctx.tools.getAll()).toEqual([])
-  expect(ctx.get('huaTools')).toBeUndefined()
-  expect(ctx.get('huaSpendPolicy')).toBeUndefined()
+  expect(ctx.get('huaTools')).toBeDefined()
+  expect(ctx.get('huaSpendPolicy')).toBeDefined()
   expect(ctx.agentPresets.inspectCompositions(agent.ctx)[0]?.leakedServices).toEqual([])
-  expect(ctx.agentPresets.serviceFor(agent, 'huaTools')?.get('generate_image', agent)?.sideEffect).toBe('spend')
+  expect(ctx.huaTools.get('generate_image', agent)?.sideEffect).toBe('spend')
   expect((await ctx.systemPrompt.assemble(assembleContextFor(agent))).sections.map(row => row.text)).toContain(persona)
   await ctx.agentPresets.select(agent, 'standard')
   expect(tools()).toEqual(['todo_write'])

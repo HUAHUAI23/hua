@@ -1,6 +1,6 @@
 /** 外部输入中实体 id 的校验 schema：只接受小写 UUIDv7，输出品牌类型。 */
 
-import { brandString } from '@deepseek-ai/dsh-brand'
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import {
   UUID_V7_PATTERN,
   type CanvasId,
@@ -19,6 +19,8 @@ const uuidv7 = z.string().regex(UUID_V7_PATTERN, 'Expected a lowercase UUIDv7')
 
 /** 画布 id。 */
 export const CanvasIdSchema = uuidv7.transform(value => brandString<CanvasId>(value))
+/** DOC 的文档 id，供文档引用和镜头身份共用。 */
+export const DocumentIdSchema = uuidv7.transform(value => brandString<Branded<'HuaDocumentId'>>(value))
 /** 节点 id。 */
 export const NodeIdSchema = uuidv7.transform(value => brandString<NodeId>(value))
 /** 边 id。 */

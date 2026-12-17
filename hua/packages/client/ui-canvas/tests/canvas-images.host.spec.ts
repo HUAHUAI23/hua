@@ -9,7 +9,9 @@ import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } fr
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 
 type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
-import { newCanvasId, newConnectionId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import type { ModelKey } from '@hua/contracts'
+import { z } from 'zod'
 import {
   GOOGLE_GENAI_MODEL_SPECS,
   volcengineSeedance20MiniSpec,
@@ -1930,5 +1932,245 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     await host.cancelRun({ runId: handle.id })
     expect(cancelSpy).toHaveBeenCalledWith(handle.id)
+  })
+
+  it('exposes ModelSpec.capabilities in generationModels and persists connectEdge/disconnectEdge ops for media, continuation, and reference edges', async () => {
+    const ctx = new Context()
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(() => { cleanup() })
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    ctx.provide('huaDb', database)
+    ctx.provide('remoteAccess', { verify: () => true } as never)
+    ctx.provide('typert', { register: () => () => {} } as never)
+    ctx.provide('typertGateway', { register: () => () => {} } as never)
+    ctx.provide('mediaStore', { get: () => undefined, urlFor: () => '' } as never)
+    ctx.provide('genTasks', { get: () => undefined, list: () => [] } as never)
+    ctx.provide('connections', {
+      sourceFor: () => 'byok',
+      selector: { candidates: () => [] },
+    } as never)
+    ctx.provide('generation', {
+      models: {
+        list: (kind?: string) => (kind === 'image' ? [volcengineSeedream55Spec] : [volcengineSeedance25Spec]),
+        get: (key: string) => (key === volcengineSeedream55Spec.key ? volcengineSeedream55Spec : volcengineSeedance25Spec),
+      },
+    } as never)
+
+    await ctx.plugin(canvasYjs)
+    const host = new CanvasImages(ctx)
+
+    const models = host.generationModels()
+    const seedance = models.find(item => item.key === volcengineSeedance25Spec.key)
+    expect(seedance?.capabilities).toEqual(volcengineSeedance25Spec.capabilities)
+
+    const { id: canvasId } = ctx.canvas.create({ title: 'Connections test' })
+    const created = ctx.canvas.apply(canvasId, [
+      { op: 'add_node', tempId: 'img', node: { nodeType: 'image_generation', title: 'Frame A', prompt: 'sunset' }, frame: { position: { x: 0, y: 0 } } },
+      { op: 'add_node', tempId: 'vid1', node: { nodeType: 'video_generation', title: 'Shot 1', prompt: 'pan' }, frame: { position: { x: 360, y: 0 } } },
+      { op: 'add_node', tempId: 'vid2', node: { nodeType: 'video_generation', title: 'Shot 2', prompt: 'zoom' }, frame: { position: { x: 740, y: 0 } } },
+      { op: 'add_node', tempId: 'txt', node: { nodeType: 'text', title: 'Note', text: 'Ref mood' }, frame: { position: { x: 0, y: 260 } } },
+    ], { author: 'person', clientId: 'local' })
+
+    const imgId = created.created.img!
+    const vid1Id = created.created.vid1!
+    const vid2Id = created.created.vid2!
+    const txtId = created.created.txt!
+
+    host.connectEdge({ canvasId, edge: { kind: 'media', source: imgId, target: vid1Id, targetSlot: 'firstFrame' } })
+    host.connectEdge({ canvasId, edge: { kind: 'continuation', source: vid1Id, target: vid2Id } })
+    host.connectEdge({ canvasId, edge: { kind: 'reference', source: txtId, target: vid1Id } })
+
+    const afterConnect = ctx.canvas.read(canvasId)
+    const mediaEdge = afterConnect.edges.find(edge => edge.kind === 'media')
+    const contEdge = afterConnect.edges.find(edge => edge.kind === 'continuation')
+    const refEdge = afterConnect.edges.find(edge => edge.kind === 'reference')
+    expect(mediaEdge).toBeDefined()
+    expect(contEdge).toBeDefined()
+    expect(refEdge).toBeDefined()
+    const vid1 = afterConnect.nodes.find(node => node.id === vid1Id)
+    expect(vid1?.data.nodeType === 'video_generation' ? vid1.data.mediaSlots.firstFrame?.length : 0).toBe(1)
+
+    host.disconnectEdge({ canvasId, edgeId: mediaEdge!.id })
+    host.disconnectEdge({ canvasId, edgeId: contEdge!.id })
+    host.disconnectEdge({ canvasId, edgeId: refEdge!.id })
+
+    const afterDisconnect = ctx.canvas.read(canvasId)
+    expect(afterDisconnect.edges).toHaveLength(0)
+    const vid1After = afterDisconnect.nodes.find(node => node.id === vid1Id)
+    expect(vid1After?.data.nodeType === 'video_generation' ? (vid1After.data.mediaSlots.firstFrame?.length ?? 0) : -1).toBe(0)
+  })
+
+  it('projects stale freshness in nodeRunStates/followRuns, observes canvas, and executes runDownstream in topological order', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const canvasId = newCanvasId()
+    const nodeA = newNodeId()
+    const nodeB = newNodeId()
+    const nodeC = newNodeId()
+    const modelKey = 'volcengine:seedance-2.5' as ModelKey
+    const makeNode = (id: ReturnType<typeof newNodeId>, title: string) => ({
+      id,
+      createdBy: 'person' as const,
+      frame: { position: { x: 0, y: 0 }, size: { width: 280, height: 240 } },
+      data: {
+        nodeType: 'video_generation' as const,
+        title,
+        prompt: 'rainy neon street',
+        model: modelKey,
+        params: {},
+        mediaSlots: {},
+        mediaView: { versions: [] },
+      },
+    })
+    let currentEdges: Array<{ id: ReturnType<typeof newEdgeId>; source: ReturnType<typeof newNodeId>; target: ReturnType<typeof newNodeId>; kind: 'continuation' }> = [
+      { id: newEdgeId(), source: nodeA, target: nodeB, kind: 'continuation' },
+      { id: newEdgeId(), source: nodeB, target: nodeC, kind: 'continuation' },
+    ]
+    const currentNodes = [makeNode(nodeA, 'Shot A'), makeNode(nodeB, 'Shot B'), makeNode(nodeC, 'Shot C')]
+
+    let runSeq = 0
+    const startedTargets: ReturnType<typeof newNodeId>[] = []
+    const states = new Map<ReturnType<typeof newNodeId>, NodeRunState>()
+    const observeSpy = vi.fn()
+    const now = 1_700_000_000_000
+
+    const run = vi.fn((_cid: typeof canvasId, target: { readonly nodeId?: ReturnType<typeof newNodeId> }, origin: { readonly author: 'person'; readonly clientId?: string }) => {
+      const id = newFlowRunId()
+      const targetId = target.nodeId!
+      runSeq += 1
+      startedTargets.push(targetId)
+      const createdAt = now + runSeq * 10
+      const state: NodeRunState = {
+        runId: id,
+        nodeId: targetId,
+        status: 'running',
+        stale: false,
+        createdAt,
+        updatedAt: createdAt,
+        startedAt: createdAt,
+      }
+      states.set(targetId, state)
+      return { id, canvasId, target: { nodeId: targetId }, origin, status: 'running' as const, createdAt, updatedAt: createdAt }
+    })
+
+    // Seed nodeB as succeeded + stale to verify nodeRunStates projection.
+    const prevRunId = newFlowRunId()
+    states.set(nodeB, {
+      runId: prevRunId,
+      nodeId: nodeB,
+      status: 'succeeded',
+      stale: true,
+      createdAt: now,
+      updatedAt: now,
+      settledAt: now,
+    })
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('genTasks', { get: () => undefined } as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('connections', {} as never)
+    ctx.provide('canvas', {
+      get: (id: typeof canvasId) => ({ id, title: 'Downstream test', createdAt: 0, updatedAt: 0 }),
+      read: () => ({ id: canvasId, seq: 1, nodes: currentNodes, edges: currentEdges }),
+      apply: () => ({ seq: 2, created: {} }),
+    } as never)
+    ctx.provide('generation', {
+      models: {
+        list: () => [],
+        get: () => ({ key: modelKey, paramsSchema: z.object({ prompt: z.string() }) }),
+      },
+    } as never)
+    ctx.provide('flows', {
+      observe: observeSpy,
+      run,
+      cancel: async () => {},
+      status: () => { throw new Error('unused') },
+      nodeState: (_cid: typeof canvasId, nid: ReturnType<typeof newNodeId>) => states.get(nid),
+      effectiveOutput: () => undefined,
+      selectOutput: () => {},
+    } as never)
+
+    const host = new CanvasImages(ctx)
+
+    // 1. nodeRunStates projects stale: true.
+    const snapshotStates = host.nodeRunStates({ canvasId })
+    expect(snapshotStates.find(item => item.nodeId === nodeB)?.stale).toBe(true)
+
+    // 2. followRuns calls flows.observe(canvasId) and streams stale updates.
+    const ac = new AbortController()
+    const streamed: Array<{ readonly nodeId: ReturnType<typeof newNodeId>; readonly stale?: boolean }> = []
+    const reader = (async () => {
+      for await (const update of host.followRuns({ canvasId }, ac.signal)) {
+        streamed.push({ nodeId: update.nodeId, ...(update.stale !== undefined ? { stale: update.stale } : {}) })
+        ac.abort()
+      }
+    })()
+    await Promise.resolve()
+    expect(observeSpy).toHaveBeenCalledWith(canvasId)
+
+    const updatedState: NodeRunState = { ...states.get(nodeB)!, stale: false, updatedAt: now + 5 }
+    states.set(nodeB, updatedState)
+    ctx.emit('hua/canvas/run-state', {
+      id: prevRunId,
+      canvasId,
+      target: { nodeId: nodeB },
+      origin: { author: 'person', clientId: 'local' },
+      status: 'succeeded',
+      createdAt: now,
+      updatedAt: now + 5,
+      settledAt: now,
+      nodes: [updatedState],
+    })
+    await reader
+    expect(streamed).toEqual([{ nodeId: nodeB, stale: false }])
+
+    // 3. runDownstream runs A -> B -> C sequentially as each upstream settles as succeeded.
+    const firstHandle = host.runDownstream({ canvasId, nodeId: nodeA })
+    expect(firstHandle.id).toBeTruthy()
+    expect(startedTargets).toEqual([nodeA])
+
+    const settle = (targetId: ReturnType<typeof newNodeId>, status: 'succeeded' | 'failed') => {
+      const current = states.get(targetId)!
+      const settledAt = current.updatedAt + 1
+      const next: NodeRunState = { ...current, status, stale: false, updatedAt: settledAt, settledAt }
+      states.set(targetId, next)
+      ctx.emit('hua/canvas/run-state', {
+        id: current.runId,
+        canvasId,
+        target: { nodeId: targetId },
+        origin: { author: 'person', clientId: 'local' },
+        status,
+        createdAt: current.createdAt,
+        updatedAt: settledAt,
+        settledAt,
+        nodes: [next],
+      })
+    }
+
+    settle(nodeA, 'succeeded')
+    expect(startedTargets).toEqual([nodeA, nodeB])
+
+    settle(nodeB, 'succeeded')
+    expect(startedTargets).toEqual([nodeA, nodeB, nodeC])
+
+    settle(nodeC, 'succeeded')
+    expect(startedTargets).toEqual([nodeA, nodeB, nodeC])
+
+    // 4. Failure at nodeA stops nodeB and nodeC from starting.
+    startedTargets.length = 0
+    host.runDownstream({ canvasId, nodeId: nodeA })
+    expect(startedTargets).toEqual([nodeA])
+    settle(nodeA, 'failed')
+    expect(startedTargets).toEqual([nodeA])
+
+    // 5. Cycle in downstream subgraph rejects with HUA_FLOW_CYCLE_DETECTED.
+    currentEdges = [
+      ...currentEdges,
+      { id: newEdgeId(), source: nodeC, target: nodeA, kind: 'continuation' },
+    ]
+    expect(() => host.runDownstream({ canvasId, nodeId: nodeA })).toThrow(/HUA_FLOW_CYCLE_DETECTED/)
   })
 })

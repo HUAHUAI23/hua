@@ -21,6 +21,7 @@ export interface NodeRunOverlayProps {
   readonly t: CanvasTranslate
   readonly flows?: CanvasFlowActions | undefined
   readonly runStateSync?: RunStateSyncStatus | undefined
+  readonly hasDownstream?: boolean | undefined
 }
 
 const DEFAULT_STAGE_PROGRESS: Readonly<Record<'queued' | 'submitting' | 'running' | 'downloading' | 'cancelling', number>> = {
@@ -96,8 +97,10 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   t,
   flows,
   runStateSync = 'ready',
+  hasDownstream = false,
 }: NodeRunOverlayProps) {
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmMode, setConfirmMode] = useState<'single' | 'downstream'>('single')
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState<string | undefined>(undefined)
 
@@ -106,8 +109,9 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   useEffect(() => {
     setConfirmOpen(false)
+    setConfirmMode('single')
     setRetryError(undefined)
-  }, [nodeId, runtime?.runId, runtime?.status])
+  }, [nodeId, runtime?.runId, runtime?.status, runtime?.stale])
 
   useEffect(() => {
     if (!confirmOpen) return
@@ -118,9 +122,11 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     return () => { window.removeEventListener('keydown', onKeyDown) }
   }, [confirmOpen])
 
-  if (!displayStatus || !runtime) return null
+  const active = displayStatus !== undefined && isActiveDisplayStatus(displayStatus)
+  const isStale = Boolean(runtime?.stale) && !active
 
-  const active = isActiveDisplayStatus(displayStatus)
+  if ((!displayStatus && !isStale) || !runtime) return null
+
   const canRetry = Boolean(flows) && runStateSync === 'ready' && !retrying
   const progressValue = active
     ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
@@ -129,10 +135,10 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   const isDownloadFailure = displayStatus === 'failed' && runtime.errorCode === 'HUA_TASK_DOWNLOAD_FAILED'
   const isSaveFailure = displayStatus === 'failed' && runtime.errorCode === 'HUA_FLOW_STORAGE_FAILED'
 
-  const triggerRetry = async (confirmUnknownFirst: boolean): Promise<void> => {
+  const triggerRetry = async (confirmUnknownFirst: boolean, mode: 'single' | 'downstream' = 'single'): Promise<void> => {
     if (!flows || retrying) return
     setRetryError(undefined)
-    if (isDownloadFailure) {
+    if (mode === 'single' && isDownloadFailure) {
       if (!flows.retryDownload) {
         setRetryError(localizeGenerationError('HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE', t, isVideo))
         return
@@ -150,7 +156,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
       }
       return
     }
-    if (isSaveFailure) {
+    if (mode === 'single' && isSaveFailure) {
       if (!flows.retrySave) {
         setRetryError(localizeGenerationError('HUA_FLOW_STORAGE_FAILED', t, isVideo))
         return
@@ -176,7 +182,11 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
           ...(runtime.runId !== undefined ? { runId: runtime.runId } : {}),
         })
       }
-      await flows.run({ nodeId })
+      if (mode === 'downstream' && flows.runDownstream) {
+        await flows.runDownstream({ nodeId })
+      } else {
+        await flows.run({ nodeId })
+      }
     } catch (error) {
       setRetryError(localizeGenerationError(error, t, isVideo))
     } finally {
@@ -188,16 +198,28 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     event.stopPropagation()
     if (!canRetry) return
     if (displayStatus === 'unknown' && !runtime.unknownConfirmed) {
+      setConfirmMode('single')
       setConfirmOpen(true)
       return
     }
-    void triggerRetry(false)
+    void triggerRetry(false, 'single')
+  }
+
+  const handleRerunDownstreamClick = (event: React.MouseEvent<HTMLButtonElement>): void => {
+    event.stopPropagation()
+    if (!canRetry || !flows?.runDownstream) return
+    if (displayStatus === 'unknown' && !runtime.unknownConfirmed) {
+      setConfirmMode('downstream')
+      setConfirmOpen(true)
+      return
+    }
+    void triggerRetry(false, 'downstream')
   }
 
   const handleConfirmUnknownRetry = (event: React.MouseEvent<HTMLButtonElement>): void => {
     event.stopPropagation()
     setConfirmOpen(false)
-    void triggerRetry(true)
+    void triggerRetry(true, confirmMode)
   }
 
   const errorSummary = retryError
@@ -209,7 +231,10 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     ? localizeGenerationError(runtime.errorCode, t, isVideo)
     : t('skippedDetail')
 
-  const showStatusBar = displayStatus !== 'succeeded'
+  const staleSummary = retryError ?? t('staleUpstreamUpdated')
+  const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded'
+  const showStatusBadge = displayStatus !== undefined && !(isStale && displayStatus === 'succeeded')
+  const showDownstreamButton = hasDownstream && flows !== undefined && 'runDownstream' in flows
 
   const unknownDialog = confirmOpen && displayStatus === 'unknown' ? (
     <div
@@ -266,131 +291,190 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
         data-node-run-badge="true"
         data-testid="node-run-badge"
         data-run-status={displayStatus}
+        data-stale={isStale ? 'true' : undefined}
       >
-        <span className={css.runBadge} data-run-status={displayStatus}>
+        {showStatusBadge && (
+          <span className={css.runBadge} data-run-status={displayStatus}>
+            <span
+              className={active ? css.runBadgeSpinner : css.runBadgeDot}
+              data-run-status={displayStatus}
+              aria-hidden="true"
+            />
+            <span>{badgeLabel(displayStatus, t)}</span>
+          </span>
+        )}
+        {isStale && (
           <span
-            className={active ? css.runBadgeSpinner : css.runBadgeDot}
-            data-run-status={displayStatus}
-            aria-hidden="true"
-          />
-          <span>{badgeLabel(displayStatus, t)}</span>
-        </span>
+            className={css.staleBadge}
+            role="status"
+            data-testid="node-stale-badge"
+            data-stale="true"
+            title={t('staleUpstreamUpdated')}
+          >
+            <span className={css.staleBadgeDot} aria-hidden="true" />
+            <span>{t('staleBadge')}</span>
+          </span>
+        )}
       </div>
 
-      {showStatusBar && (
-        <div
-          className={css.runStatusBar}
-          role={displayStatus === 'failed' || displayStatus === 'unknown' ? 'alert' : 'status'}
-          data-node-run-bar="true"
-          data-testid="node-run-bar"
-          data-run-status={displayStatus}
-          onClick={event => { event.stopPropagation() }}
-        >
-          {active && progressValue !== undefined && (
-            <div className={css.runProgressRow}>
-              <div className={css.runProgressMeta}>
-                <span className={css.runBarText}>{badgeLabel(displayStatus, t)}</span>
-                {runtime.progress !== undefined && (
-                  <span className={css.runProgressPercent} data-testid="node-run-progress-percent">
-                    {progressValue}%
+      {(showStatusBar || isStale) && (
+        <div className={css.runOverlayStack}>
+          {showStatusBar && (
+            <div
+              className={css.runStatusBar}
+              role={displayStatus === 'failed' || displayStatus === 'unknown' ? 'alert' : 'status'}
+              data-node-run-bar="true"
+              data-testid="node-run-bar"
+              data-run-status={displayStatus}
+              onClick={event => { event.stopPropagation() }}
+            >
+              {active && progressValue !== undefined && (
+                <div className={css.runProgressRow}>
+                  <div className={css.runProgressMeta}>
+                    <span className={css.runBarText}>{badgeLabel(displayStatus, t)}</span>
+                    {runtime.progress !== undefined && (
+                      <span className={css.runProgressPercent} data-testid="node-run-progress-percent">
+                        {progressValue}%
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={css.runProgressTrack}
+                    role="progressbar"
+                    aria-label={badgeLabel(displayStatus, t)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={progressValue}
+                    data-testid="node-run-progress"
+                  >
+                    <div
+                      className={css.runProgressFill}
+                      data-run-status={displayStatus}
+                      data-indeterminate={runtime.progress === undefined ? 'true' : 'false'}
+                      style={{ width: `${progressValue}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {displayStatus === 'failed' && (
+                <div className={css.runBarRow}>
+                  <span className={css.runBarText} data-testid="node-run-error-summary" title={errorSummary}>
+                    {errorSummary}
                   </span>
-                )}
-              </div>
-              <div
-                className={css.runProgressTrack}
-                role="progressbar"
-                aria-label={badgeLabel(displayStatus, t)}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={progressValue}
-                data-testid="node-run-progress"
-              >
-                <div
-                  className={css.runProgressFill}
-                  data-run-status={displayStatus}
-                  data-indeterminate={runtime.progress === undefined ? 'true' : 'false'}
-                  style={{ width: `${progressValue}%` }}
-                />
-              </div>
-            </div>
-          )}
+                  {flows && (
+                    <button
+                      type="button"
+                      className={css.runBarAction}
+                      data-testid="node-run-retry-button"
+                      data-action="retry-run"
+                      disabled={!canRetry}
+                      onClick={handleRetryClick}
+                    >
+                      {t('retryRun')}
+                    </button>
+                  )}
+                </div>
+              )}
 
-          {displayStatus === 'failed' && (
-            <div className={css.runBarRow}>
-              <span className={css.runBarText} data-testid="node-run-error-summary" title={errorSummary}>
-                {errorSummary}
-              </span>
-              {flows && (
-                <button
-                  type="button"
-                  className={css.runBarAction}
-                  data-testid="node-run-retry-button"
-                  data-action="retry-run"
-                  disabled={!canRetry}
-                  onClick={handleRetryClick}
-                >
-                  {t('retryRun')}
-                </button>
+              {displayStatus === 'skipped' && (
+                <div className={css.runBarRow}>
+                  <span className={css.runBarText} data-testid="node-run-skipped-summary" title={skippedSummary}>
+                    {skippedSummary}
+                  </span>
+                  {flows && (
+                    <button
+                      type="button"
+                      className={css.runBarAction}
+                      data-testid="node-run-retry-button"
+                      data-action="retry-run"
+                      disabled={!canRetry}
+                      onClick={handleRetryClick}
+                    >
+                      {t('retryRun')}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {displayStatus === 'cancelled' && (
+                <div className={css.runBarRow}>
+                  <span className={css.runBarText} data-testid="node-run-cancelled-summary">
+                    {retryError ?? t('cancelled')}
+                  </span>
+                  {flows && (
+                    <button
+                      type="button"
+                      className={css.runBarAction}
+                      data-testid="node-run-retry-button"
+                      data-action="retry-run"
+                      disabled={!canRetry}
+                      onClick={handleRetryClick}
+                    >
+                      {t('retryRun')}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {displayStatus === 'unknown' && (
+                <div className={css.runBarRow}>
+                  <span className={css.runBarText} data-testid="node-run-unknown-summary" title={retryError ?? t('unknownConfirmBody')}>
+                    {retryError ?? t('unknownConfirmBody')}
+                  </span>
+                  {flows && (
+                    <button
+                      type="button"
+                      className={css.runBarAction}
+                      data-testid="node-run-unknown-retry-button"
+                      data-action="open-unknown-confirm"
+                      disabled={!canRetry}
+                      onClick={handleRetryClick}
+                    >
+                      {t('retryRun')}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
 
-          {displayStatus === 'skipped' && (
-            <div className={css.runBarRow}>
-              <span className={css.runBarText} data-testid="node-run-skipped-summary" title={skippedSummary}>
-                {skippedSummary}
+          {isStale && (
+            <div
+              className={css.staleStatusBar}
+              role="status"
+              data-node-stale-bar="true"
+              data-testid="node-stale-bar"
+              onClick={event => { event.stopPropagation() }}
+            >
+              <span className={css.staleReason} data-testid="node-stale-reason" title={staleSummary}>
+                {staleSummary}
               </span>
               {flows && (
-                <button
-                  type="button"
-                  className={css.runBarAction}
-                  data-testid="node-run-retry-button"
-                  data-action="retry-run"
-                  disabled={!canRetry}
-                  onClick={handleRetryClick}
-                >
-                  {t('retryRun')}
-                </button>
-              )}
-            </div>
-          )}
-
-          {displayStatus === 'cancelled' && (
-            <div className={css.runBarRow}>
-              <span className={css.runBarText} data-testid="node-run-cancelled-summary">
-                {retryError ?? t('cancelled')}
-              </span>
-              {flows && (
-                <button
-                  type="button"
-                  className={css.runBarAction}
-                  data-testid="node-run-retry-button"
-                  data-action="retry-run"
-                  disabled={!canRetry}
-                  onClick={handleRetryClick}
-                >
-                  {t('retryRun')}
-                </button>
-              )}
-            </div>
-          )}
-
-          {displayStatus === 'unknown' && (
-            <div className={css.runBarRow}>
-              <span className={css.runBarText} data-testid="node-run-unknown-summary" title={retryError ?? t('unknownConfirmBody')}>
-                {retryError ?? t('unknownConfirmBody')}
-              </span>
-              {flows && (
-                <button
-                  type="button"
-                  className={css.runBarAction}
-                  data-testid="node-run-unknown-retry-button"
-                  data-action="open-unknown-confirm"
-                  disabled={!canRetry}
-                  onClick={handleRetryClick}
-                >
-                  {t('retryRun')}
-                </button>
+                <div className={css.staleActions}>
+                  <button
+                    type="button"
+                    className={css.staleActionPrimary}
+                    data-testid="node-stale-rerun-button"
+                    data-action="rerun-node"
+                    disabled={!canRetry}
+                    onClick={handleRetryClick}
+                  >
+                    {t('rerunNode')}
+                  </button>
+                  {showDownstreamButton && (
+                    <button
+                      type="button"
+                      className={css.staleActionSecondary}
+                      data-testid="node-stale-rerun-downstream-button"
+                      data-action="rerun-downstream"
+                      disabled={!canRetry}
+                      onClick={handleRerunDownstreamClick}
+                    >
+                      {t('rerunDownstream')}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

@@ -24,11 +24,16 @@ import type { CanvasFlowActions, CanvasNodeRunStateUpdate } from '../src/types.t
 
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === 'undefined') {
-    globalThis.ResizeObserver = class ResizeObserver {
+    vi.stubGlobal('ResizeObserver', class ResizeObserver {
       observe(): void {}
       unobserve(): void {}
       disconnect(): void {}
-    }
+    })
+  }
+  if (typeof globalThis.DOMMatrixReadOnly === 'undefined') {
+    vi.stubGlobal('DOMMatrixReadOnly', class {
+      m22 = 1
+    })
   }
 })
 
