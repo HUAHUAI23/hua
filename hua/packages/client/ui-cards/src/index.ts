@@ -172,22 +172,22 @@ export class CardTasksRemote extends TypertRemoteService {
   }
 
   /**
-   * Grant session-scoped spend approval for one tool on the active Agent session.
-   * @param target - Session identifier and spend tool name confirmed by the user.
-   * @returns True when the Host policy recorded the session grant, otherwise false.
+   * Bind a session-scoped spend approval intent to an active pending spend request on the Host.
+   * @param target - Session identifier, active tool call ID, and spend tool name confirmed by the user.
+   * @returns True when the Host policy bound the intent to an active pending spend request, otherwise false.
    */
   @Remote('grantSessionApproval')
   grantSessionApproval(target: CardApprovalGrantTarget): boolean {
     const sessionId = target.sessionId.trim()
+    const callId = target.callId.trim()
     const toolName = target.toolName.trim()
-    if (!sessionId || !toolName) return false
+    if (!sessionId || !callId || !toolName) return false
     const policy = this.ctx.get('huaPolicy')
     const agents = this.ctx.get('agents')
     if (!policy || !agents) return false
     const agent = agents.get(brandString<SessionId>(sessionId))
     if (!agent) return false
-    policy.grant(agent.session, toolName)
-    return true
+    return policy.requestSessionGrant(agent.session, callId, toolName)
   }
 
   private projectMedia(mediaId: MediaObjectId): CardTaskMedia {

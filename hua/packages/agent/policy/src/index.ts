@@ -103,11 +103,24 @@ export interface HuaPolicy {
    */
   grant(session: Session, tool: string): void
   /**
+   * Bind a session-scoped approval intent to a currently active spend approval request.
+   * The session grant only takes effect after this exact pending request receives `allowed-once`
+   * and passes post-approval validation; cancelled, failed, or expired requests leave no grant.
+   * @param session - Session owning the active spend approval request.
+   * @param callId - Tool call ID of the active spend approval request.
+   * @param tool - Tool name expected to match the active spend approval request.
+   * @returns True if an active matching pending spend request accepted the intent.
+   */
+  requestSessionGrant(session: Session, callId: string, tool: string): boolean
+  /**
    * @param session - 撤销同类授权的会话实例。
    * @param tool - 恢复按自主度询问的工具名。
    */
   revoke(session: Session, tool: string): void
 }
+
+/** Durable user conclusion recorded on `hua/approval` result events. */
+export type HuaApprovalConclusion = ApprovalOutcome | 'allowed-session'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { huaPolicy: HuaPolicy }
@@ -125,7 +138,7 @@ declare module '@deepseek-ai/dsh-session/types' {
       estimate: CostEstimate
       quotaSource: 'byok' | 'cloud'
       budgetDecision: SpendDecision['kind']
-      userConclusion?: ApprovalOutcome
+      userConclusion?: HuaApprovalConclusion
     }
   }
   interface IgnorableSessionEventMap {
@@ -138,12 +151,19 @@ export const name = 'hua-policy'
 /** 用量服务不可用时不提供决策。 */
 export const inject = ['huaUsage', 'huaTools', 'approval']
 
+interface PendingSpendApproval {
+  readonly toolName: string
+  readonly signal: AbortSignal
+  sessionGrantRequested: boolean
+}
+
 /**
  * @param ctx - 提供会话用量的 Host 上下文。
  * @param config - Cordis 绑定的实时设置。
  */
 export function apply(ctx: Context, config: Config): void {
   const grants = new WeakMap<Session, Set<string>>()
+  const pendingRequests = new WeakMap<Session, Map<string, PendingSpendApproval>>()
   ctx.provide('huaPolicy', {
     evaluate(session, tool, estimate) {
       let usage: UsageSummary
@@ -158,6 +178,12 @@ export function apply(ctx: Context, config: Config): void {
       const tools = grants.get(session) ?? new Set<string>()
       tools.add(tool)
       grants.set(session, tools)
+    },
+    requestSessionGrant(session, callId, tool) {
+      const pending = pendingRequests.get(session)?.get(callId)
+      if (!pending || pending.toolName !== tool || pending.signal.aborted) return false
+      pending.sessionGrantRequested = true
+      return true
     },
     revoke(session, tool) {
       grants.get(session)?.delete(tool)
@@ -213,6 +239,14 @@ export function apply(ctx: Context, config: Config): void {
       const target = fields.target ? `，目标 ${fields.target}` : ''
       const model = fields.model ? `，模型 ${fields.model}` : ''
       const reason = `${exec.name}${target}${model}，估算 ${estimate.amount} ${estimate.currency}，额度来源：${details.quotaSource}。`
+      const pending: PendingSpendApproval = {
+        toolName: exec.name,
+        signal: exec.signal,
+        sessionGrantRequested: false,
+      }
+      const sessionPending = pendingRequests.get(agent.session) ?? new Map<string, PendingSpendApproval>()
+      sessionPending.set(exec.callId, pending)
+      pendingRequests.set(agent.session, sessionPending)
       let outcome: ApprovalOutcome
       try {
         outcome = await ctx.approval.request({
@@ -227,6 +261,10 @@ export function apply(ctx: Context, config: Config): void {
         ctx.logger(name).warn('Spend approval request failed', { tool: exec.name })
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'unavailable' }, { ignorable: true })
         return false
+      } finally {
+        if (sessionPending.get(exec.callId) === pending) {
+          sessionPending.delete(exec.callId)
+        }
       }
       if (outcome !== 'allowed-once') {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
@@ -262,8 +300,15 @@ export function apply(ctx: Context, config: Config): void {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
         return false
       }
+      const sessionGranted = pending.sessionGrantRequested && finalDecision.kind !== 'deny_budget'
+      if (sessionGranted) {
+        ctx.huaPolicy.grant(agent.session, exec.name)
+      }
       agent.session.append('hua/approval', {
-        ...fields, stage: 'result', budgetDecision: finalDecision.kind, userConclusion: outcome,
+        ...fields,
+        stage: 'result',
+        budgetDecision: finalDecision.kind,
+        userConclusion: sessionGranted ? 'allowed-session' : outcome,
       }, { ignorable: true })
       return finalDecision.kind === 'deny_budget' ? 'budget-exceeded' : true
     },

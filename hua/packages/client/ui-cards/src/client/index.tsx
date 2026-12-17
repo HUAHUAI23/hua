@@ -7,8 +7,9 @@ import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-media/client'
 import cardTasksRemote from '@hua/ui-cards/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -345,10 +346,27 @@ function registerCards(ctx: Context): void {
     key: 'hua-approval',
     locale: 'huaCards',
   }, HuaApprovalHistoryCard))
+  const lookupDurableApproval = (sessionId: string, callId: string) => {
+    const conversation = ctx.get('uiConversation')
+    if (!conversation) return undefined
+    try {
+      const chat = conversation.binding(sessionId as SessionId).target('chat').getSnapshot()
+      if (!chat) return undefined
+      for (const node of chat.nodes.values()) {
+        if (node.kind === 'hua-approval') {
+          const approvalNode = node as ChatNode<'hua-approval'>
+          if (approvalNode.data.callId === callId) return approvalNode.data
+        }
+      }
+    } catch (_error) {
+      // Session may not be bound to Conversation assembly yet; fall back to spend reason matching.
+    }
+    return undefined
+  }
   ctx.slots.inject('conversation.composer', () => ctx.slots.register({
     name: 'conversation.composer',
     priority: 0,
-    select: ({ pendingInteraction }: ComposerChainProps) => matchHuaSpendApproval(pendingInteraction),
+    select: ({ pendingInteraction }: ComposerChainProps) => matchHuaSpendApproval(pendingInteraction, lookupDurableApproval),
     locale: 'huaCards',
     inject: () => ({ actions }),
   }, SpendApprovalComposer))

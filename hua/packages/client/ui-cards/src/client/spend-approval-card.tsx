@@ -6,7 +6,6 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import type { CardApprovalGrantTarget } from '../types.ts'
 import {
   formatApprovalEstimate,
-  isKnownHuaSpendTool,
   parseSpendApprovalReason,
   type HuaApprovalChatData,
   type HuaApprovalStatus,
@@ -41,7 +40,13 @@ export interface MatchedSpendApproval {
 }
 
 /** Interactive status shown by {@link SpendApprovalCard}. */
-export type InteractiveApprovalStatus = 'pending' | 'approved-once' | 'approved-session' | 'rejected' | 'timed-out'
+export type InteractiveApprovalStatus =
+  | 'pending'
+  | 'approved-once'
+  | 'approved-session'
+  | 'rejected'
+  | 'timed-out'
+  | 'unavailable'
 
 /** Props for the standalone interactive spend approval card. */
 export interface SpendApprovalCardProps {
@@ -73,20 +78,24 @@ const ACTION_LABEL_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
 const HISTORY_STATUS_KEYS: Readonly<Record<HuaApprovalStatus, CanvasCardsLocaleKey>> = {
   pending: 'approvalStatusPending',
   'approved-once': 'approvalStatusApprovedOnce',
+  'approved-session': 'approvalStatusApprovedSession',
   'auto-allowed': 'approvalStatusAutoAllowed',
   rejected: 'approvalStatusRejected',
   'budget-exceeded': 'approvalStatusBudgetExceeded',
   'timed-out': 'approvalStatusTimedOut',
+  unavailable: 'approvalStatusUnavailable',
   cancelled: 'approvalStatusCancelled',
 }
 
 const HISTORY_NOTE_KEYS: Readonly<Record<HuaApprovalStatus, CanvasCardsLocaleKey>> = {
   pending: 'approvalNotePending',
   'approved-once': 'approvalNoteApprovedOnce',
+  'approved-session': 'approvalNoteApprovedSession',
   'auto-allowed': 'approvalNoteAutoAllowed',
   rejected: 'approvalNoteRejected',
   'budget-exceeded': 'approvalNoteBudgetExceeded',
   'timed-out': 'approvalNoteTimedOut',
+  unavailable: 'approvalNoteUnavailable',
   cancelled: 'approvalNoteCancelled',
 }
 
@@ -96,6 +105,7 @@ const INTERACTIVE_STATUS_KEYS: Readonly<Record<InteractiveApprovalStatus, Canvas
   'approved-session': 'approvalStatusApprovedSession',
   rejected: 'approvalStatusRejected',
   'timed-out': 'approvalStatusTimedOut',
+  unavailable: 'approvalStatusUnavailable',
 }
 
 function isPendingApprovalLike(value: unknown): value is PendingApprovalLike {
@@ -108,17 +118,27 @@ function isPendingApprovalLike(value: unknown): value is PendingApprovalLike {
     && typeof candidate.answer === 'function'
 }
 
+/** Optional lookup returning the current projected `hua-approval` record for one call. */
+export type HuaApprovalRecordLookup = (sessionId: string, callId: string) => HuaApprovalChatData | undefined
+
 /**
- * Match a harness `PendingApproval` when it represents a Hua spend approval request.
+ * Match a harness `PendingApproval` only when it correlates with an active Hua spend approval request.
+ * Unrelated approvals for the same tool name or already-settled calls delegate back to the default panel.
  * @param pendingInteraction - Active pending interaction from `conversation.composer`.
- * @returns Matched approval handle and any fields parsed from its reason, or null to delegate.
+ * @param lookupDurableApproval - Optional lookup for the session's projected `hua-approval` record.
+ * @returns Matched approval handle and parsed spend reason, or null to delegate.
  */
 export function matchHuaSpendApproval(
   pendingInteraction: ComposerChainProps['pendingInteraction'],
+  lookupDurableApproval?: HuaApprovalRecordLookup,
 ): MatchedSpendApproval | null {
   if (!isPendingApprovalLike(pendingInteraction)) return null
+  const callId = pendingInteraction.callId?.trim()
+  if (!callId) return null
   const parsedReason = parseSpendApprovalReason(pendingInteraction.reason)
-  if (!parsedReason && !isKnownHuaSpendTool(pendingInteraction.toolName)) return null
+  if (!parsedReason || parsedReason.action !== pendingInteraction.toolName) return null
+  const durable = lookupDurableApproval?.(pendingInteraction.sessionId, callId)
+  if (durable && durable.status !== 'pending') return null
   return { approval: pendingInteraction, parsedReason }
 }
 
@@ -137,6 +157,7 @@ function statusTone(status: HuaApprovalStatus | InteractiveApprovalStatus): stri
     case 'budget-exceeded':
       return css.approvalBadgeRejected ?? ''
     case 'timed-out':
+    case 'unavailable':
     case 'cancelled':
       return css.approvalBadgeTimeout ?? ''
     case 'pending':
@@ -239,7 +260,7 @@ function SpendApprovalFlow({
   const submit = useCallback((kind: ApprovalActionKind, send: () => Promise<void>): void => {
     if (waitingRef.current || !interactive) return
     if (!canAnswer()) {
-      setLocalStatus('timed-out')
+      setLocalStatus('unavailable')
       return
     }
     waitingRef.current = true
@@ -260,7 +281,7 @@ function SpendApprovalFlow({
       waitingRef.current = false
       setSubmitting(null)
       if (!canAnswer()) {
-        setLocalStatus('timed-out')
+        setLocalStatus('unavailable')
         return
       }
       setErrorMessage(t(kind === 'allow-session' ? 'approvalSessionGrantFailed' : 'approvalSubmitFailed'))
@@ -315,6 +336,9 @@ function SpendApprovalFlow({
       {effectiveStatus === 'timed-out' && (
         <p role="status" className={css.approvalNote}>{t('approvalNoteTimedOut')}</p>
       )}
+      {effectiveStatus === 'unavailable' && (
+        <p role="status" className={css.approvalNote}>{t('approvalNoteUnavailable')}</p>
+      )}
       <footer className={css.approvalActions}>
         <button
           type="button"
@@ -365,7 +389,9 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
     for (const node of snapshot.nodes.values()) {
       if (node.kind === 'hua-approval') {
         const approvalNode = node as ChatNode<'hua-approval'>
-        if (approvalNode.data.callId === approval.callId) return approvalNode.data
+        if (approvalNode.data.callId === approval.callId && approvalNode.data.status === 'pending') {
+          return approvalNode.data
+        }
       }
     }
     return undefined
@@ -381,8 +407,13 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
   const onAllowOnce = useCallback(() => approval.answer('allowed-once'), [approval])
   const onReject = useCallback(() => approval.answer('rejected'), [approval])
   const onAllowSession = useCallback(async () => {
+    const callId = approval.callId?.trim()
+    if (!callId) {
+      throw new Error('Missing callId for session spend approval')
+    }
     const granted = await actions.grantSessionApproval({
       sessionId: approval.sessionId,
+      callId,
       toolName: approval.toolName,
     })
     if (!granted) {

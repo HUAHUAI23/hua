@@ -304,3 +304,62 @@ it('rechecks current session usage after approval and audits the final budget de
     },
   ])
 })
+
+it('binds session grant to the active pending spend request and commits allowed-session only on acceptance', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy)
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+
+  // Without an active pending spend request, requesting a session grant is rejected.
+  expect(ctx.huaPolicy.requestSessionGrant(agent.session, 'missing-call', image)).toBe(false)
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+
+  // Case 1: session grant requested, then approval cancelled before answer -> must NOT leave a grant.
+  const cancelController = new AbortController()
+  const cancelCallId = ToolCallId('session-grant-cancelled')
+  const approvalSpy = vi.spyOn(ctx.approval, 'request').mockImplementationOnce(async (req) => {
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, 'wrong_tool')).toBe(false)
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(true)
+    cancelController.abort(new Error('user cancelled'))
+    return 'cancelled'
+  })
+  const cancelledResult = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: cancelCallId, arguments: {}, signal: cancelController.signal,
+  })
+  expect(cancelledResult.isError).toBe(true)
+  expect(execute).not.toHaveBeenCalled()
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  expect(ctx.huaPolicy.requestSessionGrant(agent.session, cancelCallId, image)).toBe(false)
+
+  // Case 2: session grant requested, then approval accepted -> grants session and audits allowed-session.
+  const acceptedCallId = ToolCallId('session-grant-accepted')
+  approvalSpy.mockImplementationOnce(async (req) => {
+    expect(ctx.huaPolicy.requestSessionGrant(agent.session, req.callId!, image)).toBe(true)
+    return 'allowed-once'
+  })
+  const acceptedResult = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: acceptedCallId, arguments: {}, signal: new AbortController().signal,
+  })
+  expect(acceptedResult.isError).toBe(false)
+  expect(execute).toHaveBeenCalledOnce()
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('allow')
+  expect(ctx.huaPolicy.requestSessionGrant(agent.session, acceptedCallId, image)).toBe(false)
+
+  const approvalEvents = (await agent.session.readEvents())
+    .filter(event => event.type === 'hua/approval')
+    .map(event => event.data)
+  expect(approvalEvents.filter(event => event.callId === cancelCallId && event.stage === 'result')).toEqual([
+    expect.objectContaining({ callId: cancelCallId, stage: 'result', userConclusion: 'cancelled' }),
+  ])
+  expect(approvalEvents.filter(event => event.callId === acceptedCallId && event.stage === 'result')).toEqual([
+    expect.objectContaining({ callId: acceptedCallId, stage: 'result', userConclusion: 'allowed-session' }),
+  ])
+})

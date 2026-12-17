@@ -106,10 +106,12 @@ describe('approval-definition parsers', () => {
       budgetDecision: 'require_approval' as const,
     }
     expect(deriveApprovalStatus({ ...base, stage: 'request' }, false)).toBe('pending')
-    expect(deriveApprovalStatus({ ...base, stage: 'request' }, true)).toBe('timed-out')
+    expect(deriveApprovalStatus({ ...base, stage: 'request' }, true)).toBe('unavailable')
     expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'allowed-once' }, true)).toBe('approved-once')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'allowed-session' }, true)).toBe('approved-session')
     expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'rejected' }, true)).toBe('rejected')
-    expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'unavailable' }, true)).toBe('timed-out')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'timed-out' }, true)).toBe('timed-out')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'unavailable' }, true)).toBe('unavailable')
     expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'cancelled' }, true)).toBe('cancelled')
     expect(deriveApprovalStatus({ ...base, stage: 'result', budgetDecision: 'allow' }, true)).toBe('auto-allowed')
     expect(deriveApprovalStatus({ ...base, stage: 'result', budgetDecision: 'deny_budget' }, true)).toBe('budget-exceeded')
@@ -141,7 +143,32 @@ describe('approval-definition parsers', () => {
       answer: vi.fn(async () => {}),
     }
     expect(matchHuaSpendApproval(shellPending as never)).toBeNull()
-    expect(matchHuaSpendApproval(null)).toBeNull()
+
+    // Non-spend approval for the same spend tool name and callId must delegate back to default panel.
+    const sameToolOtherAsk: PendingApprovalLike = {
+      kind: 'approval',
+      key: 'approval:3',
+      sessionId: 'sess-1',
+      toolName: 'generate_image',
+      callId: 'call-1',
+      reason: 'Allow writing outside workspace?',
+      answerable: true,
+      answer: vi.fn(async () => {}),
+    }
+    expect(matchHuaSpendApproval(sameToolOtherAsk as never)).toBeNull()
+
+    // Already-settled durable Hua spend record for the same callId must not be taken over again.
+    expect(matchHuaSpendApproval(spendPending as never, () => ({
+      callId: 'call-1',
+      action: 'generate_image',
+      estimate: { amount: 0.25, currency: 'USD' },
+      quotaSource: 'byok',
+      budgetDecision: 'require_approval',
+      userConclusion: 'allowed-once',
+      status: 'approved-once',
+    }))).toBeNull()
+
+    expect(matchHuaSpendApproval(undefined)).toBeNull()
   })
 })
 
@@ -268,14 +295,39 @@ describe('SpendApprovalCard', () => {
     expect(view.container.querySelector('[data-approval-status="rejected"]')).toBeTruthy()
   })
 
-  it('renders timed-out state with disabled buttons and handles expired answerable state', async () => {
+  it('renders explicit timed-out state and marks expired answerable state as unavailable', async () => {
     const t = createLocale('zh')
+    const timedOutView = render(
+      <SpendApprovalCard
+        requestKey="approval:14-timeout"
+        callId="call-timeout"
+        action="generate_image"
+        target="节点 4"
+        model="Seedream 3.0"
+        estimate={{ amount: 0.12, currency: 'USD' }}
+        quotaSource="cloud"
+        status="timed-out"
+        canAnswer={() => false}
+        onAllowOnce={vi.fn(async () => {})}
+        onAllowSession={vi.fn(async () => {})}
+        onReject={vi.fn(async () => {})}
+        t={t}
+      />,
+    )
+    expect(timedOutView.container.querySelector('[data-approval-status="timed-out"]')).toBeTruthy()
+    expect(timedOutView.getByText(zh.approvalStatusTimedOut)).toBeTruthy()
+    expect(timedOutView.getByText(zh.approvalNoteTimedOut)).toBeTruthy()
+    for (const button of timedOutView.getAllByRole('button')) {
+      expect(button.hasAttribute('disabled')).toBe(true)
+    }
+    timedOutView.unmount()
+
     const onAllowOnce = vi.fn(async () => {})
     const answerable = false
     const view = render(
       <SpendApprovalCard
         requestKey="approval:14"
-        callId="call-timeout"
+        callId="call-unavailable"
         action="generate_image"
         target="节点 4"
         model="Seedream 3.0"
@@ -292,9 +344,9 @@ describe('SpendApprovalCard', () => {
       fireEvent.click(view.getByRole('button', { name: zh.approvalAllowOnce }))
     })
     expect(onAllowOnce).not.toHaveBeenCalled()
-    expect(view.container.querySelector('[data-approval-status="timed-out"]')).toBeTruthy()
-    expect(view.getByText(zh.approvalStatusTimedOut)).toBeTruthy()
-    expect(view.getByText(zh.approvalNoteTimedOut)).toBeTruthy()
+    expect(view.container.querySelector('[data-approval-status="unavailable"]')).toBeTruthy()
+    expect(view.getByText(zh.approvalStatusUnavailable)).toBeTruthy()
+    expect(view.getByText(zh.approvalNoteUnavailable)).toBeTruthy()
     for (const button of view.getAllByRole('button')) {
       expect(button.hasAttribute('disabled')).toBe(true)
     }
@@ -305,10 +357,12 @@ describe('SpendApprovalHistoryView', () => {
   it.each([
     ['pending', en.approvalStatusPending, en.approvalNotePending],
     ['approved-once', en.approvalStatusApprovedOnce, en.approvalNoteApprovedOnce],
+    ['approved-session', en.approvalStatusApprovedSession, en.approvalNoteApprovedSession],
     ['auto-allowed', en.approvalStatusAutoAllowed, en.approvalNoteAutoAllowed],
     ['rejected', en.approvalStatusRejected, en.approvalNoteRejected],
     ['budget-exceeded', en.approvalStatusBudgetExceeded, en.approvalNoteBudgetExceeded],
     ['timed-out', en.approvalStatusTimedOut, en.approvalNoteTimedOut],
+    ['unavailable', en.approvalStatusUnavailable, en.approvalNoteUnavailable],
     ['cancelled', en.approvalStatusCancelled, en.approvalNoteCancelled],
   ] as const)('renders read-only %s conclusion state with no interactive buttons', (status, statusLabel, note) => {
     const t = createLocale('en')

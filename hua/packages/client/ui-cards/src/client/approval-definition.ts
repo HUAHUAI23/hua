@@ -13,7 +13,13 @@ export type SpendQuotaSource = 'byok' | 'cloud'
 export type SpendBudgetDecision = 'allow' | 'require_approval' | 'deny_budget'
 
 /** User interaction outcome recorded in `hua/approval` result events. */
-export type SpendUserConclusion = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable' | 'timed-out'
+export type SpendUserConclusion =
+  | 'allowed-once'
+  | 'allowed-session'
+  | 'rejected'
+  | 'cancelled'
+  | 'unavailable'
+  | 'timed-out'
 
 /** Cost estimate displayed on spend approval cards. */
 export interface SpendApprovalEstimate {
@@ -47,10 +53,12 @@ export interface ParsedSpendApprovalReason {
 export type HuaApprovalStatus =
   | 'pending'
   | 'approved-once'
+  | 'approved-session'
   | 'auto-allowed'
   | 'rejected'
   | 'budget-exceeded'
   | 'timed-out'
+  | 'unavailable'
   | 'cancelled'
 
 /** Final keyed Chat payload for one durable spend approval record. */
@@ -84,14 +92,6 @@ interface HuaApprovalState {
   readonly budgetDecision: SpendBudgetDecision
   readonly userConclusion?: SpendUserConclusion
 }
-
-const KNOWN_SPEND_TOOLS = new Set([
-  'generate_image',
-  'generate_video',
-  'flow_run',
-  'flow_run_group',
-  'chain_run',
-])
 
 const SPEND_REASON_PATTERN =
   /^([^，]+?)(?:，目标\s+(.+?))?(?:，模型\s+(.+?))?，估算\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+)，额度来源：(byok|cloud)。?$/
@@ -128,6 +128,7 @@ function parseUserConclusion(value: unknown): SpendUserConclusion | undefined | 
   if (value === undefined) return undefined
   if (
     value === 'allowed-once'
+    || value === 'allowed-session'
     || value === 'rejected'
     || value === 'cancelled'
     || value === 'unavailable'
@@ -168,15 +169,6 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
     budgetDecision,
     ...(userConclusion ? { userConclusion } : {}),
   }
-}
-
-/**
- * Check whether a tool name belongs to Hua's built-in spend tools.
- * @param toolName - Tool identifier from an approval request.
- * @returns True when the tool is a known Hua spend action.
- */
-export function isKnownHuaSpendTool(toolName: string): boolean {
-  return KNOWN_SPEND_TOOLS.has(toolName)
 }
 
 /**
@@ -232,10 +224,13 @@ function isTurnEnded(location: ConversationLocation): boolean {
  */
 export function deriveApprovalStatus(state: HuaApprovalState, turnEnded: boolean): HuaApprovalStatus {
   if (state.stage === 'request') {
-    return turnEnded ? 'timed-out' : 'pending'
+    return turnEnded ? 'unavailable' : 'pending'
   }
   if (state.budgetDecision === 'deny_budget') {
     return 'budget-exceeded'
+  }
+  if (state.userConclusion === 'allowed-session') {
+    return 'approved-session'
   }
   if (state.userConclusion === 'allowed-once') {
     return 'approved-once'
@@ -246,13 +241,16 @@ export function deriveApprovalStatus(state: HuaApprovalState, turnEnded: boolean
   if (state.userConclusion === 'cancelled') {
     return 'cancelled'
   }
-  if (state.userConclusion === 'unavailable' || state.userConclusion === 'timed-out') {
+  if (state.userConclusion === 'timed-out') {
     return 'timed-out'
+  }
+  if (state.userConclusion === 'unavailable') {
+    return 'unavailable'
   }
   if (state.budgetDecision === 'allow') {
     return 'auto-allowed'
   }
-  return 'timed-out'
+  return 'unavailable'
 }
 
 function projectApproval(
