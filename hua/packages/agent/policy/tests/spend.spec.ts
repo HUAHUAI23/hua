@@ -1,0 +1,121 @@
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import { assert, expect, it, vi } from 'vitest'
+import { recordings } from '../../../../evals/recordings.ts'
+import { Playback, replay } from '../../../../evals/run.ts'
+import { host, route } from '../../presets/tests/host.ts'
+
+async function imageHost(options?: Parameters<typeof host>[0]) {
+  const { ctx, open, create, attachJob } = await host(options)
+  const agent = await open('spend')
+  const { id: canvasId } = ctx.canvas.create({ title: '审批测试' })
+  ctx.canvas.bindSession(canvasId, agent.session.id)
+  const person = { author: 'person', clientId: 'test' } as const
+  const [model] = ctx.generation.models.list('image')
+  assert.isDefined(model)
+  const { created } = ctx.canvas.apply(canvasId, [{
+    op: 'add_node', tempId: 'image', node: {
+      nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: model.key,
+      params: { quality: 'high', size: '1024x1024' },
+    },
+  }], person)
+  const nodeId = created.image
+  assert.isDefined(nodeId)
+  const invoke = (id: string) => executeModelToolFixture(ctx, {
+    name: 'generate_image', agent, callId: ToolCallId(id), arguments: { nodeId }, signal: new AbortController().signal,
+  })
+  return { ctx, agent, create, attachJob, canvasId, nodeId, invoke, person }
+}
+
+it.each([
+  ['unanswered', 'HUA_SPEND_NOT_APPROVED'],
+  ['rejected', 'HUA_POLICY_APPROVAL_DENIED'],
+  ['over budget', 'HUA_POLICY_BUDGET_EXCEEDED'],
+  ['estimate failed', 'HUA_SPEND_NOT_APPROVED'],
+  ['no policy', 'HUA_SPEND_NOT_APPROVED'],
+] as const)('creates no image task with a valid node and %s', async (scenario, code) => {
+  const { ctx, agent, create, attachJob, nodeId } = await imageHost({
+    ...scenario === 'no policy' ? { missing: 'policy' } : {},
+    ...scenario === 'over budget' ? { sessionBudget: { USD: 0.1, CNY: 0 } } : {},
+  })
+  const request = vi.spyOn(ctx.approval, 'request')
+  if (scenario === 'rejected') agent.ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('rejected'))
+  if (scenario === 'estimate failed') vi.spyOn(ctx.generation, 'estimate').mockImplementation(() => {
+    throw new Error('private pricing failure')
+  })
+  const adapter = new Playback(recordings(nodeId, '', '').declined)
+  ctx.llm.registerAdapter([route.provider], adapter)
+  const { events, results } = await replay(agent, adapter)
+  expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe(code)
+  expect(JSON.stringify(results)).not.toContain('private')
+  expect(request).toHaveBeenCalledTimes(Number(scenario === 'unanswered' || scenario === 'rejected'))
+  expect(create).not.toHaveBeenCalled()
+  expect(attachJob).not.toHaveBeenCalled()
+})
+
+it.each(['prompt', 'parsed config', 'price', 'source'])('requires fresh approval after changing %s', async change => {
+  const { ctx, canvasId, nodeId, invoke, create, attachJob, person } = await imageHost()
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  request.mockImplementationOnce(async () => {
+    expect(create).not.toHaveBeenCalled()
+    if (change === 'prompt') {
+      ctx.canvas.apply(canvasId, [{
+        op: 'update_node', nodeId, patch: { nodeType: 'image_generation', prompt: '画一只狗' },
+      }], person)
+    }
+    if (change === 'parsed config') {
+      const validate = ctx.generation.validate.bind(ctx.generation)
+      vi.spyOn(ctx.generation, 'validate').mockImplementation(draft => {
+        const task = validate(draft)
+        return { ...task, parsedConfig: { ...task.parsedConfig, prompt: '画一只狗' } }
+      })
+    }
+    if (change === 'price') vi.spyOn(ctx.generation, 'estimate').mockReturnValue({ amount: 0.3, currency: 'USD', metrics: {} })
+    if (change === 'source') vi.spyOn(ctx.connections, 'resolveSource').mockReturnValue('cloud')
+    return 'allowed-once'
+  })
+  expect(await invoke('original')).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(request).toHaveBeenCalledOnce()
+  expect(create).not.toHaveBeenCalled()
+  expect(attachJob).not.toHaveBeenCalled()
+  expect(await invoke('fresh')).toMatchObject({ isError: false })
+  expect(request.mock.calls.map(([ask]) => ask.callId)).toEqual(['original', 'fresh'])
+  expect(create).toHaveBeenCalledOnce()
+  expect(attachJob).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].origin.initiator).toMatchObject({ callId: 'fresh' })
+  if (change === 'prompt') expect(create.mock.calls[0]?.[0].draft.params?.prompt).toBe('画一只狗')
+})
+
+it.each(['allowed-once', 'rejected'] as const)('restores the complete %s audit without repeating interactions or tasks', async outcome => {
+  const { ctx, agent, create, attachJob, nodeId } = await imageHost()
+  const request = vi.spyOn(ctx.approval, 'request')
+  agent.ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>(outcome))
+  const corpus = recordings(nodeId, '', '')
+  const approved = outcome === 'allowed-once'
+  const adapter = new Playback(approved ? corpus.approved : corpus.declined)
+  ctx.llm.registerAdapter([route.provider], adapter)
+  const { events } = await replay(agent, adapter)
+  const audit = (log: typeof events) => log.filter(event =>
+    event.type === 'hua/approval' || event.type === 'approval/asked' || event.type === 'approval/decided')
+  const before = audit(events)
+  expect(before).toMatchObject([
+    { type: 'hua/approval', data: { stage: 'request', callId: 'call-1', target: nodeId, quotaSource: 'byok', estimate: { amount: 0.167 } } },
+    { type: 'approval/asked', data: { callId: 'call-1', toolName: 'generate_image' } },
+    { type: 'approval/decided', data: { outcome } },
+    { type: 'hua/approval', data: { stage: 'result', callId: 'call-1', userConclusion: outcome } },
+  ])
+  expect(JSON.stringify(before)).not.toContain('画一只猫')
+  const data = await ctx.sessionData.create(SessionId('restored'), { agentPreset: 'hua-general' }, { seed: structuredClone(events) })
+  const { agent: restored } = await ctx.agents.createFromData(data, {
+    mode: 'restore',
+    setup: async scoped => { await ctx.agentPresets.mount(scoped, 'hua-general') },
+  })
+  await restored.whenIdle()
+  expect(audit(await restored.session.readEvents())).toEqual(before)
+  expect(restored.session.deriveMessages()).toEqual(agent.session.deriveMessages())
+  expect(request).toHaveBeenCalledOnce()
+  expect(create).toHaveBeenCalledTimes(Number(approved))
+  expect(attachJob).toHaveBeenCalledTimes(Number(approved))
+})

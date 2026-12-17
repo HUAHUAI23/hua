@@ -70,7 +70,7 @@ export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
 export async function host({ missing, sessionBudget }: {
-  missing?: 'approval' | 'storyAssets'
+  missing?: 'approval' | 'policy' | 'storyAssets'
   sessionBudget?: { USD: number; CNY: number }
 } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'hua-pre-'))
@@ -96,7 +96,7 @@ export async function host({ missing, sessionBudget }: {
   await ctx.plugin(db)
   await ctx.plugin(kit)
   await ctx.plugin(usage)
-  if (missing !== 'approval') {
+  if (missing !== 'approval' && missing !== 'policy') {
     await ctx.plugin(policy, sessionBudget
       ? { ...policyConfig, sessionBudget }
       : policyConfig)
