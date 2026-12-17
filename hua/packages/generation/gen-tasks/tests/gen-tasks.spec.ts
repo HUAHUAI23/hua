@@ -56,6 +56,7 @@ describe('@hua/gen-tasks', () => {
       },
       reportConnectionSuccess: () => {},
       reportConnectionFailure: () => {},
+      releaseConnection: () => {},
       listConnections: () => [binding],
       resolveRoute: async (connection, taskId, submissionToken, signal) => {
         routeCalls.push(signal)
@@ -563,17 +564,47 @@ describe('@hua/gen-tasks', () => {
     ['already excluded', binding],
   ] as const)('does not persist an invalid selector result (%s)', async (_name, selected) => {
     const { deps, env } = await fixture()
+    const releaseConnection = vi.fn<GenTaskDependencies['releaseConnection']>()
     const selections = vi.fn<GenTaskDependencies['selectConnection']>(request => {
       return request.excludedConnectionIds?.length ? selected : binding
     })
     const submit = vi.fn<GenTaskDependencies['submit']>()
       .mockRejectedValue(new RetryableSubmissionRejection('rejected before acceptance'))
-    const service = new GenTasksService({ ...deps, selectConnection: selections, submit, now: () => 1_000 })
+    const service = new GenTasksService({ ...deps, selectConnection: selections, submit, releaseConnection, now: () => 1_000 })
     const { id } = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'invalid-candidate' })
     await vi.waitFor(() => { expect(selections).toHaveBeenCalledTimes(2) })
     expect(submit).toHaveBeenCalledOnce()
+    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
     expect(env.database.read(db => db.all('SELECT attempt,connection_id,state FROM gen_task_attempts WHERE task_id=? ORDER BY attempt', [id])))
-      .toEqual([{ attempt: 1, connection_id: binding.id, state: 'submitting' }])
+      .toEqual([{ attempt: 1, connection_id: binding.id, state: 'failed' }])
+    expect(releaseConnection).toHaveBeenCalledWith(selected)
+    service.dispose()
+  })
+
+  it('settles a confirmed rejection at the deadline without penalizing the unused next connection', async () => {
+    const { deps, env } = await fixture()
+    const second = { ...binding, id: newConnectionId() }
+    let now = 1_000
+    let selections = 0
+    const releaseConnection = vi.fn<GenTaskDependencies['releaseConnection']>()
+    const reportConnectionFailure = vi.fn<GenTaskDependencies['reportConnectionFailure']>()
+    const selectConnection: GenTaskDependencies['selectConnection'] = () => {
+      selections++
+      if (selections === 2) now = 1_010
+      return selections === 1 ? binding : second
+    }
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockRejectedValue(
+      new RetryableSubmissionRejection('rejected before acceptance'),
+    )
+    const service = new GenTasksService({ ...deps, config: { defaultDeadlineMs: 10 }, now: () => now,
+      selectConnection, submit, releaseConnection, reportConnectionFailure })
+    const { id } = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'rejected-at-deadline' })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('failed') })
+    expect(service.get(id)).toMatchObject({ errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+    expect(reportConnectionFailure).toHaveBeenCalledOnce()
+    expect(releaseConnection).toHaveBeenCalledWith(second)
+    expect(env.database.read(db => db.all('SELECT state FROM gen_task_attempts WHERE task_id=? ORDER BY attempt', [id])))
+      .toEqual([{ state: 'failed' }])
     service.dispose()
   })
 

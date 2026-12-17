@@ -102,6 +102,7 @@ export interface GenTaskDependencies {
   readonly selectConnection: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource; excludedConnectionIds?: readonly ConnectionRecord['id'][] }) => ConnectionRecord
   readonly reportConnectionSuccess: (selection: ConnectionRecord) => void
   readonly reportConnectionFailure: (selection: ConnectionRecord, errorCode: GenerationError['code']) => void
+  readonly releaseConnection: (selection: ConnectionRecord) => void
   readonly listConnections: (kind: ValidatedGeneration['kind']) => readonly ConnectionRecord[]
   readonly resolveRoute: GenerationRouteResolver['resolve']
   readonly submit: (task: ValidatedGeneration, route: ConnectionRoute) => Promise<ProviderStart>
@@ -589,7 +590,7 @@ export class GenTasksService implements GenTasks {
       return true
     })
     if (!claimed) {
-      this.dependencies.reportConnectionSuccess(connection)
+      this.dependencies.releaseConnection(connection)
       return
     }
     let submitting = this.requireTask(id)
@@ -615,7 +616,8 @@ export class GenTasksService implements GenTasks {
             next = this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source,
               excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
             if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id))) {
-              this.dependencies.reportConnectionFailure(next, 'HUA_GEN_CONNECTION_MISSING')
+              this.dependencies.releaseConnection(next)
+              this.#transition(submitting, 'failed', { errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
               return
             }
           } catch {
@@ -627,8 +629,8 @@ export class GenTasksService implements GenTasks {
             return
           }
           if (this.#now() >= submitting.deadlineAt) {
-            this.dependencies.reportConnectionFailure(next, 'HUA_GEN_CONNECTION_MISSING')
-            this.#expire(id)
+            this.dependencies.releaseConnection(next)
+            this.#transition(submitting, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
             return
           }
           try {
@@ -639,7 +641,7 @@ export class GenTasksService implements GenTasks {
             attempt = this.#activate(switched.task, switched.token, next, validated, 'unsent', next)
             continue
           } catch (switchError) {
-            this.dependencies.reportConnectionFailure(next, 'HUA_GEN_CONNECTION_MISSING')
+            this.dependencies.releaseConnection(next)
             this.#transition(submitting, 'failed', {
               errorCode: switchError instanceof GenerationError ? switchError.code : 'HUA_TASK_PERSISTENCE_FAILED',
               errorDetail: safeError(switchError),
@@ -1021,6 +1023,7 @@ export function apply(ctx: Context, config: Config): void {
     selectConnection: request => ctx.connections.select(request),
     reportConnectionSuccess: selection => { ctx.connections.selector.reportSuccess(selection) },
     reportConnectionFailure: (selection, errorCode) => { ctx.connections.selector.reportFailure(selection, errorCode) },
+    releaseConnection: selection => { ctx.connections.selector.release(selection) },
     listConnections: kind => ctx.connections.list(kind),
     resolveRoute: (connection, taskId, token, signal) => ctx.generationRouteResolver.resolve(connection, taskId, token, signal),
     submit: (task, route) => ctx.generation.submit(task, route),
