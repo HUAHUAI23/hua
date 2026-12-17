@@ -1,11 +1,11 @@
-/** Canvas-scoped subscriptions to committed flow snapshots. */
+/** Canvas-scoped flow subscriptions and output selection. */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasTarget } from '@hua/canvas-yjs/types'
-import { CanvasIdSchema } from '@hua/contracts'
-import type { FlowRunView } from './contract.ts'
+import { CanvasIdSchema, NodeIdSchema, SelectedOutputSchema } from '@hua/contracts'
+import { FlowError, type FlowRunView } from './contract.ts'
 
-/** The client chooses a canvas but cannot assign an origin or submit tasks through this stream. */
+/** Remote clients can follow runs and change selections under a Host-assigned origin. */
 export class FlowsRemoteController extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'flows']
 
@@ -14,6 +14,22 @@ export class FlowsRemoteController extends TypertRemoteService {
   constructor(ctx: Context) {
     super(ctx, 'flowsRemote', { namespace: 'flows' })
     ctx.effect(() => () => { this.lifetime.abort() }, 'flows subscriptions')
+  }
+
+  /**
+   * Applies a selection under the connected person's identity.
+   * @param target - Canvas containing the generation node.
+   * @param nodeId - Node whose output will be used downstream.
+   * @param selected - Successful item or null to resume automatic selection.
+   */
+  @Remote('selectOutput')
+  selectOutput(target: CanvasTarget, nodeId: string, selected: { taskId: string; index: number } | null): void {
+    const peer = this.ctx.invocation?.peer
+    const canvas = CanvasIdSchema.safeParse(target.canvasId)
+    const node = NodeIdSchema.safeParse(nodeId)
+    const item = SelectedOutputSchema.nullable().safeParse(selected)
+    if (!peer || !canvas.success || !node.success || !item.success) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    this.ctx.flows.selectOutput(canvas.data, node.data, item.data, { author: 'person', clientId: peer.id })
   }
 
   /**

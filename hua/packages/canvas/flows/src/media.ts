@@ -1,10 +1,23 @@
 /** Media inputs are resolved against a single, already validated canvas snapshot. */
 import type { CanvasSnapshot } from '@hua/canvas'
 import { MediaSlotNameSchema } from '@hua/contracts'
-import type { MediaSlotName, ModelKey, NodeData, NodeMediaView } from '@hua/contracts'
+import type { MediaSlotName, ModelKey, NodeData, NodeMediaView, SelectedOutput } from '@hua/contracts'
 import type { MediaInput, ModelCapabilities, ModelSpecView } from '@hua/generation'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import { FlowError } from './contract.ts'
+
+function selectedItem(view: NodeMediaView, selected: SelectedOutput): MediaObjectId | undefined {
+  return view.versions.find(version => version.taskId === selected.taskId)?.mediaIds[selected.index]
+}
+
+/**
+ * @param view - Current successful versions of the target node.
+ * @param selected - Requested item or null to remove a selection.
+ * @throws FlowError when a stale selection no longer identifies an output.
+ */
+export function checkSelection(view: NodeMediaView, selected: SelectedOutput | null): void {
+  if (selected !== null && selectedItem(view, selected) === undefined) throw new FlowError('HUA_FLOW_NO_OUTPUT')
+}
 
 /**
  * @param view - Successful versions in completion order, with an optional user selection.
@@ -14,7 +27,7 @@ export function effectiveOutput(view: NodeMediaView | undefined): MediaObjectId[
   if (!view) return undefined
   const { versions, selected } = view
   if (!selected) return versions.at(-1)?.mediaIds.slice()
-  const mediaId = versions.find(version => version.taskId === selected.taskId)?.mediaIds[selected.index]
+  const mediaId = selectedItem(view, selected)
   return mediaId === undefined ? undefined : [mediaId]
 }
 

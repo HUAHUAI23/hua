@@ -2,6 +2,7 @@
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { CanvasOrigin } from '@hua/canvas'
+import type { SelectedOutput } from '@hua/contracts'
 import { uuidv7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
 
 /** UUIDv7 for one invocation, shared by all its member nodes. */
@@ -112,9 +113,18 @@ export interface Flows {
   /**
    * @param canvasId - canvas containing the node.
    * @param nodeId - source of downstream inputs.
-   * @returns The selected item, otherwise the latest successful version, or undefined.
+   * @returns The selected item alone, otherwise all items of the last completed success, or undefined.
    */
   effectiveOutput(canvasId: CanvasId, nodeId: NodeId): MediaObjectId[] | undefined
+  /**
+   * Pins one successful output for display and downstream inputs until explicitly cleared.
+   * @param canvasId - canvas containing the node.
+   * @param nodeId - image or video generation node.
+   * @param selected - task and zero-based item index, or null to follow the latest success.
+   * @param origin - initiator assigned by the Host.
+   * @throws FlowError if the node or requested output is unavailable.
+   */
+  selectOutput(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null, origin: CanvasOrigin): void
 }
 
 declare module '@deepseek-ai/cordis' {

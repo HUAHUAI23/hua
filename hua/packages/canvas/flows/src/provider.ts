@@ -7,7 +7,7 @@ import type { GenTask } from '@hua/gen-tasks'
 import type { GenerationTaskDraft } from '@hua/generation'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
-import { effectiveOutput, resolveNodeMediaInputs } from './media.ts'
+import { checkSelection, effectiveOutput, resolveNodeMediaInputs } from './media.ts'
 import { planGroup } from './graph.ts'
 import { FlowStore } from './store.ts'
 
@@ -186,6 +186,14 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     effectiveOutput(canvasId, nodeId) {
       const data = ctx.canvas.read(canvasId).nodes.find(node => node.id === nodeId)?.data
       return effectiveOutput(data && 'mediaView' in data ? data.mediaView : undefined)
+    },
+    selectOutput(canvasId, nodeId, selected, origin) {
+      const data = ctx.canvas.read(canvasId).nodes.find(node => node.id === nodeId)?.data
+      if (!data || !('mediaView' in data)) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+      checkSelection(data.mediaView, selected)
+      ctx.canvas.apply(canvasId, [{
+        op: 'update_node', nodeId, patch: { nodeType: data.nodeType, selectedOutput: selected },
+      }], origin)
     },
   }
   ctx.provide('flows', flows)
