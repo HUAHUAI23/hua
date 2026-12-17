@@ -113,6 +113,10 @@ B0 保持每 30 分钟一次巡检（[13 §1.3](13-team-and-handover.md#13-b0-�
 
 常用命令：`hua/scripts/dispatch.sh status`（各池并发、运行中任务、暂停的池、卡住的任务），`dispatch.sh pause|resume [池]`，启动：`tmux new-session -d -s hua-dispatch 'hua/scripts/dispatch.sh run 2>&1 | tee -a ~/pro/hua-mina/.hua-logs/dispatch.log'`。
 
+首次部署自更新功能时，B0 需在 P4 管理克隆（`~/pro/hua-mina/P4/hua`）快进到最新 main 并手动重启一次控制器。此后每轮派发前，控制器执行 `git fetch origin main`。如果新增提交涉及 `hua/scripts/dispatch/`（含 `report.py` 和 `prompts/`）、`hua/scripts/auto-merge.sh` 或 `hua/scripts/b0-pending.sh`，且 P4 在 main 上、工作树干净，就用 `git merge --ff-only` 快进到本轮获取的版本，再用 `os.execv` 保留原启动参数重启自身。运行中的 worker 继续执行，控制器从文件恢复任务状态。仅有其他文件变更时不更新检出。
+
+P4 不在 main、存在本地改动（含未跟踪文件）或更新失败时，控制器在 `~{{CONNSTR_offyvfnt}}.log` 提醒 B0，继续本轮调度并在下一轮复查。B0 可查看 `dispatch.log` 和 P4 的 `git status`，处理本地改动、分支分叉或网络故障。
+
 全局暂停与单池暂停独立生效。运行 `resume <池>` 同时清除该池的启动失败或冷却记录。运行 `pause` 只停止新派发，仍监视进程、处理合并和 B0 待办。日志目录应预先用 `mkdir -p ~/pro/hua-mina/.hua-logs` 创建。
 
 单任务验收时，确认调度器没有其他活动任务，在 `hua-dispatch` 中新开窗口，从管理克隆运行 `hua/scripts/dispatch.sh run --only 128`。脚本等到两个槽位空闲才分配实现与审查，启动前再次检查工作树及其子目录中是否有进程。请 B0 在验收期间保留这两个槽位。只派指定 Issue，自动合并也限于对应 PR，跳过全局待办、总表和计划表同步，完成或阻塞后退出。故障演练可在独立环境运行 `python3 -B -m unittest discover -s hua/scripts/dispatch`，测试使用临时 HOME、独立 tmux、模拟模型和 GitHub，不会改动真实任务。
