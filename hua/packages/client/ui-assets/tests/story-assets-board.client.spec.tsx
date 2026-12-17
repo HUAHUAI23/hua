@@ -1,0 +1,331 @@
+// @vitest-environment jsdom
+import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { CanvasMeta } from '@hua/canvas/types'
+import { newCanvasId } from '@hua/ids'
+import { createFakeStoryAssets, type AssetFilter, type AssetId, type AssetInput, type AssetScope, type AssetView, type StoryAssetsChange } from '@hua/story-assets'
+import * as uiAssets from '../src/client/index.ts'
+import {
+  ASSETS_PANEL_ID,
+  countAssetsByType,
+  createStoryAssetsQueryClient,
+  en,
+  filterStoryAssets,
+  invalidateStoryAssetsChange,
+  mapAssetErrorKey,
+  previewAssetRefKey,
+  StoryAssetsBoard,
+  zh,
+  type StoryAssetsActions,
+} from '../src/client/index.ts'
+
+afterEach(cleanup)
+
+function createTranslator(language: 'en' | 'zh' = 'en') {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaAssets', { en, zh }), 'test: story assets dictionaries')
+  locale.setLocale(language)
+  return locale.bind('huaAssets')
+}
+
+function createFakeActions(
+  canvases: readonly CanvasMeta[],
+  onChanged?: (change: StoryAssetsChange) => void,
+) {
+  const store = createFakeStoryAssets()
+  const actions: StoryAssetsActions = {
+    listCanvases: vi.fn(async () => canvases),
+    listAssets: vi.fn(async (scope: AssetScope, filter?: AssetFilter) => store.list(scope, filter)),
+    upsertAsset: vi.fn(async (scope: AssetScope, input: AssetInput) => store.upsert(scope, input, { author: 'person' })),
+    deleteAsset: vi.fn(async (id: AssetId) => { store.delete(id) }),
+    ...(onChanged ? { emitChanged: onChanged } : {}),
+  }
+  return { store, actions }
+}
+
+describe('ref-preview and filtering helpers', () => {
+  it('computes stable @ref keys matching Host rules including collision suffixes and CJK fallback', () => {
+    expect(previewAssetRefKey('character', '')).toBeNull()
+    expect(previewAssetRefKey('character', '   ')).toBeNull()
+    expect(previewAssetRefKey('character', 'Alice Vance')).toBe('char_alice-vance')
+    expect(previewAssetRefKey('scene', 'Old Harbor #2')).toBe('scene_old-harbor-2')
+    expect(previewAssetRefKey('prop', 'Brass Key')).toBe('prop_brass-key')
+    expect(previewAssetRefKey('character', '林晚')).toBe('char_1')
+    expect(previewAssetRefKey('character', 'Alice', new Set(['char_alice']))).toBe('char_alice-2')
+    expect(previewAssetRefKey('character', 'Alice', new Set(['char_alice', 'char_alice-2']))).toBe('char_alice-3')
+  })
+
+  it('filters assets by category and searches name, @ref, and description', () => {
+    const scope: AssetScope = { kind: 'canvas', id: newCanvasId() }
+    const store = createFakeStoryAssets()
+    const alice = store.upsert(scope, { type: 'character', name: 'Alice', description: 'Red coat detective' }, { author: 'person' })
+    const harbor = store.upsert(scope, { type: 'scene', name: 'Old Harbor', description: 'Foggy pier at dusk' }, { author: 'agent' })
+    const key = store.upsert(scope, { type: 'prop', name: 'Brass Key', description: 'Opens the lighthouse door' }, { author: 'person' })
+    const all: readonly AssetView[] = [alice, harbor, key]
+
+    expect(countAssetsByType(all)).toEqual({ character: 1, scene: 1, prop: 1 })
+    expect(filterStoryAssets(all, 'all', '')).toHaveLength(3)
+    expect(filterStoryAssets(all, 'scene', '')).toEqual([harbor])
+    expect(filterStoryAssets(all, 'all', '@prop_brass')).toEqual([key])
+    expect(filterStoryAssets(all, 'all', 'foggy')).toEqual([harbor])
+    expect(filterStoryAssets(all, 'character', 'foggy')).toEqual([])
+  })
+
+  it('maps domain error codes to localized error keys', () => {
+    expect(mapAssetErrorKey(Object.assign(new Error('dup'), { code: 'HUA_ASSET_CONFLICT' }))).toBe('errorConflict')
+    expect(mapAssetErrorKey(new Error('RPC failed: HUA_ASSET_NOT_FOUND'))).toBe('errorNotFound')
+    expect(mapAssetErrorKey(new Error('RPC failed: HUA_ASSET_INVALID_INPUT'))).toBe('errorInvalidInput')
+    expect(mapAssetErrorKey(new Error('RPC failed: HUA_ASSET_STORAGE_FAILED'))).toBe('errorStorage')
+    expect(mapAssetErrorKey(new Error('unexpected'))).toBe('errorGeneric')
+  })
+})
+
+describe('StoryAssetsBoard states and CRUD flows', () => {
+  it('renders loading, error with retry, and empty state in English', async () => {
+    const t = createTranslator('en')
+    const scope: AssetScope = { kind: 'canvas', id: newCanvasId() }
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    let resolveFirst!: (items: readonly AssetView[]) => void
+    let rejectFirst!: (error: Error) => void
+    const listAssets = vi.fn()
+      .mockImplementationOnce(() => new Promise<readonly AssetView[]>((resolve, reject) => {
+        resolveFirst = resolve
+        rejectFirst = reject
+      }))
+      .mockResolvedValueOnce([])
+
+    const actions: StoryAssetsActions = {
+      listCanvases: vi.fn(async () => []),
+      listAssets,
+      upsertAsset: vi.fn(async () => { throw new Error('unused') }),
+      deleteAsset: vi.fn(async () => {}),
+    }
+
+    const view = render(
+      <StoryAssetsBoard actions={actions} queryClient={queryClient} scope={scope} t={t} />,
+    )
+
+    // Loading state
+    expect(view.getByTestId('hua-assets-loading').textContent).toContain(en.loadingAssets)
+
+    // Error state
+    await act(async () => {
+      rejectFirst(new Error('Network down'))
+    })
+    await waitFor(() => {
+      expect(view.getByRole('alert').textContent).toContain(en.loadError)
+    })
+
+    // Retry recovers to empty state
+    fireEvent.click(view.getByRole('button', { name: en.retry }))
+    await waitFor(() => {
+      expect(view.getByTestId('hua-assets-empty').textContent).toContain(en.emptyTitle)
+    })
+    expect(listAssets).toHaveBeenCalledTimes(2)
+    expect(resolveFirst).toBeTypeOf('function')
+  })
+
+  it('renders no-scope empty state when no canvas exists in zh', async () => {
+    const t = createTranslator('zh')
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    const { actions } = createFakeActions([])
+
+    const view = render(<StoryAssetsBoard actions={actions} queryClient={queryClient} t={t} />)
+
+    await waitFor(() => {
+      expect(view.getByTestId('hua-assets-no-scope').textContent).toContain(zh.noScopeTitle)
+    })
+    expect(view.getByRole('button', { name: zh.newAsset }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('supports filtering, searching, creating with @ref preview, editing, and soft-deleting', async () => {
+    const t = createTranslator('zh')
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    const { store, actions } = createFakeActions([
+      { id: canvasId, title: '第一集分镜', createdAt: 1, updatedAt: 1 },
+    ])
+    store.upsert(scope, { type: 'character', name: 'Alice', description: '主角侦探' }, { author: 'person' })
+    store.upsert(scope, { type: 'scene', name: 'Old Harbor', description: '雾夜码头' }, { author: 'agent' })
+
+    const view = render(<StoryAssetsBoard actions={actions} queryClient={queryClient} t={t} />)
+
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-char_alice')).toBeTruthy()
+      expect(view.getByTestId('hua-asset-card-scene_old-harbor')).toBeTruthy()
+    })
+
+    // Filter by scene
+    fireEvent.click(view.getByRole('tab', { name: /场景/ }))
+    expect(view.queryByTestId('hua-asset-card-char_alice')).toBeNull()
+    expect(view.getByTestId('hua-asset-card-scene_old-harbor')).toBeTruthy()
+
+    // Search with no match -> clear filters
+    const searchbox = view.getByRole('searchbox', { name: zh.searchLabel })
+    fireEvent.change(searchbox, { target: { value: '不存在的关键词' } })
+    expect(view.getByTestId('hua-assets-empty-filtered').textContent).toContain(zh.emptyFilteredTitle)
+    fireEvent.click(view.getByRole('button', { name: zh.clearFilters }))
+    expect(view.getByTestId('hua-asset-card-char_alice')).toBeTruthy()
+
+    // Create new prop asset with live @ref preview
+    fireEvent.click(view.getByRole('button', { name: zh.newAsset }))
+    const createDialog = view.getByTestId('hua-assets-form-dialog')
+    fireEvent.click(within(createDialog).getByRole('radio', { name: zh.typeProp }))
+    fireEvent.change(within(createDialog).getByLabelText(zh.fieldName), { target: { value: 'Brass Key' } })
+    expect(within(createDialog).getByTestId('hua-assets-ref-preview').textContent).toBe('@prop_brass-key')
+    fireEvent.change(within(createDialog).getByLabelText(zh.fieldDescription), { target: { value: '灯塔铜钥匙' } })
+    fireEvent.click(within(createDialog).getByRole('button', { name: zh.create }))
+
+    await waitFor(() => {
+      expect(view.queryByTestId('hua-assets-form-dialog')).toBeNull()
+      expect(view.getByTestId('hua-asset-card-prop_brass-key')).toBeTruthy()
+    })
+
+    // Edit existing asset: type locked, stable @ref preserved, clearing description sends null
+    const propCard = view.getByTestId('hua-asset-card-prop_brass-key')
+    fireEvent.click(within(propCard).getByRole('button', { name: zh.edit }))
+    const editDialog = view.getByTestId('hua-assets-form-dialog')
+    expect(within(editDialog).getByRole('radio', { name: zh.typeCharacter }).hasAttribute('disabled')).toBe(true)
+    expect(within(editDialog).getByTestId('hua-assets-ref-preview').textContent).toBe('@prop_brass-key')
+    fireEvent.change(within(editDialog).getByLabelText(zh.fieldName), { target: { value: 'Ancient Brass Key' } })
+    fireEvent.change(within(editDialog).getByLabelText(zh.fieldDescription), { target: { value: '' } })
+    fireEvent.click(within(editDialog).getByRole('button', { name: zh.save }))
+
+    await waitFor(() => {
+      expect(view.queryByTestId('hua-assets-form-dialog')).toBeNull()
+      expect(view.getByTestId('hua-asset-card-prop_brass-key').textContent).toContain('Ancient Brass Key')
+      expect(view.getByTestId('hua-asset-card-prop_brass-key').textContent).toContain(zh.noDescription)
+    })
+
+    // Soft-delete asset with confirmation dialog
+    fireEvent.click(within(view.getByTestId('hua-asset-card-prop_brass-key')).getByRole('button', { name: zh.delete }))
+    const deleteDialog = view.getByTestId('hua-assets-delete-dialog')
+    expect(deleteDialog.textContent).toContain('Ancient Brass Key')
+    expect(deleteDialog.textContent).toContain('@prop_brass-key')
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: zh.deleteConfirm }))
+
+    await waitFor(() => {
+      expect(view.queryByTestId('hua-assets-delete-dialog')).toBeNull()
+      expect(view.queryByTestId('hua-asset-card-prop_brass-key')).toBeNull()
+    })
+  })
+
+  it('invalidates cached queries when hua/story-assets/changed fires', async () => {
+    const t = createTranslator('en')
+    const scope: AssetScope = { kind: 'canvas', id: newCanvasId() }
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    const { store, actions } = createFakeActions([])
+
+    const view = render(
+      <StoryAssetsBoard actions={actions} queryClient={queryClient} scope={scope} t={t} />,
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('hua-assets-empty')).toBeTruthy()
+    })
+
+    // Simulate an Agent tool writing to Host store and emitting hua/story-assets/changed
+    const created = store.upsert(scope, { type: 'character', name: 'Nora', description: 'Harbor pilot' }, { author: 'agent' })
+    await act(async () => {
+      invalidateStoryAssetsChange(queryClient, { kind: 'upsert', scope, assetId: created.id })
+    })
+
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-char_nora')).toBeTruthy()
+      expect(view.getByTestId('hua-asset-card-char_nora').textContent).toContain(en.originAgent)
+    })
+  })
+})
+
+describe('@hua/ui-assets Cordis plugin registration', () => {
+  it('registers main panel and sidebar entry selectable via ctx.layout.selectPanel and reacts to hua/story-assets/changed', async () => {
+    const runtime = await SlotTestRuntime.create()
+    onTestFinished(() => runtime.dispose())
+    const { ctx } = runtime
+
+    const locale = new LocaleRuntime(ctx)
+    locale.setLocale('en')
+    ctx.provide('locale', locale)
+    runtime.slots.installLocale(locale)
+
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const store = createFakeStoryAssets()
+    store.upsert(scope, { type: 'scene', name: 'Moonlit Pier', description: 'Opening establishing shot' }, { author: 'person' })
+
+    let selectedPanel: MainPanelId | null = null
+    const layout = {
+      selectPanel(id: MainPanelId | null) { selectedPanel = id },
+    }
+    ctx.provide('layout', layout as never)
+
+    const storyAssetsRemoteService = {
+      list: vi.fn(async (s: AssetScope, filter?: { readonly type?: 'character' | 'scene' | 'prop' }) =>
+        ({ ok: true as const, value: store.list(s, filter) })),
+      upsert: vi.fn(async (s: AssetScope, input: AssetInput) =>
+        ({ ok: true as const, value: store.upsert(s, input, { author: 'person' }) })),
+      delete: vi.fn(async (id: AssetView['id']) => {
+        store.delete(id)
+        return { ok: true as const, value: undefined }
+      }),
+    }
+    const canvasRemoteService = {
+      list: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          items: [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }],
+          views: [],
+        },
+      })),
+    }
+
+    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    runtime.remote.provideNamespaces({
+      storyAssets: storyAssetsRemoteService,
+      canvas: canvasRemoteService,
+    })
+
+    function MainHost({ renderSlot }: PropsRenderSlots<'main'>) {
+      return <div data-testid="main-host">{renderSlot('main', {}, { entryKey: ASSETS_PANEL_ID })}</div>
+    }
+
+    await runtime.root.declare({
+      main: { kind: 'keyed', scope: 'root' },
+      'sidebar.panellist': { kind: 'list', scope: 'root' },
+    }, MainHost)
+
+    await runtime.mount(uiAssets)
+
+    ctx.layout.selectPanel(ASSETS_PANEL_ID)
+    expect(selectedPanel).toBe(ASSETS_PANEL_ID)
+
+    const view = runtime.renderRoot()
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-scene_moonlit-pier')).toBeTruthy()
+    })
+
+    // Emit hua/story-assets/changed on ctx -> TanStack Query invalidates and refetches
+    const added = store.upsert(scope, { type: 'prop', name: 'Lantern', description: 'Warm amber glow' }, { author: 'agent' })
+    await act(async () => {
+      ctx.emit('hua/story-assets/changed', { kind: 'upsert', scope, assetId: added.id })
+    })
+
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-prop_lantern')).toBeTruthy()
+    })
+  })
+})
