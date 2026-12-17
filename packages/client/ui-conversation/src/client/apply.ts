@@ -112,6 +112,21 @@ function hostPathBridge(): HostPathBridge | undefined {
   return (globalThis as { __DSH_HOST_PATHS__?: HostPathBridge }).__DSH_HOST_PATHS__
 }
 
+const mediaByExtension = new Map([
+  ['mp4', 'video/mp4'], ['webm', 'video/webm'], ['mp3', 'audio/mpeg'], ['wav', 'audio/wav'],
+  ['m4a', 'audio/mp4'], ['ogg', 'audio/ogg'], ['oga', 'audio/ogg'], ['pdf', 'application/pdf'],
+  ['md', 'text/markdown'], ['markdown', 'text/markdown'], ['txt', 'text/plain'],
+])
+const promptMediaTypes = new Set(mediaByExtension.values())
+
+/** Shell MIME can be absent or platform-specific. The Host verifies the bytes. */
+function desktopMediaType(file: File): string | undefined {
+  const type = file.type.split(';', 1)[0]?.trim()
+  if (type && promptMediaTypes.has(type)) return type
+  const dot = file.name.lastIndexOf('.')
+  return dot < 0 ? undefined : mediaByExtension.get(file.name.slice(dot + 1).toLowerCase())
+}
+
 interface WorkspaceNavigation {
   openSession(sessionId: SessionId): void
   openWorkspace(
@@ -514,13 +529,16 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
             return t('attachment.dropBlocked')
           }
           const uploads: File[] = []
+          const mediaTypes = new Map<File, string>()
           const references: ReferenceInsert[] = []
           for (const file of files) {
             const directory = directories.has(file)
             if (bridge === undefined && directory) return t('attachment.directoryDesktopOnly')
             const path = bridge?.pathFor(file) ?? ''
             if (directory && path === '') return t('attachment.pathUnavailable')
-            if (path === '' || (!directory && isImageMediaType(file.type))) {
+            const mediaType = bridge && !directory ? desktopMediaType(file) : undefined
+            if (mediaType !== undefined) mediaTypes.set(file, mediaType)
+            if (path === '' || mediaType !== undefined || (!directory && isImageMediaType(file.type))) {
               uploads.push(file)
               continue
             }
@@ -537,7 +555,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           try {
             // The Host stages uploads for ordinary Sessions only; a subagent continuation's images travel inline.
             const ordinary = sessions.binding(sessionId)?.session.getSnapshot().subagent === null
-            const drafts = conversation.createDrafts(sessionId, uploads, ordinary)
+            const drafts = conversation.createDrafts(sessionId, uploads, ordinary, mediaTypes)
             if (!shell.addFiles(references, drafts.map(draft => draft.id))) {
               conversation.releaseDraftAttachments(drafts)
               return t('attachment.dropBlocked')

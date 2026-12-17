@@ -187,6 +187,7 @@ export class FileUploadRuntime extends Service implements FileUploadService {
    * @param name - optional display name.
    * @param signal - optional cancellation for the active upload.
    * @param onProgress - optional byte-progress observer for background bodies.
+   * @param promptMediaType - declared media type for a prompt Blob or stream.
    * @returns the staged receipt and durable file reference, or a business error.
    */
   async upload(
@@ -195,12 +196,15 @@ export class FileUploadRuntime extends Service implements FileUploadService {
     name?: string,
     signal?: AbortSignal,
     onProgress?: (progress: { readonly loaded: number; readonly total?: number }) => void,
+    promptMediaType?: string,
   ): Promise<RemoteResult<FileUploadValue>> {
     if (!(data instanceof Uint8Array)) {
       const query = new URLSearchParams({ sessionId })
       if (name !== undefined) query.set('name', name)
+      if (promptMediaType !== undefined) query.set('promptMediaType', promptMediaType)
       return parseUploadResult(await this.postRaw(query, data, signal, onProgress), fileUploadValue)
     }
+    if (promptMediaType !== undefined) throw new TypeError('Prompt media requires a Blob or stream')
     return (this.ctx as FileUploadRemoteContext).remote.fileUploads.upload(
       sessionId,
       {
