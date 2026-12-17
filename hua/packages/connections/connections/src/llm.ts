@@ -1,6 +1,6 @@
 /** Translate BYOK records into routes owned by the Host's pi-ai adapter. */
 
-import type { PiAiProviderRegistration, PiAiProviders } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { PiAiProviderProfile, PiAiProviderRegistration, PiAiProviders } from '@deepseek-ai/dsh-llm-pi-ai'
 import { isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import { GenerationError } from '@hua/generation'
 import type { ConnectionId } from '@hua/ids'
@@ -39,7 +39,7 @@ export class LlmRoutes {
   #providers: PiAiProviders | undefined
 
   /** Validate a BYOK LLM record before persisting credentials or connection state. */
-  static validate(record: ConnectionRecord): PiAiProviderRegistration | undefined {
+  static validate(record: ConnectionRecord): PiAiProviderProfile | undefined {
     if (!record.enabled || record.kind !== 'llm' || record.source !== 'byok') return undefined
     const api = protocol(record.format)
     if (!api) throw new GenerationError('Unsupported LLM protocol', 'HUA_GEN_UNSUPPORTED')
@@ -55,13 +55,18 @@ export class LlmRoutes {
     }
   }
 
+  /** Unpublish the live routes while retaining the adapter binding. */
+  clear(): void {
+    for (const dispose of this.#routes.values()) dispose()
+    this.#routes.clear()
+  }
+
   /** Republish existing connections when the adapter or credential service mounts. */
   bind(providers: PiAiProviders, records: readonly ConnectionRecord[]): () => void {
     this.#providers = providers
     const unbind = (): void => {
       this.#providers = undefined
-      for (const dispose of this.#routes.values()) dispose()
-      this.#routes.clear()
+      this.clear()
     }
     try {
       for (const record of records) this.update(record.id, record)
@@ -75,13 +80,12 @@ export class LlmRoutes {
   /** Publish before committing the selector change so a rejected replacement keeps both views intact. */
   update(id: ConnectionId, record?: ConnectionRecord): void {
     const route = this.#routes.get(id)
-    if (!record?.enabled || record.kind !== 'llm' || record.source !== 'byok') {
+    const profile = record && LlmRoutes.validate(record)
+    if (!profile) {
       route?.()
       this.#routes.delete(id)
       return
     }
-    const profile = LlmRoutes.validate(record)
-    if (!profile) { route?.(); this.#routes.delete(id); return }
     if (route) route.replace(profile)
     else if (this.#providers) this.#routes.set(id, this.#providers.register(`hua-${id}`, profile))
   }

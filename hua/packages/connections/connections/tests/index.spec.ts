@@ -113,13 +113,13 @@ it('returns only a provider-generated mask from connection settings', async () =
 
 it('stores a submitted BYOK secret in the keychain and omits it from the remote result', async () => {
   const ctx = new Context()
-  const saved: { record?: connections.ConnectionRecord } = {}
+  const saved = new ConnectionSelector()
   const set = vi.fn(async (_ref: string, _value: string) => {})
   ctx.provide('connections', {
-    list: () => saved.record ? [saved.record] : [],
+    list: () => saved.list(),
     upsert(input: connections.ConnectionInput) {
-      saved.record = connections.ConnectionRecordSchema.parse(input)
-      return saved.record
+      saved.register(input)
+      return saved.list()[0]!
     },
     setSourceFor: vi.fn(),
     sourceFor: () => 'byok',
@@ -133,7 +133,7 @@ it('stores a submitted BYOK secret in the keychain and omits it from the remote 
     kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',
     baseUrl: 'https://api.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'top-secret-value',
   })
-  expect(set).toHaveBeenCalledWith(saved.record?.secretRef, 'top-secret-value')
+  expect(set).toHaveBeenCalledWith(saved.list()[0]?.secretRef, 'top-secret-value')
   expect(result).toMatchObject({ credentialConfigured: true, maskedSecret: '••••cret' })
   expect(result.baseUrl).toBe('https://••••')
   expect(result).not.toHaveProperty('secretRef')
@@ -173,7 +173,7 @@ it('uses a staged credential reference and cleans it up when persistence fails',
   })).rejects.toThrow('database unavailable')
   expect(set.mock.calls[0]?.[0]).not.toBe('HUA_CONNECTION_OLD')
   expect(unset).toHaveBeenCalledWith(set.mock.calls[0]?.[0])
-  expect(existing.secretRef).toBe('HUA_CONNECTION_OLD')
+  expect(unset).not.toHaveBeenCalledWith('HUA_CONNECTION_OLD')
   await ctx.fiber.dispose()
 })
 
@@ -282,7 +282,12 @@ describe('connection health', () => {
     const first = new Context()
     first.provide('huaDb', database.database)
     await first.plugin(connections)
-    first.connections.upsert(connection('010', 'byok', { secretRef: 'HUA_CONNECTION_SAVED' }))
+    first.connections.upsert(connection('010', 'byok'))
+    first.connections.setSourceFor('image', 'cloud')
+    expect(() => first.connections.resolveSource('image', model)).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
+    first.connections.upsert(connection('011', 'cloud'))
+    expect(first.connections.resolveSource('image', model)).toBe('cloud')
+    first.connections.remove(id('011'))
     await first.fiber.dispose()
 
     expect(database.database.read(db => db.get('SELECT COUNT(*) AS count FROM hua_connections'))).toEqual({ count: 1 })
@@ -291,6 +296,7 @@ describe('connection health', () => {
     second.provide('huaDb', database.database)
     onTestFinished(async () => { await second.fiber.dispose() })
     await second.plugin(connections)
+    expect(second.connections.sourceFor('image')).toBe('cloud')
     expect(second.connections.list().map(record => record.id)).toEqual([id('010')])
   })
 

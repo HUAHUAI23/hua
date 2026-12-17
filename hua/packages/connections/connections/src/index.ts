@@ -55,8 +55,8 @@ export interface ConnectionRecord {
 }
 
 const ConnectionBaseUrlSchema = z.url({ protocol: /^https?$/ }).refine(value => {
-  const url = new URL(value)
-  return !url.username && !url.password && !url.search && !url.hash
+  const url = URL.parse(value)
+  return url !== null && !/[?#]/.test(value) && !url.username && !url.password
 }, 'Connection URLs cannot contain credentials, query parameters or fragments')
 
 /** Boundary schema for connection records loaded from durable storage. */
@@ -164,7 +164,8 @@ export class ConnectionSelector {
 
   readonly #update: ((id: ConnectionId, record?: ConnectionRecord) => void) | undefined
 
-  constructor(config?: Config, notify?: (event: ConnectionHealthEvent) => void, update?: (id: ConnectionId, record?: ConnectionRecord) => void) {
+  constructor(config?: Config, notify?: (event: ConnectionHealthEvent) => void, update?: (id: ConnectionId, record?: ConnectionRecord) => void,
+    private readonly onClear?: () => void) {
     this.#update = update
     this.#config = Config.parse(config)
     this.#notify = notify
@@ -334,6 +335,7 @@ export class ConnectionSelector {
 
   /** Clear registered connections from memory without deleting saved records. */
   clear(): void {
+    this.onClear?.()
     this.#connections.clear()
     this.#rotations.clear()
   }
@@ -436,7 +438,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     const secretRef = parsed.source !== 'byok' ? undefined
       : parsed.secret === undefined ? existing?.secretRef
       : `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
-    const candidate: ConnectionRecord = {
+    const candidate = {
       id,
       kind: parsed.kind,
       source: parsed.source,
@@ -450,7 +452,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       health: existing?.health ?? 'healthy',
       healthScore: existing?.healthScore ?? 1,
     }
-    if (candidate.source === 'byok' && candidate.kind === 'llm') LlmRoutes.validate(candidate)
+    LlmRoutes.validate(candidate)
     if (parsed.secret !== undefined && parsed.source === 'byok' && secretRef !== undefined) {
       await this.ctx.credentials.set(credentialRef(secretRef), parsed.secret)
     }
@@ -483,8 +485,8 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   async remove(id: string): Promise<void> {
     const connectionId = ConnectionIdSchema.parse(id)
     const record = this.ctx.connections.list().find(item => item.id === connectionId)
-    if (record?.secretRef) await this.ctx.credentials.unset(credentialRef(record.secretRef))
     this.ctx.connections.remove(connectionId)
+    if (record?.secretRef) await this.ctx.credentials.unset(credentialRef(record.secretRef))
   }
 
   /** Test a connection without including upstream response data. */
@@ -513,21 +515,17 @@ export function apply(ctx: Context, config?: Config): void {
     config,
     event => { ctx.emit('hua/generation/connection-health', event) },
     (id, record) => {
-      const previous = ctx.huaDb.read(db => db.get('SELECT record_json FROM hua_connections WHERE id = ?', [id]))
       ctx.huaDb.transaction(db => {
         if (record) db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json', [id, JSON.stringify(record)])
         else db.run('DELETE FROM hua_connections WHERE id = ?', [id])
-      })
-      try {
         routes.update(id, record)
-      } catch (error) {
-        ctx.huaDb.transaction(db => {
-          if (previous) db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json', [id, previous.record_json])
-          else db.run('DELETE FROM hua_connections WHERE id = ?', [id])
-        })
-        throw error
-      }
+      })
       probes.get(id)?.abort()
+    },
+    () => {
+      for (const probe of probes.values()) probe.abort()
+      probes.clear()
+      routes.clear()
     },
   )
   for (const row of ctx.huaDb.read(db => db.all('SELECT record_json FROM hua_connections ORDER BY id'))) {
@@ -565,23 +563,21 @@ export function apply(ctx: Context, config?: Config): void {
     remove: id => selector.remove(id),
     sourceFor: kind => sourceSelection.get(kind) ?? 'byok',
     resolveSource(kind, model) {
-      const source = sourceSelection.get(kind) ?? 'byok'
+      const source = service.sourceFor(kind)
       if (!selector.candidates({ kind, model, source }).length) {
         throw new GenerationError(`No enabled ${source} connection supports ${kind}/${model}`, 'HUA_GEN_CONNECTION_MISSING')
       }
       return source
     },
     setSourceFor(kind, source) {
-      sourceSelection.set(kind, source)
       ctx.huaDb.transaction(db => db.run('INSERT INTO hua_connection_sources (kind, source) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET source=excluded.source', [kind, source]))
+      sourceSelection.set(kind, source)
     },
     select: request => selector.select(request),
   }
   ctx.effect(() => {
     ctx.provide('connections', service)
     return () => {
-      for (const probe of probes.values()) probe.abort()
-      probes.clear()
       selector.clear()
       sourceSelection.clear()
     }

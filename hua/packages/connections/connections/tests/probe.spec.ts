@@ -131,6 +131,10 @@ it('refuses unsafe addresses before reading the credential or contacting an endp
   const { service, record, network, resolve } = await host()
   for (const baseUrl of ['http://remote.example.test', 'https://user:pass@remote.example.test', 'https://remote.example.test/?key=unsafe']) {
     expect(() => { service.selector.replace({ ...record, baseUrl }) }).toThrow()
+    if (baseUrl.startsWith('https:')) {
+      expect(() => { service.selector.replace({ ...record, baseUrl, enabled: false }) }).toThrow()
+      continue
+    }
     service.selector.replace({ ...record, baseUrl, enabled: false })
     expect((await service.test(record.id)).ok).toBe(false)
   }
