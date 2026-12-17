@@ -65,6 +65,7 @@ function makeGenerationNode(
       title,
       prompt: 'A quiet harbor at dusk',
       params: {},
+      mediaSlots: {},
       mediaView,
     },
   }
@@ -336,7 +337,8 @@ describe('VersionGallery & GenerationNodeInspector', () => {
     expect(screen.getByTestId(`version-item-task:${t1}:0`).getAttribute('data-effective')).toBe('true')
     expect(screen.getByTestId(`version-item-task:${t1}:0`).getAttribute('data-selection-mode')).toBe('manual')
     expect(screen.getByTestId(`version-item-task:${t3}:0`).getAttribute('data-effective')).toBe('false')
-    expect(mirror.getNode(nodeId)?.data.nodeType === 'video_generation' && mirror.getNode(nodeId)?.data.mediaView.selected)
+    const mirroredNode = mirror.getNode(nodeId)
+    expect(mirroredNode?.data.nodeType === 'video_generation' ? mirroredNode.data.mediaView.selected : undefined)
       .toEqual({ taskId: t1, index: 0 })
 
     // Open v2 in @hua/ui-media viewer (index 1 in newest-first order [v3, v2, v1]).
