@@ -163,7 +163,9 @@ export function createCanvasNodeTriggerSource(options?: CanvasNodeTriggerSourceO
 }
 
 /** Render a reconstructed canvas node reference chip inside a sent conversation message. */
-export function CanvasNodeReference({ node, raw }: UserTextNodeProps<'canvasNode'>): ReactNode {
+export function CanvasNodeReference(
+  { node, raw }: Pick<UserTextNodeProps<'canvasNode'>, 'node' | 'raw'>,
+): ReactNode {
   return (
     <span
       className={css.nodeRefChip}

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { newCanvasId, newNodeId } from '@hua/ids'
+import type { UserTextTransformContext } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
   CANVAS_NODE_REFERENCE_SOURCE,
@@ -123,14 +124,15 @@ describe('canvas node reference codec and session-log reconstruction', () => {
     expect(extracted[0]).toMatchObject({ nodeId: firstId, title: '开场 (分镜) 01' })
     expect(extracted[1]).toMatchObject({ nodeId: secondId, title: secondId })
 
-    const firstRuleMatch = canvasNodeReferenceRule.match(persistedMessage, 0)
+    const emptyFacts: UserTextTransformContext = { read: () => undefined }
+    const firstRuleMatch = canvasNodeReferenceRule.match(persistedMessage, 0, emptyFacts)
     expect(firstRuleMatch).toEqual({
       id: 'canvasNode',
       start: extracted[0]!.start,
       end: extracted[0]!.end,
       data: { nodeId: firstId, title: '开场 (分镜) 01' },
     })
-    const secondRuleMatch = canvasNodeReferenceRule.match(persistedMessage, firstRuleMatch!.end)
+    const secondRuleMatch = canvasNodeReferenceRule.match(persistedMessage, firstRuleMatch!.end, emptyFacts)
     expect(secondRuleMatch?.data).toEqual({ nodeId: secondId, title: secondId })
     expect(parseCanvasNodeMention(formatCanvasNodeMention({ nodeId: firstId, title: '镜头一' }))).toEqual({
       nodeId: firstId,
@@ -141,9 +143,6 @@ describe('canvas node reference codec and session-log reconstruction', () => {
       <CanvasNodeReference
         node={{ id: 'canvasNode', start: 0, end: insertA.ref.length, data: { nodeId: firstId, title: '开场 (分镜) 01' } }}
         raw={insertA.ref}
-        interactive
-        sessionId={SessionId('sess-1')}
-        useContextMenu={() => ({ getTriggerProps: () => ({}) })}
       />,
     )
     const chip = container.querySelector(`[data-canvas-node-ref="${firstId}"]`)
@@ -206,7 +205,9 @@ describe('Surface node context menu and selection floating bar', () => {
     addTextNode(doc, nodeA, '分镜 A', '主角出场', 40, 40)
     addTextNode(doc, nodeB, '分镜 B', '特写镜头', 360, 40)
     const canvasId = newCanvasId()
-    const referenceNodes = vi.fn(async () => ({ ok: true as const, count: 2, expanded: false }))
+    const referenceNodes = vi.fn<NonNullable<Actions['referenceNodes']>>(
+      async () => ({ ok: true as const, count: 2, expanded: false }),
+    )
     const actions = createStaticActions(Y.encodeStateAsUpdate(doc), referenceNodes)
 
     render(
