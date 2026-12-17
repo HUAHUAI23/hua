@@ -3,6 +3,9 @@
   "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
   "include": ["src"],
   "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/credentials/credentials" },
+    { "path": "../../../../packages/llm/llm-pi-ai" },
     { "path": "../../foundation/ids" },
     { "path": "../../foundation/contracts" },
     { "path": "../../generation/generation" },

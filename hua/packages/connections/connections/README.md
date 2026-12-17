@@ -33,3 +33,15 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 ## 边界
 
 选择器在内存中记录冷却截止时间，在选择时检查是否到期。网络请求由调用方执行。本包不读取钥匙串，也不拥有连接数据库。持久化 provider 和设置页在后续任务中接入。
+
+## LLM 连接
+
+Host 同时提供 `piAiProviders` 和 `credentials` 时，选择器将启用的 BYOK LLM 连接按 `hua-<连接 ID>` 注册到 `ctx.llm`。同一上游的多个账号各自保留独立路由。模型列表填写上游模型 ID，至少一项。密钥只传 `secretRef`，由 pi-ai 在每次请求时通过凭据服务解析。支持 HTTPS 和本机回环 HTTP，地址不能包含凭据、查询串或片段。
+
+| 协议 | `format` | 基地址示例 |
+| --- | --- | --- |
+| OpenAI 兼容 | `openai-completions`、`openai-compatible`、`openai`、`openai-responses` | `https://gateway.example/v1` |
+| Anthropic | `anthropic-messages`、`anthropic` | `https://api.anthropic.com` |
+| Google | `google-generative-ai`、`google-genai`、`google` | `https://generativelanguage.googleapis.com/v1beta` |
+
+通过 `ctx.connections.selector.register(input)` 新增并保留返回的注销函数，调用 `replace(input)` 热更新。禁用、切换到其他能力或来源、注销及卸载都会撤销路由。重新启用或重新挂载适配器后会按当前记录注册。
