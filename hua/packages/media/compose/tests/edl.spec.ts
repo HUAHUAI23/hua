@@ -59,7 +59,7 @@ it.each([
   { captions: [{ ...caption, style: 'bold' }] },
   ...[{ size: '4k' }, { fps: 24 }, { format: 'mov' }, { args: ['-i'] }].map(fields => ({ output: { ...edl.output, ...fields } })),
 ])('拒绝不符合 EDL v1 的字段或区间 %#', patch => {
-  expect(EditListSchema.safeParse({ ...edl, ...patch }).success).toBe(false)
+  expect(EditListSchema.safeParse({ ...edl, captions: [], ...patch }).success).toBe(false)
 })
 
 it('仅接受小写 UUIDv7 任务 ID，服务错误保留机器码与诊断位置', () => {
