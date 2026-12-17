@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
-import type { HuaDb } from '@hua/db'
+import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type ProjectId } from '@hua/ids'
 import {
   LocalTaskError, type LocalTask, type LocalTaskExecutor, type LocalTaskId, type LocalTaskOutcome,
@@ -64,9 +64,18 @@ function outcomeFields(result: LocalTaskOutcome): LocalTaskOutcome {
 function finishJob({ task, job }: Entry) {
   if (!job) return
   switch (task.status) {
-    case 'succeeded': return job.finish({ status: 'completed' })
-    case 'cancelled': return job.finish({ status: 'killed' })
-    case 'failed': return job.finish({ status: 'failed', detail: task.error.code })
+    case 'queued':
+    case 'running':
+      return
+    case 'succeeded':
+      job.finish({ status: 'completed' })
+      break
+    case 'cancelled':
+      job.finish({ status: 'killed' })
+      break
+    case 'failed':
+      job.finish({ status: 'failed', detail: task.error.code })
+      break
   }
 }
 
@@ -93,7 +102,7 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
   function findByKey(request: LocalTaskRequest): LocalTask | undefined {
     for (const { task } of entries.values()) {
       if (task.projectId !== request.projectId || task.idempotencyKey !== request.idempotencyKey) continue
-      if (task.kind !== request.kind || task.inputDigest !== request.inputDigest || !isDeepStrictEqual(task.initiator, initiatorFields(request.initiator))) {
+      if (task.inputDigest !== request.inputDigest || !isDeepStrictEqual(task.initiator, initiatorFields(request.initiator))) {
         throw new LocalTaskError('HUA_TASK_KEY_CONFLICT')
       }
       return structuredClone(task)
@@ -139,7 +148,8 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
       return () => { if (executors.get(kind) === executor) executors.delete(kind) }
     },
     findByKey,
-    enqueue(input, write) {
+    // 将回调的实际返回值交给 HuaDb，便于它拒绝异步回调并回滚。
+    enqueue(input, write: (db: SqliteSession, taskId: LocalTaskId) => unknown) {
       const prior = findByKey(input)
       if (prior) return prior
       const taskId = brandString<LocalTaskId>(uuidv7())
@@ -161,8 +171,8 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
       tasks.sort((a, b) => b.taskId.localeCompare(a.taskId))
       return structuredClone(tasks.slice(0, Math.min(20, Math.max(1, limit))))
     },
-    async cancel(projectId, taskId) {
-      return cancel(lookup(projectId, taskId))
+    cancel(projectId, taskId) {
+      return new Promise(resolve => { resolve(cancel(lookup(projectId, taskId))) })
     },
     async run(projectId, taskId) {
       const entry = lookup(projectId, taskId)

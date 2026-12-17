@@ -12,8 +12,8 @@ import { expect, it, vi } from 'vitest'
 
 interface Fixture {
   readonly ctx: Context
-  run(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask>
-  recover(projectId: ProjectId, taskId: LocalTaskId): void
+  readonly run: (projectId: ProjectId, taskId: LocalTaskId) => Promise<LocalTask>
+  readonly recover: (projectId: ProjectId, taskId: LocalTaskId) => void
 }
 
 const progress = { stage: 'transcode', completed: 1, total: 2 } as const
@@ -45,7 +45,7 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     const { ctx } = await setup()
     const { huaDb, localTasks } = ctx
     const input = request()
-    huaDb.transaction(db => db.exec('CREATE TABLE inputs(id TEXT PRIMARY KEY)'))
+    huaDb.transaction(db => { db.exec('CREATE TABLE inputs(id TEXT PRIMARY KEY)') })
     const visible: unknown[] = []
     ctx.on('hua/task/local-updated', event => {
       visible.push(huaDb.read(db => db.get('SELECT id FROM inputs')), localTasks.get(input.projectId, event.taskId))
@@ -152,7 +152,7 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     expect(active.generation).toBeGreaterThan(old.generation)
     expect(active.signal.aborted).toBe(false)
     const snapshot = localTasks.get(projectId, taskId)
-    expect(() => old.reportProgress(progress)).toThrow(expect.objectContaining(conflict))
+    expect(() => { old.reportProgress(progress) }).toThrow(expect.objectContaining(conflict))
     first.resolve(success)
     await expect(stale).rejects.toMatchObject(conflict)
     expect(localTasks.get(projectId, taskId)).toEqual(snapshot)
@@ -165,7 +165,7 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     await expect(current).resolves.toMatchObject(failure)
     expect(onSettled).toHaveBeenCalledOnce()
     expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(failure))
-    expect(() => active.reportProgress(progress)).toThrow(expect.objectContaining(conflict))
+    expect(() => { active.reportProgress(progress) }).toThrow(expect.objectContaining(conflict))
   })
 
   it('执行器已释放资源时，即使终态事务回滚也不能再用进度回调写入', async () => {
@@ -182,7 +182,7 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     await expect(run(projectId, taskId)).rejects.toThrow('ref failed')
     const snapshot = localTasks.get(projectId, taskId)
     const execution = execute.mock.calls[0]![0]
-    expect(() => execution.reportProgress(progress)).toThrow(expect.objectContaining(conflict))
+    expect(() => { execution.reportProgress(progress) }).toThrow(expect.objectContaining(conflict))
     expect(localTasks.get(projectId, taskId)).toEqual(snapshot)
     expect(settled).not.toHaveBeenCalled()
     recover(projectId, taskId)
@@ -195,10 +195,12 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     const { localTasks, huaDb } = ctx
     const input = request()
     const { projectId } = input
-    huaDb.transaction(db => db.exec(`
-      CREATE TABLE refs(id TEXT PRIMARY KEY);
-      CREATE TABLE released(id TEXT REFERENCES refs(id) DEFERRABLE INITIALLY DEFERRED);
-    `))
+    huaDb.transaction(db => {
+      db.exec(`
+        CREATE TABLE refs(id TEXT PRIMARY KEY);
+        CREATE TABLE released(id TEXT REFERENCES refs(id) DEFERRABLE INITIALLY DEFERRED);
+      `)
+    })
     const visible: unknown[] = []
     ctx.on('hua/task/local-settled', event => {
       visible.push(event.status, huaDb.read(db => db.all('SELECT id FROM released')))
@@ -269,7 +271,7 @@ export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
     const pending = localTasks.get(projectId, taskId)
     expect(pending).toMatchObject({ status: 'running', cancelRequested: true })
     expect(await localTasks.cancel(projectId, taskId)).toEqual(pending)
-    expect(() => execution.reportProgress(progress)).toThrow(expect.objectContaining(conflict))
+    expect(() => { execution.reportProgress(progress) }).toThrow(expect.objectContaining(conflict))
     expect(settled).not.toHaveBeenCalled()
     release.resolve(success)
     const final = await running

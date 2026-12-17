@@ -14,7 +14,7 @@ function setup() {
   ctx.provide('huaDb', database)
   const service = createFakeLocalTasks({ database, events: ctx, startJob: spec => ctx.jobs.start(spec) })
   ctx.provide('localTasks', service)
-  return { ctx, run: service.run, recover: service.recover }
+  return { ctx, run: service.run.bind(service), recover: service.recover.bind(service) }
 }
 
 describe('ctx.localTasks 内存服务契约', () => {
