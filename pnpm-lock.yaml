@@ -1474,6 +1474,9 @@ importers:
       '@hua/model-catalog':
         specifier: workspace:~
         version: link:../../packages/model-catalog/model-catalog
+      '@hua/prompt-presets':
+        specifier: workspace:~
+        version: link:../../packages/agent/prompt-presets
       '@hua/sample-notes':
         specifier: workspace:~
         version: link:../../packages/agent/sample-notes
@@ -1565,6 +1568,31 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
+
+  hua/packages/agent/prompt-presets:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
 
   hua/packages/agent/sample-notes:
     dependencies:

@@ -29,6 +29,7 @@
     "@hua/ui-layout": "workspace:^",
     "@hua/sample-notes": "workspace:~",
     "@hua/ui-brand": "workspace:~",
+    "@hua/prompt-presets": "workspace:~",
     "@hua/agent-kit": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
     "@hua/tool-media": "workspace:~",
