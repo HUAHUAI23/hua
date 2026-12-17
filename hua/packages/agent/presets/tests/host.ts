@@ -1,0 +1,115 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import Loader, { EntryTree } from '@deepseek-ai/cordis-plugin-loader'
+import Group from '@deepseek-ai/cordis-plugin-group'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import AgentPreset from '@deepseek-ai/dsh-agent-preset'
+import Registry from '@deepseek-ai/dsh-agent-preset-registry'
+import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import Attachments from '@deepseek-ai/dsh-attachment-local'
+import { JobId } from '@deepseek-ai/dsh-jobs'
+import * as persona from '@deepseek-ai/dsh-persona'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import * as todo from '@deepseek-ai/dsh-tool-todo'
+import Approval from '@deepseek-ai/dsh-user-approval'
+import * as kit from '@hua/agent-kit'
+import * as wake from '@hua/agent-wake'
+import * as canvas from '@hua/canvas-yjs'
+import * as db from '@hua/db'
+import * as facts from '@hua/facts'
+import * as generation from '@hua/generation'
+import { openAIImageSpec } from '@hua/generation-openai-images'
+import type { GenTasks } from '@hua/gen-tasks'
+import { newGenTaskId } from '@hua/ids'
+import * as media from '@hua/media-store'
+import * as assets from '@hua/story-assets'
+import * as toolAssets from '@hua/tool-assets'
+import * as toolCanvas from '@hua/tool-canvas'
+import * as toolGenerate from '@hua/tool-generate'
+import * as toolMedia from '@hua/tool-media'
+import { onTestFinished, vi } from 'vitest'
+import * as preset from '../src/index.ts'
+import * as spend from '../src/spend.ts'
+
+const modules = new Map<string, unknown>([
+  ['cordis:group', Group],
+  ['@deepseek-ai/dsh-agent-preset', AgentPreset], ['@deepseek-ai/dsh-persona', persona],
+  ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
+  ['@hua/preset-general/spend', spend], ['@hua/agent-kit', kit], ['@hua/facts', facts],
+  ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
+  ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
+])
+
+function patch(path: string) {
+  return loadOverlayPatches('hua', fileURLToPath(new URL('../../../../../' + path, import.meta.url)))
+}
+
+const entries = composeEntries([
+  patch('packages/bundle/base/cordis.patch.yml'),
+  patch('packages/bundle/web-app/cordis.patch.yml'),
+  patch('packages/bundle/web-app/presets/standard.patch.yml'),
+  patch('hua/bundle/hua-base/cordis.patch.yml'),
+])
+export const general = entries.find(row => row.id === 'hua-preset-general')!
+export const standard = entries.find(row => row.id === 'preset-standard')!
+export const registry = entries.find(row => row.id === 'agent-preset-registry')!
+export const route = { provider: 'mock', model: 'recorded' }
+
+export async function host(missing?: 'approval' | 'storyAssets') {
+  const home = await mkdtemp(join(tmpdir(), 'hua-pre-'))
+  const ctx = new Context()
+  vi.stubEnv('HUA_HOME', home)
+  const imports = vi.spyOn(EntryTree.prototype, 'import').mockImplementation(async name => {
+    if (!modules.has(name)) throw new Error('Unexpected preset module ' + name)
+    return modules.get(name)
+  })
+  onTestFinished(async () => {
+    try { await ctx.fiber.dispose() } finally {
+      imports.mockRestore()
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+  ctx.baseUrl = import.meta.url
+  await ctx.plugin(Loader)
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(TokenMeter)
+  if (missing !== 'approval') await ctx.plugin(Approval)
+  await ctx.plugin(Attachments, { dshHome: home })
+  await ctx.plugin(db)
+  await ctx.plugin(canvas)
+  await ctx.plugin(media)
+  if (missing !== 'storyAssets') await ctx.plugin(assets)
+  await ctx.plugin(generation)
+  ctx.generation.models.register(openAIImageSpec)
+  const create = vi.fn<GenTasks['create']>(input => {
+    const task = ctx.generation.validate(input.draft)
+    return {
+      ...input, model: task.model, config: task.config, estimate: ctx.generation.estimate(task),
+      id: newGenTaskId(), status: 'queued', statusVersion: 1, attempt: 0, resources: [],
+      createdAt: 1, updatedAt: 1, deadlineAt: 999,
+    }
+  })
+  const attachJob = vi.fn(() => JobId('cat'))
+  ctx.provide('genTasks', {
+    create, attachJob, deliveryReceipts: () => ({ scan: () => ({ sessions: [], next: Infinity }) }),
+  })
+  ctx.provide('sessionController', { resolveAgent: vi.fn() })
+  ctx.provide('jobs', { events: { subscribe: vi.fn() } })
+  await mountAgentLoopTestHarness(ctx)
+  await ctx.plugin(Registry, registry.config)
+  // Use one real general tool without pulling in shell, networking or the Web UI.
+  const plugins = standard.config.plugins.filter((row: { id: string }) => row.id === 'tool-todo')
+  await ctx.loader.root.update(structuredClone([{ ...standard, config: { id: 'standard', plugins } }, general]))
+  await ctx.loader.await()
+  for (const entry of ctx.loader.entries()) await entry.fiber?.await()
+  const open = async (id: string, presetId?: string) => (await ctx.agents.create({
+    sessionId: SessionId(id), agentOptions: route,
+    setup: async scoped => { await ctx.agentPresets.mount(scoped, presetId) },
+  })).agent
+  return { ctx, home, open, create, attachJob }
+}

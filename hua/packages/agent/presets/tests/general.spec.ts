@@ -1,0 +1,85 @@
+import { createHash } from 'node:crypto'
+import { assembleContextFor } from '@deepseek-ai/dsh-agent'
+import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { expect, it } from 'vitest'
+import { definition, persona, personaVersion, presetId } from '../src/index.ts'
+import { general, host, registry, standard } from './host.ts'
+
+it('keeps the versioned identity static and inherits installed general tools', () => {
+  expect(registry.disabled).toBe(false)
+  expect(registry.config.default).toBe('hua-general')
+  const zh = definition(general.config, standard.config.plugins)
+  const en = definition({ ...general.config, locale: 'en' }, [])
+  expect(zh).toMatchObject({ id: 'hua-general', name: 'Hua 通用助手' })
+  expect(en.name).toBe('Hua general assistant')
+  expect(en.description).not.toBe(zh.description)
+  expect(personaVersion).toBe('hua-general/v1')
+  expect(createHash('sha256').update(persona).digest('hex')).toBe('1a31a0f15c73e70b124a3432fcfe59ecc15a7955801e3c74bde841fa50680672')
+  expect(persona).not.toMatch(/\{\{|\d{4}|canvas_|generate_image|media_view|nodeId|schema|任务状态/)
+  expect(zh.plugins[0]).toEqual({ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona } })
+  expect(en.plugins[0]).toEqual(zh.plugins[0])
+  expect(zh.plugins.map(row => row.id)).toEqual(expect.arrayContaining(['tool-fs', 'tool-web', 'tool-todo', 'delegation', 'tool-skill']))
+  expect(en.plugins.map(row => row.id)).toEqual(['persona', 'hua-domain'])
+})
+
+it('rejects a disabled spend gate and duplicate scope entries', () => {
+  const plugins: PresetDefinition['plugins'] = general.config.plugins
+  expect(() => definition({ locale: 'zh', plugins: plugins.slice(1) }, [])).toThrow('/spend')
+  expect(() => definition(general.config, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
+})
+
+it.each(['approval', 'storyAssets'] as const)('fails binding when %s is absent', async missing => {
+  const { ctx, open } = await host(missing)
+  expect(await ctx.agentPresets.resolve()).toMatchObject({ broken: expect.stringContaining(missing) })
+  await expect(open('broken')).rejects.toThrow(missing)
+})
+
+it('isolates tools and services across switches and intersects Agent restrictions', async () => {
+  const { ctx, open } = await host()
+  expect(await ctx.agentPresets.resolve()).toEqual({ id: presetId })
+  const agent = await open('general')
+  const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
+  expect(tools()).toEqual([
+    'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes', 'canvas_read',
+    'canvas_update_node', 'generate_image', 'media_view', 'todo_write',
+  ])
+  expect(ctx.tools.getAll()).toEqual([])
+  expect(ctx.get('huaTools')).toBeUndefined()
+  expect(ctx.get('huaSpendPolicy')).toBeUndefined()
+  expect(ctx.agentPresets.inspectCompositions(agent.ctx)[0]?.leakedServices).toEqual([])
+  expect(ctx.agentPresets.serviceFor(agent, 'huaTools')?.get('generate_image', agent)?.sideEffect).toBe('spend')
+  expect((await ctx.systemPrompt.assemble(assembleContextFor(agent))).sections.map(row => row.text)).toContain(persona)
+  await ctx.agentPresets.select(agent, 'standard')
+  expect(tools()).toEqual(['todo_write'])
+  await ctx.agentPresets.select(agent, presetId)
+  agent.ctx.tools.restrict({ deny: ['generate_image', 'canvas_add_nodes'] })
+  expect(tools()).not.toContain('generate_image')
+  expect(tools()).not.toContain('canvas_add_nodes')
+  expect(ctx.tools.get('generate_image', await open('second'))).toBeDefined()
+})
+
+it('restores the logged selection and reports an unavailable definition with the roster', async () => {
+  const { ctx, open } = await host()
+  const first = await open('first', 'standard')
+  await ctx.agentPresets.select(first, presetId)
+  const seed = structuredClone(await first.session.readEvents())
+  expect(seed.some(event => event.type === 'agent-preset/selected')).toBe(true)
+  async function restore(id: string) {
+    const data = await ctx.sessionData.create(SessionId(id), { agentPreset: 'standard' }, { seed })
+    return ctx.agents.createFromData(data, {
+      mode: 'restore',
+      setup: async (scoped, agent) => {
+        await ctx.agentPresets.mount(scoped, ctx.agentPresets.presetForSession(agent.session) ?? undefined)
+      },
+    })
+  }
+  const { agent } = await restore('restored')
+  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe(presetId)
+  await ctx.loader.root.update([structuredClone(ctx.loader.resolve('preset-standard').options)])
+  await ctx.loader.await()
+  await expect(restore('unavailable')).rejects.toMatchObject({
+    code: 'agent-preset/not-found', details: { agentPreset: presetId, available: ['standard'] },
+  })
+  expect(ctx.tools.get('canvas_read', agent)).toBeDefined()
+})

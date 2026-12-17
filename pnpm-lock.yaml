@@ -1852,12 +1852,9 @@ importers:
       '@hua/agent-wake':
         specifier: workspace:~
         version: link:../agent-wake
-      '@hua/canvas':
+      '@hua/canvas-yjs':
         specifier: workspace:~
-        version: link:../../canvas/canvas
-      '@hua/contracts':
-        specifier: workspace:~
-        version: link:../../foundation/contracts
+        version: link:../../canvas/canvas-yjs
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -1879,6 +1876,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../content/story-assets
       '@hua/tool-assets':
         specifier: workspace:~
         version: link:../tool-assets
