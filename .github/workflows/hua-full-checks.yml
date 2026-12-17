@@ -53,3 +53,13 @@ jobs:
           sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
       - name: Smoke test Electron
         run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh
+      - name: Run M1 desktop E2E tests
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test
+      - name: Upload E2E failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hua-e2e-results
+          path: hua/e2e/.results
+          retention-days: 7
+          if-no-files-found: ignore
