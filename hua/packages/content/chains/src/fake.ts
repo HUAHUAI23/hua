@@ -99,6 +99,24 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
       && scope.kind === 'canvas' && scope.id !== request.intent.canvasId)) {
       throw new ChainError('HUA_CHAIN_FORBIDDEN')
     }
+    if (request?.chain === 'screenplay' || request?.chain === 'storyboard') {
+      const { target } = request.intent
+      if (target.kind === 'save' && !options.targets.documents.list(scope).some(doc => doc.id === target.documentId)) {
+        throw new ChainError('HUA_CHAIN_FORBIDDEN')
+      }
+    }
+    if (request?.chain === 'review') {
+      const { subject } = request.intent
+      const source = runs.get(subject.runId)
+      if (!source || source.run.scope.kind !== scope.kind || source.run.scope.id !== scope.id
+        || !options.canAccess(scope, source.request)) {
+        throw new ChainError('HUA_CHAIN_FORBIDDEN')
+      }
+      const required = subject.kind === 'watch' ? 'watch' : 'shots_compile'
+      if (source.run.chain !== required || source.run.status !== 'succeeded') {
+        throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+      }
+    }
   }
 
   function lookup(id: ChainRunId): Entry {

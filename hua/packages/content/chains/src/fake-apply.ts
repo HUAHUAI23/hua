@@ -10,7 +10,7 @@ import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
 
 /** 测试方提供目标服务，画布只需返回插入回执。 */
 export interface FakeChainTargets {
-  readonly documents: Pick<Documents, 'create' | 'save'>
+  readonly documents: Pick<Documents, 'list' | 'create' | 'save'>
   readonly storyAssets: Pick<StoryAssets, 'upsert'>
   readonly styleProfiles: Pick<StyleProfiles, 'save'>
   readonly insertPlan: (canvasId: CanvasId, graph: PlanGraph, runId: ChainRunId) => InsertPlanResult

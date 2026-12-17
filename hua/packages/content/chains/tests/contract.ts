@@ -161,6 +161,27 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     expect(dispatch).toHaveBeenCalledOnce()
   })
 
+  it('可访问两个域也不能跨域追加稿件或引用另一域的看片结果', async () => {
+    const candidate = { chain: 'watch', observations: [] } as const
+    const { chains, documents, dispatch } = setup(async () => success(candidate))
+    const doc = documents.create(project, { kind: 'script', title: '项目稿', content: '正文', author: 'person' })
+    const target = { kind: 'save', documentId: doc.id, expectedVersion: 1 } as const
+    const save = { ...screenplay, intent: { ...screenplay.intent, target } }
+    expect(() => chains.estimate(save)).toThrow('HUA_CHAIN_FORBIDDEN')
+    expect(() => chains.run(save)).toThrow('HUA_CHAIN_FORBIDDEN')
+    const runId = await completed(chains, { ...watch, scope: project }, candidate)
+    const review: ChainRequest<'review'> = {
+      ...base, chain: 'review', idempotencyKey: 'review',
+      intent: { storyboard: compile.intent.storyboard, shotIds: [shotId], subject: { kind: 'watch', runId } },
+    }
+    expect(() => chains.run(review)).toThrow('HUA_CHAIN_FORBIDDEN')
+    expect(() => chains.run({
+      ...review, scope: project, intent: { ...review.intent, subject: { kind: 'plan', runId } },
+    })).toThrow('HUA_CHAIN_INVALID_INPUT')
+    expect(chains.findByKey(scope, 'review')).toBeUndefined()
+    expect(dispatch).toHaveBeenCalledOnce()
+  })
+
   it('未知运行明确报错，取消保留已发生用量，晚到候选不覆盖终态', async () => {
     const pending = Promise.withResolvers<ChainCompletion>()
     const { chains, dispatch } = setup((_input, context) => {
