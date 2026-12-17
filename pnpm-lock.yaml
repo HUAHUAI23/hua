@@ -1501,12 +1501,12 @@ importers:
       '@hua/model-catalog':
         specifier: workspace:~
         version: link:../../packages/model-catalog/model-catalog
-      '@hua/preset-general':
-        specifier: workspace:~
-        version: link:../../packages/agent/presets
       '@hua/policy':
         specifier: workspace:~
         version: link:../../packages/agent/policy
+      '@hua/preset-general':
+        specifier: workspace:~
+        version: link:../../packages/agent/presets
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../packages/agent/prompt-presets
@@ -2282,6 +2282,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
 
   hua/packages/agent/tool-media:
     dependencies:
@@ -3070,6 +3073,31 @@ importers:
         version: link:../../../../vendor/cordis
 
   hua/packages/content/prompt-packs: {}
+
+  hua/packages/content/style-profiles:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
 
   hua/packages/content/story-assets:
     dependencies:

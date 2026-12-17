@@ -1,4 +1,4 @@
-/** 按当前 Agent 会话的画布节点估价并提交一次后台生图任务。 */
+/** 注册基于当前 Agent 会话画布的图片、视频生成与后台任务工具。 */
 
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
@@ -7,9 +7,9 @@ import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
-import { GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
+import { GenTaskIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
 import { FlowError, resolveNodeTaskInput } from '@hua/flows'
-import type { GenTask } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 
 export const name = 'hua-tool-generate'
@@ -47,6 +47,7 @@ function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution) {
     const modelName = ctx.generation.spec(draft.model).displayName
     return { sessionId, canvasId, nodeId, draft, config: validated.config, estimate, modelName, source }
   } catch (error) {
+    if (exec.signal.aborted) throw error
     if (error instanceof NodeInputError) throw error
     if (error instanceof CanvasError) {
       throw new NodeInputError(error.code, '请用 canvas_read 确认画布和生图节点仍然存在。')
@@ -73,6 +74,20 @@ function summary(task: GenTask): string {
   }
 }
 
+function videoSummary(task: GenTask): string {
+  switch (task.status) {
+    case 'unknown': return '无法确认厂商是否已受理，请用户在任务界面核实，切勿自动重试。'
+    case 'failed': return `生成失败（${task.errorCode ?? 'HUA_TASK_FAILED'}），请在任务界面检查失败原因。`
+    case 'cancelled': return '任务已取消。'
+    case 'succeeded': return '视频已生成。'
+    default: return '已提交后台视频生成任务。'
+  }
+}
+
+function cancellationSummary(task: GenTask): string {
+  return task.status === 'cancelled' ? '任务已取消。' : `取消后任务状态为 ${task.status}，请在任务界面确认。`
+}
+
 function card(task: GenTask, modelName: string) {
   return {
     schema: 'hua.generate-image.v1',
@@ -85,8 +100,74 @@ function card(task: GenTask, modelName: string) {
   }
 }
 
+async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExecution) {
+  const sessionId = exec.agent?.session.id
+  if (!sessionId) throw new NodeInputError('HUA_CANVAS_AGENT_REQUIRED', '请在绑定画布的会话中调用。')
+  const parsed = NodeIdSchema.safeParse(args.nodeId)
+  if (!parsed.success || Object.keys(args).length !== 1) throw new ToolArgsError(['请只传入 canvas_read 返回的视频生成节点 nodeId。'])
+  const nodeId = parsed.data
+  try {
+    const canvasId = ctx.canvas.canvasForSession(sessionId)
+    if (!canvasId) throw new NodeInputError('HUA_CANVAS_NOT_BOUND', '请先打开已绑定画布的会话。')
+    const snapshot = ctx.canvas.read(canvasId)
+    const data = snapshot.nodes.find(node => node.id === nodeId)?.data
+    if (!data) throw new NodeInputError('HUA_CANVAS_NODE_NOT_FOUND', '请用 canvas_read 确认视频生成节点仍然存在。')
+    if (data.nodeType !== 'video_generation') throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择视频生成节点。')
+    if (!data.model || !data.prompt.trim()) throw new NodeInputError('HUA_GEN_INVALID_CONFIG', '请选择模型并填写提示词。')
+    const plan = resolveNodeTaskInput(ctx, snapshot, nodeId)
+    const input = typeof plan === 'function' ? await plan(exec.signal) : plan
+    exec.signal.throwIfAborted()
+    const { draft } = input.request
+    const validated = ctx.generation.validate(draft)
+    if (validated.kind !== 'video' || validated.mode !== 'async') {
+      throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择支持异步生成的视频模型。')
+    }
+    const estimate = ctx.generation.estimate(validated)
+    const modelName = ctx.generation.spec(draft.model).displayName
+    return { sessionId, canvasId, nodeId, input, config: validated.config, estimate, modelName }
+  } catch (error) {
+    exec.signal.throwIfAborted()
+    if (error instanceof NodeInputError) throw error
+    if (error instanceof CanvasError) throw new NodeInputError(error.code, '请用 canvas_read 确认画布和视频生成节点仍然存在。')
+    if (error instanceof GenerationError || error instanceof FlowError) {
+      throw new NodeInputError(error.code, '请选择视频生成节点，检查模型、提示词、参数和参考媒体后重新估价。')
+    }
+    throw new HarnessError('无法确认视频生成费用，请检查画布和模型配置。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
+  }
+}
+
+function taskForSession(ctx: Context, rawTaskId: string, exec: ToolExecution): GenTask {
+  const parsed = GenTaskIdSchema.safeParse(rawTaskId)
+  if (!parsed.success) throw new ToolArgsError(['请传入任务 ID。'])
+  const sessionId = exec.agent?.session.id
+  const task = sessionId ? ctx.genTasks.get(parsed.data) : undefined
+  if (!task || task.origin.initiator.author !== 'agent' || task.origin.initiator.sessionId !== sessionId) {
+    throw new HarnessError('找不到当前会话发起的任务。', 'HUA_TASK_NOT_FOUND')
+  }
+  return task
+}
+
+function taskSummary(task: GenTask) {
+  return {
+    taskId: task.id, status: task.status, model: task.model,
+    createdAt: task.createdAt, updatedAt: task.updatedAt,
+    estimate: { amount: task.estimate.amount, currency: task.estimate.currency },
+    mediaIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
+    ...(task.errorCode ? { errorCode: task.errorCode } : {}),
+  }
+}
+
+function videoCard(task: GenTask, modelName: string) {
+  return {
+    schema: 'hua.generate-video.v1', version: 1,
+    canvasId: task.origin.canvasId, nodeId: task.origin.nodeId, modelName,
+    estimate: { amount: task.estimate.amount, currency: task.estimate.currency },
+    mediaIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
+  }
+}
+
 /**
- * 注册受 agent-kit 花费门控保护的生图工具。
+ * 注册受 agent-kit 花费门控保护的生成与任务工具。
  * @param ctx - 提供画布、生成和任务服务的 Host 上下文。
  */
 export function apply(ctx: Context): void {
@@ -163,6 +244,121 @@ export function apply(ctx: Context): void {
         ctx.logger(name).warn('生图任务提交或关联失败', { code, taskId: task?.id })
         const reason = task ? `任务 ${task.id} 已创建，但未能关联后台作业` : '无法确认任务是否已创建'
         throw new HarnessError(`${reason}，请在任务界面核实，切勿自动重试。`, code)
+      }
+    },
+  }))
+
+  const videoQuotes = new WeakMap<ToolExecution, Awaited<ReturnType<typeof quoteVideo>>>()
+  const videoDetails = new WeakSet<ToolExecution>()
+  const videoCards = new WeakMap<object, ReturnType<typeof videoCard>>()
+  ctx.huaTools.register(defineHuaTool({
+    name: 'generate_video',
+    description: '按当前视频生成节点的提示词和参数提交异步视频生成。需要用户明确要求生成，且节点已配置可用的异步视频模型。执行前会展示费用估算并按当前自主度和预算请求审批；通过后后台运行并返回任务 ID。此操作可能产生费用。',
+    parameters: { nodeId: { type: 'string', required: true, description: '当前画布中已配置好的视频生成节点 ID，可从 canvas_read 获取。' } },
+    hua: {
+      sideEffect: 'spend', kind: 'job',
+      requires: ['canvas', 'video-generation-node'], produces: ['gen-task', 'video'],
+      async estimate(args, exec) {
+        const current = await quoteVideo(ctx, args, exec)
+        if (!videoQuotes.has(exec)) videoQuotes.set(exec, structuredClone(current))
+        return current.estimate
+      },
+      async approvalDetails(args, exec) {
+        const initial = videoQuotes.get(exec)
+        if (!initial) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
+        const current = videoDetails.has(exec) ? await quoteVideo(ctx, args, exec) : initial
+        videoDetails.add(exec)
+        return { target: current.nodeId, model: current.modelName, quotaSource: current.input.request.source,
+          snapshot: structuredClone(current.input) }
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        taskId: { type: 'string', required: true }, jobId: { type: 'string', required: true },
+        status: { type: 'string', required: true, enum: GenTaskStatusSchema.options },
+        summary: { type: 'string', required: true },
+      } },
+      render: (_args, value) => huaToolText(`${value.taskId} [${value.status}] ${value.summary}`),
+      presentationMeta(args, { taskId, jobId, status }) { return { ...videoCards.get(args), taskId, jobId, status } },
+    },
+    async execute(args, exec) {
+      const previous = videoQuotes.get(exec)
+      videoQuotes.delete(exec)
+      if (!previous || !isDeepStrictEqual(previous, await quoteVideo(ctx, args, exec)) ||
+          ctx.canvas.canvasForSession(previous.sessionId) !== previous.canvasId) {
+        throw new HarnessError('节点或费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
+      }
+      const { sessionId, canvasId, nodeId, modelName } = previous
+      exec.signal.throwIfAborted()
+      let task: GenTask | undefined
+      try {
+        const initiator = { author: 'agent', sessionId, callId: exec.callId } as const
+        task = ctx.genTasks.list({ origin: { kind: 'canvas_node', canvasId, nodeId, initiator }, limit: 1 })[0]
+        if (!task) {
+          const run = ctx.flows.run(canvasId, { nodeId }, initiator, {
+            input: previous.input, config: previous.config, estimate: previous.estimate, signal: exec.signal,
+          })
+          const member = ctx.flows.status(run.id).nodes.find(node => node.nodeId === nodeId)
+          task = member?.genTaskId ? ctx.genTasks.get(member.genTaskId) : undefined
+          if (!task) throw new HarnessError('无法确认视频生成任务。', 'HUA_TASK_SUBMISSION_UNKNOWN')
+        }
+        const jobId = ctx.genTasks.attachJob(task.id, sessionId)
+        videoCards.set(args, videoCard(task, modelName))
+        exec.concludeTurn()
+        return { taskId: task.id, jobId, status: task.status, summary: videoSummary(task) }
+      } catch (error) {
+        if (exec.signal.aborted && error === exec.signal.reason) throw error
+        if (error instanceof FlowError && error.code === 'HUA_FLOW_INPUT_CHANGED') {
+          throw new HarnessError('节点或费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
+        }
+        const code = error instanceof HarnessError ? error.code : 'HUA_TASK_SUBMISSION_UNKNOWN'
+        ctx.logger(name).warn('视频生成任务提交或关联失败', { code, taskId: task?.id })
+        const reason = task ? `任务 ${task.id} 已创建，但未能关联后台作业` : '无法确认任务是否已创建'
+        throw new HarnessError(`${reason}，请在任务界面核实，切勿自动重试。`, code)
+      }
+    },
+  }))
+
+  ctx.huaTools.register(defineHuaTool({
+    name: 'task_status',
+    description: '查询当前 Agent 会话发起的后台生成任务状态和已保存的媒体 ID。不会返回凭据、提交令牌或厂商地址。',
+    parameters: { taskId: { type: 'string', required: true, description: '生成工具返回的任务 ID。' } },
+    hua: { sideEffect: 'read', kind: 'instant', requires: ['gen-task'] },
+    output: { schema: { type: 'object', additionalProperties: false, properties: {
+      taskId: { type: 'string', required: true },
+      status: { type: 'string', required: true, enum: GenTaskStatusSchema.options },
+      model: { type: 'string', required: true },
+      createdAt: { type: 'number', required: true },
+      updatedAt: { type: 'number', required: true },
+      estimate: { type: 'object', additionalProperties: false, properties: {
+        amount: { type: 'number', required: true }, currency: { type: 'string', required: true },
+      } },
+      mediaIds: { type: 'array', items: { type: 'string' } }, errorCode: { type: 'string' },
+    } }, render: (_args, value) => huaToolText(`${value.taskId} [${value.status}] ${value.mediaIds?.length ? value.mediaIds.join(', ') : '暂无输出媒体'}`) },
+    execute(args, exec) { return Promise.resolve(taskSummary(taskForSession(ctx, args.taskId, exec))) },
+  }))
+
+  ctx.huaTools.register(defineHuaTool({
+    name: 'task_cancel',
+    description: '显式取消当前 Agent 会话发起且仍可取消的后台生成任务。已完成或无法确认的任务不能通过此工具改变。',
+    parameters: { taskId: { type: 'string', required: true, description: '生成工具返回的任务 ID。' } },
+    hua: { sideEffect: 'draft', kind: 'instant', requires: ['gen-task'] },
+    output: { schema: { type: 'object', additionalProperties: false, properties: {
+      taskId: { type: 'string', required: true },
+      status: { type: 'string', required: true, enum: GenTaskStatusSchema.options },
+      summary: { type: 'string', required: true },
+    } }, render: (_args, value) => huaToolText(`${value.taskId} [${value.status}] ${value.summary}`) },
+    async execute(args, exec) {
+      const task = taskForSession(ctx, args.taskId, exec)
+      try {
+        await ctx.genTasks.cancel(task.id)
+        const updated = ctx.genTasks.get(task.id)
+        if (!updated) throw new HarnessError('任务状态暂时不可用。', 'HUA_TASK_NOT_FOUND')
+        return { taskId: updated.id, status: updated.status, summary: cancellationSummary(updated) }
+      } catch (error) {
+        if (error instanceof GenTaskError) throw new HarnessError('任务当前无法取消，请在任务界面检查状态。', error.code)
+        if (error instanceof HarnessError && error.code === 'HUA_TASK_NOT_FOUND') throw error
+        throw new HarnessError('任务当前无法取消，请在任务界面检查状态。', 'HUA_TASK_STATE_CONFLICT')
       }
     },
   }))
