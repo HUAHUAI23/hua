@@ -66,14 +66,14 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
   </div>
   const agent = <small title={callId}>{t('agent')}</small>
   const failure = unavailable && <p role="status">{t('unavailable')}</p>
-  if (meta.schema === 'hua.canvas.read.v1') return <details className={css.card}>
+  if (meta.schema === 'hua.canvas.read.v1') return <details className={css.card} data-call-id={callId}>
     <summary>{agent}{t('read')} · {meta.totalNodes === 1 ? t('oneNode') : t('count').replace('{count}', String(meta.totalNodes))}</summary>
     {meta.nodes.length === 0 && <small>{t('empty')}</small>}
     {meta.nodes.map(node => row(node.id, node.title, t(node.type === 'text' ? 'textNode' : node.type)))}
     {failure}
   </details>
   const added = meta.schema === 'hua.canvas.nodes-added.v1'
-  return <section className={css.card}>
+  return <section className={css.card} data-call-id={callId}>
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       {agent}</header>
     {added ? meta.nodes.map(node => row(node.id, node.title, t('textNode')))

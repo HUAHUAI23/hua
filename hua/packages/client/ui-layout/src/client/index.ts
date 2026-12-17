@@ -12,8 +12,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { CanvasId } from '@hua/ids'
-import { CanvasHome, type CanvasPanelInjected, type CanvasFocus } from './panel.tsx'
+import { CanvasHome, type CanvasPanelInjected, type CanvasFocus, type ConversationLocateTarget, type ConversationLocateResult } from './panel.tsx'
 import { en, zh } from './locales.ts'
+
+export type { CanvasFocus, ConversationLocateTarget, ConversationLocateResult }
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -29,6 +31,13 @@ declare module '@deepseek-ai/cordis' {
      * @param id - updated canvas.
      */
     'hua/canvas/changed'(id: CanvasId): void
+    /**
+     * Focus the conversation message or tool call that produced a canvas node change.
+     * @mode bail
+     * @param target - canvas, node, and origin identifiers recorded on the node.
+     * @returns promise resolving to whether the source message was located.
+     */
+    'hua/canvas/locate-conversation'(target: ConversationLocateTarget): Promise<ConversationLocateResult> | undefined
   }
 }
 
@@ -76,10 +85,15 @@ function registerCanvas(ctx: Context): void {
   })
   let queued: CanvasFocus | undefined
   let navigate: ((target: CanvasFocus) => void) | undefined
+  let locateConversation: ((target: ConversationLocateTarget) => Promise<ConversationLocateResult>) | undefined
   ctx.on('hua/canvas/navigate', target => {
     if (navigate) navigate(target)
     else queued = target
     ctx.layout.selectPanel(PANEL_ID)
+  })
+  ctx.on('hua/canvas/locate-conversation', target => {
+    if (!locateConversation) return undefined
+    return locateConversation(target)
   })
   let pending = Promise.resolve()
   const actions: CanvasPanelInjected = {
@@ -88,6 +102,10 @@ function registerCanvas(ctx: Context): void {
       if (queued) listener(queued)
       queued = undefined
       return () => { navigate = undefined }
+    },
+    onLocateConversation: listener => {
+      locateConversation = listener
+      return () => { if (locateConversation === listener) locateConversation = undefined }
     },
     onReset: refresh => {
       listeners.add(refresh)

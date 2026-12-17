@@ -7,14 +7,14 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type { CanvasEdit } from '@hua/canvas-yjs/types'
 import { AGENT_HIGHLIGHT_DURATION_MS, AgentBadge, isAgentOrigin } from './agent-badge.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
-import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
+import { synchronize, type Actions, type ConversationLocateResult, type ConversationLocateTarget } from './sync.ts'
 import { Overview } from './overview.tsx'
 import css from './surface.module.css'
 
 interface CardSurfaceContextValue {
   readonly t: PropsLocale<'huaFlow'>['t']
   readonly highlightedIds: ReadonlySet<string>
-  readonly onLocateConversation?: (target: Omit<ConversationLocateTarget, 'canvasId'>) => void
+  readonly onLocateConversation?: (target: Omit<ConversationLocateTarget, 'canvasId'>) => Promise<ConversationLocateResult>
 }
 
 const CardSurfaceContext = createContext<CardSurfaceContextValue | null>(null)
@@ -134,9 +134,7 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
   const locateConversation = useMemo(() => {
     if (!actions.locateConversation) return undefined
     const locate = actions.locateConversation
-    return (target: Omit<ConversationLocateTarget, 'canvasId'>) => {
-      locate({ canvasId, ...target })
-    }
+    return (target: Omit<ConversationLocateTarget, 'canvasId'>) => locate({ canvasId, ...target })
   }, [actions.locateConversation, canvasId])
 
   const cardSurface = useMemo<CardSurfaceContextValue>(() => ({

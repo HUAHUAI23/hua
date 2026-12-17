@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
@@ -17,9 +17,25 @@ export interface CanvasFocus {
   readonly nodeId: NodeId
 }
 
+/** Target conversation message or tool call requested from a canvas node badge. */
+export interface ConversationLocateTarget {
+  readonly canvasId: CanvasId
+  readonly nodeId: string
+  readonly author: 'agent' | 'plan'
+  readonly sessionId?: string
+  readonly callId?: string
+  readonly planRunId?: string
+}
+
+/** Result of attempting to locate a source message in the conversation pane. */
+export type ConversationLocateResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: 'no-handler' | 'not-found' | 'session-failed' }
+
 /** Client actions that coordinate the Canvas service and Session Controller. */
 export interface CanvasPanelInjected {
   readonly onNavigate: (listener: (focus: CanvasFocus) => void) => () => void
+  readonly onLocateConversation?: (listener: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>) => () => void
   readonly onReset: (refresh: () => void) => () => void
   readonly listCanvases: () => Promise<CanvasListValue>
   readonly saveView: (view: CanvasView) => Promise<void>
@@ -27,6 +43,61 @@ export interface CanvasPanelInjected {
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
   readonly retain: (sessionId: SessionId) => SessionReference
   readonly openConversation: () => void
+}
+
+function escapeCssAttr(value: string): string {
+  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, '\\$&')
+}
+
+function findConversationMessage(root: ParentNode, target: ConversationLocateTarget): HTMLElement | null {
+  const selectors: string[] = []
+  if (target.callId) {
+    const escaped = escapeCssAttr(target.callId)
+    selectors.push(`[data-call-id="${escaped}"]`, `[title="${escaped}"]`)
+  }
+  if (target.planRunId) {
+    const escaped = escapeCssAttr(target.planRunId)
+    selectors.push(`[data-plan-run-id="${escaped}"]`, `[data-run-id="${escaped}"]`, `[title="${escaped}"]`)
+  }
+  if (!selectors.length) return null
+  const found = root.querySelector(selectors.join(', '))
+  return found instanceof HTMLElement ? found : null
+}
+
+function waitForConversationMessage(
+  getRoot: () => HTMLElement | null,
+  target: ConversationLocateTarget,
+  timeoutMs = 400,
+): Promise<HTMLElement | null> {
+  const root = getRoot()
+  const immediate = root ? findConversationMessage(root, target) : null
+  if (immediate) return Promise.resolve(immediate)
+  if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return Promise.resolve(null)
+  return new Promise(resolve => {
+    let settled = false
+    const finish = (element: HTMLElement | null) => {
+      if (settled) return
+      settled = true
+      observer.disconnect()
+      clearTimeout(timer)
+      resolve(element)
+    }
+    const check = () => {
+      const currentRoot = getRoot()
+      if (!currentRoot) return
+      const match = findConversationMessage(currentRoot, target)
+      if (match) finish(match)
+    }
+    const observer = new MutationObserver(check)
+    observer.observe(root ?? document.body, { childList: true, subtree: true, attributes: true })
+    const timer = setTimeout(() => {
+      const currentRoot = getRoot()
+      finish(currentRoot ? findConversationMessage(currentRoot, target) : null)
+    }, timeoutMs)
+    queueMicrotask(check)
+  })
 }
 
 /** Home list and canvas-first workspace with an embedded Conversation. */
@@ -136,6 +207,11 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   const drag = useRef<{ x: number; width: number } | null>(null)
   const mounted = useRef(false)
   const isMounted = () => mounted.current
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const activeSessionRef = useRef(activeSession)
+  activeSessionRef.current = activeSession
+  const conversationRef = useRef<HTMLElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const retrySession = useCallback(() => {
     if (form.current) {
@@ -176,6 +252,55 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       retainRef.current = null
     }
   }, [actions, boundOnOpen, canvas.id, retry])
+
+  useEffect(() => {
+    if (!actions.onLocateConversation) return
+    return actions.onLocateConversation(async target => {
+      if (target.canvasId !== canvas.id) return { ok: false, reason: 'not-found' }
+      if (modeRef.current === 'collapsed' || modeRef.current === 'canvas') {
+        save('docked')
+      }
+      let targetSessionId: SessionId | undefined
+      if (target.sessionId) {
+        targetSessionId = SessionId(target.sessionId)
+      } else if (!activeSessionRef.current && canvas.sessionId !== undefined) {
+        try {
+          const ensured = await actions.ensureMainSession(canvas.id)
+          if (!isMounted()) return { ok: false, reason: 'session-failed' }
+          targetSessionId = ensured.sessionId
+        } catch {
+          return { ok: false, reason: 'session-failed' }
+        }
+      }
+      if (targetSessionId && activeSessionRef.current?.sessionId !== targetSessionId) {
+        const reference = actions.retain(targetSessionId)
+        try {
+          await reference.ready
+          if (!isMounted()) {
+            reference.release()
+            return { ok: false, reason: 'session-failed' }
+          }
+          const previous = retainRef.current
+          retainRef.current = reference
+          setActiveSession(reference)
+          if (previous && previous !== reference) previous.release()
+        } catch {
+          reference.release()
+          return { ok: false, reason: 'session-failed' }
+        }
+      }
+      const element = await waitForConversationMessage(() => conversationRef.current, target)
+      if (!element) return { ok: false, reason: 'not-found' }
+      const details = element.closest('details')
+      if (details && !details.open) details.open = true
+      if (typeof element.scrollIntoView === 'function') {
+        element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+      element.setAttribute('data-conversation-located', 'true')
+      setTimeout(() => { element.removeAttribute('data-conversation-located') }, 2000)
+      return { ok: true }
+    })
+  }, [actions, canvas.id, canvas.sessionId, save])
 
   const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
@@ -231,7 +356,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
         if (event.key === 'ArrowLeft') resize(conversationWidth + 20)
         if (event.key === 'ArrowRight') resize(conversationWidth - 20)
       }} />
-      <aside className={css.conversation}>
+      <aside className={css.conversation} ref={conversationRef}>
         <header className={css.tools}>
           {!full && <button onClick={() => { save(mode === 'floating' ? 'docked' : 'floating') }}>{t(mode === 'floating' ? 'dock' : 'float')}</button>}
           <button aria-pressed={full} onClick={() => { save(full ? 'docked' : 'conversation') }}>{t(full ? 'restore' : 'fullscreen')}</button>

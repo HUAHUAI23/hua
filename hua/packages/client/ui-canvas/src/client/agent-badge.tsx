@@ -1,8 +1,8 @@
-import { useCallback, useId, useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useId, useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasOrigin } from '@hua/canvas/types'
 import type { AgentAttribution } from './mirror.ts'
-import type { ConversationLocateTarget } from './sync.ts'
+import type { ConversationLocateResult, ConversationLocateTarget } from './sync.ts'
 import css from './surface.module.css'
 
 /** Duration in milliseconds for the transient highlight on the latest Agent/Plan change. */
@@ -18,7 +18,7 @@ export interface AgentBadgeProps {
   readonly attribution: AgentAttribution
   readonly highlighted?: boolean
   readonly t: PropsLocale<'huaFlow'>['t']
-  readonly onLocateConversation?: (target: Omit<ConversationLocateTarget, 'canvasId'>) => void
+  readonly onLocateConversation?: (target: Omit<ConversationLocateTarget, 'canvasId'>) => Promise<ConversationLocateResult> | ConversationLocateResult
 }
 
 function summaryKey(attribution: AgentAttribution) {
@@ -31,8 +31,13 @@ function summaryKey(attribution: AgentAttribution) {
 /** Corner badge with hover/focus attribution summary and conversation jump action. */
 export function AgentBadge({ nodeId, attribution, highlighted = false, t, onLocateConversation }: AgentBadgeProps) {
   const [open, setOpen] = useState(false)
+  const [locateState, setLocateState] = useState<'idle' | 'locating' | 'not-found' | 'session-failed'>('idle')
   const popoverId = useId()
   const hasSourceRef = Boolean(attribution.sessionId || attribution.callId || attribution.planRunId)
+
+  useEffect(() => {
+    if (!open) setLocateState('idle')
+  }, [open, attribution])
 
   const show = useCallback(() => { setOpen(true) }, [])
   const hide = useCallback(() => { setOpen(false) }, [])
@@ -44,14 +49,24 @@ export function AgentBadge({ nodeId, attribution, highlighted = false, t, onLoca
   }, [])
   const stopPointer = useCallback((event: PointerEvent) => { event.stopPropagation() }, [])
   const handleLocate = useCallback(() => {
-    onLocateConversation?.({
+    if (!onLocateConversation || locateState === 'locating') return
+    setLocateState('locating')
+    void Promise.resolve(onLocateConversation({
       nodeId,
       author: attribution.author,
       ...(attribution.sessionId ? { sessionId: attribution.sessionId } : {}),
       ...(attribution.callId ? { callId: attribution.callId } : {}),
       ...(attribution.planRunId ? { planRunId: attribution.planRunId } : {}),
+    })).then(result => {
+      if (result.ok) {
+        setLocateState('idle')
+      } else {
+        setLocateState(result.reason === 'session-failed' ? 'session-failed' : 'not-found')
+      }
+    }).catch(() => {
+      setLocateState('not-found')
     })
-  }, [attribution, nodeId, onLocateConversation])
+  }, [attribution, locateState, nodeId, onLocateConversation])
 
   const badgeLabel = t(attribution.author === 'plan' ? 'planBadge' : 'agentBadge')
 
@@ -78,29 +93,35 @@ export function AgentBadge({ nodeId, attribution, highlighted = false, t, onLoca
       </svg>
       <span>{badgeLabel}</span>
     </button>
-    {open && <div id={popoverId} role="tooltip" className={css.badgePopover}>
-      <p className={css.popoverSummary}>{t(summaryKey(attribution))}</p>
-      {hasSourceRef && <dl className={css.popoverMeta}>
-        {attribution.sessionId && <div>
-          <dt>{t('sourceConversation')}</dt>
-          <dd><code>{attribution.sessionId}</code></dd>
-        </div>}
-        {attribution.callId && <div>
-          <dt>{t('sourceToolCall')}</dt>
-          <dd><code>{attribution.callId}</code></dd>
-        </div>}
-        {attribution.planRunId && <div>
-          <dt>{t('sourcePlanRun')}</dt>
-          <dd><code>{attribution.planRunId}</code></dd>
-        </div>}
-      </dl>}
-      {hasSourceRef && onLocateConversation && <button
-        type="button"
-        className={css.locateAction}
-        onClick={handleLocate}
-      >
-        {t('locateConversation')}
-      </button>}
+    {open && <div className={css.badgePopoverSlot}>
+      <div id={popoverId} role="tooltip" className={css.badgePopover}>
+        <p className={css.popoverSummary}>{t(summaryKey(attribution))}</p>
+        {hasSourceRef && <dl className={css.popoverMeta}>
+          {attribution.sessionId && <div>
+            <dt>{t('sourceConversation')}</dt>
+            <dd><code>{attribution.sessionId}</code></dd>
+          </div>}
+          {attribution.callId && <div>
+            <dt>{t('sourceToolCall')}</dt>
+            <dd><code>{attribution.callId}</code></dd>
+          </div>}
+          {attribution.planRunId && <div>
+            <dt>{t('sourcePlanRun')}</dt>
+            <dd><code>{attribution.planRunId}</code></dd>
+          </div>}
+        </dl>}
+        {hasSourceRef && onLocateConversation && <button
+          type="button"
+          className={css.locateAction}
+          disabled={locateState === 'locating'}
+          onClick={handleLocate}
+        >
+          {t(locateState === 'locating' ? 'locatingConversation' : 'locateConversation')}
+        </button>}
+        {(locateState === 'not-found' || locateState === 'session-failed') && <p role="status" className={css.locateFeedback}>
+          {t(locateState === 'session-failed' ? 'locateSessionFailed' : 'locateNotFound')}
+        </p>}
+      </div>
     </div>}
   </div>
 }

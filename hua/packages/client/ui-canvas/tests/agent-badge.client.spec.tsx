@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { CanvasFrame } from '@hua/canvas-yjs/types'
 import { newCanvasId, newNodeId } from '@hua/ids'
+import type {} from '../src/client/index.ts'
 import { AGENT_HIGHLIGHT_DURATION_MS, AgentBadge } from '../src/client/agent-badge.tsx'
 import { Surface } from '../src/client/surface.tsx'
 import type { Actions } from '../src/client/sync.ts'
@@ -25,6 +28,9 @@ const dict: Record<string, string> = {
   planCreated: 'Created by Plan', planModified: 'Modified by Plan',
   sourceConversation: 'Conversation', sourceToolCall: 'Tool call', sourcePlanRun: 'Plan run',
   locateConversation: 'Locate in conversation',
+  locatingConversation: 'Locating…',
+  locateNotFound: 'Could not find the source message in the conversation.',
+  locateSessionFailed: 'Could not open the source conversation.',
 }
 const translate = (key: string): string => dict[key] ?? key
 
@@ -104,8 +110,8 @@ function createFrameQueue() {
 }
 
 describe('AgentBadge', () => {
-  it('shows conversation and tool-call summary on hover and invokes locateConversation', () => {
-    const locate = vi.fn()
+  it('shows conversation and tool-call summary on hover and invokes locateConversation', async () => {
+    const locate = vi.fn(async () => ({ ok: true as const }))
     render(<AgentBadge
       nodeId="node-1"
       attribution={{ author: 'agent', action: 'modified', seq: 4, sessionId: 'sess-alpha', callId: 'call-42' }}
@@ -124,20 +130,24 @@ describe('AgentBadge', () => {
     expect(tooltip.textContent).toContain('sess-alpha')
     expect(tooltip.textContent).toContain('call-42')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+      await Promise.resolve()
+    })
     expect(locate).toHaveBeenCalledExactlyOnceWith({
       nodeId: 'node-1',
       author: 'agent',
       sessionId: 'sess-alpha',
       callId: 'call-42',
     })
+    expect(screen.queryByRole('status')).toBeNull()
 
     fireEvent.keyDown(badge.parentElement!, { key: 'Escape' })
     expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
-  it('shows plan run metadata for plan-origin nodes', () => {
-    const locate = vi.fn()
+  it('shows plan run metadata and explicit feedback when target message cannot be located', async () => {
+    const locate = vi.fn(async () => ({ ok: false as const, reason: 'not-found' as const }))
     render(<AgentBadge
       nodeId="node-plan"
       attribution={{ author: 'plan', action: 'created', seq: 2, planRunId: 'plan-run-7' }}
@@ -151,12 +161,62 @@ describe('AgentBadge', () => {
     expect(tooltip.textContent).toContain('Created by Plan')
     expect(tooltip.textContent).toContain('plan-run-7')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+      await Promise.resolve()
+    })
     expect(locate).toHaveBeenCalledExactlyOnceWith({
       nodeId: 'node-plan',
       author: 'plan',
       planRunId: 'plan-run-7',
     })
+    expect(screen.getByRole('status').textContent).toBe('Could not find the source message in the conversation.')
+  })
+
+  it('keeps popover open across the continuous hover bridge from badge to locate button', async () => {
+    const cssText = readFileSync(resolve(process.cwd(), 'hua/packages/client/ui-canvas/src/client/surface.module.css'), 'utf8')
+    expect(cssText).toMatch(/\.badgePopoverSlot\s*\{[^}]*inset-block-end:\s*100%;[^}]*padding-block-end:\s*6px;/s)
+
+    const locate = vi.fn(async () => ({ ok: true as const }))
+    render(<AgentBadge
+      nodeId="node-bridge"
+      attribution={{ author: 'agent', action: 'modified', seq: 6, sessionId: 'sess-bridge', callId: 'call-bridge' }}
+      t={translate as never}
+      onLocateConversation={locate}
+    />)
+
+    const badge = screen.getByRole('button', { name: 'Agent' })
+    const anchor = badge.parentElement!
+    fireEvent.mouseEnter(anchor)
+
+    const tooltip = screen.getByRole('tooltip')
+    const slotBridge = tooltip.parentElement!
+    expect(anchor.contains(slotBridge)).toBe(true)
+
+    // Pointer leaves badge into the 6px bridge slot, then enters popover and locate button without leaving anchor
+    fireEvent.mouseOut(badge, { relatedTarget: slotBridge })
+    fireEvent.mouseOver(slotBridge, { relatedTarget: badge })
+    expect(screen.queryByRole('tooltip')).not.toBeNull()
+
+    const locateButton = screen.getByRole('button', { name: 'Locate in conversation' })
+    fireEvent.mouseOut(slotBridge, { relatedTarget: locateButton })
+    fireEvent.mouseOver(locateButton, { relatedTarget: slotBridge })
+    expect(screen.queryByRole('tooltip')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.click(locateButton)
+      await Promise.resolve()
+    })
+    expect(locate).toHaveBeenCalledExactlyOnceWith({
+      nodeId: 'node-bridge',
+      author: 'agent',
+      sessionId: 'sess-bridge',
+      callId: 'call-bridge',
+    })
+
+    // Leaving the anchor closes the popover
+    fireEvent.mouseLeave(anchor, { relatedTarget: document.body })
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 })
 
@@ -173,12 +233,12 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     const existingAgentId = newNodeId()
     addTextNode(host, existingAgentId, 'agent', 'Snapshot Agent', 'Loaded from snapshot', 0)
 
-    const locateConversation = vi.fn()
+    const locateConversation = vi.fn(async () => ({ ok: true as const }))
     const actions: Actions = {
       changed: vi.fn(),
-      snapshot: async () => ({ ok: true, value: { seq: 1, update: Y.encodeStateAsUpdate(host) } }),
+      snapshot: async () => ({ ok: true as const, value: { seq: 1, update: Y.encodeStateAsUpdate(host) } }),
       follow: frames.stream(),
-      edit: vi.fn(async () => ({ ok: true, value: 99 })),
+      edit: vi.fn(async () => ({ ok: true as const, value: 99 })),
       onReset: () => () => {},
       locateConversation,
     }
@@ -274,5 +334,61 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     const editedCard = Array.from(view.container.querySelectorAll('article')).find(el => el.textContent?.includes('Human Note (Edited)'))
     expect(editedCard?.getAttribute('data-agent-highlighted')).toBeNull()
     expect(editedCard?.getAttribute('data-agent-origin')).toBe('plan')
+  })
+
+  it('restores badge, hover summary, and locate action after reopening from snapshot without replaying highlight', async () => {
+    stubFlowViewport()
+    const host = new Y.Doc()
+    const frames = createFrameQueue()
+    onTestFinished(() => { frames.close(); host.destroy() })
+
+    const canvasId = newCanvasId()
+    const personModifiedId = newNodeId()
+    addTextNode(host, personModifiedId, 'person', 'Human Refined', 'Edited by Agent earlier', 0)
+    const attributions = new Y.Map<unknown>()
+    attributions.set(personModifiedId, {
+      author: 'agent',
+      action: 'modified',
+      seq: 5,
+      sessionId: 'sess-persisted',
+      callId: 'call-persisted-5',
+    })
+    host.getMap('meta').set('nodeAttributions', attributions)
+
+    const locateConversation = vi.fn(async () => ({ ok: true as const }))
+    const actions: Actions = {
+      changed: vi.fn(),
+      snapshot: async () => ({ ok: true as const, value: { seq: 5, update: Y.encodeStateAsUpdate(host) } }),
+      follow: frames.stream(),
+      edit: vi.fn(async () => ({ ok: true as const, value: 6 })),
+      onReset: () => () => {},
+      locateConversation,
+    }
+
+    const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+    const card = view.container.querySelector('article[data-agent-origin="agent"]')
+    expect(card).not.toBeNull()
+    expect(card?.getAttribute('data-agent-highlighted')).toBeNull()
+
+    const badge = card!.querySelector('button')!
+    fireEvent.mouseEnter(badge.parentElement!)
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip.textContent).toContain('Modified by Agent')
+    expect(tooltip.textContent).toContain('sess-persisted')
+    expect(tooltip.textContent).toContain('call-persisted-5')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+      await Promise.resolve()
+    })
+    expect(locateConversation).toHaveBeenCalledExactlyOnceWith({
+      canvasId,
+      nodeId: personModifiedId,
+      author: 'agent',
+      sessionId: 'sess-persisted',
+      callId: 'call-persisted-5',
+    })
   })
 })

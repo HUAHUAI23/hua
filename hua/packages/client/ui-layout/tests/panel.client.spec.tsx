@@ -74,3 +74,119 @@ it('retains the first draft on failure and releases the bound Session on return 
   fireEvent.click(view.getByRole('button', { name: /Your canvases|你的画布/ }))
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
 })
+
+it('expands conversation, switches to source session, scrolls to tool call or plan message, and reports missing targets', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const sourceSession = SessionId('sess-source')
+  const brokenSession = SessionId('sess-broken')
+  await runtime.sessions.add({ id: sourceSession, session: { prompt: vi.fn() } })
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+
+  const canvasId = newCanvasId()
+  const saveView = vi.fn(async () => {})
+  let locate: Parameters<NonNullable<CanvasPanelInjected['onLocateConversation']>>[0] | undefined
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(),
+    onLocateConversation: listener => {
+      locate = listener
+      return () => { locate = undefined }
+    },
+    onReset: () => vi.fn(),
+    saveView,
+    listCanvases: async () => ({
+      views: [{ canvasId, width: 360, mode: 'collapsed' }],
+      items: [{ id: canvasId, title: 'Storyboard', createdAt: 0, updatedAt: 0 }],
+    }),
+    createCanvas: async () => ({ id: canvasId }),
+    ensureMainSession: async () => ({ sessionId: sourceSession }),
+    retain: target => {
+      if (target === brokenSession) {
+        const release = vi.fn()
+        return {
+          sessionId: target,
+          ready: Promise.reject(new Error('Session missing')),
+          release,
+        } as never
+      }
+      return runtime.sessions.retain(target, { source: 'huaCanvas' })
+    },
+    openConversation: vi.fn(),
+  }
+
+  const scrollIntoView = vi.fn()
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
+    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.slots.register({
+    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+  }, CanvasHome)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, props => (
+    props.sessionId === sourceSession
+      ? <div>
+        <section
+          data-call-id="call-42"
+          ref={el => { if (el) el.scrollIntoView = scrollIntoView }}
+        >Agent tool card</section>
+        <div
+          data-plan-run-id="plan-run-7"
+          ref={el => { if (el) el.scrollIntoView = scrollIntoView }}
+        >Plan execution card</div>
+      </div>
+      : <span>empty</span>
+  ))
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
+
+  const view = runtime.renderRoot()
+  fireEvent.click(await view.findByText('Storyboard'))
+  expect(view.queryByText('Agent tool card')).toBeNull()
+  expect(locate).toBeDefined()
+
+  // 1. Agent locate expands collapsed conversation, retains sessionId, mounts card, and scrolls to it
+  const agentResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: sourceSession,
+    callId: 'call-42',
+  })
+  expect(agentResult).toEqual({ ok: true })
+  expect(saveView).toHaveBeenCalledWith({ canvasId, width: 360, mode: 'docked' })
+  const card = view.getByText('Agent tool card')
+  expect(card.getAttribute('data-conversation-located')).toBe('true')
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+  // 2. Plan locate finds matching data-plan-run-id element
+  const planResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'plan',
+    planRunId: 'plan-run-7',
+  })
+  expect(planResult).toEqual({ ok: true })
+  expect(view.getByText('Plan execution card').getAttribute('data-conversation-located')).toBe('true')
+  expect(scrollIntoView).toHaveBeenCalledTimes(2)
+
+  // 3. Missing plan message returns explicit not-found
+  const missingResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'plan',
+    planRunId: 'plan-missing',
+  })
+  expect(missingResult).toEqual({ ok: false, reason: 'not-found' })
+
+  // 4. Failed session open returns explicit session-failed
+  const failedSessionResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: brokenSession,
+    callId: 'call-99',
+  })
+  expect(failedSessionResult).toEqual({ ok: false, reason: 'session-failed' })
+})

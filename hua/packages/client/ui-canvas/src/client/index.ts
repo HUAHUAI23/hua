@@ -7,7 +7,7 @@ import imageRemote from '@hua/ui-canvas/remote'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { Images } from './preview-host.ts'
 import { Surface } from './surface.tsx'
-import type { Actions, ConversationLocateTarget } from './sync.ts'
+import type { Actions } from './sync.ts'
 
 const en = {
   preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
@@ -23,6 +23,9 @@ const en = {
   planCreated: 'Created by Plan', planModified: 'Modified by Plan',
   sourceConversation: 'Conversation', sourceToolCall: 'Tool call', sourcePlanRun: 'Plan run',
   locateConversation: 'Locate in conversation',
+  locatingConversation: 'Locating…',
+  locateNotFound: 'Could not find the source message in the conversation.',
+  locateSessionFailed: 'Could not open the source conversation.',
 }
 const zh: Record<keyof typeof en, string> = {
   preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
@@ -38,17 +41,9 @@ const zh: Record<keyof typeof en, string> = {
   planCreated: '由计划创建', planModified: '由计划修改',
   sourceConversation: '对话', sourceToolCall: '工具调用', sourcePlanRun: '计划运行',
   locateConversation: '定位到对话消息',
-}
-
-declare module '@deepseek-ai/cordis' {
-  interface Events {
-    /**
-     * Focus the conversation message or tool call that produced a canvas node change.
-     * @mode emit
-     * @param target - canvas, node, and origin identifiers recorded on the node.
-     */
-    'hua/canvas/locate-conversation'(target: ConversationLocateTarget): void
-  }
+  locatingConversation: '正在定位…',
+  locateNotFound: '未在对话中找到对应消息。',
+  locateSessionFailed: '无法打开来源对话。',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -87,17 +82,35 @@ function register(ctx: Context) {
       reset.add(listener)
       return () => { reset.delete(listener) }
     },
-    locateConversation: target => {
-      ctx.emit('hua/canvas/locate-conversation', target)
-      if (typeof document !== 'undefined' && target.callId) {
-        const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-          ? CSS.escape(target.callId)
-          : target.callId.replace(/["\\]/g, '\\$&')
-        const element = document.querySelector(`[data-call-id="${escaped}"], [title="${escaped}"]`)
-        if (element && 'scrollIntoView' in element && typeof element.scrollIntoView === 'function') {
-          element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    locateConversation: async target => {
+      const handled = ctx.bail('hua/canvas/locate-conversation', target)
+      if (handled) return await handled
+      if (typeof document !== 'undefined') {
+        const selectors: string[] = []
+        const escape = (value: string) => (
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(value)
+            : value.replace(/["\\]/g, '\\$&')
+        )
+        if (target.callId) {
+          const escaped = escape(target.callId)
+          selectors.push(`[data-call-id="${escaped}"]`, `[title="${escaped}"]`)
+        }
+        if (target.planRunId) {
+          const escaped = escape(target.planRunId)
+          selectors.push(`[data-plan-run-id="${escaped}"]`, `[data-run-id="${escaped}"]`, `[title="${escaped}"]`)
+        }
+        if (selectors.length) {
+          const element = document.querySelector(selectors.join(', '))
+          if (element instanceof HTMLElement) {
+            if (typeof element.scrollIntoView === 'function') {
+              element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }
+            return { ok: true }
+          }
         }
       }
+      return { ok: false, reason: 'not-found' }
     },
   }
   ctx.slots.inject('hua.canvas.surface', () => ctx.slots.register({
