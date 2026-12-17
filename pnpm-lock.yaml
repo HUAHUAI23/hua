@@ -1737,6 +1737,31 @@ importers:
         specifier: workspace:~
         version: link:../../../../vendor/cordis
 
+  hua/packages/agent/policy:
+    dependencies:
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
+      big.js:
+        specifier: ^7.0.1
+        version: 7.0.1
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@types/big.js':
+        specifier: ^6.2.2
+        version: 6.2.2
+
   hua/packages/agent/prompt-presets:
     dependencies:
       '@deepseek-ai/dsh-brand':
