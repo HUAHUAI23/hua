@@ -18,6 +18,7 @@
     "@deepseek-ai/dsh-llm": "workspace:~",
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
+    "@hua/model-catalog": "workspace:~",
     "@types/big.js": "^6.2.2"
   },
   "dependencies": {

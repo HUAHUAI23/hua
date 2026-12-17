@@ -1,21 +1,26 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { openAIImageSpec } from '@hua/generation-openai-images'
+import { volcengineSeedance20Spec } from '@hua/model-catalog'
 import { assert, expect, it, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
 import { host, route } from '../../presets/tests/host.ts'
 
 const person = { author: 'person', clientId: 'canvas' } as const
 
-async function setup(budget = 1) {
-  const env = await host({ sessionBudget: { USD: budget, CNY: 0 } })
+async function setup(budget = 1, video = false) {
+  const env = await host({ sessionBudget: { USD: budget, CNY: video ? 5 : 0 } })
   const { ctx, open } = env
   const agent = await open('flow')
   const { id } = ctx.canvas.create({ title: '分镜' })
   ctx.canvas.bindSession(id, agent.session.id)
+  if (video) ctx.generation.models.register(volcengineSeedance20Spec)
+  const generator = video
+    ? { nodeType: 'video_generation', model: volcengineSeedance20Spec.key } as const
+    : { nodeType: 'image_generation', model: openAIImageSpec.key } as const
   const { created: { a, b, note } } = ctx.canvas.apply(id, [
-    { op: 'add_node', tempId: 'a', node: { nodeType: 'image_generation', title: 'A', prompt: 'private-a', model: openAIImageSpec.key } },
-    { op: 'add_node', tempId: 'b', node: { nodeType: 'image_generation', title: 'B', prompt: 'private-b', model: openAIImageSpec.key } },
+    { op: 'add_node', tempId: 'a', node: { ...generator, title: 'A', prompt: 'private-a' } },
+    { op: 'add_node', tempId: 'b', node: { ...generator, title: 'B', prompt: 'private-b' } },
     { op: 'add_node', tempId: 'note', node: { nodeType: 'text', title: '备注', text: 'private-note' } },
   ], person)
   assert.isDefined(a)
@@ -32,10 +37,10 @@ async function setup(budget = 1) {
 }
 
 it('approves one group quote, runs the same DAG as the canvas and reports each member without resubmitting', async () => {
-  const { ctx, id, agent, a, b, groupId, create, run, invoke, jobs, start } = await setup(0.084)
+  const { ctx, id, agent, a, b, groupId, create, run, invoke, jobs, start } = await setup(0, true)
   expect(ctx.huaTools.get('flow_run', agent)).toMatchObject({ sideEffect: 'spend', kind: 'job' })
   expect(ctx.huaTools.get('flow_status', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
-  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } }], person)
+  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'continuation', source: a, target: b } }], person)
   const approve = vi.fn(async () => 'allowed-once' as const)
   vi.spyOn(ctx.approval, 'request').mockImplementation(approve)
   const result = await invoke({ groupId })
@@ -43,7 +48,7 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
     isError: false,
     meta: {
       schema: 'hua.flow.run.v1', version: 1, canvasId: id, groupId, status: 'running',
-      nodeCount: 2, estimate: { amount: 0.084, currency: 'USD' }, jobId: 'hua-flow-0',
+      nodeCount: 2, estimate: { amount: 5, currency: 'CNY' }, jobId: 'hua-flow-0',
     },
   })
   expect(JSON.stringify(result)).not.toContain('private-')
@@ -70,6 +75,9 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
     { nodeId: a, status: 'failed', genTaskId: task.id }, { nodeId: b, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
   ] } })
   expect(JSON.stringify(failed)).not.toContain('private-')
+  expect(approve).toHaveBeenCalledOnce()
+  expect((await invoke({ groupId })).isError).toBe(true)
+  expect(run).toHaveBeenCalledOnce()
   expect(approve).toHaveBeenCalledOnce()
   const ui = ctx.flows.run(id, { groupId }, person)
   expect(ctx.flows.status(ui.id).nodes.map(n => n.status)).toEqual(nodes.map(n => n.status))
@@ -118,4 +126,17 @@ it.each(['budget', 'deny', 'edit', 'mixed', 'ambiguous', 'text'] as const)('bloc
   expect(start).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
+})
+
+it('forwards explicit cancellation once and leaves a detached flow running on owner teardown', async () => {
+  const { ctx, invoke, a, b, jobs, id } = await setup()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const cancel = vi.spyOn(ctx.flows, 'cancel').mockResolvedValue()
+  expect((await invoke({ nodeId: a })).isError).toBe(false)
+  jobs[0]!.cancel()
+  jobs[0]!.cancel()
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(ctx.flows.nodeState(id, a)!.runId)
+  jobs[0]!.cancel('owner disposed')
+  await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'failed' })
+  expect(ctx.flows.nodeState(id, b)).toBeUndefined()
 })

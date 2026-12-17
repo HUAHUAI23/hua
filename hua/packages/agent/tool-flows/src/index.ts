@@ -27,7 +27,23 @@ function denied() {
  * @param ctx - 当前 Agent 的 Host 上下文。
  */
 export function apply(ctx: Context): void {
-  const quotes = new WeakMap<ToolExecution, { initial: Quote; latest: Quote }>()
+  // Flows 每次 run 都创建新的计费任务。会话恢复时也要识别已登记的调用。
+  const submitted = new WeakMap<NonNullable<ToolExecution['agent']>['session'], Promise<Set<string>>>()
+  async function callsFor(exec: ToolExecution) {
+    const session = exec.agent?.session
+    if (!session) throw new ToolArgsError(['请在绑定画布的会话中调用。'])
+    let calls = submitted.get(session)
+    if (!calls) {
+      calls = session.readEvents(session.inheritedEventCount).then(events => new Set<string>(
+        events.flatMap(event => event.type === 'job/registered' && event.data.kind === 'hua-flow'
+          && event.data.owner === session.id && event.data.toolCall ? [event.data.toolCall.callId] : []),
+      ))
+      submitted.set(session, calls)
+    }
+    return calls
+  }
+
+  const quotes = new WeakMap<ToolExecution, { initial: Quote; latest: Quote; calls: Set<string> }>()
   ctx.huaTools.register(defineHuaTool({
     name: 'flow_run',
     description: '仅在用户明确要求时运行当前画布的一个生成节点或整个流程组。生成节点需配置模型和提示词。按全部生成节点汇总费用，经预算和审批策略放行后在后台运行。每次新调用可能收费，返回 runId 供 flow_status 查询，勿自动重试。',
@@ -38,8 +54,11 @@ export function apply(ctx: Context): void {
     hua: {
       sideEffect: 'spend', kind: 'job', requires: ['canvas', 'canvas-node'], produces: ['flow-run'],
       async estimate(args, exec) {
+        const previous = quotes.get(exec)
+        const calls = previous?.calls ?? await callsFor(exec)
+        if (calls.has(exec.callId)) throw new ToolArgsError(['此调用已请求运行，请用 flow_status 核实，不要重复提交。'])
         const latest = structuredClone(quote(ctx, args, exec))
-        quotes.set(exec, { initial: quotes.get(exec)?.initial ?? latest, latest })
+        quotes.set(exec, { initial: previous?.initial ?? latest, latest, calls })
         return latest.estimate
       },
       async approvalDetails(_, exec) {
@@ -64,10 +83,20 @@ export function apply(ctx: Context): void {
       presentationMeta: (_, value) => ({ schema: 'hua.flow.run.v1', version: 1, ...value }),
     },
     async execute(args, exec) {
-      const approved = quotes.get(exec)?.initial
+      const saved = quotes.get(exec)
       quotes.delete(exec)
-      if (!approved || !isDeepStrictEqual(approved, quote(ctx, args, exec))) throw denied()
+      if (!saved || saved.calls.has(exec.callId)) throw denied()
+      const { initial: approved, calls } = saved
+      let current: Quote
+      try {
+        current = quote(ctx, args, exec)
+      } catch (error) {
+        if (error instanceof ToolArgsError) throw error
+        throw denied()
+      }
+      if (!isDeepStrictEqual(approved, current)) throw denied()
       exec.signal.throwIfAborted()
+      calls.add(exec.callId)
       const { run, jobId } = start(ctx, approved, exec)
       exec.concludeTurn()
       const { amount, currency } = approved.estimate

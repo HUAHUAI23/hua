@@ -2285,6 +2285,9 @@ importers:
       '@hua/generation-openai-images':
         specifier: workspace:~
         version: link:../../generation/generation-openai-images
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
       '@types/big.js':
         specifier: ^6.2.2
         version: 6.2.2

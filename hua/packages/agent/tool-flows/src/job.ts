@@ -29,7 +29,7 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
         function finish(outcome: JobOutcome) {
           if (closed) return
           closed = true
-          stop()
+          release()
           resolve(outcome)
         }
         function update({ status }: FlowRun) {
@@ -42,12 +42,19 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
         const stop = ctx.on('hua/canvas/run-state', view => {
           if (view.id === run.id) update(view)
         })
+        const release = ctx.effect(() => () => {
+          stop()
+          if (!closed) {
+            closed = true
+            resolve({ status: 'failed', detail: `${run.id} 已停止跟踪，请用 flow_status 核实。` })
+          }
+        }, 'hua-flow monitor')
         update(run)
         return {
           done,
           cancel(reason) {
             if (reason === 'owner disposed' || reason === 'jobs service disposed') {
-              finish({ status: 'failed', detail: `${run.id} 已停止跟踪，请用 flow_status 核实。` })
+              release()
             } else if (!closed && !cancelling) {
               cancelling = true
               void ctx.flows.cancel(run.id).catch(() => {
