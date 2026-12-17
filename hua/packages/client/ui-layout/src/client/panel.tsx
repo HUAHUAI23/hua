@@ -500,6 +500,21 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       const expanded = modeRef.current === 'collapsed' || modeRef.current === 'canvas'
       if (expanded) save('docked')
 
+      if (activeSessionRef.current === null && !boundOnOpen) {
+        const text = inserts.map(item => item.clipboardText).join(' ')
+        setDraft(previous => (previous.trim().length > 0 ? `${previous.trimEnd()} ${text} ` : `${text} `))
+        const focusDraft = () => {
+          const textarea = draftTextareaRef.current
+          if (!textarea || textarea.disabled || !textarea.isConnected) return
+          textarea.focus()
+          const end = textarea.value.length
+          textarea.setSelectionRange(end, end)
+        }
+        focusDraft()
+        queueMicrotask(focusDraft)
+        return { ok: true, count: inserts.length, expanded }
+      }
+
       if (actions.insertReferences) {
         let targetSessionId: SessionId
         if (activeSessionRef.current) {
@@ -537,12 +552,6 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
         return { ok: true, count: inserts.length, expanded }
       }
 
-      if (activeSessionRef.current === null && !boundOnOpen) {
-        const text = inserts.map(item => item.clipboardText).join(' ')
-        setDraft(previous => (previous.trim().length > 0 ? `${previous.trimEnd()} ${text} ` : `${text} `))
-        draftTextareaRef.current?.focus()
-        return { ok: true, count: inserts.length, expanded }
-      }
       return { ok: false, reason: 'insert-unavailable' }
     })
   }, [actions, boundOnOpen, canvas.id, save])
@@ -562,6 +571,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       const result = await binding.session.prompt([{ type: 'text', text: draft }], 'queue')
       if (!result.ok) throw new Error(result.error.message)
       if (!isMounted()) return
+      activeSessionRef.current = reference
       setActiveSession(reference)
       setDraft('')
     } catch {

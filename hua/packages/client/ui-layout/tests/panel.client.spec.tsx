@@ -380,7 +380,7 @@ it('reveals nested hidden="until-found" turn and step containers before scrollin
   expect(view.getByText('Stuck hidden row').getAttribute('data-conversation-located')).toBeNull()
 })
 
-it('expands a collapsed conversation sidebar and inserts single and multi-node references', async () => {
+it('expands a collapsed conversation sidebar and inserts single and multi-node references into a bound session', async () => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('sess-ref-main')
@@ -411,7 +411,7 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
     saveView,
     listCanvases: async () => ({
       views: [{ canvasId, mode: 'collapsed', width: 360 }],
-      items: [{ id: canvasId, title: 'Reference Canvas', createdAt: 0, updatedAt: 0 }],
+      items: [{ id: canvasId, title: 'Reference Canvas', sessionId, createdAt: 0, updatedAt: 0 }],
     }),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession,
@@ -443,7 +443,7 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
   const emptyResult = await referenceNodes!({ canvasId, nodes: [] })
   expect(emptyResult).toEqual({ ok: false, reason: 'empty' })
 
-  // Trigger multi-node reference while sidebar is collapsed -> auto-expands, ensures main session, inserts both references
+  // Trigger multi-node reference while sidebar is collapsed -> auto-expands and inserts both references via insertReferences
   let result: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
   await act(async () => {
     result = await referenceNodes!({
@@ -456,7 +456,7 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
   })
   expect(result).toEqual({ ok: true, count: 2, expanded: true })
   expect(saveView).toHaveBeenCalledWith({ canvasId, mode: 'docked', width: 360 })
-  expect(ensureMainSession).toHaveBeenCalledWith(canvasId)
+  expect(ensureMainSession).toHaveBeenCalledTimes(1)
   expect(insertReferences).toHaveBeenCalledWith(sessionId, [
     { source: 'canvasNode', ref: `@[开场分镜](node:${nodeA})`, label: '开场分镜', clipboardText: `@[开场分镜](node:${nodeA})` },
     { source: 'canvasNode', ref: `@[雨夜特写](node:${nodeB})`, label: '雨夜特写', clipboardText: `@[雨夜特写](node:${nodeB})` },
@@ -476,7 +476,7 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
   expect(ensureMainSession).toHaveBeenCalledTimes(1)
 })
 
-it('inserts node mentions into fallback draft textarea, focuses it, and sends them to Session prompt', async () => {
+it('preserves existing draft text on an unbound canvas even when insertReferences is provided, defers session creation until send, and uses insertReferences afterwards', async () => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('sess-ref-draft')
@@ -490,6 +490,12 @@ it('inserts node mentions into fallback draft textarea, focuses it, and sends th
 
   const canvasId = newCanvasId()
   const nodeA = newNodeId()
+  const nodeB = newNodeId()
+  const saveView = vi.fn(async () => {})
+  const ensureMainSession = vi.fn(async () => ({ sessionId }))
+  // Production index.ts always supplies insertReferences; return false initially to prove
+  // an unbound canvas neither invokes it nor prematurely creates/switches the session.
+  const insertReferences = vi.fn(() => false)
   let referenceNodes: Parameters<NonNullable<CanvasPanelInjected['onReferenceNodes']>>[0] | undefined
   const actions: CanvasPanelInjected = {
     onNavigate: () => vi.fn(),
@@ -497,14 +503,15 @@ it('inserts node mentions into fallback draft textarea, focuses it, and sends th
       referenceNodes = listener
       return () => { referenceNodes = undefined }
     },
+    insertReferences,
     onReset: () => vi.fn(),
-    saveView: vi.fn(async () => {}),
+    saveView,
     listCanvases: async () => ({
       views: [{ canvasId, mode: 'collapsed', width: 360 }],
       items: [{ id: canvasId, title: 'Draft Ref Canvas', createdAt: 0, updatedAt: 0 }],
     }),
     createCanvas: async () => ({ id: canvasId }),
-    ensureMainSession: async () => ({ sessionId }),
+    ensureMainSession,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
     openConversation: vi.fn(),
   }
@@ -516,27 +523,61 @@ it('inserts node mentions into fallback draft textarea, focuses it, and sends th
     children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
-  runtime.slots.register({ name: 'hua.canvas.conversation' }, () => <span>conv</span>)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
   runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
 
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Draft Ref Canvas'))
   await view.findByText('surface')
+  expect(view.queryByTestId('conv-slot')).toBeNull()
 
+  const textarea = view.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(textarea, { target: { value: '请把光影改成黄昏' } })
+  textarea.blur()
+  expect(document.activeElement).not.toBe(textarea)
+
+  let res: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
   await act(async () => {
-    const res = await referenceNodes!({
+    res = await referenceNodes!({
+      canvasId,
+      nodes: [
+        { nodeId: nodeA, title: '分镜一' },
+        { nodeId: nodeB, title: '雨夜特写' },
+      ],
+    })
+  })
+
+  expect(res).toEqual({ ok: true, count: 2, expanded: true })
+  expect(saveView).toHaveBeenCalledWith({ canvasId, mode: 'docked', width: 360 })
+  expect(view.getByRole('main').getAttribute('data-collapsed')).toBe('false')
+  expect(view.getByRole('button', { name: /Hide conversation|收起对话/ }).getAttribute('aria-expanded')).toBe('true')
+  expect(view.queryByTestId('conv-slot')).toBeNull()
+  expect(ensureMainSession).not.toHaveBeenCalled()
+  expect(insertReferences).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(textarea)
+  const expectedText = `请把光影改成黄昏 @[分镜一](node:${nodeA}) @[雨夜特写](node:${nodeB}) `
+  expect(textarea.value).toBe(expectedText)
+
+  // First send creates and binds the main session with both original draft text and references.
+  fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
+  await view.findByText(sessionId)
+  expect(ensureMainSession).toHaveBeenCalledTimes(1)
+  expect(ensureMainSession).toHaveBeenCalledWith(canvasId)
+  expect(send).toHaveBeenCalledWith([{ type: 'text', text: expectedText }], 'queue')
+
+  // Subsequent references on the now-bound session route through insertReferences (addReferences).
+  insertReferences.mockReturnValueOnce(true)
+  let followUp: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
+  await act(async () => {
+    followUp = await referenceNodes!({
       canvasId,
       nodes: [{ nodeId: nodeA, title: '分镜一' }],
     })
-    expect(res).toEqual({ ok: true, count: 1, expanded: true })
   })
-
-  const textarea = view.getByRole('textbox') as HTMLTextAreaElement
-  expect(document.activeElement).toBe(textarea)
-  expect(textarea.value).toBe(`@[分镜一](node:${nodeA}) `)
-
-  fireEvent.change(textarea, { target: { value: `${textarea.value}改成黄昏光影` } })
-  fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
-  await view.findByText('conv')
-  expect(send).toHaveBeenCalledWith([{ type: 'text', text: `@[分镜一](node:${nodeA}) 改成黄昏光影` }], 'queue')
+  expect(followUp).toEqual({ ok: true, count: 1, expanded: false })
+  expect(ensureMainSession).toHaveBeenCalledTimes(1)
+  expect(insertReferences).toHaveBeenCalledTimes(1)
+  expect(insertReferences).toHaveBeenCalledWith(sessionId, [
+    { source: 'canvasNode', ref: `@[分镜一](node:${nodeA})`, label: '分镜一', clipboardText: `@[分镜一](node:${nodeA})` },
+  ])
 })
