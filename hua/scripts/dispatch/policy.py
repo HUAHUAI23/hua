@@ -86,7 +86,15 @@ def latest_review(pr, reviewer, *, changes_only=False):
 
 
 def latest_vote(pr, reviewer, *, changes_only=False):
+    """作者补交验收证据后可请求原审查人复审，仍需其重新表态。"""
     vote, comment = latest_review(pr, reviewer, changes_only=changes_only)
+    if (vote == "changes" and reviewer != "self" and not reviewer.startswith("B0-")
+            and comment["body"].split()[1] == reviewer):
+        name = re.escape(reviewer)
+        request = re.compile(rf"^(?:请\s*{name}\s*复审|{name}\s*[,，]\s*请复审)")
+        if any(by_author(pr, reply) and reply["createdAt"] > comment["createdAt"]
+               and request.match(reply["body"]) for reply in pr["comments"]):
+            return None, None
     return vote, comment["createdAt"] if comment else None
 
 

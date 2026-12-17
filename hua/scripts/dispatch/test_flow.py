@@ -56,6 +56,7 @@ case "$1 $2" in
     if [[ "$*" == *statusCheckRollup* ]]; then [[ "$*" == *headRefName* ]]; fi
     vote='[]'; state=OPEN
     if [[ -e "$HOME/approved" ]]; then vote='[{"body":"/approve E2-test","createdAt":"2026-01-02"}]'; fi
+    if [[ -e "$HOME/returned" ]]; then vote='[{"body":"/changes E2-test","createdAt":"2026-01-03"}]'; fi
     if [[ -e "$HOME/merged" ]]; then state=MERGED; fi
     echo '{"number":51,"title":"test","state":"'"$state"'","body":"Task: TEST\nEngineer: E1-test\nReviewed-by: E2-test","isDraft":false,"headRefName":"e1/TEST-1-flow","headRefOid":"abc","baseRefName":"main","mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","commits":[{"committedDate":"2026-01-01"}],"comments":'"$vote"',"statusCheckRollup":[]}' ;;
   "repo view") echo local/test ;;
@@ -128,6 +129,8 @@ def exercise():
     waiting = jobs()[0]
     assert waiting["state"] == "waiting"
     # 旧版在错误槽位排队的修复不能占用空闲的 E2，也不能在 E1 续接 E2 的会话。
+    returned = Path.home() / "returned"
+    returned.touch()
     with subprocess.Popen(["sleep", "30"], cwd=ROOT / "E1/hua") as busy:
         try:
             for state in ("queued", "running"):
@@ -138,6 +141,7 @@ def exercise():
                 assert queued["sid"] is None and queued["branch"] == "e1/TEST-1-flow"
         finally:
             busy.terminate()
+            returned.unlink()
     store(waiting)
     assert not run("env", "HUA_MERGE_ONLY_PR=52", HERE.parent / "auto-merge.sh")
     checks = Path.home() / "check-runs.json"

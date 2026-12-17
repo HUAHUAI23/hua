@@ -22,20 +22,26 @@ def reviewed_sync(pr, reviewer):
         if record.get("pending") == head:
             # 超时前已经核对过这个提交，记录中的树用于核对同步后的新提交。
             return record
-        commit = gh("api", f"repos/{{owner}}/{{repo}}/git/commits/{head}")
+        if reviewer == "self":
+            # 同树重签仍须自审。只接受本次自动同步的两个父提交和 GitHub 验签结果。
+            result = gh("api", f"repos/{{owner}}/{{repo}}/commits/{head}")
+            commit = result["commit"]
+            if (pr["baseRefName"] != "main" or (result["committer"] or {}).get("login") != "web-flow"
+                    or commit["verification"]["verified"] is not True
+                    or [parent["sha"] for parent in result["parents"]] != record.get("parents")):
+                return {}
+        else:
+            commit = gh("api", f"repos/{{owner}}/{{repo}}/git/commits/{head}")
         if commit["tree"]["sha"] == record["tree"]:
             return record
     return {}
 
 
 def review_since(pr, reviewer, sync=None):
-    """自审必须覆盖当前提交，只有交叉审查能沿用同步前的批准。"""
-    date = pr["commits"][-1]["committedDate"]
-    if reviewer == "self":
-        return date
+    """有效同步沿用同步前的审查时间，其他提交从当前 head 起算。"""
     if sync is None:
         sync = reviewed_sync(pr, reviewer)
-    return sync.get("since", date)
+    return sync.get("since", pr["commits"][-1]["committedDate"])
 
 
 def waiting_for_checks(pr, comparison):
@@ -96,9 +102,7 @@ def by_author(pr, comment):
 def ready(pr, reviewer, engineer):
     """返回当前 head 是否可以合并。任何更新都必须等下一轮重新取检查结果。"""
     sync = reviewed_sync(pr, reviewer)
-    since = sync.get("since", pr["commits"][-1]["committedDate"])
-    # 同步窗口和自审有效期分别计算，重新自审不延长 24 小时窗口。
-    approved_after = review_since(pr, reviewer, sync)
+    since = review_since(pr, reviewer, sync)
     approved = False
     for comment in pr["comments"]:
         body = comment["body"]
@@ -106,7 +110,7 @@ def ready(pr, reviewer, engineer):
             approved = False
             since = max(since, comment["createdAt"])
         elif (re.match(rf"^/approve\s+{re.escape(reviewer)}(\s|$)", body)
-              and comment["createdAt"] > max(since, approved_after)
+              and comment["createdAt"] > since
               and (reviewer != "self" or by_author(pr, comment))):
             approved = True
     if not approved or needs_rebase(pr):
@@ -142,7 +146,7 @@ def ready(pr, reviewer, engineer):
         if not waiting_for_checks(pr, comparison):
             save(record_path(pr), dict(sync, checked_head=head, checked_base=base))
         return True
-    record = dict(tree=tree, since=since, reviewer=reviewer, synced_at=now)
+    record = dict(tree=tree, parents=[head, base], since=since, reviewer=reviewer, synced_at=now)
     try:
         run("gh", "pr", "update-branch", number)
     except subprocess.TimeoutExpired:

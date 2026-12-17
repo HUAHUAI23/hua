@@ -93,7 +93,7 @@ GitHub 的「Approve」不能用，所以用评论代替：
 
 `review-gate` 检查（作为必需的状态检查）：
 
-自审要求 PR 正文单独一行写 `Closes #<编号>`，只关联一个任务，`Task` 与 Issue 标题中的任务 ID 一致。只有 Issue 带 `review/self` 且无 `review/cross` 时，才接受 PR 作者在最新提交和最后一次 `/changes` 之后的 `/approve self`。改到方向性路径或数据库迁移时，门禁把 Issue 改为 `review/cross`。PR 中的 `Reviewed-by` 预留给升级后的交叉审查人，自审合并时提交记录写 `Reviewed-by: self`。
+自审要求 PR 正文单独一行写 `Closes #<编号>`，只关联一个任务，`Task` 与 Issue 标题中的任务 ID 一致。只有 Issue 带 `review/self` 且无 `review/cross` 时，才接受 PR 作者在最新非同步提交和最后一次 `/changes` 之后的 `/approve self`。同步 main 时，自审与交叉审查都保留原批准。自审门禁只跳过通过 `commit-check` 同一规则验证的同步合并，要求 GitHub 已验签的 `web-flow` 提交、一个父提交来自 main，且文件树与无冲突合并结果一致。改到方向性路径或数据库迁移时，门禁把 Issue 改为 `review/cross`。PR 中的 `Reviewed-by` 预留给升级后的交叉审查人，自审合并时提交记录写 `Reviewed-by: self`。
 
 交叉审查（含未标等级的任务）要求如下。
 
