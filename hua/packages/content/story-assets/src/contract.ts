@@ -121,6 +121,8 @@ export interface AssetFilter {
 /** Images are included by default. */
 export interface ManifestOptions extends AssetFilter {
   readonly includeImages?: boolean
+  /** Conservative token allowance in UTF-8 bytes, including separators. Defaults to 4096. */
+  readonly maxTokens?: number
 }
 
 /** Direct lookup target for a model-facing key. */

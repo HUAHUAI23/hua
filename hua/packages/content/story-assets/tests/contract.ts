@@ -97,6 +97,31 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
     expect(first.isPrimary).toBe(true)
   })
 
+  it('renders stable references in creation order and budgets whole keys including whitespace', async () => {
+    const { assets, canvas, images: [media] } = await setup()
+    const li = assets.upsert(canvas, { ...character, description: '雨夜\n"车站"' }, origin)
+    assets.addImage(li.defaultVariantId, media, { caption: '正面' })
+    const expected = [
+      '@char_li "Li" "雨夜\\n\\"车站\\""',
+      '  @var_char-li-base "默认"',
+      '    @img_1 * "正面"',
+    ].join('\n')
+    const full = assets.manifest(canvas)
+    expect(full.text).toBe(expected)
+    expect(assets.manifest(canvas, { maxTokens: Buffer.byteLength(expected) })).toEqual(full)
+    expect([...full.refs.keys()]).toEqual(['char_li', 'var_char-li-base', 'img_1'])
+    const first = expected.slice(0, expected.indexOf('\n'))
+    const reduced = assets.manifest(canvas, { maxTokens: Buffer.byteLength(first + '\n  @var_char-li-base') - 1 })
+    expect(reduced.text).toBe(first)
+    expect([...reduced.refs.keys()]).toEqual(['char_li'])
+    expect(assets.manifest(canvas, { maxTokens: 0 })).toEqual({ text: '', refs: new Map() })
+    for (const maxTokens of [-1, 1.5, Infinity]) {
+      expect(() => assets.manifest(canvas, { maxTokens })).toThrow(expect.objectContaining({ code: 'HUA_ASSET_INVALID_INPUT' }))
+    }
+    assets.upsert(canvas, { ...character, description: '长'.repeat(5000) }, origin)
+    expect(assets.manifest(canvas).text).toBe(expected.replace(first, '@char_li "Li"'))
+  })
+
   it('keeps filtered manifest lines and their lookup index in sync without exposing IDs', async () => {
     const { assets, project, canvas, images: [media] } = await setup()
     const prop = assets.upsert(project, { type: 'prop', name: '钥匙', description: '铜制\n旧物' }, origin)

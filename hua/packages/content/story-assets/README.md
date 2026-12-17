@@ -18,3 +18,5 @@ const asset = ctx.storyAssets.upsert(scope, { type: 'character', name: 'Li' }, {
 const image = ctx.storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
 const target = ctx.storyAssets.resolveRef(scope, image.refKey)
 ```
+
+`manifest(scope, { type, includeImages, maxTokens })` 按创建顺序列出资产、状态和图片，格式说明由 `ASSET_MANIFEST_FORMAT` 提供。按 UTF-8 字节数保守估算 token，默认预算 4096，计入换行和缩进。放不下的说明省略，放不下完整引用行的键和后续条目不进入正文和索引。`resolveRef` 仍可查找作用域内未列出的有效键。

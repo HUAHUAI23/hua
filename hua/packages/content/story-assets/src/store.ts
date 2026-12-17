@@ -396,10 +396,10 @@ export function createStoryAssets(database: HuaDb, media: MediaStore): StoryAsse
       }
     },
     manifest(scope: AssetScope, options?: ManifestOptions): AssetManifest {
-      return database.read(session => buildAssetManifest(
-        scopedAssetRows(session, scope, options?.type).map(asset => assetDetail(session, asset)),
-        options?.includeImages,
-      ))
+      function* details(session: SqliteSession) {
+        for (const asset of scopedAssetRows(session, scope, options?.type)) yield assetDetail(session, asset)
+      }
+      return database.read(session => buildAssetManifest(details(session), options))
     },
     resolveRef(scope: AssetScope, ref: string, imageOptions?: ResolveImageOptions): ResolvedRef | undefined {
       if (!ref || ref.startsWith('@@')) return undefined
