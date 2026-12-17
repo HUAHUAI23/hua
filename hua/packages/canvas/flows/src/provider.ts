@@ -2,9 +2,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { CanvasOrigin, CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
+import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
-import type { GenTask } from '@hua/gen-tasks'
-import type { GenerationTaskDraft } from '@hua/generation'
+import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
 import { checkSelection, effectiveOutput, resolveNodeMediaInputs } from './media.ts'
@@ -35,12 +35,18 @@ function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
   }])
 }
 
-function draftFor(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId): GenerationTaskDraft {
+type TaskInput = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
+
+function taskInputFor(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId): TaskInput {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+  const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
   return {
-    model: data.model, params: { ...data.params, prompt: data.prompt },
-    media: resolveNodeMediaInputs(ctx, snapshot, nodeId),
+    source: ctx.connections.resolveSource(kind, data.model),
+    draft: {
+      model: data.model, params: { ...data.params, prompt: data.prompt },
+      media: resolveNodeMediaInputs(ctx, snapshot, nodeId),
+    },
   }
 }
 
@@ -91,10 +97,10 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     }
   }
 
-  function submit(run: FlowRunView, nodeId: NodeId, draft: GenerationTaskDraft, owner: ReturnType<typeof taskOrigin>): void {
+  function submit(run: FlowRunView, nodeId: NodeId, input: TaskInput, owner: ReturnType<typeof taskOrigin>): void {
     let task: GenTask
     try {
-      task = ctx.genTasks.create({ draft, origin: owner, source: 'byok', idempotencyKey: `${run.id}:${nodeId}` })
+      task = ctx.genTasks.create({ ...input, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
     } catch (cause) {
       finish(run, nodeId, 'failed', 'HUA_FLOW_TASK_FAILED')
       if ('nodeId' in run.target) throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
@@ -125,10 +131,10 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         if (!next) return
         const { nodeId } = next
         if (!store.activate(id, nodeId)) return
-        let draft: GenerationTaskDraft
+        let input: TaskInput
         try {
           // Successful predecessors have already committed their versions to the canvas.
-          draft = draftFor(ctx, ctx.canvas.read(run.canvasId), nodeId)
+          input = taskInputFor(ctx, ctx.canvas.read(run.canvasId), nodeId)
         } catch (error) {
           finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
           continue
@@ -137,7 +143,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
           finish(run, nodeId, 'cancelled')
           return
         }
-        submit(run, nodeId, draft, taskOrigin(run.canvasId, nodeId, run.origin))
+        submit(run, nodeId, input, taskOrigin(run.canvasId, nodeId, run.origin))
       }
     } finally {
       pumping.delete(id)
@@ -149,10 +155,10 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       const snapshot = ctx.canvas.read(canvasId)
       if ('nodeId' in target) {
         const { nodeId } = target
-        const draft = draftFor(ctx, snapshot, nodeId)
+        const input = taskInputFor(ctx, snapshot, nodeId)
         const owner = taskOrigin(canvasId, nodeId, origin)
         const id = store.start(canvasId, origin, target)
-        submit(store.status(id), nodeId, draft, owner)
+        submit(store.status(id), nodeId, input, owner)
         return store.status(id)
       }
       const plan = planGroup(snapshot, target.groupId)

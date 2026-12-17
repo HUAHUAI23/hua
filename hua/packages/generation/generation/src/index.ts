@@ -1,6 +1,7 @@
 /** Host generation service definitions, model validation, and caller routing. */
 
 import { Context } from '@deepseek-ai/cordis'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CanvasError } from '@hua/canvas'
 import type { CanvasService } from '@hua/canvas'
@@ -532,6 +533,24 @@ export function apply(ctx: Context): void {
     ctx.provide('generation', service)
     return () => { service.dispose() }
   }, 'hua-generation.lifecycle')
+  new GenerationRemoteController(ctx)
+}
+
+/** Remote model metadata and validation queries for settings and creation UI. */
+export class GenerationRemoteController extends TypertRemoteService {
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'generation']
+
+  constructor(ctx: Context) { super(ctx, 'generationRemote', { namespace: 'generation' }) }
+
+  /** List safe model metadata, optionally filtered by output kind. */
+  @Remote('models')
+  models(filter?: { readonly kind?: GenerationKind }): readonly ModelInfo[] {
+    return this.ctx.generation.listModels(filter)
+  }
+
+  /** Read one model's public capabilities and UI parameter metadata. */
+  @Remote('spec')
+  spec(key: string): ModelSpecView { return this.ctx.generation.spec(ModelKeySchema.parse(key)) }
 }
 
 function referenceImage(source: MediaSlotSource, nodes: ReadonlyMap<NodeId, CanvasNode['data']>): MediaObjectId | undefined {

@@ -311,6 +311,23 @@ A document version was committed, including the initial version.
 
 Source: [`hua/packages/content/documents/src/index.ts`](../../hua/packages/content/documents/src/index.ts)
 
+<a id="huagenerationcall-finished--emit"></a>
+
+#### `hua/generation/call-finished` — emit
+
+A provider start, poll, or cancellation call completed.
+
+```ts cordis-catalog
+/**
+ * A provider start, poll, or cancellation call completed.
+ * @mode emit
+ * @param event Safe operation usage attribution.
+ */
+'hua/generation/call-finished'(event: GenerationCallFinishedEvent): void
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/index.ts`](../../hua/packages/generation/gen-tasks/src/index.ts)
+
 <a id="huagenerationconnection-health--emit"></a>
 
 #### `hua/generation/connection-health` — emit
