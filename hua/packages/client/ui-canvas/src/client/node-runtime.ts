@@ -302,62 +302,75 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
     },
 
     wrapFlows(flows) {
-      return {
-        async run(target) {
-          const { nodeId } = target
-          const existing = inFlightRuns.get(nodeId)
-          if (existing) return existing
-          const current = merge(nodeId, optimistic.get(nodeId), remote.get(nodeId))
-          if (isBusyRuntimeState(current) && current?.runId) {
-            return { id: current.runId }
-          }
-          if (current?.status === 'unknown' && !current.unknownConfirmed) {
-            throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
-          }
-          const remoteBeforeSubmit = remote.get(nodeId)
-          optimistic.set(nodeId, { submitting: true })
-          notify(nodeId)
-          const runPromise = (async () => {
-            try {
-              const handle = await flows.run(target)
-              runToNode.set(handle.id, nodeId)
-              const prevRemote = remote.get(nodeId)
-              if (isReceiptSuperseded(nodeId, handle, prevRemote, remoteBeforeSubmit)) {
-                markSuperseded(nodeId, handle.id)
-                if (optimistic.get(nodeId)?.submitting) {
-                  optimistic.delete(nodeId)
-                }
-                notify(nodeId)
-                return handle
+      const runTarget = async (
+        targetId: NodeId,
+        invoke: () => Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle,
+      ): Promise<CanvasFlowRunHandle> => {
+        const existing = inFlightRuns.get(targetId)
+        if (existing) return existing
+        const current = merge(targetId, optimistic.get(targetId), remote.get(targetId))
+        if (isBusyRuntimeState(current) && current?.runId) {
+          return { id: current.runId }
+        }
+        if (current?.status === 'unknown' && !current.unknownConfirmed) {
+          throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+        }
+        const remoteBeforeSubmit = remote.get(targetId)
+        optimistic.set(targetId, { submitting: true })
+        notify(targetId)
+        const runPromise = (async () => {
+          try {
+            const handle = await invoke()
+            runToNode.set(handle.id, targetId)
+            const prevRemote = remote.get(targetId)
+            if (isReceiptSuperseded(targetId, handle, prevRemote, remoteBeforeSubmit)) {
+              markSuperseded(targetId, handle.id)
+              if (optimistic.get(targetId)?.submitting) {
+                optimistic.delete(targetId)
               }
-              if (prevRemote?.runId && prevRemote.runId !== handle.id) {
-                markSuperseded(nodeId, prevRemote.runId)
-              }
-              if (prevRemote?.runId === handle.id) {
-                optimistic.delete(nodeId)
-              } else {
-                optimistic.set(nodeId, {
-                  runId: handle.id,
-                  status: 'running',
-                  ...(handle.createdAt !== undefined ? { createdAt: handle.createdAt } : {}),
-                  ...(cancellingRuns.has(handle.id) ? { cancelling: true } : {}),
-                })
-              }
-              notify(nodeId)
+              notify(targetId)
               return handle
-            } catch (error) {
-              if (optimistic.get(nodeId)?.submitting) {
-                optimistic.delete(nodeId)
-                notify(nodeId)
-              }
-              throw error
-            } finally {
-              inFlightRuns.delete(nodeId)
             }
-          })()
-          inFlightRuns.set(nodeId, runPromise)
-          return runPromise
+            if (prevRemote?.runId && prevRemote.runId !== handle.id) {
+              markSuperseded(targetId, prevRemote.runId)
+            }
+            if (prevRemote?.runId === handle.id) {
+              optimistic.delete(targetId)
+            } else {
+              optimistic.set(targetId, {
+                runId: handle.id,
+                status: 'running',
+                ...(handle.createdAt !== undefined ? { createdAt: handle.createdAt } : {}),
+                ...(cancellingRuns.has(handle.id) ? { cancelling: true } : {}),
+              })
+            }
+            notify(targetId)
+            return handle
+          } catch (error) {
+            if (optimistic.get(targetId)?.submitting) {
+              optimistic.delete(targetId)
+              notify(targetId)
+            }
+            throw error
+          } finally {
+            inFlightRuns.delete(targetId)
+          }
+        })()
+        inFlightRuns.set(targetId, runPromise)
+        return runPromise
+      }
+
+      const runGroupFn = flows.runGroup
+      return {
+        run(target) {
+          return runTarget(target.nodeId, () => flows.run(target))
         },
+
+        ...(runGroupFn ? {
+          runGroup(target) {
+            return runTarget(target.groupId, () => runGroupFn(target))
+          },
+        } : {}),
 
         async cancel(runId) {
           const nodeId = runToNode.get(runId)

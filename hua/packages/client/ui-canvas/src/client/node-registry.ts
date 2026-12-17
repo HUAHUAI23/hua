@@ -63,6 +63,12 @@ export interface CanvasNodeUiProps {
   hasAttributionBadge?: boolean | undefined
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
   flows?: CanvasFlowActions | undefined
+  groupCollapsed?: boolean | undefined
+  groupMembers?: readonly CanvasNode[] | undefined
+  onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
+  onUngroup?: ((groupId: NodeId) => void) | undefined
+  getMemberRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
+  subscribeMemberRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
 }
 
 /** Props passed to an optional node inspector panel when the node is selected. */

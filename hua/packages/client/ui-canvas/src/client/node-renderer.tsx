@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CanvasNode, ModelKey } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
@@ -23,6 +23,8 @@ import {
   type RunStateSyncStatus,
 } from './node-registry.ts'
 import { videoNodeDefinition } from './video-node.tsx'
+import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
+import { isGroupNodeType } from './group-layout.ts'
 import css from './surface.module.css'
 
 /** Shared runtime context consumed by memoized node views inside React Flow. */
@@ -48,6 +50,9 @@ export interface CanvasNodeContextValue {
     model: ModelKey,
     params: Readonly<Record<string, ModelParamJsonValue>>,
   ) => Promise<ModelParamValidationResult> | ModelParamValidationResult) | undefined
+  collapsedGroupIds?: ReadonlySet<string> | undefined
+  onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
+  onUngroup?: ((groupId: NodeId) => void) | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -58,6 +63,7 @@ export function CanvasNodeProvider({ value, children }: { value: CanvasNodeConte
 }
 
 const noopSubscribe = () => () => {}
+const EMPTY_NODES: readonly CanvasNode[] = []
 
 /** Built-in memoized card for text canvas nodes. */
 export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasAttributionBadge }: CanvasNodeUiProps) {
@@ -91,6 +97,8 @@ export function createDefaultNodeUiRegistry(): NodeUiRegistry {
   const registry = new NodeUiRegistry()
   registry.register(textNodeDefinition)
   registry.register(videoNodeDefinition)
+  registry.register(flowGroupNodeDefinition)
+  registry.register(nodeGroupNodeDefinition)
   return registry
 }
 
@@ -134,6 +142,21 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const highlighted = useSyncExternalStore(subscribeHighlight, getHighlighted, getHighlighted)
 
   const nodeId = node?.id
+  const isGroup = Boolean(node && isGroupNodeType(node.data.nodeType))
+  const subscribeStructure = useCallback(
+    (listener: () => void) => (ctx && isGroup ? ctx.mirror.subscribeStructure(listener) : noopSubscribe()),
+    [ctx, isGroup],
+  )
+  const getAllNodes = useCallback(
+    () => (ctx && isGroup ? ctx.mirror.listNodes() : EMPTY_NODES),
+    [ctx, isGroup],
+  )
+  const allNodes = useSyncExternalStore(subscribeStructure, getAllNodes, getAllNodes)
+  const groupMembers = useMemo(
+    () => (isGroup && nodeId ? allNodes.filter(item => item.frame.parentId === nodeId) : EMPTY_NODES),
+    [allNodes, isGroup, nodeId],
+  )
+
   const subscribeRuntime = useCallback(
     (listener: () => void) => (ctx?.subscribeRuntime && nodeId ? ctx.subscribeRuntime(nodeId, listener) : noopSubscribe()),
     [ctx, nodeId],
@@ -181,7 +204,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
 
   return (
     <div
-      className={css.nodeShell}
+      className={isGroup ? css.groupNodeShell : css.nodeShell}
       data-node-id={node.id}
       data-node-type={node.data.nodeType}
       data-agent-origin={attribution?.author}
@@ -217,6 +240,14 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         hasAttributionBadge={Boolean(attribution)}
         {...(ctx.onOpenMedia ? { onOpenMedia: ctx.onOpenMedia } : {})}
         flows={ctx.flows}
+        {...(isGroup ? {
+          groupCollapsed: ctx.collapsedGroupIds?.has(node.id) ?? false,
+          groupMembers,
+          onToggleGroupCollapse: ctx.onToggleGroupCollapse,
+          onUngroup: ctx.onUngroup,
+          getMemberRuntime: ctx.getRuntime,
+          subscribeMemberRuntime: ctx.subscribeRuntime,
+        } : {})}
       />
     </div>
   )

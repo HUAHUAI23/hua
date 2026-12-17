@@ -303,3 +303,200 @@
   .preview { grid-template: auto minmax(100px, 1fr) 48% / 1fr; }
   .inspector { border-top: 1px solid var(--dsw-alias-border-l3); }
 }
+.groupNodeShell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.groupContainer {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1.5px solid var(--dsw-alias-border-l3);
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent);
+  color: var(--dsw-alias-label-primary);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.flowGroupContainer {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 55%, var(--dsw-alias-border-l3));
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 6%, transparent);
+}
+.nodeGroupContainer {
+  border-style: dashed;
+  border-color: var(--dsw-alias-border-l2, var(--dsw-alias-border-l3));
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base)) 42%, transparent);
+}
+.groupContainer[data-selected='true'] {
+  border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 25%, transparent);
+}
+.groupCollapsed {
+  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
+  box-shadow: 0 4px 14px #0002;
+}
+.groupHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-border-l3) 75%, transparent);
+  border-radius: 12px 12px 0 0;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base)) 92%, transparent);
+  cursor: grab;
+}
+.groupHeader:active {
+  cursor: grabbing;
+}
+.groupIconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.groupTitleBlock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-inline-end: auto;
+}
+.groupTitle {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.groupKindBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.flowGroupBadge {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 16%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-brand-text, var(--dsw-alias-button-primary-fill));
+}
+.nodeGroupBadge {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+.groupMemberCount {
+  font-size: 11px;
+  color: var(--dsw-alias-label-caption);
+  white-space: nowrap;
+}
+.groupActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.groupStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.groupStatusRunning {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 16%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-brand-text, var(--dsw-alias-button-primary-fill));
+}
+.groupStatusSucceeded {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 16%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-success-primary, #15803d);
+}
+.groupStatusFailed {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 16%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-error-primary, #b91c1c);
+}
+.groupStatusMuted {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+.surface .groupActionButton, .groupActionButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+}
+.surface .groupRunButton, .groupRunButton {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+.surface .groupRunButton:hover:not(:disabled), .groupRunButton:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-button-primary-fill) 88%, var(--dsw-alias-bg-base));
+}
+.surface .groupCancelButton, .groupCancelButton {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 45%, var(--dsw-alias-border-l3));
+  color: var(--dsw-alias-state-error-primary, #b91c1c);
+}
+.groupBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px 12px;
+  pointer-events: none;
+}
+.groupCollapsedSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+}
+.groupErrorBanner {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 12%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-error-primary, #b91c1c);
+}
+.groupErrorText {
+  color: var(--dsw-alias-state-error-primary, #b91c1c);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.surface .selectionSecondaryAction, .selectionSecondaryAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.surface .selectionSecondaryAction:hover:not(:disabled), .selectionSecondaryAction:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}

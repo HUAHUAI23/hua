@@ -11,12 +11,19 @@ import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import type {
   CanvasFlowActions,
   CanvasFlowRunHandle,
+  CanvasGroupKind,
   CanvasNodeRunStateUpdate,
   GenerationModelOption,
   ModelParamJsonValue,
   ModelParamValidationResult,
   ModelParamValue,
 } from '../types.ts'
+import {
+  applyGroupDragChanges,
+  canGroupSelection,
+  isGroupNodeType,
+  projectGroupedGraph,
+} from './group-layout.ts'
 import { Mirror, type Card, type Graph } from './mirror.ts'
 import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
 import {
@@ -50,7 +57,10 @@ export interface CanvasGenerationBridge {
     data: CanvasNode['data'],
     previousData?: CanvasNode['data'],
   ): Promise<number>
+  groupNodes?(canvasId: CanvasId, nodeIds: readonly NodeId[], kind: CanvasGroupKind): Promise<number>
+  ungroupNode?(canvasId: CanvasId, groupId: NodeId): Promise<number>
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
+  runGroup?(canvasId: CanvasId, groupId: NodeId): Promise<CanvasFlowRunHandle>
   cancelRun(runId: string): Promise<void>
   nodeRunStates?(canvasId: CanvasId): Promise<readonly CanvasNodeRunStateUpdate[]>
   followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
@@ -64,6 +74,8 @@ type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & Pr
   models?: readonly GenerationModelOption[]
   flows?: CanvasFlowActions
   onChangeNode?: (id: NodeId, nextData: CanvasNode['data']) => void
+  onGroupNodes?: (nodeIds: readonly NodeId[], kind: CanvasGroupKind) => Promise<void> | void
+  onUngroupNode?: (groupId: NodeId) => Promise<void> | void
   urlFor?: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   getRuntime?: (id: NodeId) => CanvasNodeRuntimeState | undefined
   subscribeRuntime?: (id: NodeId, listener: () => void) => () => void
@@ -139,6 +151,8 @@ export function Surface({
   models,
   flows,
   onChangeNode,
+  onGroupNodes,
+  onUngroupNode,
   urlFor = defaultMediaUrlFor,
   getRuntime,
   subscribeRuntime,
@@ -185,6 +199,7 @@ export function Surface({
   const [small, setSmall] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
   const [referencing, setReferencing] = useState(false)
   const [referenceFailed, setReferenceFailed] = useState(false)
   const flow = useRef<ReactFlowInstance<Card> | null>(null)
@@ -197,6 +212,7 @@ export function Surface({
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
     activeCanvasRef.current = canvasId
+    setCollapsedGroupIds(new Set())
     const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
     setMirror(nextMirror)
     let current: AbortController | undefined
@@ -380,6 +396,22 @@ export function Surface({
     })
   }, [focus, graph, ready])
 
+  const projectedGraph = useMemo(
+    () => (graph ? projectGroupedGraph(graph.nodes, graph.edges, collapsedGroupIds) : undefined),
+    [collapsedGroupIds, graph],
+  )
+  const projectedNodesRef = useRef<readonly Card[]>([])
+  projectedNodesRef.current = projectedGraph?.nodes ?? []
+
+  const toggleGroupCollapse = useCallback((groupId: NodeId) => {
+    setCollapsedGroupIds(prev => {
+      const next = new Set(prev)
+      if (next.has(groupId)) next.delete(groupId)
+      else next.add(groupId)
+      return next
+    })
+  }, [])
+
   const edit = useCallback(async (operation: CanvasEdit) => {
     setSaving(true)
     setFailed(false)
@@ -395,10 +427,11 @@ export function Surface({
     }
   }, [actions, canvasId])
   const changes = useCallback((items: NodeChange<Card>[]) => {
-    setGraph(old => old && { ...old, nodes: applyNodeChanges(items, old.nodes) })
-    const positions = items.flatMap(item => item.type === 'position' && item.dragging === false && item.position
-      ? [{ id: item.id, ...item.position }] : [])
-    if (positions.length) void edit({ op: 'move', positions })
+    const prevNodes = projectedNodesRef.current
+    const applied = applyNodeChanges(items, [...prevNodes])
+    const { nodes: withDraggedGroups, movedPositions } = applyGroupDragChanges(prevNodes, applied, items)
+    setGraph(old => (old ? { ...old, nodes: withDraggedGroups } : old))
+    if (movedPositions.length) void edit({ op: 'move', positions: movedPositions })
   }, [edit])
   const init = useCallback((instance: ReactFlowInstance<Card>) => { flow.current = instance; setReady(true) }, [])
   const moved = useCallback((_: unknown, view: { zoom: number }) => {
@@ -461,6 +494,29 @@ export function Surface({
         if (postValidationHandle) return postValidationHandle
         return generation.runNode(canvasId, nodeId)
       },
+      ...(generation.runGroup ? {
+        runGroup: async ({ groupId }) => {
+          const runGroupFn = generation.runGroup
+          if (!runGroupFn) throw new Error('HUA_FLOW_UNAVAILABLE')
+          if (activeCanvasRef.current !== canvasId) {
+            throw new Error('HUA_CANVAS_UNMOUNTED')
+          }
+          if (runStateSyncRef.current === 'syncing') {
+            throw new Error('HUA_FLOW_STATE_SYNC_PENDING')
+          }
+          if (runStateSyncRef.current === 'failed') {
+            throw new Error('HUA_FLOW_STATE_SYNC_FAILED')
+          }
+          const latestRemote = runtimeStore.getRemote(groupId)
+          if (isBusyRuntimeState(latestRemote) && latestRemote?.runId) {
+            return {
+              id: latestRemote.runId,
+              ...(latestRemote.createdAt !== undefined ? { createdAt: latestRemote.createdAt } : {}),
+            }
+          }
+          return runGroupFn(canvasId, groupId)
+        },
+      } : {}),
       cancel: runId => generation.cancelRun(runId),
     } : undefined),
     [canvasId, generation, mirror, pendingEdits, runtimeStore],
@@ -532,6 +588,57 @@ export function Surface({
       return generation.validateParams(model, params)
     }
   }, [generation])
+  const hasGroupAction = Boolean(onGroupNodes || generation?.groupNodes)
+  const hasUngroupAction = Boolean(onUngroupNode || generation?.ungroupNode)
+
+  const handleGroupSelection = useCallback(async (cards: readonly Card[], kind: CanvasGroupKind) => {
+    if (!cards.length || saving) return
+    const bridgeGroup = generation?.groupNodes
+    const invoke = onGroupNodes
+      ? (ids: readonly NodeId[]) => onGroupNodes(ids, kind)
+      : bridgeGroup
+        ? (ids: readonly NodeId[]) => bridgeGroup(canvasId, ids, kind)
+        : undefined
+    if (!invoke) return
+    setContextMenu(null)
+    setSaving(true)
+    setFailed(false)
+    try {
+      await invoke(cards.map(card => card.data.nodeId))
+    } catch {
+      setFailed(true)
+    } finally {
+      setSaving(false)
+    }
+  }, [canvasId, generation, onGroupNodes, saving])
+
+  const handleUngroup = useCallback(async (groupId: NodeId) => {
+    if (saving) return
+    const bridgeUngroup = generation?.ungroupNode
+    const invoke = onUngroupNode
+      ? (id: NodeId) => onUngroupNode(id)
+      : bridgeUngroup
+        ? (id: NodeId) => bridgeUngroup(canvasId, id)
+        : undefined
+    if (!invoke) return
+    setContextMenu(null)
+    setSaving(true)
+    setFailed(false)
+    try {
+      await invoke(groupId)
+      setCollapsedGroupIds(prev => {
+        if (!prev.has(groupId)) return prev
+        const next = new Set(prev)
+        next.delete(groupId)
+        return next
+      })
+    } catch {
+      setFailed(true)
+    } finally {
+      setSaving(false)
+    }
+  }, [canvasId, generation, onUngroupNode, saving])
+
   const nodeContext = useMemo(
     () => (mirror ? {
       mirror,
@@ -550,10 +657,13 @@ export function Surface({
       validateParams: bridgeValidateParams,
       isHighlighted: highlightStore.isHighlighted,
       subscribeHighlight: highlightStore.subscribe,
+      collapsedGroupIds,
+      onToggleGroupCollapse: toggleGroupCollapse,
+      ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, locateConversation, actions.openMedia],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia],
   )
   const selectedCards = graph ? graph.nodes.filter(item => item.selected) : []
   const selectedId = selectedCards.length === 1 ? selectedCards[0]?.data.nodeId : undefined
@@ -584,9 +694,17 @@ export function Surface({
     [resolvedOnChangeNode, selectedNode],
   )
   const selectedNodes = useMemo(
-    () => (graph?.nodes ?? []).filter(node => node.selected),
-    [graph],
+    () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
+    [projectedGraph],
   )
+  const canGroupFlow = hasGroupAction && canGroupSelection(selectedNodes, 'flow_group', effectiveGetNode)
+  const canGroupNode = hasGroupAction && canGroupSelection(selectedNodes, 'node_group', effectiveGetNode)
+  const singleSelectedGroup = hasUngroupAction
+    && selectedNodes.length === 1
+    && selectedNodes[0]
+    && isGroupNodeType(selectedNodes[0].data.nodeType)
+    ? selectedNodes[0]
+    : undefined
 
   useEffect(() => {
     setReferenceFailed(false)
@@ -634,39 +752,53 @@ export function Surface({
   }, [actions.referenceNodes, canvasId, referencing])
 
   const openNodeContextMenu = useCallback((event: ReactMouseEvent, node: Card) => {
-    if (!actions.referenceNodes) return
+    if (!actions.referenceNodes && !hasGroupAction && !hasUngroupAction) return
     event.preventDefault()
     const rect = area.current?.getBoundingClientRect()
     const rawX = rect ? event.clientX - rect.left : event.clientX
     const rawY = rect ? event.clientY - rect.top : event.clientY
     const maxX = rect ? Math.max(8, rect.width - 236) : rawX
-    const maxY = rect ? Math.max(8, rect.height - 120) : rawY
+    const maxY = rect ? Math.max(8, rect.height - 160) : rawY
     setContextMenu({
       node,
       x: Math.max(8, Math.min(rawX, maxX)),
       y: Math.max(8, Math.min(rawY, maxY)),
     })
-  }, [actions.referenceNodes])
+  }, [actions.referenceNodes, hasGroupAction, hasUngroupAction])
 
   const closeContextMenu = useCallback(() => { setContextMenu(null) }, [])
 
   const contextIncludesSelection = Boolean(
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
   )
+  const contextTargetCards = contextMenu
+    ? (contextIncludesSelection ? selectedNodes : [contextMenu.node])
+    : []
+  const contextCanGroupFlow = hasGroupAction && canGroupSelection(contextTargetCards, 'flow_group', effectiveGetNode)
+  const contextCanGroupNode = hasGroupAction && canGroupSelection(contextTargetCards, 'node_group', effectiveGetNode)
+  const contextCanUngroup = Boolean(
+    hasUngroupAction
+    && contextMenu
+    && !contextIncludesSelection
+    && isGroupNodeType(contextMenu.node.data.nodeType),
+  )
+  const showSelectionBar = selectedNodes.length > 0 && Boolean(
+    actions.referenceNodes || canGroupFlow || canGroupNode || singleSelectedGroup,
+  )
 
-  const overview = small && (graph?.nodes.length ?? 0) > 100
-  const disabled = offline || saving || !graph
+  const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
+  const disabled = offline || saving || !projectedGraph
   return <div className={css.surface} data-canvas-surface="true" ref={area}>
-    {graph && nodeContext && <CanvasNodeProvider value={nodeContext}>
-      <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
+    {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
+      <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
         nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
-        deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} nodesDraggable={!disabled}
+        deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
         onNodesChange={changes} onInit={init} onMove={moved} onMoveEnd={stopped}
         onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
-        {overview && <Overview nodes={graph.nodes} edges={graph.edges} />}
+        {overview && <Overview nodes={projectedGraph.nodes} edges={projectedGraph.edges} />}
       </ReactFlow>
     </CanvasNodeProvider>}
-    {actions.referenceNodes && selectedNodes.length > 0 && (
+    {showSelectionBar && (
       <div
         className={css.selectionBar}
         role="toolbar"
@@ -679,19 +811,54 @@ export function Surface({
             ? selectedNodes[0]?.data.title
             : `${selectedNodes.length} ${t('selectedCount')}`}
         </span>
-        <button
-          type="button"
-          className={css.selectionAction}
-          data-action="reference-agent"
-          disabled={referencing}
-          onClick={() => { void sendNodesToAgent(selectedNodes) }}
-        >
-          <span className={css.referenceAt} aria-hidden="true">@</span>
-          <span>{t('sendToAgent')}</span>
-        </button>
+        {canGroupFlow && (
+          <button
+            type="button"
+            className={css.selectionSecondaryAction}
+            data-action="group-flow"
+            disabled={saving}
+            onClick={() => { void handleGroupSelection(selectedNodes, 'flow_group') }}
+          >
+            {t('createFlowGroup')}
+          </button>
+        )}
+        {canGroupNode && (
+          <button
+            type="button"
+            className={css.selectionSecondaryAction}
+            data-action="group-node"
+            disabled={saving}
+            onClick={() => { void handleGroupSelection(selectedNodes, 'node_group') }}
+          >
+            {t('createNodeGroup')}
+          </button>
+        )}
+        {singleSelectedGroup && (
+          <button
+            type="button"
+            className={css.selectionSecondaryAction}
+            data-action="ungroup-selected"
+            disabled={saving}
+            onClick={() => { void handleUngroup(singleSelectedGroup.data.nodeId) }}
+          >
+            {t('ungroup')}
+          </button>
+        )}
+        {actions.referenceNodes && (
+          <button
+            type="button"
+            className={css.selectionAction}
+            data-action="reference-agent"
+            disabled={referencing}
+            onClick={() => { void sendNodesToAgent(selectedNodes) }}
+          >
+            <span className={css.referenceAt} aria-hidden="true">@</span>
+            <span>{t('sendToAgent')}</span>
+          </button>
+        )}
       </div>
     )}
-    {actions.referenceNodes && contextMenu && (
+    {contextMenu && (actions.referenceNodes || contextCanGroupFlow || contextCanGroupNode || contextCanUngroup) && (
       <div
         ref={menuRef}
         className={css.contextMenu}
@@ -702,7 +869,43 @@ export function Surface({
         style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
       >
         <div className={css.contextMenuHeader}>{contextMenu.node.data.title}</div>
-        {contextIncludesSelection ? (
+        {contextCanGroupFlow && (
+          <button
+            type="button"
+            role="menuitem"
+            className={css.contextMenuItem}
+            data-action="menu-group-flow"
+            disabled={saving}
+            onClick={() => { void handleGroupSelection(contextTargetCards, 'flow_group') }}
+          >
+            <span>{t('createFlowGroup')}</span>
+          </button>
+        )}
+        {contextCanGroupNode && (
+          <button
+            type="button"
+            role="menuitem"
+            className={css.contextMenuItem}
+            data-action="menu-group-node"
+            disabled={saving}
+            onClick={() => { void handleGroupSelection(contextTargetCards, 'node_group') }}
+          >
+            <span>{t('createNodeGroup')}</span>
+          </button>
+        )}
+        {contextCanUngroup && (
+          <button
+            type="button"
+            role="menuitem"
+            className={css.contextMenuItem}
+            data-action="menu-ungroup"
+            disabled={saving}
+            onClick={() => { void handleUngroup(contextMenu.node.data.nodeId) }}
+          >
+            <span>{t('ungroup')}</span>
+          </button>
+        )}
+        {actions.referenceNodes && (contextIncludesSelection ? (
           <>
             <button
               type="button"
@@ -738,7 +941,7 @@ export function Surface({
             <span className={css.referenceAt} aria-hidden="true">@</span>
             <span>{t('sendToAgent')}</span>
           </button>
-        )}
+        ))}
       </div>
     )}
     {referenceFailed && (
