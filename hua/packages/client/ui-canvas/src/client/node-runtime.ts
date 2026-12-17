@@ -428,10 +428,12 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
           notify(target.nodeId)
         },
 
-        ...(flows.selectOutput ? (() => {
-          const selectOutput = flows.selectOutput
-          return { selectOutput: (target: Parameters<typeof selectOutput>[0]) => selectOutput(target) }
-        })() : {}),
+        ...(flows.selectOutput ? {
+          selectOutput(target) {
+            if (!flows.selectOutput) throw new Error('HUA_FLOW_UNAVAILABLE')
+            return flows.selectOutput(target)
+          },
+        } : {}),
       }
     },
   }

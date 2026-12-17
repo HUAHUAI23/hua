@@ -592,13 +592,12 @@ export function Surface({
         },
       } : {}),
       cancel: runId => generation.cancelRun(runId),
-      ...(generation.selectOutput ? (() => {
-        const selectOutput = generation.selectOutput
-        return {
-          selectOutput: ({ nodeId, selected }: { readonly nodeId: NodeId; readonly selected: SelectedOutput | null }) =>
-            selectOutput(canvasId, nodeId, selected),
-        }
-      })() : {}),
+      ...(generation.selectOutput ? {
+        selectOutput: ({ nodeId, selected }) => {
+          if (!generation.selectOutput) throw new Error('HUA_FLOW_UNAVAILABLE')
+          return generation.selectOutput(canvasId, nodeId, selected)
+        },
+      } : {}),
     } : undefined),
     [canvasId, generation, getRunnableGroupMemberIds, mirror, pendingEdits, runtimeStore],
   )

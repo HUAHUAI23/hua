@@ -764,8 +764,9 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       { author: 'person', clientId: 'local' },
     )
 
-    expect(() => host.selectOutput({ canvasId, nodeId, selected: { taskId, index: 3 } }))
-      .toThrow(/HUA_FLOW_NO_OUTPUT/)
+    expect(() => {
+      host.selectOutput({ canvasId, nodeId, selected: { taskId, index: 3 } })
+    }).toThrow(/HUA_FLOW_NO_OUTPUT/)
   })
 
   it('forwards groupNodes, ungroupNode, runGroup and projects group run states in nodeRunStates and followRuns', async () => {

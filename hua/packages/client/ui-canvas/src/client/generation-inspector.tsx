@@ -194,7 +194,7 @@ export function GenerationNodeInspector({
     },
     [flows, id, onChangeNode],
   )
-  const canSelectOutput = Boolean(flows?.selectOutput || onChangeNode)
+  const canSelectOutput = flows?.selectOutput !== undefined || onChangeNode !== undefined
 
   if (!data) return null
 
