@@ -3,7 +3,7 @@ import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { CanvasOrigin } from '@hua/canvas'
 import type { SelectedOutput } from '@hua/contracts'
-import type { GenTask } from '@hua/gen-tasks'
+import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import { uuidv7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { Dependencies } from './dependencies.ts'
 
@@ -44,6 +44,9 @@ export class FlowError extends HarnessError {
     this.code = code
   }
 }
+
+/** Resolved draft and billing source for a single node, before a run is reserved. */
+export type NodeTaskRequest = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
 
 /** A group is itself a canvas node. */
 export type FlowTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId }
@@ -115,10 +118,10 @@ export interface Flows {
    * @param canvasId - canvas containing the target.
    * @param target - runnable node or nonempty group.
    * @param origin - initiator assigned by the Host.
-   * @param approval - For a single node, reuse its prepared frame and reject changed inputs or pricing.
+   * @param approval - Check the final request with a callback or reuse its prepared frame and reject changed inputs or pricing.
    * @returns The newly accepted run. With approval, the task is bound before returning.
    */
-  run(canvasId: CanvasId, target: FlowTarget, origin: CanvasOrigin, approval?: NodeApproval): FlowRun
+  run(canvasId: CanvasId, target: FlowTarget, origin: CanvasOrigin, approval?: NodeApproval | ((request: NodeTaskRequest) => boolean)): FlowRun
   /**
    * Requests cancellation of unfinished members. Repeated cancellation is safe.
    * @param runId - existing invocation.

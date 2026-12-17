@@ -260,8 +260,10 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       if (origin.author === 'plan') throw new FlowError('HUA_FLOW_TARGET_INVALID')
       if ('nodeId' in target) {
         const { nodeId } = target
-        const input = approval ? approvedInput(ctx, snapshot, nodeId, approval) : resolveNodeTaskInput(ctx, snapshot, nodeId)
-        approval?.signal.throwIfAborted()
+        const prepared = typeof approval === 'function' ? undefined : approval
+        let input = prepared ? approvedInput(ctx, snapshot, nodeId, prepared) : resolveNodeTaskInput(ctx, snapshot, nodeId)
+        if (typeof approval === 'function' && (typeof input === 'function' || !approval(input.request))) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+        prepared?.signal.throwIfAborted()
         const id = store.start(canvasId, origin, target)
         submit(store.status(id), nodeId, input)
         if (typeof input === 'function') publish(id)
@@ -344,6 +346,11 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       if (!genTaskId && !task) {
         if (store.cancellationRequested(run.id)) {
           finish(run, nodeId, 'cancelled')
+          continue
+        }
+        // A single Agent call cannot renew its in-memory approval against a new canvas snapshot.
+        if (run.origin.author === 'agent' && 'nodeId' in run.target) {
+          finish(run, nodeId, 'unknown', 'HUA_FLOW_TASK_FAILED')
           continue
         }
         // The same key also protects against an existing task outside the list window.
