@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from controller import stage
 from policy import decision, new_task
+from rebase import needs_rebase, ready, record_path
 from test_flow import HERE, script
 
 
@@ -144,6 +145,53 @@ esac
         job = new_task(issue, "E1", "codex", "E2-test")
         stage(job, issue, self.pr)
         self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+
+    def timeout_update(self, remote):
+        record_path(self.pr).parent.mkdir(parents=True)
+        tree = self.git("merge-tree", "--write-tree", "main", self.pr["headRefOid"])
+        timeout = subprocess.TimeoutExpired("gh pr update-branch", 90)
+        with (patch.dict(os.environ, DRY_RUN="0"),
+              patch("rebase.run", side_effect=["", tree, timeout, ""]) as run,
+              patch("rebase.gh", side_effect=[self.comparison, remote]) as gh):
+            self.assertFalse(ready(self.pr, "E2-test", "E1-test"))
+            gh.assert_called_with("pr", "view", "51", "--json", "headRefOid")
+            return [call.args for call in run.call_args_list if call.args[0] == "gh"]
+
+    def test_timeout_with_new_head_waits_for_its_checks(self):
+        self.behind()
+        self.git("rebase", "-q", "main")
+        head = self.git("rev-parse", "HEAD")
+        actions = self.timeout_update(dict(headRefOid=head))
+        self.assertEqual(actions, [("gh", "pr", "update-branch", "51", "--rebase")])
+        self.assertFalse(needs_rebase(self.pr))
+        self.pr.update(headRefOid=head, mergeStateStatus="CLEAN", commits=[dict(committedDate="3")])
+        self.comparison = dict(status="ahead", behind_by=0)
+        self.assertEqual(self.cycle(WAIT_SHA=head), "")
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+
+    def test_timeout_with_unchanged_head_notifies_once_and_routes_to_owner(self):
+        self.behind()
+        actions = self.timeout_update(dict(headRefOid=self.pr["headRefOid"]))
+        self.assertEqual([args[2] for args in actions], ["update-branch", "comment"])
+        self.assertTrue(needs_rebase(self.pr))
+        self.assertEqual(self.cycle(), "")
+        self.pr.update(state="OPEN", headRefName="e1/TEST", statusCheckRollup=[])
+        issue = dict(number=42, labels={"in-progress"}, body="")
+        job = new_task(issue, "E5", "codex", "E2-test")
+        stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+
+    def test_timeout_with_unknown_head_waits_for_next_view_without_retrying_update(self):
+        self.behind()
+        actions = self.timeout_update(subprocess.TimeoutExpired("gh pr view", 90))
+        self.assertEqual(actions, [("gh", "pr", "update-branch", "51", "--rebase")])
+        self.assertFalse(needs_rebase(self.pr))
+        actions = self.cycle()
+        self.assertIn("pr comment 51", actions)
+        self.assertNotIn("pr update-branch", actions)
+        self.assertNotIn("pr merge", actions)
+        self.assertTrue(needs_rebase(self.pr))
+        self.assertEqual(self.cycle(), "")
 
     def test_resigning_the_same_tree_keeps_approval_but_requires_new_ci(self):
         self.behind()

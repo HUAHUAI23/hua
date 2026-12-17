@@ -19,6 +19,9 @@ def review_since(pr, reviewer):
     record = read(record_path(pr), {})
     if record.get("reviewer") == reviewer and record.get("tree"):
         head = pr["headRefOid"]
+        if record.get("pending") == head:
+            # 超时前已经核对过这个提交，记录中的树用于核对变基后的新提交。
+            return record["since"]
         commit = gh("api", f"repos/{{owner}}/{{repo}}/git/commits/{head}")
         if commit["tree"]["sha"] == record["tree"]:
             return record["since"]
@@ -49,6 +52,25 @@ def request_fix(pr, engineer):
     print(f"#{number} {message}")
 
 
+def check_timeout(pr, engineer, record):
+    """先记下超时的提交。查询失败时，下一轮 pr view 会重新提供远端 head。"""
+    number = str(pr["number"])
+    head = pr["headRefOid"]
+    save(record_path(pr), dict(record, pending=head))
+    try:
+        remote = gh("pr", "view", number, "--json", "headRefOid")
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+        print(f"#{number} 自动变基超时，等待重查远端提交：{error}", file=sys.stderr)
+        return
+    if not isinstance(remote, dict) or not remote.get("headRefOid"):
+        print(f"#{number} 未取得远端提交，等待重查", file=sys.stderr)
+    elif remote["headRefOid"] == head:
+        request_fix(pr, engineer)
+    else:
+        save(record_path(pr), record)
+        print(f"#{number} 远端提交已变化，等待新提交的检查")
+
+
 def ready(pr, reviewer, engineer):
     """返回当前 head 是否可以合并。任何更新都必须等下一轮重新取检查结果。"""
     since = review_since(pr, reviewer)
@@ -65,12 +87,12 @@ def ready(pr, reviewer, engineer):
 
     dry_run = os.environ.get("DRY_RUN") == "1"
     number = str(pr["number"])
-    if pr["mergeable"] == "CONFLICTING":
+    head = pr["headRefOid"]
+    if pr["mergeable"] == "CONFLICTING" or read(record_path(pr), {}).get("pending") == head:
         if not dry_run:
             request_fix(pr, engineer)
         return False
 
-    head = pr["headRefOid"]
     comparison = compare_main(pr)
     if not behind_main(pr, comparison):
         return comparison.get("behind_by") == 0 and comparison.get("status") == "ahead"
@@ -87,12 +109,16 @@ def ready(pr, reviewer, engineer):
             raise
         request_fix(pr, engineer)
         return False
+    record = dict(tree=tree, since=since, reviewer=reviewer)
     try:
         run("gh", "pr", "update-branch", number, "--rebase")
+    except subprocess.TimeoutExpired:
+        check_timeout(pr, engineer, record)
+        return False
     except subprocess.CalledProcessError:
         request_fix(pr, engineer)
         return False
-    save(record_path(pr), dict(tree=tree, since=since, reviewer=reviewer))
+    save(record_path(pr), record)
     print(f"已更新 #{number}，等待新提交的检查")
     return False
 
