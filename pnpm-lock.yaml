@@ -3047,6 +3047,8 @@ importers:
         specifier: workspace:~
         version: link:../../../../packages/llm/llm-pi-ai
 
+  hua/packages/content/compiler: {}
+
   hua/packages/content/documents:
     dependencies:
       '@deepseek-ai/dsh-brand':
