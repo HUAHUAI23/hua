@@ -12,6 +12,7 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 | `reference` | 正文引用、清单裸键与按原文位置提取的 `extractReferences` | AST、CHN |
 | `plan-item` | 镜头身份、输入指纹、分组、节点草稿、素材绑定、边与编译报告 | CHN、CNV |
 | `plan-graph` | 供审阅的 `PlanGraphSchema` 和整图插入前的 `InsertablePlanGraphSchema` | CHN、CNV |
+| `insert-plan` | `InsertPlanResult` 逐镜插入回执和孤儿节点 | CNV、CHN |
 
 ## 约定
 
@@ -23,6 +24,7 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 - `PlanItem.identity` 用文档 id 和镜号定位镜头。重编沿用身份和同一角色的节点键。正文、引用绑定、风格、模型参数和编译版本决定 `inputFingerprint`，采用 SHA-256 小写十六进制。每个生成节点在同一槽位中只为同一媒体保留一项绑定，`refKeys` 记录对应的清单裸键。
 - `PlanGraph.items` 按分镜顺序排列，节点键全图唯一。边写在目标镜头，`media` 和 `continuation` 与清单绑定共用槽位，执行依赖必须无环。接续只取同文档前序镜头的视频尾帧。`reference` 只记录关系。
 - `blockedRefs` 非空或 `issues` 含错误时，允许查看报告，拒绝整图插入。模型能力、作用域、上游版本和绑定仍由 Host 复核。
+- 插入回执记录画布序号、逐镜身份和本次输入指纹、分组 id、计划节点键到画布节点 id 的映射。既有节点用 `staleOutput` 标记过期输出。整节点跳过时须说明 `unchanged` 或 `prompt_edited`，仅保留手改提示词而更新其余字段时返回 `updated` 和 `prompt_edited`。孤儿节点只报告 id，交给用户决定是否清理。
 - 节点、边与 id 的 schema 都拒绝未知的类型取值。新增节点类型、边类型或槽位是契约变更，需要 B0 审查，并同步更新所有使用方。
 - 读取形式的 schema 拒绝未知字段。给已存数据新增字段前，必须先发布能读取新旧数据的兼容版本，或提供读取前执行的迁移，避免旧版应用无法读取较新数据。
 
