@@ -103,7 +103,7 @@ export async function host(missing?: 'approval' | 'storyAssets') {
   await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(Registry, registry.config)
   // Use one real general tool without pulling in shell, networking or the Web UI.
-  const plugins = standard.config.plugins.filter((row: { id: string }) => row.id === 'tool-todo')
+  const plugins = standard.config.plugins.filter((row: { id: string }) => row.id === 'tool-todo' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([{ ...standard, config: { id: 'standard', plugins } }, general]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()
