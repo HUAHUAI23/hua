@@ -12,6 +12,29 @@ it('parses duration, first-frame text and predecessor references', () => {
   })
 })
 
+it('parses shot IDs with or without whitespace after the shot number', () => {
+  const noWhitespace = parseShotText(`#shot 1[sh_a001]
+---
+A.
+#shot 2[sh_a002]
+continues: sh_a001 | match the final pose
+---
+B.`)
+  const withWhitespace = parseShotText(`#shot 1 [sh_a001]
+---
+A.
+#shot 2 [sh_a002]
+continues: sh_a001 | match the final pose
+---
+B.`)
+  expect(noWhitespace).toEqual(withWhitespace)
+  expect(noWhitespace.shots.map(({ index, shotId, predecessor }) => ({ index, shotId, predecessor }))).toEqual([
+    { index: 1, shotId: 'sh_a001', predecessor: undefined },
+    { index: 2, shotId: 'sh_a002', predecessor: 'sh_a001' },
+  ])
+  expect(noWhitespace.diagnostics).toEqual([])
+})
+
 it.each(['keyframe', 'first_frame', '首帧', '关键帧'])('prefers the first-frame section over the %s header', (key) => {
   const result = parseShotText(`#shot 1
 ${key}: match the opening pose
@@ -75,6 +98,14 @@ it('reports a self-loop and a repeated shot ID with different shot numbers', () 
     { code: 'predecessor_cycle', shotIndex: 0 },
     { code: 'duplicate_shot_id', shotIndex: 1, value: 'sh_a001' },
   ])
+})
+
+it('reports the same self-loop with or without whitespace after the shot number', () => {
+  const noWhitespace = parseShotText('#shot 1[sh_a001]\ncontinues: sh_a001\n---\nA.')
+  const withWhitespace = parseShotText('#shot 1 [sh_a001]\ncontinues: sh_a001\n---\nA.')
+  expect(noWhitespace).toEqual(withWhitespace)
+  expect(noWhitespace.shots[0]?.shotId).toBe('sh_a001')
+  expect(noWhitespace.diagnostics).toEqual([{ code: 'predecessor_cycle', shotIndex: 0 }])
 })
 
 it('reads default durations and Chinese settings with a bracketed predecessor', () => {

@@ -42,7 +42,7 @@ export interface ShotTextResult {
   diagnostics: ShotTextDiagnostic[]
 }
 
-const shotHeader = /^#shot\s+(\d+)(?:\s+\[(sh_[a-z0-9]{4,8})\])?/i
+const shotHeader = /^#shot\s+(\d+)(?:\s*\[(sh_[a-z0-9]{4,8})\])?/i
 const durationKeys = new Set(['duration', 'length', '时长', '时间', '镜头时长'])
 const predecessorKeys = new Set(['continues', 'continue', 'continuation', 'predecessor', '前驱', '接续', '承接'])
 const durationWords = new Set(['default', 'auto', '默认', '自动', '缺省'])
