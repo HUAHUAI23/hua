@@ -599,7 +599,7 @@ describe('Conversation inject API', () => {
     await b.runtime.dispose()
   })
 
-  it('cites shell-named files and folders as @ references and refuses folders without the shell bridge', async () => {
+  it('uploads desktop media and keeps directories and unsupported files as path references', async () => {
     const browser = await bench()
     const folder = new File([], 'project')
     expect(browser.composerApi(ROOT).addFiles?.([folder], new Set([folder])))
@@ -607,21 +607,29 @@ describe('Conversation inject API', () => {
     expect(browser.inputApi(ROOT).state.getSnapshot().attachmentIds).toEqual([])
     await browser.runtime.dispose()
 
-    const paths = new Map([['project', '/Users/me/my project'], ['notes.md', '/Users/me/notes.md'], ['shot.png', '/Users/me/shot.png']])
+    const paths = new Map([['project', '/Users/me/my project'], ['code.ts', '/Users/me/code.ts'], ['shot.png', '/Users/me/shot.png']])
     vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: (file: File) => paths.get(file.name) ?? '' })
     try {
       const desktop = await bench()
       const composer = desktop.composerApi(ROOT)
       const { state } = desktop.inputApi(ROOT)
-      const note = new File([Uint8Array.of(1)], 'notes.md', { type: 'text/markdown' })
+      const code = new File(['code'], 'code.ts')
+      const media = [
+        new File(['video'], 'clip.MP4'), new File(['voice'], 'voice.wav', { type: 'audio/x-wav' }),
+        new File(['pdf'], 'report.pdf', { type: 'application/pdf' }),
+        new File(['# heading'], 'notes.md', { type: 'text/markdown' }), new File(['text'], 'notes.txt'),
+      ]
+      for (const file of media) paths.set(file.name, '/Users/me/' + file.name)
       const shot = new File([Uint8Array.of(2)], 'shot.png', { type: 'image/png' })
       const pasted = new File([Uint8Array.of(3)], 'pasted.bin', { type: 'application/octet-stream' })
-      expect(composer.addFiles?.([folder, note, shot, pasted], new Set([folder]))).toBeNull()
-      // The folder and the file became references in the draft; the image and the pathless bytes stayed drafts.
-      expect(state.getSnapshot().draft).toBe('@"/Users/me/my project/" @/Users/me/notes.md ')
+      expect(composer.addFiles?.([folder, code, ...media, shot, pasted], new Set([folder]))).toBeNull()
+      expect(state.getSnapshot().draft).toBe('@"/Users/me/my project/" @/Users/me/code.ts ')
       const drafts = composer.resolveDraftAttachments?.(state.getSnapshot().attachmentIds) ?? []
-      expect(drafts.map(draft => draft.kind)).toEqual(['image', 'file'])
-      await vi.waitFor(() => { expect(desktop.rootUpload).toHaveBeenCalledOnce() })
+      expect(drafts.map(draft => draft.file)).toEqual([...media, shot, pasted])
+      await vi.waitFor(() => { expect(desktop.rootUpload).toHaveBeenCalledTimes(6) })
+      expect(desktop.rootUpload.mock.calls.map((args: unknown[]) => args[4])).toEqual([
+        'video/mp4', 'audio/wav', 'application/pdf', 'text/markdown', 'text/plain', undefined,
+      ])
       // A directory the shell cannot name is refused even with the bridge present.
       const nameless = new File([], 'nameless')
       expect(composer.addFiles?.([nameless], new Set([nameless])))
@@ -630,6 +638,26 @@ describe('Conversation inject API', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it.each([
+    ['clip.mp4', 'video/mp4'], ['voice.wav', 'audio/wav'], ['scan.pdf', 'application/pdf'], ['notes.md', 'text/markdown'],
+  ])('retains the desktop media type when retrying a failed upload of %s', async (name, mediaType) => {
+    vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: () => `/proj/${name}` })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const b = await bench()
+    onTestFinished(() => b.runtime.dispose())
+    b.rootUpload.mockRejectedValueOnce(new Error('upload failed'))
+    const composer = b.composerApi(ROOT)
+    expect(composer.addFiles?.([new File(['data'], name)])).toBeNull()
+    const [id] = b.inputApi(ROOT).state.getSnapshot().attachmentIds
+    if (!id) throw new Error('missing desktop media draft')
+    const status = () => composer.hooks.fileUploads.getSnapshot()[id]?.status
+    await vi.waitFor(() => { expect(status()).toBe('error') })
+    composer.retryFileUpload?.(id)
+    await vi.waitFor(() => { expect(status()).toBe('ready') })
+    expect(b.rootUpload.mock.calls.map((args: unknown[]) => args[4])).toEqual([mediaType, mediaType])
+    expect(b.inputApi(ROOT).state.getSnapshot().draft).toBe('')
   })
 
   it('preserves selected text and file order and restores pasted directory chips from the draft', async () => {
@@ -653,7 +681,7 @@ describe('Conversation inject API', () => {
     })
     onTestFinished(off)
     const folder = new File([], 'my project')
-    const files = [new File([], 'a.txt'), folder, new File([], 'b.txt')]
+    const files = [new File([], 'a.ts'), folder, new File([], 'b.ts')]
     const event = new KeyboardEvent('paste', { cancelable: true })
     Object.defineProperty(event, 'clipboardData', { value: {
       items: files.map(file => ({
@@ -662,7 +690,7 @@ describe('Conversation inject API', () => {
     } })
     editor.update(() => { editor.dispatchCommand(PASTE_COMMAND, event) }, { discrete: true })
     // The Session works in `/proj`; each path still stays absolute, so it names the same file after the Session moves.
-    expect(state.getSnapshot().draft).toBe('读取 @/proj/a.txt @"/proj/my project/" @/proj/b.txt ')
+    expect(state.getSnapshot().draft).toBe('读取 @/proj/a.ts @"/proj/my project/" @/proj/b.ts ')
     const renderText = createUserTextFixture()
     const view = render(<div>{renderText({ text: state.getSnapshot().draft, facts: {} })}</div>)
     expect(view.container.querySelector('[data-ref-chip="folder"]')?.textContent).toBe('my project')

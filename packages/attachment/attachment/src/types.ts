@@ -123,6 +123,18 @@ export type AdmittedPromptContentPart =
   | { readonly type: 'image'; readonly attachment: ImageAttachmentRef }
   | { readonly type: 'file'; readonly attachment: FileAttachmentRef }
 
+/** Host-only media receipt. Only the file summary crosses the upload transport. */
+export interface StagedPromptMedia {
+  readonly type: 'media'
+  readonly file: FileAttachmentRef
+  /**
+   * Expand this receipt before message admission, using the active model's capabilities.
+   * @param images - whether the model explicitly accepts images.
+   * @returns ordered text and stored image parts subject to message limits.
+   */
+  project(images: boolean): Promise<readonly Exclude<AdmittedPromptContentPart, { type: 'file' }>[]>
+}
+
 /** Request to validate and durably commit one image. */
 export interface SaveImageAttachment {
   data: Uint8Array
