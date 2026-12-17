@@ -5,7 +5,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { expect, it } from 'vitest'
-import { definition, persona, personaVersion, presetId } from '../src/index.ts'
+import { definition, directorDefinition, directorId, directorPersona, directorPersonaVersion, persona, personaVersion, presetId } from '../src/index.ts'
 import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
 
 it('keeps the versioned identity static and inherits installed general tools', () => {
@@ -29,6 +29,49 @@ it('rejects a disabled domain plugin and duplicate scope entries', () => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
   expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('@hua/facts')
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
+})
+
+it('declares a separate director identity and rejects missing domain plugins', () => {
+  const director = directorDefinition([
+    { id: 'hua-facts', name: '@hua/facts' },
+    { id: 'hua-agent-wake', name: '@hua/agent-wake' },
+  ])
+  expect(director).toMatchObject({ id: directorId, order: 1 })
+  expect(director.plugins.map(row => row.id)).toEqual(['persona', 'hua-domain'])
+  expect(director.plugins[0]).toMatchObject({ config: { prefix: directorPersona } })
+  expect(directorPersonaVersion).toBe('hua-director/v1')
+  expect(() => directorDefinition([{ id: 'hua-facts', name: '@hua/facts' }])).toThrow('@hua/agent-wake')
+})
+
+it('keeps hua-general as default while selecting and locking the director', async () => {
+  const { ctx, open } = await host()
+  expect(registryConfig.default).toBe(presetId)
+  expect((await ctx.agentPresets.list()).map(row => row.id)).toEqual(['hua-general', 'hua-director', 'standard'])
+  const agent = await open('director-flow')
+  await ctx.agentPresets.select(agent, directorId)
+  const selected = (await agent.session.readEvents()).filter(event => event.type === 'agent-preset/selected')
+  await ctx.agentPresets.select(agent, directorId)
+  expect((await agent.session.readEvents()).filter(event => event.type === 'agent-preset/selected')).toHaveLength(selected.length)
+  agent.session.append('turn/start', { turn: 1 })
+  await expect(ctx.agentPresets.select(agent, presetId)).rejects.toMatchObject({ code: 'agent-preset/locked' })
+  const seed = structuredClone(await agent.session.readEvents())
+  const data = await ctx.sessionData.create(SessionId('director-restored'), { agentPreset: directorId }, { seed })
+  const restored = await ctx.agents.createFromData(data, {
+    mode: 'restore',
+    setup: async (scoped, restoredAgent) => {
+      await ctx.agentPresets.mount(scoped, ctx.agentPresets.presetForSession(restoredAgent.session) ?? directorId)
+    },
+  })
+  expect(ctx.agentPresets.composedPreset(restored.agent.ctx)).toBe(directorId)
+  await ctx.loader.root.update([structuredClone(ctx.loader.resolve('preset-standard').options)])
+  await ctx.loader.await()
+  await expect(ctx.agents.createFromData(await ctx.sessionData.create(SessionId('director-missing'), { agentPreset: directorId }, { seed }), {
+    mode: 'restore',
+    setup: async (scoped, restoredAgent) => {
+      await ctx.agentPresets.mount(scoped, ctx.agentPresets.presetForSession(restoredAgent.session) ?? directorId)
+    },
+  })).rejects.toMatchObject({ code: 'agent-preset/not-found' })
+  expect(ctx.agentPresets.composedPreset(restored.agent.ctx)).toBe(directorId)
 })
 
 it('denies spend tools when the profile approval service is absent', async () => {
