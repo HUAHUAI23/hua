@@ -720,7 +720,12 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     }
     const room = this.getRoom(id)
     const manager = room.clients.get(scope.clientId)
-    if (manager) this.commitHistory(id, room, scope, manager, action)
+    if (!manager) return
+    const stack = action === 'undo' ? manager.undoStack : manager.redoStack
+    // Graph dependencies throw before the pop so a later retry sees the same gesture.
+    while (stack.length && !this.commitHistory(id, room, scope, manager, action)) {
+      stack.pop()
+    }
   }
 
   private applyAgentHistory(id: CanvasId, callId: AgentCallId, action: 'undo' | 'redo'): AgentUndoStatus {

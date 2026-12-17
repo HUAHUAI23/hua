@@ -396,6 +396,34 @@ describe('@hua/canvas-yjs', () => {
     expect(createProvider(database, providers).read(id)).toEqual(before)
   })
 
+  it.each(['undo', 'redo'] as const)('skips an overwritten text edit to %s an independent creation', action => {
+    const { service, id, call } = historyCanvas()
+    const node = { nodeType: 'text', title: 'Note', text: 'initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], { ...call, callId: 'create' }).created.a!
+    const replace = (text: string) => ({ op: 'update_node', nodeId, patch: { nodeType: 'text', text } } as const)
+    const add = () => service.apply(id, [{ op: 'add_node', tempId: 'b', node }], origin).created.b!
+    if (action === 'redo') service.apply(id, [replace('user')], origin)
+    const independent = add()
+    if (action === 'undo') {
+      service.apply(id, [replace('user')], origin)
+    } else {
+      service.undo(id, origin)
+      service.undo(id, origin)
+    }
+    service.apply(id, [replace('agent')], call)
+    const { seq } = service.read(id)
+    service[action](id, origin)
+    const replayed = service.read(id)
+    expect(replayed.seq).toBe(seq + 1)
+    expect(replayed.nodes.find(entry => entry.id === nodeId)?.data).toEqual({ ...node, text: 'agent' })
+    expect(replayed.nodes.some(entry => entry.id === independent)).toBe(action === 'redo')
+    service[action](id, origin)
+    expect(service.read(id)).toEqual(replayed)
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('available')
+    service[action === 'undo' ? 'redo' : 'undo'](id, origin)
+    expect(service.read(id).nodes.some(entry => entry.id === independent)).toBe(action === 'undo')
+  })
+
   it('supersedes an undone Agent edit when its target creation is undone', () => {
     const { service, id, call } = historyCanvas()
     const node = { nodeType: 'text', title: 'Initial' } as const
