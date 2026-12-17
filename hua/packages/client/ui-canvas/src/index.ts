@@ -1,12 +1,131 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { CanvasError } from '@hua/canvas'
-import { CanvasIdSchema, ModelKeySchema, NodeIdSchema } from '@hua/contracts'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
+import { CanvasError, type CanvasOrigin } from '@hua/canvas'
+import type {} from '@hua/connections'
+import {
+  CanvasIdSchema,
+  ModelKeySchema,
+  NodeIdSchema,
+  NodePatchSchema,
+  type GenTaskStatus,
+  type NodePatch,
+} from '@hua/contracts'
+import type { FlowRunId, FlowRunView, NodeRunState } from '@hua/flows'
 import type { GenTask } from '@hua/gen-tasks'
 import type {} from '@hua/generation'
 import type {} from '@hua/media-store'
 import { z } from 'zod'
-import type { ImageField, ImageModel, ImageTarget, ImageTask, RunImage } from './types.ts'
+import type {
+  CancelCanvasRunRequest,
+  CanvasFlowRunHandle,
+  CanvasNodeRunStateUpdate,
+  CanvasRunTarget,
+  GenerationModelOption,
+  ImageField,
+  ImageModel,
+  ImageTarget,
+  ImageTask,
+  ModelParamField,
+  ModelParamValue,
+  ModelParamsUi,
+  RunCanvasNodeRequest,
+  RunImage,
+  UpdateCanvasNodeRequest,
+} from './types.ts'
+
+function deriveParamsUiFromJsonSchema(properties: Record<string, unknown> | undefined): ModelParamsUi {
+  const defaults: Record<string, ModelParamValue> = {}
+  const fields: ModelParamField[] = []
+  if (!properties) return { defaults, fields }
+  for (const [key, raw] of Object.entries(properties)) {
+    if (key === 'prompt' || !raw || typeof raw !== 'object') continue
+    const prop = raw as {
+      enum?: unknown[]
+      type?: unknown
+      default?: unknown
+      minimum?: unknown
+      maximum?: unknown
+    }
+    const defaultValue = typeof prop.default === 'string' || typeof prop.default === 'number' || typeof prop.default === 'boolean'
+      ? prop.default
+      : undefined
+    if (defaultValue !== undefined) defaults[key] = defaultValue
+    if (Array.isArray(prop.enum)) {
+      const options = prop.enum
+        .filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
+        .map(value => ({ label: String(value), value: String(value) }))
+      if (options.length) {
+        fields.push({
+          key,
+          label: key,
+          kind: 'select',
+          section: 'basic',
+          ...(defaultValue !== undefined ? { defaultValue } : {}),
+          options,
+        })
+      }
+      continue
+    }
+    const min = typeof prop.minimum === 'number' ? prop.minimum : undefined
+    const max = typeof prop.maximum === 'number' ? prop.maximum : undefined
+    if (prop.type === 'boolean') {
+      fields.push({ key, label: key, kind: 'boolean', section: 'basic', ...(defaultValue !== undefined ? { defaultValue } : {}) })
+    } else if (prop.type === 'integer') {
+      fields.push({
+        key,
+        label: key,
+        kind: 'integer',
+        section: 'basic',
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+        step: 1,
+      })
+    } else if (prop.type === 'number') {
+      fields.push({
+        key,
+        label: key,
+        kind: 'number',
+        section: 'basic',
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+      })
+    } else if (prop.type === 'string') {
+      fields.push({ key, label: key, kind: 'text', section: 'basic', ...(defaultValue !== undefined ? { defaultValue } : {}) })
+    }
+  }
+  return { defaults, fields }
+}
+
+function toNodePatch(request: UpdateCanvasNodeRequest): NodePatch {
+  return NodePatchSchema.parse({
+    nodeType: request.nodeType,
+    ...(request.title !== undefined ? { title: request.title } : {}),
+    ...(request.prompt !== undefined ? { prompt: request.prompt } : {}),
+    ...(request.model !== undefined ? { model: request.model } : {}),
+    ...(request.params !== undefined ? { params: request.params } : {}),
+    ...(request.selectedOutput !== undefined ? { selectedOutput: request.selectedOutput } : {}),
+  })
+}
+
+function mapRunStatus(status: NodeRunState['status']): GenTaskStatus {
+  if (status === 'skipped') return 'cancelled'
+  return status
+}
+
+function projectNodeRunState(state: NodeRunState): CanvasNodeRunStateUpdate {
+  return {
+    nodeId: state.nodeId,
+    runId: state.runId,
+    status: mapRunStatus(state.status),
+    createdAt: state.createdAt,
+    updatedAt: state.updatedAt,
+    ...(state.errorDetail !== undefined ? { error: state.errorDetail } : {}),
+    ...(state.errorCode !== undefined ? { errorCode: state.errorCode } : {}),
+  }
+}
 
 /** The Client cannot choose the initiator, connection source or result URLs. */
 export class CanvasImages extends TypertRemoteService {
@@ -19,7 +138,7 @@ export class CanvasImages extends TypertRemoteService {
   /** Return model-owned choices and defaults without sending executable schemas. */
   @Remote('models')
   models(): ImageModel[] {
-    return this.ctx.generation.models.list('image').map(({ key, displayName, paramsSchema }) => {
+    return this.ctx.generation.models.list('image').map(({ key, displayName, paramsSchema, ui }) => {
       const { properties } = z.toJSONSchema(paramsSchema, { io: 'input' })
       const fields: ImageField[] = []
       for (const name of ['size', 'quality'] as const) {
@@ -27,8 +146,120 @@ export class CanvasImages extends TypertRemoteService {
         if (!field || typeof field !== 'object' || !field.enum || typeof field.default !== 'string') continue
         fields.push({ key: name, options: field.enum.filter((item): item is string => typeof item === 'string'), initial: field.default })
       }
-      return { key, displayName, fields }
+      const resolvedUi = ui ?? deriveParamsUiFromJsonSchema(properties)
+      return { key, displayName, fields, ui: resolvedUi }
     })
+  }
+
+  /** Return all image and video generation models with ModelSpec UI metadata and connection status. */
+  @Remote('generationModels')
+  generationModels(): GenerationModelOption[] {
+    const connections = this.ctx.get('connections')
+    const specs: Array<{ spec: ReturnType<Context['generation']['models']['list']>[number]; kind: 'image' | 'video' }> = [
+      ...this.ctx.generation.models.list('image').map(spec => ({ spec, kind: 'image' as const })),
+      ...this.ctx.generation.models.list('video').map(spec => ({ spec, kind: 'video' as const })),
+    ]
+    return specs.map(({ spec, kind }) => {
+      const { properties } = z.toJSONSchema(spec.paramsSchema, { io: 'input' })
+      const resolvedUi = spec.ui ?? deriveParamsUiFromJsonSchema(properties)
+      const hasConnection = connections
+        ? connections.selector.candidates({ kind, model: spec.key, source: 'byok' }).length > 0
+        : true
+      return {
+        key: spec.key,
+        kind,
+        displayName: spec.displayName,
+        ...(spec.description !== undefined ? { description: spec.description } : {}),
+        ui: resolvedUi,
+        hasConnection,
+      }
+    })
+  }
+
+  /** Persist person edits to a canvas node through the validated Host canvas service. */
+  @Remote('updateNode')
+  updateNode(request: UpdateCanvasNodeRequest): number {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const patch = toNodePatch(request)
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return this.ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch }], origin).seq
+  }
+
+  /** Start a single-node flow run under the authenticated person origin. */
+  @Remote('runNode')
+  runNode(request: RunCanvasNodeRequest): CanvasFlowRunHandle {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    this.ctx.canvas.get(canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const flows = this.ctx.get('flows')
+    if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    const run = flows.run(canvasId, { nodeId }, origin)
+    return { id: run.id, createdAt: run.createdAt }
+  }
+
+  /** Request cancellation of an active flow run via ctx.flows.cancel. */
+  @Remote('cancelRun')
+  async cancelRun(request: CancelCanvasRunRequest): Promise<void> {
+    const runId = brandString<FlowRunId>(z.string().min(1).parse(request.runId))
+    const flows = this.ctx.get('flows')
+    if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    await flows.cancel(runId)
+  }
+
+  /** Return the latest flow run state for each node currently in the canvas. */
+  @Remote('nodeRunStates')
+  nodeRunStates(target: CanvasRunTarget): CanvasNodeRunStateUpdate[] {
+    const canvasId = CanvasIdSchema.parse(target.canvasId)
+    const flows = this.ctx.get('flows')
+    if (!flows) return []
+    const updates: CanvasNodeRunStateUpdate[] = []
+    for (const node of this.ctx.canvas.read(canvasId).nodes) {
+      const state = flows.nodeState(canvasId, node.id)
+      if (state) updates.push(projectNodeRunState(state))
+    }
+    return updates
+  }
+
+  /** Stream committed per-node run-state updates for one canvas until aborted. */
+  @Remote({ mode: 'stream' })
+  async *followRuns(target: CanvasRunTarget, signal: AbortSignal): RemoteStream<CanvasNodeRunStateUpdate> {
+    const canvasId = CanvasIdSchema.parse(target.canvasId)
+    const queue: CanvasNodeRunStateUpdate[] = []
+    let wake: (() => void) | undefined
+    const notify = (): void => {
+      const resolve = wake
+      wake = undefined
+      resolve?.()
+    }
+    const dispose = this.ctx.on('hua/canvas/run-state', (view: FlowRunView) => {
+      if (view.canvasId !== canvasId) return
+      const flows = this.ctx.get('flows')
+      let pushed = false
+      for (const member of view.nodes) {
+        const latest = flows?.nodeState(canvasId, member.nodeId)
+        if (latest && latest.runId !== member.runId) continue
+        queue.push(projectNodeRunState(member))
+        pushed = true
+      }
+      if (pushed) notify()
+    })
+    const onAbort = (): void => { notify() }
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      while (!signal.aborted) {
+        const item = queue.shift()
+        if (item) {
+          yield item
+          continue
+        }
+        await new Promise<void>(resolve => { wake = resolve })
+      }
+    } finally {
+      dispose()
+      signal.removeEventListener('abort', onAbort)
+    }
   }
 
   /** Submit once per gesture. TSK validates and persists the model draft before dispatch. */
@@ -38,10 +269,21 @@ export class CanvasImages extends TypertRemoteService {
     this.ctx.canvas.get(canvasId)
     const nodeId = NodeIdSchema.parse(request.nodeId)
     const model = ModelKeySchema.parse(request.model)
-    if (this.ctx.generation.spec(model).kind !== 'image') throw new CanvasError('Expected image model', 'HUA_CANVAS_OP_INVALID')
-    const { prompt, size, quality } = request
+    const spec = this.ctx.generation.models.get(model)
+    if (spec.kind !== 'image') throw new CanvasError('Expected image model', 'HUA_CANVAS_OP_INVALID')
+    const { prompt, params, size, quality } = request
+    const rawParams: Record<string, unknown> = {
+      ...(params ?? {}),
+      ...(size !== undefined ? { size } : {}),
+      ...(quality !== undefined ? { quality } : {}),
+      prompt,
+    }
+    const parsed = spec.paramsSchema.safeParse(rawParams)
+    if (!parsed.success) {
+      throw new CanvasError(parsed.error.issues[0]?.message ?? 'Invalid model parameters', 'HUA_CANVAS_OP_INVALID')
+    }
     return this.project(this.ctx.genTasks.create({
-      draft: { model, params: { prompt, ...(size !== undefined && { size }), ...(quality !== undefined && { quality }) } },
+      draft: { model, params: { ...parsed.data } },
       origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
       source: 'byok',
       idempotencyKey: request.key,

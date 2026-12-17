@@ -18,6 +18,7 @@ import {
   type CanvasTranslate,
   type HandleSpec,
   type NodeUiDefinition,
+  type RunStateSyncStatus,
 } from './node-registry.ts'
 import {
   CanvasNodeProvider,
@@ -51,8 +52,31 @@ import {
   type CanvasNodeReferenceData,
   type CanvasNodeTriggerSourceOptions,
 } from './node-reference.tsx'
+import {
+  imageModelToParamsUi,
+  isFieldValueCompatible,
+  parseSelectOptionValue,
+  reconcileModelParams,
+  resolveEffectiveParamFields,
+  resolveFieldValue,
+  validateModelParams,
+  type ModelParamValidationResult,
+} from './model-params.ts'
+import { ModelParamsForm, type ModelParamsFormProps } from './model-params-form.tsx'
+import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
+import type {
+  CanvasFlowActions,
+  CanvasFlowRunHandle,
+  GenerationModelOption,
+  ModelFrameSelector,
+  ModelParamField,
+  ModelParamJsonValue,
+  ModelParamOption,
+  ModelParamValue,
+  ModelParamsUi,
+} from '../types.ts'
 import type { Images } from './preview-host.ts'
-import { Surface } from './surface.tsx'
+import { Surface, type CanvasGenerationBridge } from './surface.tsx'
 import type { Actions } from './sync.ts'
 
 export {
@@ -79,8 +103,21 @@ export {
   resolveVideoMediaId,
   summarizePrompt,
   videoNodeDefinition,
+  ModelParamsForm,
+  GenerationNodeInspector,
+  localizeGenerationError,
+  imageModelToParamsUi,
+  isFieldValueCompatible,
+  parseSelectOptionValue,
+  reconcileModelParams,
+  resolveEffectiveParamFields,
+  resolveFieldValue,
+  validateModelParams,
 }
 export type {
+  CanvasFlowActions,
+  CanvasFlowRunHandle,
+  CanvasGenerationBridge,
   CanvasInspectorProps,
   CanvasMediaVariant,
   CanvasNodeContextValue,
@@ -91,14 +128,24 @@ export type {
   CanvasNodeTriggerSourceOptions,
   CanvasNodeUiProps,
   CanvasTranslate,
+  GenerationModelOption,
   HandleSpec,
+  ModelFrameSelector,
+  ModelParamField,
+  ModelParamJsonValue,
+  ModelParamOption,
+  ModelParamValidationResult,
+  ModelParamValue,
+  ModelParamsFormProps,
+  ModelParamsUi,
   NodeUiDefinition,
+  RunStateSyncStatus,
 }
 
 const en = {
   preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
   prompt: 'Prompt', model: 'Model', run: 'Run', remove: 'Remove', cancel: 'Cancel',
-  invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
+  invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', cancelling: 'Cancelling…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
   taskError: 'Generation failed. Check your connection and try again.', succeeded: 'Completed', versions: 'Versions', body: 'Text content',
   size: 'Image size', quality: 'Quality', missing: 'Enter a prompt.',
   add: 'Add text', title: 'Text', fit: 'Fit view', loading: 'Opening canvas…',
@@ -119,11 +166,21 @@ const en = {
   nodeContextMenu: 'Node actions', selectionActions: 'Selected node actions',
   selectedCount: 'nodes selected',
   referenceFailed: 'Could not insert node reference into the conversation.',
+  advancedParams: 'Advanced parameters', selectModel: 'Select a model',
+  missingModel: 'Select a model to run.', noVideoModel: 'No video model available.',
+  invalidParams: 'Check model parameters before running.',
+  noConnection: 'No available model connection. Configure a connection in settings.',
+  unknownRetryWarning: 'Previous run outcome is unconfirmed and may still be billed. Confirm before running again to avoid duplicate charges.',
+  confirmUnknownRetry: 'Confirm retry risk',
+  syncingRunState: 'Syncing run state…',
+  runStateSyncFailed: 'Could not load run state. Retry before running.',
+  retrySync: 'Retry',
+  recheckConnection: 'Recheck connection',
 }
 const zh: Record<keyof typeof en, string> = {
   preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
   prompt: '提示词', model: '模型', run: '运行', remove: '移除', cancel: '取消',
-  invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
+  invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
   taskError: '生成失败，请检查模型连接后重试。', succeeded: '已完成', versions: '版本', body: '正文',
   size: '图片尺寸', quality: '质量', missing: '请输入提示词。',
   add: '添加文本', title: '文本', fit: '适应视图', loading: '正在打开画布…',
@@ -144,6 +201,16 @@ const zh: Record<keyof typeof en, string> = {
   nodeContextMenu: '节点操作', selectionActions: '选中节点操作',
   selectedCount: '个已选节点',
   referenceFailed: '无法将节点引用插入对话输入框。',
+  advancedParams: '高级参数', selectModel: '请选择模型',
+  missingModel: '请先选择模型。', noVideoModel: '暂无可用的视频模型。',
+  invalidParams: '请先补全或修正模型参数。',
+  noConnection: '暂无可用模型连接，请先在设置中配置连接。',
+  unknownRetryWarning: '上次运行结果未确认，可能已产生费用。再次运行存在重复收费风险，请先确认后再重试。',
+  confirmUnknownRetry: '确认重试风险',
+  syncingRunState: '正在同步运行状态…',
+  runStateSyncFailed: '无法加载运行状态，请重试后再运行。',
+  retrySync: '重试',
+  recheckConnection: '重新检查连接',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -176,6 +243,66 @@ export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) throw new Error(result.error.message)
   return result.value
+}
+
+function cloneJsonValue(value: unknown): ModelParamJsonValue | undefined {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  if (Array.isArray(value)) {
+    const items: ModelParamJsonValue[] = []
+    for (const item of value) {
+      const cloned = cloneJsonValue(item)
+      if (cloned === undefined) return undefined
+      items.push(cloned)
+    }
+    return items
+  }
+  if (typeof value === 'object') {
+    const record: Record<string, ModelParamJsonValue> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry === undefined) continue
+      const cloned = cloneJsonValue(entry)
+      if (cloned === undefined) return undefined
+      record[key] = cloned
+    }
+    return record
+  }
+  return undefined
+}
+
+function cloneJsonParams(raw: Readonly<Record<string, unknown>>): Record<string, ModelParamJsonValue> {
+  const params: Record<string, ModelParamJsonValue> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    const cloned = cloneJsonValue(value)
+    if (cloned !== undefined) params[key] = cloned
+  }
+  return params
+}
+
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    return left.every((item, index) => sameJsonValue(item, right[index]))
+  }
+  const leftEntries = Object.entries(left).filter(([, value]) => value !== undefined)
+  const rightEntries = Object.entries(right).filter(([, value]) => value !== undefined)
+  if (leftEntries.length !== rightEntries.length) return false
+  for (const [key, value] of leftEntries) {
+    if (!Object.hasOwn(right, key)) return false
+    if (!sameJsonValue(value, (right as Record<string, unknown>)[key])) return false
+  }
+  return true
+}
+
+function sameSelectedOutput(
+  left: { readonly taskId: string; readonly index: number } | undefined,
+  right: { readonly taskId: string; readonly index: number } | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return left.taskId === right.taskId && left.index === right.index
 }
 
 /** Mount image commands and the shared node UI registry for the lifetime of the canvas surface. */
@@ -276,8 +403,40 @@ function register(ctx: Context) {
       priority: 100,
     }, CanvasNodeReference))
   })
+  const generation: CanvasGenerationBridge = {
+    models: () => ctx.remote.canvasImages.generationModels().then(unwrap),
+    updateNode: (canvasId, nodeId, data, previousData) => {
+      if (data.nodeType !== 'video_generation' && data.nodeType !== 'image_generation') {
+        return Promise.reject(new Error(`Unsupported node edit type: ${data.nodeType}`))
+      }
+      const prev = previousData?.nodeType === data.nodeType ? previousData : undefined
+      return ctx.remote.canvasImages.updateNode({
+        canvasId,
+        nodeId,
+        nodeType: data.nodeType,
+        ...(!prev || data.title !== prev.title ? { title: data.title } : {}),
+        ...(!prev || data.prompt !== prev.prompt ? { prompt: data.prompt } : {}),
+        ...(!prev || data.model !== prev.model ? { model: data.model ?? null } : {}),
+        ...(!prev || (data.params !== prev.params && !sameJsonValue(data.params, prev.params))
+          ? { params: cloneJsonParams(data.params) }
+          : {}),
+        ...(!prev || !sameSelectedOutput(data.mediaView.selected, prev.mediaView.selected)
+          ? { selectedOutput: data.mediaView.selected ?? null }
+          : {}),
+      }).then(unwrap)
+    },
+    runNode: (canvasId, nodeId) => ctx.remote.canvasImages.runNode({ canvasId, nodeId }).then(unwrap),
+    cancelRun: runId => ctx.remote.canvasImages.cancelRun({ runId }).then(unwrap),
+    nodeRunStates: canvasId => ctx.remote.canvasImages.nodeRunStates({ canvasId }).then(unwrap),
+    followRuns: async function* (canvasId, signal) {
+      const stream = ctx.remote.canvasImages.followRuns({ canvasId }, signal)
+      for await (const update of stream) {
+        yield update
+      }
+    },
+  }
   const registry = ctx.canvasNodeUi.registry
   ctx.slots.inject('hua.canvas.surface', () => ctx.slots.register({
-    name: 'hua.canvas.surface', locale: 'huaFlow', inject: () => ({ actions, images, registry }),
+    name: 'hua.canvas.surface', locale: 'huaFlow', inject: () => ({ actions, images, registry, generation }),
   }, Surface))
 }

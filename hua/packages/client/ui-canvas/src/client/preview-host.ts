@@ -2,6 +2,7 @@ import type { ImageModel, ImageTarget, ImageTask, RunImage } from '../types.ts'
 import { isSettledGenTaskStatus, type GenTaskStatus, type NodeData } from '@hua/contracts'
 import { newMediaObjectId, newNodeId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { Node } from '@xyflow/react'
+import { collectValidatedModelParams, imageModelToParamsUi, validateModelParams } from './model-params.ts'
 
 export type PreviewNode = Node<{ value: NodeData; status?: GenTaskStatus; progress?: number }, 'preview'> & { id: NodeId }
 export interface Images {
@@ -62,10 +63,7 @@ export class PreviewHost implements NodeActions {
   }
   validParams(model: string | undefined, params: ImageParams): boolean {
     const spec = this.models.find(item => item.key === model)
-    return spec !== undefined && spec.fields.every(field => {
-      const current = params[field.key] ?? field.initial
-      return typeof current === 'string' && field.options.includes(current)
-    })
+    return spec !== undefined && validateModelParams(params, imageModelToParamsUi(spec)).valid
   }
   url(id: MediaObjectId, variant: 'original' | 'thumb' = 'original') {
     const local = this.urls.get(id)
@@ -81,14 +79,24 @@ export class PreviewHost implements NodeActions {
       || (data.status && !isSettledGenTaskStatus(data.status))) return
     const value = data.value
     const { model, params, prompt } = value
-    if (!prompt.trim() || !model || !this.validParams(model, params)) return
+    const spec = this.models.find(item => item.key === model)
+    if (!prompt.trim() || !model || !spec || !validateModelParams(params, imageModelToParamsUi(spec)).valid) return
     this.keys.add(key)
     this.patch(id, { value, status: 'queued' })
     try {
       const canvasId = this.canvasId
-      const { size, quality } = params
-      let task = await this.images.run({ canvasId, nodeId: id, key, model, prompt,
-        ...(typeof size === 'string' && { size }), ...(typeof quality === 'string' && { quality }) })
+      const validatedParams = collectValidatedModelParams(params, imageModelToParamsUi(spec))
+      const { size, quality } = validatedParams
+      let task = await this.images.run({
+        canvasId,
+        nodeId: id,
+        key,
+        model,
+        prompt,
+        ...(Object.keys(validatedParams).length > 0 && { params: validatedParams }),
+        ...(typeof size === 'string' && { size }),
+        ...(typeof quality === 'string' && { quality }),
+      })
       while (!isSettledGenTaskStatus(task.status)) {
         signal.throwIfAborted()
         this.patch(id, { value, status: task.status })

@@ -13,3 +13,5 @@
 收到画布定位请求后，以 100% 缩放居中并选中目标节点。镜像确认更新后发出 `hua/canvas/changed`，让卡片重新查询撤销状态。
 
 画布节点通过 `NodeUiRegistry`（`NodeUiDefinition`）注册，内置 `text` 与 `video_generation` 节点定义，并通过 Client 服务 `ctx.canvasNodeUi` 开放给 B7 等后续扩展插件使用。节点视图通过 `Mirror.subscribeNode(id, listener)` 按节点 ID 粒度订阅 Y.Map 变更，并由 `React.memo` 隔离无关节点的重渲染。`video_generation` 卡片展示标题、模型、提示词摘要、封面缩略图（`urlFor(id, 'poster')`）、时长角标与 Agent 标记，并覆盖空态、有结果态、运行态与错误态。
+
+动态参数表单 `ModelParamsForm` 按 `ModelSpec` 的 `ModelParamsUi` 描述自动渲染 `select`、`number`、`integer`、`slider`、`boolean`、`text` 控件与 `basic`/`advanced` 分组，供 `video_generation` 与 `image_generation` 节点复用；切换模型时通过 `reconcileModelParams` 保留兼容字段并重置不兼容或已移除字段。`GenerationNodeInspector` 与 `VideoGenerationCard` 接入 `flows.run({ nodeId })` 与 `flows.cancel(runId)`，并在参数缺失、校验不通过或无可用连接时展示本地化提示。

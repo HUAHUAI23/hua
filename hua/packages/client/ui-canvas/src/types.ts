@@ -1,6 +1,116 @@
 import type { GenTaskStatus, ModelKey } from '@hua/contracts'
 import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 
+/** Primitive value accepted by dynamic ModelSpec parameter fields. */
+export type ModelParamValue = string | number | boolean
+
+/** Valid JSON value accepted in persisted generation node params. */
+export type ModelParamJsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | ModelParamJsonValue[]
+  | { [key: string]: ModelParamJsonValue }
+
+/** Selectable option used by ModelSpec parameter fields and frame selectors. */
+export interface ModelParamOption {
+  readonly label: string
+  readonly value: string
+}
+
+/** Public UI description for one ModelSpec parameter field. */
+export interface ModelParamField {
+  readonly key: string
+  readonly label: string
+  readonly kind: 'select' | 'number' | 'integer' | 'boolean' | 'slider' | 'text'
+  readonly section: 'basic' | 'advanced'
+  readonly defaultValue?: ModelParamValue
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly options?: readonly ModelParamOption[]
+}
+
+/** Output frame picker metadata across resolution and aspect-ratio axes. */
+export interface ModelFrameSelector {
+  readonly ratioKey?: string
+  readonly ratios: readonly ModelParamOption[]
+  readonly resolutionKey: string
+  readonly resolutions: readonly ModelParamOption[]
+  readonly sizes?: Readonly<Record<string, Readonly<Record<string, string>>>>
+}
+
+/** Public parameter UI metadata exposed by a ModelSpec without executable code. */
+export interface ModelParamsUi {
+  readonly defaults: Readonly<Record<string, ModelParamValue>>
+  readonly fields: readonly ModelParamField[]
+  readonly frame?: ModelFrameSelector
+}
+
+/** Public generation model descriptor consumed by dynamic canvas parameter inspectors. */
+export interface GenerationModelOption {
+  readonly key: ModelKey
+  readonly kind: 'image' | 'video'
+  readonly displayName: string
+  readonly description?: string
+  readonly ui: ModelParamsUi
+  /** False when no enabled connection can serve this model. Defaults to true when omitted. */
+  readonly hasConnection?: boolean
+}
+
+/** Handle returned when a canvas flow run is accepted by ctx.flows.run. */
+export interface CanvasFlowRunHandle {
+  readonly id: string
+  readonly createdAt?: number
+}
+
+/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId }) and ctx.flows.cancel(runId). */
+export interface CanvasFlowActions {
+  run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  cancel(runId: string): Promise<void> | void
+  confirmUnknown?(target: { readonly nodeId: NodeId; readonly runId?: string }): void
+}
+
+/** Target canvas for node run-state queries and live subscriptions. */
+export interface CanvasRunTarget {
+  readonly canvasId: CanvasId
+}
+
+/** Request payload for persisting edited generation node fields through the Host canvas service. */
+export interface UpdateCanvasNodeRequest {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly nodeType: 'video_generation' | 'image_generation'
+  readonly title?: string
+  readonly prompt?: string
+  readonly model?: ModelKey | null
+  readonly params?: Readonly<Record<string, ModelParamJsonValue>>
+  readonly selectedOutput?: { readonly taskId: GenTaskId; readonly index: number } | null
+}
+
+/** Request payload for triggering a Host flow run for a single canvas node. */
+export interface RunCanvasNodeRequest {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+}
+
+/** Request payload for cancelling an active Host flow run. */
+export interface CancelCanvasRunRequest {
+  readonly runId: string
+}
+
+/** Wire-safe runtime snapshot for a single canvas node delivered from Host flow events. */
+export interface CanvasNodeRunStateUpdate {
+  readonly nodeId: NodeId
+  readonly runId: string
+  readonly status: GenTaskStatus
+  readonly createdAt?: number
+  readonly updatedAt?: number
+  readonly error?: string
+  readonly errorCode?: string
+}
+
 /** Text-to-image options exposed by the M1 inspector. */
 export interface ImageField {
   key: 'size' | 'quality'
@@ -8,18 +118,22 @@ export interface ImageField {
   initial: string
 }
 
+/** Public image model summary returned by the canvasImages remote service. */
 export interface ImageModel {
   key: ModelKey
   displayName: string
   fields: ImageField[]
+  ui?: ModelParamsUi
 }
 
+/** Request payload for submitting an M1 image preview task. */
 export interface RunImage {
   canvasId: CanvasId
   nodeId: NodeId
   key: string
   model: ModelKey
   prompt: string
+  params?: Readonly<Record<string, ModelParamValue>>
   size?: string
   quality?: string
 }
@@ -31,6 +145,7 @@ export interface ImageTask {
   mediaIds: MediaObjectId[]
 }
 
+/** Target identifier for polling an M1 image preview task. */
 export interface ImageTarget {
   canvasId: CanvasId
   nodeId: NodeId

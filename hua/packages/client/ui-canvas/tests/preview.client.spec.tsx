@@ -3,12 +3,14 @@ import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { ModelKeySchema } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import * as uiMedia from '@hua/ui-media/client'
 import type { MediaOverlayStore } from '@hua/ui-media/client'
 import { defaultMediaUrlFor } from '../src/client/node-registry.ts'
 import { VideoGenerationCard } from '../src/client/video-node.tsx'
 import { imageService } from './images.client.ts'
+import type { Images } from '../src/client/preview-host.ts'
 import { Preview } from '../src/client/preview.tsx'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -246,4 +248,71 @@ it('loads thumbnails before click and opens original image/video in global @hua/
 
   await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
   expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
+})
+
+it('forwards dynamic image model parameters such as watermark and outputFormat in images.run', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const translate = (key: string): string => key
+  const taskId = newGenTaskId()
+  const mediaId = newMediaObjectId()
+  const run = vi.fn(async () => ({ id: taskId, status: 'succeeded' as const, mediaIds: [mediaId] }))
+  const images: Images = {
+    models: vi.fn(async () => [{
+      key: ModelKeySchema.parse('image/volcengine/doubao-seedream-5-5-260328'),
+      displayName: 'Seedream 5.5',
+      fields: [{ key: 'size', options: ['2K', '3K'], initial: '2K' }],
+      ui: {
+        defaults: { size: '2K', watermark: false, outputFormat: 'png' },
+        fields: [
+          {
+            key: 'size',
+            label: 'Size',
+            kind: 'select',
+            section: 'basic',
+            defaultValue: '2K',
+            options: [
+              { label: '2K', value: '2K' },
+              { label: '3K', value: '3K' },
+            ],
+          },
+          { key: 'watermark', label: 'Watermark', kind: 'boolean', section: 'advanced', defaultValue: false },
+          {
+            key: 'outputFormat',
+            label: 'Output format',
+            kind: 'select',
+            section: 'advanced',
+            defaultValue: 'png',
+            options: [
+              { label: 'PNG', value: 'png' },
+              { label: 'JPEG', value: 'jpeg' },
+            ],
+          },
+        ],
+      },
+    }]),
+    run,
+    read: vi.fn(async () => ({ id: taskId, status: 'succeeded' as const, mediaIds: [mediaId] })),
+  }
+
+  const result = render(<Preview images={images} canvasId={newCanvasId()} close={vi.fn()} t={translate} />)
+  await screen.findByText('temporary')
+  const inspector = result.container.querySelector('aside')
+  if (!inspector) throw new Error('Inspector missing')
+  const controls = within(inspector)
+
+  fireEvent.change(controls.getByRole('textbox', { name: 'prompt' }), { target: { value: 'Ceramic vase in morning light' } })
+  fireEvent.change(controls.getByRole('combobox', { name: 'size' }), { target: { value: '3K' } })
+  fireEvent.click(controls.getByRole('checkbox', { name: 'Watermark' }))
+  fireEvent.change(controls.getByRole('combobox', { name: 'Output format' }), { target: { value: 'jpeg' } })
+  fireEvent.click(controls.getByRole('button', { name: 'run' }))
+
+  await screen.findByText('succeeded')
+  expect(run).toHaveBeenCalledWith(expect.objectContaining({
+    size: '3K',
+    params: {
+      size: '3K',
+      watermark: true,
+      outputFormat: 'jpeg',
+    },
+  }))
 })

@@ -1,0 +1,436 @@
+/** Dynamic ModelSpec inspector panel with Run and Cancel actions for video and image generation nodes. */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isSettledGenTaskStatus, ModelKeySchema, type CanvasNode } from '@hua/contracts'
+import type { CanvasInspectorProps, CanvasTranslate } from './node-registry.ts'
+import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
+import { evaluateGenerationRunReadiness, reconcileModelParams } from './model-params.ts'
+import css from './surface.module.css'
+
+type GenerationNodeData = Extract<CanvasNode['data'], { nodeType: 'video_generation' | 'image_generation' }>
+
+function extractErrorCode(error: unknown): string | undefined {
+  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+    return error.code
+  }
+  if (error instanceof Error) {
+    const match = /\bHUA_(?:GEN|FLOW|CANVAS)_[A-Z0-9_]+\b/.exec(error.message)
+    if (match) return match[0]
+  }
+  return undefined
+}
+
+/**
+ * Map a flow or generation error code to a localized user-facing message.
+ * @param error - Thrown error or runtime errorCode.
+ * @param t - Translator bound to huaFlow.
+ * @param isVideo - True for video_generation nodes, false for image_generation nodes.
+ * @returns Localized diagnostic string.
+ */
+export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVideo: boolean): string {
+  const code = typeof error === 'string' ? error : extractErrorCode(error)
+  if (code === 'HUA_CANVAS_SAVE_FAILED') return t('failed')
+  if (code === 'HUA_FLOW_STATE_SYNC_PENDING') return t('syncingRunState')
+  if (code === 'HUA_FLOW_STATE_SYNC_FAILED') return t('runStateSyncFailed')
+  if (code === 'HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED') return t('unknownRetryWarning')
+  if (code === 'HUA_GEN_CONNECTION_MISSING') return t('noConnection')
+  if (code === 'HUA_GEN_INVALID_CONFIG' || code === 'HUA_FLOW_INPUT_UNSUPPORTED' || code === 'HUA_FLOW_INPUT_LIMIT') {
+    return t('invalidParams')
+  }
+  if (code === 'HUA_GEN_MODEL_NOT_FOUND') return t('missingModel')
+  return t(isVideo ? 'videoFailed' : 'taskError')
+}
+
+/**
+ * Inspector panel for video_generation and image_generation nodes driven by ModelSpec UI metadata
+ * and wired to ctx.flows.run({ nodeId }) and cancel(runId).
+ * @param props - CanvasInspectorProps.
+ * @returns Inspector aside element, or null when the node is not a generation node.
+ */
+export function GenerationNodeInspector({
+  id,
+  node,
+  t,
+  models = [],
+  runtime,
+  runStateSync = 'ready',
+  onRetryRunStateSync,
+  onRefreshModels,
+  flows,
+  onChangeNode,
+}: CanvasInspectorProps) {
+  const [submitting, setSubmitting] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [localRunId, setLocalRunId] = useState<string | undefined>(undefined)
+  const [localCancellingRunId, setLocalCancellingRunId] = useState<string | undefined>(undefined)
+  const [confirmedUnknownKey, setConfirmedUnknownKey] = useState<string | undefined>(undefined)
+  const [actionError, setActionError] = useState<string | undefined>(undefined)
+  const activeNodeIdRef = useRef<typeof id | undefined>(id)
+  activeNodeIdRef.current = id
+  const runtimeRef = useRef(runtime)
+  runtimeRef.current = runtime
+
+  useEffect(() => () => {
+    activeNodeIdRef.current = undefined
+  }, [])
+
+  const data: GenerationNodeData | null = node.data.nodeType === 'video_generation' || node.data.nodeType === 'image_generation'
+    ? node.data
+    : null
+  const isVideo = data?.nodeType === 'video_generation'
+  const expectedKind = isVideo ? 'video' : 'image'
+
+  const readiness = useMemo(
+    () => (data
+      ? evaluateGenerationRunReadiness({
+        kind: expectedKind,
+        model: data.model,
+        prompt: data.prompt,
+        params: data.params,
+        models,
+      })
+      : null),
+    [data, expectedKind, models],
+  )
+  const availableModels = readiness?.availableModels ?? []
+  const selectedModel = readiness?.selectedModel
+
+  useEffect(() => {
+    setActionError(undefined)
+    setLocalRunId(undefined)
+    setLocalCancellingRunId(undefined)
+    setConfirmedUnknownKey(undefined)
+    setSubmitting(false)
+    setCancelling(false)
+  }, [id])
+
+  useEffect(() => {
+    if (localRunId) {
+      if (runtime?.runId === localRunId && runtime.status !== undefined && isSettledGenTaskStatus(runtime.status)) {
+        setLocalRunId(undefined)
+      } else if (runtime?.runId && runtime.runId !== localRunId && runtime.status !== undefined && !isSettledGenTaskStatus(runtime.status)) {
+        setLocalRunId(undefined)
+      }
+    }
+    if (localCancellingRunId) {
+      if (runtime?.runId === localCancellingRunId && runtime.status !== undefined && isSettledGenTaskStatus(runtime.status)) {
+        setLocalCancellingRunId(undefined)
+      } else if (runtime?.runId && runtime.runId !== localCancellingRunId && runtime.status !== undefined && !isSettledGenTaskStatus(runtime.status)) {
+        setLocalCancellingRunId(undefined)
+      }
+    }
+  }, [localCancellingRunId, localRunId, runtime?.runId, runtime?.status])
+
+  const handleParamsChange = useCallback(
+    (nextParams: GenerationNodeParams) => {
+      if (!data) return
+      setActionError(undefined)
+      onChangeNode?.({ ...data, params: nextParams })
+    },
+    [data, onChangeNode],
+  )
+
+  if (!data) return null
+
+  const runtimeSettled = runtime?.status !== undefined && isSettledGenTaskStatus(runtime.status)
+  const runtimeSupersededLocal = Boolean(
+    localRunId !== undefined
+    && runtime?.runId
+    && runtime.runId !== localRunId
+    && runtime.status !== undefined
+    && !runtimeSettled,
+  )
+  const localRunActive = localRunId !== undefined && !runtimeSupersededLocal && !(
+    runtime !== undefined
+    && runtime.runId === localRunId
+    && runtimeSettled
+  )
+  const activeRunId = localRunActive && runtime?.runId !== localRunId
+    ? localRunId
+    : (runtime?.runId ?? localRunId)
+  const runtimeCancelling = runtime?.cancelling === true && !runtimeSettled
+  const localCancelling = localCancellingRunId !== undefined
+    && localCancellingRunId === activeRunId
+    && !(runtime?.runId === localCancellingRunId && runtimeSettled)
+  const isCancelling = cancelling || runtimeCancelling || localCancelling
+  const runtimeBusy = runtime?.submitting === true
+    || runtimeCancelling
+    || (runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status))
+  const busy = submitting || runtimeBusy || localRunActive || localCancelling
+  const busyStatusLabel = isCancelling
+    ? 'cancelling'
+    : submitting || runtime?.submitting
+      ? 'submitting'
+      : (runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId))
+        ? runtime.status
+        : 'running'
+  const hasPrompt = readiness?.hasPrompt ?? false
+  const hasConnection = readiness?.hasConnection ?? true
+  const paramsValid = readiness?.paramsValid ?? false
+  const runStateReady = runStateSync === 'ready'
+  const unknownRunKey = runtime?.status === 'unknown' ? `${id}:${runtime.runId ?? 'unknown'}` : undefined
+  const isUnknownUnconfirmed = Boolean(
+    !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
+  )
+  const canRun = !busy && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
+
+  const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
+    ? (runtime.errorCode
+      ? localizeGenerationError(runtime.errorCode, t, isVideo)
+      : runtime.error || t(isVideo ? 'videoFailed' : 'taskError'))
+    : undefined
+
+  const handleModelChange = (nextModelKey: string) => {
+    setActionError(undefined)
+    const nextModel = availableModels.find(item => item.key === nextModelKey)
+    if (!nextModel) return
+    const reconciled = reconcileModelParams(data.params, nextModel.ui)
+    onChangeNode?.({
+      ...data,
+      model: ModelKeySchema.parse(nextModel.key),
+      params: reconciled,
+    })
+  }
+
+  const handleConfirmUnknown = () => {
+    if (!unknownRunKey) return
+    setActionError(undefined)
+    setConfirmedUnknownKey(unknownRunKey)
+    flows?.confirmUnknown?.({
+      nodeId: id,
+      ...(runtime?.runId !== undefined ? { runId: runtime.runId } : {}),
+    })
+  }
+
+  const handleRun = async () => {
+    if (!canRun || !flows) return
+    const targetId = id
+    const runtimeBeforeSubmit = runtimeRef.current
+    setActionError(undefined)
+    setSubmitting(true)
+    try {
+      const runHandle = await flows.run({ nodeId: targetId })
+      if (activeNodeIdRef.current === targetId) {
+        const latest = runtimeRef.current
+        const supersededByLatest = Boolean(
+          latest?.runId
+          && latest.runId !== runHandle.id
+          && (
+            latest.runId !== runtimeBeforeSubmit?.runId
+            || (latest.status !== undefined && !isSettledGenTaskStatus(latest.status))
+            || (runHandle.createdAt !== undefined && latest.createdAt !== undefined && runHandle.createdAt <= latest.createdAt)
+          ),
+        )
+        const alreadySettled = latest?.runId === runHandle.id
+          && latest.status !== undefined
+          && isSettledGenTaskStatus(latest.status)
+        if (!supersededByLatest && !alreadySettled) {
+          setLocalRunId(runHandle.id)
+        }
+      }
+    } catch (error) {
+      if (activeNodeIdRef.current === targetId) {
+        setActionError(localizeGenerationError(error, t, isVideo))
+      }
+    } finally {
+      if (activeNodeIdRef.current === targetId) {
+        setSubmitting(false)
+      }
+    }
+  }
+
+  const handleCancel = async () => {
+    if (!flows || !activeRunId || isCancelling) return
+    const targetId = id
+    const runIdToCancel = activeRunId
+    setActionError(undefined)
+    setCancelling(true)
+    try {
+      await flows.cancel(runIdToCancel)
+      if (activeNodeIdRef.current === targetId) {
+        setLocalCancellingRunId(runIdToCancel)
+      }
+    } catch (error) {
+      if (activeNodeIdRef.current === targetId) {
+        setActionError(localizeGenerationError(error, t, isVideo))
+      }
+    } finally {
+      if (activeNodeIdRef.current === targetId) {
+        setCancelling(false)
+      }
+    }
+  }
+
+  return (
+    <aside className={css.inspector} data-testid="generation-node-inspector" data-node-type={data.nodeType}>
+      <header className={css.inspectorHeader}>
+        <strong>{data.title}</strong>
+      </header>
+
+      {availableModels.length === 0 && (
+        <p className={css.inspectorAlert} role="alert" data-testid="inspector-no-model-alert">
+          {t(isVideo ? 'noVideoModel' : 'noModel')}
+        </p>
+      )}
+
+      <form
+        onSubmit={event => {
+          event.preventDefault()
+          void handleRun()
+        }}
+      >
+        <fieldset disabled={busy}>
+          <label className={css.paramField}>
+            <span>{t('prompt')}</span>
+            <textarea
+              value={data.prompt}
+              onChange={event => {
+                setActionError(undefined)
+                onChangeNode?.({ ...data, prompt: event.target.value })
+              }}
+            />
+          </label>
+          {!hasPrompt && (
+            <small className={css.inspectorHint} data-testid="inspector-missing-prompt">
+              {t('missing')}
+            </small>
+          )}
+
+          {availableModels.length > 0 && (
+            <label className={css.paramField}>
+              <span>{t('model')}</span>
+              <select
+                value={selectedModel?.key ?? ''}
+                onChange={event => {
+                  handleModelChange(event.target.value)
+                }}
+              >
+                {!selectedModel && <option value="">{t('selectModel')}</option>}
+                {availableModels.map(model => (
+                  <option key={model.key} value={model.key}>
+                    {model.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {availableModels.length > 0 && !selectedModel && (
+            <small className={css.inspectorHint} data-testid="inspector-missing-model">
+              {t('missingModel')}
+            </small>
+          )}
+
+          {selectedModel && (
+            <ModelParamsForm
+              ui={selectedModel.ui}
+              values={data.params}
+              disabled={busy}
+              t={t}
+              onChange={handleParamsChange}
+            />
+          )}
+        </fieldset>
+
+        {selectedModel && !paramsValid && (
+          <p className={css.inspectorAlert} role="alert" data-testid="inspector-invalid-params">
+            {t('invalidParams')}
+          </p>
+        )}
+
+        {selectedModel && !hasConnection && (
+          <p className={css.inspectorAlert} role="alert" data-testid="inspector-no-connection">
+            {t('noConnection')}
+          </p>
+        )}
+
+        {selectedModel && !hasConnection && onRefreshModels && (
+          <button
+            type="button"
+            className={css.cancelButton}
+            data-testid="inspector-recheck-connection"
+            onClick={onRefreshModels}
+          >
+            {t('recheckConnection')}
+          </button>
+        )}
+
+        {runStateSync === 'syncing' && !busy && (
+          <p className={css.inspectorStatus} role="status" data-testid="inspector-run-state-syncing">
+            {t('syncingRunState')}
+          </p>
+        )}
+
+        {runStateSync === 'failed' && (
+          <div className={css.inspectorAlert} role="alert" data-testid="inspector-run-state-sync-failed">
+            <span>{t('runStateSyncFailed')}</span>
+            {onRetryRunStateSync && (
+              <button
+                type="button"
+                className={css.cancelButton}
+                data-testid="inspector-retry-run-state-sync"
+                onClick={onRetryRunStateSync}
+              >
+                {t('retrySync')}
+              </button>
+            )}
+          </div>
+        )}
+
+        {isUnknownUnconfirmed && (
+          <p className={css.inspectorAlert} role="alert" data-testid="inspector-unknown-warning">
+            {t('unknownRetryWarning')}
+          </p>
+        )}
+
+        {(actionError || runtimeErrorMessage) && (
+          <p className={css.inspectorAlert} role="alert" data-testid="inspector-error">
+            {actionError ?? runtimeErrorMessage}
+          </p>
+        )}
+
+        {busy && (
+          <p className={css.inspectorStatus} role="status" data-testid="inspector-status">
+            {t(busyStatusLabel)}
+          </p>
+        )}
+
+        <div className={css.inspectorActions}>
+          {busy ? (
+            <button
+              type="button"
+              className={css.cancelButton}
+              data-testid="node-cancel-button"
+              disabled={!activeRunId || !flows || isCancelling}
+              onClick={() => {
+                void handleCancel()
+              }}
+            >
+              {t('cancel')}
+            </button>
+          ) : (
+            <>
+              {isUnknownUnconfirmed && (
+                <button
+                  type="button"
+                  className={css.cancelButton}
+                  data-testid="node-confirm-unknown-button"
+                  onClick={handleConfirmUnknown}
+                >
+                  {t('confirmUnknownRetry')}
+                </button>
+              )}
+              <button
+                type="submit"
+                className={css.run}
+                data-testid="node-run-button"
+                disabled={!canRun}
+              >
+                {t('run')}
+              </button>
+            </>
+          )}
+        </div>
+      </form>
+    </aside>
+  )
+}

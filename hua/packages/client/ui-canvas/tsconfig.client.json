@@ -9,6 +9,7 @@
   "include": [
     "src/client",
     "src/css-modules.d.ts",
+    "src/model-params.ts",
     "src/types.ts"
   ],
   "references": [

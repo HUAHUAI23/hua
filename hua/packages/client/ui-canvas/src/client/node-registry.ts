@@ -4,9 +4,13 @@ import type { CanvasNode, GenTaskStatus, MediaSlotName } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
+import type { CanvasFlowActions, GenerationModelOption } from '../types.ts'
 
 /** Supported media variants exposed by the Host media HTTP route. */
 export type CanvasMediaVariant = 'original' | 'thumb' | 'poster' | 'tail_frame'
+
+/** Synchronization state of Host node run snapshots on initial load and reconnect. */
+export type RunStateSyncStatus = 'ready' | 'syncing' | 'failed'
 
 /** Translator bound to the huaFlow locale namespace. */
 export type CanvasTranslate = PropsLocale<'huaFlow'>['t']
@@ -22,8 +26,15 @@ export interface HandleSpec {
 
 /** Transient runtime state attached to a canvas node outside the Y.Doc mirror. */
 export interface CanvasNodeRuntimeState {
+  runId?: string
   status?: GenTaskStatus
+  createdAt?: number
+  updatedAt?: number
+  submitting?: boolean
+  cancelling?: boolean
+  unknownConfirmed?: boolean
   error?: string
+  errorCode?: string
   durationMs?: number
 }
 
@@ -34,9 +45,14 @@ export interface CanvasNodeUiProps {
   selected: boolean
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   t: CanvasTranslate
+  models?: readonly GenerationModelOption[] | undefined
   runtime?: CanvasNodeRuntimeState | undefined
+  runStateSync?: RunStateSyncStatus | undefined
+  onRetryRunStateSync?: (() => void) | undefined
+  onRefreshModels?: (() => void) | undefined
   hasAttributionBadge?: boolean | undefined
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
+  flows?: CanvasFlowActions | undefined
 }
 
 /** Props passed to an optional node inspector panel when the node is selected. */
@@ -45,6 +61,13 @@ export interface CanvasInspectorProps {
   node: CanvasNode
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   t: CanvasTranslate
+  models?: readonly GenerationModelOption[] | undefined
+  runtime?: CanvasNodeRuntimeState | undefined
+  runStateSync?: RunStateSyncStatus | undefined
+  onRetryRunStateSync?: (() => void) | undefined
+  onRefreshModels?: (() => void) | undefined
+  flows?: CanvasFlowActions | undefined
+  onChangeNode?: ((nextData: CanvasNode['data']) => void) | undefined
 }
 
 /** Registration entry describing how a node type renders on the canvas and in the inspector. */

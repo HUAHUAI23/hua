@@ -5,8 +5,15 @@ import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasEdit } from '@hua/canvas-yjs/types'
-import type { MediaObjectId, NodeId } from '@hua/ids'
+import type { CanvasNode } from '@hua/contracts'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
+import type {
+  CanvasFlowActions,
+  CanvasFlowRunHandle,
+  CanvasNodeRunStateUpdate,
+  GenerationModelOption,
+} from '../types.ts'
 import { Mirror, type Card, type Graph } from './mirror.ts'
 import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
 import {
@@ -14,16 +21,38 @@ import {
   type CanvasMediaVariant,
   type CanvasNodeRuntimeState,
   type NodeUiRegistry,
+  type RunStateSyncStatus,
 } from './node-registry.ts'
 import { buildNodeTypes, CanvasNodeProvider, createDefaultNodeUiRegistry } from './node-renderer.tsx'
+import { createNodeRuntimeStore, isBusyRuntimeState } from './node-runtime.ts'
+import { createPendingNodeEditStore } from './pending-edits.ts'
 import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
 import { Overview } from './overview.tsx'
 import css from './surface.module.css'
+
+/** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
+export interface CanvasGenerationBridge {
+  models(): Promise<readonly GenerationModelOption[]>
+  updateNode(
+    canvasId: CanvasId,
+    nodeId: NodeId,
+    data: CanvasNode['data'],
+    previousData?: CanvasNode['data'],
+  ): Promise<number>
+  runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
+  cancelRun(runId: string): Promise<void>
+  nodeRunStates?(canvasId: CanvasId): Promise<readonly CanvasNodeRunStateUpdate[]>
+  followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
+}
 
 type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & PropsLocale<'huaFlow'> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
+  generation?: CanvasGenerationBridge
+  models?: readonly GenerationModelOption[]
+  flows?: CanvasFlowActions
+  onChangeNode?: (id: NodeId, nextData: CanvasNode['data']) => void
   urlFor?: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   getRuntime?: (id: NodeId) => CanvasNodeRuntimeState | undefined
   subscribeRuntime?: (id: NodeId, listener: () => void) => () => void
@@ -86,6 +115,8 @@ function createHighlightStore(): HighlightStore {
     },
   }
 }
+const noopSubscribe = () => () => {}
+
 /** Render confirmed cards and keep gesture previews out of the mirror. */
 export function Surface({
   canvasId,
@@ -93,6 +124,10 @@ export function Surface({
   actions,
   images,
   registry: providedRegistry,
+  generation,
+  models,
+  flows,
+  onChangeNode,
   urlFor = defaultMediaUrlFor,
   getRuntime,
   subscribeRuntime,
@@ -114,9 +149,25 @@ export function Surface({
   const closePreview = useCallback(() => { setPreview(false) }, [])
   const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
+  const [loadedModels, setLoadedModels] = useState<readonly GenerationModelOption[]>([])
   const [highlightStore] = useState(createHighlightStore)
+  const [runtimeStore] = useState(createNodeRuntimeStore)
+  const [pendingEdits] = useState(createPendingNodeEditStore)
   const [offline, setOffline] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [runStateSync, setRunStateSync] = useState<RunStateSyncStatus>(
+    () => (generation?.nodeRunStates ? 'syncing' : 'ready'),
+  )
+  const runStateSyncRef = useRef<RunStateSyncStatus>(generation?.nodeRunStates ? 'syncing' : 'ready')
+  const updateRunStateSync = useCallback((next: RunStateSyncStatus) => {
+    runStateSyncRef.current = next
+    setRunStateSync(next)
+  }, [])
+  const activeCanvasRef = useRef<CanvasId | undefined>(canvasId)
+  const reconnectRuns = useRef<() => void>(() => {})
+  const refreshModelsRef = useRef<() => void>(() => {})
+  const handleRetryRunStateSync = useCallback(() => { reconnectRuns.current() }, [])
+  const handleRefreshModels = useCallback(() => { refreshModelsRef.current() }, [])
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const [initial, setInitial] = useState({ x: 24, y: 80, zoom: 1 })
@@ -134,6 +185,7 @@ export function Surface({
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
+    activeCanvasRef.current = canvasId
     const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
     setMirror(nextMirror)
     let current: AbortController | undefined
@@ -151,6 +203,7 @@ export function Surface({
         setSmall(view.zoom < 0.45)
       }
       confirmed.current = next
+      pendingEdits.reconcileSeq(nextMirror.seq)
       actions.changed(canvasId)
       if (!next.snapshot && next.changedNodeIds?.length) {
         const highlighted = next.highlightedNodeIds
@@ -186,13 +239,117 @@ export function Surface({
     const unsubscribe = actions.onReset(reconnect.current)
     reconnect.current()
     return () => {
+      activeCanvasRef.current = undefined
       unsubscribe()
       clearHighlightTimer()
       highlightStore.clear()
+      pendingEdits.clear()
       current?.abort()
       nextMirror.dispose()
     }
-  }, [canvasId, actions, registry, highlightStore])
+  }, [canvasId, actions, registry, highlightStore, pendingEdits])
+
+  useEffect(() => {
+    if (!generation || models) {
+      refreshModelsRef.current = () => {}
+      return
+    }
+    let disposed = false
+    let requestId = 0
+    const loadModels = () => {
+      const currentRequest = ++requestId
+      void generation.models()
+        .then(list => {
+          if (!disposed && currentRequest === requestId) setLoadedModels(list)
+        })
+        .catch(() => {})
+    }
+    refreshModelsRef.current = loadModels
+    const unsubscribe = actions.onReset(loadModels)
+    const onFocus = () => { loadModels() }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onFocus)
+    }
+    loadModels()
+    return () => {
+      disposed = true
+      refreshModelsRef.current = () => {}
+      unsubscribe()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onFocus)
+      }
+    }
+  }, [actions, generation, models])
+
+  useEffect(() => {
+    if (!generation) {
+      updateRunStateSync('ready')
+      reconnectRuns.current = () => {}
+      return
+    }
+    let controller: AbortController | undefined
+    let syncEpoch = 0
+    const applyUpdate = (
+      update: CanvasNodeRunStateUpdate,
+      source: 'snapshot' | 'live',
+      epoch: number,
+    ) => {
+      runtimeStore.setRemote(
+        update.nodeId,
+        {
+          runId: update.runId,
+          status: update.status,
+          ...(update.createdAt !== undefined ? { createdAt: update.createdAt } : {}),
+          ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
+          ...(update.error !== undefined ? { error: update.error } : {}),
+          ...(update.errorCode !== undefined ? { errorCode: update.errorCode } : {}),
+        },
+        { source, syncEpoch: epoch },
+      )
+    }
+    const connect = () => {
+      controller?.abort()
+      const current = new AbortController()
+      controller = current
+      const epoch = ++syncEpoch
+      if (generation.nodeRunStates) {
+        updateRunStateSync('syncing')
+        void generation.nodeRunStates(canvasId)
+          .then(list => {
+            if (current.signal.aborted) return
+            for (const item of list) applyUpdate(item, 'snapshot', epoch)
+            updateRunStateSync('ready')
+          })
+          .catch(() => {
+            if (current.signal.aborted) return
+            updateRunStateSync('failed')
+          })
+      } else {
+        updateRunStateSync('ready')
+      }
+      if (generation.followRuns) {
+        const stream = generation.followRuns(canvasId, current.signal)
+        void (async () => {
+          try {
+            for await (const item of stream) {
+              if (current.signal.aborted) break
+              applyUpdate(item, 'live', epoch)
+            }
+          } catch {
+            // Stream closed or disconnected; actions.onReset reconnects when the session recovers.
+          }
+        })()
+      }
+    }
+    reconnectRuns.current = connect
+    const unsubscribe = actions.onReset(connect)
+    connect()
+    return () => {
+      reconnectRuns.current = () => {}
+      unsubscribe()
+      controller?.abort()
+    }
+  }, [actions, canvasId, generation, runtimeStore, updateRunStateSync])
 
   const locateConversation = useMemo(() => {
     const locate = actions.locateConversation
@@ -242,20 +399,138 @@ export function Surface({
     const { clientWidth, clientHeight } = area.current
     void flow.current?.setViewport(getViewportForBounds(getNodesBounds(graph.nodes), clientWidth, clientHeight, 0.01, 1, 0.15))
   }
+  const bridgeFlows = useMemo<CanvasFlowActions | undefined>(
+    () => (generation ? {
+      run: async ({ nodeId }) => {
+        const assertRunStateReady = (): void => {
+          if (runStateSyncRef.current === 'syncing') {
+            throw new Error('HUA_FLOW_STATE_SYNC_PENDING')
+          }
+          if (runStateSyncRef.current === 'failed') {
+            throw new Error('HUA_FLOW_STATE_SYNC_FAILED')
+          }
+        }
+        assertRunStateReady()
+        await pendingEdits.flush(nodeId)
+        if (activeCanvasRef.current !== canvasId) {
+          throw new Error('HUA_CANVAS_UNMOUNTED')
+        }
+        assertRunStateReady()
+        const latestRemote = runtimeStore.getRemote(nodeId)
+        if (isBusyRuntimeState(latestRemote)) {
+          if (latestRemote?.runId) return { id: latestRemote.runId }
+          throw new Error('HUA_FLOW_ALREADY_RUNNING')
+        }
+        if (latestRemote?.status === 'unknown' && !latestRemote.unknownConfirmed) {
+          throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+        }
+        return generation.runNode(canvasId, nodeId)
+      },
+      cancel: runId => generation.cancelRun(runId),
+    } : undefined),
+    [canvasId, generation, pendingEdits, runtimeStore],
+  )
+  const resolvedFlows = flows ?? bridgeFlows
+  const effectiveFlows = useMemo(
+    () => (resolvedFlows ? runtimeStore.wrapFlows(resolvedFlows) : undefined),
+    [resolvedFlows, runtimeStore],
+  )
+  const resolvedModels = models ?? (generation ? loadedModels : undefined)
+  const effectiveGetNode = useCallback(
+    (id: string) => (mirror ? pendingEdits.mergeNode(mirror.getNode(id)) : undefined),
+    [mirror, pendingEdits],
+  )
+  const effectiveSubscribeNode = useCallback(
+    (id: string, listener: () => void) => {
+      const unsubMirror = mirror ? mirror.subscribeNode(id, listener) : undefined
+      const unsubPending = pendingEdits.subscribe(id, listener)
+      return () => {
+        unsubMirror?.()
+        unsubPending()
+      }
+    },
+    [mirror, pendingEdits],
+  )
+  const handleBridgeNodeChange = useCallback(
+    (id: NodeId, nextData: CanvasNode['data']) => {
+      if (!generation) return
+      const previousData = effectiveGetNode(id)?.data
+      setFailed(false)
+      void pendingEdits.submit(
+        id,
+        nextData,
+        data => generation.updateNode(canvasId, id, data, previousData),
+        () => mirror?.seq ?? -1,
+        () => { setFailed(true) },
+      )
+    },
+    [canvasId, effectiveGetNode, generation, mirror, pendingEdits],
+  )
+  const resolvedOnChangeNode = onChangeNode ?? (generation ? handleBridgeNodeChange : undefined)
+  const effectiveGetRuntime = useCallback(
+    (id: NodeId) => runtimeStore.getMerged(id, getRuntime ? getRuntime(id) : undefined),
+    [getRuntime, runtimeStore],
+  )
+  const effectiveSubscribeRuntime = useCallback(
+    (id: NodeId, listener: () => void) => {
+      const unsubLocal = runtimeStore.subscribe(id, listener)
+      const unsubExternal = subscribeRuntime ? subscribeRuntime(id, listener) : undefined
+      return () => {
+        unsubLocal()
+        unsubExternal?.()
+      }
+    },
+    [runtimeStore, subscribeRuntime],
+  )
   const nodeContext = useMemo(
     () => (mirror ? {
       mirror,
       registry,
       urlFor,
       t,
-      getRuntime,
-      subscribeRuntime,
+      models: resolvedModels,
+      getNode: effectiveGetNode,
+      subscribeNode: effectiveSubscribeNode,
+      getRuntime: effectiveGetRuntime,
+      subscribeRuntime: effectiveSubscribeRuntime,
+      flows: effectiveFlows,
+      runStateSync,
+      onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
+      onRefreshModels: generation && !models ? handleRefreshModels : undefined,
       isHighlighted: highlightStore.isHighlighted,
       subscribeHighlight: highlightStore.subscribe,
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
     } : null),
-    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime, highlightStore, locateConversation, actions.openMedia],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, highlightStore, locateConversation, actions.openMedia],
+  )
+  const selectedCards = graph ? graph.nodes.filter(item => item.selected) : []
+  const selectedId = selectedCards.length === 1 ? selectedCards[0]?.data.nodeId : undefined
+  const subscribeSelectedNode = useCallback(
+    (listener: () => void) => (selectedId ? effectiveSubscribeNode(selectedId, listener) : noopSubscribe()),
+    [effectiveSubscribeNode, selectedId],
+  )
+  const getSelectedNode = useCallback(
+    () => (selectedId ? effectiveGetNode(selectedId) : undefined),
+    [effectiveGetNode, selectedId],
+  )
+  const selectedNode = useSyncExternalStore(subscribeSelectedNode, getSelectedNode, getSelectedNode)
+  const SelectedInspector = selectedNode ? registry.get(selectedNode.data.nodeType)?.inspector : undefined
+  const selectedNodeId = selectedNode?.id
+  const subscribeSelectedRuntime = useCallback(
+    (listener: () => void) => (selectedNodeId ? effectiveSubscribeRuntime(selectedNodeId, listener) : noopSubscribe()),
+    [effectiveSubscribeRuntime, selectedNodeId],
+  )
+  const getSelectedRuntime = useCallback(
+    () => (selectedNodeId ? effectiveGetRuntime(selectedNodeId) : undefined),
+    [effectiveGetRuntime, selectedNodeId],
+  )
+  const selectedRuntime = useSyncExternalStore(subscribeSelectedRuntime, getSelectedRuntime, getSelectedRuntime)
+  const handleInspectorNodeChange = useCallback(
+    (nextData: CanvasNode['data']) => {
+      if (selectedNode && resolvedOnChangeNode) resolvedOnChangeNode(selectedNode.id, nextData)
+    },
+    [resolvedOnChangeNode, selectedNode],
   )
   const selectedNodes = useMemo(
     () => (graph?.nodes ?? []).filter(node => node.selected),
@@ -421,6 +696,22 @@ export function Surface({
         <button type="button" onClick={() => { setReferenceFailed(false) }}>{t('close')}</button>
       </div>
     )}
+    {SelectedInspector && selectedNode && <div className={css.surfaceInspector}>
+      <SelectedInspector
+        key={selectedNode.id}
+        id={selectedNode.id}
+        node={selectedNode}
+        urlFor={urlFor}
+        t={t}
+        models={resolvedModels}
+        runtime={selectedRuntime}
+        runStateSync={runStateSync}
+        onRetryRunStateSync={generation?.nodeRunStates ? handleRetryRunStateSync : undefined}
+        onRefreshModels={generation && !models ? handleRefreshModels : undefined}
+        flows={effectiveFlows}
+        onChangeNode={resolvedOnChangeNode ? handleInspectorNodeChange : undefined}
+      />
+    </div>}
     <div className={css.controls}>
       <button aria-label={t('zoomOut')} onClick={() => { void flow.current?.zoomOut() }}>−</button>
       <output>{Math.round(zoom * 100)}%</output>
@@ -437,6 +728,7 @@ export function Surface({
     </form>
     {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} onOpenMedia={actions.openMedia} />}
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
+      : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
       : !graph || !graph.nodes.length ? <div className={css.notice} role="status">{t(graph ? 'empty' : 'loading')}</div> : null}
   </div>
