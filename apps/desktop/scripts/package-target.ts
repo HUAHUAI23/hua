@@ -11,7 +11,7 @@ import {
 } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
-import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+import { loadDesktopPackageEnvironment, localUnsignedPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
 import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
 import { withWindowsSigningStage } from './windows-signing-stage.mjs'
 import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
@@ -289,6 +289,12 @@ export function desktopElectronBuilderArguments(
   ]
 }
 
+function unsignedStageTimeout(args: readonly string[]): number {
+  if (args[0] === 'run' && args[1] === 'build') return 40 * 60_000
+  if (args.includes('scripts/smoke-packaged-runtime.ts')) return 5 * 60_000
+  return 15 * 60_000
+}
+
 function runPnpm(
   args: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -299,7 +305,13 @@ function runPnpm(
   if (pnpmEntry === undefined || pnpmEntry === '') {
     throw new Error('desktop package: invoke this script through a pnpm package command')
   }
-  if (run !== undefined) return run.run(args.join(' '), process.execPath, [pnpmEntry, ...args], { cwd, env })
+  if (run !== undefined) {
+    const unsignedCI = env.HUA_ROLE === 'CI' && env.DSH_DESKTOP_UNSIGNED === '1'
+    const stage = unsignedCI ? args.join(' ').replace(/ --(?:out|pack-destination) .*/u, '') : args.join(' ')
+    return run.run(stage, process.execPath, [pnpmEntry, ...args], {
+      cwd, env, ...(unsignedCI ? { timeoutMs: unsignedStageTimeout(args) } : {}),
+    })
+  }
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [pnpmEntry, ...args], {
       cwd,
@@ -346,7 +358,7 @@ async function main(): Promise<void> {
     process.stdout.write('desktop package: skipping notarization and stapling; internal debugging only, not qualified for distribution or update publishing\n')
   }
   const environment = target.platform === 'darwin' && invocation.unsigned
-    ? localMacOSPackageEnvironment()
+    ? localUnsignedPackageEnvironment()
     : loadDesktopPackageEnvironment(target.platform, process.env, APP_ROOT, {
       unsigned: invocation.unsigned, prepareOnly: invocation.prepareOnly,
     })
