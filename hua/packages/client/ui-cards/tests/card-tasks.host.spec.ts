@@ -303,7 +303,7 @@ describe('CardTasksRemote', () => {
       id: runId,
       canvasId,
       target: { groupId: newNodeId() },
-      origin: { author: 'person' },
+      origin: { author: 'person', clientId: 'test-client' },
       status: 'running',
       createdAt: 100,
       updatedAt: 200,
@@ -312,7 +312,7 @@ describe('CardTasksRemote', () => {
     let canvasDeleted = false
     ctx.provide('canvas', {
       read: (id: string) => {
-        if (canvasDeleted || id !== canvasId) throw new CanvasError('HUA_CANVAS_NOT_FOUND')
+        if (canvasDeleted || id !== canvasId) throw new CanvasError('Canvas not found', 'HUA_CANVAS_NOT_FOUND')
         return {
           nodes: [
             { id: nodeA, data: { title: 'Shot 1' } },
