@@ -41,6 +41,6 @@
   ],
   "downloads": {
     "note": "macOS 测试包（Apple 芯片、Intel）已可下载；Windows 包修复已合并，待下次打包验证",
-    "url": "https://github.com/HUAHUAI23/hua/actions/workflows/hua-desktop-packages.yml?query=branch%3Amain+is%3Asuccess"
+    "url": "https://github.com/HUAHUAI23/hua/actions/runs/50011798738"
   }
 }
