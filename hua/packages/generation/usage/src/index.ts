@@ -55,10 +55,6 @@ const UsageQuerySchema = z.strictObject({
 
 declare module '@deepseek-ai/cordis' {
   interface Context { huaUsage: UsageController }
-  interface Events {
-    /** One provider operation completed. The payload excludes credentials and request data. */
-    'hua/generation/call-finished'(event: UsageRecordInput): void
-  }
 }
 
 /** Plugin identifier used by the Host profile. */
