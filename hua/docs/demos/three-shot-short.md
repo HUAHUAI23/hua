@@ -32,7 +32,8 @@
 ### 2.2 无外网自动化回放（`hua/e2e/`）
 
 - 对话流：`hua/e2e/fixtures/three-shot-llm.ts`（本地回环 Anthropic Messages SSE 脚本化服务）；
-- BYOK 图片/视频异步回放：`hua/e2e/fixtures/async-providers.ts`（本地回环图片与 Seedance 异步视频接口，支持提交回执对账、轮询门控与 MP4 Range 分段传输）；
+- BYOK 图片/视频异步回放：`hua/e2e/fixtures/async-providers.ts`（对外提供合规 HTTPS 逻辑地址，经由 `transport` 重定向到本地回环图片与 Seedance 异步视频接口，支持提交回执对账、轮询门控与 MP4 Range 分段传输）；
+- 视频接续链路准备：`hua/e2e/fixtures/three-shot-video-chain.ts`（通过 `CanvasService.apply` 准备三个 `video_generation` 节点及 `firstFrame` / `continuation` 连线，供步骤 6 顺序执行 `generate_video`）；
 - 合成短片样本：`hua/e2e/fixtures/sample-shot.mp4`（2 秒、128×72、12 fps、H.264 Baseline、尾段非纯色 SMPTE 彩条，供 `ffprobe` 与尾帧抽帧验证）。
 
 ---
@@ -101,7 +102,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| **操作** | 1. 在对话中输入：「基于三张首帧生成三段视频，第 2 镜接续第 1 镜的尾帧，第 3 镜接续第 2 镜的尾帧。」<br>2. Agent 在画布上创建 3 个 `video_generation` 节点并建立连线（镜头 1 视频 → 镜头 2 视频 → 镜头 3 视频，后两镜以尾帧抽帧作为首帧输入）。<br>3. 对镜头 1 视频的 `generate_video` 审批点击「允许一次」，等待镜头 1 完成并观察自动抽取尾帧。<br>4. 对镜头 2 视频的 `generate_video` 审批点击「允许一次」，确认其首帧输入来自镜头 1 尾帧。<br>5. 对镜头 3 视频的 `generate_video` 审批点击「允许一次」，保持其处于异步运行中状态以进入步骤 7。 |
+| **操作** | 1. 在画布上准备好 3 个 `video_generation` 节点并建立连线（镜头 1 首帧 → 镜头 1 视频 `firstFrame`，镜头 1 视频 → 镜头 2 视频 `continuation`，镜头 2 视频 → 镜头 3 视频 `continuation`；自动化夹具调用 `prepareThreeShotVideoChain()`）。<br>2. 在对话中输入：「基于三张首帧生成三段视频，第 2 镜接续第 1 镜的尾帧，第 3 镜接续第 2 镜的尾帧。」<br>3. Agent 调用 `canvas_read` 读取已就绪的视频节点后，对镜头 1 视频的 `generate_video` 审批点击「允许一次」，等待镜头 1 完成并自动抽取尾帧。<br>4. 对镜头 2 视频的 `generate_video` 审批点击「允许一次」，确认其首帧输入来自镜头 1 尾帧。<br>5. 对镜头 3 视频的 `generate_video` 审批点击「允许一次」，保持其处于异步运行中状态以进入步骤 7。 |
 | **预期画面** | 1. 三个视频节点按连线顺序排列，节点运行态覆盖层显示排队/运行进度。<br>2. 镜头 1 完成后可预览视频，尾帧抽帧产出的非空白 PNG 自动作为镜头 2 的首帧输入；镜头 2 完成后尾帧接入镜头 3。<br>3. 请求参数中可见第 2、3 镜携带了上游尾帧参考图。 |
 | **通过判定** | - 镜头 1 尾帧抽帧成功且非全黑/全白空白帧；<br>- 第 2、3 镜的视频生成请求分别消费了第 1、2 镜的尾帧媒体对象；<br>- 视频生成均通过异步提交 + 轮询完成，未阻塞界面交互。 |
 
@@ -135,7 +136,7 @@
 | 步骤 3 | `three-shot-llm.ts`、`async-providers.ts`（图片回放） | `rejectSpend()`、`approveSpend()`、`openAssetsBoard()`、`expectAssetVisible()` |
 | 步骤 4 | `three-shot-llm.ts`（`doc_create` 回放） | `openDocumentsPanel()`、`selectDocument()`、`editDocument()` |
 | 步骤 5 | `async-providers.ts`（图片回放） | `approveSpend()`、`waitForNode()` |
-| 步骤 6 | `async-providers.ts`（Seedance 视频异步回放）、`sample-shot.mp4` | `approveSpend()`、`waitForNode()` |
+| 步骤 6 | `three-shot-video-chain.ts`、`async-providers.ts`（Seedance 视频异步回放）、`sample-shot.mp4` | `approveSpend()`、`waitForNode()` |
 | 步骤 7 | `async-providers.ts`（`beforeVideoPoll` 门控 + 回执对账） | `restart()`、`reopenCanvas()` |
 | 步骤 8 | `three-shot-llm.ts`（事实注入校验） | `listNodeVersions()`、`selectNodeVersion()`、`chat()` |
 

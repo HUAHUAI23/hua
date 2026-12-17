@@ -10,6 +10,9 @@ const OUTPUTS_PREFIX = '/outputs/'
 const MOCK_UPDATED_AT_SECONDS = 1_800_000_000
 const MOCK_LAST_FRAME_EXPIRES_SECONDS = 1_800_086_300
 
+/** Default logical HTTPS origin exposed to strict provider callers and mapped to loopback in test transport. */
+export const ASYNC_PROVIDER_LOGICAL_ORIGIN = 'https://provider.replay.invalid'
+
 /** Recorded image generation request sent to the local replay server. */
 export interface RecordedImageRequest {
   readonly prompt?: string
@@ -35,6 +38,8 @@ export interface AsyncProviderReplayOptions {
   readonly beforeVideoPoll?: (taskId: string, pollAttempt: number) => Promise<void>
   /** Number of non-terminal poll replies before a video task succeeds (`queued`, then `running`). */
   readonly videoPollsBeforeSuccess?: number
+  /** Logical HTTPS origin exposed to callers (mapped to local loopback by `transport`). */
+  readonly logicalOrigin?: string
 }
 
 interface ImageTaskRecord {
@@ -50,11 +55,19 @@ interface VideoTaskRecord {
   cancelled: boolean
 }
 
+/** Test transport mapping logical HTTPS provider URLs to the local loopback replay server. */
+export interface ReplayHttpTransport {
+  readonly request: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+}
+
 /** Running loopback server replaying BYOK image and async video provider endpoints without external network access. */
 export interface AsyncProviderReplayServer {
   readonly endpoint: string
+  readonly logicalOrigin: string
   readonly imageBaseUrl: string
   readonly videoBaseUrl: string
+  readonly mapLogicalUrl: (url: string | URL) => string
+  readonly transport: ReplayHttpTransport
   readonly imageRequests: RecordedImageRequest[]
   readonly videoRequests: RecordedVideoRequest[]
   readonly close: () => Promise<void>
@@ -129,17 +142,28 @@ function imageSuccessPayload(slot: MockPngSlot) {
   }
 }
 
+function normalizeLogicalOrigin(raw: string): string {
+  const parsed = URL.parse(raw)
+  if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error(`Invalid logicalOrigin for async provider replay: ${raw}`)
+  }
+  return parsed.origin
+}
+
 /**
  * Start an isolated loopback HTTP server replaying both BYOK image generation and async video generation
  * (Volcengine Ark Seedance wire format) plus local MP4 / tail-frame PNG output downloads.
+ * Exposes compliant HTTPS logical URLs (`imageBaseUrl`, `videoBaseUrl`, `video_url`, `last_frame_url`)
+ * and a `transport` that maps those logical URLs onto the local loopback server.
  * @param apiKey - Per-run bearer key required by all API endpoints.
- * @param options - Optional gating hooks for restart/recovery tests.
- * @returns Loopback server handle with recorded request arrays and cleanup disposer.
+ * @param options - Optional gating hooks and logical HTTPS origin.
+ * @returns Loopback server handle with transport, recorded request arrays, and cleanup disposer.
  */
 export async function startAsyncProviderReplay(
   apiKey: string,
   options: AsyncProviderReplayOptions = {},
 ): Promise<AsyncProviderReplayServer> {
+  const logicalOrigin = normalizeLogicalOrigin(options.logicalOrigin ?? ASYNC_PROVIDER_LOGICAL_ORIGIN)
   const sampleMp4 = await loadSampleShotMp4()
   const lastFramePng = getMockPngBuffer('lastFrame')
   const imageRequests: RecordedImageRequest[] = []
@@ -264,7 +288,7 @@ export async function startAsyncProviderReplay(
           response.writeHead(404).end()
           return
         }
-        sendJson(response, 200, buildVideoReply(record, endpoint, pollsBeforeSuccess))
+        sendJson(response, 200, buildVideoReply(record, logicalOrigin, pollsBeforeSuccess))
         return
       }
 
@@ -288,7 +312,7 @@ export async function startAsyncProviderReplay(
             return
           }
           record.pollCount += 1
-          sendJson(response, 200, buildVideoReply(record, endpoint, pollsBeforeSuccess))
+          sendJson(response, 200, buildVideoReply(record, logicalOrigin, pollsBeforeSuccess))
           return
         }
       }
@@ -307,10 +331,31 @@ export async function startAsyncProviderReplay(
   if (!address || typeof address === 'string') throw new Error('Missing loopback listener')
   endpoint = `http://127.0.0.1:${String(address.port)}`
 
+  const mapLogicalUrl = (raw: string | URL): string => {
+    const parsed = raw instanceof URL ? raw : new URL(raw)
+    if (parsed.origin !== logicalOrigin) {
+      throw new Error(`Unexpected replay request origin: ${parsed.origin} (expected ${logicalOrigin})`)
+    }
+    return `${endpoint}${parsed.pathname}${parsed.search}`
+  }
+
+  const transport: ReplayHttpTransport = {
+    request(input, init) {
+      if (input instanceof Request) {
+        const mapped = mapLogicalUrl(input.url)
+        return fetch(new Request(mapped, input), init)
+      }
+      return fetch(mapLogicalUrl(input), init)
+    },
+  }
+
   return {
     endpoint,
-    imageBaseUrl: `${endpoint}/v1`,
-    videoBaseUrl: `${endpoint}/api/v3`,
+    logicalOrigin,
+    imageBaseUrl: `${logicalOrigin}/v1`,
+    videoBaseUrl: `${logicalOrigin}/api/v3`,
+    mapLogicalUrl,
+    transport,
     imageRequests,
     videoRequests,
     close: () => new Promise<void>(resolve => {
@@ -320,7 +365,7 @@ export async function startAsyncProviderReplay(
   }
 }
 
-function buildVideoReply(record: VideoTaskRecord, endpoint: string, pollsBeforeSuccess: number) {
+function buildVideoReply(record: VideoTaskRecord, logicalOrigin: string, pollsBeforeSuccess: number) {
   if (record.cancelled) {
     return { id: record.id, status: 'cancelled' }
   }
@@ -337,9 +382,9 @@ function buildVideoReply(record: VideoTaskRecord, endpoint: string, pollsBeforeS
     updated_at: MOCK_UPDATED_AT_SECONDS,
     execution_expires_after: 172_800,
     content: {
-      video_url: `${endpoint}${OUTPUTS_PREFIX}${encodedId}.mp4`,
+      video_url: `${logicalOrigin}${OUTPUTS_PREFIX}${encodedId}.mp4`,
       ...(record.returnLastFrame
-        ? { last_frame_url: `${endpoint}${OUTPUTS_PREFIX}${encodedId}-last-frame.png?x-expires=${MOCK_LAST_FRAME_EXPIRES_SECONDS}` }
+        ? { last_frame_url: `${logicalOrigin}${OUTPUTS_PREFIX}${encodedId}-last-frame.png?x-expires=${MOCK_LAST_FRAME_EXPIRES_SECONDS}` }
         : {}),
     },
     duration: record.duration,
