@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 from common import STATE, gh, read, run, save
 
@@ -13,19 +14,29 @@ def record_path(pr):
     return STATE / f"rebase-{pr['number']}.json"
 
 
-def review_since(pr, reviewer):
+def reviewed_sync(pr, reviewer):
     """同步及作者重签后的文件树必须等于已审查 head 与指定 main 的无冲突合并结果。"""
-    date = pr["commits"][-1]["committedDate"]
     record = read(record_path(pr), {})
     if record.get("reviewer") == reviewer and record.get("tree"):
         head = pr["headRefOid"]
         if record.get("pending") == head:
             # 超时前已经核对过这个提交，记录中的树用于核对同步后的新提交。
-            return record["since"]
+            return record
         commit = gh("api", f"repos/{{owner}}/{{repo}}/git/commits/{head}")
         if commit["tree"]["sha"] == record["tree"]:
-            return record["since"]
-    return date
+            return record
+    return {}
+
+
+def review_since(pr, reviewer):
+    return reviewed_sync(pr, reviewer).get("since", pr["commits"][-1]["committedDate"])
+
+
+def waiting_for_checks(pr, comparison):
+    """已决定跳过同步的提交若检查失败，应直接回派修复。"""
+    record = read(record_path(pr), {})
+    return (record.get("checked_head") == pr["headRefOid"]
+            and record.get("checked_base") == comparison.get("base_commit", {}).get("sha"))
 
 
 def needs_rebase(pr):
@@ -73,7 +84,8 @@ def check_timeout(pr, engineer, record):
 
 def ready(pr, reviewer, engineer):
     """返回当前 head 是否可以合并。任何更新都必须等下一轮重新取检查结果。"""
-    since = review_since(pr, reviewer)
+    sync = reviewed_sync(pr, reviewer)
+    since = sync.get("since", pr["commits"][-1]["committedDate"])
     approved = False
     for comment in pr["comments"]:
         body = comment["body"]
@@ -110,7 +122,12 @@ def ready(pr, reviewer, engineer):
             raise
         request_fix(pr, engineer)
         return False
-    record = dict(tree=tree, since=since, reviewer=reviewer)
+    now = time.time()
+    if sync.get("since") == since and 0 <= now - sync.get("synced_at", 0) <= 24 * 3600:
+        if not waiting_for_checks(pr, comparison):
+            save(record_path(pr), dict(sync, checked_head=head, checked_base=base))
+        return True
+    record = dict(tree=tree, since=since, reviewer=reviewer, synced_at=now)
     try:
         run("gh", "pr", "update-branch", number)
     except subprocess.TimeoutExpired:
