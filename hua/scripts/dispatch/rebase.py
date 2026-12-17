@@ -1,4 +1,4 @@
-"""自动变基只延续已审查文件树的批准，签名及各项检查仍取自新 head。"""
+"""自动同步只延续已审查文件树的批准，签名及各项检查仍取自新 head。"""
 
 import json
 import os
@@ -14,13 +14,13 @@ def record_path(pr):
 
 
 def review_since(pr, reviewer):
-    """变基及作者重签后的文件树必须等于已审查 head 与指定 main 的无冲突合并结果。"""
+    """同步及作者重签后的文件树必须等于已审查 head 与指定 main 的无冲突合并结果。"""
     date = pr["commits"][-1]["committedDate"]
     record = read(record_path(pr), {})
     if record.get("reviewer") == reviewer and record.get("tree"):
         head = pr["headRefOid"]
         if record.get("pending") == head:
-            # 超时前已经核对过这个提交，记录中的树用于核对变基后的新提交。
+            # 超时前已经核对过这个提交，记录中的树用于核对同步后的新提交。
             return record["since"]
         commit = gh("api", f"repos/{{owner}}/{{repo}}/git/commits/{head}")
         if commit["tree"]["sha"] == record["tree"]:
@@ -60,7 +60,7 @@ def check_timeout(pr, engineer, record):
     try:
         remote = gh("pr", "view", number, "--json", "headRefOid")
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
-        print(f"#{number} 自动变基超时，等待重查远端提交：{error}", file=sys.stderr)
+        print(f"#{number} 自动同步超时，等待重查远端提交：{error}", file=sys.stderr)
         return
     if not isinstance(remote, dict) or not remote.get("headRefOid"):
         print(f"#{number} 未取得远端提交，等待重查", file=sys.stderr)
@@ -104,7 +104,7 @@ def ready(pr, reviewer, engineer):
     base = comparison["base_commit"]["sha"]
     run("git", "fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "origin", base, head)
     try:
-        tree = run("git", "merge-tree", "--write-tree", base, head)
+        tree = run("git", "merge-tree", "--write-tree", head, base)
     except subprocess.CalledProcessError as error:
         if error.returncode != 1:
             raise
@@ -112,7 +112,7 @@ def ready(pr, reviewer, engineer):
         return False
     record = dict(tree=tree, since=since, reviewer=reviewer)
     try:
-        run("gh", "pr", "update-branch", number, "--rebase")
+        run("gh", "pr", "update-branch", number)
     except subprocess.TimeoutExpired:
         check_timeout(pr, engineer, record)
         return False
