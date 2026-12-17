@@ -2005,6 +2005,19 @@ importers:
         specifier: workspace:~
         version: link:../../../../vendor/cordis
 
+  hua/packages/agent/skills:
+    dependencies:
+      '@deepseek-ai/dsh-scope':
+        specifier: workspace:~
+        version: link:../../../../packages/core/scope
+      '@deepseek-ai/dsh-skill':
+        specifier: workspace:~
+        version: link:../../../../packages/skill/skill
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+
   hua/packages/agent/tool-assets:
     dependencies:
       '@hua/agent-kit':
