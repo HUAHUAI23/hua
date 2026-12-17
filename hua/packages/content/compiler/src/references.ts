@@ -113,6 +113,8 @@ function selectImage(asset: Asset, explicit: readonly string[], text: string, ep
   return (episode && primary(asset, episode)) ?? primary(asset, asset.defaultVariantId)
 }
 
+const frameMarker = /(?<!@)@(prev|keyframe)(?![\w-])/g
+
 function stateText(text: string, refs: readonly ExtractedReference[]): string {
   let start = 0
   let result = ''
@@ -120,7 +122,7 @@ function stateText(text: string, refs: readonly ExtractedReference[]): string {
     result += text.slice(start, ref.start) + ' '
     start = ref.end
   }
-  return normalize(result + text.slice(start))
+  return normalize((result + text.slice(start)).replace(frameMarker, ' '))
 }
 
 /**
@@ -148,7 +150,7 @@ export function resolveShotReferences(input: ShotReferenceInput, snapshot: Refer
   }
 
   function resolvePrompt(raw: string, bindings: PromptBinding[]): ResolvedPrompt {
-    const text = raw.replace(/(?<!@)@(prev|keyframe)(?![\w-])/g, (token, key: string) =>
+    const text = raw.replace(frameMarker, (token, key: string) =>
       bindings.some(binding => binding.refKey === key) ? token : '').trim()
     const occurrences = extractReferences(text)
     const explicit = occurrences.filter(ref => ref.kind === 'variant').map(ref => ref.refKey)

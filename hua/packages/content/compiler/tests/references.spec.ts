@@ -147,6 +147,33 @@ function variantFixture() {
   return { manifest, hero }
 }
 
+it.each([
+  ['@keyframe', 'key', '礼服造型'],
+  ['@keyframe', 'key', ''],
+  ['@prev', 'prev', '礼服造型'],
+  ['@prev', 'prev', ''],
+])('keeps %s from matching state "%s" when the description is "%s"', (marker, stateKey, description) => {
+  const { manifest, hero } = variantFixture()
+  const variants = hero.variants.map(variant => {
+    if (variant.stateKey === 'wet') return { ...variant, stateKey }
+    return variant
+  })
+  const base = description ? empty : manifest
+  const data = { ...base, assets: [{ ...hero, variants }] }
+  for (const prefix of ['', marker + ' ']) {
+    const body = `${prefix}镜头推向${description} @char_hero。`
+    const parsed = parseShotEnvelope(`${body}\n--- keyframe ---\n走廊空镜`)
+    if (!parsed.ok) throw new Error(parsed.code)
+    const { video, issues } = resolveShotReferences({ ...context, ...parsed.value, continuesFromShotId: previous }, data)
+    expect(issues).toEqual([])
+    expect(video.text).toBe(body)
+    const start = body.indexOf('@char_hero')
+    expect(video.occurrences).toMatchObject([{ start, end: start + '@char_hero'.length }])
+    expect(video.bindings.map(binding => binding.refKey)).toEqual(['prev', 'keyframe', 'char_hero'])
+    expect(video.bindings[2]?.source).toEqual({ type: 'media_object', mediaId: 'media_hero_formal' })
+  }
+})
+
 it('selects prop images by explicit state, text, current shot, segment and default, separately per prompt', () => {
   const { manifest, hero } = variantFixture()
   const first = hero.images[1]
