@@ -94,10 +94,11 @@ describe('connection health', () => {
   }
 
   it('validates positive integer limits and supplies defaults for an omitted profile', () => {
-    expect(connections.Config.parse(undefined)).toEqual({ failureThreshold: 3, cooldownMs: 30_000 })
+    expect(connections.Config.parse(undefined)).toEqual({ failureThreshold: 3, cooldownMs: 30_000, testTimeoutMs: 10_000 })
     for (const invalid of [0, -1, 1.5, Infinity, '3']) {
       expect(() => connections.Config.parse({ failureThreshold: invalid })).toThrow()
       expect(() => connections.Config.parse({ cooldownMs: invalid })).toThrow()
+      expect(() => connections.Config.parse({ testTimeoutMs: invalid })).toThrow()
     }
     expect(() => connections.Config.parse({ coolDownMs: 100 })).toThrow()
   })

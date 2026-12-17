@@ -1,0 +1,78 @@
+/** Translate BYOK records into routes owned by the Host's pi-ai adapter. */
+
+import type { PiAiProviderRegistration, PiAiProviders } from '@deepseek-ai/dsh-llm-pi-ai'
+import { isCredentialRefName } from '@deepseek-ai/dsh-credentials'
+import { GenerationError } from '@hua/generation'
+import type { ConnectionId } from '@hua/ids'
+import type { ConnectionRecord } from './index.ts'
+
+/** Resolve a connection format to a protocol supported by pi-ai. */
+export function protocol(format: string) {
+  switch (format) {
+    case 'openai':
+    case 'openai-compatible':
+    case 'openai-completions': return 'openai-completions'
+    case 'openai-responses': return 'openai-responses'
+    case 'anthropic':
+    case 'anthropic-messages': return 'anthropic-messages'
+    case 'google':
+    case 'google-genai':
+    case 'google-generative-ai': return 'google-generative-ai'
+    default: return undefined
+  }
+}
+
+/** Keep API version paths on OpenAI and Google gateways. Anthropic adds its own /v1. */
+export function endpoint(baseUrl: string, api: string): string {
+  const url = new URL(baseUrl)
+  if (url.username || url.password || url.search || url.hash
+    || (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
+    throw new GenerationError('Use HTTPS or a local endpoint without embedded credentials, query or fragment', 'HUA_GEN_INVALID_CONFIG')
+  }
+  const base = url.href.replace(/\/+$/, '')
+  return api === 'anthropic-messages' ? base.replace(/\/v1$/, '') : base
+}
+
+/** One registration per connection, including multiple accounts at the same upstream. */
+export class LlmRoutes {
+  readonly #routes = new Map<ConnectionId, PiAiProviderRegistration>()
+  #providers: PiAiProviders | undefined
+
+  /** Republish existing connections when the adapter or credential service mounts. */
+  bind(providers: PiAiProviders, records: readonly ConnectionRecord[]): () => void {
+    this.#providers = providers
+    const unbind = (): void => {
+      this.#providers = undefined
+      for (const dispose of this.#routes.values()) dispose()
+      this.#routes.clear()
+    }
+    try {
+      for (const record of records) this.update(record.id, record)
+    } catch (error) {
+      unbind()
+      throw error
+    }
+    return unbind
+  }
+
+  /** Publish before committing the selector change so a rejected replacement keeps both views intact. */
+  update(id: ConnectionId, record?: ConnectionRecord): void {
+    const route = this.#routes.get(id)
+    if (!record?.enabled || record.kind !== 'llm' || record.source !== 'byok') {
+      route?.()
+      this.#routes.delete(id)
+      return
+    }
+    const api = protocol(record.format)
+    if (!api) throw new GenerationError('Unsupported LLM protocol', 'HUA_GEN_UNSUPPORTED')
+    if (!record.secretRef || !isCredentialRefName(record.secretRef) || !record.models.length) {
+      throw new GenerationError('Provide a credential reference and at least one model', 'HUA_GEN_INVALID_CONFIG')
+    }
+    const profile = {
+      api, apiKeyEnv: record.secretRef, baseURL: endpoint(record.baseUrl, api),
+      displayName: record.upstream, models: [...new Set(record.models)].map(model => ({ id: model })),
+    }
+    if (route) route.replace(profile)
+    else if (this.#providers) this.#routes.set(id, this.#providers.register(`hua-${id}`, profile))
+  }
+}
