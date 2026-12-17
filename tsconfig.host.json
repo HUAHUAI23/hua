@@ -304,6 +304,7 @@
     "benchmarks/**/*.ts",
     "packages/*/*/tests/**/*.ts",
     "hua/packages/*/*/tests/**/*.ts",
+    "hua/evals/**/*.ts",
     // Vendor suites run under vitest, which never type-checks: these type tests
     // (`@ts-expect-error` on wrong element attributes, capability keys, …) only
     // mean something inside a compiler program, so the Host aggregate holds them.

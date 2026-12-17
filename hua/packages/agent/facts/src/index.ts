@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, ContextSnapshotSection, MessageSourceMap, UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-token-meter'
@@ -110,9 +110,9 @@ export class HuaFactsService extends Service implements HuaFacts {
     })
   }
 
-  /** Install one scoped facts waterfall listener for an Agent. */
-  install(agent: Agent): () => void {
-    return agent.ctx.on(
+  /** Follow the active preset, including blank Session switches. */
+  install(): void {
+    this.ctx.on(
       'agent/pre-step',
       async ({ agent: current, messages, signal, step }, next): Promise<PreStepDecision> => {
         const decision = await next()
@@ -385,25 +385,5 @@ function toReadError(error: unknown): FactsReadError {
 export function apply(ctx: Context, config: Config): void {
   const service = new HuaFactsService(ctx, config)
   ctx.on('session/event', (session, event) => { service.observe(session, event) })
-  const registrations = new Map<Agent, () => void | Promise<void>>()
-  ctx.effect(() => async () => {
-    const disposals = [...registrations.values()]
-    registrations.clear()
-    await Promise.all(disposals.map(dispose => Promise.resolve(dispose())))
-  }, 'hua-facts: Agent pre-step listeners')
-  ctx.inject(['agents'], scoped => {
-    scoped.on('agent/created', ({ agent }) => {
-      const dispose = agent.ctx.effect(() => { return service.install(agent) }, 'hua-facts: Agent pre-step listener')
-      registrations.set(agent, dispose)
-    })
-    scoped.on('agent/disposed', ({ agent }) => {
-      const dispose = registrations.get(agent)
-      registrations.delete(agent)
-      if (dispose) {
-        void Promise.resolve(dispose()).catch((error: unknown) => {
-          ctx.logger('hua-facts').warn('Facts listener disposal failed', { error })
-        })
-      }
-    })
-  })
+  service.install()
 }

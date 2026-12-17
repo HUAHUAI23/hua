@@ -19,3 +19,5 @@ Mount `@hua/facts` after `@hua/canvas` and the token meter. The provider install
 ## Tests
 
 Run the focused tests with `source hua/scripts/engineer-env.sh E4 >/dev/null && pnpm exec vitest run hua/packages/agent/facts/tests/facts.spec.ts`.
+
+预处理监听器由当前 preset 持有。空会话切换 preset 后，下一步只调用新作用域可见的监听器。

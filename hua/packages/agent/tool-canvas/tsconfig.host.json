@@ -11,6 +11,7 @@
     { "path": "../../../../packages/core/agent" },
     { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/core/tools" },
+    { "path": "../../../../packages/core/scope" },
     { "path": "../../../../packages/util/error" },
     { "path": "../../../../packages/util/values" },
     { "path": "../../canvas/canvas" },
