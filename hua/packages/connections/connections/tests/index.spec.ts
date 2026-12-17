@@ -1,8 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
 import * as connections from '../src/index.ts'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { ConnectionSelector } from '../src/index.ts'
+import { ConnectionSelector, ConnectionsRemoteController } from '../src/index.ts'
 import { ConnectionIdSchema, ModelKeySchema } from '@hua/contracts'
+import { openTestDatabase } from '@hua/db'
 
 const model = ModelKeySchema.parse('image/openai/gpt-image-1')
 const request = { kind: 'image', source: 'byok', model } as const
@@ -86,6 +87,23 @@ describe('ConnectionSelector', () => {
   })
 })
 
+it('returns only a provider-generated mask from connection settings', async () => {
+  const ctx = new Context()
+  const entry = connection('009', 'byok', { secretRef: 'HUA_PRIVATE_KEY' })
+  ctx.provide('connections', {
+    list: () => [entry],
+  } as never)
+  ctx.provide('credentials', {
+    describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
+  } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  const [view] = await controller.list()
+  expect(view).toMatchObject({ credentialConfigured: true, maskedSecret: '••••abcd' })
+  expect(view).not.toHaveProperty('secretRef')
+  expect(view).not.toHaveProperty('secret')
+  await ctx.fiber.dispose()
+})
+
 describe('connection health', () => {
   const errorCode = 'HUA_GEN_PROVIDER_RETRYABLE'
 
@@ -105,6 +123,9 @@ describe('connection health', () => {
 
   it('emits only state changes and admits a single probe after each full cooldown', async () => {
     const ctx = new Context()
+    const database = openTestDatabase()
+    ctx.provide('huaDb', database.database)
+    onTestFinished(() => { database.cleanup() })
     onTestFinished(async () => { await ctx.fiber.dispose() })
     const events: connections.ConnectionHealthEvent[] = []
     ctx.on('hua/generation/connection-health', event => { events.push(event) })
@@ -115,6 +136,11 @@ describe('connection health', () => {
     const connectionId = id('001')
     selector.register(connection('001', 'byok', { secretRef: 'TEST_KEY' }))
     selector.register(connection('002', 'cloud'))
+    ctx.connections.setSourceFor('image', 'cloud')
+    expect(database.database.read(db => db.get('SELECT source FROM hua_connection_sources WHERE kind = ?', ['image'])))
+      .toEqual({ source: 'cloud' })
+    expect(database.database.read(db => db.get('SELECT record_json FROM hua_connections WHERE id = ?', [id('001')])))
+      .toMatchObject({ record_json: expect.stringContaining('TEST_KEY') })
     const late = select(request)
     const first = select(request)
     selector.reportFailure(first, errorCode)

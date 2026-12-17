@@ -2566,11 +2566,17 @@ importers:
         specifier: workspace:~
         version: link:../../../../vendor/cordis
       '@deepseek-ai/dsh-credentials':
-        specifier: workspace:~
+        specifier: workspace:^
         version: link:../../../../packages/credentials/credentials
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
@@ -2787,6 +2793,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
@@ -2926,10 +2935,10 @@ importers:
         specifier: workspace:^
         version: link:../../../../packages/util/brand
       '@deepseek-ai/dsh-session':
-        specifier: workspace:~
+        specifier: workspace:^
         version: link:../../../../packages/core/session
       '@deepseek-ai/dsh-typert-protocol':
-        specifier: workspace:~
+        specifier: workspace:^
         version: link:../../../../packages/typert/protocol
       '@hua/db':
         specifier: workspace:~

@@ -69,6 +69,7 @@ export function apply(ctx: Context): void {
   ctx.on('hua/task/settled', task => recordUsage(ctx, {
     callRef: `task:${task.id}:${task.statusVersion}`,
     taskId: task.id,
+    ...(task.origin.initiator.author === 'agent' ? { sessionId: task.origin.initiator.sessionId } : {}),
     ...(task.connectionId === undefined ? {} : { connectionId: brandString<ConnectionId>(task.connectionId) }),
     source: task.source,
     modelKey: task.model,
@@ -117,6 +118,8 @@ export function recordUsage(ctx: Context, input: UsageRecordInput): void {
 
 /** Typert endpoints for usage summaries. */
 export class UsageController extends TypertRemoteService {
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'huaDb']
+
   constructor(ctx: Context) {
     super(ctx, 'huaUsage', { namespace: 'huaUsage' })
   }

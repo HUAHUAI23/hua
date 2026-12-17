@@ -2,6 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import * as PiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { newConnectionId } from '@hua/ids'
+import { openTestDatabase } from '@hua/db'
 import { expect, it, onTestFinished } from 'vitest'
 import * as connections from '../src/index.ts'
 
@@ -15,7 +16,10 @@ function llm(): connections.ConnectionInput {
 
 async function host() {
   const ctx = new Context()
+  const database = openTestDatabase()
+  ctx.provide('huaDb', database.database)
   onTestFinished(async () => { await ctx.fiber.dispose() })
+  onTestFinished(() => { database.cleanup() })
   ctx.provide('credentials', { resolve: async () => ({ source: 'keychain', value: 'mock-key' }) })
   await ctx.plugin(LlmRuntime)
   const plugin = ctx.plugin(connections)

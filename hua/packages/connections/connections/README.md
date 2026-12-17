@@ -52,3 +52,7 @@ Host 同时提供 `piAiProviders` 和 `credentials` 时，选择器将启用的 
 `await ctx.connections.test(id)` 返回 `{ ok, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。测试只检查指定 BYOK 连接能否列出模型，支持上表协议和 `openai-images`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。
 
 只有 `HUA_MODEL_MODE=real` 才会读取钥匙串并发出 GET 请求。请求禁止重定向，模型列表最多读取 4 MiB。测试时限包括钥匙串读取和响应体读取。重复测试同一连接、修改或删除连接以及卸载插件都会取消之前的测试。诊断不回传密钥、地址、响应体或底层异常。
+
+## 设置 Remote API
+
+`connections` Typert namespace 暴露模型目录查询、掩码连接列表、增删改、连通性测试和各能力的 BYOK/cloud 来源选择。BYOK 密钥只由 Host controller 接收并写入 `ctx.credentials`。响应使用 provider 生成的掩码预览，不返回密钥值或 `secretRef`。连接配置与来源选择保存在本地 SQLite，密钥值单独保存在钥匙串。

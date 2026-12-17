@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { newConnectionId } from '@hua/ids'
+import { openTestDatabase } from '@hua/db'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as connections from '../src/index.ts'
 
@@ -7,6 +8,8 @@ const secret = 'test-only-secret'
 
 async function host(format = 'openai-compatible') {
   const ctx = new Context()
+  const database = openTestDatabase()
+  ctx.provide('huaDb', database.database)
   const network = vi.fn<typeof fetch>()
   const resolve = vi.fn(async () => ({ source: 'keychain', value: secret }))
   vi.stubEnv('HUA_MODEL_MODE', 'real')
@@ -16,6 +19,7 @@ async function host(format = 'openai-compatible') {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     await ctx.fiber.dispose()
+    database.cleanup()
   })
   ctx.provide('credentials', { resolve })
   const plugin = ctx.plugin(connections, { testTimeoutMs: 500 })
