@@ -176,10 +176,16 @@ export class FlowStore {
     })
   }
 
-  /** Prevent cancellation from releasing more members while active task requests are being cancelled. */
-  cancelQueued(id: FlowRunId): boolean {
+  cancellationRequested(id: FlowRunId): boolean {
+    return storage(() => this.database.read(db =>
+      db.get('SELECT cancel_requested FROM flow_runs WHERE id = ?', [id])?.cancel_requested === 1))
+  }
+
+  /** Persist intent even when every member is already active. Returns whether queued members changed. */
+  requestCancellation(id: FlowRunId): boolean {
     const now = Date.now()
     return this.write(db => {
+      db.run("UPDATE flow_runs SET cancel_requested = 1 WHERE id = ? AND status = 'running'", [id])
       const result = db.run(`UPDATE flow_node_states SET status = 'cancelled', updated_at = ?, settled_at = ?
         WHERE run_id = ? AND status = 'queued'`, [now, now, id])
       if (!result.changes) return false

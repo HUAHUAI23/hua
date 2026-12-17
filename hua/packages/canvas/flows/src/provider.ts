@@ -4,8 +4,8 @@ import type { CanvasOrigin, CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
-import type { GenTask, GenTasks } from '@hua/gen-tasks'
-import type { CanvasId, NodeId } from '@hua/ids'
+import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
+import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
 import { checkSelection, effectiveOutput, resolveNodeMediaInputs } from './media.ts'
 import { planGroup } from './graph.ts'
@@ -154,6 +154,39 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     }
   }
 
+  // Once a submission has been sent, TSK needs its receipt before it can cancel.
+  const awaitingReceipt = new Set<GenTaskId>()
+
+  async function cancelTask(id: GenTaskId): Promise<void> {
+    const before = ctx.genTasks.get(id)
+    try {
+      await ctx.genTasks.cancel(id)
+    } catch (error) {
+      if (!(error instanceof GenTaskError && error.code === 'HUA_TASK_STATE_CONFLICT')) throw error
+      const current = ctx.genTasks.get(id)
+      if (!current) throw error
+      if (current.status === 'submitting') {
+        awaitingReceipt.add(id)
+        return
+      }
+      if (current.status === 'running' || current.status === 'downloading' || current.status === 'queued') {
+        if (current.status === before?.status) throw error
+        await ctx.genTasks.cancel(id)
+      }
+    }
+  }
+
+  function reportCancellationFailure(id: GenTaskId | FlowRunId): void {
+    ctx.logger('hua-flows').warn('流程取消未确认，请检查任务状态并重试', { id })
+  }
+
+  ctx.on('hua/task/updated', task => {
+    if (task.status === 'submitting' || !awaitingReceipt.delete(task.id)) return
+    if (task.status === 'running' || task.status === 'downloading') {
+      void cancelTask(task.id).catch(() => { reportCancellationFailure(task.id) })
+    }
+  })
+
   const flows: Flows = {
     run(canvasId, target, origin) {
       const snapshot = ctx.canvas.read(canvasId)
@@ -176,13 +209,13 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       if (store.status(id).status !== 'running') return
       const pending = cancelling.get(id)
       if (pending) return pending
-      const cancelled = store.cancelQueued(id)
+      const cancelled = store.requestCancellation(id)
       // The microtask gives an in-progress synchronous submission time to bind its task ID.
       const cancellation = Promise.resolve().then(async () => {
         const active = store.status(id).nodes.filter(node => node.status === 'running')
         await Promise.all(active.map(async node => {
           if (!node.genTaskId) throw new FlowError('HUA_FLOW_STORAGE_FAILED')
-          await ctx.genTasks.cancel(node.genTaskId)
+          await cancelTask(node.genTaskId)
         }))
       }).finally(() => { cancelling.delete(id) })
       cancelling.set(id, cancellation)
@@ -224,6 +257,10 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         origin: taskOrigin(run.canvasId, nodeId, run.origin),
       }).find(item => item.idempotencyKey === `${run.id}:${nodeId}`)
       if (!genTaskId && !task) {
+        if (store.cancellationRequested(run.id)) {
+          finish(run, nodeId, 'cancelled')
+          continue
+        }
         // The same key also protects against an existing task outside the list window.
         submit(run, nodeId)
         continue
@@ -238,6 +275,10 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       }
       settle(run, { ...member, genTaskId: task.id }, task)
     }
-    pump(run.id)
+    if (store.cancellationRequested(run.id)) {
+      void flows.cancel(run.id).catch(() => { reportCancellationFailure(run.id) })
+    } else {
+      pump(run.id)
+    }
   }
 }
