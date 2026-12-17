@@ -16,6 +16,7 @@ export const storyAssetsKeys = {
   all: ['hua', 'story-assets'] as const,
   scopes: () => ['hua', 'story-assets', 'scopes'] as const,
   scopeLists: (scope: AssetScope) => ['hua', 'story-assets', 'list', scope.kind, scope.id] as const,
+  reservedRefs: (scope: AssetScope) => ['hua', 'story-assets', 'reserved-refs', scope.kind, scope.id] as const,
   list: (scope: AssetScope, type?: AssetType) =>
     ['hua', 'story-assets', 'list', scope.kind, scope.id, type ?? 'all'] as const,
   detail: (id: AssetId) => ['hua', 'story-assets', 'detail', id] as const,
@@ -27,6 +28,8 @@ export interface StoryAssetsActions {
   readonly listCanvases: () => Promise<readonly CanvasMeta[]>
   /** Fetch live asset summaries for a scope. */
   readonly listAssets: (scope: AssetScope, filter?: AssetFilter) => Promise<readonly AssetView[]>
+  /** Fetch all reserved ref keys in a scope, including soft-deleted tombstones. */
+  readonly listReservedRefs?: (scope: AssetScope) => Promise<readonly string[]>
   /** Create or update an asset in a scope. */
   readonly upsertAsset: (scope: AssetScope, input: AssetInput) => Promise<AssetView>
   /** Soft-delete an asset and its children. */
@@ -60,6 +63,7 @@ export function createStoryAssetsQueryClient(): QueryClient {
  */
 export function invalidateStoryAssetsChange(queryClient: QueryClient, change: StoryAssetsChange): void {
   void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.scopeLists(change.scope) })
+  void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.reservedRefs(change.scope) })
   if (change.kind === 'scope') {
     void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.scopes() })
     return
@@ -99,6 +103,23 @@ export function useStoryAssetsQuery(actions: StoryAssetsActions, scope: AssetSco
       return actions.listAssets(scope)
     },
     enabled: scope !== null,
+  })
+}
+
+/**
+ * Query all reserved `@ref` keys in the active scope, including soft-deleted tombstones.
+ * @param actions - Injected remote actions.
+ * @param scope - Active canvas or project scope, or `null` when none exists.
+ * @returns TanStack Query result with reserved reference keys.
+ */
+export function useReservedAssetRefsQuery(actions: StoryAssetsActions, scope: AssetScope | null) {
+  return useQuery({
+    queryKey: scope ? storyAssetsKeys.reservedRefs(scope) : [...storyAssetsKeys.all, 'reserved-refs', 'none'],
+    queryFn: () => {
+      if (!scope || !actions.listReservedRefs) return Promise.resolve<readonly string[]>([])
+      return actions.listReservedRefs(scope)
+    },
+    enabled: scope !== null && actions.listReservedRefs !== undefined,
   })
 }
 

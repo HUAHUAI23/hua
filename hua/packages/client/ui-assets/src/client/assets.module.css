@@ -620,6 +620,24 @@
   color: var(--dsw-alias-label-caption);
 }
 
+.conflictBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-error-border, var(--dsw-alias-border-l3));
+  background: var(--dsw-alias-bg-l2);
+}
+
+.conflictText {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dsw-alias-error-text, var(--dsw-alias-label-primary));
+}
+
 .dialogFooter {
   display: flex;
   align-items: center;

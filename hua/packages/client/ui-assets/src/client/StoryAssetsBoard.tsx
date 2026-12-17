@@ -8,6 +8,7 @@ import { DeleteAssetDialog } from './DeleteAssetDialog.tsx'
 import {
   useCanvasScopesQuery,
   useDeleteStoryAssetMutation,
+  useReservedAssetRefsQuery,
   useStoryAssetsQuery,
   useUpsertStoryAssetMutation,
   type StoryAssetsActions,
@@ -75,26 +76,32 @@ function StoryAssetsBoardContent({
   }, [canvases, explicitScope, selectedCanvasId])
 
   const assetsQuery = useStoryAssetsQuery(actions, activeScope)
+  const reservedRefsQuery = useReservedAssetRefsQuery(actions, activeScope)
   const upsertMutation = useUpsertStoryAssetMutation(actions, activeScope)
   const deleteMutation = useDeleteStoryAssetMutation(actions)
 
   const assets = assetsQuery.data ?? []
+  const reservedRefs = reservedRefsQuery.data ?? []
   const counts = useMemo(() => countAssetsByType(assets), [assets])
   const filteredAssets = useMemo(
     () => filterStoryAssets(assets, typeFilter, search),
     [assets, search, typeFilter],
   )
-  const takenRefKeys = useMemo(() => new Set(assets.map(asset => asset.refKey)), [assets])
+  const takenRefKeys = useMemo(() => {
+    const keys = new Set<string>(reservedRefs)
+    for (const asset of assets) keys.add(asset.refKey)
+    return keys
+  }, [assets, reservedRefs])
 
   const openCreate = (): void => {
     upsertMutation.reset()
     setFormState({ open: true, asset: null })
   }
 
-  const openEdit = (asset: AssetView): void => {
+  const openEdit = useCallback((asset: AssetView): void => {
     upsertMutation.reset()
     setFormState({ open: true, asset })
-  }
+  }, [upsertMutation])
 
   const openDelete = (asset: AssetView): void => {
     deleteMutation.reset()
@@ -329,7 +336,10 @@ function StoryAssetsBoardContent({
         <AssetFormModal
           asset={formState.asset}
           error={upsertMutation.error}
+          existingAssets={assets}
+          key={formState.asset?.id ?? 'create'}
           onClose={closeForm}
+          onEditExisting={openEdit}
           onSubmit={handleFormSubmit}
           submitting={upsertMutation.isPending}
           t={t}

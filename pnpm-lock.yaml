@@ -2069,6 +2069,12 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

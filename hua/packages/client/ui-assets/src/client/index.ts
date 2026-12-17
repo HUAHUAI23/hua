@@ -26,6 +26,7 @@ export {
   storyAssetsKeys,
   useCanvasScopesQuery,
   useDeleteStoryAssetMutation,
+  useReservedAssetRefsQuery,
   useStoryAssetsQuery,
   useUpsertStoryAssetMutation,
   type StoryAssetsActions,
@@ -35,7 +36,9 @@ export {
   assetTypeLocaleKey,
   countAssetsByType,
   filterStoryAssets,
+  findDuplicateStoryAsset,
   mapAssetErrorKey,
+  normalizeAssetNameKey,
   previewAssetRefKey,
 } from './ref-preview.ts'
 export { StoryAssetsBoard, type StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
@@ -87,9 +90,32 @@ function registerAssets(ctx: Context): void {
     void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all })
   })
 
+  ctx.effect(() => {
+    const controller = new AbortController()
+    const stream = ctx.remote.$stream({
+      name: 'storyAssets',
+      open: signal => ctx.remote.storyAssets.watch(signal),
+      ended: () => new Error('Story assets stream ended'),
+    })
+    void (async () => {
+      for await (const frame of stream) {
+        if (controller.signal.aborted) return
+        ctx.emit('hua/story-assets/changed', frame.value)
+        frame.accept()
+      }
+    })().catch((_error: unknown) => {
+      // Stream ends on disconnect or unmount; connection/reset refreshes on reconnect.
+    })
+    return () => {
+      controller.abort()
+      void stream.dispose()
+    }
+  }, 'hua-ui-assets: host changes')
+
   const actions: StoryAssetsActions = {
     listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
     listAssets: (scope, filter) => ctx.remote.storyAssets.list(scope, filter).then(unwrap),
+    listReservedRefs: (scope) => ctx.remote.storyAssets.reservedRefs(scope).then(unwrap),
     upsertAsset: (scope, input) => ctx.remote.storyAssets.upsert(scope, input).then(unwrap),
     deleteAsset: (id) => ctx.remote.storyAssets.delete(id).then(unwrap),
     emitChanged: (change) => { ctx.emit('hua/story-assets/changed', change) },

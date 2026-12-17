@@ -2,7 +2,13 @@
 import { useEffect, useId, useMemo, useState, type SubmitEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AssetInput, AssetType, AssetView } from '@hua/story-assets/types'
-import { ASSET_TYPES, assetTypeLocaleKey, mapAssetErrorKey, previewAssetRefKey } from './ref-preview.ts'
+import {
+  ASSET_TYPES,
+  assetTypeLocaleKey,
+  findDuplicateStoryAsset,
+  mapAssetErrorKey,
+  previewAssetRefKey,
+} from './ref-preview.ts'
 import css from './assets.module.css'
 
 type Translate = PropsLocale<'huaAssets'>['t']
@@ -11,7 +17,9 @@ type Translate = PropsLocale<'huaAssets'>['t']
 export interface AssetFormModalProps {
   /** Existing asset when editing, or `null` when creating a new asset. */
   readonly asset: AssetView | null
-  /** Existing `refKey` values in the active scope for accurate collision previews. */
+  /** Live assets in the active scope used to block silent duplicate-name overwrites. */
+  readonly existingAssets: readonly AssetView[]
+  /** Existing `refKey` values (including soft-deleted tombstones) in the active scope for accurate collision previews. */
   readonly takenRefKeys: ReadonlySet<string>
   /** Whether the save mutation is currently in flight. */
   readonly submitting: boolean
@@ -21,6 +29,8 @@ export interface AssetFormModalProps {
   readonly t: Translate
   /** Submit validated create/edit fields. */
   readonly onSubmit: (input: AssetInput) => void
+  /** Switch from create mode to editing the colliding existing asset. */
+  readonly onEditExisting?: (existing: AssetView) => void
   /** Dismiss the dialog. */
   readonly onClose: () => void
 }
@@ -32,11 +42,13 @@ export interface AssetFormModalProps {
  */
 export function AssetFormModal({
   asset,
+  existingAssets,
   takenRefKeys,
   submitting,
   error,
   t,
   onSubmit,
+  onEditExisting,
   onClose,
 }: AssetFormModalProps) {
   const isEdit = asset !== null
@@ -58,13 +70,19 @@ export function AssetFormModal({
     return () => { window.removeEventListener('keydown', onKeyDown) }
   }, [onClose, submitting])
 
+  const duplicateAsset = useMemo(
+    () => findDuplicateStoryAsset(existingAssets, type, name, asset?.id),
+    [asset?.id, existingAssets, name, type],
+  )
+
   const previewRef = useMemo(() => {
     if (isEdit) return asset.refKey
+    if (duplicateAsset) return null
     return previewAssetRefKey(type, name, takenRefKeys)
-  }, [asset, isEdit, name, takenRefKeys, type])
+  }, [asset, duplicateAsset, isEdit, name, takenRefKeys, type])
 
   const trimmedName = name.trim()
-  const canSubmit = trimmedName.length > 0 && !submitting
+  const canSubmit = trimmedName.length > 0 && duplicateAsset === undefined && !submitting
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
@@ -145,6 +163,27 @@ export function AssetFormModal({
               type="text"
               value={name}
             />
+            {duplicateAsset ? (
+              <div className={css.conflictBox} data-testid="hua-assets-duplicate-conflict" role="alert">
+                <p className={css.conflictText}>
+                  {t('duplicateNameConflict', {
+                    type: t(assetTypeLocaleKey(duplicateAsset.type)),
+                    name: duplicateAsset.name,
+                    refKey: duplicateAsset.refKey,
+                  })}
+                </p>
+                {!isEdit && onEditExisting ? (
+                  <button
+                    className={css.secondaryButton}
+                    disabled={submitting}
+                    onClick={() => { onEditExisting(duplicateAsset) }}
+                    type="button"
+                  >
+                    {t('editExistingAsset')}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className={css.field}>

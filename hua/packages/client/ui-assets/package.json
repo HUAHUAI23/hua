@@ -38,6 +38,8 @@
     "@deepseek-ai/dsh-client-ui-sidebar": "workspace:^",
     "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
+    "@hua/db": "workspace:~",
+    "@hua/media-store": "workspace:~",
     "@testing-library/react": "^16.3.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

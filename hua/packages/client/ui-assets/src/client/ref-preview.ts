@@ -1,5 +1,5 @@
-/** Pure presentation helpers for story assets: stable @ref preview, filtering, and error mapping. */
-import type { AssetErrorCode, AssetType, AssetView } from '@hua/story-assets/types'
+/** Pure presentation helpers for story assets: stable @ref preview, duplicate detection, filtering, and error mapping. */
+import type { AssetErrorCode, AssetId, AssetType, AssetView } from '@hua/story-assets/types'
 import type { AssetsLocaleKey } from './locales.ts'
 
 /** Ordered asset categories rendered in filters and creation controls. */
@@ -40,6 +40,37 @@ export function previewAssetRefKey(
     candidate = `${base}-${suffix}`
   }
   return candidate
+}
+
+/**
+ * Normalize an asset name with the Host's NFKC + trim + locale-independent lowercase rule.
+ * @param name - Raw user input or stored asset name.
+ * @returns Canonical key for duplicate-name comparison.
+ */
+export function normalizeAssetNameKey(name: string): string {
+  return name.normalize('NFKC').trim().toLocaleLowerCase('und')
+}
+
+/**
+ * Find an existing live asset in the same scope with the same type and normalized name.
+ * @param assets - Live assets in the active scope.
+ * @param type - Candidate asset category.
+ * @param name - Candidate asset name.
+ * @param excludeId - Asset ID to ignore when editing an existing record.
+ * @returns Matching live asset, or `undefined` when no duplicate exists.
+ */
+export function findDuplicateStoryAsset(
+  assets: readonly AssetView[],
+  type: AssetType,
+  name: string,
+  excludeId?: AssetId,
+): AssetView | undefined {
+  const key = normalizeAssetNameKey(name)
+  if (!key) return undefined
+  return assets.find(asset =>
+    asset.id !== excludeId
+    && asset.type === type
+    && normalizeAssetNameKey(asset.name) === key)
 }
 
 /**
