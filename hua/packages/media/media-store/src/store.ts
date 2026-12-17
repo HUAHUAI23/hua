@@ -21,9 +21,14 @@ export class Store extends References implements MediaStoreHost {
   #imports = 0
   readonly #pending = new Map<string, Promise<void>>()
   constructor(database: HuaDb, readonly home: string, readonly config: Config,
-    public ffmpeg?: FfmpegProbe, private readonly imported?: (object: MediaObject) => void,
-    private readonly restored?: (id: MediaObjectId) => void) {
+    public ffmpeg?: FfmpegProbe, private imported?: (object: MediaObject) => void,
+    private restored?: (id: MediaObjectId) => void) {
     super(database)
+  }
+
+  stopNotifications() {
+    this.imported = undefined
+    this.restored = undefined
   }
 
   idle() {
@@ -161,7 +166,16 @@ export class Store extends References implements MediaStoreHost {
         ON o.entity_id=m.id AND o.rev=m.rev WHERE o.entity_type='media_object' AND m.id=?`, [id])
       const key = entry?.id
       if (typeof key === 'string') queueMicrotask(() => {
-        if (this.database.read(db => db.get('SELECT 1 FROM cloud_outbox WHERE id=?', [key]))) this.restored?.(id)
+        if (!this.restored) return
+        let committed
+        try {
+          committed = this.database.read(db => db.get('SELECT 1 FROM cloud_outbox WHERE id=?', [key]))
+        } catch (error) {
+          // The database owner can close SQLite between COMMIT and this microtask.
+          if (errno(error, 'ERR_INVALID_STATE')) return
+          throw error
+        }
+        if (committed) this.restored(id)
       })
     }
     return result.object

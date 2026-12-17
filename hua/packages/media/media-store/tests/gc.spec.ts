@@ -85,6 +85,17 @@ it('starts the grace window at last release and restores the tombstone and owner
   expect(row()?.status).toBe('ready')
 })
 
+it.each(['database', 'notifications'])('skips pending restore events after closing %s', async target => {
+  const { id, store, database, gc, restored, advance } = await fixture()
+  advance(7 * day)
+  await gc.batch()
+  database.transaction(db => store.restore(id, canvas, db))
+  if (target === 'database') database.close()
+  else store.stopNotifications()
+  await Promise.resolve()
+  expect(restored).not.toHaveBeenCalled()
+})
+
 it('waits for the delete revision to leave the outbox, then releases the digest after unlink', async () => {
   const { id, sha256, store, file, path, gc, events, row, advance, acknowledge } = await fixture()
   const deletedAt = advance(7 * day)

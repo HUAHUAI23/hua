@@ -74,6 +74,7 @@ export async function apply(ctx: Context, config: Config) {
   const store = new Store(ctx.huaDb, home, config, undefined, ({ id, sha256, bytes, mime, purpose }) => {
     ctx.emit('hua/media/imported', { id, sha256, bytes, mime, purpose })
   }, id => { ctx.emit('hua/media/restored', id) })
+  ctx.effect(() => () => { store.stopNotifications() }, 'media store notifications')
   const logger = ctx.logger(name)
   const gc = new MediaGc(store, {
     trashed(id, time) { ctx.emit('hua/media/trashed', id, time) },
