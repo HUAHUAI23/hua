@@ -773,6 +773,8 @@
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
       "@hua/credentials-keychain": ["./hua/packages/foundation/credentials-keychain/src"],
       "@hua/db": ["./hua/packages/foundation/db/src"],
+      "@hua/documents/remote": ["./hua/packages/content/documents/lib/typert.remote-client.d.ts"],
+      "@hua/documents/types": ["./hua/packages/content/documents/src/types.ts"],
       "@hua/documents": ["./hua/packages/content/documents/src"],
       "@hua/facts": ["./hua/packages/agent/facts/src"],
       "@hua/ffmpeg": ["./hua/packages/media/ffmpeg/src"],

@@ -104,6 +104,9 @@
     - id: hua-agent-kit
       name: '@hua/agent-kit'
 
+    - id: hua-documents
+      name: '@hua/documents'
+
     - id: hua-knowledge
       name: '@hua/knowledge'
 

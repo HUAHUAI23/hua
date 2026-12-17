@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { Config, HuaDatabase, openTestDatabase, type HuaDb, type SqliteSession, type SyncableRow } from '@hua/db'
 import * as documents from '@hua/documents'
 import { newDocumentId, newDocumentVersionId } from '@hua/documents'
@@ -183,4 +184,14 @@ it('reads document history metadata without selecting version content', async ()
   expect(selectedRows).toHaveLength(3)
   expect(selectedRows.every(row => !Object.hasOwn(row, 'content'))).toBe(true)
   await plugin.dispose()
+})
+
+it('publishes document operations together under the documents namespace', async () => {
+  const { ctx } = await fixture()
+  const controller = ctx.documents
+  expect(controller).toBeInstanceOf(documents.DocumentsController)
+  expect(controller).toMatchObject({ typertRemote: { namespace: 'documents' } })
+  expect(remoteMethods(controller).map(method => method.exportName ?? method.method).sort()).toEqual([
+    'create', 'history', 'list', 'read', 'restoreVersion', 'save', 'staleness',
+  ])
 })

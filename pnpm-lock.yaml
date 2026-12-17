@@ -1450,6 +1450,9 @@ importers:
       '@hua/db':
         specifier: workspace:^
         version: link:../../packages/foundation/db
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../packages/content/documents
       '@hua/ffmpeg':
         specifier: workspace:^
         version: link:../../packages/media/ffmpeg
@@ -2529,12 +2532,18 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

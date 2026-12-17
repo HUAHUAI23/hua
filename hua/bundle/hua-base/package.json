@@ -35,6 +35,7 @@
     "@hua/ui-brand": "workspace:~",
     "@hua/prompt-presets": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/documents": "workspace:~",
     "@hua/knowledge": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
     "@hua/tool-assets": "workspace:~",
