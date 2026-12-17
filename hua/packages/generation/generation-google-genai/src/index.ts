@@ -19,7 +19,7 @@ export function apply(ctx: Context): void {
     return real ? context : mockContext(context)
   }
 
-  const callers = [
+  const callers: readonly ModelCaller[] = [
     ...createGoogleGenaiImageCallers(),
     ...GOOGLE_GENAI_MODEL_SPECS.filter(spec => spec.kind === 'video').map(spec => new GoogleVeoCaller(spec.key)),
   ]

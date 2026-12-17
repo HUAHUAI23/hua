@@ -95,7 +95,9 @@ it.each([undefined, 'mock'] as const)('replays images and Veo offline with mode 
     await expect(service.submit(task, cloud)).rejects.toMatchObject({ code: 'HUA_GEN_CONNECTION_MISSING' })
     const start = await service.submit(task, context)
     if (task.kind === 'image') {
-      expect(start).toMatchObject({ status: 'succeeded', outputs: [{ url: expect.stringMatching(/^data:image\/png;base64,/) }] })
+      expect.assert(start.status === 'succeeded')
+      expect(start.outputs).toHaveLength(1)
+      expect(start.outputs?.[0]?.url).toMatch(/^data:image\/png;base64,/)
       continue
     }
     expect.assert(start.status === 'running')
