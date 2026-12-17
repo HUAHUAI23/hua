@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -72,7 +73,7 @@ esac
         self.git("commit", "-qm", name)
         return self.git("rev-parse", "HEAD")
 
-    def behind(self):
+    def behind(self, feature="feature"):
         self.git("init", "-qb", "main")
         self.git("config", "user.name", "test")
         self.git("config", "user.email", "test@example.invalid")
@@ -80,8 +81,68 @@ esac
         base = self.commit("base")
         main = self.commit("upstream")
         self.git("switch", "-qc", "topic", base)
-        self.pr.update(mergeStateStatus="BEHIND", headRefOid=self.commit("feature"))
+        self.pr.update(mergeStateStatus="BEHIND", headRefOid=self.commit(feature))
         self.comparison = dict(status="diverged", behind_by=1, base_commit=dict(sha=main))
+
+    def advance_after_sync(self):
+        self.behind()
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
+        head = self.git("rev-parse", "HEAD")
+        self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")])
+        self.git("switch", "-q", "main")
+        self.comparison["base_commit"]["sha"] = self.commit("next")
+        self.git("switch", "-q", "topic")
+        return head
+
+    def test_synced_head_merges_after_main_update_only_with_green_checks(self):
+        head = self.advance_after_sync()
+        self.assertEqual(self.cycle(WAIT_SHA=head), "")
+        self.assertEqual(self.cycle(SUMMARY="failure"), "")
+        self.pr.update(state="OPEN", headRefName="e1/TEST",
+                       statusCheckRollup=[dict(name="ci", conclusion="FAILURE")])
+        issue = dict(number=42, labels={"in-review"}, body="")
+        job = new_task(issue, "E1", "codex", "E2-test")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        with (patch("controller.set_label"), patch("controller.compare_main", return_value=self.comparison),
+              patch("rebase.gh", return_value={"tree": {"sha": tree}})):
+            stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+
+    def test_waiting_for_checks_does_not_extend_sync_beyond_one_day(self):
+        head = self.advance_after_sync()
+        path = record_path(self.pr)
+        record = json.loads(path.read_text())
+        record["synced_at"] = time.time() - 23 * 3600
+        path.write_text(json.dumps(record))
+        self.assertEqual(self.cycle(WAIT_SHA=head), "")
+        waiting = json.loads(path.read_text())
+        self.assertEqual(waiting["synced_at"], record["synced_at"])
+        waiting["synced_at"] = time.time() - 86401
+        path.write_text(json.dumps(waiting))
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
+        self.assertGreater(json.loads(path.read_text())["synced_at"], record["synced_at"])
+
+    def test_new_approval_requires_its_own_sync(self):
+        self.advance_after_sync()
+        self.pr["comments"].extend([dict(body="/changes E2-test", createdAt="4"),
+                                    dict(body="/approve E2-test", createdAt="5")])
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
+
+    def test_merge_tree_conflict_after_sync_routes_to_branch_owner(self):
+        self.advance_after_sync()
+        self.git("switch", "-q", "main")
+        (self.home / "feature").write_text("conflict")
+        self.git("add", "feature")
+        self.git("commit", "-qm", "conflict")
+        self.comparison["base_commit"]["sha"] = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "topic")
+        actions = self.cycle()
+        self.assertIn("pr comment 51", actions)
+        self.assertNotIn("pr update-branch", actions)
+        self.assertNotIn("pr merge", actions)
+        self.assertTrue(needs_rebase(self.pr))
+        self.assertEqual(self.cycle(), "")
 
     def test_only_one_merge_pinned_to_checked_head(self):
         actions = self.cycle(HUA_MERGE_ONLY_PR="")
