@@ -107,12 +107,12 @@ it('removes staged output when normalization is cancelled', async () => {
   const directory = await temporaryDirectory()
   const inputPath = join(directory, 'source.mp4')
   await writeFile(inputPath, 'source')
-  const started = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<boolean>()
   const run = vi.fn<FFmpeg.Ffmpeg['run']>(async (args, options) => {
     const output = args.at(-1)
     if (!output || !options?.signal) throw new Error('Missing output or signal')
     await writeFile(output, 'partial')
-    started.resolve()
+    started.resolve(true)
     return new Promise<string>((_, reject) => {
       options.signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
     })
