@@ -25,8 +25,6 @@ const target = ctx.storyAssets.resolveRef(scope, image.refKey)
 
 Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `StoryAssetsChange` 的 `kind` 和 `scope` 处理变更。`upsert` 表示按 `assetId` 重读资产（含变体和图片编辑），`delete` 表示按 `assetId` 移除资产，`scope` 表示画布 `canvasId` 的作用域发生变化，需刷新该作用域的资产列表。回滚与重复绑定同一图片且主图不变时不通知。
 
-`hua/project/canvas-moved` 的监听器接收 `CanvasScopeMove`，其中 `canvasId` 标识画布，`from` 和 `to` 分别是移动前后的资产作用域。仅当作用域不同时，监听器才对新旧作用域各发一次 `scope` 刷新通知。当前不搬迁数据行。
-
 ## Desktop Remote
 
 `@hua/story-assets/remote` 提供 `storyAssets` 命名空间，`StoryAssetsController` 使用与 Host 相同的服务。列表、详情、变体删除、图片编辑与删除沿用 Host 参数。`reservedRefs(scope)` 返回作用域内所有已保留引用键（含软删除墓碑），供客户端无冲突预览 `@ref`；`watch(signal)` 流式转发 Host 的 `hua/story-assets/changed` 通知，供客户端自动失效缓存。`upsert(scope, input)` 由 Host 指定 `{ author: 'person' }`，`addImage(variantId, input)` 的 `input` 包含 `mediaId` 和可选的 `caption`、`isPrimary`。为便于 JSON 传输，`manifest` 用裸键对象表示索引，`resolveRef` 未命中时返回 `null`。

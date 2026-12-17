@@ -45,7 +45,7 @@
 
 ## 5. 事件、工具与界面
 
-写事务提交后发布 `hua/story-assets/changed`，变体与图片编辑按所属资产通知。预留 `hua/project/canvas-moved` 监听，通知新旧作用域刷新，暂不搬迁共享资产。Desktop 通过 `StoryAssetsController` 调用同一 Host 服务，写入来源由 Host 指定为用户。清单供后续工具和编译器消费，清单正文只呈现短引用和用户填写的内容。
+写事务提交后发布 `hua/story-assets/changed`，变体与图片编辑按所属资产通知。移动画布功能落地时，由发出方模块声明画布移动事件，story-assets 再接入监听。Desktop 通过 `StoryAssetsController` 调用同一 Host 服务，写入来源由 Host 指定为用户。清单供后续工具和编译器消费，清单正文只呈现短引用和用户填写的内容。
 
 ## 6. 失败与恢复
 

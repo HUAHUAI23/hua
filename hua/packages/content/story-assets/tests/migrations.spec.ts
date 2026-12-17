@@ -165,13 +165,6 @@ it('publishes one owner invalidation after commit, suppressing duplicate binding
   expect(changes).toEqual([update, update, update, update, update, { ...update, kind: 'delete' }])
   expect(visible).toEqual([1, 1, 1, 1, 1, 0])
 
-  const move = { canvasId: scope.id, from: scope, to: { kind: 'project', id: newProjectId() } } as const
-  ctx.emit('hua/project/canvas-moved', { ...move, to: scope })
-  ctx.emit('hua/project/canvas-moved', move)
   await plugin.dispose()
-  ctx.emit('hua/project/canvas-moved', move)
-  expect(changes.slice(6)).toEqual([
-    { kind: 'scope', scope, canvasId: scope.id },
-    { kind: 'scope', scope: move.to, canvasId: scope.id },
-  ])
+  expect(changes).toHaveLength(6)
 })

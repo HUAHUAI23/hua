@@ -239,13 +239,6 @@ export type StoryAssetsChange =
   | { readonly kind: 'upsert' | 'delete'; readonly scope: AssetScope; readonly assetId: AssetId }
   | { readonly kind: 'scope'; readonly scope: AssetScope; readonly canvasId: CanvasId }
 
-/** Scopes resolved by the project service before and after a canvas move. */
-export interface CanvasScopeMove {
-  readonly canvasId: CanvasId
-  readonly from: AssetScope
-  readonly to: AssetScope
-}
-
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
@@ -254,12 +247,6 @@ declare module '@deepseek-ai/cordis' {
      * @param change - Which asset or scope consumers should reload.
      */
     'hua/story-assets/changed'(change: StoryAssetsChange): void
-    /**
-     * The project service changed the canvas membership.
-     * @mode emit
-     * @param move - Canvas and its old and new asset scopes.
-     */
-    'hua/project/canvas-moved'(move: CanvasScopeMove): void
   }
 
   interface Context {
