@@ -17,3 +17,7 @@ Host 只向工作台 provider 交付 `PlaybookChains`。工作台使用自己的
 `tests/contract.ts` 导出 `chainsContract(create)`。每例创建独立的服务和写入目标，接入用例提供的注册表、权限、报价、审批与计划插入函数。文档提交后、写入调用返回前同步调用 `onDocumentCommit`。内存实现的接法见 `tests/fake.spec.ts`，持久 provider 可用同一个入口运行这些用例。
 
 即使当前用户有权访问两个域，已有稿件的保存目标与审阅引用的运行也必须属于请求所在域。报价和派发前核对保存目标类型，剧本只能追加到 `script`，分镜只能追加到 `storyboard`。类型不符时报 `HUA_CHAIN_INVALID_INPUT`，不占用幂等键。审阅只接受已成功的编译或看片运行，引用种类必须与原链一致。
+
+## 本机存储
+
+Host 加载 `@hua/chains` 时向 `huaDb` 登记 `chains` 第 1 版迁移。运行、编译计划、逐镜结果和应用回执只保存在本机。提示词覆盖与风格档案由 `@hua/prompt-packs` 和 `@hua/style-profiles` 分别迁移和备份，重置提示词保留墓碑。

@@ -22,12 +22,14 @@
     "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-util-values": "workspace:~",
     "@hua/contracts": "workspace:~",
+    "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/prompt-packs": "workspace:~",
     "@hua/story-assets": "workspace:~",
-    "@hua/style-profiles": "workspace:~"
+    "@hua/style-profiles": "workspace:~",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
