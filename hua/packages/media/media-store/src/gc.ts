@@ -44,7 +44,7 @@ export class MediaGc {
         db.writeSyncable('media_objects', { id, deleted: true })
         return db.get('SELECT deleted_at FROM media_objects WHERE id=?', [id])?.deleted_at
       }
-      db.run("UPDATE media_objects SET status='purging' WHERE id=?", [id])
+      if (row.status === 'trashed') db.run("UPDATE media_objects SET status='purging' WHERE id=?", [id])
       return 'purging'
     })
     if (typeof next === 'number') this.notify.trashed(id, next)
@@ -98,7 +98,7 @@ export class MediaGc {
     const { database, config } = this.store
     // Resume after the last attempt so a persistent filesystem error cannot monopolize a batch.
     const select = (after: string) => database.read(db => db.all(
-      `SELECT m.id ${eligible} AND m.id>? ORDER BY m.id LIMIT ?`, [...this.cutoffs(), after, config.gcBatchSize]))
+      `SELECT m.id,m.status ${eligible} AND m.id>? ORDER BY m.id LIMIT ?`, [...this.cutoffs(), after, config.gcBatchSize]))
     let rows = select(this.#cursor)
     if (!rows.length && this.#cursor) rows = select('')
     for (const row of rows) {
@@ -107,7 +107,8 @@ export class MediaGc {
       const id = MediaObjectIdSchema.parse(row.id)
       this.#cursor = id
       try {
-        this.collect(id)
+        if (row.status === 'purging') this.finish(id)
+        else this.collect(id)
       } catch {
         this.notify.failed(id)
       }

@@ -133,6 +133,16 @@ it('leaves a failed unlink in purging, rejects owners and resumes after a restar
   expect(events.purged).toHaveBeenCalledOnce()
 })
 
+it('retries a committed purge under a single write lock', async () => {
+  const { database, gc, id, sha256, events, path } = await fixture()
+  database.transaction(db => db.run("UPDATE media_objects SET status='purging' WHERE id=?", [id]))
+  const writes = vi.spyOn(database, 'transaction')
+  await gc.batch()
+  expect(writes).toHaveBeenCalledOnce()
+  expect(events.purged).toHaveBeenCalledExactlyOnceWith(id, sha256)
+  expect(existsSync(path)).toBe(false)
+})
+
 it('resumes a crash after unlink and limits both transitions to the configured batch size', async () => {
   const { database, store, file, gc, events, advance } = await fixture(Config({
     gcBatchSize: 1, unreferencedRetentionMs: 10, trashRetentionMs: 20,
