@@ -66,7 +66,7 @@ def new_task(issue, slot, pool, reviewer):
 def next_stage(job, kind, slot, *, rebase_head=None):
     review = kind == "review"
     effort = "high" if review else job["level"]
-    job.update(kind=kind, state="queued", sid=None, reason="", after=0, slot=slot,
+    job.update(kind=kind, state="queued", sid=None, sid_cli=None, reason="", after=0, slot=slot,
                pool=None if review else job["original"], rebase_head=rebase_head,
                effort="low" if rebase_head else effort)
 
@@ -117,7 +117,7 @@ def retry(job, health, error, now, reason):
             return
     if error == "quota":
         health.update(until=now + 1800, probe=True)
-        job.update(pool=None, sid=None)
+        job["pool"] = None
     if error == "rate":
         health["until"] = now + 720
     if job["retries"] >= 2 or (error == "hang" and job.get("hung")):

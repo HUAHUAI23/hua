@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from controller import cycle, failed_checks, reconcile, stage
 from policy import new_task, retry
-from worker import command
+from worker import command, error_kind
 
 
 class Dispatch(unittest.TestCase):
@@ -24,6 +24,7 @@ class Dispatch(unittest.TestCase):
         self.issues = self.enterContext(patch("controller.gh"))
         self.enterContext(patch("controller.recorded_branch", return_value=None))
         self.idle = self.enterContext(patch("controller.idle", return_value=True))
+        self.pull = self.enterContext(patch("controller.pull", return_value=dict(comments=[])))
         self.start = self.enterContext(patch("controller.start"))
         self.enterContext(patch("controller.store"))
         self.enterContext(patch("controller.run"))
@@ -43,8 +44,38 @@ class Dispatch(unittest.TestCase):
             issue = dict(number=number, labels=[dict(name="in-review")], body="")
             issues.append(issue)
             job = new_task(dict(issue, labels=set()), "E2", "codex", "E1-test")
-            job.update(kind="review", slot="E1", pr=number + 10, pool=None, sid="old-session")
+            job.update(kind="review", slot="E1", pr=number + 10, pool=None, sid="old-session", sid_cli="codex")
             self.jobs.return_value.append(job)
+
+    def test_fix_reassigned_to_another_cli_starts_with_latest_review(self):
+        self.issues.return_value = [dict(number=169, labels=[], body="")]
+        job = new_task(dict(number=169, labels=set(), body=""), "E1", "aiproxy", "E2-test")
+        job.update(kind="fix", pr=308, branch="e1/TEST-fix", sid="old", sid_cli="codex", pool="agy")
+        self.jobs.return_value = [job]
+        self.pull.return_value = dict(comments=[dict(body="/changes E2-test old"),
+                                               dict(body="/changes E2-test 修复超时"), dict(body="收到")])
+        (self.root / "pools.conf").write_text("agy 1\n")
+        with patch("controller.run", return_value="Gemini Models 95%"):
+            cycle()
+        launched, name = self.start.call_args.args
+        args = command(dict(launched, id=name, directory="checkout"))
+        self.assertNotIn("--conversation", args)
+        self.assertIsNone(launched["sid"])
+        for text in ("Issue #169", "PR #308", "/changes E2-test 修复超时"):
+            self.assertIn(text, args[2])
+        self.assertNotIn("/changes E2-test old", args[2])
+
+    def test_quota_switch_from_aiproxy_to_codex_keeps_session(self):
+        self.issues.return_value = [dict(number=42, labels=[], body="")]
+        job = new_task(dict(number=42, labels=set(), body=""), "E1", "aiproxy", "E2-test")
+        job.update(sid="thread", sid_cli="codex")
+        retry(job, {}, "quota", 1, "额度耗尽")
+        self.jobs.return_value = [job]
+        cycle()
+        launched, name = self.start.call_args.args
+        args = command(dict(launched, id=name, directory="checkout"))
+        self.assertEqual(args[:3], ["codex", "exec", "resume"])
+        self.assertIn("thread", args)
 
     def test_same_reviewer_runs_in_parallel_away_from_busy_slot(self):
         self.queue_reviews(3)
@@ -173,6 +204,19 @@ class FixSlot(unittest.TestCase):
               patch("controller.pull", return_value=self.pr),
               patch("controller.run", return_value="")):
             reconcile(self.job, self.issue, {self.job["pool"]: {}}, 10)
+
+    def test_missing_conversation_requeues_even_at_retry_limit(self):
+        self.job.update(kind="fix", state="running", retries=2, sid_cli="agy")
+        message = "Error: conversation not found"
+        self.assertEqual(error_kind(message), "")
+        result = dict(code=1, sid="review-session", sid_cli="agy", error=error_kind(message, resuming=True))
+        with (patch("controller.monitor", return_value=result), patch("controller.record"),
+              patch("controller.store"), patch("controller.pull") as pull):
+            reconcile(self.job, self.issue, {"agy": {}}, 10)
+        pull.assert_not_called()
+        self.assertEqual((self.job["state"], self.job["after"], self.job["retries"]), ("queued", 0, 2))
+        self.assertIsNone(self.job["sid"])
+        self.assertIsNone(self.job["sid_cli"])
 
     def test_retry_already_at_pushed_head_returns_to_reviewer(self):
         self.job.update(kind="fix", head="ee13e29a", retries=2)
