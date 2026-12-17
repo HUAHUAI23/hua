@@ -2,7 +2,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import {
-  chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest,
+  chainDefinitions, ChainError, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest,
 } from '@hua/chains'
 import { createFakeDocuments, type DocumentScope } from '@hua/documents'
 import { newCanvasId, uuidv7, type ProjectId } from '@hua/ids'
@@ -214,5 +214,116 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     service.decide(edit(adopted), rewrite.id, 'reject')
     expect(service.handoff(work.id, 1)).toEqual(original)
     expect(onCheckpoint).toHaveBeenCalledTimes(1)
+  })
+
+  it('派发后丢失响应时用原域和原键找回链运行，不重新派发', async () => {
+    const { start, service, step, execute, find, run, chains } = setup()
+    const dispatch = run.getMockImplementation()
+    if (!dispatch) throw new Error('缺少链入口')
+    run.mockImplementationOnce((...args) => {
+      dispatch(...args)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    const lost = start()
+    expect(lost).toMatchObject({ state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
+    expect(lost.chainRunId).toBeUndefined()
+    expect(() => service.estimate(step)).toThrow(error('HUA_PLY_BUSY'))
+    const request = run.mock.calls[0]?.[1]
+    if (!request) throw new Error('未派发')
+    expect(chains.findByKey(other, request.idempotencyKey)).toBeUndefined()
+    find.mockClear()
+    find.mockReturnValueOnce(undefined)
+    expect(service.reconcile(lost.id).state).toBe('unknown')
+    expect(find).toHaveBeenCalledExactlyOnceWith(scope, request.idempotencyKey)
+    await vi.waitFor(() => { expect(service.reconcile(lost.id).state).toBe('awaiting_checkpoint') })
+    expect(service.reconcile(lost.id).chainRunId).toBeDefined()
+    expect(find).toHaveBeenCalledTimes(2)
+    expect(service.run(step, lost.quoteId, lost.requestId).id).toBe(lost.id)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('DOC 提交后丢失采纳回执时只读恢复，核对前禁止取消、改稿和再次应用', async () => {
+    const { service, work, step, ready, documents, onCommit, apply, onCheckpoint, find, execute } = setup()
+    const run = await ready()
+    const write = apply.getMockImplementation()
+    if (!write) throw new Error('缺少采纳入口')
+    const reenter = vi.fn(() => {
+      expect(service.read(work.id).activeRun?.state).toBe('applying')
+      expect(() => service.cancel(run.id)).toThrow(error('HUA_PLY_BUSY'))
+      expect(() => service.decide(step, run.id, 'reject')).toThrow(error('HUA_PLY_BUSY'))
+    })
+    onCommit.mockImplementationOnce(reenter)
+    apply.mockImplementationOnce((...args) => {
+      write(...args)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_OUTCOME_UNKNOWN'))
+    expect(reenter).toHaveReturnedTimes(1)
+    expect(service.read(work.id).activeRun?.state).toBe('unknown')
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_BUSY'))
+    expect(() => service.cancel(run.id)).toThrow(error('HUA_PLY_BUSY'))
+    expect(onCheckpoint).not.toHaveBeenCalled()
+    expect(service.reconcile(run.id).state).toBe('adopted')
+    expect(service.reconcile(run.id).state).toBe('adopted')
+    expect(service.decide(step, run.id, 'adopt').checkpoints).toHaveLength(1)
+    expect(documents.list(scope, { kind: 'script' })).toHaveLength(1)
+    expect(onCheckpoint).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(find).not.toHaveBeenCalled()
+  })
+
+  it('缺少应用回执时成功候选不能证明写入结果，保持未知', async () => {
+    const { service, step, ready, apply, onCheckpoint } = setup()
+    const run = await ready()
+    apply.mockImplementationOnce(() => { throw new Error('private detail') })
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_OUTCOME_UNKNOWN'))
+    const uncertain = service.reconcile(run.id)
+    expect(uncertain.state).toBe('unknown')
+    expect(JSON.stringify(uncertain)).not.toContain('private detail')
+    expect(() => service.decide(step, run.id, 'reject')).toThrow(error('HUA_PLY_BUSY'))
+    expect(onCheckpoint).not.toHaveBeenCalled()
+    expect(apply).toHaveBeenCalledTimes(1)
+  })
+
+  it('上游在待审期间变版时保留候选供拒绝，禁止写入', async () => {
+    const { service, step, ready, documents, source, apply } = setup()
+    const run = await ready()
+    documents.save(source.documentId, '编辑原文', { ...person, expectedVersion: 1 })
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(service.read(step.scriptId).activeRun?.state).toBe('awaiting_checkpoint')
+    service.decide(step, run.id, 'reject')
+    expect(service.estimate(step).materials).toEqual([{ ...source, position: null, version: 2 }])
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('手改只确认绑定的当前稿，原检查点保留，依据旧稿的下一集须重做', async () => {
+    const { service, step, ready, documents, work, onCheckpoint, source } = setup()
+    const one = service.decide(step, (await ready()).id, 'adopt')
+    const first = service.handoff(work.id, 1)
+    const next = { ...edit(one), episode: 2 }
+    const two = service.decide(next, (await ready(next)).id, 'adopt')
+    const second = service.handoff(work.id, 2)
+    expect(documents.read(second.documentId).basisRefs).toEqual([source, first])
+    const rewrite = { ...edit(two), episode: 1 }
+    const pending = await ready(rewrite)
+    const draft = { documentId: first.documentId, version: 2 }
+    documents.save(first.documentId, '第 1 集修改稿', { expectedVersion: 1, ...person })
+    expect(() => service.handoff(work.id, 1)).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(() => service.decide(rewrite, pending.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(() => service.amend(rewrite, draft)).toThrow(error('HUA_PLY_BUSY'))
+    service.decide(rewrite, pending.id, 'reject')
+    expect(() => service.amend(rewrite, second)).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => service.amend(step, draft)).toThrow(error('HUA_PLY_REVISION_CONFLICT'))
+    const amended = service.amend(rewrite, draft)
+    expect(service.amend(rewrite, draft)).toEqual(amended)
+    expect(amended.checkpoints).toMatchObject([
+      { ...first, kind: 'adopt' }, { ...draft, kind: 'amend', parentId: one.checkpoints[0]?.id, seq: 2 },
+    ])
+    expect(service.handoff(work.id, 1)).toEqual(draft)
+    expect(() => service.handoff(work.id, 2)).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(service.read(work.id, next).changes).toContainEqual({ ...first, position: work.focus, currentVersion: 2 })
+    expect(onCheckpoint).toHaveBeenCalledTimes(3)
   })
 }

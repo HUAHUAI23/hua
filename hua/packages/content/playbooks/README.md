@@ -9,3 +9,5 @@
 `createFakePlaybooks` 接收同一个 DOC 服务、`createFakeChains` 的 `chains` 和 `playbooks`（传给 `playbookChains`），以及 Host 绑定的 `canAccess`、`approved` 和 `origin`。每个实例独立保存记录。测试可通过 `onChanged`、`onRun`、`onCheckpoint` 接收通知，使用 `reconcile` 模拟 Host 收到链终态后的回查。内存服务不建表、不启动真实 job，也不持久化记录。
 
 fake 在追加检查点时增加作品修订。请求重放与决定重放先核对已有记录。采纳中或结果不明的运行仍占用活动名额。工作台位置沿用 PLY-0 样本的稳定步骤 ID，分集准备步骤只展开一次。语言使用 CHN 的 `zh-Hans` 或 `en`。材料只传所选原文和上游版本，检查点另存对应位置和父检查点。
+
+`tests/contract.ts` 导出 `playbooksContract(create)`，每例向工厂提供独立的离线 CHN、DOC、访问与审批条件，以及同步事件监听器。持久 provider 可按 `tests/fake.spec.ts` 的方式绑定，覆盖跨域、旧修订、重复派发与决定、响应丢失后的核对、拒绝和手改交接。
