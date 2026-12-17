@@ -390,7 +390,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
         }
       }
       try {
-        await navigator.clipboard?.writeText(prompt)
+        await navigator.clipboard.writeText(prompt)
       } catch (clipboardError) {
         // Clipboard access may be unavailable in headless or non-secure contexts.
         void clipboardError

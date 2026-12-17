@@ -96,7 +96,8 @@ export function VersionHistoryDrawer({
       ? t(mapDocumentErrorKey(targetQuery.error))
       : undefined
 
-  const canRestoreBase = Boolean(actions.restoreVersion) && baseVersion !== currentVersion
+  const hasRestore = typeof actions.restoreVersion === 'function'
+  const canRestoreBase = hasRestore && baseVersion !== currentVersion
 
   const handleRetryDiff = useCallback(() => {
     void baseQuery.refetch()
@@ -194,7 +195,7 @@ export function VersionHistoryDrawer({
                     <span className={styles.historyTimestamp}>{timestamp}</span>
                   </button>
 
-                  {!isCurrent && actions.restoreVersion ? (
+                  {!isCurrent && hasRestore ? (
                     <button
                       type="button"
                       className={styles.secondaryButton}
