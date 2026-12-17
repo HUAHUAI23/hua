@@ -60,7 +60,7 @@ it.each(['aab', 'aaa', 'ab', 'abc'])('checks the two glyph frames and blank fram
   const service = fixture()
   const dir = await mkdtemp(join(tmpdir(), "hua-ffmpeg space,[x]'"))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  service.run.mockResolvedValue(Array.from(labels, (value, i) => '0, ' + i + ', ' + value.repeat(64)).join('\n'))
+  service.run.mockResolvedValue(Array.from(labels, (value, i) => `0, ${i}, ${value.repeat(64)}`).join('\n'))
   const check = checkCaptionFrames(service, dir, signal)
   if (labels === 'abc') await expect(check).resolves.toBeUndefined()
   else await expect(check).rejects.toThrow('Missing or indistinguishable Chinese glyphs')

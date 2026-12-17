@@ -73,7 +73,9 @@ describe.skipIf(process.platform === 'win32')('managed media commands', { timeou
     await expect(check()).rejects.toMatchObject({ code: 'HUA_COMPOSE_UNSUPPORTED', cause: { code: 'ENOENT' } })
     await mkdir(join(root, 'fonts'))
     await writeFile(join(root, 'fonts', 'NotoSansCJK-Regular.ttc'), 'invalid')
-    await expect(check()).rejects.toMatchObject({ code: 'HUA_COMPOSE_UNSUPPORTED', cause: { message: expect.stringContaining('SHA-256') } })
+    const invalidFont = check()
+    await expect(invalidFont).rejects.toHaveProperty('code', 'HUA_COMPOSE_UNSUPPORTED')
+    await expect(invalidFont).rejects.toHaveProperty('cause.message', expect.stringContaining('SHA-256'))
     expect(spawn).not.toHaveBeenCalled()
   })
 
