@@ -110,10 +110,29 @@ export interface GenTaskDependencies {
   readonly startJob: (spec: JobSpec) => JobId
   readonly mediaStore: MediaStoreHost
   readonly emit?: (event: 'hua/task/updated' | 'hua/task/settled', task: GenTask, previousStatus?: GenTaskStatus) => void
+  readonly callFinished?: (event: GenerationCallFinishedEvent) => void
   readonly recovered?: (id: GenTaskId, status: GenTaskStatus) => void
   readonly now?: () => number
   readonly createToken?: () => string
   readonly config?: Partial<Config>
+}
+
+/** A provider start, poll or cancellation completed with safe attribution and optional reference price. */
+export interface GenerationCallFinishedEvent {
+  readonly callRef: string
+  readonly operation: 'start' | 'poll' | 'cancel'
+  readonly sessionId?: SessionId
+  readonly taskId: GenTaskId
+  readonly connectionId: ConnectionId
+  readonly source: ConnectionSource
+  readonly modelKey: string
+  readonly currency?: string
+  readonly metric: string
+  readonly quantity: number
+  readonly costRef?: number
+  readonly latencyMs: number
+  readonly outcome: 'succeeded' | 'failed' | 'cancelled' | 'unknown'
+  readonly createdAt: number
 }
 
 /** Persistent generation task operations implemented by the Host. */
@@ -366,7 +385,14 @@ export class GenTasksService implements GenTasks {
         const route = await Promise.race([this.#route(task.id, attempt), interrupted.promise])
         signal.throwIfAborted()
         cancellation = 'remote'
-        await Promise.race([caller.cancel(providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
+        const startedAt = this.#now()
+        try {
+          await Promise.race([caller.cancel(providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
+          this.#recordCall(task, attempt, 'cancel', startedAt, 'succeeded')
+        } catch (error) {
+          this.#recordCall(task, attempt, 'cancel', startedAt, signal.aborted ? 'cancelled' : 'failed')
+          throw error
+        }
         signal.throwIfAborted()
       }
     } catch (error) {
@@ -605,7 +631,14 @@ export class GenTasksService implements GenTasks {
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
         attempt.submission = 'sent'
-        start = await this.dependencies.submit(validated, route)
+        const startedAt = this.#now()
+        try {
+          start = await this.dependencies.submit(validated, route)
+          this.#recordCall(submitting, attempt, 'start', startedAt, 'succeeded', start.usage, start.status === 'succeeded')
+        } catch (error) {
+          this.#recordCall(submitting, attempt, 'start', startedAt, error instanceof RetryableSubmissionRejection ? 'failed' : 'unknown')
+          throw error
+        }
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
         if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
@@ -717,6 +750,22 @@ export class GenTasksService implements GenTasks {
     await this.#poll(running, attempt, start.providerTaskId, nextPollAt)
   }
 
+  #recordCall(task: GenTask, attempt: Attempt, operation: 'start' | 'poll' | 'cancel', startedAt: number, outcome: GenerationCallFinishedEvent['outcome'], usage?: Readonly<Record<string, number>>, billable = false): void {
+    const measured = providerMeasurement(usage)
+    const costRef = billable ? task.estimate.amount : undefined
+    const initiator = task.origin.initiator
+    const event: GenerationCallFinishedEvent = {
+      callRef: `generation:${task.id}:${task.attempt}:${operation}:${randomUUID()}`, operation,
+      ...(initiator.author === 'agent' ? { sessionId: initiator.sessionId } : {}),
+      taskId: task.id, connectionId: attempt.connection.id, source: task.source, modelKey: task.model,
+      ...(billable && costRef !== undefined ? { currency: task.estimate.currency, costRef } : {}),
+      metric: measured.metric, quantity: measured.quantity, latencyMs: Math.max(0, this.#now() - startedAt), outcome, createdAt: this.#now(),
+    }
+    try { this.dependencies.callFinished?.(event) } catch (error) {
+      process.emitWarning(safeError(error), { code: 'HUA_TASK_USAGE_RECORD_FAILED' })
+    }
+  }
+
   async #route(id: GenTaskId, attempt: Attempt): Promise<ConnectionRoute> {
     const { signal } = attempt.controller
     signal.throwIfAborted()
@@ -764,7 +813,14 @@ export class GenTasksService implements GenTasks {
         }
         const caller = this.dependencies.resolveCaller(route.format, attempt.validated.model)
         if (!caller.poll) throw new GenerationError('Polling unsupported', 'HUA_GEN_UNSUPPORTED')
-        poll = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
+        const startedAt = this.#now()
+        try {
+          poll = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
+          this.#recordCall(task, attempt, 'poll', startedAt, poll.status === 'failed' ? 'failed' : 'succeeded', poll.usage, poll.status === 'succeeded')
+        } catch (error) {
+          this.#recordCall(task, attempt, 'poll', startedAt, 'unknown')
+          throw error
+        }
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
         if (this.#now() >= task.deadlineAt) {
@@ -1009,6 +1065,12 @@ declare module '@deepseek-ai/cordis' {
      * @param previousStatus Prior state, if any.
      */
     'hua/task/settled'(task: GenTask, previousStatus?: GenTaskStatus): void
+    /**
+     * A provider start, poll, or cancellation call completed.
+     * @mode emit
+     * @param event Safe operation usage attribution.
+     */
+    'hua/generation/call-finished'(event: GenerationCallFinishedEvent): void
   }
 }
 
@@ -1032,9 +1094,21 @@ export function apply(ctx: Context, config: Config): void {
     mediaStore: ctx.mediaStore,
     recovered: (id, status) => { ctx.emit('hua/task/recovered', id, status) },
     emit: (event, task, previous) => { ctx.emit(event, task, previous) },
+    callFinished: event => { ctx.emit('hua/generation/call-finished', event) },
   })
   ctx.effect(() => () => { service.dispose() }, 'hua-gen-tasks.lifecycle')
   ctx.provide('genTasks', service)
+}
+
+function providerMeasurement(usage?: Readonly<Record<string, number>>): { metric: string; quantity: number } {
+  const safe = Object.fromEntries(Object.entries(usage ?? {}).filter((entry): entry is [string, number] => Number.isFinite(entry[1]) && entry[1] >= 0))
+  const images = safe.images ?? safe.generated_images
+  if (images !== undefined) return { metric: 'image', quantity: images }
+  const duration = safe.durationSeconds ?? safe.duration_seconds
+  if (duration !== undefined) return { metric: 'duration_second', quantity: duration }
+  const tokens = safe.total_tokens ?? safe.token_count ?? (safe.input_tokens !== undefined || safe.output_tokens !== undefined ? (safe.input_tokens ?? 0) + (safe.output_tokens ?? 0) : undefined)
+  if (tokens !== undefined) return { metric: 'token', quantity: tokens }
+  return { metric: 'call', quantity: 1 }
 }
 
 function readTask(db: SqliteSession, id: string): GenTask | undefined {

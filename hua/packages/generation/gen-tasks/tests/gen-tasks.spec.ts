@@ -97,6 +97,32 @@ describe('@hua/gen-tasks', () => {
     return { jobs, service, updateProgress }
   }
 
+  it('records only real provider calls and attaches the estimate to the successful result', async () => {
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const { deps, media } = await fixture(async () => ({ status: 'succeeded', outputs: [{ mediaObjectId: media.id }], usage: { images: 2 } }))
+    const tracked = new GenTasksService({ ...deps, callFinished })
+    const task = tracked.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'usage-success' })
+    await vi.waitFor(() => { expect(tracked.get(task.id)?.status).toBe('succeeded') })
+    expect(callFinished).toHaveBeenCalledOnce()
+    expect(callFinished.mock.calls[0]?.[0]).toMatchObject({
+      taskId: task.id, operation: 'start', connectionId, source: 'byok', modelKey: model, currency: 'USD', metric: 'image', quantity: 2,
+      costRef: 1, outcome: 'succeeded',
+    })
+    tracked.dispose()
+  })
+
+  it('does not record a task cancelled before provider submission', async () => {
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const { deps } = await fixture()
+    const service = new GenTasksService({ ...deps, callFinished })
+    const task = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'usage-cancelled-unsent' })
+    await service.cancel(task.id)
+    await Promise.resolve()
+    expect(service.get(task.id)).toMatchObject({ status: 'cancelled', attempt: 0 })
+    expect(callFinished).not.toHaveBeenCalled()
+    service.dispose()
+  })
+
   it('isolates job and idempotency lookups by initiator and retires the old job on retry', async () => {
     const { deps, env } = await fixture()
     const { jobs, service } = withJobs(deps)
@@ -534,8 +560,9 @@ describe('@hua/gen-tasks', () => {
       .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
     const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockResolvedValue()
     const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
     const { service, id, env } = await remote({ cancel, poll }, {
-      selectConnection, resolveRoute, submit,
+      selectConnection, resolveRoute, submit, callFinished,
       reportConnectionFailure: selection => { selections.push(String(selection.id)) },
       reportConnectionSuccess: selection => { selections.push(`success:${String(selection.id)}`) },
       listConnections: () => [binding, second],
@@ -556,6 +583,11 @@ describe('@hua/gen-tasks', () => {
     expect(cancel.mock.calls[0]?.[1]).toMatchObject({ connectionId: second.id })
     expect(routeIds.slice(2).every(value => value === String(second.id))).toBe(true)
     expect(service.get(id)?.connectionId).toBe(second.id)
+    expect(callFinished.mock.calls.map(([event]) => [event.operation, event.metric, event.outcome, event.connectionId])).toEqual([
+      ['start', 'call', 'failed', binding.id], ['start', 'call', 'succeeded', second.id], ['poll', 'call', 'succeeded', second.id], ['cancel', 'call', 'succeeded', second.id],
+    ])
+    expect(callFinished.mock.calls.every(([event]) => event.taskId === id && event.latencyMs >= 0)).toBe(true)
+    expect(callFinished.mock.calls.filter(([event]) => event.costRef !== undefined)).toHaveLength(0)
   })
 
   it.each([

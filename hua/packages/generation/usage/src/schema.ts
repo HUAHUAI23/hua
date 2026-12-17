@@ -27,6 +27,6 @@ export const USAGE_MIGRATIONS: readonly ModuleMigration[] = [{
 }, {
   version: 2,
   up(db) {
-    db.exec('ALTER TABLE usage_records ADD COLUMN currency TEXT')
+    db.exec('ALTER TABLE usage_records ADD COLUMN currency TEXT; ALTER TABLE usage_records ADD COLUMN operation TEXT')
   },
 }]

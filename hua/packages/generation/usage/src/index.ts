@@ -13,6 +13,7 @@ import { USAGE_MIGRATIONS } from './schema.ts'
 /** A completed external call with provider attribution and optional billing reference. */
 export interface UsageRecordInput {
   readonly callRef: string
+  readonly operation?: 'start' | 'poll' | 'cancel' | 'llm'
   readonly sessionId?: SessionId
   readonly taskId?: GenTaskId
   readonly connectionId?: ConnectionId
@@ -81,7 +82,7 @@ function recordLlmUsage(ctx: Context, sessionId: SessionId, event: SessionEvent)
   const starts = event.data.stream.map(record => record.type === 'chunk' ? record.time : record.time0)
   const startedAt = starts.length ? Math.min(...starts) : event.time
   recordUsage(ctx, {
-    callRef: `session:${sessionId}:event:${event.seq}`,
+    callRef: `session:${sessionId}:event:${event.seq}`, operation: 'llm',
     sessionId,
     source: source.provider.startsWith('cloud/') ? 'cloud' : 'byok',
     modelKey: `${source.provider}/${source.model}`,
@@ -97,10 +98,10 @@ function recordLlmUsage(ctx: Context, sessionId: SessionId, event: SessionEvent)
 export function recordUsage(ctx: Context, input: UsageRecordInput): void {
   const createdAt = input.createdAt ?? Date.now()
   ctx.huaDb.transaction(db => db.run(`
-    INSERT INTO usage_records (id, call_ref, session_id, task_id, connection_id, source, model_key, currency, metric, quantity, cost_ref, latency_ms, outcome, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO usage_records (id, call_ref, operation, session_id, task_id, connection_id, source, model_key, currency, metric, quantity, cost_ref, latency_ms, outcome, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(call_ref) DO NOTHING`, [
-    uuidv7(), input.callRef, input.sessionId ?? null, input.taskId ?? null,
+    uuidv7(), input.callRef, input.operation ?? null, input.sessionId ?? null, input.taskId ?? null,
     input.connectionId ?? null, input.source, input.modelKey, input.currency ?? null,
     input.metric, input.quantity, input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
   ]))
