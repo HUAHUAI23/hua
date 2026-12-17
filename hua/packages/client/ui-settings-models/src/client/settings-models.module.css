@@ -748,6 +748,8 @@
 
 .sourceCard {
   display: grid;
+  grid-template-rows: auto auto 1fr;
+  align-content: start;
   gap: 10px;
   padding: 12px 14px;
   border-radius: 12px;
