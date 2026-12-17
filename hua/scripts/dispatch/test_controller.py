@@ -285,6 +285,39 @@ class FixSlot(unittest.TestCase):
         self.finish_session()
         self.assertEqual((self.job["kind"], self.job["retries"]), ("fix", 1))
 
+    def test_approved_fix_with_ci_rerun_waits_on_same_head(self):
+        self.pr.update(comments=[dict(createdAt="2", body="/approve E3-codex")],
+                       baseRefName="main", mergeStateStatus="UNSTABLE",
+                       statusCheckRollup=[dict(name="ci", startedAt="1", conclusion="FAILURE")])
+        with patch("controller.compare_main", return_value=dict(behind_by=0)):
+            stage(self.job, self.issue, self.pr)
+        self.assertEqual(self.job["fix_for"], "checks")
+        self.pr["statusCheckRollup"].append(dict(name="ci-build", status="QUEUED"))
+        self.finish_session()
+        self.assertEqual((self.job["state"], self.job["retries"]), ("waiting", 0))
+        self.assertEqual(self.issue["labels"], {"in-review"})
+
+    def test_running_build_replaces_queued_ci_fix_with_review(self):
+        self.pr.update(comments=[], isDraft=False,
+                       statusCheckRollup=[dict(name="ci", startedAt="1", conclusion="FAILURE")])
+        stage(self.job, self.issue, self.pr)
+        self.pr["statusCheckRollup"].append(dict(name="ci-build", startedAt="2", status="IN_PROGRESS"))
+        with (patch("controller.pull", return_value=self.pr), patch("controller.store"),
+              patch("controller.run")):
+            reconcile(self.job, self.issue, {}, 10)
+        self.assertEqual((self.job["kind"], self.job["state"]), ("review", "queued"))
+
+    def test_green_ci_with_only_missing_approval_goes_to_review(self):
+        self.job.update(kind="fix", fix_for="checks", head="current")
+        self.pr.update(comments=[], statusCheckRollup=[
+            dict(name="ci", conclusion="SUCCESS"), dict(name="commit-check", conclusion="SUCCESS"),
+            dict(name="review-gate", conclusion="SUCCESS"),
+            dict(context="review-gate", state="FAILURE"),
+        ])
+        self.finish_session()
+        self.assertEqual((self.job["kind"], self.job["state"], self.job["retries"]), ("review", "queued", 0))
+        self.assertEqual(self.issue["labels"], {"in-review"})
+
     def test_changes_follow_branch_even_after_pool_switch(self):
         stage(self.job, self.issue, self.pr)
         self.assertEqual((self.job["kind"], self.job["slot"], self.job["pool"]), ("fix", "E1", "aiproxy"))
