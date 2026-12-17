@@ -81,7 +81,7 @@ class FastSubprocessRuntime extends SubprocessRuntime {
     void done.then(() => spec.signal?.removeEventListener('abort', abort), () => spec.signal?.removeEventListener('abort', abort))
     void done.catch(() => {})
     return {
-      control: null, stdin: null, stdout: null, stderr: null,
+      control: undefined, stdin: child.stdin ?? undefined, stdout: child.stdout ?? undefined, stderr: child.stderr ?? undefined,
       collected: { stdout: reader('stdout'), stderr: reader('stderr') }, done,
       terminate: () => { child.kill('SIGTERM') }, waitForExit: async () => { await done; return true },
     }
