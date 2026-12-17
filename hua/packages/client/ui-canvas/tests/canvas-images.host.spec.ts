@@ -419,6 +419,148 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ])
   })
 
+  it('preserves skipped status and projects fine-grained submitting/downloading stages from genTasks without polling', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeA = newNodeId()
+    const nodeB = newNodeId()
+    const runId = newFlowRunId()
+    const taskId = newGenTaskId()
+    const origin: CanvasOrigin = { author: 'person', clientId: 'local' }
+
+    const taskMap = new Map<typeof taskId, GenTask>()
+    const makeTask = (status: GenTask['status'], updatedAt: number): GenTask => ({
+      id: taskId,
+      origin: { kind: 'canvas_node', canvasId, nodeId: nodeA, initiator: { author: 'person' } },
+      idempotencyKey: `${runId}:${nodeA}`,
+      model: volcengineSeedance20MiniSpec.key,
+      draft: { model: volcengineSeedance20MiniSpec.key, params: { prompt: 'A red kite' } },
+      config: {},
+      source: 'byok',
+      status,
+      statusVersion: 1,
+      attempt: 1,
+      deadlineAt: 10_000,
+      estimate: { currency: 'CNY', amount: 0.1, metrics: {} },
+      createdAt: 1_000,
+      updatedAt,
+      resources: [],
+    })
+    taskMap.set(taskId, makeTask('submitting', 1_100))
+
+    const memberStates = new Map<string, NodeRunState>([
+      [nodeA, { runId, nodeId: nodeA, status: 'running', genTaskId: taskId, createdAt: 1_000, updatedAt: 1_000 }],
+      [nodeB, {
+        runId,
+        nodeId: nodeB,
+        status: 'skipped',
+        errorCode: 'HUA_FLOW_UPSTREAM_FAILED',
+        createdAt: 1_000,
+        updatedAt: 1_050,
+      }],
+    ])
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('generation', {} as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('canvas', {
+      read: () => ({
+        id: canvasId,
+        seq: 1,
+        nodes: [{ id: nodeA }, { id: nodeB }],
+        edges: [],
+      }),
+    } as never)
+    ctx.provide('genTasks', {
+      get: (id: typeof taskId) => taskMap.get(id),
+    } as never)
+    ctx.provide('flows', {
+      nodeState: (cid: typeof canvasId, nid: string) => (cid === canvasId ? memberStates.get(nid) : undefined),
+    } as never)
+
+    const host = new CanvasImages(ctx)
+
+    // Snapshot preserves skipped and enriches running -> submitting from genTasks.
+    expect(host.nodeRunStates({ canvasId })).toEqual([
+      { nodeId: nodeA, runId, status: 'submitting', createdAt: 1_000, updatedAt: 1_100 },
+      {
+        nodeId: nodeB,
+        runId,
+        status: 'skipped',
+        errorCode: 'HUA_FLOW_UPSTREAM_FAILED',
+        createdAt: 1_000,
+        updatedAt: 1_050,
+      },
+    ])
+
+    // Live stream forwards downloading from hua/task/updated and skipped/failed from hua/canvas/run-state,
+    // while holding settled task updates until hua/canvas/run-state commits.
+    const controller = new AbortController()
+    const stream = host.followRuns({ canvasId }, controller.signal)
+    const received: Array<{ nodeId: string; status: string; errorCode?: string }> = []
+    const reader = (async () => {
+      for await (const item of stream) {
+        received.push({
+          nodeId: item.nodeId,
+          status: item.status,
+          ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
+        })
+        if (received.length >= 3) controller.abort()
+      }
+    })()
+
+    await Promise.resolve()
+    const downloadingTask = makeTask('downloading', 1_200)
+    taskMap.set(taskId, downloadingTask)
+    ctx.emit('hua/task/updated', downloadingTask, 'running')
+
+    // Settled task update must not leak before hua/canvas/run-state commits.
+    const failedTask = makeTask('failed', 1_300)
+    taskMap.set(taskId, failedTask)
+    ctx.emit('hua/task/updated', failedTask, 'downloading')
+
+    const failedMember: NodeRunState = {
+      runId,
+      nodeId: nodeA,
+      status: 'failed',
+      genTaskId: taskId,
+      errorCode: 'HUA_FLOW_TASK_FAILED',
+      createdAt: 1_000,
+      updatedAt: 1_400,
+    }
+    const skippedMember: NodeRunState = {
+      runId,
+      nodeId: nodeB,
+      status: 'skipped',
+      errorCode: 'HUA_FLOW_UPSTREAM_FAILED',
+      createdAt: 1_000,
+      updatedAt: 1_400,
+    }
+    memberStates.set(nodeA, failedMember)
+    memberStates.set(nodeB, skippedMember)
+    ctx.emit('hua/canvas/run-state', {
+      id: runId,
+      canvasId,
+      target: { nodeId: nodeA },
+      origin,
+      status: 'failed',
+      createdAt: 1_000,
+      updatedAt: 1_400,
+      nodes: [failedMember, skippedMember],
+    })
+
+    await reader
+    expect(received).toEqual([
+      { nodeId: nodeA, status: 'downloading' },
+      { nodeId: nodeA, status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED' },
+      { nodeId: nodeB, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
+    ])
+  })
+
   it('uses ConnectionSelector.candidates for byok routing without consuming probes and updates after recovery', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-17T05:00:00Z'))

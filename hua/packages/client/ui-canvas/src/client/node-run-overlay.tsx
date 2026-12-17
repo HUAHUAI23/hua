@@ -1,6 +1,7 @@
 /** Per-node run-state corner badge, status/progress bar, error retry, and unknown confirmation dialog. */
 
 import { memo, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasNodeRunStatus } from '../types.ts'
@@ -171,6 +172,54 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   const showStatusBar = displayStatus !== 'succeeded'
 
+  const unknownDialog = confirmOpen && displayStatus === 'unknown' ? (
+    <div
+      className={css.unknownDialogBackdrop}
+      onClick={event => {
+        event.stopPropagation()
+        setConfirmOpen(false)
+      }}
+    >
+      <div
+        className={css.unknownDialog}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={`unknown-retry-title-${nodeId}`}
+        aria-describedby={`unknown-retry-body-${nodeId}`}
+        data-testid="unknown-retry-dialog"
+        onClick={event => { event.stopPropagation() }}
+      >
+        <strong id={`unknown-retry-title-${nodeId}`} className={css.unknownDialogTitle}>
+          {t('unknownConfirmTitle')}
+        </strong>
+        <p id={`unknown-retry-body-${nodeId}`} className={css.unknownDialogBody}>
+          {t('unknownConfirmBody')}
+        </p>
+        <div className={css.unknownDialogActions}>
+          <button
+            type="button"
+            className={css.unknownDialogCancel}
+            data-testid="unknown-retry-cancel"
+            onClick={event => {
+              event.stopPropagation()
+              setConfirmOpen(false)
+            }}
+          >
+            {t('cancel')}
+          </button>
+          <button
+            type="button"
+            className={css.unknownDialogConfirm}
+            data-testid="unknown-retry-confirm"
+            onClick={handleConfirmUnknownRetry}
+          >
+            {t('unknownConfirmAction')}
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null
+
   return (
     <>
       <div
@@ -309,53 +358,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
         </div>
       )}
 
-      {confirmOpen && displayStatus === 'unknown' && (
-        <div
-          className={css.unknownDialogBackdrop}
-          onClick={event => {
-            event.stopPropagation()
-            setConfirmOpen(false)
-          }}
-        >
-          <div
-            className={css.unknownDialog}
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby={`unknown-retry-title-${nodeId}`}
-            aria-describedby={`unknown-retry-body-${nodeId}`}
-            data-testid="unknown-retry-dialog"
-            onClick={event => { event.stopPropagation() }}
-          >
-            <strong id={`unknown-retry-title-${nodeId}`} className={css.unknownDialogTitle}>
-              {t('unknownConfirmTitle')}
-            </strong>
-            <p id={`unknown-retry-body-${nodeId}`} className={css.unknownDialogBody}>
-              {t('unknownConfirmBody')}
-            </p>
-            <div className={css.unknownDialogActions}>
-              <button
-                type="button"
-                className={css.unknownDialogCancel}
-                data-testid="unknown-retry-cancel"
-                onClick={event => {
-                  event.stopPropagation()
-                  setConfirmOpen(false)
-                }}
-              >
-                {t('cancel')}
-              </button>
-              <button
-                type="button"
-                className={css.unknownDialogConfirm}
-                data-testid="unknown-retry-confirm"
-                onClick={handleConfirmUnknownRetry}
-              >
-                {t('unknownConfirmAction')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {unknownDialog && (typeof document !== 'undefined' ? createPortal(unknownDialog, document.body) : unknownDialog)}
     </>
   )
 })
