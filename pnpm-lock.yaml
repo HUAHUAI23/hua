@@ -1489,6 +1489,9 @@ importers:
       '@hua/sample-notes':
         specifier: workspace:~
         version: link:../../packages/agent/sample-notes
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../packages/content/story-assets
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../../packages/agent/tool-canvas
@@ -2356,6 +2359,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -2368,10 +2374,25 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:^
+        version: link:../../../../packages/api/gateway
+      '@deepseek-ai/dsh-api-remote-access':
+        specifier: workspace:^
+        version: link:../../../../packages/api/remote-access
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../../../packages/client/connection
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/registry
 
   hua/packages/foundation/contracts:
     dependencies:

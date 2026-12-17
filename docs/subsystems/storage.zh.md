@@ -433,6 +433,40 @@ An unreferenced original entered the trash.
 
 Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
 
+<a id="huaprojectcanvas-moved--emit"></a>
+
+#### `hua/project/canvas-moved` — emit
+
+The project service changed the canvas membership.
+
+```ts cordis-catalog
+/**
+ * The project service changed the canvas membership.
+ * @mode emit
+ * @param move - Canvas and its old and new asset scopes.
+ */
+'hua/project/canvas-moved'(move: CanvasScopeMove): void
+```
+
+Source: [`hua/packages/content/story-assets/src/contract.ts`](../../hua/packages/content/story-assets/src/contract.ts)
+
+<a id="huastory-assetschanged--emit"></a>
+
+#### `hua/story-assets/changed` — emit
+
+An asset write committed or a canvas changed its visible scope.
+
+```ts cordis-catalog
+/**
+ * An asset write committed or a canvas changed its visible scope.
+ * @mode emit
+ * @param change - Which asset or scope consumers should reload.
+ */
+'hua/story-assets/changed'(change: StoryAssetsChange): void
+```
+
+Source: [`hua/packages/content/story-assets/src/contract.ts`](../../hua/packages/content/story-assets/src/contract.ts)
+
 <a id="huataskrecovered--emit"></a>
 
 #### `hua/task/recovered` — emit

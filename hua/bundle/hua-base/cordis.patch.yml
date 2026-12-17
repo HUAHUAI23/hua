@@ -45,6 +45,9 @@
     - id: hua-media-store
       name: '@hua/media-store'
 
+    - id: hua-story-assets
+      name: '@hua/story-assets'
+
     - id: hua-hello
       name: '@hua/hello'
 

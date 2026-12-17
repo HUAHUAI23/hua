@@ -1247,6 +1247,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   Availability: 'hua/packages/media/media-store/README.md',
+  CanvasScopeMove: 'hua/packages/content/story-assets/README.md',
   ConnectionHealthEvent: 'hua/packages/connections/connections/README.md',
   DerivedEvent: 'hua/packages/media/media-store/README.md',
   FlowRunView: 'hua/packages/canvas/flows/README.md',
@@ -1255,6 +1256,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   GenTaskStatus: 'hua/packages/foundation/contracts/README.md',
   MediaObject: 'hua/packages/media/media-store/README.md',
   MediaObjectId: 'hua/packages/foundation/ids/README.md',
+  StoryAssetsChange: 'hua/packages/content/story-assets/README.md',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',
   AnyConnectorAccountView: 'generic connector account view is owned by packages/client/ui-connector-account/README.md',
   ConnectorAccountRegistration: 'Plugins page account registration is owned by packages/client/ui-connector-account/README.md',

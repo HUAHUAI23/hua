@@ -6583,6 +6583,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'id', description: 'Trashed media object.' }, { name: 'deletedAt', description: 'Tombstone timestamp in milliseconds.' }],
   },
   {
+    name: 'hua/project/canvas-moved',
+    mode: 'emit',
+    signature: '\'hua/project/canvas-moved\'(move: CanvasScopeMove): void',
+    summary: 'The project service changed the canvas membership.',
+    description: 'The project service changed the canvas membership.',
+    parameters: [{ name: 'move', description: 'Canvas and its old and new asset scopes.' }],
+  },
+  {
+    name: 'hua/story-assets/changed',
+    mode: 'emit',
+    signature: '\'hua/story-assets/changed\'(change: StoryAssetsChange): void',
+    summary: 'An asset write committed or a canvas changed its visible scope.',
+    description: 'An asset write committed or a canvas changed its visible scope.',
+    parameters: [{ name: 'change', description: 'Which asset or scope consumers should reload.' }],
+  },
+  {
     name: 'hua/task/recovered',
     mode: 'emit',
     signature: '\'hua/task/recovered\'(id: GenTaskId, status: GenTaskStatus): void',

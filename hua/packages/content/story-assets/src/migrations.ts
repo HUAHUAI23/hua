@@ -1,6 +1,8 @@
 /** Backup-aware schema for scoped story assets, states and media bindings. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import type { StoryAssetsChange } from './contract.ts'
+import { StoryAssetsController } from './controller.ts'
 import { createStoryAssets } from './store.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
@@ -113,12 +115,21 @@ export function apply(ctx: Context): void {
   }
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_image', 'backup'), 'story asset image references')
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_voice', 'backup'), 'story asset voice references')
-  ctx.provide('storyAssets', createStoryAssets(ctx.huaDb, ctx.mediaStore))
-}
-
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** Scoped story assets with transactional SQLite and media references. */
-    storyAssets: import('./contract.ts').StoryAssets
+  function publish(change: StoryAssetsChange): void {
+    try {
+      ctx.emit('hua/story-assets/changed', change)
+    } catch (error) {
+      // A failed subscriber cannot roll back the committed change.
+      ctx.logger.error(error)
+    }
   }
+  const assets = createStoryAssets(ctx.huaDb, ctx.mediaStore, publish)
+  ctx.provide('storyAssets', assets)
+  new StoryAssetsController(ctx, assets)
+  ctx.on('hua/project/canvas-moved', ({ canvasId, from, to }) => {
+    if (from.kind === to.kind && from.id === to.id) return
+    // Ownership and conflict resolution for shared project rows belong to the future migration.
+    publish({ kind: 'scope', canvasId, scope: from })
+    publish({ kind: 'scope', canvasId, scope: to })
+  })
 }

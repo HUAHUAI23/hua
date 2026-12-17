@@ -170,7 +170,7 @@ export function createFakeStoryAssets(): StoryAssets {
       records.set(asset.id, { ...asset, images: asset.images.filter(image => image.id !== imageId) })
     },
     manifest(scope, opts) {
-      return buildAssetManifest(select(scope, opts), opts?.includeImages)
+      return buildAssetManifest(select(scope, opts), opts)
     },
     resolveRef(scope, ref, options) {
       if (ref.startsWith('@@')) return undefined
@@ -203,7 +203,7 @@ export function createFakeStoryAssets(): StoryAssets {
           imageId: image.id, mediaId: image.mediaId,
         } : undefined
       }
-      return buildAssetManifest(select(scope)).refs.get(key)
+      return buildAssetManifest(select(scope), { maxTokens: Number.MAX_SAFE_INTEGER }).refs.get(key)
     },
   }
 }

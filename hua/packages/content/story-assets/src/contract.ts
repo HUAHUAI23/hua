@@ -121,6 +121,8 @@ export interface AssetFilter {
 /** Images are included by default. */
 export interface ManifestOptions extends AssetFilter {
   readonly includeImages?: boolean
+  /** Conservative token allowance in UTF-8 bytes, including separators. Defaults to 4096. */
+  readonly maxTokens?: number
 }
 
 /** Direct lookup target for a model-facing key. */
@@ -144,6 +146,17 @@ export type RefIndex = ReadonlyMap<string, ResolvedRef>
 export interface AssetManifest {
   readonly text: string
   readonly refs: RefIndex
+}
+
+/** Image and optional metadata selected in the desktop. */
+export interface AddImageRequest extends AddImageOptions {
+  readonly mediaId: MediaObjectId
+}
+
+/** JSON representation of the Host's scope-local Map. */
+export interface RemoteAssetManifest {
+  readonly text: string
+  readonly refs: Readonly<Record<string, ResolvedRef>>
 }
 
 /** Local synchronous operations shared by Host tools and UI. */
@@ -214,7 +227,34 @@ export interface StoryAssets {
   resolveRef(scope: AssetScope, ref: string, imageOptions?: ResolveImageOptions): ResolvedRef | undefined
 }
 
+/** A child edit invalidates its owning asset. A scope change invalidates the entire list. */
+export type StoryAssetsChange =
+  | { readonly kind: 'upsert' | 'delete'; readonly scope: AssetScope; readonly assetId: AssetId }
+  | { readonly kind: 'scope'; readonly scope: AssetScope; readonly canvasId: CanvasId }
+
+/** Scopes resolved by the project service before and after a canvas move. */
+export interface CanvasScopeMove {
+  readonly canvasId: CanvasId
+  readonly from: AssetScope
+  readonly to: AssetScope
+}
+
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * An asset write committed or a canvas changed its visible scope.
+     * @mode emit
+     * @param change - Which asset or scope consumers should reload.
+     */
+    'hua/story-assets/changed'(change: StoryAssetsChange): void
+    /**
+     * The project service changed the canvas membership.
+     * @mode emit
+     * @param move - Canvas and its old and new asset scopes.
+     */
+    'hua/project/canvas-moved'(move: CanvasScopeMove): void
+  }
+
   interface Context {
     /** Scoped story entities and their model-facing references. */
     storyAssets: StoryAssets
