@@ -11,5 +11,10 @@ export type {
   CanvasSnapshot,
   CanvasService,
   ChangeOptions,
+  InsertPlanInput,
+  InsertPlanResult,
+  PlanCanvasService,
+  PlanOrigin,
   ReplaceTextRange,
+  UndoScope,
 } from './index.ts'

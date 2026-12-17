@@ -1,11 +1,13 @@
-import { createHash } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
-import { access, realpath, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import Schema from '@deepseek-ai/schemastery'
 import { execute, limitedArgs } from './process.ts'
+import { verifyResource } from './resource.ts'
+
+export { checkComposeCapabilities } from './compose.ts'
 
 export const name = 'hua-ffmpeg'
 export const inject = ['subprocess']
@@ -26,6 +28,8 @@ export type Config = ReturnType<typeof Config>
 
 export interface RunOptions {
   signal?: AbortSignal
+  /** Private Fontconfig file for isolated subtitle rendering. */
+  fontConfigFile?: string
   timeoutMs?: number
   niceness?: number
 }
@@ -35,7 +39,7 @@ export interface Ffmpeg {
   resolve(): Readonly<{ ffmpeg: string; ffprobe: string; version: string }>
   /** Run trusted Host arguments for local processing and return complete UTF-8 stdout. */
   run(args: readonly string[], options?: RunOptions): Promise<string>
-  /** Read import metadata or timing for the first non-cover video stream of an absolute local file. */
+  /** Read import and normalization metadata or timing for the first non-cover video stream of an absolute local file. */
   probe(path: string, signal: AbortSignal, stream?: 'V:0'): Promise<unknown>
 }
 
@@ -47,12 +51,8 @@ declare module '@deepseek-ai/cordis' {
 
 async function binary(root: string, tool: string, expected: string) {
   const path = join(root, 'bin', process.platform === 'win32' ? tool + '.exe' : tool)
-  if (await realpath(path) !== path || !(await stat(path)).isFile()) throw new Error('Invalid binary: ' + tool)
+  await verifyResource(path, expected)
   await access(path, constants.X_OK)
-  const digest = createHash('sha256')
-  const stream: AsyncIterable<Uint8Array> = createReadStream(path)
-  for await (const chunk of stream) digest.update(chunk)
-  if (digest.digest('hex') !== expected.toLowerCase()) throw new Error('SHA-256 mismatch: ' + tool)
   return path
 }
 
@@ -96,7 +96,7 @@ export async function apply(ctx: Context, config: Config) {
         ...(stream ? ['-select_streams', stream] : []),
         '-show_entries', stream
           ? 'format=start_time:stream=start_time,duration:stream_tags=DURATION'
-          : 'format=duration,format_name:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
+          : 'format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt,sample_rate,channels:stream_disposition=attached_pic',
         '-of', 'json', '-i', path,
       ], { signal })
       const result: unknown = JSON.parse(output)

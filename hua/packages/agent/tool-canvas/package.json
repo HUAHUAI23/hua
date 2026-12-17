@@ -64,6 +64,7 @@
     "src"
   ],
   "dependencies": {
+    "@hua/agent-kit": "workspace:~",
     "@deepseek-ai/dsh-scope": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~"

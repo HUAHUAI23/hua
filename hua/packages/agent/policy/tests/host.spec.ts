@@ -1,9 +1,16 @@
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import {
+  createUnpublishedSession, MemorySessionDataService, mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
+} from '@deepseek-ai/dsh-agent-loop-testkit'
+import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
+import * as apiRemotes from '@deepseek-ai/dsh-api-remotes'
+import { createMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import * as kit from '@hua/agent-kit'
 import { openTestDatabase } from '@hua/db'
 import * as usage from '@hua/usage'
@@ -21,6 +28,8 @@ async function setup() {
   ctx.provide('huaDb', db.database)
   await ctx.plugin(usage)
   await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(kit)
+  await ctx.plugin(ApprovalService)
   const harness = await mountAgentLoopTestHarness(ctx)
   const agent = await harness.create(SessionId('policy'))
   return { ctx, harness, agent, session: agent.session }
@@ -101,30 +110,538 @@ it('stops when usage is unavailable and keeps the database error out of user gui
 
 it('does not dispatch on a thrown or invalid tool estimate in full auto', async () => {
   const { ctx, agent } = await setup()
-  await ctx.plugin(kit)
   await ctx.plugin(policy, { autonomy: 'full_auto' })
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   const estimate = vi.fn(async () => quote)
     .mockRejectedValueOnce(new Error('private details'))
     .mockResolvedValueOnce({ ...quote, amount: NaN })
   const execute = vi.fn(async () => 'done')
   ctx.huaTools.register(kit.defineHuaTool({
     name: image, description: 'Test image', parameters: {},
-    hua: { kind: 'job', sideEffect: 'spend', estimate },
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
     output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
     execute,
   }))
-  ctx.provide('huaSpendPolicy', {
-    async approve(exec, cost) {
-      return !!exec.agent && ctx.huaPolicy.evaluate(exec.agent.session, exec.name, cost).kind === 'allow'
-    },
-  })
   const invoke = (id: string) => executeModelToolFixture(ctx, {
     agent, name: image, callId: ToolCallId(id), arguments: {}, signal: new AbortController().signal,
   })
   for (const id of ['thrown', 'invalid']) {
-    expect(await invoke(id)).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+    expect(await invoke(id)).toMatchObject({
+      isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
+    })
   }
   expect(execute).not.toHaveBeenCalled()
   expect((await invoke('valid')).isError).toBe(false)
+  expect(request).not.toHaveBeenCalled()
   expect(execute).toHaveBeenCalledOnce()
+})
+
+it('replays messages and tool results when a reader skips approval audit events', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy)
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'cloud' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: ToolCallId('approval-call'), arguments: {}, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(false)
+  expect(request).toHaveBeenCalledOnce()
+  expect(request.mock.calls[0]![0]).toMatchObject({ toolName: image, callId: ToolCallId('approval-call') })
+  expect(request.mock.calls[0]![0].agent).toBe(agent)
+  expect(execute).toHaveBeenCalledOnce()
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
+    {
+      callId: ToolCallId('approval-call'), stage: 'request', action: image, target: 'node-1', model: 'image-model',
+      estimate: quote, quotaSource: 'cloud', budgetDecision: 'require_approval',
+    },
+    {
+      callId: ToolCallId('approval-call'), stage: 'result', action: image, target: 'node-1', model: 'image-model',
+      estimate: quote, quotaSource: 'cloud', budgetDecision: 'require_approval', userConclusion: 'allowed-once',
+    },
+  ])
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').every(event => event.ignorable === true)).toBe(true)
+  const replayCallId = ToolCallId('replay-call')
+  agent.session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'Generate an image' }], source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+  agent.session.append('assistant/message', {
+    turn: 1, step: 1, stream: [],
+    message: createMessage({
+      role: 'assistant',
+      content: [{ type: 'tool-call', id: replayCallId, name: image, arguments: '{}' }],
+      source: { kind: 'model', provider: 'mock', model: 'mock' },
+    }),
+  }, { surfaceOp: 'append' })
+  agent.session.append('tool/result', {
+    turn: 1, step: 1,
+    message: createToolResultMessage({ callId: replayCallId, content: [{ type: 'text', text: 'done' }], isError: false }),
+  }, { surfaceOp: 'append' })
+  const replayCtx = new Context()
+  onTestFinished(() => replayCtx.fiber.dispose())
+  await replayCtx.plugin(MemorySessionDataService)
+  const replay = await createUnpublishedSession(replayCtx, {
+    id: SessionId('policy-replay'), seed: agent.session.snapshotEvents(),
+  })
+  expect(replay.deriveMessages()).toEqual(agent.session.deriveMessages())
+  expect(replay.deriveMessages().map(message => message.role)).toEqual(['user', 'assistant', 'tool'])
+  expect(replay.deriveMessages()[2]).toMatchObject({ role: 'tool', content: [{ type: 'text', text: 'done' }] })
+})
+
+it.each(['read', 'draft'] as const)('passes %s tools through without requesting spend approval', async sideEffect => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy)
+  const request = vi.spyOn(ctx.approval, 'request')
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: `hua_${sideEffect}`, description: 'Test non-spend tool', parameters: {},
+    hua: { kind: 'instant', sideEffect },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: `hua_${sideEffect}`, callId: ToolCallId(`non-spend-${sideEffect}`),
+    arguments: {}, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(false)
+  expect(execute).toHaveBeenCalledOnce()
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('records an automatic budget approval and refuses a request above the session budget', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy, { autonomy: 'full_auto', sessionBudget: 0.49 })
+  const request = vi.spyOn(ctx.approval, 'request')
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: ToolCallId('budget-denied'), arguments: {}, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(true)
+  expect(request).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
+    {
+      callId: ToolCallId('budget-denied'), stage: 'request', action: image, target: 'node-1', model: 'image-model',
+      estimate: quote, quotaSource: 'byok', budgetDecision: 'deny_budget',
+    },
+    {
+      callId: ToolCallId('budget-denied'), stage: 'result', action: image, target: 'node-1', model: 'image-model',
+      estimate: quote, quotaSource: 'byok', budgetDecision: 'deny_budget',
+    },
+  ])
+})
+
+it.each(['rejected', 'unavailable', 'cancelled'] as const)('fails closed on approval outcome %s', async outcome => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy)
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue(outcome)
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+      approvalDetails: async () => ({ quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: ToolCallId(`approval-${outcome}`), arguments: {}, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(true)
+  expect(result.error?.info?.code).toBe(outcome === 'rejected' ? 'HUA_POLICY_APPROVAL_DENIED' : 'HUA_SPEND_NOT_APPROVED')
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it('rechecks current session usage after approval and audits the final budget denial', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy, { sessionBudget: 1 })
+  const estimate = { currency: 'USD', amount: 0.25, metrics: { images: 1 } }
+  const request = vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
+    usage.recordUsage(ctx, {
+      callRef: 'concurrent-charge', sessionId: agent.session.id, source: 'byok', modelKey: 'image-model',
+      metric: 'image', quantity: 1, currency: 'USD', costRef: 0.9, latencyMs: 1, outcome: 'succeeded',
+    })
+    return 'allowed-once'
+  })
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => estimate,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: ToolCallId('budget-after-approval'), arguments: {},
+    signal: new AbortController().signal,
+  })
+  expect(request).toHaveBeenCalledOnce()
+  expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+  expect(execute).not.toHaveBeenCalled()
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
+    {
+      callId: ToolCallId('budget-after-approval'), stage: 'request', action: image, target: 'node-1',
+      model: 'image-model', estimate, quotaSource: 'byok', budgetDecision: 'require_approval',
+    },
+    {
+      callId: ToolCallId('budget-after-approval'), stage: 'result', action: image, target: 'node-1',
+      model: 'image-model', estimate, quotaSource: 'byok', budgetDecision: 'deny_budget',
+      userConclusion: 'allowed-once',
+    },
+  ])
+})
+
+it('atomically settles session grants and keeps once-only scope on delegation, failed grant, cancel, or append failure', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy)
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  agent.session.append('turn/start', { turn: 1 })
+
+  // Case 1: cancelled before answer -> must NOT leave a grant.
+  const cancelController = new AbortController()
+  const cancelCallId = ToolCallId('session-grant-cancelled')
+  const disposeCancelListener = ctx.on('approval/request', async () => {
+    cancelController.abort(new Error('user cancelled'))
+    return 'allowed-session' as never
+  })
+  const cancelledResult = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: cancelCallId, arguments: {}, signal: cancelController.signal,
+  })
+  disposeCancelListener()
+  expect(cancelledResult.isError).toBe(true)
+  expect(execute).not.toHaveBeenCalled()
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+
+  // Case 2: responder A delegates via next() to responder B, who chooses allowed-once -> must NOT grant session.
+  const delegatedCallId = ToolCallId('session-grant-delegated')
+  const disposeResponder1 = ctx.on('approval/request', async (_req, next) => await next())
+  const disposeResponder2 = ctx.on('approval/request', async (req) => {
+    expect(req.callId).toBe(delegatedCallId)
+    return 'allowed-once'
+  })
+  const delegatedResult = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: delegatedCallId, arguments: {}, signal: new AbortController().signal,
+  })
+  disposeResponder1()
+  disposeResponder2()
+  expect(delegatedResult.isError).toBe(false)
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+
+  // Case 3: session grant accepted, but appending hua/approval result throws -> must NOT grant session.
+  const appendFailCallId = ToolCallId('session-grant-append-fail')
+  const originalAppend = agent.session.append.bind(agent.session) as (...args: unknown[]) => unknown
+  const appendSpy = vi.spyOn(agent.session, 'append').mockImplementation(((...args: unknown[]) => {
+    const [type, data] = args
+    if (
+      type === 'hua/approval'
+      && typeof data === 'object'
+      && data !== null
+      && (data as { callId?: string; stage?: string }).callId === appendFailCallId
+      && (data as { stage?: string }).stage === 'result'
+    ) {
+      throw new Error('simulated session append failure')
+    }
+    return originalAppend(...args)
+  }) as typeof agent.session.append)
+  const disposeAppendFailListener = ctx.on('approval/request', async () => 'allowed-session' as never)
+  await expect(ctx.huaSpendPolicy.approve({
+    agent,
+    name: image,
+    callId: appendFailCallId,
+    arguments: {},
+    signal: new AbortController().signal,
+  } as never, quote)).rejects.toThrow('simulated session append failure')
+  disposeAppendFailListener()
+  appendSpy.mockRestore()
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+
+  // Case 4: non-spend approval returning 'allowed-session' fails closed as 'unavailable' in ApprovalService.
+  const disposeNonSpendListener = ctx.on('approval/request', async () => 'allowed-session' as never)
+  const nonSpendOutcome = await ctx.approval.request({
+    agent,
+    toolName: 'bash',
+    callId: ToolCallId('non-spend-allowed-session'),
+    reason: 'Run shell command',
+  })
+  disposeNonSpendListener()
+  expect(nonSpendOutcome).toBe('unavailable')
+
+  // Case 5: spend approval returning 'allowed-session' appends allowed-session and commits session grant.
+  const acceptedCallId = ToolCallId('session-grant-accepted')
+  const disposeAcceptListener = ctx.on('approval/request', async () => 'allowed-session' as never)
+  const acceptedResult = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: acceptedCallId, arguments: {}, signal: new AbortController().signal,
+  })
+  disposeAcceptListener()
+  expect(acceptedResult.isError).toBe(false)
+  expect(execute).toHaveBeenCalledTimes(2)
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('allow')
+
+  const approvalEvents = (await agent.session.readEvents())
+    .filter(event => event.type === 'hua/approval')
+    .map(event => event.data)
+  expect(approvalEvents.filter(event => event.callId === cancelCallId && event.stage === 'result')).toEqual([
+    expect.objectContaining({ callId: cancelCallId, stage: 'result', userConclusion: 'cancelled' }),
+  ])
+  expect(approvalEvents.filter(event => event.callId === delegatedCallId && event.stage === 'result')).toEqual([
+    expect.objectContaining({ callId: delegatedCallId, stage: 'result', userConclusion: 'allowed-once' }),
+  ])
+  expect(approvalEvents.filter(event => event.callId === appendFailCallId && event.stage === 'result')).toEqual([])
+  expect(approvalEvents.filter(event => event.callId === acceptedCallId && event.stage === 'result')).toEqual([
+    expect.objectContaining({ callId: acceptedCallId, stage: 'result', userConclusion: 'allowed-session' }),
+  ])
+})
+
+type RpcInterceptorHandler = (
+  endpoint: string,
+  payload: unknown,
+  signal: AbortSignal,
+  peer: { readonly principal: { readonly kind: 'owner' }; readonly interactions: 'answer'; readonly signal: AbortSignal },
+) => Promise<{ ok: true; value: unknown } | { ok: false; error: { code: string; message: string } }>
+
+async function setupGatewayApproval() {
+  const base = await setup()
+  const { ctx, agent } = base
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccessService)
+  let rpcHandler: RpcInterceptorHandler | undefined
+  ctx.provide('connection' as never, {
+    rpc: {
+      intercept: (_prefix: string, _match: (endpoint: string) => boolean, handler: RpcInterceptorHandler) => {
+        rpcHandler = handler
+        return () => { rpcHandler = undefined }
+      },
+    },
+  } as never)
+  await ctx.plugin(TypertGatewayService)
+  await ctx.plugin(apiRemotes)
+  await ctx.plugin(policy)
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image,
+    description: 'Test image',
+    parameters: {},
+    hua: {
+      kind: 'job',
+      sideEffect: 'spend',
+      estimate: async () => quote,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute,
+  }))
+  agent.session.append('turn/start', { turn: 1 })
+
+  const openOwnerStream = async () => {
+    const peerController = new AbortController()
+    const streamController = new AbortController()
+    const peer = {
+      principal: { kind: 'owner' as const },
+      interactions: 'answer' as const,
+      signal: peerController.signal,
+    }
+    const stream = (await ctx.typertGateway.wireStream.open(
+      '$events',
+      { args: {} },
+      (async function* () {})(),
+      peer as never,
+      streamController.signal,
+    ))[Symbol.asyncIterator]()
+    const opening = await stream.next()
+    expect(opening.done).toBe(false)
+    const clientId = (opening.value as { type: string; clientId: string }).clientId
+    expect(typeof clientId).toBe('string')
+    const sendResult = (eventId: string, outcome: { kind: 'next' } | { kind: 'result'; value: unknown }) => {
+      if (!rpcHandler) throw new Error('Gateway did not register /api RPC interceptor')
+      return rpcHandler(
+        '$events/result',
+        { args: { clientId, eventId, outcome } },
+        new AbortController().signal,
+        peer,
+      )
+    }
+    const close = async () => {
+      streamController.abort(new Error('client stream disconnected'))
+      await stream.return?.(undefined)
+    }
+    return { clientId, stream, sendResult, close }
+  }
+
+  return { ...base, openOwnerStream }
+}
+
+it.each([
+  ['rejected', 'approval-denied', 'rejected'],
+  ['allowed-once', true, 'allowed-once'],
+] as const)(
+  'real Gateway ignores delegated stream A late allowed-session so stream B can still answer %s without granting session',
+  async (decisionB, expectedApprove, expectedConclusion) => {
+    const { ctx, agent, openOwnerStream } = await setupGatewayApproval()
+    const streamA = await openOwnerStream()
+    onTestFinished(async () => { await streamA.close() })
+
+    const callId = ToolCallId(`gw-delegate-${decisionB}`)
+    const approvePromise = ctx.huaSpendPolicy.approve({
+      agent,
+      name: image,
+      callId,
+      arguments: {},
+      signal: new AbortController().signal,
+    } as never, quote)
+
+    const frameA = await streamA.stream.next()
+    expect(frameA.done).toBe(false)
+    const eventId = (frameA.value as { type: string; event: string; eventId: string }).eventId
+    expect((frameA.value as { event: string }).event).toBe('approval/request')
+
+    // Open second owner stream B and confirm it receives the same eventId.
+    const streamB = await openOwnerStream()
+    onTestFinished(async () => { await streamB.close() })
+    const frameB = await streamB.stream.next()
+    expect(frameB.done).toBe(false)
+    expect((frameB.value as { eventId: string }).eventId).toBe(eventId)
+
+    // A delegates via $events/result { kind: 'next' }; Gateway removes A's delivery while keeping B active.
+    const delegateRes = await streamA.sendResult(eventId, { kind: 'next' })
+    expect(delegateRes).toEqual({ ok: true, value: undefined })
+
+    // Deliver A's late 'allowed-session' after delegation -> Gateway MUST ignore it and NOT cancel B.
+    const staleGrantRes = await streamA.sendResult(eventId, { kind: 'result', value: 'allowed-session' })
+    expect(staleGrantRes).toEqual({ ok: true, value: undefined })
+
+    // Verify B did not receive a cancel frame and approvePromise is still pending.
+    let settledEarly = false
+    void approvePromise.then(() => { settledEarly = true })
+    const raceB = await Promise.race([
+      streamB.stream.next().then(item => ({ kind: 'frame' as const, item })),
+      new Promise<{ kind: 'idle' }>((resolve) => { setTimeout(() => { resolve({ kind: 'idle' }) }, 20) }),
+    ])
+    expect(raceB).toEqual({ kind: 'idle' })
+    expect(settledEarly).toBe(false)
+
+    // B answers rejected or allowed-once -> Gateway accepts B's reply; next call still requires approval.
+    const replyB = await streamB.sendResult(eventId, { kind: 'result', value: decisionB })
+    expect(replyB).toEqual({ ok: true, value: undefined })
+    await expect(approvePromise).resolves.toBe(expectedApprove)
+
+    const results = (await agent.session.readEvents())
+      .flatMap(event => (event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result' ? [event.data] : []))
+    expect(results).toHaveLength(1)
+    expect(results[0]?.userConclusion).toBe(expectedConclusion)
+    expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  },
+)
+
+it.each([
+  ['rejected', 'approval-denied', 'rejected'],
+  ['allowed-once', true, 'allowed-once'],
+] as const)(
+  'real Gateway rejects disconnected stream A late allowed-session after B reconnects and honors B %s',
+  async (decisionB, expectedApprove, expectedConclusion) => {
+    const { ctx, agent, openOwnerStream } = await setupGatewayApproval()
+    const streamA = await openOwnerStream()
+
+    const callId = ToolCallId(`gw-disconnect-${decisionB}`)
+    const approvePromise = ctx.huaSpendPolicy.approve({
+      agent,
+      name: image,
+      callId,
+      arguments: {},
+      signal: new AbortController().signal,
+    } as never, quote)
+
+    const frameA = await streamA.stream.next()
+    expect(frameA.done).toBe(false)
+    const eventId = (frameA.value as { eventId: string }).eventId
+
+    // Disconnect A's event stream, then reconnect via stream B which receives redelivered eventId.
+    await streamA.close()
+    const streamB = await openOwnerStream()
+    onTestFinished(async () => { await streamB.close() })
+    const frameB = await streamB.stream.next()
+    expect(frameB.done).toBe(false)
+    expect((frameB.value as { eventId: string }).eventId).toBe(eventId)
+
+    // Deliver A's late 'allowed-session' after disconnect -> Gateway MUST reject it.
+    const staleGrantRes = await streamA.sendResult(eventId, { kind: 'result', value: 'allowed-session' })
+    expect(staleGrantRes.ok).toBe(false)
+
+    // B answers rejected or allowed-once -> honored and next call still requires approval.
+    const replyB = await streamB.sendResult(eventId, { kind: 'result', value: decisionB })
+    expect(replyB).toEqual({ ok: true, value: undefined })
+    await expect(approvePromise).resolves.toBe(expectedApprove)
+
+    const results = (await agent.session.readEvents())
+      .flatMap(event => (event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result' ? [event.data] : []))
+    expect(results).toHaveLength(1)
+    expect(results[0]?.userConclusion).toBe(expectedConclusion)
+    expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  },
+)
+
+it('real Gateway accepts active stream A allowed-session, cancels stream B, and grants session scope', async () => {
+  const { ctx, agent, openOwnerStream } = await setupGatewayApproval()
+  const streamA = await openOwnerStream()
+  const streamB = await openOwnerStream()
+  onTestFinished(async () => {
+    await streamA.close()
+    await streamB.close()
+  })
+
+  const callId = ToolCallId('gw-accept-session')
+  const approvePromise = ctx.huaSpendPolicy.approve({
+    agent,
+    name: image,
+    callId,
+    arguments: {},
+    signal: new AbortController().signal,
+  } as never, quote)
+
+  const frameA = await streamA.stream.next()
+  const frameB = await streamB.stream.next()
+  expect(frameA.done).toBe(false)
+  expect(frameB.done).toBe(false)
+  const eventId = (frameA.value as { eventId: string }).eventId
+  expect((frameB.value as { eventId: string }).eventId).toBe(eventId)
+
+  const replyA = await streamA.sendResult(eventId, { kind: 'result', value: 'allowed-session' })
+  expect(replyA).toEqual({ ok: true, value: undefined })
+  await expect(approvePromise).resolves.toBe(true)
+
+  const cancelB = await streamB.stream.next()
+  expect(cancelB).toMatchObject({ done: false, value: { type: 'cancel', eventId } })
+
+  const results = (await agent.session.readEvents())
+    .flatMap(event => (event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result' ? [event.data] : []))
+  expect(results).toHaveLength(1)
+  expect(results[0]?.userConclusion).toBe('allowed-session')
+  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('allow')
 })

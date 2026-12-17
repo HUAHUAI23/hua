@@ -2,11 +2,14 @@ import { createHash } from 'node:crypto'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { expect, it } from 'vitest'
-import { definition, persona, personaVersion, presetId } from '../src/index.ts'
+import { definition, directorDefinition, directorId, directorPersona, directorPersonaVersion, persona, personaVersion, presetId } from '../src/index.ts'
 import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
 
 it('keeps the versioned identity static and inherits installed general tools', () => {
+  expect(generalConfig).not.toHaveProperty('sessionBudget')
   expect(registry.disabled).toBe(false)
   expect(registryConfig.default).toBe('hua-general')
   const zh = definition(generalConfig, standardConfig.plugins)
@@ -23,24 +26,70 @@ it('keeps the versioned identity static and inherits installed general tools', (
   expect(en.plugins.map(row => row.id)).toEqual(['persona', 'hua-domain'])
 })
 
-it('rejects a disabled spend gate and duplicate scope entries', () => {
+it('rejects a disabled domain plugin and duplicate scope entries', () => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
-  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('/spend')
+  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('@hua/facts')
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
 })
 
-it.each(['@hua/preset-general/spend', '@hua/agent-kit'])('rejects a separate huaSpendPolicy scope on %s at definition time', module => {
-  const plugins: PresetDefinition['plugins'] = generalConfig.plugins
-  const isolated = plugins.map(row => row.name === module
-    ? { ...row, isolate: { ...row.isolate, huaSpendPolicy: true as const } }
-    : row)
-  expect(() => definition({ ...generalConfig, plugins: isolated }, [])).toThrow(`${module} must inherit huaSpendPolicy`)
+it('declares a separate director identity and rejects missing domain plugins', () => {
+  const director = directorDefinition([
+    { id: 'hua-facts', name: '@hua/facts' },
+    { id: 'hua-agent-wake', name: '@hua/agent-wake' },
+  ])
+  expect(director).toMatchObject({ id: directorId, order: 1 })
+  expect(director.plugins.map(row => row.id)).toEqual(['persona', 'hua-domain'])
+  expect(director.plugins[0]).toMatchObject({ config: { prefix: directorPersona } })
+  expect(directorPersonaVersion).toBe('hua-director/v1')
+  expect(() => directorDefinition([{ id: 'hua-facts', name: '@hua/facts' }])).toThrow('@hua/agent-wake')
 })
 
-it.each(['approval', 'storyAssets'] as const)('fails binding when %s is absent', async missing => {
-  const { ctx, open } = await host({ missing })
-  expect((await ctx.agentPresets.resolve()).broken).toContain(missing)
-  await expect(open('broken')).rejects.toThrow(missing)
+it('keeps hua-general as default while selecting and locking the director', async () => {
+  const { ctx, open } = await host()
+  expect(registryConfig.default).toBe(presetId)
+  expect((await ctx.agentPresets.list()).map(row => row.id)).toEqual(['hua-general', 'hua-director', 'standard'])
+  const agent = await open('director-flow')
+  await ctx.agentPresets.select(agent, directorId)
+  const selected = (await agent.session.readEvents()).filter(event => event.type === 'agent-preset/selected')
+  await ctx.agentPresets.select(agent, directorId)
+  expect((await agent.session.readEvents()).filter(event => event.type === 'agent-preset/selected')).toHaveLength(selected.length)
+  agent.session.append('turn/start', { turn: 1 })
+  await expect(ctx.agentPresets.select(agent, presetId)).rejects.toMatchObject({ code: 'agent-preset/locked' })
+  const seed = structuredClone(await agent.session.readEvents())
+  const data = await ctx.sessionData.create(SessionId('director-restored'), { agentPreset: directorId }, { seed })
+  const restored = await ctx.agents.createFromData(data, {
+    mode: 'restore',
+    setup: async (scoped, restoredAgent) => {
+      await ctx.agentPresets.mount(scoped, ctx.agentPresets.presetForSession(restoredAgent.session) ?? directorId)
+    },
+  })
+  expect(ctx.agentPresets.composedPreset(restored.agent.ctx)).toBe(directorId)
+  await ctx.loader.root.update([structuredClone(ctx.loader.resolve('preset-standard').options)])
+  await ctx.loader.await()
+  await expect(ctx.agents.createFromData(await ctx.sessionData.create(SessionId('director-missing'), { agentPreset: directorId }, { seed }), {
+    mode: 'restore',
+    setup: async (scoped, restoredAgent) => {
+      await ctx.agentPresets.mount(scoped, ctx.agentPresets.presetForSession(restoredAgent.session) ?? directorId)
+    },
+  })).rejects.toMatchObject({ code: 'agent-preset/not-found' })
+  expect(ctx.agentPresets.composedPreset(restored.agent.ctx)).toBe(directorId)
+})
+
+it('denies spend tools when the profile approval service is absent', async () => {
+  const { ctx, open, create } = await host({ missing: 'approval' })
+  const agent = await open('without-approval')
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: 'generate_image', callId: ToolCallId('without-approval'),
+    arguments: { nodeId: 'node-1' }, signal: new AbortController().signal,
+  })
+  expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('fails binding when storyAssets is absent', async () => {
+  const { ctx, open } = await host({ missing: 'storyAssets' })
+  expect((await ctx.agentPresets.resolve()).broken).toContain('storyAssets')
+  await expect(open('broken')).rejects.toThrow('storyAssets')
 })
 
 it('isolates tools and services across switches and intersects Agent restrictions', async () => {
@@ -49,14 +98,18 @@ it('isolates tools and services across switches and intersects Agent restriction
   const agent = await open('general')
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
-    'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes', 'canvas_read',
-    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'generate_image', 'media_view', 'todo_write',
+    'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes',
+    'canvas_connect', 'canvas_group', 'canvas_read', 'canvas_remove_nodes',
+    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'flow_status', 'generate_image', 'generate_video', 'media_view', 'task_cancel', 'task_status', 'todo_write',
   ])
   expect(ctx.tools.getAll()).toEqual([])
-  expect(ctx.get('huaTools')).toBeUndefined()
-  expect(ctx.get('huaSpendPolicy')).toBeUndefined()
+  expect(ctx.get('huaTools')).toBeDefined()
+  expect(ctx.get('huaSpendPolicy')).toBeDefined()
   expect(ctx.agentPresets.inspectCompositions(agent.ctx)[0]?.leakedServices).toEqual([])
-  expect(ctx.agentPresets.serviceFor(agent, 'huaTools')?.get('generate_image', agent)?.sideEffect).toBe('spend')
+  expect(ctx.huaTools.get('generate_image', agent)?.sideEffect).toBe('spend')
+  expect(ctx.huaTools.get('generate_video', agent)?.sideEffect).toBe('spend')
+  expect(ctx.huaTools.get('task_status', agent)?.sideEffect).toBe('read')
+  expect(ctx.huaTools.get('task_cancel', agent)?.sideEffect).toBe('draft')
   expect((await ctx.systemPrompt.assemble(assembleContextFor(agent))).sections.map(row => row.text)).toContain(persona)
   await ctx.agentPresets.select(agent, 'standard')
   expect(tools()).toEqual(['todo_write'])

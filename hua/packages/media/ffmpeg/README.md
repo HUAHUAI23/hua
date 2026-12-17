@@ -11,8 +11,42 @@ Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按
 
 启动时先检查文件和摘要，再执行版本检查。校验失败会记录 `HUA_FFMPEG_UNAVAILABLE`，所有服务方法均报此错。服务不会搜索系统 PATH，其他 Host 功能仍可启动。
 
-`run(args, { signal, timeoutMs, niceness })` 接受可信 Host 构造的参数数组，返回完整 UTF-8 标准输出。文件使用绝对路径，二进制输出写到调用方管理的临时文件。线程参数由服务管理。默认编解码与滤镜线程数 `threads` 为 2，优先级降低值 `niceness` 为 5（0–19）。`probe(path, signal)` 仅允许 file 协议，返回由媒体库校验的 JSON。
+`run(args, { signal, timeoutMs, niceness })` 接受可信 Host 构造的参数数组，返回完整 UTF-8 标准输出。文件使用绝对路径，二进制输出写到调用方管理的临时文件。线程参数由服务管理。默认编解码与滤镜线程数 `threads` 为 2，优先级降低值 `niceness` 为 5（0–19）。`probe(path, signal)` 仅允许 file 协议，返回由媒体库校验的 JSON。默认探测包含像素格式 `pix_fmt`、采样率 `sample_rate` 和声道数 `channels`，供规范化片段发布和缓存校验使用。
 
 `probe(path, signal, 'V:0')` 仅查询容器起点和首个非封面视频流的起点、时长及 DURATION 标签，供尾帧解码定位。
 
 默认 `timeoutMs` 为 30000，`graceMs` 为 1000。取消和超时交给 `ctx.subprocess` 终止进程，调用方收到 AbortSignal 的原因。非零退出或标准输出超过 `maxOutputBytes`（默认 1 MiB）时报 `HUA_FFMPEG_FAILED`。
+
+## 成片预检
+
+Host 在入队前调用 `checkComposeCapabilities(ctx.ffmpeg, { dissolve, captions }, signal)`。预检用受控程序生成临时 MP4，再用 `probe` 的 `codec_name` 核对 H.264、AAC。编码参数为 `-c:v h264 -c:a aac`，由发行包选择 H.264 实现。需要叠化时才运行 `xfade` 和 `acrossfade`。缺少程序、编码器、滤镜或输出流时抛出 `HUA_COMPOSE_UNSUPPORTED`，保留调用方取消与子进程超时原因。
+
+仅在有字幕时校验 `fonts/NotoSansCJK-Regular.ttc` 和执行 `subtitles`。该目录只放这份字体。预检使用独立的空 Fontconfig 配置，比较“中”“文”和空白三帧的 SHA-256，缺帧、空白字幕或相同替代字形均报 `HUA_COMPOSE_UNSUPPORTED`。临时文件写入返回 ENOSPC 时报告 `HUA_COMPOSE_NO_SPACE`。
+
+### 发行包能力矩阵
+
+2026-12-17 在 Linux x64 校验了 [S4](../../../docs/spikes/S4-ffmpeg.md) 的固定 LGPL shared 快照 `autobuild-2026-12-12-12-49`。下表记录候选资源的结果，正式签名安装包仍需逐平台复测。
+
+| 平台与资源 | H.264 | AAC | 视频 xfade / 音频 acrossfade | subtitles | 中文字形 |
+| --- | --- | --- | --- | --- | --- |
+| linux-x64 原包 | libopenh264 | 通过 | fade / tri 通过 | 含 libass，缺随包字体时预检停止 | 缺字体，拒绝带字幕清单 |
+| linux-x64 原包加候选字体 | libopenh264 | 通过 | fade / tri 通过 | SRT 烧录通过 | “中”“文”均可辨认 |
+| darwin-arm64 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
+| darwin-x64 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
+| win32-x64 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
+
+另用 1920×1080、30 fps 黑白片段和 48 kHz 双声道静音实测。两段各 300 ms，重叠 200 ms，ffprobe 回读 H.264 和 AAC 均为 400 ms。字幕样片为 320×180、10 fps，逐帧目检为“中”“文”和空白。此样片只验证两个代表字。
+
+候选字体取自 Ubuntu `fonts-noto-cjk` 的 `1:20230817+repack1-3`，字体名为 `Noto Sans CJK SC`，TTC 的 SHA-256 为 `b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a`。仓库不含字体文件。分发时需单独准备字体与许可材料。
+
+### 复测
+
+按 S4 校验并解包，将 `HUA_FFMPEG_ROOT` 指向含 `bin/` 的绝对目录。使用上表 Linux 快照时，设置下列值。其他构建须使用对应清单。
+
+```sh
+export HUA_FFMPEG_VERSION=N-129927-g09108af8f4-20261212
+export HUA_FFMPEG_SHA256=31a5871453853d60ef3e53139b35943c243d70fc4f1b5136bbf47405f9205847
+export HUA_FFPROBE_SHA256=b41ebee98ef2ecdb5740e9d100d1bce8e859b661f2cd9c4e9ce242b429de0ec8
+```
+
+按仓库约定加载工程师环境后，在仓库根目录运行 `HUA_FFMPEG_TEST_BUNDLE=1 pnpm exec vitest run hua/packages/media/ffmpeg/tests/release.spec.ts --maxWorkers=1`。测试先验证无字幕叠化，再验证带字幕叠化。验证缺字体的原包时，另设 `HUA_FFMPEG_TEST_NO_FONT=1`，第二项必须因缺少字体而失败。默认不启用发行包测试。

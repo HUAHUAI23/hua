@@ -5,8 +5,9 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
-  "files": ["src/index.ts", "src/types.ts", "src/metadata.ts", "src/read.ts", "src/update.ts", "src/tool-utils.ts"],
+  "files": ["src/index.ts", "src/types.ts", "src/metadata.ts", "src/read.ts", "src/graph.ts", "src/update.ts", "src/tool-utils.ts"],
   "references": [
+    { "path": "../agent-kit" },
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/core/agent" },
     { "path": "../../../../packages/core/session" },

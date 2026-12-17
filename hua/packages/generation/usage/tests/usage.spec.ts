@@ -92,3 +92,76 @@ it('counts cached tokens once per settled LLM attempt and includes failed attemp
     { source: 'cloud', outcome: 'succeeded', quantity: 9 },
   ])
 })
+
+it('returns breakdown totals by source, model, outcome, and BYOK reference cost', async () => {
+  const fixture = openTestDatabase()
+  const ctx = new Context()
+  onTestFinished(() => { fixture.cleanup() })
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', fixture.database)
+  await ctx.plugin(plugin)
+
+  plugin.recordUsage(ctx, {
+    callRef: 'b:1', source: 'byok', modelKey: 'image/openai/gpt-image-1',
+    currency: 'USD', metric: 'image', quantity: 2, costRef: 0.08,
+    latencyMs: 320, outcome: 'succeeded', createdAt: 1000,
+  })
+  plugin.recordUsage(ctx, {
+    callRef: 'b:2', source: 'byok', modelKey: 'image/openai/gpt-image-1',
+    currency: 'USD', metric: 'image', quantity: 1, costRef: 0.04,
+    latencyMs: 410, outcome: 'failed', createdAt: 1100,
+  })
+  plugin.recordUsage(ctx, {
+    callRef: 'b:3', source: 'byok', modelKey: 'video/volcengine/seedance-1-pro',
+    currency: 'CNY', metric: 'duration_second', quantity: 5, costRef: 1.5,
+    latencyMs: 800, outcome: 'cancelled', createdAt: 1200,
+  })
+  plugin.recordUsage(ctx, {
+    callRef: 'b:4', source: 'cloud', modelKey: 'image/openai/gpt-image-1',
+    currency: 'USD', metric: 'image', quantity: 1, costRef: 0.05,
+    latencyMs: 250, outcome: 'succeeded', createdAt: 1300,
+  })
+
+  expect(ctx.huaUsage.breakdown({ from: 1000, to: 1400 })).toEqual({
+    totals: { calls: 4, succeeded: 2, failed: 1, cancelled: 1, unknown: 0 },
+    bySource: [
+      { source: 'byok', calls: 3, succeeded: 1, failed: 1, cancelled: 1, unknown: 0 },
+      { source: 'cloud', calls: 1, succeeded: 1, failed: 0, cancelled: 0, unknown: 0 },
+    ],
+    byokCostRef: [
+      { currency: 'CNY', costRef: 1.5 },
+      { currency: 'USD', costRef: 0.12 },
+    ],
+    rows: [
+      {
+        modelKey: 'image/openai/gpt-image-1', source: 'byok', metric: 'image', currency: 'USD',
+        calls: 2, succeeded: 1, failed: 1, cancelled: 0, unknown: 0, quantity: 3, costRef: 0.12,
+      },
+      {
+        modelKey: 'image/openai/gpt-image-1', source: 'cloud', metric: 'image', currency: 'USD',
+        calls: 1, succeeded: 1, failed: 0, cancelled: 0, unknown: 0, quantity: 1, costRef: 0.05,
+      },
+      {
+        modelKey: 'video/volcengine/seedance-1-pro', source: 'byok', metric: 'duration_second', currency: 'CNY',
+        calls: 1, succeeded: 0, failed: 0, cancelled: 1, unknown: 0, quantity: 5, costRef: 1.5,
+      },
+    ],
+  })
+
+  expect(ctx.huaUsage.breakdown({ from: 1000, to: 1400, source: 'cloud' })).toEqual({
+    totals: { calls: 1, succeeded: 1, failed: 0, cancelled: 0, unknown: 0 },
+    bySource: [{ source: 'cloud', calls: 1, succeeded: 1, failed: 0, cancelled: 0, unknown: 0 }],
+    byokCostRef: [],
+    rows: [{
+      modelKey: 'image/openai/gpt-image-1', source: 'cloud', metric: 'image', currency: 'USD',
+      calls: 1, succeeded: 1, failed: 0, cancelled: 0, unknown: 0, quantity: 1, costRef: 0.05,
+    }],
+  })
+
+  expect(ctx.huaUsage.breakdown({ from: 5000, to: 6000 })).toEqual({
+    totals: { calls: 0, succeeded: 0, failed: 0, cancelled: 0, unknown: 0 },
+    bySource: [],
+    byokCostRef: [],
+    rows: [],
+  })
+})

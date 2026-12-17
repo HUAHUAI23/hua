@@ -282,11 +282,11 @@ Source: [`packages/storage/storage-domain/src/events.ts`](../../packages/storage
 
 #### `hua/canvas/run-state` — emit
 
-A run was created or its state changed after a successful commit.
+A run was created, its execution changed, or a member’s output freshness changed.
 
 ```ts cordis-catalog
 /**
- * A run was created or its state changed after a successful commit.
+ * A run was created, its execution changed, or a member’s output freshness changed.
  * @mode emit
  * @param view - committed snapshot including member states.
  */

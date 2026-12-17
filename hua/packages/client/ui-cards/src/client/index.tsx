@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { AgentUndoStatus } from '@hua/canvas/types'
 import type { DocumentKind } from '@hua/documents'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -7,6 +7,9 @@ import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-media/client'
 import cardTasksRemote from '@hua/ui-cards/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -21,15 +24,24 @@ import type {
   CardTaskTarget,
   DocumentNavigateTarget,
 } from '../types.ts'
+import { huaApprovalDefinition } from './approval-definition.ts'
 import { en, zh, type CanvasCardsLocaleKey } from './locales.ts'
 import { routeCanvasCard, type CanvasCardMeta } from './router.ts'
 import { AssetChangedCard, type AssetCardActions } from './asset-changed-card.tsx'
 import { DocumentChangedCard, type DocumentCardActions } from './document-changed-card.tsx'
 import { GenerateImageCard, type TaskCardActions } from './generate-image-card.tsx'
+import {
+  HuaApprovalHistoryCard,
+  matchHuaSpendApproval,
+  SpendApprovalCard,
+  SpendApprovalComposer,
+  SpendApprovalHistoryView,
+} from './spend-approval-card.tsx'
 import { TaskProjectionStore } from './task-projection.ts'
 import css from './cards.module.css'
 
 export type { AssetNavigateTarget, DocumentNavigateTarget }
+export { SpendApprovalCard, SpendApprovalHistoryView }
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -60,6 +72,7 @@ export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 interface Actions extends TaskCardActions, AssetCardActions, DocumentCardActions {
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
+  redo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   subscribe(canvasId: CanvasId, refresh: () => void): () => void
 }
 
@@ -159,7 +172,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
     {added ? meta.nodes.map(node => row(node.id, node.title, t(node.type === 'text' ? 'textNode' : node.type)))
       : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => t(field)).join(' · '))}
     {failure}
-    <Undo canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />
+    <CallHistory canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />
   </section>
 }
 
@@ -168,9 +181,9 @@ const reasons = {
   'already-undone': 'alreadyUndone', undone: 'alreadyUndone', failed: 'undoFailed',
 } as const
 
-function Undo({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'> & { canvasId: CanvasId }) {
+function CallHistory({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'> & { canvasId: CanvasId }) {
   const [state, setState] = useState<AgentUndoStatus | 'loading' | 'failed'>('loading')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'undo' | 'redo' | null>(null)
   const [retry, setRetry] = useState(0)
   const generation = useRef(0)
   useEffect(() => {
@@ -185,24 +198,27 @@ function Undo({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'
     refresh()
     return () => { generation.current++; unsubscribe() }
   }, [actions, callId, canvasId, retry])
-  const undo = async () => {
-    if (busy || state !== 'available') return
+  const action = state === 'undone' || state === 'already-undone' ? 'redo' : 'undo'
+  const enabled = state === 'available' || action === 'redo'
+  const submit = async () => {
+    if (busy || !enabled) return
     const current = ++generation.current
-    setBusy(true)
+    setBusy(action)
     try {
-      const result = await actions.undo(canvasId, callId)
+      const result = await actions[action](canvasId, callId)
       if (current === generation.current) setState(result.ok ? result.value : 'failed')
     } catch {
       if (current === generation.current) setState('failed')
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
-  const label = state === 'loading' ? t('checkingUndo') : t('undo')
+  const label = busy ? t(busy === 'redo' ? 'redoing' : 'undoing')
+    : state === 'loading' ? t('checkingUndo') : t(action)
   return <footer>
     {state !== 'loading' && state !== 'available' && <small role="status">{t(reasons[state])}</small>}
     {state === 'failed' ? <button type="button" onClick={() => { setRetry(value => value + 1) }}>{t('retry')}</button>
-      : <button type="button" disabled={busy || state !== 'available'} onClick={() => { void undo() }}>{busy ? t('undoing') : label}</button>}
+      : <button type="button" disabled={busy !== null || !enabled} onClick={() => { void submit() }}>{label}</button>}
   </footer>
 }
 
@@ -226,6 +242,7 @@ function registerCards(ctx: Context): void {
     tasks,
     canUndo: (canvasId, callId) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId),
     undo: (canvasId, callId) => ctx.remote.canvas.undoAgentCall({ canvasId }, callId),
+    redo: (canvasId, callId) => ctx.remote.canvas.redoAgentCall({ canvasId }, callId),
     locate: async (canvasId, nodeId) => {
       const result = await ctx.remote.canvas.hasNode({ canvasId }, nodeId)
       if (!result.ok || !result.value) return false
@@ -318,6 +335,42 @@ function registerCards(ctx: Context): void {
       inject: () => ({ actions }),
     }, Card))
   }
+  const uiConversation = ctx.get('uiConversation')
+  if (uiConversation) {
+    ctx.effect(() => uiConversation.events.register(huaApprovalDefinition), 'hua spend approval conversation node')
+  } else if (ctx.on === Context.prototype.on) {
+    ctx.inject(['uiConversation'], (scope) => {
+      scope.effect(() => scope.uiConversation.events.register(huaApprovalDefinition), 'hua spend approval conversation node')
+    })
+  }
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node',
+    key: 'hua-approval',
+    locale: 'huaCards',
+  }, HuaApprovalHistoryCard))
+  const lookupDurableApproval = (sessionId: string, callId: string) => {
+    const conversation = ctx.get('uiConversation')
+    if (!conversation) return undefined
+    try {
+      const chat = conversation.binding(sessionId as SessionId).target('chat').getSnapshot()
+      if (!chat) return undefined
+      for (const node of chat.nodes.values()) {
+        if (node.kind === 'hua-approval') {
+          const approvalNode = node as ChatNode<'hua-approval'>
+          if (approvalNode.data.callId === callId) return approvalNode.data
+        }
+      }
+    } catch (_error) {
+      // Session may not be bound to Conversation assembly yet; fall back to spend reason matching.
+    }
+    return undefined
+  }
+  ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+    name: 'conversation.composer',
+    priority: 0,
+    select: ({ pendingInteraction }: ComposerChainProps) => matchHuaSpendApproval(pendingInteraction, lookupDurableApproval),
+    locale: 'huaCards',
+  }, SpendApprovalComposer))
 }
 
 /**

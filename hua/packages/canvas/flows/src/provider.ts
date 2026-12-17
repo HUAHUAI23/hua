@@ -1,13 +1,17 @@
 /** Host execution for individual generators and flow groups. */
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CanvasOrigin, CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
-import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask } from '@hua/gen-tasks'
+import type { MediaInput } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
-import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
+import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeApproval, type NodeRunState, type NodeTaskInput } from './contract.ts'
 import { checkSelection, effectiveOutput, planNodeMediaInputs } from './media.ts'
+import { dependencyLookup } from './dependencies.ts'
+import { trackFreshness } from './freshness.ts'
 import { planGroup } from './graph.ts'
 import { FlowStore } from './store.ts'
 
@@ -25,8 +29,8 @@ function matches(run: FlowRunView, nodeId: NodeId, task: GenTask): boolean {
     task.idempotencyKey === `${run.id}:${nodeId}`
 }
 
-function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
-  const node = ctx.canvas.read(run.canvasId).nodes.find(item => item.id === task.origin.nodeId)
+function appendOutput(ctx: Context, snapshot: CanvasSnapshot, runId: FlowRunId, task: GenTask): void {
+  const node = snapshot.nodes.find(item => item.id === task.origin.nodeId)
   if (!node || !('mediaView' in node.data)) throw new FlowError('HUA_FLOW_TARGET_INVALID')
   const { mediaView } = node.data
   // A restart can replay settlement after the canvas commit but before the run commit.
@@ -35,13 +39,12 @@ function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
     .map(item => item.mediaId)
   if (!mediaIds.length) throw new FlowError('HUA_FLOW_NO_OUTPUT')
   const versions = [...mediaView.versions, { taskId: task.id, mediaIds }]
-  ctx.canvasYjs.transact(run.canvasId, { author: 'plan', planRunId: run.id }, [{
+  ctx.canvasYjs.transact(snapshot.id, { author: 'plan', planRunId: runId }, [{
     kind: 'write_node', node: { ...node, data: { ...node.data, mediaView: { ...mediaView, versions } } },
   }])
 }
 
-type TaskInput = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
-type PlannedInput = TaskInput | ((signal: AbortSignal) => Promise<TaskInput>)
+type PlannedInput = NodeTaskInput | ((signal: AbortSignal) => Promise<NodeTaskInput>)
 
 /**
  * @param ctx - Host model and connection services.
@@ -50,15 +53,42 @@ type PlannedInput = TaskInput | ((signal: AbortSignal) => Promise<TaskInput>)
  * @returns The draft and billing source, deferred for video continuation.
  */
 export function resolveNodeTaskInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId): PlannedInput {
+  return planTaskInput(ctx, snapshot, nodeId)
+}
+
+function planTaskInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, frame?: MediaInput): PlannedInput {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
   const source = ctx.connections.resolveSource(kind, data.model)
   const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
   const inputs = planNodeMediaInputs(ctx, snapshot, nodeId)
-  return typeof inputs === 'function'
-    ? async signal => ({ source, draft: { ...draft, media: await inputs(signal) } })
-    : { source, draft: { ...draft, media: inputs } }
+  const dependencies = dependencyLookup(snapshot)(nodeId)
+  const ready = (media: MediaInput[]): NodeTaskInput => ({
+    request: { source, draft: { ...draft, media } }, dependencies,
+  })
+  if (Array.isArray(inputs)) return ready(inputs)
+  const withFrame = (image: MediaInput) => ({ ...ready(inputs.withFrame(image)), continuation: inputs.continuation })
+  return frame ? withFrame(frame) : async signal => withFrame(await inputs.derive(signal))
+}
+
+// No await between checking the live inputs and binding the task. The frame is
+// reusable only for the same upstream node and selected video.
+function approvedInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, approval: NodeApproval): NodeTaskInput {
+  const { input, config, estimate } = approval
+  const frame = input.continuation ? input.request.draft.media?.[0] : undefined
+  try {
+    const current = planTaskInput(ctx, snapshot, nodeId, frame)
+    if (typeof current === 'function' || !isDeepStrictEqual(current, input)) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
+    const validated = ctx.generation.validate(current.request.draft)
+    if (!isDeepStrictEqual(validated.config, config) || !isDeepStrictEqual(ctx.generation.estimate(validated), estimate)) {
+      throw new FlowError('HUA_FLOW_INPUT_CHANGED')
+    }
+    return current
+  } catch (cause) {
+    if (cause instanceof FlowError && cause.code === 'HUA_FLOW_INPUT_CHANGED') throw cause
+    throw new FlowError('HUA_FLOW_INPUT_CHANGED', { cause })
+  }
 }
 
 /**
@@ -76,12 +106,13 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     deriving.clear()
   }, 'flows tail frames')
 
-  function publish(id: FlowRunId): void {
-    ctx.emit('hua/canvas/run-state', store.status(id))
-  }
+  const { status, nodeState, publish, refresh, observe } = trackFreshness(ctx, store)
 
   function finish(...args: Parameters<FlowStore['finish']>): void {
-    if (store.finish(...args)) publish(args[0].id)
+    if (!store.finish(...args)) return
+    const [run, , outcome] = args
+    if (outcome === 'succeeded') refresh(ctx.canvas.read(run.canvasId), run.id)
+    else publish(run.id)
   }
 
   function settle(run: FlowRunView, member: NodeRunState, task: GenTask): void {
@@ -96,7 +127,9 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         return
       case 'succeeded':
         try {
-          appendOutput(ctx, run, task)
+          const snapshot = ctx.canvas.read(run.canvasId)
+          observe(snapshot)
+          appendOutput(ctx, snapshot, run.id, task)
         } catch (error) {
           finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_STORAGE_FAILED')
           return
@@ -136,7 +169,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       ctx.logger.error('Failed to commit continuation state', run.id, nodeId, error)
     })
 
-    function complete(ready?: TaskInput): void {
+    function complete(ready?: NodeTaskInput): void {
       if (controller.signal.aborted || cancelling.has(run.id)) return
       deriving.delete(key)
       if (ready) createTask(run, nodeId, ready, false)
@@ -145,13 +178,17 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     }
   }
 
-  function createTask(run: FlowRunView, nodeId: NodeId, input: TaskInput, immediate: boolean): void {
+  function createTask(run: FlowRunView, nodeId: NodeId, input: NodeTaskInput, immediate: boolean): void {
+    store.recordInputs(run.id, nodeId, input.dependencies)
     let task: GenTask
     try {
       const owner = taskOrigin(run.canvasId, nodeId, run.origin)
-      task = ctx.genTasks.create({ ...input, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
+      task = ctx.genTasks.create({ ...input.request, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
     } catch (cause) {
       finish(run, nodeId, 'failed', 'HUA_FLOW_TASK_FAILED')
+      if (immediate && cause instanceof GenTaskError && cause.code === 'HUA_TASK_APPROVAL_REQUIRED') {
+        throw new FlowError('HUA_FLOW_TARGET_INVALID', { cause })
+      }
       if (immediate) throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
       return
     }
@@ -221,22 +258,31 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   })
 
   const flows: Flows = {
-    run(canvasId, target, origin) {
+    run(canvasId, target, origin, approval) {
       const snapshot = ctx.canvas.read(canvasId)
       if (origin.author === 'plan') throw new FlowError('HUA_FLOW_TARGET_INVALID')
       if ('nodeId' in target) {
         const { nodeId } = target
-        const input = resolveNodeTaskInput(ctx, snapshot, nodeId)
+        const prepared = typeof approval === 'function' ? undefined : approval
+        let input = prepared ? approvedInput(ctx, snapshot, nodeId, prepared) : resolveNodeTaskInput(ctx, snapshot, nodeId)
+        if (typeof approval === 'function') {
+          if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
+          const approvalDigest = approval(input.request)
+          if (!approvalDigest) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+          input = { ...input, request: { ...input.request, approvalDigest } }
+        }
+        prepared?.signal.throwIfAborted()
         const id = store.start(canvasId, origin, target)
         submit(store.status(id), nodeId, input)
         if (typeof input === 'function') publish(id)
-        return store.status(id)
+        return status(id)
       }
+      if (approval) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const plan = planGroup(snapshot, target.groupId)
       const id = store.start(canvasId, origin, { ...target, plan })
       publish(id)
       pump(id)
-      return store.status(id)
+      return status(id)
     },
 
     async cancel(id) {
@@ -266,19 +312,25 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       return cancellation
     },
 
-    status: id => store.status(id),
-    nodeState: (canvas, node) => store.latest(canvas, node),
+    status,
+    nodeState,
+    observe(canvasId) {
+      observe(ctx.canvas.read(canvasId))
+    },
     effectiveOutput(canvasId, nodeId) {
       const data = ctx.canvas.read(canvasId).nodes.find(node => node.id === nodeId)?.data
       return effectiveOutput(data && 'mediaView' in data ? data.mediaView : undefined)
     },
     selectOutput(canvasId, nodeId, selected, origin) {
-      const data = ctx.canvas.read(canvasId).nodes.find(node => node.id === nodeId)?.data
+      const snapshot = ctx.canvas.read(canvasId)
+      const data = snapshot.nodes.find(node => node.id === nodeId)?.data
       if (!data || !('mediaView' in data)) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       checkSelection(data.mediaView, selected)
+      observe(snapshot)
       ctx.canvas.apply(canvasId, [{
         op: 'update_node', nodeId, patch: { nodeType: data.nodeType, selectedOutput: selected },
       }], origin)
+      refresh(ctx.canvas.read(canvasId))
     },
   }
   ctx.provide('flows', flows)
@@ -302,6 +354,11 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       if (!genTaskId && !task) {
         if (store.cancellationRequested(run.id)) {
           finish(run, nodeId, 'cancelled')
+          continue
+        }
+        // A single Agent call cannot renew its in-memory approval against a new canvas snapshot.
+        if (run.origin.author === 'agent' && 'nodeId' in run.target) {
+          finish(run, nodeId, 'unknown', 'HUA_FLOW_TASK_FAILED')
           continue
         }
         // The same key also protects against an existing task outside the list window.

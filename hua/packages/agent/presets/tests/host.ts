@@ -10,7 +10,7 @@ import AgentPreset from '@deepseek-ai/dsh-agent-preset'
 import Registry from '@deepseek-ai/dsh-agent-preset-registry'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import Attachments from '@deepseek-ai/dsh-attachment-local'
-import { JobId } from '@deepseek-ai/dsh-jobs'
+import { JobId, type JobHooks, type JobSpec } from '@deepseek-ai/dsh-jobs'
 import * as persona from '@deepseek-ai/dsh-persona'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
@@ -32,19 +32,21 @@ import * as assets from '@hua/story-assets'
 import * as toolAssets from '@hua/tool-assets'
 import * as toolCanvas from '@hua/tool-canvas'
 import * as toolDocuments from '@hua/tool-documents'
+import * as toolFlows from '@hua/tool-flows'
 import * as toolGenerate from '@hua/tool-generate'
 import * as toolMedia from '@hua/tool-media'
+import * as usage from '@hua/usage'
+import * as policy from '../../policy/src/index.ts'
 import { onTestFinished, vi } from 'vitest'
 import * as preset from '../src/index.ts'
-import * as spend from '../src/spend.ts'
 
 const modules = new Map<string, unknown>([
   ['cordis:group', Group],
   ['@deepseek-ai/dsh-agent-preset', AgentPreset], ['@deepseek-ai/dsh-persona', persona],
   ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
-  ['@hua/preset-general/spend', spend], ['@hua/agent-kit', kit], ['@hua/facts', facts],
+  ['@hua/agent-kit', kit], ['@hua/facts', facts],
   ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
-  ['@hua/tool-documents', toolDocuments], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
+  ['@hua/tool-documents', toolDocuments], ['@hua/tool-flows', toolFlows], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
 ])
 
 function patch(path: string) {
@@ -59,15 +61,17 @@ const entries = composeEntries([
 ])
 const general = entries.find(row => row.id === 'hua-preset-general')!
 export const generalConfig = preset.Config(general.config as Parameters<typeof preset.Config>[0])
+const policyEntry = entries.find(row => row.id === 'hua-policy')!
+export const policyConfig = policyEntry.config as Parameters<typeof policy.Config>[0]
 const standard = entries.find(row => row.id === 'preset-standard')!
 export const standardConfig = AgentPreset.Config(standard.config as Parameters<typeof AgentPreset.Config>[0])
 export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host({ missing, sessionBudget = generalConfig.sessionBudget }: {
-  missing?: 'approval' | 'storyAssets'
-  sessionBudget?: typeof generalConfig.sessionBudget
+export async function host({ missing, sessionBudget }: {
+  missing?: 'approval' | 'policy' | 'storyAssets'
+  sessionBudget?: { USD: number; CNY: number }
 } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'hua-pre-'))
   const ctx = new Context()
@@ -90,6 +94,13 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
   if (missing !== 'approval') await ctx.plugin(Approval)
   await ctx.plugin(Attachments, { dshHome: home })
   await ctx.plugin(db)
+  await ctx.plugin(kit)
+  await ctx.plugin(usage)
+  if (missing !== 'approval' && missing !== 'policy') {
+    await ctx.plugin(policy, sessionBudget
+      ? { ...policyConfig, sessionBudget }
+      : policyConfig)
+  }
   await ctx.plugin(documents)
   await ctx.plugin(canvas)
   await ctx.plugin(media)
@@ -120,14 +131,20 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
   })
   await ctx.plugin(flows)
   ctx.provide('sessionController', { resolveAgent: vi.fn() })
-  ctx.provide('jobs', { events: { subscribe: vi.fn() } })
+  const jobs: JobHooks[] = []
+  const start = vi.fn((spec: JobSpec) => {
+    const id = JobId(`${spec.kind}-${jobs.length}`)
+    jobs.push(spec.run({ id, append: vi.fn(), updateProgress: vi.fn() }))
+    return id
+  })
+  ctx.provide('jobs', { start, events: { subscribe: vi.fn() } })
   await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(Registry, registryConfig)
   // Use one real general tool without pulling in shell, networking or the Web UI.
   const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([
     { ...standard, config: { id: 'standard', plugins } },
-    { ...general, config: { ...generalConfig, sessionBudget } },
+    general,
   ]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()
@@ -135,5 +152,5 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
     sessionId: SessionId(id), agentOptions: route,
     setup: async scoped => { await ctx.agentPresets.mount(scoped, presetId) },
   })).agent
-  return { ctx, home, open, create, attachJob }
+  return { ctx, home, open, create, attachJob, jobs, start }
 }

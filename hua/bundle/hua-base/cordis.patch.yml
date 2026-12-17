@@ -107,14 +107,19 @@
     - id: hua-ui-tasks
       name: '@hua/ui-tasks'
 
-    - id: sample-notes
-      name: '@hua/sample-notes'
-
     - id: hua-ui-brand
       name: '@hua/ui-brand'
 
     - id: hua-prompt-presets
       name: '@hua/prompt-presets'
+
+    - id: hua-agent-kit
+      name: '@hua/agent-kit'
+
+    - id: hua-policy
+      name: '@hua/policy'
+      config:
+        sessionBudget: { USD: 1, CNY: 10 }
 
     - id: hua-documents
       name: '@hua/documents'
@@ -159,12 +164,7 @@
       name: '@hua/preset-general'
       config:
         locale: zh
-        sessionBudget: { USD: 1, CNY: 10 }
         plugins:
-          - id: hua-spend
-            name: '@hua/preset-general/spend'
-          - id: hua-agent-kit
-            name: '@hua/agent-kit'
           - id: hua-facts
             name: '@hua/facts'
           - id: hua-agent-wake
@@ -173,6 +173,8 @@
             name: '@hua/tool-canvas'
           - id: hua-tool-media
             name: '@hua/tool-media'
+          - id: hua-tool-flows
+            name: '@hua/tool-flows'
           - id: hua-tool-generate
             name: '@hua/tool-generate'
           - id: hua-tool-assets

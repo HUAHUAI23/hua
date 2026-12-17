@@ -11,34 +11,30 @@ export const presetId = 'hua-general'
 export const personaVersion = 'hua-general/v1'
 export const persona = '你是 Hua 创作助手。围绕用户目标直接回答，按需查看当前会话的画布，只修改用户明确要求的内容。图片生成可能收费，先核对审批请求并等待用户决定。只根据已记录的结果说明授权、提交和完成状态。不要绕过领域工具或擅自扩大授权。'
 
+/** Owns the director declaration through Cordis plugin lifecycle. */
+class DirectorPreset extends AgentPreset {}
+
 type Plugins = PresetDefinition['plugins']
 interface Options {
   locale: keyof typeof copy
-  sessionBudget: { USD: number; CNY: number }
   plugins: Plugins
 }
 
 export const Config = Schema.object({
   locale: Schema.union(['zh', 'en']).default('zh'),
-  sessionBudget: Schema.object({
-    USD: Schema.number().min(0).required(),
-    CNY: Schema.number().min(0).required(),
-  }).required(),
   plugins: Schema.array(Schema.any()).required(),
 })
 
-const spend = '@hua/preset-general/spend'
-const agentKit = '@hua/agent-kit'
 const required = [
-  spend, agentKit, '@hua/facts', '@hua/agent-wake',
-  '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-documents', '@hua/tool-media', '@hua/tool-generate',
+  '@hua/facts', '@hua/agent-wake',
+  '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-documents', '@hua/tool-media', '@hua/tool-generate', '@hua/tool-flows',
 ]
 
 /** Compose the profile's enabled general tools, preserving group isolation and conditions.
  * @param options - Hua domain plugins and roster language.
  * @param standard - Effective standard preset plugin list from the same profile.
  * @returns A declaration owned by the Harness preset registry.
- * @throws If the spend provider or agent-kit overrides the group's huaSpendPolicy scope.
+ * @throws If a required Hua domain plugin is missing or duplicated.
  */
 export function definition(options: Options, standard: Plugins): PresetDefinition {
   const problem = entryListProblem(standard) ?? entryListProblem(options.plugins)
@@ -46,14 +42,10 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
   for (const module of required) {
     const rows = options.plugins.filter(row => row.name === module)
     if (rows.length !== 1 || rows[0]?.disabled) throw new Error(`${presetId} requires one enabled ${module}`)
-    if ((module === spend || module === agentKit) && rows[0]?.isolate?.huaSpendPolicy !== undefined) {
-      throw new Error(`${presetId}: ${module} must inherit huaSpendPolicy from hua-domain`)
-    }
   }
   const { name, description } = copy[options.locale]
   const general = standard.filter(row => !['persona', 'agent-instructions', 'time-context'].includes(row.id ?? ''))
-  const domain = options.plugins.map(row => row.name === spend
-    ? { ...row, config: { locale: options.locale, sessionBudget: options.sessionBudget } } : row)
+  const domain = options.plugins
   const ids = new Set<string>()
   for (const row of [...general, ...domain, { id: 'persona' }, { id: 'hua-domain' }]) {
     if (!row.id || ids.has(row.id)) throw new Error(`${presetId}: missing or conflicting plugin id ${row.id}`)
@@ -66,9 +58,38 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
       ...general,
       {
         id: 'hua-domain', name: 'cordis:group', group: true,
-        isolate: { huaTools: true, huaFacts: true, huaSpendPolicy: true },
+        isolate: { huaFacts: true },
         config: domain,
       },
+    ],
+  }
+}
+
+export const directorId = 'hua-director'
+export const directorPersonaVersion = 'hua-director/v1'
+export const directorPersona = '你是 hua 的 AIGC 导演。先确认用户要交付到哪一步，检查当前作品和依据，再说明下一步。沿用已有版本和稳定的 @ref，按阶段读取导演指南。缺少关键素材、目标有歧义或用户改过依据时，先澄清。花费前等待策略放行。只依据工具回执报告已提交、已完成或失败，指出用户可以查看和修改的位置。'
+
+/** Compose the isolated director preset from its profile plugins.
+ * @returns A declaration owned by the Harness preset registry.
+ * @throws If the profile cannot provide exactly one enabled facts and wake plugin.
+ */
+export function directorDefinition(plugins: Plugins): PresetDefinition {
+  const problem = entryListProblem(plugins)
+  if (problem) throw new Error(`${directorId}: ${problem}`)
+  for (const module of ['@hua/facts', '@hua/agent-wake']) {
+    const rows = plugins.filter(row => row.name === module)
+    if (rows.length !== 1 || rows[0]?.disabled) throw new Error(`${directorId} requires one enabled ${module}`)
+  }
+  const ids = new Set(['persona', 'hua-domain'])
+  for (const row of plugins) {
+    if (!row.id || ids.has(row.id)) throw new Error(`${directorId}: missing or conflicting plugin id ${row.id}`)
+    ids.add(row.id)
+  }
+  return {
+    id: directorId, name: 'AIGC 导演', description: '按阶段规划并推进可编辑的 AI 创作流程。', order: 1,
+    plugins: [
+      { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: directorPersona } },
+      { id: 'hua-domain', name: 'cordis:group', group: true, isolate: { huaFacts: true }, config: plugins },
     ],
   }
 }
@@ -81,4 +102,8 @@ export async function apply(ctx: Context, config: Options): Promise<void> {
   const standard = [...ctx.loader.entries()].find(entry => entry.options.id === 'preset-standard' && !entry.disabled)
   const plugins = standard ? AgentPreset.Config(standard.options.config as PresetDefinition).plugins : []
   await ctx.plugin(AgentPreset, definition(config, plugins))
+  await ctx.plugin(DirectorPreset, directorDefinition([
+    { id: 'hua-facts', name: '@hua/facts' },
+    { id: 'hua-agent-wake', name: '@hua/agent-wake' },
+  ]))
 }

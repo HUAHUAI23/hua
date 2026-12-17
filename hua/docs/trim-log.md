@@ -333,3 +333,43 @@
 ## 2026-12-14 · F6 工作流与发布残留（#84）
 
 移除只读取上游 CI、预览、桌面分发与自托管工作流的测试和 ci-compatible-toolcache.mjs。保留桌面闭包内的 desktop-publisher、发布预检、rollout 及 CUA 载荷测试，仅移除其中依赖已删除 YAML 的用例。客户端构建变量检查覆盖 Hua 三个工作流。
+
+## PLT-CLEAN 第二轮评估（#131）
+
+建议 B0 优先评审工具目录和快照独占的实验功能，另行决定 CLI 支持范围。账号与遥测分开迁移。本轮只删除 M0 笔记样板，保留全部基线包。上文为 F5 历史记录，当前清单见 `hua/scripts/closure.json`。
+
+在包含 #130 的 `origin/main`（`a1d6eb21`）及删除样板后的 `ae85917d` 分别运行 `node hua/scripts/closure.mjs`。工作区包从 502 减至 501，可达包从 494 减至 493。两次均有 73 个实验包和 8 个测试支持包待复核，直接可删包均为 0。脚本只把 `packages/` 下不可达的包列为可移除，不能用工作区总数减去可达数估算。
+
+### 入口对比
+
+以删除样板后的清单为准，按生成器的遍历规则逐组排除根节点理由。一个包仍有其他根理由时继续保留。根按声明的 sections 展开，后续只走 dependencies、optionalDependencies 和 peerDependencies。下表仅模拟清单依赖变化，未修改生成器。配置字符串、其他源码引用与动态加载仍需单独检查。
+
+| 排除的根理由 | 剩余可达包 | 失去可达路径的实验包 |
+| --- | ---: | ---: |
+| 只排除官方 bundle 和安装目录 | 484 | 0 |
+| 只排除 scripts 和 snapshots 导入 | 473 | 8 |
+| 同时排除上述两项 | 463 | 9 |
+| 再排除 packages/bundle 的独立根资格 | 463 | 9 |
+
+仅排除官方目录影响 7 个 connector（dingtalk、feishu、linear、notion、tencent-docs、tencent-meeting、wecom）和 2 个 subagent（claude-code、codex）。若停止提供这些可选安装项，先同步安装目录和安装测试。仅排除脚本与快照还会影响 Typert 生成器等构建依赖，不能整体取消这组根。
+
+### 实验包候选（相对 packages/experimental）
+
+| 候选 | 依赖证据与风险 | 删除前提 |
+| --- | --- | --- |
+| `im`、`tool-subagent-oar` | 中。两者都由 `scripts/gen-tool-catalog.ts` 导入，直接删除会中断工具目录生成。 | 确认不再提供对应工具，移除目录注册和相关用例，重新生成工具目录。 |
+| `browser-use-chrome-devtools-mcp`、`browser-use-playwright-mcp`、`browser-use-stagehand-native`、`browser-use-runtime` | 中。前两项由 `snapshots/session/` 同名目录的 provider fixture 动态导入，Stagehand 由工具目录导入。移除单个适配器仍可能需要共享 runtime。 | 先决定保留哪些浏览器实现，迁移回放和工具目录，再复查 runtime 的反向依赖。 |
+| `computer-use-cua-driver-native` | 中。同名快照的 native fixture 动态加载驱动。CLI 还直接依赖 `cua-bundle` 和 `cua-mcp`。 | 单独评审驱动回放，保留平台载荷测试和仍发布的 CUA 实现。 |
+| `environment-local` | 高。`gen-tool-catalog.ts` 导入 `environment`，作为根展开其开发依赖时带入本地实现。CLI 仍依赖 `client-ui-environment`。 | 核对本地环境加载、测试和配置，暂留。 |
+| `claude-code-mods` | 中。官方目录将 `liveshare` 列为根，展开其开发依赖时带入此包。快照 `snapshots/session/claude-code-mods/demo-mod.ts` 仍导入它。 | 先迁移 LiveShare 开发依赖和快照，复核插件导出清单。 |
+
+其余 64 个实验包在上述最后一组模拟中仍可达，建议保留。例子包括 CLI 直接依赖的 Forge、语音输入、朗读和终端 bundle 及其下游，以及 CLI 开发依赖中的 hooks 和 webhook。8 个测试支持包均为独立根，随对应测试保留。后续每组变更都要核对 `scripts/experimental-package-policy.ts` 与 `scripts/release/families.spec.ts`，重跑闭包和受影响的回放。
+
+### Profile、账号与遥测
+
+| 范围 | 风险与依赖 | 建议顺序 |
+| --- | --- | --- |
+| `acp-app`、`sdk-app`、`sdk-minimal` | 高。`apps/cli` 直接依赖三者，`sdk-minimal` 还依赖 `sdk-app`。仅删除目录记录和快照无法断开这些边。 | 先由 B0 确认 ACP 与 SDK 兼容范围，再调整 CLI 入口、官方目录、发布清单和专属快照，先处理 minimal。保留 Hua 使用的 base 和 web-app，保留 headless 自动化入口。 |
+| `ui-settings-account`、`ui-account-notifications`、`llm-deepseek-account` | 中高。Hua patch 已禁用这些入口，web-app 和 base 仍声明依赖。 | 先验证 Hua 账号登录、退出和模型选择，再拆除上游配置及对应禁用项，检查其他 profile。 |
+| `deepseek-account`、`deepseek-auth` | 高。desktop-host 和 base 依赖账号服务，auth 也依赖它。SDK server、API Key 模型、Web 搜索、语音识别和朗读仍依赖 auth。 | 最后处理。先迁移凭据读取与认证调用，验证无账号启动、API Key 和各保留提供方，再复查开发依赖及快照。 |
+| `session-telemetry-otel`、`host-product-telemetry-otel`、`client-product-analytics` | 中。Hua 禁用对应插件，base 和 web-app 仍装配它们，多个 UI 包还声明 analytics 开发依赖。 | 单独评审诊断需求，先拆导出器，再清理客户端引用，验证桌面启动、会话回放、品牌检查与遥测关闭行为。 |

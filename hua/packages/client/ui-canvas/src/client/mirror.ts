@@ -1,9 +1,10 @@
 import * as Y from 'yjs'
-import { Position, type Edge, type Node } from '@xyflow/react'
+import { Position, type Node } from '@xyflow/react'
 import type { CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasDelta } from '@hua/canvas-yjs/types'
-import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasNode } from '@hua/contracts'
+import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasEdge, type CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
+import { projectCanvasEdgeToFlowEdge, type CanvasFlowEdge } from './connection-policy.ts'
 
 /** Latest Agent or Plan attribution tracked for a canvas node. */
 export interface AgentAttribution {
@@ -33,7 +34,7 @@ export type Card = Node<CardData, string>
 /** Immutable snapshot of React Flow nodes and edges derived from the Y.Doc mirror. */
 export interface Graph {
   nodes: Card[]
-  edges: Edge[]
+  edges: CanvasFlowEdge[]
   readonly changedNodeIds?: readonly string[]
   readonly highlightedNodeIds?: readonly string[]
   readonly origin?: CanvasOrigin
@@ -91,8 +92,11 @@ export class Mirror {
   readonly #snapshots = new Map<string, CanvasNode>()
   readonly #nodeListeners = new Map<string, Set<() => void>>()
   readonly #structureListeners = new Set<() => void>()
+  readonly #edgeListeners = new Set<() => void>()
   readonly #resolveDefaultSize: DefaultNodeSizeResolver | undefined
   #allNodesCache: readonly CanvasNode[] = []
+  #allEdgesCache: readonly CanvasEdge[] = []
+  #edgesDirty = false
   #attributionMapSeen = false
   #seq = -1
 
@@ -107,6 +111,9 @@ export class Mirror {
     }
     this.#nodes.observeDeep(collect)
     this.#frames.observeDeep(collect)
+    this.#edges.observeDeep(() => {
+      this.#edgesDirty = true
+    })
     this.#attributionsMap.observeDeep(events => {
       this.#attributionMapSeen = true
       for (const event of events) {
@@ -132,11 +139,24 @@ export class Mirror {
     return this.#allNodesCache
   }
 
+  /** Return a stable cached array of all confirmed CanvasEdge records. */
+  listEdges(): readonly CanvasEdge[] {
+    return this.#allEdgesCache
+  }
+
   /** Subscribe to node additions, removals, or parent-membership changes. */
   subscribeStructure(listener: () => void): () => void {
     this.#structureListeners.add(listener)
     return () => {
       this.#structureListeners.delete(listener)
+    }
+  }
+
+  /** Subscribe to edge additions, removals, or updates. */
+  subscribeEdges(listener: () => void): () => void {
+    this.#edgeListeners.add(listener)
+    return () => {
+      this.#edgeListeners.delete(listener)
     }
   }
 
@@ -222,7 +242,11 @@ export class Mirror {
         data: cardData,
       })
     }
-    const edges = Array.from(this.#edges.values(), value => CanvasEdgeSchema.parse(value.toJSON()))
+    const edgesChanged = this.#edgesDirty || snapshot
+    this.#edgesDirty = false
+    const rawEdges = Array.from(this.#edges.values(), value => CanvasEdgeSchema.parse(value.toJSON()))
+    this.#allEdgesCache = rawEdges
+    const edges = rawEdges.map(projectCanvasEdgeToFlowEdge)
     this.#dirty.clear()
     this.#seq = delta.seq
     if (changedIds.size > 0 || snapshot) {
@@ -235,6 +259,9 @@ export class Mirror {
     }
     if (structureChanged) {
       for (const listener of this.#structureListeners) listener()
+    }
+    if (edgesChanged) {
+      for (const listener of this.#edgeListeners) listener()
     }
     return {
       nodes: Array.from(this.#cards.values()),
@@ -304,6 +331,7 @@ export class Mirror {
     this.#structureListeners.clear()
     this.#snapshots.clear()
     this.#allNodesCache = []
+    this.#allEdgesCache = []
     this.#attributions.clear()
     this.#cards.clear()
     this.#doc.destroy()

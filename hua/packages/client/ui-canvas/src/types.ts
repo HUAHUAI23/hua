@@ -1,5 +1,5 @@
-import type { GenTaskStatus, ModelKey, SelectedOutput } from '@hua/contracts'
-import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
+import type { EdgeInit, GenTaskStatus, ModelKey, SelectedOutput } from '@hua/contracts'
+import type { CanvasId, EdgeId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 
 /** Primitive value accepted by dynamic ModelSpec parameter fields. */
 export type ModelParamValue = string | number | boolean
@@ -67,6 +67,24 @@ export interface ValidateModelParamsRequest {
   readonly params: Readonly<Record<string, ModelParamJsonValue>>
 }
 
+/** Input and output media limits declared by a ModelSpec for canvas slots and connection checks. */
+export interface ModelMediaCapabilities {
+  readonly maxInputImages?: number
+  readonly maxInputVideos?: number
+  readonly maxInputAudio?: number
+  readonly maxReferenceImages?: number
+  readonly maxReferenceVideos?: number
+  readonly maxReferenceAudio?: number
+  readonly supportsFirstFrame?: boolean
+  readonly supportsLastFrame?: boolean
+  readonly supportsReferenceImages?: boolean
+  readonly supportsReferenceVideos?: boolean
+  readonly supportsReferenceAudio?: boolean
+  readonly supportsLastFrameOutput?: boolean
+  readonly outputKind: 'image' | 'video' | 'audio'
+  readonly maxOutputs?: number
+}
+
 /** Public generation model descriptor consumed by dynamic canvas parameter inspectors. */
 export interface GenerationModelOption {
   readonly key: ModelKey
@@ -74,6 +92,7 @@ export interface GenerationModelOption {
   readonly displayName: string
   readonly description?: string
   readonly ui: ModelParamsUi
+  readonly capabilities?: ModelMediaCapabilities
   /** False when no enabled connection can serve this model. Defaults to true when omitted. */
   readonly hasConnection?: boolean
 }
@@ -84,9 +103,10 @@ export interface CanvasFlowRunHandle {
   readonly createdAt?: number
 }
 
-/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), download/save recovery, ctx.flows.cancel(runId), and selectOutput. */
+/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), downstream reruns, download/save recovery, ctx.flows.cancel(runId), and selectOutput. */
 export interface CanvasFlowActions {
   run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  runDownstream?(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runGroup?(target: { readonly groupId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retryDownload?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retrySave?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasNodeRunStateUpdate> | CanvasNodeRunStateUpdate
@@ -118,6 +138,18 @@ export interface UngroupCanvasNodeRequest {
   readonly groupId: NodeId
 }
 
+/** Request payload for creating a canvas edge through the Host canvas service connect op. */
+export interface ConnectCanvasEdgeRequest {
+  readonly canvasId: CanvasId
+  readonly edge: EdgeInit
+}
+
+/** Request payload for removing a canvas edge through the Host canvas service disconnect op. */
+export interface DisconnectCanvasEdgeRequest {
+  readonly canvasId: CanvasId
+  readonly edgeId: EdgeId
+}
+
 /** Request payload for triggering a Host flow run for an entire flow_group. */
 export interface RunCanvasGroupRequest {
   readonly canvasId: CanvasId
@@ -143,6 +175,12 @@ export interface UpdateCanvasNodeRequest {
 
 /** Request payload for triggering a Host flow run for a single canvas node. */
 export interface RunCanvasNodeRequest {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+}
+
+/** Request payload for triggering a Host downstream flow rerun starting from a canvas node. */
+export interface RunCanvasDownstreamRequest {
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
 }
@@ -185,6 +223,7 @@ export interface CanvasNodeRunStateUpdate {
   readonly nodeId: NodeId
   readonly runId: string
   readonly status: CanvasNodeRunStatus
+  readonly stale?: boolean
   readonly createdAt?: number
   readonly updatedAt?: number
   readonly error?: string

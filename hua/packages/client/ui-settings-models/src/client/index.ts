@@ -7,7 +7,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import connectionsRemote from '@hua/connections/remote'
 import generationRemote from '@hua/generation/remote'
+import usageRemote from '@hua/usage/remote'
 import { ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
+import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
 export { ConnectionFormModal, type ConnectionFormModalProps } from './ConnectionFormModal.tsx'
@@ -17,6 +19,26 @@ export {
   type ModelsSettingsActions,
   type ModelsSettingsSectionProps,
 } from './ModelsSettingsSection.tsx'
+export {
+  UsageSettingsSection,
+  type UsageSettingsActions,
+  type UsageSettingsSectionProps,
+} from './UsageSettingsSection.tsx'
+export {
+  USAGE_SOURCE_FILTERS,
+  USAGE_TIME_RANGES,
+  extractUsageModelKeys,
+  filterUsageRows,
+  formatSuccessRate,
+  formatUsageCost,
+  formatUsageQuantity,
+  resolveTimeRangeQuery,
+  summarizeFilteredRows,
+  type FilteredUsageMetrics,
+  type PricedByokUsageRow,
+  type UsageSourceFilter,
+  type UsageTimeRange,
+} from './usage-domain.ts'
 export {
   CONNECTION_KINDS,
   FORMAT_PRESETS,
@@ -57,8 +79,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'settings.huaModels': ModelsSettingsLocaleKey }
 }
 
-/** Settings section slot identifier registered in `settings.section`. */
+/** Settings section slot identifier registered in `settings.section` for Models & connections. */
 export const HUA_MODELS_SETTINGS_SECTION_ID = 'hua-models'
+
+/** Settings section slot identifier registered in `settings.section` for Usage statistics. */
+export const HUA_USAGE_SETTINGS_SECTION_ID = 'hua-usage'
 
 const NS = 'settings.huaModels'
 
@@ -75,7 +100,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount the connections and generation Host remotes and register the Hua models settings section.
+ * Mount the connections, generation, and usage Host remotes and register the Hua models and usage settings sections.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
@@ -84,8 +109,16 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   try {
     const disposeGeneration = await ctx.remote.$mount(generationRemote)
     try {
-      ctx.inject(['remote.connections', 'remote.generation'], register)
-      return async () => { await Promise.all([disposeConnections(), disposeGeneration()]) }
+      const disposeUsage = await ctx.remote.$mount(usageRemote)
+      try {
+        ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
+        ctx.inject(['remote.connections', 'remote.generation'], registerModelsSection)
+        ctx.inject(['remote.huaUsage'], registerUsageSection)
+        return async () => { await Promise.all([disposeConnections(), disposeGeneration(), disposeUsage()]) }
+      } catch (error) {
+        await disposeUsage()
+        throw error
+      }
     } catch (error) {
       await disposeGeneration()
       throw error
@@ -96,8 +129,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   }
 }
 
-function register(ctx: Context): void {
-  ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
+function registerModelsSection(ctx: Context): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
   const actions: ModelsSettingsActions = {
@@ -123,4 +155,20 @@ function register(ctx: Context): void {
     label: () => t('nav'),
     inject: () => ({ actions, t }),
   }, ModelsSettingsSection))
+}
+
+function registerUsageSection(ctx: Context): void {
+  const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
+
+  const actions: UsageSettingsActions = {
+    getBreakdown: query => ctx.remote.huaUsage.breakdown(query).then(unwrap),
+  }
+
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: HUA_USAGE_SETTINGS_SECTION_ID,
+    order: 16,
+    label: () => t('usageNav'),
+    inject: () => ({ actions, t }),
+  }, UsageSettingsSection))
 }

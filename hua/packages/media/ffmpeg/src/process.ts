@@ -38,6 +38,7 @@ export async function execute(runtime: SubprocessRuntime, config: Config, stop: 
       cwd: config.resourceRoot,
       env: {
         PATH: bin, LD_LIBRARY_PATH: lib, DYLD_LIBRARY_PATH: lib,
+        ...(options.fontConfigFile ? { FONTCONFIG_FILE: options.fontConfigFile } : {}),
         LD_PRELOAD: undefined, DYLD_INSERT_LIBRARIES: undefined,
         ...(process.platform === 'win32' && niceness ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       },

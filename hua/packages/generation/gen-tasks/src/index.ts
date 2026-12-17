@@ -1,5 +1,5 @@
 import { ReadableStream } from 'node:stream/web'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import Schema from '@deepseek-ai/schemastery'
 import { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -31,7 +31,7 @@ export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
 
 /** Stable errors exposed by the generation-task service. */
 export const HUA_TASK_ERROR_CODES = [
-  'HUA_TASK_INVALID_INPUT', 'HUA_TASK_NOT_FOUND', 'HUA_TASK_STATE_CONFLICT',
+  'HUA_TASK_APPROVAL_REQUIRED', 'HUA_TASK_INVALID_INPUT', 'HUA_TASK_NOT_FOUND', 'HUA_TASK_STATE_CONFLICT',
   'HUA_TASK_SUBMISSION_UNKNOWN', 'HUA_TASK_DOWNLOAD_FAILED', 'HUA_TASK_RESULT_EXPIRED',
   'HUA_TASK_DEADLINE_EXCEEDED', 'HUA_TASK_ROUTE_UNAVAILABLE', 'HUA_TASK_OWNER_MISMATCH', 'HUA_TASK_CANCELLED', 'HUA_TASK_CANCEL_UNCONFIRMED', 'HUA_TASK_PERSISTENCE_FAILED',
 ] as const
@@ -135,11 +135,22 @@ export interface GenerationCallFinishedEvent {
   readonly createdAt: number
 }
 
+/**
+ * @param draft - Original request, including omitted model defaults.
+ * @param validated - Resolved model parameters and caller configuration.
+ * @param estimate - Full quote shown for approval.
+ * @param source - Billing source selected for submission.
+ * @returns The same digest for approval, persistence and provider dispatch.
+ */
+export function taskApprovalDigest(draft: GenerationTaskDraft, validated: ValidatedGeneration, estimate: CostEstimate, source: ConnectionSource): string {
+  return createHash('sha256').update(JSON.stringify({ draft, validated, estimate, source })).digest('hex')
+}
+
 /** Persistent generation task operations implemented by the Host. */
 export interface GenTasks {
   /** 按指定的毫秒租期操作生成任务的通知收据。 */
   deliveryReceipts(leaseMs: number): DeliveryReceipts
-  create(input: { readonly draft: GenerationTaskDraft; readonly origin: TaskOrigin; readonly source: ConnectionSource; readonly idempotencyKey: string }): GenTask
+  create(input: { readonly draft: GenerationTaskDraft; readonly origin: TaskOrigin; readonly source: ConnectionSource; readonly idempotencyKey: string; readonly approvalDigest?: string }): GenTask
   get(id: GenTaskId): GenTask | undefined
   list(filter?: GenTaskFilter): readonly GenTask[]
   retry(id: GenTaskId, options?: { readonly confirmUnknown?: boolean }): GenTask
@@ -275,16 +286,18 @@ export class GenTasksService implements GenTasks {
     const origin = TaskOriginSchema.parse(input.origin)
     const validated = this.dependencies.validate(input.draft)
     const estimate = this.dependencies.estimate(validated)
+    const digest = origin.initiator.author === 'agent' ? taskApprovalDigest(input.draft, validated, estimate, input.source) : null
+    if (input.approvalDigest !== undefined && digest !== input.approvalDigest) throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
     const now = this.#now()
     const id = newGenTaskId()
     const deadlineAt = now + this.#config.defaultDeadlineMs
     try {
       this.dependencies.database.transaction(db => {
         db.run(`INSERT INTO gen_tasks(id,origin_json,idempotency_key,model_key,draft_json,config_json,
-          connection_source,status,status_version,attempt,deadline_at,cost_estimate_json,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,'queued',1,0,?,?,?,?)`, [
+          connection_source,status,status_version,attempt,deadline_at,cost_estimate_json,approval_digest,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,'queued',1,0,?,?,?,?,?)`, [
           id, JSON.stringify(origin), idempotencyKey, String(validated.model), JSON.stringify(input.draft),
-          JSON.stringify(validated.config), input.source, deadlineAt, JSON.stringify(estimate), now, now,
+          JSON.stringify(validated.config), input.source, deadlineAt, JSON.stringify(estimate), digest, now, now,
         ])
         inputRefs(this.dependencies.mediaStore, db, id, input.draft, 'ref')
       })
@@ -334,6 +347,7 @@ export class GenTasksService implements GenTasks {
     const changed = this.dependencies.database.transaction(db => {
       const prior = db.get('SELECT draft_json,status,status_version,attempt,provider_result_json,error_code FROM gen_tasks WHERE id=?', [taskId])
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
+      if (prior.error_code === 'HUA_TASK_APPROVAL_REQUIRED') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
       const retryDownload = prior.status === 'failed' && typeof prior.provider_result_json === 'string'
         && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED'
       if (!retryDownload && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED') throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
@@ -602,6 +616,17 @@ export class GenTasksService implements GenTasks {
     await this.#acceptReceipt(task, attempt, receipt)
   }
 
+  #matchesApproval(task: GenTask, validated: ValidatedGeneration, source: ConnectionSource, digest: unknown): boolean {
+    if (task.origin.initiator.author !== 'agent') return true
+    if (typeof digest !== 'string') return false
+    try {
+      return taskApprovalDigest(task.draft, validated, this.dependencies.estimate(validated), source) === digest
+    } catch (_error) {
+      // An unavailable quote cannot authorize a provider call or connection failover.
+      return false
+    }
+  }
+
   async #submit(id: GenTaskId, recovering = false): Promise<void> {
     if (this.#disposed) return
     const task = this.get(id)
@@ -626,7 +651,7 @@ export class GenTasksService implements GenTasks {
     const submissionToken = this.#token()
     const claimed = this.dependencies.database.transaction(db => {
       const now = this.#now()
-      const current = db.get('SELECT status,attempt FROM gen_tasks WHERE id=?', [id])
+      const current = db.get('SELECT status,attempt,approval_digest FROM gen_tasks WHERE id=?', [id])
       if (current?.status !== 'queued') return false
       const attempt = Number(current.attempt) + 1
       const result = db.run(`UPDATE gen_tasks SET status='submitting',status_version=status_version+1,attempt=?,
@@ -635,7 +660,7 @@ export class GenTasksService implements GenTasks {
       if (Number(result.changes) !== 1) return false
       db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at)
         VALUES(?,?,?,?,'submitting',?)`, [id, attempt, submissionToken, connection.id, now])
-      return true
+      return { approvalDigest: current.approval_digest }
     })
     if (!claimed) {
       this.dependencies.releaseConnection(connection)
@@ -653,6 +678,13 @@ export class GenTasksService implements GenTasks {
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
+        if (!this.#matchesApproval(task, validated, route.source, claimed.approvalDigest)) {
+          if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
+          this.#transition(submitting, 'failed', {
+            errorCode: 'HUA_TASK_APPROVAL_REQUIRED', errorDetail: '无法确认获批的生成参数或费用，请重新估价并申请审批。',
+          })
+          return
+        }
         attempt.submission = 'sent'
         const startedAt = this.#now()
         try {

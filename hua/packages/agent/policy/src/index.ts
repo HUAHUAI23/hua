@@ -1,9 +1,13 @@
 /** Host 花费策略。每次按当前设置、已入账费用和本次估价重新决策。 */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { isDeepStrictEqual } from 'node:util'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Session } from '@deepseek-ai/dsh-session'
+import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
+import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
+import type { HuaSpendPolicy } from '@hua/agent-kit'
 import type { CostEstimate } from '@hua/generation'
 import type { UsageSummary } from '@hua/usage'
 import { Big } from 'big.js'
@@ -12,7 +16,13 @@ import { Big } from 'big.js'
 export const Config = Schema.object({
   autonomy: Schema.union(['ask_every_time', 'auto_within_budget', 'full_auto']).default('ask_every_time').volatile(),
   singleCallThreshold: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001).default(1).volatile(),
-  sessionBudget: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001).default(10).volatile(),
+  sessionBudget: Schema.union([
+    Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001),
+    Schema.object({
+      USD: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001),
+      CNY: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001),
+    }),
+  ]).default(10).volatile(),
 })
 
 /** Cordis 校验并绑定到用户设置的配置引用。 */
@@ -60,7 +70,13 @@ export function decideSpend(config: Config, estimate: CostEstimate, usage: Usage
     spent = spent.plus(costRef)
   }
 
-  const budget = config.sessionBudget.get()
+  let budget = config.sessionBudget.get()
+  if (typeof budget !== 'number') {
+    const { currency } = estimate
+    if (currency !== 'USD' && currency !== 'CNY') throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
+    budget = budget[currency]
+  }
+  if (!Number.isFinite(budget)) throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
   if (spent.gte(budget) || spent.plus(estimate.amount).gt(budget)) {
     return { kind: 'deny_budget', code: 'HUA_POLICY_BUDGET_EXCEEDED' }
   }
@@ -93,14 +109,37 @@ export interface HuaPolicy {
   revoke(session: Session, tool: string): void
 }
 
+/** Durable user conclusion recorded on `hua/approval` result events. */
+export type HuaApprovalConclusion = ApprovalOutcome | 'allowed-session'
+
 declare module '@deepseek-ai/cordis' {
   interface Context { huaPolicy: HuaPolicy }
+}
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** Durable Hua spend decision and interaction audit, excluded from model history. */
+    'hua/approval': {
+      callId: string
+      stage: 'request' | 'result'
+      action: string
+      target?: string
+      model?: string
+      estimate: CostEstimate
+      quotaSource: 'byok' | 'cloud'
+      budgetDecision: SpendDecision['kind']
+      userConclusion?: HuaApprovalConclusion
+    }
+  }
+  interface IgnorableSessionEventMap {
+    'hua/approval': true
+  }
 }
 
 /** Host 策略服务插件。 */
 export const name = 'hua-policy'
 /** 用量服务不可用时不提供决策。 */
-export const inject = ['huaUsage']
+export const inject = ['huaUsage', 'huaTools', 'approval']
 
 /**
  * @param ctx - 提供会话用量的 Host 上下文。
@@ -127,4 +166,138 @@ export function apply(ctx: Context, config: Config): void {
       grants.get(session)?.delete(tool)
     },
   })
+
+  const spendPolicy: HuaSpendPolicy = {
+    async approve(exec, quoted) {
+      const estimate = structuredClone(quoted)
+      const agent = exec.agent
+      if (!agent) return false
+      const metadata = ctx.huaTools.get(exec.name, agent)
+      if (!metadata || metadata.sideEffect !== 'spend') return false
+      let details: Awaited<ReturnType<typeof metadata.approvalDetails>>
+      try {
+        exec.signal.throwIfAborted()
+        details = structuredClone(await metadata.approvalDetails(exec.arguments, exec))
+        exec.signal.throwIfAborted()
+      } catch (error) {
+        if (error instanceof ToolArgsError) throw error
+        if (!exec.signal.aborted) ctx.logger(name).warn('Spend details failed', { tool: exec.name })
+        return false
+      }
+
+      let decision: SpendDecision
+      try {
+        decision = ctx.huaPolicy.evaluate(agent.session, exec.name, estimate)
+      } catch (_error) {
+        ctx.logger(name).warn('Spend policy evaluation failed', { tool: exec.name })
+        return false
+      }
+
+      const fields = {
+        callId: exec.callId,
+        action: exec.name,
+        ...details.target ? { target: details.target } : {},
+        ...details.model ? { model: details.model } : {},
+        estimate,
+        quotaSource: details.quotaSource,
+        budgetDecision: decision.kind,
+      }
+      if (decision.kind === 'deny_budget') {
+        agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
+        agent.session.append('hua/approval', { ...fields, stage: 'result' }, { ignorable: true })
+        return 'budget-exceeded'
+      }
+      if (decision.kind === 'allow') {
+        agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
+        agent.session.append('hua/approval', { ...fields, stage: 'result' }, { ignorable: true })
+        return true
+      }
+
+      agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
+      const target = fields.target ? `，目标 ${fields.target}` : ''
+      const model = fields.model ? `，模型 ${fields.model}` : ''
+      const reason = `${exec.name}${target}${model}，估算 ${estimate.amount} ${estimate.currency}，额度来源：${details.quotaSource}。`
+      const approvalRequest: ApprovalRequest = {
+        agent,
+        toolName: exec.name,
+        callId: exec.callId,
+        reason,
+        displayReason: { en: `Approve ${reason}`, zh: `批准${reason}` },
+        signal: exec.signal,
+      }
+      const acceptedScope: { value: 'once' | 'session' } = { value: 'once' }
+      const disposeListener = ctx.on('approval/request', async (req, next): Promise<ApprovalOutcome> => {
+        if (req !== approvalRequest) return next()
+        const raw = await next() as ApprovalOutcome | 'allowed-session'
+        if (raw === 'allowed-session') {
+          if (exec.signal.aborted) return 'cancelled'
+          acceptedScope.value = 'session'
+          return 'allowed-once'
+        }
+        acceptedScope.value = 'once'
+        return raw
+      }, { prepend: true })
+      let outcome: ApprovalOutcome
+      try {
+        outcome = await ctx.approval.request(approvalRequest)
+      } catch (_error) {
+        if (exec.signal.aborted) {
+          agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'cancelled' }, { ignorable: true })
+          return false
+        }
+        ctx.logger(name).warn('Spend approval request failed', { tool: exec.name })
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'unavailable' }, { ignorable: true })
+        return false
+      } finally {
+        disposeListener()
+      }
+      if (outcome !== 'allowed-once') {
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        return outcome === 'rejected' ? 'approval-denied' : false
+      }
+
+      let finalEstimate: CostEstimate
+      let finalDetails: typeof details
+      try {
+        exec.signal.throwIfAborted()
+        finalEstimate = await metadata.estimate(exec.arguments, exec)
+        finalDetails = await metadata.approvalDetails(exec.arguments, exec)
+        exec.signal.throwIfAborted()
+      } catch (error) {
+        if (error instanceof ToolArgsError) {
+          agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+          throw error
+        }
+        if (!exec.signal.aborted) ctx.logger(name).warn('Spend details changed during approval', { tool: exec.name })
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        return false
+      }
+      if (!isDeepStrictEqual(finalEstimate, estimate) || !isDeepStrictEqual(finalDetails, details)) {
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        return false
+      }
+
+      let finalDecision: SpendDecision
+      try {
+        finalDecision = ctx.huaPolicy.evaluate(agent.session, exec.name, finalEstimate)
+      } catch (_error) {
+        ctx.logger(name).warn('Spend budget recheck failed', { tool: exec.name })
+        agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
+        return false
+      }
+      const sessionGranted = acceptedScope.value === 'session' && finalDecision.kind !== 'deny_budget'
+      const finalConclusion: HuaApprovalConclusion = sessionGranted ? 'allowed-session' : outcome
+      agent.session.append('hua/approval', {
+        ...fields,
+        stage: 'result',
+        budgetDecision: finalDecision.kind,
+        userConclusion: finalConclusion,
+      }, { ignorable: true })
+      if (sessionGranted) {
+        ctx.huaPolicy.grant(agent.session, exec.name)
+      }
+      return finalDecision.kind === 'deny_budget' ? 'budget-exceeded' : true
+    },
+  }
+  ctx.provide('huaSpendPolicy', spendPolicy)
 }
