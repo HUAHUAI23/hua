@@ -1,0 +1,185 @@
+/** Client plugin registering the Hua Documents main panel and sidebar entry. */
+import canvasRemote from '@hua/canvas-yjs/remote'
+import documentsRemote from '@hua/documents/remote'
+import type { Context } from '@deepseek-ai/cordis'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {} from '@hua/documents/types'
+import {
+  buildDocumentConflict,
+  computeLineDiff,
+  type ConflictDiffLine,
+  type DocumentConflictState,
+} from './conflict.ts'
+import { ConflictDialog, type ConflictDialogProps, type TranslateFn } from './ConflictDialog.tsx'
+import {
+  CreateDocumentModal,
+  type CreateDocumentFormValues,
+  type CreateDocumentModalProps,
+} from './CreateDocumentModal.tsx'
+import { DocumentsWorkspace, type DocumentsWorkspaceProps } from './DocumentsWorkspace.tsx'
+import {
+  DocumentPlateEditor,
+  type DocumentEditorLabels,
+  type DocumentPlateEditorProps,
+} from './editor/DocumentPlateEditor.tsx'
+import {
+  fromScriptEditorValue,
+  toFreeMarkdownValue,
+  toScriptEditorValue,
+  type ScriptEditorNode,
+  type ScriptRecordKind,
+} from './editor/ast.ts'
+import {
+  freeMarkdownToPlate,
+  fromPlateValue,
+  plateToScriptMarkdown,
+  scriptMarkdownToPlate,
+  toPlateValue,
+} from './editor/plate-value.ts'
+import { en, zh, type DocumentsLocaleKey } from './locales.ts'
+import {
+  createDocumentsQueryClient,
+  documentsKeys,
+  extractDocumentErrorCode,
+  isDocumentVersionConflict,
+  isSameDocumentScope,
+  mapDocumentErrorKey,
+  resolveCanvasDocumentScope,
+  useCanvasScopesQuery,
+  useCreateDocumentMutation,
+  useDocumentContentQuery,
+  useDocumentsListQuery,
+  useDocumentStalenessQuery,
+  useSaveDocumentMutation,
+  type CreateDocumentVariables,
+  type DocumentCanvasSummary,
+  type DocumentsActions,
+  type SaveDocumentVariables,
+} from './queries.ts'
+
+export {
+  buildDocumentConflict,
+  computeLineDiff,
+  ConflictDialog,
+  CreateDocumentModal,
+  createDocumentsQueryClient,
+  DocumentPlateEditor,
+  documentsKeys,
+  DocumentsWorkspace,
+  en,
+  extractDocumentErrorCode,
+  freeMarkdownToPlate,
+  fromPlateValue,
+  fromScriptEditorValue,
+  isDocumentVersionConflict,
+  isSameDocumentScope,
+  mapDocumentErrorKey,
+  plateToScriptMarkdown,
+  resolveCanvasDocumentScope,
+  scriptMarkdownToPlate,
+  toFreeMarkdownValue,
+  toPlateValue,
+  toScriptEditorValue,
+  useCanvasScopesQuery,
+  useCreateDocumentMutation,
+  useDocumentContentQuery,
+  useDocumentsListQuery,
+  useDocumentStalenessQuery,
+  useSaveDocumentMutation,
+  zh,
+  type ConflictDialogProps,
+  type ConflictDiffLine,
+  type CreateDocumentFormValues,
+  type CreateDocumentModalProps,
+  type CreateDocumentVariables,
+  type DocumentCanvasSummary,
+  type DocumentConflictState,
+  type DocumentEditorLabels,
+  type DocumentPlateEditorProps,
+  type DocumentsActions,
+  type DocumentsLocaleKey,
+  type DocumentsWorkspaceProps,
+  type SaveDocumentVariables,
+  type ScriptEditorNode,
+  type ScriptRecordKind,
+  type TranslateFn,
+}
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap { huaDocuments: DocumentsLocaleKey }
+}
+
+/** Main panel identifier registered with `ctx.layout.selectPanel`. */
+export const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
+
+const NS = 'huaDocuments'
+
+/** Required Client services for main panel registration, i18n, and remote queries. */
+export const inject = ['slots', 'locale', 'remote', 'layout']
+
+function unwrap<T>(result: RemoteResult<T>): T {
+  if (!result.ok) {
+    const error = new Error(result.error.message) as Error & { code?: string }
+    if (typeof result.error.code === 'string') error.code = result.error.code
+    throw error
+  }
+  return result.value
+}
+
+/**
+ * Mount `@hua/documents` and `@hua/canvas-yjs` remotes, then register the Documents main panel and sidebar entry.
+ * @param ctx - Client Cordis context.
+ * @returns Cleanup releasing mounted remote descriptors.
+ */
+export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  const disposeDocuments = await ctx.remote.$mount(documentsRemote)
+  try {
+    const disposeCanvas = await ctx.remote.$mount(canvasRemote)
+    ctx.inject(['remote.documents', 'remote.canvas'], registerDocuments)
+    return async () => { await Promise.all([disposeDocuments(), disposeCanvas()]) }
+  } catch (error) {
+    await disposeDocuments()
+    throw error
+  }
+}
+
+function registerDocuments(ctx: Context): void {
+  ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-documents: locales')
+
+  const queryClient = createDocumentsQueryClient()
+  ctx.effect(() => () => { queryClient.clear() }, 'hua-ui-documents: query client')
+
+  ctx.on('connection/reset', () => {
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.all })
+  })
+
+  const actions: DocumentsActions = {
+    listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
+    listDocuments: (scope, filter) => ctx.remote.documents.list(scope, filter).then(unwrap),
+    readDocument: (id, options) => ctx.remote.documents.read(id, options).then(unwrap),
+    createDocument: (scope, input) => ctx.remote.documents.create(scope, input).then(unwrap),
+    saveDocument: (id, content, options) => ctx.remote.documents.save(id, content, options).then(unwrap),
+    history: (id) => ctx.remote.documents.history(id).then(unwrap),
+    staleness: (id) => ctx.remote.documents.staleness(id).then(unwrap),
+  }
+
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main',
+    key: DOCUMENTS_PANEL_ID,
+    locale: NS,
+    inject: () => ({ actions, queryClient }),
+  }, DocumentsWorkspace))
+
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist',
+    id: DOCUMENTS_PANEL_ID,
+    order: 7,
+    locale: NS,
+    label: () => ctx.locale.bind(NS)('panel'),
+  }, () => null))
+}
