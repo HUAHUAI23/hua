@@ -79,9 +79,17 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
       expect(events.find(event => event.type === 'tool/result')?.data.meta).toMatchObject({ taskId: task.id, status: 'queued' })
     }
     if (name === 'canvas') {
-      expect(ctx.canvas.read(id).nodes.map(node => node.data)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ text: '橘猫' }), expect.objectContaining({ text: '午睡' }),
-      ]))
+      const nodes = ctx.canvas.read(id).nodes
+      const draft = nodes.find(node => node.data.title === '分镜')
+      expect(draft).toMatchObject({
+        createdBy: 'agent', frame: { position: { x: 960, y: 0 } },
+        data: { nodeType: 'image_generation', prompt: '橘猫午睡', params: { size: '1024x1024' } },
+      })
+      expect(nodes.some(node => node.data.nodeType === 'text' && node.data.text === '午睡')).toBe(true)
+      expect(ctx.canvas.undoAgentCall(id, 'call-4')).toBe('undone')
+      const remaining = ctx.canvas.read(id).nodes
+      expect(remaining.map(node => node.id).sort()).toEqual([created.image, created.note].sort())
+      expect(remaining.find(node => node.id === created.note)?.data).toMatchObject({ text: '橘猫' })
     }
     if (name === 'view') {
       expect(results[0]?.content.some(block => block.type === 'image')).toBe(true)

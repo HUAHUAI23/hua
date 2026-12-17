@@ -2,7 +2,7 @@
 
 import { isSettledGenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import type { CanvasFlowActions, CanvasFlowRunHandle } from '../types.ts'
+import type { CanvasFlowActions, CanvasFlowRunHandle, CanvasNodeRunStateUpdate, CanvasNodeRunStatus } from '../types.ts'
 import type { CanvasNodeRuntimeState } from './node-registry.ts'
 
 /** Delivery metadata used to merge parallel snapshots and live run-state events without regressing. */
@@ -34,20 +34,29 @@ export interface NodeRuntimeStore {
   wrapFlows(flows: CanvasFlowActions, options?: WrapFlowsOptions): CanvasFlowActions
 }
 
+/**
+ * Check whether a canvas node run status is terminal or settled (not actively executing).
+ * @param status - Canvas node run status to inspect.
+ * @returns True for succeeded, failed, cancelled, unknown, or skipped.
+ */
+export function isSettledNodeRunStatus(status: CanvasNodeRunStatus): boolean {
+  return status === 'skipped' || isSettledGenTaskStatus(status)
+}
+
 function isSettledState(state: CanvasNodeRuntimeState | undefined): boolean {
-  return state?.status !== undefined && isSettledGenTaskStatus(state.status)
+  return state?.status !== undefined && isSettledNodeRunStatus(state.status)
 }
 
 /**
  * Check whether a node runtime state represents an active or in-flight execution.
  * @param state - Node runtime state to inspect.
- * @returns True when submitting, cancelling an unsettled run, or running/queued.
+ * @returns True when submitting, cancelling an unsettled run, or running/queued/downloading.
  */
 export function isBusyRuntimeState(state: CanvasNodeRuntimeState | undefined): boolean {
   if (!state) return false
   if (state.submitting) return true
   if (state.cancelling && !isSettledState(state)) return true
-  return state.status !== undefined && !isSettledGenTaskStatus(state.status)
+  return state.status !== undefined && !isSettledNodeRunStatus(state.status)
 }
 
 function unknownConfirmationKey(nodeId: NodeId, runId: string | undefined): string {
@@ -74,6 +83,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
   const cancellingRuns = new Set<string>()
   const confirmedUnknownRuns = new Set<string>()
   const inFlightRuns = new Map<NodeId, Promise<CanvasFlowRunHandle>>()
+  const inFlightSaveRetries = new Map<NodeId, Promise<CanvasNodeRunStateUpdate>>()
   const listeners = new Map<NodeId, Set<() => void>>()
   const mergedCache = new Map<NodeId, {
     opt: CanvasNodeRuntimeState | undefined
@@ -115,7 +125,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
     } else if (opt.submitting) {
       base = opt
     } else if (opt.runId) {
-      base = ext?.runId === opt.runId ? ext : opt
+      base = ext?.runId === opt.runId && !(opt.status === 'downloading' && ext.status === 'failed') ? ext : opt
     } else {
       base = ext ?? opt
     }
@@ -172,9 +182,16 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       && liveEpochByNode.get(nodeId) === options.syncEpoch
 
     if (prev.runId && incoming.runId && prev.runId === incoming.runId) {
+      if (prev.status === 'succeeded' && incoming.status !== 'succeeded') {
+        return true
+      }
+      if (incoming.status === 'succeeded' && prev.status !== 'succeeded') {
+        return false
+      }
       if (prev.updatedAt !== undefined && incoming.updatedAt !== undefined) {
         if (incoming.updatedAt < prev.updatedAt) return true
         if (sameEpochLiveSeen && incoming.updatedAt <= prev.updatedAt) return true
+        if (incoming.updatedAt > prev.updatedAt) return false
       } else if (sameEpochLiveSeen && (!isSettledState(incoming) || isSettledState(prev))) {
         return true
       }
@@ -218,6 +235,68 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
     return arrivedDuringSubmit
   }
 
+  const setRemote: NodeRuntimeStore['setRemote'] = (nodeId, state, options) => {
+    if (state) {
+      if (isSuperseded(nodeId, state.runId)) {
+        if (state.runId && isSettledState(state)) {
+          cancellingRuns.delete(state.runId)
+        }
+        return
+      }
+      const prevRemote = remote.get(nodeId)
+      const prevOpt = optimistic.get(nodeId)
+      if (state.runId) {
+        if (prevOpt?.runId && prevOpt.runId !== state.runId) {
+          if (prevOpt.createdAt !== undefined && state.createdAt !== undefined) {
+            if (state.createdAt < prevOpt.createdAt) {
+              markSuperseded(nodeId, state.runId)
+              if (isSettledState(state)) cancellingRuns.delete(state.runId)
+              return
+            }
+          } else if (isSettledState(state)) {
+            markSuperseded(nodeId, state.runId)
+            cancellingRuns.delete(state.runId)
+            return
+          }
+        }
+        if (prevRemote && isStaleRemoteUpdate(nodeId, prevRemote, state, options)) {
+          if (prevRemote.runId && prevRemote.runId !== state.runId) {
+            markSuperseded(nodeId, state.runId)
+          }
+          if (isSettledState(state)) {
+            cancellingRuns.delete(state.runId)
+          }
+          return
+        }
+        if (prevRemote?.runId && prevRemote.runId !== state.runId) {
+          markSuperseded(nodeId, prevRemote.runId)
+        }
+        if (prevOpt?.runId && prevOpt.runId !== state.runId) {
+          markSuperseded(nodeId, prevOpt.runId)
+          optimistic.delete(nodeId)
+        }
+        runToNode.set(state.runId, nodeId)
+        if (isSettledState(state)) {
+          cancellingRuns.delete(state.runId)
+        }
+      }
+      if (options?.source === 'live' && options.syncEpoch !== undefined) {
+        liveEpochByNode.set(nodeId, options.syncEpoch)
+      }
+      const nextRemote = state.runId && cancellingRuns.has(state.runId) && !isSettledState(state)
+        ? { ...state, cancelling: true }
+        : state
+      remote.set(nodeId, nextRemote)
+      const opt = optimistic.get(nodeId)
+      if (opt?.runId && state.runId === opt.runId) {
+        optimistic.delete(nodeId)
+      }
+    } else {
+      remote.delete(nodeId)
+    }
+    notify(nodeId)
+  }
+
   return {
     get(nodeId) {
       return merge(nodeId, optimistic.get(nodeId), remote.get(nodeId))
@@ -240,67 +319,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       }
     },
 
-    setRemote(nodeId, state, options) {
-      if (state) {
-        if (isSuperseded(nodeId, state.runId)) {
-          if (state.runId && isSettledState(state)) {
-            cancellingRuns.delete(state.runId)
-          }
-          return
-        }
-        const prevRemote = remote.get(nodeId)
-        const prevOpt = optimistic.get(nodeId)
-        if (state.runId) {
-          if (prevOpt?.runId && prevOpt.runId !== state.runId) {
-            if (prevOpt.createdAt !== undefined && state.createdAt !== undefined) {
-              if (state.createdAt < prevOpt.createdAt) {
-                markSuperseded(nodeId, state.runId)
-                if (isSettledState(state)) cancellingRuns.delete(state.runId)
-                return
-              }
-            } else if (isSettledState(state)) {
-              markSuperseded(nodeId, state.runId)
-              cancellingRuns.delete(state.runId)
-              return
-            }
-          }
-          if (prevRemote && isStaleRemoteUpdate(nodeId, prevRemote, state, options)) {
-            if (prevRemote.runId && prevRemote.runId !== state.runId) {
-              markSuperseded(nodeId, state.runId)
-            }
-            if (isSettledState(state)) {
-              cancellingRuns.delete(state.runId)
-            }
-            return
-          }
-          if (prevRemote?.runId && prevRemote.runId !== state.runId) {
-            markSuperseded(nodeId, prevRemote.runId)
-          }
-          if (prevOpt?.runId && prevOpt.runId !== state.runId) {
-            markSuperseded(nodeId, prevOpt.runId)
-            optimistic.delete(nodeId)
-          }
-          runToNode.set(state.runId, nodeId)
-          if (isSettledState(state)) {
-            cancellingRuns.delete(state.runId)
-          }
-        }
-        if (options?.source === 'live' && options.syncEpoch !== undefined) {
-          liveEpochByNode.set(nodeId, options.syncEpoch)
-        }
-        const nextRemote = state.runId && cancellingRuns.has(state.runId) && !isSettledState(state)
-          ? { ...state, cancelling: true }
-          : state
-        remote.set(nodeId, nextRemote)
-        const opt = optimistic.get(nodeId)
-        if (opt?.runId && state.runId === opt.runId) {
-          optimistic.delete(nodeId)
-        }
-      } else {
-        remote.delete(nodeId)
-      }
-      notify(nodeId)
-    },
+    setRemote,
 
     getMerged(nodeId, external) {
       const authoritative = external ?? remote.get(nodeId)
@@ -390,6 +409,97 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
               if (!flows.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
               return flows.runGroup(target)
             }, memberIds)
+          },
+        } : {}),
+
+        ...(flows.retryDownload ? {
+          async retryDownload(target) {
+            const { nodeId } = target
+            const existing = inFlightRuns.get(nodeId)
+            if (existing) return existing
+            const current = merge(nodeId, optimistic.get(nodeId), remote.get(nodeId))
+            if (isBusyRuntimeState(current) && current?.runId) {
+              return { id: current.runId }
+            }
+            const remoteBeforeRetry = remote.get(nodeId)
+            optimistic.set(nodeId, {
+              ...(current?.runId ? { runId: current.runId } : {}),
+              ...(current?.createdAt !== undefined ? { createdAt: current.createdAt } : {}),
+              status: 'downloading',
+              submitting: true,
+            })
+            notify(nodeId)
+            const retryPromise = (async () => {
+              try {
+                if (!flows.retryDownload) {
+                  throw Object.assign(
+                    new Error('HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE'),
+                    { code: 'HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE' },
+                  )
+                }
+                const handle = await flows.retryDownload(target)
+                runToNode.set(handle.id, nodeId)
+                const latestRemote = remote.get(nodeId)
+                if (latestRemote && latestRemote !== remoteBeforeRetry && latestRemote.runId === handle.id) {
+                  optimistic.delete(nodeId)
+                } else {
+                  optimistic.set(nodeId, {
+                    runId: handle.id,
+                    status: 'downloading',
+                    ...(handle.createdAt !== undefined ? { createdAt: handle.createdAt } : {}),
+                    ...(cancellingRuns.has(handle.id) ? { cancelling: true } : {}),
+                  })
+                }
+                notify(nodeId)
+                return handle
+              } catch (error) {
+                if (optimistic.get(nodeId)?.submitting) {
+                  optimistic.delete(nodeId)
+                  notify(nodeId)
+                }
+                throw error
+              } finally {
+                inFlightRuns.delete(nodeId)
+              }
+            })()
+            inFlightRuns.set(nodeId, retryPromise)
+            return retryPromise
+          },
+        } : {}),
+
+        ...(flows.retrySave ? {
+          async retrySave(target) {
+            const { nodeId } = target
+            const existing = inFlightSaveRetries.get(nodeId)
+            if (existing) return existing
+            const savePromise = (async () => {
+              try {
+                if (!flows.retrySave) {
+                  throw Object.assign(
+                    new Error('HUA_FLOW_STORAGE_FAILED'),
+                    { code: 'HUA_FLOW_STORAGE_FAILED' },
+                  )
+                }
+                const update = await flows.retrySave(target)
+                setRemote(
+                  nodeId,
+                  {
+                    runId: update.runId,
+                    status: update.status,
+                    ...(update.createdAt !== undefined ? { createdAt: update.createdAt } : {}),
+                    ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
+                    ...(update.error !== undefined ? { error: update.error } : {}),
+                    ...(update.errorCode !== undefined ? { errorCode: update.errorCode } : {}),
+                  },
+                  { source: 'live' },
+                )
+                return update
+              } finally {
+                inFlightSaveRetries.delete(nodeId)
+              }
+            })()
+            inFlightSaveRetries.set(nodeId, savePromise)
+            return savePromise
           },
         } : {}),
 

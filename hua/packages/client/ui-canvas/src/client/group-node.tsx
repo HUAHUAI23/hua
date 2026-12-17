@@ -74,7 +74,7 @@ export function summarizeGroupRun(
       else if (state.status === 'running' || state.status === 'downloading') running += 1
       else if (state.status === 'queued') queued += 1
       else if (state.status === 'failed') failed += 1
-      else if (state.status === 'cancelled') cancelled += 1
+      else if (state.status === 'cancelled' || state.status === 'skipped') cancelled += 1
       else if (state.status === 'unknown') unknown += 1
     }
   }
@@ -85,7 +85,7 @@ export function summarizeGroupRun(
   } else if (groupRuntime.submitting) {
     status = 'submitting'
   } else if (groupRuntime.status) {
-    status = groupRuntime.status
+    status = groupRuntime.status === 'skipped' ? 'cancelled' : groupRuntime.status
   }
 
   return {

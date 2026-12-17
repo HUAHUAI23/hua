@@ -97,9 +97,9 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
   expect(await view.findAllByText('Undo history was cleared on restart.')).toHaveLength(2)
   expect(rows.map(row => row.closest('section, details')?.textContent)).toMatchInlineSnapshot(`
     [
-      "Nodes added · 1AgentSunriseTextLocateUndo history was cleared on restart.Undo",
+      "Nodes added · 2AgentSunriseTextLocateCatImage generationLocateUndo history was cleared on restart.Undo",
       "Node updatedAgentDaybreakTitleLocateUndo history was cleared on restart.Undo",
-      "AgentCanvas read · 1 nodeDaybreakTextLocate",
+      "AgentCanvas read · 2 nodesDaybreakTextLocate",
     ]
   `)
   expect(canUndoAgentCall.mock.calls).toEqual([

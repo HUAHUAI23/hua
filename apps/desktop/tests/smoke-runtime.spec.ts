@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
+import { load } from 'js-yaml'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { assertOfficeSkillsLoadable, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
@@ -39,7 +40,13 @@ const loadedSkills = [
   { name: 'office', bytes: 1317 },
 ]
 
-it('uses the private readiness Cookie for every packaged runtime HTTP probe', async () => {
+it.each([
+  ['darwin', 'x64', 'CI', '1', true],
+  ['darwin', 'arm64', 'CI', '1', false],
+  ['win32', 'x64', 'CI', '1', false],
+  ['darwin', 'x64', 'CI', '0', false],
+  ['darwin', 'x64', 'local', '1', false],
+] as const)('sets the Office deadline and authenticates all probes on %s-%s (role %s, unsigned %s)', async (platform, arch, role, unsigned, extendOffice) => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-smoke-auth-'))
   const ctx = new Context()
   onTestFinished(async () => {
@@ -82,8 +89,15 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
       else response.writeHead(404).end()
     },
   }))
-  boundary.start.mockResolvedValue({ url: ctx.webServer.getOrigin(), injections: [], authenticationCookie: cookie })
   let smokeHome: string | undefined
+  boundary.start.mockImplementation(async () => {
+    const patch = load(readFileSync(join(smokeHome!, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8'))
+    expect(patch).toEqual([
+      { id: 'webserver', config: { host: '127.0.0.1', port: 0 } },
+      ...(extendOffice ? [{ id: 'office-kit', config: { timeoutMs: 120_000 } }] : []),
+    ])
+    return { url: ctx.webServer.getOrigin(), injections: [], authenticationCookie: cookie }
+  })
   // Only package-manager and Office subprocess work is substituted; HTTP admission is real.
   boundary.run.mockImplementation(async (_executable, args, options) => {
     if (options.cwd === undefined) {
@@ -104,7 +118,8 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
     return { stdout: '', stderr: '' }
   })
   vi.spyOn(console, 'log').mockImplementation(() => {})
-  await smokeDesktopRuntime(join(root, 'payload'), process.execPath, runtime, {}, resources)
+  await smokeDesktopRuntime(join(root, 'payload'), process.execPath, { ...runtime, platform, arch },
+    { HUA_ROLE: role, DSH_DESKTOP_UNSIGNED: unsigned }, resources)
   expect(requests.map(request => request.path)).toEqual([
     '/', '/desktop-smoke', '/desktop-smoke-install', '/desktop-smoke-installed', '/desktop-smoke-skills',
     '/desktop-smoke-office/docx', '/desktop-smoke-office/xlsx', '/desktop-smoke-office/pptx',

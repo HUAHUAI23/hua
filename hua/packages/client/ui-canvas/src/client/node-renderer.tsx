@@ -4,6 +4,7 @@ import type { CanvasNode, ModelKey } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
+import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import type {
   CanvasFlowActions,
   GenerationModelOption,
@@ -180,6 +181,18 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     />
   ) : null
 
+  const displayRunStatus = resolveDisplayRunStatus(runtime)
+  const runOverlay = displayRunStatus ? (
+    <NodeRunOverlay
+      nodeId={node.id}
+      nodeType={node.data.nodeType}
+      runtime={runtime}
+      t={ctx.t}
+      flows={ctx.flows}
+      runStateSync={ctx.runStateSync}
+    />
+  ) : null
+
   const definition = ctx.registry.get(node.data.nodeType)
   if (!definition) {
     return (
@@ -189,8 +202,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         data-node-type={node.data.nodeType}
         data-agent-origin={attribution?.author}
         data-agent-highlighted={highlighted ? 'true' : undefined}
+        data-run-status={displayRunStatus}
       >
         {badge}
+        {runOverlay}
         <article className={css.card} data-node-type={node.data.nodeType} data-selected={selected ? 'true' : 'false'}>
           <strong>{node.data.title}</strong>
         </article>
@@ -210,6 +225,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       data-node-type={node.data.nodeType}
       data-agent-origin={attribution?.author}
       data-agent-highlighted={highlighted ? 'true' : undefined}
+      data-run-status={displayRunStatus}
     >
       {handles.map(spec => {
         const group = spec.position === Position.Left ? leftHandles : spec.position === Position.Right ? rightHandles : [spec]
@@ -226,6 +242,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         )
       })}
       {badge}
+      {runOverlay}
       <Component
         id={node.id}
         node={node}
