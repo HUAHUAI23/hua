@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { ModelKeySchema } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { CardTasksRemote } from '../src/index.ts'
@@ -13,14 +14,14 @@ function createTask(overrides: Partial<GenTask> = {}): GenTask {
     origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
     idempotencyKey: 'session:call-1',
     model: 'openai/gpt-image-1',
-    draft: { model: 'openai/gpt-image-1', params: { prompt: 'secret prompt' } },
+    draft: { model: ModelKeySchema.parse('openai/gpt-image-1'), params: { prompt: 'secret prompt' } },
     config: {},
     source: 'byok',
     status: 'queued',
     statusVersion: 1,
     attempt: 1,
     deadlineAt: 2_000,
-    estimate: { currency: 'USD', amount: 0.25 },
+    estimate: { currency: 'USD', amount: 0.25, metrics: {} },
     createdAt: 1_000,
     updatedAt: 1_000,
     resources: [],
@@ -38,7 +39,8 @@ function setup(initial?: GenTask) {
     if (current.status === 'unknown' && options?.confirmUnknown !== true) {
       throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     }
-    current = { ...current, status: 'queued', statusVersion: current.statusVersion + 1, errorCode: undefined }
+    const { errorCode: _cleared, ...rest } = current
+    current = { ...rest, status: 'queued', statusVersion: current.statusVersion + 1 }
     return current
   })
   const urlFor = vi.fn((id: string, variant?: string) => (
