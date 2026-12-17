@@ -1,4 +1,5 @@
 /** Storyboard and single-shot compiler inputs. */
+import { checkShotOrder, type OrderDiagnostic } from './shot-order.ts'
 import { durationKeys, readDuration, stripMarks, type ShotDuration } from './settings.ts'
 
 export type { ShotDuration } from './settings.ts'
@@ -28,13 +29,9 @@ export interface CompiledShotText {
 export interface ShotTextDiagnostic {
   /** Machine-readable diagnostic code. */
   code:
-    | 'duplicate_shot_number'
-    | 'duplicate_shot_id'
+    | OrderDiagnostic['code']
     | 'invalid_duration'
     | 'invalid_predecessor'
-    | 'missing_predecessor'
-    | 'forward_predecessor'
-    | 'predecessor_cycle'
   /** Index of the affected shot in the returned list. */
   shotIndex: number
   /** Relevant predecessor or setting value, when applicable. */
@@ -120,59 +117,7 @@ const parseBlocks = (text: string, diagnostics: ShotTextDiagnostic[]): CompiledS
 export const parseShotText = (text: string): ShotTextResult => {
   const diagnostics: ShotTextDiagnostic[] = []
   const shots = parseBlocks(text, diagnostics)
-  const numbers = new Map<number, number>()
-  const ids = new Map<string, number>()
-  const byId = new Map<string, number>()
-  for (const [index, shot] of shots.entries()) {
-    if (shot.shotId && !byId.has(shot.shotId)) byId.set(shot.shotId, index)
-  }
-  for (const [shotIndex, shot] of shots.entries()) {
-    const previousNumber = numbers.get(shot.index)
-    if (previousNumber !== undefined) diagnostics.push({ code: 'duplicate_shot_number', shotIndex, value: String(shot.index) })
-    else numbers.set(shot.index, shotIndex)
-    if (shot.shotId) {
-      if (ids.has(shot.shotId)) diagnostics.push({ code: 'duplicate_shot_id', shotIndex, value: shot.shotId })
-      else ids.set(shot.shotId, shotIndex)
-    }
-  }
-  const predecessors = new Map<number, number>()
-  for (const [shotIndex, shot] of shots.entries()) {
-    if (!shot.predecessor) continue
-    const predecessorIndex = byId.get(shot.predecessor)
-    if (predecessorIndex === undefined) {
-      diagnostics.push({ code: 'missing_predecessor', shotIndex, value: shot.predecessor })
-    } else {
-      predecessors.set(shotIndex, predecessorIndex)
-    }
-  }
-  const cycleReported = new Set<number>()
-  const visited = new Set<number>()
-  for (let start = 0; start < shots.length; start += 1) {
-    if (visited.has(start)) continue
-    const path: number[] = []
-    const positions = new Map<number, number>()
-    let cursor: number | undefined = start
-    while (cursor !== undefined && !visited.has(cursor) && !positions.has(cursor)) {
-      positions.set(cursor, path.length)
-      path.push(cursor)
-      cursor = predecessors.get(cursor)
-    }
-    if (cursor !== undefined) {
-      const cycleStart = positions.get(cursor)
-      if (cycleStart !== undefined) {
-        for (const index of path.slice(cycleStart)) cycleReported.add(index)
-      }
-    }
-    for (const index of path) visited.add(index)
-  }
-  for (const [shotIndex, shot] of shots.entries()) {
-    const target = predecessors.get(shotIndex)
-    if (cycleReported.has(shotIndex)) {
-      diagnostics.push({ code: 'predecessor_cycle', shotIndex })
-    } else if (target !== undefined && target > shotIndex && shot.predecessor) {
-      diagnostics.push({ code: 'forward_predecessor', shotIndex, value: shot.predecessor })
-    }
-  }
+  diagnostics.push(...checkShotOrder(shots))
   diagnostics.sort((left, right) => left.shotIndex - right.shotIndex || (left.code < right.code ? -1 : left.code > right.code ? 1 : 0))
   return { shots, diagnostics }
 }
