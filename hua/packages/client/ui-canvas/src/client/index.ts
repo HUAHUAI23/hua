@@ -45,6 +45,17 @@ import {
   type SlotMediaKind,
 } from './connection-policy.ts'
 import {
+  collectDownstreamRunnablePlan,
+  continuationRunOrder,
+  continuationSourceOf,
+  continuationsOf,
+  hasDownstreamRunnableNodes,
+  isRunnableCanvasNodeType,
+  resolveContinuationPreview,
+  type ContinuationPreviewInfo,
+  type DownstreamRunnablePlan,
+} from './continuation.ts'
+import {
   NodeUiRegistry,
   defaultMediaUrlFor,
   type CanvasInspectorProps,
@@ -169,6 +180,7 @@ import type {
   ModelParamOption,
   ModelParamValue,
   ModelParamsUi,
+  RunCanvasDownstreamRequest,
 } from '../types.ts'
 import type { Images } from './preview-host.ts'
 import { Surface, type CanvasGenerationBridge } from './surface.tsx'
@@ -196,6 +208,13 @@ export {
   resolveNodeHandles,
   sourceMediaKindOf,
   validateConnectionAttempt,
+  collectDownstreamRunnablePlan,
+  continuationRunOrder,
+  continuationSourceOf,
+  continuationsOf,
+  hasDownstreamRunnableNodes,
+  isRunnableCanvasNodeType,
+  resolveContinuationPreview,
   CANVAS_NODE_REFERENCE_SOURCE,
   CANVAS_NODE_USER_TEXT_RULE_ID,
   CanvasNodeReference,
@@ -283,10 +302,12 @@ export type {
   ConnectionAttemptInput,
   ConnectionRejectionReason,
   ConnectionValidationResult,
+  ContinuationPreviewInfo,
   DisconnectCanvasEdgeRequest,
   DisplayNodeRunStatus,
   DocumentRefLoadResult,
   DocumentRefSummary,
+  DownstreamRunnablePlan,
   GenerationModelOption,
   GroupRunSummary,
   HandleSpec,
@@ -306,6 +327,7 @@ export type {
   NodeVersionGalleryItem,
   NodeVersionGalleryModel,
   EffectiveOutputMode,
+  RunCanvasDownstreamRequest,
   RunStateSyncStatus,
   SlotLabelKey,
   SlotMediaKind,
@@ -428,6 +450,14 @@ const en = {
   connectionSlotLimit: 'Slot input limit reached',
   connectionContinuationLimit: 'Target video node already has a continuation input.',
   connectionDuplicate: 'This reference connection already exists.',
+  continuedFrom: 'Continued from',
+  continuationTailFrame: 'Upstream tail frame',
+  continuationWaitingUpstream: 'Waiting for upstream tail frame',
+  continuationTailFrameUnavailable: 'Tail frame preview unavailable',
+  staleBadge: 'Stale',
+  staleUpstreamUpdated: 'Upstream version updated',
+  rerunNode: 'Rerun',
+  rerunDownstream: 'Rerun downstream',
 }
 const zh: Record<keyof typeof en, string> = {
   newNode: '新建节点', undoImage: '撤销新建', preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
@@ -544,6 +574,14 @@ const zh: Record<keyof typeof en, string> = {
   connectionSlotLimit: '槽位数量已达上限',
   connectionContinuationLimit: '目标视频节点已存在接续输入。',
   connectionDuplicate: '该引用连线已存在。',
+  continuedFrom: '接续自',
+  continuationTailFrame: '上游尾帧',
+  continuationWaitingUpstream: '等待上游生成尾帧',
+  continuationTailFrameUnavailable: '尾帧预览不可用',
+  staleBadge: '已过期',
+  staleUpstreamUpdated: '上游版本已更新',
+  rerunNode: '重新运行',
+  rerunDownstream: '从此处向下重跑',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -774,6 +812,7 @@ function register(ctx: Context) {
     connectEdge: (canvasId, edge) => ctx.remote.canvasImages.connectEdge({ canvasId, edge }).then(unwrap),
     disconnectEdge: (canvasId, edgeId) => ctx.remote.canvasImages.disconnectEdge({ canvasId, edgeId }).then(unwrap),
     runNode: (canvasId, nodeId) => ctx.remote.canvasImages.runNode({ canvasId, nodeId }).then(unwrap),
+    runDownstream: (canvasId, nodeId) => ctx.remote.canvasImages.runDownstream({ canvasId, nodeId }).then(unwrap),
     runGroup: (canvasId, groupId) => ctx.remote.canvasImages.runGroup({ canvasId, groupId }).then(unwrap),
     retryNodeDownload: (canvasId, nodeId, runId) => ctx.remote.canvasImages.retryDownload({
       canvasId,

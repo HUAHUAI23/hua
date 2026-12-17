@@ -402,6 +402,15 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
           return runTarget(target.nodeId, () => flows.run(target))
         },
 
+        ...(flows.runDownstream ? {
+          runDownstream(target) {
+            return runTarget(target.nodeId, () => {
+              if (!flows.runDownstream) throw new Error('HUA_FLOW_UNAVAILABLE')
+              return flows.runDownstream(target)
+            })
+          },
+        } : {}),
+
         ...(flows.runGroup ? {
           runGroup(target) {
             const memberIds = options?.getGroupRunnableMemberIds?.(target.groupId)

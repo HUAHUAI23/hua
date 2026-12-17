@@ -20,6 +20,7 @@ import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import type {} from '@hua/media-store'
 import { z } from 'zod'
+import { collectDownstreamRunnablePlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
 import type {
   CancelCanvasRunRequest,
@@ -42,6 +43,7 @@ import type {
   ReconcileModelParamsRequest,
   RetryCanvasNodeDownloadRequest,
   RetryCanvasNodeSaveRequest,
+  RunCanvasDownstreamRequest,
   RunCanvasGroupRequest,
   RunCanvasNodeRequest,
   RunImage,
@@ -216,6 +218,7 @@ function projectNodeRunState(
     nodeId: state.nodeId,
     runId: state.runId,
     status,
+    ...(state.stale !== undefined ? { stale: state.stale } : {}),
     createdAt: state.createdAt,
     updatedAt,
     ...(error !== undefined ? { error } : {}),
@@ -286,9 +289,14 @@ export class CanvasImages extends TypertRemoteService {
   private readonly recoveryErrors = new Map<GenTaskId, DownloadRecoveryError>()
   private readonly settledFlowTasks = new Set<GenTaskId>()
   private readonly recoverySubscribers = new Map<CanvasId, Set<(update: CanvasNodeRunStateUpdate) => void>>()
+  private readonly downstreamWatchers = new Set<() => void>()
 
   constructor(ctx: Context) {
     super(ctx, 'canvasImagesRemote', { namespace: 'canvasImages' })
+    this.ctx.effect(() => () => {
+      for (const dispose of this.downstreamWatchers) dispose()
+      this.downstreamWatchers.clear()
+    }, 'canvas downstream rerun watchers')
     this.ctx.on('hua/canvas/run-state', (view: FlowRunView) => {
       for (const member of view.nodes) {
         if (!member.genTaskId) continue
@@ -450,6 +458,137 @@ export class CanvasImages extends TypertRemoteService {
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     const run = flows.run(canvasId, { nodeId }, origin)
     return { id: run.id, createdAt: run.createdAt }
+  }
+
+  /** Start a node and sequentially rerun its reachable downstream DAG in topological order. */
+  @Remote('runDownstream')
+  runDownstream(request: RunCanvasDownstreamRequest): CanvasFlowRunHandle {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    this.ctx.canvas.get(canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const snapshot = this.ctx.canvas.read(canvasId)
+    const plan = collectDownstreamRunnablePlan(nodeId, snapshot.nodes, snapshot.edges)
+    if (plan.hasCycle) {
+      throw new FlowError('HUA_FLOW_CYCLE_DETECTED')
+    }
+    if (plan.order.length === 0) {
+      throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    }
+    const startNode = snapshot.nodes.find(item => item.id === nodeId)
+    if (startNode && (startNode.data.nodeType === 'video_generation' || startNode.data.nodeType === 'image_generation')) {
+      if (!startNode.data.model) {
+        throw new GenerationError('HUA_GEN_MODEL_NOT_FOUND: Select a model before running', 'HUA_GEN_MODEL_NOT_FOUND')
+      }
+      const spec = this.ctx.generation.models.get(startNode.data.model)
+      const parsed = spec.paramsSchema.safeParse({ ...startNode.data.params, prompt: startNode.data.prompt })
+      if (!parsed.success) {
+        throw new GenerationError(
+          `HUA_GEN_INVALID_CONFIG: ${parsed.error.issues[0]?.message ?? 'Invalid model parameters'}`,
+          'HUA_GEN_INVALID_CONFIG',
+        )
+      }
+    }
+    const flows = this.ctx.get('flows')
+    if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    const firstRun = flows.run(canvasId, { nodeId }, origin)
+    if (plan.order.length <= 1) {
+      return { id: firstRun.id, createdAt: firstRun.createdAt }
+    }
+
+    const activeRuns = new Map<NodeId, FlowRunId>([[nodeId, firstRun.id]])
+    const remaining = new Set<NodeId>(plan.order.slice(1))
+    const succeeded = new Set<NodeId>()
+    const blocked = new Set<NodeId>()
+    let disposed = false
+
+    const markBlocked = (failedNodeId: NodeId): void => {
+      blocked.add(failedNodeId)
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const candidate of remaining) {
+          if (blocked.has(candidate)) continue
+          const preds = plan.predecessors.get(candidate) ?? []
+          if (preds.some(pred => blocked.has(pred))) {
+            blocked.add(candidate)
+            remaining.delete(candidate)
+            changed = true
+          }
+        }
+      }
+    }
+
+    let cleanup: () => void = () => {}
+    const dispatchReady = (): void => {
+      if (disposed) return
+      let progressed = true
+      while (progressed) {
+        progressed = false
+        for (const candidate of Array.from(remaining)) {
+          const preds = plan.predecessors.get(candidate) ?? []
+          if (preds.some(pred => blocked.has(pred))) {
+            remaining.delete(candidate)
+            blocked.add(candidate)
+            progressed = true
+            continue
+          }
+          if (!preds.every(pred => succeeded.has(pred))) continue
+          remaining.delete(candidate)
+          try {
+            const nextRun = flows.run(canvasId, { nodeId: candidate }, origin)
+            activeRuns.set(candidate, nextRun.id)
+          } catch (_runError) {
+            // Stop dependents of a downstream node that could not be started while letting independent branches continue.
+            markBlocked(candidate)
+            progressed = true
+          }
+        }
+      }
+      if (activeRuns.size === 0 && remaining.size === 0) {
+        cleanup()
+      }
+    }
+
+    const disposeListener = this.ctx.on('hua/canvas/run-state', (view: FlowRunView) => {
+      if (disposed || view.canvasId !== canvasId) return
+      let updated = false
+      for (const member of view.nodes) {
+        const expectedRunId = activeRuns.get(member.nodeId)
+        if (!expectedRunId || expectedRunId !== member.runId) continue
+        if (member.status === 'running' || member.status === 'queued') continue
+        activeRuns.delete(member.nodeId)
+        updated = true
+        if (member.status === 'succeeded') {
+          succeeded.add(member.nodeId)
+        } else {
+          markBlocked(member.nodeId)
+        }
+      }
+      if (updated) dispatchReady()
+    })
+
+    cleanup = () => {
+      if (disposed) return
+      disposed = true
+      disposeListener()
+      this.downstreamWatchers.delete(cleanup)
+    }
+    this.downstreamWatchers.add(cleanup)
+
+    // Handle synchronous settlement of the initial run if it already completed before listener registration.
+    const initialState = flows.nodeState(canvasId, nodeId)
+    if (initialState && initialState.runId === firstRun.id && initialState.status !== 'running' && initialState.status !== 'queued') {
+      activeRuns.delete(nodeId)
+      if (initialState.status === 'succeeded') {
+        succeeded.add(nodeId)
+      } else {
+        markBlocked(nodeId)
+      }
+      dispatchReady()
+    }
+
+    return { id: firstRun.id, createdAt: firstRun.createdAt }
   }
 
   /** Start a flow_group DAG run under the authenticated person origin. */
@@ -760,6 +899,8 @@ export class CanvasImages extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   async *followRuns(target: CanvasRunTarget, signal: AbortSignal): RemoteStream<CanvasNodeRunStateUpdate> {
     const canvasId = CanvasIdSchema.parse(target.canvasId)
+    const flows = this.ctx.get('flows')
+    if (typeof flows?.observe === 'function') flows.observe(canvasId)
     this.rehydrateDownloadRecoveries(canvasId)
     const queue: CanvasNodeRunStateUpdate[] = []
     let wake: (() => void) | undefined
