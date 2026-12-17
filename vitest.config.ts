@@ -144,6 +144,7 @@ const pwshCoverageExclusions = spawnSync(resolvePwshPath(), ['-NoLogo', '-NoProf
 const testIncludes = [
   'packages/*/*/tests/**/*.spec.{ts,tsx}',
   'hua/packages/*/*/tests/**/*.spec.{ts,tsx}',
+  'hua/evals/**/*.spec.ts',
   // Vendor packages carry their own suites (conformance, goldens, decode
   // fixtures). They are deliberately outside the coverage gate: coverage
   // measures `packages/*/*/src`, so nothing here is instrumented or thresholded.
