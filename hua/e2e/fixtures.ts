@@ -6,7 +6,22 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { newConnectionId } from '../packages/foundation/ids/src/index.ts'
 import { replayImages } from './images.ts'
-import { _electron, expect, type Page } from 'playwright/test'
+import {
+  approveSpend,
+  editDocument,
+  expectAssetVisible,
+  listNodeVersions,
+  openAssetsBoard,
+  openDocumentsPanel,
+  rejectSpend,
+  selectDocument,
+  selectNodeVersion,
+  waitForApprovalPrompt,
+  type ApproveSpendOptions,
+  type EditDocumentOptions,
+  type NodeVersionTarget,
+} from './helpers/index.ts'
+import { _electron, expect, type Locator, type Page } from 'playwright/test'
 import { prepareDevelopmentProject } from '../../apps/desktop/scripts/development-project.ts'
 import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desktop-build-paths.mjs'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
@@ -107,6 +122,36 @@ function workspace(page: Page, home: string, requests: unknown[], restart: () =>
       const node = handle.page.locator('.react-flow__node').filter({ hasText: text }).first()
       await expect(node).toBeVisible()
       return node
+    },
+    waitForApprovalPrompt() {
+      return waitForApprovalPrompt(handle.page)
+    },
+    approveSpend(options?: ApproveSpendOptions) {
+      return approveSpend(handle.page, options)
+    },
+    rejectSpend() {
+      return rejectSpend(handle.page)
+    },
+    openAssetsBoard() {
+      return openAssetsBoard(handle.page)
+    },
+    expectAssetVisible(nameOrRef: string | RegExp) {
+      return expectAssetVisible(handle.page, nameOrRef)
+    },
+    openDocumentsPanel() {
+      return openDocumentsPanel(handle.page)
+    },
+    selectDocument(title: string | RegExp) {
+      return selectDocument(handle.page, title)
+    },
+    editDocument(options: EditDocumentOptions) {
+      return editDocument(handle.page, options)
+    },
+    listNodeVersions(node: Locator) {
+      return listNodeVersions(handle.page, node)
+    },
+    selectNodeVersion(node: Locator, target: NodeVersionTarget) {
+      return selectNodeVersion(handle.page, node, target)
     },
     async restart() {
       handle.page = await restart()

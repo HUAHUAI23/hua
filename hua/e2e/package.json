@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "playwright test"
+    "test": "playwright test",
+    "test:fixtures": "tsx --test fixtures/fixtures.test.ts"
   },
   "devDependencies": {
     "playwright": "^1.49.0"
