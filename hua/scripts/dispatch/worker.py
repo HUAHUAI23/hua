@@ -14,6 +14,8 @@ from common import HERE, TASKS, read, save
 def command(job):
     pool, effort, sid = job["pool"], job["effort"], job.get("sid")
     kind = "resume" if sid else job["kind"]
+    if not sid and job.get("rebase_head"):
+        kind = "confirm" if kind == "review" else "rebase"
     template = (HERE / "prompts" / f"{kind}.txt").read_text()
     prompt = template.format(**job)
     if not sid and job.get("reason"):

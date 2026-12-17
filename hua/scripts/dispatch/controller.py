@@ -10,12 +10,14 @@ import time
 import traceback
 
 from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
-from policy import (LABELS, agy_available, decision, label, limits, new_task,
+from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
                     next_stage, priority, ready, retry)
+from rebase import behind_main, compare_main, needs_rebase
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
 HEALTH = STATE / "health.json"
-PR_FIELDS = "number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup"
+PR_FIELDS = ("number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup,"
+             "baseRefName,mergeStateStatus")
 
 
 def alert(key, text):
@@ -103,6 +105,26 @@ def failed_checks(pr):
             if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
 
 
+def checks_need_fix(pr, vote):
+    failures = failed_checks(pr)
+    if not failures:
+        return False
+    # 签名失败会阻止自动变基，仍需作者处理。已批准的旧基线先交给 auto-merge。
+    if "commit-check" in failures or vote != "approve" or pr["baseRefName"] != "main":
+        return True
+    return not behind_main(pr, compare_main(pr))
+
+
+def fix_pushed(job, pr):
+    """重试记录可能已经指向修复提交。旧任务没有记录派修原因。"""
+    cause = job.get("fix_for")
+    if cause == "changes" or (not cause and not needs_rebase(pr) and not failed_checks(pr)):
+        vote, date = latest_vote(pr, job["reviewer"])
+        if vote == "changes":
+            return pr["commits"][-1]["committedDate"] > date
+    return job["head"] != pr["headRefOid"]
+
+
 def recorded_branch(issue):
     """只认当前任务的分支，避免把正文或评论引用的其他任务当作续做目标。"""
     task = re.match(r"\[([^\]]+)\]", issue["title"])
@@ -139,17 +161,25 @@ def stage(job, issue, pr):
         return
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
-    if vote == "changes" or failed_checks(pr):
+    # 失败记录只由已获批准的自动更新写入，原批准可能沿用自上一次自动变基。
+    rebase = vote != "changes" and needs_rebase(pr)
+    if rebase and job.get("rebase_head") == job["head"]:
+        if job["state"] == "running":
+            job.update(state="waiting", reason="等待变基推送")
+        return
+    if vote == "changes" or rebase or checks_need_fix(pr, vote):
         slot = branch_slot(issue, pr["headRefName"], job)
         if not slot:
             return
-        next_stage(job, "fix", slot)
+        next_stage(job, "fix", slot, rebase_head=job["head"] if rebase else None)
+        job["fix_for"] = "changes" if vote == "changes" else "rebase" if rebase else "checks"
         set_label(issue, "in-progress")
     elif vote == "approve":
-        job.update(state="waiting")
+        job.update(state="waiting", rebase_head=None)
         set_label(issue, "in-review")
     else:
-        next_stage(job, "review", job["reviewer"].split("-")[0])
+        previous = job.get("rebase_head") if job["kind"] == "fix" else None
+        next_stage(job, "review", job["reviewer"].split("-")[0], rebase_head=previous)
         set_label(issue, "in-review")
 
 
@@ -202,15 +232,17 @@ def reconcile(job, issue, health, now):
         reason = job.pop("timeout", "")
         if reason:
             error = "hang" if reason.startswith("日志") else "idle"
+        rebase_head = job.get("rebase_head") if job["kind"] == "fix" else None
         if not pr or pr["isDraft"]:
             reason = reason or "尚无可审查的 PR，请核实验收、推送并回报 Issue"
         elif job["kind"] == "work" and (missing := work_missing(job, pr)):
             reason = reason or missing
         elif job["kind"] == "review" and not decision(pr, job["reviewer"]):
             reason = reason or "缺少审查结论"
-        elif job["kind"] == "fix" and job["head"] == pr["headRefOid"]:
+        elif job["kind"] == "fix" and not rebase_head and not fix_pushed(job, pr):
             reason = reason or "修复尚未推送"
-        elif result["code"] == 0 and not reason and error not in ("host", "failed"):
+        elif ((result["code"] == 0 and not reason and error not in ("host", "failed"))
+              or (rebase_head and pr["headRefOid"] != rebase_head)):
             stage(job, issue, pr)
             close_later(job, now)
             store(job)

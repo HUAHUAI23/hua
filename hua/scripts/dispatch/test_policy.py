@@ -1,6 +1,7 @@
 """不访问真实账号、目录或 tmux 的调度规则回归测试。"""
 
 import unittest
+from unittest.mock import patch
 
 from policy import (agy_available, decision, limits, new_task, next_stage, priority,
                     ready, retry, timeout_reason)
@@ -46,9 +47,10 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.job["state"], "blocked")
 
     def test_review(self):
+        self.enterContext(patch("rebase.read", return_value={}))
         next_stage(self.job, "review", "E3")
         self.assertEqual((self.job["slot"], self.job["effort"]), ("E3", "high"))
-        pr = dict(commits=[dict(committedDate="1")], comments=[dict(createdAt="2", body="/changes E3-id")])
+        pr = dict(number=42, commits=[dict(committedDate="1")], comments=[dict(createdAt="2", body="/changes E3-id")])
         self.assertEqual(decision(pr, "E3-id"), "changes")
         pr["commits"][0]["committedDate"] = "3"
         self.assertIsNone(decision(pr, "E3-id"))

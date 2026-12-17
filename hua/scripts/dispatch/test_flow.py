@@ -57,9 +57,10 @@ case "$1 $2" in
     vote='[]'; state=OPEN
     if [[ -e "$HOME/approved" ]]; then vote='[{"body":"/approve E2-test","createdAt":"2026-01-02"}]'; fi
     if [[ -e "$HOME/merged" ]]; then state=MERGED; fi
-    echo '{"number":51,"title":"test","state":"'"$state"'","body":"Task: TEST\nEngineer: E1-test\nReviewed-by: E2-test","isDraft":false,"headRefName":"e1/TEST-1-flow","headRefOid":"abc","mergeable":"MERGEABLE","commits":[{"committedDate":"2026-01-01"}],"comments":'"$vote"',"statusCheckRollup":[]}' ;;
+    echo '{"number":51,"title":"test","state":"'"$state"'","body":"Task: TEST\nEngineer: E1-test\nReviewed-by: E2-test","isDraft":false,"headRefName":"e1/TEST-1-flow","headRefOid":"abc","baseRefName":"main","mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","commits":[{"committedDate":"2026-01-01"}],"comments":'"$vote"',"statusCheckRollup":[]}' ;;
   "repo view") echo local/test ;;
   "api "*/status) echo success ;;
+  "api "*/compare/main...abc*) echo '{"status":"ahead","behind_by":0}' ;;
   "api "*/check-runs*) cat "$HOME/check-runs.json" ;;
   "pr merge") touch "$HOME/merged" ;;
   "pr comment") exit 0 ;;
@@ -147,7 +148,7 @@ def exercise():
                    started_at="2026-01-01T00:03:00Z")
     late = dict(summary, check_suite={"id": 1}, started_at="2026-01-01T00:02:00Z")
     shard = dict(name="Test changed files (1/3)", status="in_progress", check_suite={"id": 2})
-    for runs in ([build], [build, shard, late], [build, late, dict(summary, conclusion="failure")],
+    for runs in ([], [dict(summary, conclusion="skipped")], [build], [build, shard, late], [build, late, dict(summary, conclusion="failure")],
                  [build, dict(summary, started_at="2025-12-31T23:59:00Z")],
                  [dict(build, check_suite=None), summary]):
         save(checks, {"check_runs": [commit, *runs]})
