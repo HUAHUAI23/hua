@@ -73,6 +73,7 @@ const FALLBACK_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
   image_generation: { w: 280, h: 240 },
   flow_group: { w: 360, h: 220 },
   node_group: { w: 360, h: 220 },
+  document_ref: { w: 300, h: 184 },
 }
 
 const DEFAULT_FALLBACK_SIZE = { w: 280, h: 160 }

@@ -5,6 +5,8 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-media/client'
 import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@hua/documents/remote'
+import type { DocumentId, DocumentScope } from '@hua/documents/types'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import imageRemote from '@hua/ui-canvas/remote'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -36,6 +38,15 @@ import {
   summarizePrompt,
   videoNodeDefinition,
 } from './video-node.tsx'
+import {
+  DocumentRefNodeCard,
+  documentRefNodeDefinition,
+  isDocumentNotFoundError,
+  summarizeDocumentContent,
+  type CanvasDocumentBridge,
+  type DocumentRefLoadResult,
+  type DocumentRefSummary,
+} from './document-ref-node.tsx'
 import {
   FlowGroupNodeCard,
   NodeGroupNodeCard,
@@ -126,6 +137,10 @@ export {
   NodeGroupNodeCard,
   flowGroupNodeDefinition,
   nodeGroupNodeDefinition,
+  DocumentRefNodeCard,
+  documentRefNodeDefinition,
+  isDocumentNotFoundError,
+  summarizeDocumentContent,
   isRunnableGroupMember,
   summarizeGroupRun,
   applyGroupDragChanges,
@@ -147,6 +162,7 @@ export {
 export type {
   CanvasFlowActions,
   CanvasFlowRunHandle,
+  CanvasDocumentBridge,
   CanvasGroupKind,
   CanvasGroupRunProgress,
   CanvasGenerationBridge,
@@ -160,6 +176,8 @@ export type {
   CanvasNodeTriggerSourceOptions,
   CanvasNodeUiProps,
   CanvasTranslate,
+  DocumentRefLoadResult,
+  DocumentRefSummary,
   GenerationModelOption,
   GroupRunSummary,
   HandleSpec,
@@ -226,6 +244,17 @@ const en = {
   groupNoRunnableMembers: 'Add an image or video generation node to run this group.',
   groupRunError: 'Could not start group run.',
   groupCancelError: 'Could not cancel group run.',
+  docRefLabel: 'Document',
+  docKindScript: 'Script',
+  docKindStoryboard: 'Storyboard',
+  docKindText: 'Text',
+  docRefStale: 'Upstream updated',
+  docRefOpen: 'Open document',
+  docRefLoading: 'Loading document summary…',
+  docRefEmptySummary: 'Empty document',
+  docRefDeletedTitle: 'Document unavailable',
+  docRefDeletedHint: 'This document was deleted or moved and can no longer be opened.',
+  docRefError: 'Could not load document summary.',
 }
 const zh: Record<keyof typeof en, string> = {
   preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
@@ -278,6 +307,17 @@ const zh: Record<keyof typeof en, string> = {
   groupNoRunnableMembers: '流程组内需至少包含一个生图或生视频节点才能运行。',
   groupRunError: '无法启动流程组运行。',
   groupCancelError: '无法取消流程组运行。',
+  docRefLabel: '文档引用',
+  docKindScript: '剧本',
+  docKindStoryboard: '分镜',
+  docKindText: '文本',
+  docRefStale: '上游已更新',
+  docRefOpen: '打开文档',
+  docRefLoading: '正在加载文档摘要…',
+  docRefEmptySummary: '暂无正文内容',
+  docRefDeletedTitle: '关联文档已删除',
+  docRefDeletedHint: '该文档已不存在或已被移除，无法继续打开。',
+  docRefError: '无法加载文档摘要。',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -287,6 +327,20 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     canvasNodeUi: CanvasNodeUiService
+  }
+  interface Events {
+    /**
+     * Open the Documents main panel focused on a specific document.
+     * @mode emit
+     * @param target - Target document identifier and optional workspace scope.
+     */
+    'hua/documents/navigate'(target: { readonly documentId: DocumentId; readonly scope?: DocumentScope }): void
+    /**
+     * Notify client subscribers that a document was saved or restored in the editor.
+     * @mode emit
+     * @param payload - Updated document id and new version number.
+     */
+    'hua/documents/client-updated'(payload: { readonly documentId: DocumentId; readonly version: number }): void
   }
 }
 
@@ -370,7 +424,14 @@ function register(ctx: Context) {
   }
   ctx.effect(() => ctx.locale.register('huaFlow', { en, zh }), 'canvas dictionaries')
   const reset = new Set<() => void>()
-  ctx.on('connection/reset', () => { for (const listener of reset) listener() })
+  const docUpdatedListeners = new Set<(documentId?: DocumentId) => void>()
+  ctx.on('connection/reset', () => {
+    for (const listener of reset) listener()
+    for (const listener of docUpdatedListeners) listener(undefined)
+  })
+  ctx.on('hua/documents/client-updated', ({ documentId }) => {
+    for (const listener of docUpdatedListeners) listener(documentId)
+  })
   const actions: Actions = {
     changed: id => { ctx.emit('hua/canvas/changed', id) },
     snapshot: (canvasId, vector) => ctx.remote.canvas.snapshot({ canvasId }, vector),
@@ -495,8 +556,55 @@ function register(ctx: Context) {
       }
     },
   }
+  const documents: CanvasDocumentBridge = {
+    readSummary: async documentId => {
+      const remoteDocs = (ctx.remote as Partial<typeof ctx.remote>).documents
+      if (!remoteDocs) return { status: 'error', message: 'Documents service unavailable' }
+      try {
+        const content = unwrap(await remoteDocs.read(documentId))
+        let stale = false
+        let staleCount = 0
+        try {
+          const staleness = unwrap(await remoteDocs.staleness(documentId))
+          stale = staleness.stale
+          staleCount = staleness.changes.length
+        } catch (stalenessError) {
+          if (isDocumentNotFoundError(stalenessError)) return { status: 'deleted' }
+        }
+        return {
+          status: 'ready',
+          summary: {
+            documentId: content.documentId,
+            title: content.document.title,
+            kind: content.document.kind,
+            currentVersion: content.document.currentVersion,
+            content: content.content,
+            stale,
+            staleCount,
+          },
+        }
+      } catch (error) {
+        if (isDocumentNotFoundError(error)) return { status: 'deleted' }
+        return {
+          status: 'error',
+          ...(error instanceof Error ? { message: error.message } : {}),
+        }
+      }
+    },
+    openDocument: ({ documentId, canvasId }) => {
+      ctx.emit('hua/documents/navigate', {
+        documentId,
+        ...(canvasId ? { scope: { kind: 'canvas', id: canvasId } } : {}),
+      })
+      return true
+    },
+    subscribeUpdated: listener => {
+      docUpdatedListeners.add(listener)
+      return () => { docUpdatedListeners.delete(listener) }
+    },
+  }
   const registry = ctx.canvasNodeUi.registry
   ctx.slots.inject('hua.canvas.surface', () => ctx.slots.register({
-    name: 'hua.canvas.surface', locale: 'huaFlow', inject: () => ({ actions, images, registry, generation }),
+    name: 'hua.canvas.surface', locale: 'huaFlow', inject: () => ({ actions, images, registry, generation, documents }),
   }, Surface))
 }

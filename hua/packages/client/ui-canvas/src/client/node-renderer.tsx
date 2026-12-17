@@ -1,9 +1,10 @@
 import { createContext, memo, useCallback, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CanvasNode, ModelKey } from '@hua/contracts'
-import type { MediaObjectId, NodeId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
+import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasFlowActions,
   GenerationModelOption,
@@ -54,6 +55,8 @@ export interface CanvasNodeContextValue {
   onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
   onUngroup?: ((groupId: NodeId) => void) | undefined
   onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
+  documents?: CanvasDocumentBridge | undefined
+  canvasId?: CanvasId | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -100,6 +103,7 @@ export function createDefaultNodeUiRegistry(): NodeUiRegistry {
   registry.register(videoNodeDefinition)
   registry.register(flowGroupNodeDefinition)
   registry.register(nodeGroupNodeDefinition)
+  registry.register(documentRefNodeDefinition)
   return registry
 }
 
@@ -241,6 +245,8 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         hasAttributionBadge={Boolean(attribution)}
         {...(ctx.onOpenMedia ? { onOpenMedia: ctx.onOpenMedia } : {})}
         flows={ctx.flows}
+        documents={ctx.documents}
+        canvasId={ctx.canvasId}
         {...(isGroup ? {
           groupCollapsed: ctx.collapsedGroupIds?.has(node.id) ?? false,
           groupMembers,

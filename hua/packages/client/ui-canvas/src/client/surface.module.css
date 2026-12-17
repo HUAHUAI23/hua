@@ -527,3 +527,168 @@
 .surface .selectionSecondaryAction:hover:not(:disabled), .selectionSecondaryAction:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
 }
+.docRefCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 260px;
+  max-width: 320px;
+  min-height: 164px;
+  padding: 12px;
+  box-sizing: border-box;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+}
+.docRefCard[data-doc-status='deleted'] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 45%, var(--dsw-alias-border-l3));
+}
+.docRefCard[data-doc-status='error'] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 45%, var(--dsw-alias-border-l3));
+}
+.docRefHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.docRefIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--dsw-alias-label-secondary);
+}
+.docRefTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.docRefVersion {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.docRefBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.docRefKindBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)));
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 500;
+}
+.docRefStaleBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 45%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 14%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-warning-primary, #b45309);
+  font-size: 11px;
+  font-weight: 600;
+}
+.docRefBody {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+.docRefSummary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.docRefStatus {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-secondary);
+}
+.docRefDeleted {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 35%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 10%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-warning-primary, #b45309);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.docRefDeleted strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.docRefDeleted p {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+.docRefError {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 35%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-error-primary, #b91c1c);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.docRefError p {
+  margin: 0;
+}
+.docRefFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+.surface .docRefActionButton, .docRefActionButton,
+.surface .docRefOpenButton, .docRefOpenButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.surface .docRefActionButton:hover:not(:disabled), .docRefActionButton:hover:not(:disabled),
+.surface .docRefOpenButton:hover:not(:disabled), .docRefOpenButton:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.surface .docRefOpenButton:disabled, .docRefOpenButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

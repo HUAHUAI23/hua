@@ -120,29 +120,32 @@ describe('NodeUiRegistry', () => {
     expect(registry.has('video_generation')).toBe(true)
     expect(registry.has('flow_group')).toBe(true)
     expect(registry.has('node_group')).toBe(true)
+    expect(registry.has('document_ref')).toBe(true)
 
     const listener = vi.fn()
     const unsubscribe = registry.subscribe(listener)
 
-    const CustomDocCard = ({ node }: CanvasNodeUiProps) => <div>{node.data.title}</div>
+    const CustomShotCard = ({ node }: CanvasNodeUiProps) => <div>{node.data.title}</div>
     const customDef: NodeUiDefinition = {
-      type: 'document_ref',
-      render: CustomDocCard,
+      type: 'storyboard_shot',
+      render: CustomShotCard,
       defaultSize: { w: 260, h: 140 },
       handles: () => [{ id: 'out', type: 'source', position: Position.Right }],
     }
 
     const dispose = registry.register(customDef)
-    expect(registry.get('document_ref')).toBe(customDef)
+    expect(registry.get('storyboard_shot')).toBe(customDef)
     expect(listener).toHaveBeenCalledTimes(1)
-    expect(Object.keys(buildNodeTypes(registry))).toEqual(['text', 'video_generation', 'flow_group', 'node_group', 'document_ref'])
+    expect(Object.keys(buildNodeTypes(registry))).toEqual([
+      'text', 'video_generation', 'flow_group', 'node_group', 'document_ref', 'storyboard_shot',
+    ])
 
     expect(() => registry.register(customDef)).toThrow(/already registered/)
     expect(() => registry.register({ ...customDef, type: '   ' })).toThrow(/non-empty/)
 
     dispose()
     dispose()
-    expect(registry.has('document_ref')).toBe(false)
+    expect(registry.has('storyboard_shot')).toBe(false)
     expect(listener).toHaveBeenCalledTimes(2)
 
     unsubscribe()

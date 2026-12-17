@@ -1,9 +1,10 @@
 import type { ComponentType } from 'react'
 import type { Position } from '@xyflow/react'
 import type { CanvasNode, GenTaskStatus, MediaSlotName, ModelKey } from '@hua/contracts'
-import type { MediaObjectId, NodeId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
+import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasFlowActions,
   CanvasGroupRunProgress,
@@ -72,6 +73,8 @@ export interface CanvasNodeUiProps {
   onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
   getMemberRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeMemberRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
+  documents?: CanvasDocumentBridge | undefined
+  canvasId?: CanvasId | undefined
 }
 
 /** Props passed to an optional node inspector panel when the node is selected. */

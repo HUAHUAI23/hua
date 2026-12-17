@@ -38,6 +38,18 @@ export interface DocumentAgentSyncResult {
   readonly message?: string
 }
 
+/** Target payload when navigating directly to a document from another panel (such as canvas `document_ref`). */
+export interface DocumentNavigateTarget {
+  readonly documentId: DocumentId
+  readonly scope?: DocumentScope
+}
+
+/** Client-side notification emitted after a document is saved or restored in the editor. */
+export interface DocumentClientUpdatePayload {
+  readonly documentId: DocumentId
+  readonly version: number
+}
+
 /** Remote document and canvas-scope operations consumed by the Documents workspace. */
 export interface DocumentsActions {
   listCanvases(): Promise<readonly DocumentCanvasSummary[]>
@@ -49,6 +61,7 @@ export interface DocumentsActions {
   restoreVersion?(id: DocumentId, version: number, options: DocumentWriteOptions): Promise<DocumentVersion>
   staleness?(id: DocumentId): Promise<BasisStaleness>
   requestAgentSync?(request: DocumentAgentSyncRequest): Promise<DocumentAgentSyncResult>
+  onNavigate?(listener: (target: DocumentNavigateTarget) => void): () => void
 }
 
 /** Variables for restoring a historical document version as a new version. */
