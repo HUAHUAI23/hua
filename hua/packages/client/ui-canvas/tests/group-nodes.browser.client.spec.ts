@@ -1,0 +1,350 @@
+// @vitest-environment node
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { createServer, type Plugin } from 'vite'
+import tsconfigPaths from 'vite-tsconfig-paths'
+import { describe, expect, it } from 'vitest'
+
+interface BrowserPage {
+  on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
+  goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
+  waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
+  click(selector: string, options?: { button?: 'left' | 'right'; modifiers?: ('Shift' | 'Control' | 'Meta')[] }): Promise<void>
+  screenshot(options?: { path?: string; fullPage?: boolean }): Promise<Buffer>
+  evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
+}
+
+interface BrowserInstance {
+  newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
+  close(): Promise<void>
+}
+
+interface ChromiumLauncher {
+  executablePath(): string
+  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
+}
+
+function loadChromium(): ChromiumLauncher | null {
+  const repoRoot = process.cwd()
+  const candidates = [
+    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
+    resolve(repoRoot, 'hua/e2e/package.json'),
+    resolve(repoRoot, 'apps/web/package.json'),
+    resolve(repoRoot, 'package.json'),
+  ]
+  for (const anchor of candidates) {
+    if (!existsSync(anchor)) continue
+    const req = createRequire(anchor)
+    for (const pkg of ['playwright-core', 'playwright']) {
+      try {
+        const mod = req(pkg) as { chromium?: ChromiumLauncher }
+        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
+          return mod.chromium
+        }
+      } catch {
+        // Try the next workspace resolver when playwright is not installed at this anchor.
+      }
+    }
+  }
+  return null
+}
+
+const VIRTUAL_ENTRY_ID = '/@hua-group-nodes-fixture.ts'
+const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-group-nodes-fixture.ts'
+
+function fixturePlugin(repoRoot: string): Plugin {
+  const surfacePath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/surface.tsx')
+  const entrySource = `
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import * as Y from 'yjs'
+import { newCanvasId, newNodeId } from '@hua/ids'
+import { Surface } from ${JSON.stringify(surfacePath)}
+
+const h = React.createElement
+
+const dict = {
+  preview: '节点预览', add: '添加文本', title: '文本', fit: '适应视图',
+  loading: '正在打开画布…', empty: '添加文本节点以开始创作。',
+  offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
+  input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
+  agentBadge: 'Agent', planBadge: '计划',
+  noModelSelected: '未选择模型', videoEmpty: '暂无视频输出',
+  videoPromptEmpty: '暂无提示词', videoFailed: '视频生成失败',
+  videoPosterUnavailable: '封面预览不可用',
+  nodeContextMenu: '节点操作', selectionActions: '选中节点操作',
+  selectedCount: '个已选节点', close: '关闭',
+  submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…',
+  run: '运行', cancel: '取消',
+  queued: '排队中', cancelled: '已取消', unknown: '等待确认',
+  flowGroupLabel: '流程组', nodeGroupLabel: '视觉分组',
+  createFlowGroup: '成流程组', createNodeGroup: '成视觉组',
+  ungroup: '解组', collapseGroup: '折叠分组', expandGroup: '展开分组',
+  groupMembers: '个节点', groupRunnableMembers: '个可执行',
+  runGroup: '运行整组', cancelGroupRun: '取消运行',
+  groupRunning: '运行中', groupSucceeded: '已完成', groupFailed: '运行失败',
+  groupNoRunnableMembers: '流程组内需至少包含一个生图或生视频节点才能运行。',
+  groupRunError: '无法启动流程组运行。', groupCancelError: '无法取消流程组运行。',
+}
+
+const doc = new Y.Doc()
+
+function addGroupNode(id, nodeType, title, x, y) {
+  const node = new Y.Map()
+  doc.getMap('nodes').set(id, node)
+  node.set('id', id)
+  node.set('createdBy', 'person')
+  const data = new Y.Map()
+  node.set('data', data)
+  data.set('nodeType', nodeType)
+  data.set('title', title)
+  const frame = new Y.Map()
+  doc.getMap('nodeFrames').set(id, frame)
+  frame.set('position', { x, y })
+}
+
+function addVideoNode(id, title, prompt, x, y, parentId) {
+  const node = new Y.Map()
+  doc.getMap('nodes').set(id, node)
+  node.set('id', id)
+  node.set('createdBy', 'person')
+  const data = new Y.Map()
+  node.set('data', data)
+  data.set('nodeType', 'video_generation')
+  data.set('title', title)
+  data.set('prompt', new Y.Text(prompt))
+  data.set('model', 'video/volcengine/seedance-2-0-mini')
+  data.set('params', { durationSeconds: 5, resolution: '720p' })
+  data.set('mediaSlots', {})
+  data.set('mediaView', { versions: [] })
+  const frame = new Y.Map()
+  doc.getMap('nodeFrames').set(id, frame)
+  frame.set('position', { x, y })
+  if (parentId) frame.set('parentId', parentId)
+}
+
+function addTextNode(id, title, text, x, y, parentId) {
+  const node = new Y.Map()
+  doc.getMap('nodes').set(id, node)
+  node.set('id', id)
+  node.set('createdBy', 'person')
+  const data = new Y.Map()
+  node.set('data', data)
+  data.set('nodeType', 'text')
+  data.set('title', title)
+  data.set('text', new Y.Text(text))
+  const frame = new Y.Map()
+  doc.getMap('nodeFrames').set(id, frame)
+  frame.set('position', { x, y })
+  if (parentId) frame.set('parentId', parentId)
+}
+
+const canvasId = newCanvasId()
+const flowGroupId = newNodeId()
+const shot1 = newNodeId()
+const shot2 = newNodeId()
+const nodeGroupId = newNodeId()
+const note1 = newNodeId()
+const note2 = newNodeId()
+
+addGroupNode(flowGroupId, 'flow_group', '雨夜追逐 · 三镜头流程', 40, 20)
+addVideoNode(shot1, '镜头 1 · 霓虹全景', '雨夜霓虹街道全景，镜头缓慢推进，潮湿地面倒影。', 64, 96, flowGroupId)
+addVideoNode(shot2, '镜头 2 · 撑伞特写', '主角在雨中回头，镜头推近特写，发丝沾水反光。', 400, 96, flowGroupId)
+
+addGroupNode(nodeGroupId, 'node_group', '美术与分镜参考', 780, 20)
+addTextNode(note1, '光影基调', '青橙冷暖对比，赛博雨夜氛围，低饱和雾气。', 804, 96, nodeGroupId)
+addTextNode(note2, '镜头节奏', '前 3 秒慢推建立空间，后 2 秒切近景人物反应。', 804, 252, nodeGroupId)
+
+window.__groupTestIds = { flowGroupId, shot1, shot2, nodeGroupId, note1, note2 }
+
+let seq = 0
+const runQueue = []
+let wakeRuns
+
+const actions = {
+  changed: () => {},
+  snapshot: async () => ({ ok: true, value: { seq, update: Y.encodeStateAsUpdate(doc) } }),
+  follow: (_cid, _seq, signal) => {
+    const iterable = (async function* () {
+      await new Promise(resolve => {
+        signal.addEventListener('abort', resolve, { once: true })
+      })
+    })()
+    return Object.assign(iterable, { send: () => {}, dispose: () => {} })
+  },
+  edit: async () => ({ ok: true, value: seq + 1 }),
+  onReset: () => () => {},
+}
+
+const generation = {
+  models: async () => [],
+  updateNode: async () => seq,
+  groupNodes: async () => seq,
+  ungroupNode: async () => seq,
+  runNode: async () => ({ id: 'single-1' }),
+  runGroup: async (_cid, gid) => {
+    const runId = 'flow-group-run-1'
+    setTimeout(() => {
+      runQueue.push(
+        { nodeId: gid, runId, status: 'running', createdAt: 1000, updatedAt: 1010 },
+        { nodeId: shot1, runId, status: 'succeeded', createdAt: 1000, updatedAt: 1010 },
+        { nodeId: shot2, runId, status: 'running', createdAt: 1000, updatedAt: 1010 },
+      )
+      wakeRuns?.()
+    }, 20)
+    return { id: runId, createdAt: 1000 }
+  },
+  cancelRun: async () => {
+    runQueue.push({ nodeId: flowGroupId, runId: 'flow-group-run-1', status: 'cancelled', createdAt: 1000, updatedAt: 1020 })
+    wakeRuns?.()
+  },
+  nodeRunStates: async () => [],
+  followRuns: async function* (_cid, signal) {
+    while (!signal.aborted) {
+      const next = runQueue.shift()
+      if (next) {
+        yield next
+        continue
+      }
+      await new Promise(resolve => {
+        wakeRuns = resolve
+        signal.addEventListener('abort', resolve, { once: true })
+      })
+    }
+  },
+}
+
+const images = {
+  models: async () => [],
+  run: async () => { throw new Error('unused') },
+  read: async () => { throw new Error('unused') },
+}
+
+const root = createRoot(document.getElementById('root'))
+root.render(h(Surface, {
+  canvasId,
+  actions,
+  images,
+  generation,
+  t: key => dict[key] ?? String(key),
+}))
+`
+  return {
+    name: 'hua-group-nodes-fixture',
+    resolveId(id) {
+      if (id === VIRTUAL_ENTRY_ID) return RESOLVED_VIRTUAL_ENTRY_ID
+      return null
+    },
+    load(id) {
+      if (id === RESOLVED_VIRTUAL_ENTRY_ID) return entrySource
+      return null
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url === '/' || req.url === '/index.html') {
+          const rawHtml = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root {
+    --dsw-alias-bg-base: #f8fafc;
+    --dsw-alias-bg-overlay: #ffffff;
+    --dsw-alias-border-l2: #cbd5e1;
+    --dsw-alias-border-l3: #d8dee8;
+    --dsw-alias-label-primary: #0f172a;
+    --dsw-alias-label-secondary: #475569;
+    --dsw-alias-label-caption: #64748b;
+    --dsw-alias-label-primary-foreground: #ffffff;
+    --dsw-alias-brand-primary: #2563eb;
+    --dsw-alias-brand-text: #1d4ed8;
+    --dsw-alias-button-primary-fill: #2563eb;
+    --dsw-alias-interactive-bg-hover: #eef2f7;
+    --dsw-alias-state-success-primary: #16a34a;
+    --dsw-alias-state-error-primary: #dc2626;
+  }
+  html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+</style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="${VIRTUAL_ENTRY_ID}"></script>
+</body>
+</html>`
+          void server.transformIndexHtml(req.url, rawHtml).then(html => {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end(html)
+          }, next)
+          return
+        }
+        next()
+      })
+    },
+  }
+}
+
+const chromium = loadChromium()
+
+describe('canvas flow_group and node_group browser flow', () => {
+  it.skipIf(!chromium)('renders flow_group and node_group containers, triggers group run/cancel and collapse, and captures mock screenshot', async () => {
+    if (!chromium) return
+    const repoRoot = process.cwd()
+    const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
+    const server = await createServer({
+      root: pkgRoot,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
+    })
+    await server.listen()
+    const address = server.httpServer?.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const url = `http://127.0.0.1:${port}/`
+
+    const browser = await chromium.launch({ headless: true })
+    try {
+      const page = await browser.newPage({ viewport: { width: 1240, height: 680 } })
+      const errors: string[] = []
+      page.on?.('pageerror', err => { errors.push(String(err)) })
+
+      await page.goto(url, { waitUntil: 'networkidle' })
+      await page.waitForSelector('[data-group-kind="flow_group"]', { timeout: 10000 })
+      await page.waitForSelector('[data-group-kind="node_group"]', { timeout: 10000 })
+
+      const ids = await page.evaluate(() => Reflect.get(window, '__groupTestIds') as {
+        flowGroupId: string
+        nodeGroupId: string
+        shot1: string
+      })
+
+      // Trigger group run on flow_group and wait for aggregate status 1/2 + cancel button.
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="run-group"]`)
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-run-status="running"]`, { timeout: 5000 })
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-action="cancel-group-run"]`, { timeout: 5000 })
+
+      const statusText = await page.evaluate((gid: string) => {
+        return document.querySelector(`[data-group-id="${gid}"] [data-group-run-status="running"]`)?.textContent ?? ''
+      }, ids.flowGroupId)
+      expect(statusText).toContain('1/2')
+
+      const screenshotPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/tests/__screenshots__/group-nodes-canvas.png')
+      await page.screenshot({ path: screenshotPath })
+      expect(existsSync(screenshotPath)).toBe(true)
+
+      // Cancel group run and verify cancelled badge.
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="cancel-group-run"]`)
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-run-status="cancelled"]`, { timeout: 5000 })
+
+      // Collapse node_group and verify its collapsed attribute flips.
+      await page.click(`[data-group-id="${ids.nodeGroupId}"] [data-action="toggle-collapse"]`)
+      await page.waitForSelector(`[data-group-id="${ids.nodeGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+
+      expect(errors).toEqual([])
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  }, 30000)
+})
