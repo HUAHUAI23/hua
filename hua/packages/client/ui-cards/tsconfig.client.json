@@ -25,6 +25,9 @@
     { "path": "../../foundation/ids" },
     { "path": "../../foundation/contracts" },
     { "path": "../../../../packages/client/ui-slots" },
+    { "path": "../../../../packages/client/ui-approval" },
+    { "path": "../../../../packages/client/ui-chat/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
     { "path": "../../../../packages/client/ui-tool/tsconfig.client.json" },
     { "path": "../../../../packages/client/locale/tsconfig.client.json" }
   ]

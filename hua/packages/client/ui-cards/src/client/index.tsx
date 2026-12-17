@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { AgentUndoStatus } from '@hua/canvas/types'
 import type { DocumentKind } from '@hua/documents'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -7,6 +7,9 @@ import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-media/client'
 import cardTasksRemote from '@hua/ui-cards/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -21,15 +24,24 @@ import type {
   CardTaskTarget,
   DocumentNavigateTarget,
 } from '../types.ts'
+import { huaApprovalDefinition } from './approval-definition.ts'
 import { en, zh, type CanvasCardsLocaleKey } from './locales.ts'
 import { routeCanvasCard, type CanvasCardMeta } from './router.ts'
 import { AssetChangedCard, type AssetCardActions } from './asset-changed-card.tsx'
 import { DocumentChangedCard, type DocumentCardActions } from './document-changed-card.tsx'
 import { GenerateImageCard, type TaskCardActions } from './generate-image-card.tsx'
+import {
+  HuaApprovalHistoryCard,
+  matchHuaSpendApproval,
+  SpendApprovalCard,
+  SpendApprovalComposer,
+  SpendApprovalHistoryView,
+} from './spend-approval-card.tsx'
 import { TaskProjectionStore } from './task-projection.ts'
 import css from './cards.module.css'
 
 export type { AssetNavigateTarget, DocumentNavigateTarget }
+export { SpendApprovalCard, SpendApprovalHistoryView }
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -323,6 +335,42 @@ function registerCards(ctx: Context): void {
       inject: () => ({ actions }),
     }, Card))
   }
+  const uiConversation = ctx.get('uiConversation')
+  if (uiConversation) {
+    ctx.effect(() => uiConversation.events.register(huaApprovalDefinition), 'hua spend approval conversation node')
+  } else if (ctx.on === Context.prototype.on) {
+    ctx.inject(['uiConversation'], (scope) => {
+      scope.effect(() => scope.uiConversation.events.register(huaApprovalDefinition), 'hua spend approval conversation node')
+    })
+  }
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node',
+    key: 'hua-approval',
+    locale: 'huaCards',
+  }, HuaApprovalHistoryCard))
+  const lookupDurableApproval = (sessionId: string, callId: string) => {
+    const conversation = ctx.get('uiConversation')
+    if (!conversation) return undefined
+    try {
+      const chat = conversation.binding(sessionId as SessionId).target('chat').getSnapshot()
+      if (!chat) return undefined
+      for (const node of chat.nodes.values()) {
+        if (node.kind === 'hua-approval') {
+          const approvalNode = node as ChatNode<'hua-approval'>
+          if (approvalNode.data.callId === callId) return approvalNode.data
+        }
+      }
+    } catch (_error) {
+      // Session may not be bound to Conversation assembly yet; fall back to spend reason matching.
+    }
+    return undefined
+  }
+  ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+    name: 'conversation.composer',
+    priority: 0,
+    select: ({ pendingInteraction }: ComposerChainProps) => matchHuaSpendApproval(pendingInteraction, lookupDurableApproval),
+    locale: 'huaCards',
+  }, SpendApprovalComposer))
 }
 
 /**
