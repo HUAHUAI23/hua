@@ -37,7 +37,7 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 ## LLM 连接
 
-Host 同时提供 `piAiProviders` 和 `credentials` 时，选择器将启用的 BYOK LLM 连接按 `hua-<连接 ID>` 注册到 `ctx.llm`。同一上游的多个账号各自保留独立路由。模型列表填写上游模型 ID，至少一项。密钥只传 `secretRef`，由 pi-ai 在每次请求时通过凭据服务解析。支持 HTTPS 和本机回环 HTTP，地址不能包含凭据、查询串或片段。
+Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时，选择器将启用的 BYOK LLM 连接按 `hua-<连接 ID>` 注册到 `ctx.llm`。同一上游的多个账号各自保留独立路由。模型列表填写上游模型 ID，至少一项。密钥只传 `secretRef`，由 pi-ai 在每次请求时通过凭据服务解析。支持 HTTPS 和本机回环 HTTP，地址不能包含凭据、查询串或片段。
 
 | 协议 | `format` | 基地址示例 |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Host 同时提供 `piAiProviders` 和 `credentials` 时，选择器将启用的 
 | Anthropic | `anthropic-messages`、`anthropic` | `https://api.anthropic.com` |
 | Google | `google-generative-ai`、`google-genai`、`google` | `https://generativelanguage.googleapis.com/v1beta` |
 
-通过 `ctx.connections.selector.register(input)` 新增并保留返回的注销函数，调用 `replace(input)` 热更新。禁用、切换到其他能力或来源、注销及卸载都会撤销路由。重新启用或重新挂载适配器后会按当前记录注册。
+通过 `ctx.connections.selector.register(input)` 新增并保留返回的注销函数，调用 `replace(input)` 热更新。禁用连接、修改其能力或来源、注销及卸载都会撤销路由。LLM 来源切到 cloud 时，已保存的 BYOK 路由会撤销；编辑连接或重新挂载插件也不会发布这些路由。旧会话向已撤销的路由发起新请求时，`ctx.llm.stream` 返回 `NO_ADAPTER`，不会读取 BYOK 密钥或发出上游请求。切回 BYOK 会按最新保存的连接配置恢复路由。
 
 ## 手动测试
 

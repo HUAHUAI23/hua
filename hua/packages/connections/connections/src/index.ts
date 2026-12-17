@@ -141,7 +141,7 @@ export interface ConnectionsService {
   readonly sourceFor: (kind: ConnectionKind) => 'byok' | 'cloud'
   /** Resolve the selected source for one model and fail when it has no usable connection. */
   readonly resolveSource: (kind: ConnectionKind, model: string) => 'byok' | 'cloud'
-  /** Select BYOK or cloud for one capability. */
+  /** Select BYOK or cloud for one capability and update the saved LLM routes when LLM changes. */
   readonly setSourceFor: (kind: ConnectionKind, source: 'byok' | 'cloud') => void
   /** Choose an enabled connection without crossing the requested source. */
   readonly select: (request: SelectionRequest) => ConnectionRecord
@@ -519,6 +519,10 @@ export function apply(ctx: Context, config?: Config): void {
   const probes = new Map<ConnectionId, AbortController>()
   const routes = new LlmRoutes()
   const sourceSelection = new Map<ConnectionKind, 'byok' | 'cloud'>()
+  const sourceFor: ConnectionsService['sourceFor'] = kind => sourceSelection.get(kind) ?? 'byok'
+  for (const row of ctx.huaDb.read(db => db.all('SELECT kind, source FROM hua_connection_sources'))) {
+    sourceSelection.set(z.enum(['llm', 'image', 'video', 'audio']).parse(row.kind), z.enum(['byok', 'cloud']).parse(row.source))
+  }
   const selector = new ConnectionSelector(
     config,
     event => { ctx.emit('hua/generation/connection-health', event) },
@@ -526,7 +530,7 @@ export function apply(ctx: Context, config?: Config): void {
       ctx.huaDb.transaction(db => {
         if (record) db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json', [id, JSON.stringify(record)])
         else db.run('DELETE FROM hua_connections WHERE id = ?', [id])
-        routes.update(id, record)
+        routes.update(sourceFor('llm'), id, record)
       })
       probes.get(id)?.abort()
     },
@@ -540,11 +544,8 @@ export function apply(ctx: Context, config?: Config): void {
     const saved = ConnectionRecordSchema.parse(JSON.parse(String(row.record_json)))
     selector.register(saved)
   }
-  for (const row of ctx.huaDb.read(db => db.all('SELECT kind, source FROM hua_connection_sources'))) {
-    sourceSelection.set(z.enum(['llm', 'image', 'video', 'audio']).parse(row.kind), z.enum(['byok', 'cloud']).parse(row.source))
-  }
   ctx.inject(['piAiProviders', 'credentials'], child => {
-    child.effect(() => routes.bind(child.piAiProviders, selector.list('llm')), 'hua-connections.llm')
+    child.effect(() => routes.bind(child.piAiProviders, selector.list('llm'), sourceFor('llm')), 'hua-connections.llm')
   })
   const service: ConnectionsService = {
     selector,
@@ -571,7 +572,7 @@ export function apply(ctx: Context, config?: Config): void {
     remove(id) {
       selector.remove(id)
     },
-    sourceFor: kind => sourceSelection.get(kind) ?? 'byok',
+    sourceFor,
     resolveSource(kind, model) {
       const source = service.sourceFor(kind)
       if (!selector.candidates({ kind, model, source }).length) {
@@ -580,8 +581,18 @@ export function apply(ctx: Context, config?: Config): void {
       return source
     },
     setSourceFor(kind, source) {
-      ctx.huaDb.transaction(db => db.run('INSERT INTO hua_connection_sources (kind, source) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET source=excluded.source', [kind, source]))
+      const restoreByok = kind === 'llm' && source === 'byok' && sourceFor('llm') === 'cloud'
+      try {
+        ctx.huaDb.transaction(db => {
+          db.run('INSERT INTO hua_connection_sources (kind, source) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET source=excluded.source', [kind, source])
+          if (restoreByok) routes.publish(selector.list('llm'), source)
+        })
+      } catch (error) {
+        if (restoreByok) routes.clear()
+        throw error
+      }
       sourceSelection.set(kind, source)
+      if (kind === 'llm' && source === 'cloud') routes.clear()
     },
     select: request => selector.select(request),
   }

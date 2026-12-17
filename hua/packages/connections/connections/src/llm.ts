@@ -62,14 +62,14 @@ export class LlmRoutes {
   }
 
   /** Republish existing connections when the adapter or credential service mounts. */
-  bind(providers: PiAiProviders, records: readonly ConnectionRecord[]): () => void {
+  bind(providers: PiAiProviders, records: readonly ConnectionRecord[], source: ConnectionRecord['source']): () => void {
     this.#providers = providers
     const unbind = (): void => {
       this.#providers = undefined
       this.clear()
     }
     try {
-      for (const record of records) this.update(record.id, record)
+      this.publish(records, source)
     } catch (error) {
       unbind()
       throw error
@@ -77,11 +77,16 @@ export class LlmRoutes {
     return unbind
   }
 
-  /** Publish before committing the selector change so a rejected replacement keeps both views intact. */
-  update(id: ConnectionId, record?: ConnectionRecord): void {
+  /** Publish saved records for the selected LLM source. */
+  publish(records: readonly ConnectionRecord[], source: ConnectionRecord['source']): void {
+    for (const record of records) this.update(source, record.id, record)
+  }
+
+  /** Validate before committing the selector change and publish only for the BYOK selection. */
+  update(source: ConnectionRecord['source'], id: ConnectionId, record?: ConnectionRecord): void {
     const route = this.#routes.get(id)
     const profile = record && LlmRoutes.validate(record)
-    if (!profile) {
+    if (source !== 'byok' || !profile) {
       route?.()
       this.#routes.delete(id)
       return
