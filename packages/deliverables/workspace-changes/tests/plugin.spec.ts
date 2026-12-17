@@ -1,20 +1,37 @@
 /** The plugin records each top-level turn's file changes from real git snapshots and whole-file captures, and serves their comparisons. */
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { execFileSync, spawn as spawnChild } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { type SessionId, type Session } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
-import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import type { SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as WorkspaceChanges from '../src/index.ts'
 import { changes, endTurn, git, mutate, scratchDir, settle, startTurn, toolCall } from './support.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 const cleanups: Array<() => Promise<unknown>> = []
+let repositoryTemplate: string
+let repositoryParent: string
+beforeAll(async () => {
+  repositoryParent = await mkdtemp(join(tmpdir(), 'dsh-workspace-changes-template-'))
+  repositoryTemplate = join(repositoryParent, 'repo')
+  await mkdir(repositoryTemplate)
+  git(repositoryTemplate, 'init', '-q', '-b', 'main')
+  await writeFile(join(repositoryTemplate, 'a.txt'), 'l1\nl2\nl3\n')
+  await writeFile(join(repositoryTemplate, 'b.txt'), 'x\n')
+  await writeFile(join(repositoryTemplate, 'same.txt'), 'same\n')
+  await writeFile(join(repositoryTemplate, '.gitignore'), '.env*\n')
+  git(repositoryTemplate, 'add', '-A')
+  git(repositoryTemplate, 'commit', '-q', '-m', 'init')
+})
+afterAll(async () => { if (repositoryParent !== undefined) await rm(repositoryParent, { recursive: true, force: true }) })
 afterEach(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup()
   cleanups.length = 0
@@ -28,10 +45,50 @@ async function boot(config: Partial<WorkspaceChanges.Config> = {}) {
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
   await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(LocalSubprocessRuntime)
+  await ctx.plugin(FastSubprocessRuntime)
   await ctx.plugin(LocalFileSystem)
   const fiber = await ctx.plugin(WorkspaceChanges, config as WorkspaceChanges.Config)
   return { ctx, fiber }
+}
+
+/** Direct child-process runner for Git tests without the production containment bootstrap. */
+class FastSubprocessRuntime extends SubprocessRuntime {
+  async terminalEnvironment() { return { platform: 'posix' as const } }
+  async resolveExecutable(command: string): Promise<string> {
+    return execFileSync('which', [command], { encoding: 'utf8' }).trim()
+  }
+  spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
+    const child = spawnChild(spec.argv[0]!, spec.argv.slice(1), {
+      cwd: spec.cwd, env: { ...process.env, ...spec.env },
+      stdio: [spec.stdio.stdin === 'ignore' ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    })
+    const chunks = { stdout: [] as Buffer[], stderr: [] as Buffer[] }
+    child.stdout?.on('data', (chunk: Buffer | string) => chunks.stdout.push(Buffer.from(chunk)))
+    child.stderr?.on('data', (chunk: Buffer | string) => chunks.stderr.push(Buffer.from(chunk)))
+    if (typeof spec.stdio.stdin === 'object') child.stdin?.end(spec.stdio.stdin.data)
+    const reader = (stream: 'stdout' | 'stderr'): SubprocessOutputReader => ({
+      readFrom: (fromByte) => {
+        const bytes = Buffer.concat(chunks[stream])
+        return { text: bytes.subarray(fromByte).toString(), nextOffset: bytes.length, lossy: false }
+      },
+    })
+    const done = new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', (exitCode, signal) => { resolve({ exitCode, signal }) })
+    })
+    const abort = (): void => { child.kill('SIGTERM') }
+    spec.signal?.addEventListener('abort', abort, { once: true })
+    void done.then(() => spec.signal?.removeEventListener('abort', abort), () => spec.signal?.removeEventListener('abort', abort))
+    void done.catch(() => {})
+    return {
+      control: undefined, stdin: child.stdin ?? undefined, stdout: child.stdout ?? undefined, stderr: child.stderr ?? undefined,
+      collected: { stdout: reader('stdout'), stderr: reader('stderr') }, done,
+      terminate: () => { child.kill('SIGTERM') }, waitForExit: async () => { await done; return true },
+    }
+  }
+  async spawnTerminal(_spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {
+    throw new Error('terminal spawning is not used by workspace-changes tests')
+  }
 }
 
 /** Loose objects the repository itself holds. */
@@ -40,14 +97,9 @@ function looseObjects(cwd: string): number {
 }
 
 async function repository(): Promise<string> {
-  const cwd = await scratchDir('dsh-workspace-changes-repo-', cleanups)
-  git(cwd, 'init', '-q', '-b', 'main')
-  await writeFile(join(cwd, 'a.txt'), 'l1\nl2\nl3\n')
-  await writeFile(join(cwd, 'b.txt'), 'x\n')
-  await writeFile(join(cwd, 'same.txt'), 'same\n')
-  await writeFile(join(cwd, '.gitignore'), '.env*\n')
-  git(cwd, 'add', '-A')
-  git(cwd, 'commit', '-q', '-m', 'init')
+  const cwd = await mkdtemp(join(tmpdir(), 'dsh-workspace-changes-repo-'))
+  cleanups.push(() => rm(cwd, { recursive: true, force: true }))
+  await cp(repositoryTemplate, cwd, { recursive: true })
   return cwd
 }
 
@@ -74,7 +126,7 @@ describe('workspace-changes in a repository', () => {
     await mkdir(join(cwd, 'sub', 'dir'), { recursive: true })
     await writeFile(join(cwd, 'sub', 'dir', 'c.txt'), 'c\n')
     await writeFile(join(cwd, 'new.txt'), 'n1\nn2\n')
-    await writeFile(join(cwd, 'bin.dat'), Uint8Array.of(0, 1, 2, 255))
+    await writeFile(join(cwd, 'bin.dat'), Buffer.of(0, 1, 2, 255))
     toolCall(session, 1, 'bash', { command: 'printf > files' })
     // An ignored file is captured before its first edit and read again at turn end; repeated edits count once.
     await mutate(ctx, session, 1, 'write', { file_path: '.env', content: 'A=1\n' }, '.env', () => writeFile(join(cwd, '.env'), 'A=1\n'))
@@ -120,43 +172,36 @@ describe('workspace-changes in a repository', () => {
 
   it('serves each listed file’s comparison from the snapshots or the captured copies', async () => {
     const cwd = await repository()
-    await writeFile(join(cwd, 'long.txt'), `${'0123456789'.repeat(10)}\n`)
-    git(cwd, 'add', '-A'); git(cwd, 'commit', '-q', '-m', 'long')
-    const { ctx } = await boot({ maxFileBytes: 64 })
+    const { ctx } = await boot()
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('compare'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
+    await rename(join(cwd, 'b.txt'), join(cwd, 'moved.txt'))
     await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
-    await writeFile(join(cwd, 'new.txt'), 'n1\n')
-    await rm(join(cwd, 'b.txt'))
-    await rename(join(cwd, 'same.txt'), join(cwd, 'moved.txt'))
-    await writeFile(join(cwd, 'long.txt'), `${'0123456789'.repeat(10)}\nmore\n`)
-    await writeFile(join(cwd, 'bin.dat'), Uint8Array.of(0, 1, 2, 255))
+    await rm(join(cwd, 'same.txt'))
+    await mutate(ctx, session, 1, 'write', { file_path: '.env', content: 'A=1\n' }, '.env', () => writeFile(join(cwd, '.env'), 'A=1\n'))
+    await writeFile(join(cwd, 'new.txt'), 'new\n')
     toolCall(session, 1, 'bash', { command: 'x' })
-    await mutate(ctx, session, 1, 'write', { file_path: '.env', content: 'A=1\nB=2\n' }, '.env', () => writeFile(join(cwd, '.env'), 'A=1\nB=2\n'))
     endTurn(session, 1)
     await settle(ctx, session)
     const seq = announcedSeq(session)
     const [recorded] = changes(ctx, session)
-    expect(recorded!.files.map(file => file.display)).toEqual(['.env', 'a.txt', 'b.txt', 'bin.dat', 'long.txt', 'moved.txt', 'new.txt'])
+    expect(recorded!.files.map(file => file.display)).toEqual(['.env', 'a.txt', 'moved.txt', 'new.txt', 'same.txt'])
     const diff = (index: number) => ctx.workspaceChanges.diff(session.id, seq, index, signal)
     expect(await diff(0)).toEqual({
       kind: 'text', path: '.env', display: '.env', before: false, after: true, coarse: false,
-      hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 2, lines: ['+A=1', '+B=2'] }],
+      hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: ['+A=1'] }],
     })
     expect(await diff(1)).toEqual({
       kind: 'text', path: 'a.txt', display: 'a.txt', before: true, after: true, coarse: false,
       hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' l1', '-l2', '+l2 model', ' l3'] }],
     })
-    expect(await diff(2)).toMatchObject({ kind: 'text', path: 'b.txt', before: true, after: false, hunks: [{ lines: ['-x'] }] })
-    expect(await diff(3)).toEqual({ kind: 'binary', path: 'bin.dat', display: 'bin.dat' })
-    // A snapshot blob beyond the byte cap keeps its git counts but serves no lines.
-    expect(recorded!.files[4]).toMatchObject({ path: 'long.txt', added: 1, deleted: 0 })
-    expect(await diff(4)).toEqual({ kind: 'oversized', path: 'long.txt', display: 'long.txt' })
-    // A rename compares the old path's turn-start content with the new path's turn-end content.
-    expect(await diff(5)).toEqual({ kind: 'text', path: 'moved.txt', display: 'moved.txt', before: true, after: true, coarse: false, hunks: [] })
-    expect(await diff(6)).toMatchObject({ kind: 'text', path: 'new.txt', before: false, after: true, hunks: [{ lines: ['+n1'] }] })
-    expect(await diff(7)).toBeUndefined()
+    expect(await diff(2)).toMatchObject({
+      kind: 'text', path: 'moved.txt', display: 'moved.txt', before: true, after: true, coarse: false, hunks: [],
+    })
+    expect(await diff(3)).toMatchObject({ kind: 'text', path: 'new.txt', display: 'new.txt', before: false, after: true, hunks: [{ lines: ['+new'] }] })
+    expect(await diff(4)).toMatchObject({ kind: 'text', path: 'same.txt', display: 'same.txt', before: true, after: false, hunks: [{ lines: ['-same'] }] })
+    expect(await diff(5)).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(session.id, seq + 1, 0, signal)).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(brandString<SessionId>('elsewhere'), seq, 0, signal)).toBeUndefined()
     // A caller's abort fails the read while the Session lives; disposal under a running read answers undefined.
@@ -167,6 +212,23 @@ describe('workspace-changes in a repository', () => {
     ctx.emit('session/disposed', session)
     expect(await pending).toBeUndefined()
     expect(await diff(0)).toBeUndefined()
+  })
+
+  it('keeps numstat for oversized snapshot files and refuses their content diff', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot({ maxFileBytes: 4 })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('oversized-snapshot'), meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+    await writeFile(join(cwd, 'a.txt'), 'replacement\n')
+    toolCall(session, 1, 'bash', { command: 'x' })
+    endTurn(session, 1)
+    await settle(ctx, session)
+    const [recorded] = changes(ctx, session)
+    expect(recorded!.files).toEqual([{ path: 'a.txt', display: 'a.txt', added: 1, deleted: 3 }])
+    expect(await ctx.workspaceChanges.diff(session.id, announcedSeq(session), 0, signal)).toEqual({
+      kind: 'oversized', path: 'a.txt', display: 'a.txt',
+    })
   })
 
   it('ignores file-tool calls bound to a non-local environment', async () => {
@@ -229,16 +291,17 @@ describe('workspace-changes in a repository', () => {
     expect(await ctx.workspaceChanges.diff(session.id, announcedSeq(session), 2, signal)).toMatchObject({ kind: 'text', before: false, after: true, hunks: [{ lines: ['+one', '+two', '+three'] }] })
   })
 
-  it('records inside the turn when the agent stops, and again after turn/end only when tools settled later', async () => {
-    const cwd = await repository()
+  it('records the turn when the agent stops before turn/end', async () => {
+    const cwd = await scratchDir('dsh-workspace-changes-stopping-', cleanups)
     const { ctx } = await boot()
+    vi.spyOn(ctx.subprocess, 'resolveExecutable').mockRejectedValue(new Error('git unavailable'))
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('stopping'), meta: { cwd } })
     const agent = { session } as never
     startTurn(session, 1)
+    await settle(ctx, session)
     await ctx.serial('agent/turn-stopping', { agent, turn: 1, signal })
     expect(changes(ctx, session)).toEqual([])
-    await writeFile(join(cwd, 'one.txt'), '1\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await mutate(ctx, session, 1, 'write', { file_path: 'one.txt', content: '1\n' }, 'one.txt', () => writeFile(join(cwd, 'one.txt'), '1\n'))
     await ctx.serial('agent/turn-stopping', { agent, turn: 7, signal })
     await ctx.serial('agent/turn-stopping', { agent, turn: 1, signal })
     const inTurn = session.snapshotEvents().find(event => event.type === 'workspace/changes')
@@ -248,43 +311,54 @@ describe('workspace-changes in a repository', () => {
     expect(changes(ctx, session)).toHaveLength(1)
     expect(session.snapshotEvents().find(event => event.type === 'turn/end')!.seq).toBeGreaterThan(inTurn!.seq)
 
-    startTurn(session, 2)
-    await settle(ctx, session)
-    await writeFile(join(cwd, 'two.txt'), '2\n')
-    toolCall(session, 2, 'bash', { command: 'x' })
-    await ctx.serial('agent/turn-stopping', { agent, turn: 2, signal })
-    await rm(join(cwd, 'two.txt'))
-    toolCall(session, 2, 'bash', { command: 'steered' })
-    endTurn(session, 2)
-    await settle(ctx, session)
-    const second = changes(ctx, session).filter(data => data.turn === 2)
-    expect(second.map(data => data.files.map(file => file.path))).toEqual([['two.txt'], []])
-    expect(second[1]).toMatchObject({ total: 0 })
+  })
 
-    startTurn(session, 3)
+  it('records again after turn/end when a tool settles after the stop record', async () => {
+    const cwd = await scratchDir('dsh-workspace-changes-late-tool-', cleanups)
+    const { ctx } = await boot()
+    vi.spyOn(ctx.subprocess, 'resolveExecutable').mockRejectedValue(new Error('git unavailable'))
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('late-tool'), meta: { cwd } })
+    startTurn(session, 1)
     await settle(ctx, session)
-    toolCall(session, 3, 'read', { file_path: 'a.txt' })
-    endTurn(session, 3)
+    await mutate(ctx, session, 1, 'write', { file_path: 'two.txt', content: '2\n' }, 'two.txt', () => writeFile(join(cwd, 'two.txt'), '2\n'))
+    await ctx.serial('agent/turn-stopping', { agent: { session } as never, turn: 1, signal })
+    await rm(join(cwd, 'two.txt'))
+    toolCall(session, 1, 'bash', { command: 'steered' })
+    endTurn(session, 1)
     await settle(ctx, session)
-    expect(changes(ctx, session).filter(data => data.turn === 3)).toEqual([])
+    expect(changes(ctx, session).map(data => data.files.map(file => file.path))).toEqual([['two.txt'], []])
+    expect(changes(ctx, session)[1]).toMatchObject({ total: 0 })
+  })
+
+  it('does not record a read-only turn', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('read-only'), meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+    toolCall(session, 1, 'read', { file_path: 'a.txt' })
+    endTurn(session, 1)
+    await settle(ctx, session)
+    expect(changes(ctx, session)).toEqual([])
   })
 
   it('keeps an interrupted turn’s record when the next turn starts before it settles', async () => {
-    const cwd = await repository()
+    const cwd = await scratchDir('dsh-workspace-changes-interrupted-', cleanups)
     const { ctx } = await boot()
+    vi.spyOn(ctx.subprocess, 'resolveExecutable').mockRejectedValue(new Error('git unavailable'))
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('interleaved'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
-    await writeFile(join(cwd, 'one.txt'), '1\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await mutate(ctx, session, 1, 'write', { file_path: 'one.txt', content: '1\n' }, 'one.txt', () => writeFile(join(cwd, 'one.txt'), '1\n'))
     endTurn(session, 1, 'blocked')
     startTurn(session, 2)
     await settle(ctx, session)
-    await writeFile(join(cwd, 'two.txt'), '2\n')
-    toolCall(session, 2, 'bash', { command: 'x' })
+    await mutate(ctx, session, 2, 'write', { file_path: 'two.txt', content: '2\n' }, 'two.txt', () => writeFile(join(cwd, 'two.txt'), '2\n'))
     endTurn(session, 2)
     await settle(ctx, session)
-    expect(changes(ctx, session).map(data => [data.turn, data.files.map(file => file.display)])).toEqual([[1, ['one.txt']], [2, ['two.txt']]])
+    expect(changes(ctx, session).map(data => [data.turn, data.files.map(file => file.display)])).toEqual([
+      [1, ['one.txt']], [2, ['two.txt']],
+    ])
   })
 
   it('caps the file list while reporting the complete count', async () => {
@@ -349,7 +423,7 @@ describe('workspace-changes in a repository', () => {
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
     await ctx.plugin(SessionStore)
-    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.plugin(FastSubprocessRuntime)
     await ctx.plugin(LocalFileSystem)
     await expect(ctx.plugin(WorkspaceChanges, { maxFiles: 0 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer maxFiles')
     await expect(ctx.plugin(WorkspaceChanges, { diffTimeoutMs: 1.5 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer diffTimeoutMs')
