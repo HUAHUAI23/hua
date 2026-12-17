@@ -7,7 +7,7 @@ import type { ComponentProps } from 'react'
 import type { GenTaskStatus } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import type { CardTaskSnapshot } from '../src/types.ts'
-import { Card } from '../src/client/index.tsx'
+import { Card, apply as applyCards } from '../src/client/index.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import { TaskProjectionStore } from '../src/client/task-projection.ts'
 
@@ -315,6 +315,220 @@ describe('GenerateImageCard', () => {
     await act(async () => { fireEvent.click(view.getByRole('button', { name: en.refreshTask })) })
     expect(view.queryByText(en.taskSyncFailed)).toBeNull()
     expect(view.container.textContent).toContain(en.statusSucceeded)
+  })
+
+  it('re-subscribes watch after stream error and connection/reset when getTask still reports running, then receives succeeded', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, actions, taskId, emitSnapshot, emitError, emitReset } = fixture('en')
+    actions.getTask.mockResolvedValue({
+      taskId,
+      status: 'running',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    expect(actions.getTask).toHaveBeenCalledTimes(1)
+    expect(actions.watchTask).toHaveBeenCalledTimes(1)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+
+    // Stream errors while task is still running: reconciles via getTask and re-subscribes watchTask
+    await act(async () => { emitError() })
+    expect(actions.getTask).toHaveBeenCalledTimes(2)
+    expect(actions.watchTask).toHaveBeenCalledTimes(2)
+    expect(view.queryByText(en.taskSyncFailed)).toBeNull()
+
+    // connection/reset also reconciles and re-establishes watchTask
+    await act(async () => { emitReset() })
+    expect(actions.getTask).toHaveBeenCalledTimes(3)
+    expect(actions.watchTask).toHaveBeenCalledTimes(3)
+
+    // Subsequent completion snapshot arrives on the re-established watch subscription
+    act(() => {
+      emitSnapshot({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
+  it('keeps last state and manual refresh button when watch subscription stays unavailable while running', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, actions, taskId } = fixture('en')
+    actions.getTask.mockResolvedValue({
+      taskId,
+      status: 'running',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    })
+    let failWatch = true
+    let activeEmit: ((snapshot: CardTaskSnapshot) => void) | undefined
+    actions.watchTask.mockImplementation((_target, onSnapshot, onError) => {
+      if (failWatch) {
+        onError()
+        return () => {}
+      }
+      activeEmit = onSnapshot
+      return () => { activeEmit = undefined }
+    })
+
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await view.findByText(en.taskSyncFailed)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+    expect(view.getByRole('button', { name: en.refreshTask })).toBeTruthy()
+    // Bounded recovery attempts without infinite polling
+    expect(actions.watchTask).toHaveBeenCalledTimes(2)
+    expect(actions.getTask).toHaveBeenCalledTimes(1)
+
+    // Once subscription recovers, clicking manual refresh re-subscribes and receives completion
+    failWatch = false
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.refreshTask })) })
+    expect(view.queryByText(en.taskSyncFailed)).toBeNull()
+    expect(actions.watchTask).toHaveBeenCalledTimes(3)
+    act(() => {
+      activeEmit?.({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'byok',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+  })
+
+  it('recovers through plugin watchTask when the remote stream ends unexpectedly without abort', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const locale = new LocaleRuntime(ctx)
+    locale.setLocale('en')
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const taskId = newGenTaskId()
+    const mediaId = newMediaObjectId()
+
+    let injectedActions: ComponentProps<typeof Card>['actions'] | undefined
+    ctx.provide('locale', locale)
+    ctx.provide('slots', {
+      inject: (_name: string, factory: () => () => void) => factory(),
+      register: (meta: { key: string; inject: () => { actions: ComponentProps<typeof Card>['actions'] } }) => {
+        if (meta.key === 'generate_image') injectedActions = meta.inject().actions
+        return () => {}
+      },
+    })
+    let watchCalls = 0
+    let pushSecond: ((snapshot: CardTaskSnapshot) => void) | undefined
+    const get = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        taskId,
+        status: 'running' as const,
+        statusVersion: 2,
+        source: 'byok' as const,
+        media: [],
+      },
+    }))
+    const watch = vi.fn((_target: unknown, signal: AbortSignal) => {
+      watchCalls += 1
+      if (watchCalls === 1) {
+        // Ends cleanly without abort (unexpected EOF)
+        return (async function* () {
+          yield {
+            taskId,
+            status: 'running' as const,
+            statusVersion: 2,
+            source: 'byok' as const,
+            media: [],
+          }
+        })()
+      }
+      return (async function* () {
+        const queue: CardTaskSnapshot[] = []
+        let wake: (() => void) | undefined
+        pushSecond = snapshot => {
+          queue.push(snapshot)
+          wake?.()
+          wake = undefined
+        }
+        signal.addEventListener('abort', () => { wake?.(); wake = undefined }, { once: true })
+        while (!signal.aborted) {
+          const next = queue.shift()
+          if (next) {
+            yield next
+            continue
+          }
+          await new Promise<void>(resolve => { wake = resolve })
+        }
+      })()
+    })
+    ctx.provide('remote', { cardTasks: { get, retry: vi.fn(), watch } })
+    ctx.provide('remote.canvas', {
+      canUndoAgentCall: vi.fn(),
+      undoAgentCall: vi.fn(),
+      hasNode: vi.fn(),
+    })
+    applyCards(ctx)
+    expect(injectedActions).toBeTruthy()
+
+    const cardProps = {
+      actions: injectedActions!,
+      callId: 'gen-call-eof',
+      toolName: 'generate_image',
+      phase: 'result',
+      block: {
+        meta: {
+          schema: 'hua.generate-image.v1',
+          version: 1,
+          taskId,
+          jobId: 'job-eof',
+          canvasId,
+          nodeId,
+          status: 'queued',
+          modelName: 'GPT Image 1',
+          estimate: { amount: 0.25, currency: 'USD' },
+          mediaIds: [],
+        },
+      },
+      fallback: <span>Generic tool result</span>,
+      t: locale.bind('huaCards'),
+    }
+    const view = render(<Card {...cardProps as ComponentProps<typeof Card>} />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { await Promise.resolve() })
+    expect(watch).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      pushSecond?.({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+      await Promise.resolve()
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
   })
 
   it('falls back to generic tool result for rejected or pending generate_image calls', () => {

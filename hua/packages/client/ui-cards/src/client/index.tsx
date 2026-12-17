@@ -10,7 +10,7 @@ import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/c
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { useEffect, useRef, useState } from 'react'
 import type { CanvasId, NodeId } from '@hua/ids'
-import type { CardTaskRetryTarget, CardTaskTarget } from '../types.ts'
+import type { CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
 import { en, zh, type CanvasCardsLocaleKey } from './locales.ts'
 import { routeCanvasCard, type CanvasCardMeta } from './router.ts'
 import { GenerateImageCard, type TaskCardActions } from './generate-image-card.tsx'
@@ -184,16 +184,26 @@ function registerCards(ctx: Context): void {
     watchTask: (target, onSnapshot, onError) => {
       const service = ctx.remote.cardTasks
       if (!service || typeof service.watch !== 'function') {
+        onError()
         return () => {}
       }
       const controller = new AbortController()
-      const handle = service.watch(target, controller.signal)
+      let handle: AsyncIterable<CardTaskSnapshot>
+      try {
+        handle = service.watch(target, controller.signal)
+      } catch {
+        if (!controller.signal.aborted) onError()
+        return () => {
+          controller.abort()
+        }
+      }
       void (async () => {
         try {
           for await (const snapshot of handle) {
             if (controller.signal.aborted) break
             onSnapshot(snapshot)
           }
+          if (!controller.signal.aborted) onError()
         } catch {
           if (!controller.signal.aborted) onError()
         }

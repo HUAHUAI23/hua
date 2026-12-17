@@ -146,12 +146,16 @@ it('cold-recovers generate_image cards from Session events and ctx.remote withou
     ok: true,
     value: snapshots[target.taskId] ?? null,
   }))
+  const watchTask = vi.fn(async function* (_target: CardTaskTarget, signal: AbortSignal) {
+    if (signal.aborted) return
+    await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+  })
 
   let firstTexts: (string | null)[] = []
   for (let boot = 0; boot < 2; boot++) {
     const { runtime, view } = await mountReplay('generate-image.session.v4.jsonl', `gen-cards-${boot}`, {
       canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
-      cardTasks: { get: getTask, retry: write },
+      cardTasks: { get: getTask, retry: write, watch: watchTask },
       genTasks: { create: write },
       mediaDerive: write,
     })

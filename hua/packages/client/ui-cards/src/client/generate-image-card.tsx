@@ -50,6 +50,15 @@ const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   HUA_TASK_NOT_FOUND: 'errorNotFound',
 }
 
+const MAX_WATCH_RECOVERY_ATTEMPTS = 1
+
+function isInProgressStatus(status: GenTaskStatus): boolean {
+  return status === 'queued'
+    || status === 'submitting'
+    || status === 'running'
+    || status === 'downloading'
+}
+
 function formatEstimate(estimate: GenerateImageEstimate): string {
   return `${estimate.currency} ${estimate.amount.toFixed(2)}`
 }
@@ -87,6 +96,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
   const viewerCloseRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<HTMLButtonElement | null>(null)
   const generation = useRef(0)
+  const watchingRef = useRef(false)
 
   useEffect(() => {
     actions.tasks.claim(meta.taskId, ownerId)
@@ -111,36 +121,96 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
       if (next.status !== 'unknown') setConfirmedUnknown(false)
     })
 
-    const fetchLatest = () => {
-      const current = ++generation.current
-      void actions.getTask(target).then(snapshot => {
-        if (generation.current !== current) return
-        setSyncError(false)
-        if (snapshot) {
-          const merged = actions.tasks.apply(snapshot)
-          if (merged) setTask(merged)
-        }
-      }).catch(() => {
-        if (generation.current === current) setSyncError(true)
-      })
+    let disposed = false
+    let unwatch: (() => void) | undefined
+    let watchFailures = 0
+
+    const stopWatch = () => {
+      unwatch?.()
+      unwatch = undefined
+      watchingRef.current = false
     }
 
-    const unwatch = actions.watchTask(
-      target,
-      snapshot => {
-        setSyncError(false)
-        const merged = actions.tasks.apply(snapshot)
-        if (merged) setTask(merged)
-      },
-      () => { fetchLatest() },
+    const latestStatus = (): GenTaskStatus => (
+      actions.tasks.get(currentMeta.taskId)?.status ?? currentMeta.status
     )
-    const offReset = actions.onReset(() => { fetchLatest() })
-    fetchLatest()
+
+    const fetchLatest = async (options: { resubscribe: boolean }): Promise<void> => {
+      const current = ++generation.current
+      try {
+        const snapshot = await actions.getTask(target)
+        if (disposed || generation.current !== current) return
+        const merged = snapshot ? actions.tasks.apply(snapshot) : undefined
+        if (merged) setTask(merged)
+        const status = merged?.status ?? snapshot?.status ?? latestStatus()
+        if (options.resubscribe && isInProgressStatus(status)) {
+          if (watchFailures <= MAX_WATCH_RECOVERY_ATTEMPTS) {
+            setSyncError(false)
+            startWatch()
+          } else {
+            setSyncError(true)
+          }
+        } else {
+          setSyncError(false)
+        }
+      } catch {
+        if (!disposed && generation.current === current) setSyncError(true)
+      }
+    }
+
+    const startWatch = () => {
+      stopWatch()
+      let active = true
+      const cleanup = actions.watchTask(
+        target,
+        snapshot => {
+          if (!active || disposed) return
+          watchFailures = 0
+          setSyncError(false)
+          const merged = actions.tasks.apply(snapshot)
+          if (merged) setTask(merged)
+        },
+        () => {
+          if (!active || disposed) return
+          active = false
+          stopWatch()
+          watchFailures += 1
+          if (watchFailures > MAX_WATCH_RECOVERY_ATTEMPTS) {
+            if (isInProgressStatus(latestStatus())) setSyncError(true)
+            return
+          }
+          void fetchLatest({ resubscribe: true })
+        },
+      )
+      if (active && !disposed) {
+        watchingRef.current = true
+        unwatch = () => {
+          active = false
+          cleanup()
+        }
+      } else {
+        cleanup()
+      }
+    }
+
+    const offReset = actions.onReset(() => {
+      if (disposed) return
+      watchFailures = 0
+      stopWatch()
+      void fetchLatest({ resubscribe: true })
+    })
+
+    const initGeneration = generation.current
+    startWatch()
+    if (generation.current === initGeneration) {
+      void fetchLatest({ resubscribe: false })
+    }
 
     return () => {
+      disposed = true
       generation.current++
       unsubscribeStore()
-      unwatch()
+      stopWatch()
       offReset()
     }
   }, [actions, isOwner, meta.canvasId, meta.nodeId, meta.taskId, refreshTick])
@@ -192,6 +262,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
       const merged = actions.tasks.apply(updated)
       if (merged) setTask(merged)
       setConfirmedUnknown(false)
+      if (!watchingRef.current) setRefreshTick(value => value + 1)
     } catch {
       setRetryError(true)
     } finally {
