@@ -130,18 +130,30 @@ def work_missing(job, pr):
 
 
 def failed_checks(pr):
-    """返回每个检查名的最新运行是否失败。"""
+    """按名称取最新运行，构建和分片重跑期间不沿用上一轮 CI 的失败。"""
     latest = {}
     for index, check in enumerate(pr["statusCheckRollup"]):
         name = check.get("name") or check.get("context")
-        if not name or name == "review-gate":
+        outcome = (check.get("conclusion") or check.get("state") or check.get("status") or "").upper()
+        if not name or name == "review-gate" or outcome == "SKIPPED":
             continue
-        key = (check.get("startedAt") or check.get("completedAt") or "",
-               check.get("completedAt") or "", index)
+        start = check.get("startedAt") or check.get("completedAt") or ""
+        # 排队的重跑可能还没有开始时间。
+        pending = outcome in ("QUEUED", "PENDING", "IN_PROGRESS", "WAITING", "REQUESTED")
+        key = (pending and not start, start, check.get("completedAt") or "", index)
         if name not in latest or key > latest[name][0]:
-            latest[name] = (key, check.get("conclusion") or check.get("state") or "")
-    return {name for name, (_, outcome) in latest.items()
-            if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
+            latest[name] = (key, outcome, pending)
+    failures = {name for name, (_, outcome, _) in latest.items()
+                if outcome in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
+    ci = {name: key[1] for name, (key, _, _) in latest.items()
+          if name in ("ci", "ci-build") or name.startswith("Test changed files (")}
+    if any(pending for name, (_, _, pending) in latest.items() if name in ci):
+        return failures - ci.keys()
+    # 新构建完成到分片、汇总开始之间，旧结果仍可能出现在 rollup 中。
+    if "ci" in failures and ci["ci"] < max(ci.values()):
+        failures.remove("ci")
+    failures.difference_update(name for name, start in ci.items() if start < ci.get("ci-build", ""))
+    return failures
 
 
 def checks_need_fix(pr, vote):
