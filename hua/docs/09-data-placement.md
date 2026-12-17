@@ -114,6 +114,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 模型连接（不含密钥） | hua.db `connections` | ✅ 只备份配置，恢复后需要重新填写密钥 |
 | 用量记录 | hua.db `usage_records` | — |
 | 故事资产（角色、场景、道具、变体、图片引用）与资产库 | hua.db | ✅ |
+| 自由对话知识库集合与条目 | hua.db `knowledge_collections`、`knowledge_entries` | ✅ 集合、来源名称与导入的正文 |
 | 文档与版本（剧本、分镜、文本） | hua.db | ✅ 全部版本（文本体积小） |
 | 剧本工作台（方法、阶段运行、稿件） | hua.db | ✅ 方法与稿件；阶段运行的中间记录不备份 |
 | 链的运行记录 | hua.db | — |
