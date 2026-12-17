@@ -1,3 +1,5 @@
+import { DatabaseSync } from 'node:sqlite'
+import type { Locator } from 'playwright/test'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
@@ -60,13 +62,34 @@ test.describe('「画一只猫」演示脚本（第 1–6 步）', () => {
     })
   })
 
-  // 前置依赖：#329（UI-CANVAS-5：画布手动新建生图节点并写入 Yjs 画布）。
-  test.fixme('第 6 步：人手在真实画布新建生图节点并点击运行成功（证明人与 Agent 同路径）', async () => {
-    await withApp(async ({ openCanvas }) => {
+  test('第 6 步：手动创建并运行生图节点', async () => {
+    await withApp(async ({ openCanvas, page, home, requests }) => {
       await openCanvas()
-      // 1. 在真实画布 Surface 点击新建生图节点，填写提示词并点击运行
-      // 2. 断言节点完成并回写图片，核对 hua.db 中 gen_tasks 的 initiator.author 为 'person' 且 media_id 匹配
-      // 3. 产出 draw-a-cat-step6-manual-run.png 截图
+      await page.getByRole('button', { name: /New node|新建节点/ }).click()
+      await page.getByRole('menuitem', { name: /Generate image|生成图片/ }).click()
+      const node = page.locator('.react-flow__node-image_generation')
+      await node.click()
+      await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
+      await page.getByRole('button', { name: /^(Run|运行)$/ }).click()
+      await completed(node, home, 'person', 1)
+      expect(requests).toMatchObject([{ prompt: '画一只猫' }])
+      await page.screenshot({ path: test.info().outputPath('manual.png') })
     })
   })
 })
+
+async function completed(node: Locator, home: string, author: 'person' | 'agent', count: number) {
+  await expect(node).toContainText(/Completed|已完成/)
+  await expect.poll(() => node.getByRole('img').first().evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const tasks = db.prepare(`SELECT t.id, r.media_id AS media FROM gen_tasks t
+      JOIN gen_task_resources r ON t.id = r.task_id
+      WHERE t.status = 'succeeded' AND json_extract(t.origin_json, '$.initiator.author') = ?
+      AND json_extract(t.origin_json, '$.nodeId') = ?`).all(author, await node.getAttribute('data-id'))
+    expect(tasks).toHaveLength(count)
+    expect(tasks.map(task => task.media)).toContain((await node.getByRole('img').first().getAttribute('src'))?.split('/').at(-1))
+  } finally {
+    db.close()
+  }
+}
