@@ -1,12 +1,21 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import { ApiSessionAgentController } from '@deepseek-ai/dsh-api-session-controller/src/agent.ts'
+import { SessionCommandController } from '@deepseek-ai/dsh-api-session-controller/src/commands.ts'
+import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
+import * as connection from '@deepseek-ai/dsh-client-connection'
+import FileUploads from '@deepseek-ai/dsh-client-file-upload'
+import { FileUploadRuntime } from '@deepseek-ai/dsh-client-file-upload/src/client/runtime.ts'
+import type { FileUploadFetch } from '@deepseek-ai/dsh-client-file-upload/types'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
-import { createUserMessage, LlmAdapter, ToolCallId, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter, ToolCallId, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { toPiContext } from '@deepseek-ai/dsh-llm-pi-ai/src/context.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as sqlite from '@deepseek-ai/dsh-session-persistence-sqlite'
@@ -16,6 +25,7 @@ import * as db from '@hua/db'
 import * as media from '@hua/media-store'
 import sharp from 'sharp'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
+import { managed } from '../../ffmpeg/tests/managed.ts'
 import MediaAttachmentStore from '../src/index.ts'
 
 const sessionId = SessionId('view-image')
@@ -29,7 +39,10 @@ class ViewAdapter extends LlmAdapter {
     return { provider, id: model, name: model, inputModalities: ['text', 'image'] }
   }
 
-  async * stream(): AsyncIterable<StreamChunk> {
+  request?: GenerateOptions
+
+  async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.request = options
     if (this.mediaId) {
       const args = JSON.stringify({ mediaId: this.mediaId })
       delete this.mediaId
@@ -177,3 +190,122 @@ it('reads and projects old local images after switching the Host attachment prov
   expect(derive).not.toHaveBeenCalled()
   expect(cold.huaDb.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
 })
+
+async function desktopFiles(ctx: Context, home: string, real: boolean) {
+  let video = Buffer.from('0000ftypmp42video')
+  let audio = Buffer.from('RIFF0000WAVEaudio')
+  if (real) {
+    const ffmpeg = await managed(home)
+    ctx.provide('ffmpeg', ffmpeg)
+    const mp4 = join(home, 'clip.mp4')
+    const wav = join(home, 'voice.wav')
+    await ffmpeg.run(['-f', 'lavfi', '-i', 'color=red:s=64x32:r=10:d=2', '-c:v', 'mpeg4', mp4])
+    await ffmpeg.run(['-f', 'lavfi', '-i', 'sine=duration=2', wav])
+    video = await readFile(mp4)
+    audio = await readFile(wav)
+  } else {
+    const frame = await sharp({ create: { width: 64, height: 32, channels: 3, background: 'red' } }).png().toBuffer()
+    ctx.provide('ffmpeg', {
+      resolve: () => ({ ffmpeg: '/ffmpeg', ffprobe: '/ffprobe', version: 'test' }),
+      async probe(path) {
+        return (await readFile(path)).equals(audio)
+          ? { format: { format_name: 'wav', duration: '2' }, streams: [{ codec_type: 'audio' }] }
+          : { format: { format_name: 'mp4', duration: '2' }, streams: [{ codec_type: 'video', width: 64, height: 32 }] }
+      },
+      async run(args) {
+        const output = args.at(-1)
+        assert.isDefined(output)
+        await writeFile(output, frame)
+        return ''
+      },
+    })
+  }
+  return [
+    new File([video], 'clip.mp4', { type: 'video/mp4' }),
+    new File([audio], 'voice.wav', { type: 'audio/wav' }),
+    new File(['%PDF-1.4\nprivate body'], 'scan.pdf', { type: 'application/pdf' }),
+    new File(['# Notes\nA red frame'], 'notes.md', { type: 'text/markdown' }),
+  ]
+}
+
+async function desktopRoundTrip(real: boolean) {
+  const home = await mkdtemp(join(tmpdir(), 'hua-desktop-media-'))
+  vi.stubEnv('HUA_HOME', home)
+  vi.stubEnv('DSH_HOME', join(home, 'dsh'))
+  onTestFinished(async () => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    await rm(home, { recursive: true, force: true })
+  })
+  const { ctx, adapter } = await host(home)
+  const files = await desktopFiles(ctx, home, real)
+  await ctx.plugin(CommandRuntime)
+  await ctx.plugin(connection)
+  await ctx.plugin(FileUploads)
+  const handler = ctx.connection.createSharedFetchHandler('/api')
+  const fetch: FileUploadFetch = (path, init) =>
+    handler.fetch(new Request(new URL(path, 'http://localhost/'), init), ctx.connection.browserPeer)
+  vi.stubGlobal('__DSH_FILE_UPLOAD__', { fetch })
+  const client = new Context()
+  onTestFinished(() => client.fiber.dispose())
+  const uploads = new FileUploadRuntime(client)
+  const { agent } = await ctx.agents.create({ sessionId, agentOptions: route })
+  const commands = new SessionCommandController(ctx, new ApiSessionAgentController(ctx), home)
+  const content = []
+  for (const file of files) {
+    const result = await uploads.upload(sessionId, file, file.name, undefined, undefined, file.type)
+    assert(result.ok, result.ok ? '' : result.error.message)
+    expect(result.value.file).toMatchObject({ name: file.name, bytes: file.size })
+    content.push({ type: 'file' as const, receiptId: result.value.receiptId })
+  }
+  const requestId = 'desktop-round' as SessionRequestId
+  const request = { sessionId, requestId, mode: 'queue' as const, content }
+  const source = { kind: 'user' as const, rpcId: requestId }
+  const derive = vi.spyOn(ctx.mediaDerive, 'derive')
+  derive.mockRejectedValueOnce(new Error('frame unavailable'))
+  await expect(commands.prompt(request, source)).rejects.toMatchObject({ details: { reason: 'MEDIA_PROCESSING_FAILED' } })
+  expect((await agent.session.readEvents()).some(event => event.type === 'agent/inbox/spliced')).toBe(false)
+  const idle = new Promise<void>(resolve => {
+    const dispose = ctx.on('agent/status', event => {
+      if (event.agent === agent && event.status === 'idle') { dispose(); resolve() }
+    })
+  })
+  await commands.prompt(request, source)
+  await idle
+  const sent = adapter.request?.messages.find(message => message.role === 'user')
+  assert.isDefined(sent)
+  await ctx.fiber.dispose()
+
+  const { ctx: cold } = await host(home)
+  const reprocess = vi.spyOn(cold.mediaAttachments, 'toModelInput')
+  const resumed = await cold.agents.resume({ resumeSessionId: sessionId })
+  const events = await resumed.agent.session.readEvents()
+  const user = events.find(event => event.type === 'user/message')
+  assert.isDefined(user)
+  expect(user.data.content).toEqual(sent.content)
+  expect(user.data.content.map(block => block.type)).toEqual(['text', 'image', 'text', 'text', 'text'])
+  const image = user.data.content[1]
+  assert(image?.type === 'image')
+  expect((await cold.attachments.readImage(image.attachment)).data.byteLength).toBeGreaterThan(0)
+  expect(reprocess).not.toHaveBeenCalled()
+  const recorded = events.filter(event => event.type === 'agent/inbox/spliced' || event.type === 'user/message')
+  let snapshot = recorded.map(({ type, data }) => JSON.stringify({ type, data })).join('\n') + '\n'
+  snapshot = snapshot.replaceAll(user.data.id, '{{message:1}}').replaceAll(image.attachment.attachmentId, '{{frame:1}}')
+  for (const file of files) {
+    const row = cold.huaDb.read(db => db.get('SELECT id FROM media_objects WHERE mime=?', [file.type]))
+    assert(typeof row?.id === 'string')
+    expect(snapshot).toContain(row.id)
+    snapshot = snapshot.replaceAll(row.id, `{{media:${file.name}}}`)
+  }
+  if (!real) await expect(snapshot).toMatchFileSnapshot('./desktop-media.expected.jsonl')
+}
+
+it('records desktop MP4, WAV, PDF and Markdown inputs and restores the exact model content', async () => {
+  await desktopRoundTrip(false)
+})
+
+it.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
+  'decodes desktop media through managed FFmpeg before prompt admission', { timeout: 30_000 }, async () => {
+    await desktopRoundTrip(true)
+  },
+)

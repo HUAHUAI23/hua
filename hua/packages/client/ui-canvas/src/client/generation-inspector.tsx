@@ -1,8 +1,9 @@
 /** Dynamic ModelSpec inspector panel with Run and Cancel actions for video and image generation nodes. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { isSettledGenTaskStatus, ModelKeySchema, type CanvasNode, type SelectedOutput } from '@hua/contracts'
+import { ModelKeySchema, type CanvasNode, type SelectedOutput } from '@hua/contracts'
 import type { CanvasInspectorProps, CanvasTranslate } from './node-registry.ts'
+import { isSettledNodeRunStatus } from './node-runtime.ts'
 import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
 import { evaluateGenerationRunReadiness, reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
 import { VersionGallery } from './version-gallery.tsx'
@@ -15,7 +16,7 @@ function extractErrorCode(error: unknown): string | undefined {
     return error.code
   }
   if (error instanceof Error) {
-    const match = /\bHUA_(?:GEN|FLOW|CANVAS)_[A-Z0-9_]+\b/.exec(error.message)
+    const match = /\bHUA_(?:GEN|FLOW|CANVAS|TASK)_[A-Z0-9_]+\b/.exec(error.message)
     if (match) return match[0]
   }
   return undefined
@@ -33,7 +34,24 @@ export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVi
   if (code === 'HUA_CANVAS_SAVE_FAILED') return t('failed')
   if (code === 'HUA_FLOW_STATE_SYNC_PENDING') return t('syncingRunState')
   if (code === 'HUA_FLOW_STATE_SYNC_FAILED') return t('runStateSyncFailed')
-  if (code === 'HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED') return t('unknownRetryWarning')
+  if (code === 'HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED' || code === 'HUA_TASK_SUBMISSION_UNKNOWN') {
+    return t('unknownRetryWarning')
+  }
+  if (code === 'HUA_FLOW_UPSTREAM_FAILED') return t('upstreamFailed')
+  if (code === 'HUA_FLOW_CYCLE') return t('flowCycleError')
+  if (code === 'HUA_FLOW_NO_OUTPUT') return t('flowNoOutput')
+  if (code === 'HUA_FLOW_STORAGE_FAILED') return t('flowStorageFailed')
+  if (code === 'HUA_TASK_DEADLINE_EXCEEDED') return t('taskDeadlineExceeded')
+  if (code === 'HUA_TASK_DOWNLOAD_FAILED') return t('taskDownloadFailed')
+  if (
+    code === 'HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE'
+    || code === 'HUA_TASK_STATE_CONFLICT'
+    || code === 'HUA_TASK_NOT_FOUND'
+  ) {
+    return t('taskDownloadRecoveryFailed')
+  }
+  if (code === 'HUA_TASK_RESULT_EXPIRED') return t('taskResultExpired')
+  if (code === 'HUA_TASK_CANCELLED') return t('cancelled')
   if (code === 'HUA_GEN_CONNECTION_MISSING') return t('noConnection')
   if (code === 'HUA_GEN_INVALID_CONFIG' || code === 'HUA_FLOW_INPUT_UNSUPPORTED' || code === 'HUA_FLOW_INPUT_LIMIT') {
     return t('invalidParams')
@@ -155,16 +173,16 @@ export function GenerationNodeInspector({
 
   useEffect(() => {
     if (localRunId) {
-      if (runtime?.runId === localRunId && runtime.status !== undefined && isSettledGenTaskStatus(runtime.status)) {
+      if (runtime?.runId === localRunId && runtime.status !== undefined && isSettledNodeRunStatus(runtime.status)) {
         setLocalRunId(undefined)
-      } else if (runtime?.runId && runtime.runId !== localRunId && runtime.status !== undefined && !isSettledGenTaskStatus(runtime.status)) {
+      } else if (runtime?.runId && runtime.runId !== localRunId && runtime.status !== undefined && !isSettledNodeRunStatus(runtime.status)) {
         setLocalRunId(undefined)
       }
     }
     if (localCancellingRunId) {
-      if (runtime?.runId === localCancellingRunId && runtime.status !== undefined && isSettledGenTaskStatus(runtime.status)) {
+      if (runtime?.runId === localCancellingRunId && runtime.status !== undefined && isSettledNodeRunStatus(runtime.status)) {
         setLocalCancellingRunId(undefined)
-      } else if (runtime?.runId && runtime.runId !== localCancellingRunId && runtime.status !== undefined && !isSettledGenTaskStatus(runtime.status)) {
+      } else if (runtime?.runId && runtime.runId !== localCancellingRunId && runtime.status !== undefined && !isSettledNodeRunStatus(runtime.status)) {
         setLocalCancellingRunId(undefined)
       }
     }
@@ -198,7 +216,7 @@ export function GenerationNodeInspector({
 
   if (!data) return null
 
-  const runtimeSettled = runtime?.status !== undefined && isSettledGenTaskStatus(runtime.status)
+  const runtimeSettled = runtime?.status !== undefined && isSettledNodeRunStatus(runtime.status)
   const runtimeSupersededLocal = Boolean(
     localRunId !== undefined
     && runtime?.runId
@@ -221,13 +239,13 @@ export function GenerationNodeInspector({
   const isCancelling = cancelling || runtimeCancelling || localCancelling
   const runtimeBusy = runtime?.submitting === true
     || runtimeCancelling
-    || (runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status))
+    || (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status))
   const busy = submitting || runtimeBusy || localRunActive || localCancelling
   const busyStatusLabel = isCancelling
     ? 'cancelling'
     : submitting || runtime?.submitting
       ? 'submitting'
-      : (runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId))
+      : (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId))
         ? runtime.status
         : 'running'
   const hasPrompt = readiness?.hasPrompt ?? false
@@ -322,13 +340,13 @@ export function GenerationNodeInspector({
           && latest.runId !== runHandle.id
           && (
             latest.runId !== runtimeBeforeSubmit?.runId
-            || (latest.status !== undefined && !isSettledGenTaskStatus(latest.status))
+            || (latest.status !== undefined && !isSettledNodeRunStatus(latest.status))
             || (runHandle.createdAt !== undefined && latest.createdAt !== undefined && runHandle.createdAt <= latest.createdAt)
           ),
         )
         const alreadySettled = latest?.runId === runHandle.id
           && latest.status !== undefined
-          && isSettledGenTaskStatus(latest.status)
+          && isSettledNodeRunStatus(latest.status)
         if (!supersededByLatest && !alreadySettled) {
           setLocalRunId(runHandle.id)
         }

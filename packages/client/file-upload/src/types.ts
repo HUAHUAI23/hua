@@ -1,6 +1,6 @@
 /** Browser-safe request and receipt types for staged file uploads. */
 
-import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
+import type { FileAttachmentRef, ImageAttachmentRef, StagedPromptMedia } from '@deepseek-ai/dsh-attachment/types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 
 /** Canonical encoded upload accepted by the Remote fallback. */
@@ -27,11 +27,12 @@ export interface ImageUploadValue {
 }
 
 /**
- * Durable attachment one staged receipt names: a verbatim file, or a
+ * Host-only receipt for prompt media, a verbatim file, or a
  * normalized prompt image with `encodedBytes` holding the byte length of its
  * upload, which counts toward the per-message image byte limit.
  */
 export type StagedAttachment =
+  | StagedPromptMedia
   | { readonly type: 'file'; readonly attachment: FileAttachmentRef }
   | { readonly type: 'image'; readonly attachment: ImageAttachmentRef; readonly encodedBytes: number }
 

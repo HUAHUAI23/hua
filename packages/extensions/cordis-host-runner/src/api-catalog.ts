@@ -445,6 +445,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Immutable binary attachment service. Implementations validate bytes before publishing a reference.',
     methods: [
       {
+        signature: 'readonly promptMedia?: { readonly maxBytes: number /** * Validate and store the original without retaining the upload buffer. * @param input - bounded bytes, declared type and optional display name. * @returns a summary and a Host-only resolver for this media identity. */ stage(input: { data: Uint8Array; mediaType: string; name?: string }): Promise<StagedPromptMedia> }',
+        description: 'Optional bounded intake for non-image media attached to a prompt.',
+        parameters: [],
+      },
+      {
         signature: 'abstract readonly imageLimits: ImageAttachmentLimits',
         description: 'Deployment-resolved image policy used by authoritative and fast-path validation.',
         parameters: [],
@@ -1530,8 +1535,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the staged receipt and durable file reference.',
       },
       {
-        signature: 'async uploadStream(request: { readonly sessionId: SessionId readonly data: AsyncIterable<Uint8Array> readonly signal?: AbortSignal readonly name?: string }): Promise<FileUploadValue>',
-        description: 'Persist raw chunks for one Session without aggregating the upload.',
+        signature: 'async uploadStream(request: { readonly sessionId: SessionId readonly data: AsyncIterable<Uint8Array> readonly signal?: AbortSignal readonly name?: string readonly promptMediaType?: string }): Promise<FileUploadValue>',
+        description: 'Stream a verbatim file or buffer a prompt media upload up to the provider limit.',
         parameters: [{ name: 'request', description: 'Session identity, ordered bytes, cancellation, and optional display name.' }],
         returns: 'the staged receipt and durable file reference.',
       },
@@ -12256,7 +12261,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'StagedAttachment',
-    declaration: 'export type StagedAttachment = {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n    readonly encodedBytes: number;\n};',
+    declaration: 'export type StagedAttachment = StagedPromptMedia | {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n    readonly encodedBytes: number;\n};',
+  },
+  {
+    name: 'StagedPromptMedia',
+    declaration: 'export interface StagedPromptMedia {\n    readonly type: \'media\';\n    readonly file: FileAttachmentRef;\n    project(images: boolean): Promise<readonly Exclude<AdmittedPromptContentPart, {\n        type: \'file\';\n    }>[]>;\n}',
   },
   {
     name: 'StopShareRequest',

@@ -22,6 +22,7 @@ export interface FileUploadService {
    * @param name - optional display name.
    * @param signal - optional cancellation for the active upload.
    * @param onProgress - optional byte-progress observer for background bodies.
+   * @param promptMediaType - declared media type for a prompt Blob or stream.
    * @returns the staged receipt and durable file reference, or a business error.
    */
   upload(
@@ -30,6 +31,7 @@ export interface FileUploadService {
     name?: string,
     signal?: AbortSignal,
     onProgress?: (progress: FileUploadProgress) => void,
+    promptMediaType?: string,
   ): Promise<RemoteResult<FileUploadValue>>
   /**
    * Store one prompt image for a Session through the background carrier. The
