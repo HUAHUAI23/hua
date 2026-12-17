@@ -82,32 +82,80 @@ export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnap
  */
 export class TaskProjectionStore {
   readonly #tasks = new Map<GenTaskId, ProjectedTask>()
-  readonly #owners = new Map<GenTaskId, string>()
+  readonly #owners = new Map<GenTaskId, Set<string>>()
+  readonly #ownerListeners = new Map<GenTaskId, Set<() => void>>()
   readonly #listeners = new Map<GenTaskId, Set<(state: ProjectedTask) => void>>()
 
-  /**
-   * Claim rendering ownership for a taskId. Only one mounted card may render a given taskId.
-   * @param taskId - persistent generation task identifier.
-   * @param ownerId - unique mounted card instance identifier.
-   * @returns True if this owner renders the card, false if another active card already owns it.
-   */
-  claim(taskId: GenTaskId, ownerId: string): boolean {
-    const existing = this.#owners.get(taskId)
-    if (existing === undefined || existing === ownerId) {
-      this.#owners.set(taskId, ownerId)
-      return true
-    }
-    return false
+  #currentOwner(taskId: GenTaskId): string | undefined {
+    return this.#owners.get(taskId)?.values().next().value
+  }
+
+  #notifyOwner(taskId: GenTaskId): void {
+    const set = this.#ownerListeners.get(taskId)
+    if (!set) return
+    for (const listener of [...set]) listener()
   }
 
   /**
-   * Release rendering ownership when a card unmounts.
+   * Register a mounted card instance for a taskId. Only the first active instance renders the card.
+   * @param taskId - persistent generation task identifier.
+   * @param ownerId - unique mounted card instance identifier.
+   * @returns True if this instance is the active owner, false if another mounted card owns it.
+   */
+  claim(taskId: GenTaskId, ownerId: string): boolean {
+    const before = this.#currentOwner(taskId)
+    let set = this.#owners.get(taskId)
+    if (!set) {
+      set = new Set()
+      this.#owners.set(taskId, set)
+    }
+    set.add(ownerId)
+    const after = this.#currentOwner(taskId)
+    if (before !== after) this.#notifyOwner(taskId)
+    return after === ownerId
+  }
+
+  /**
+   * Release a mounted card instance on unmount and promote the next waiting instance if any.
    * @param taskId - persistent generation task identifier.
    * @param ownerId - mounted card instance identifier releasing ownership.
    */
   release(taskId: GenTaskId, ownerId: string): void {
-    if (this.#owners.get(taskId) === ownerId) {
-      this.#owners.delete(taskId)
+    const set = this.#owners.get(taskId)
+    if (!set || !set.has(ownerId)) return
+    const before = this.#currentOwner(taskId)
+    set.delete(ownerId)
+    if (set.size === 0) this.#owners.delete(taskId)
+    const after = this.#currentOwner(taskId)
+    if (before !== after) this.#notifyOwner(taskId)
+  }
+
+  /**
+   * Check whether a mounted card instance is the current rendering owner for a taskId.
+   * @param taskId - persistent generation task identifier.
+   * @param ownerId - mounted card instance identifier to check.
+   * @returns True when ownerId is the active owner for taskId.
+   */
+  isOwner(taskId: GenTaskId, ownerId: string): boolean {
+    return this.#currentOwner(taskId) === ownerId
+  }
+
+  /**
+   * Subscribe to rendering ownership changes for one taskId.
+   * @param taskId - persistent generation task identifier.
+   * @param listener - callback invoked when the active owner changes.
+   * @returns Unsubscribe disposer.
+   */
+  subscribeOwner(taskId: GenTaskId, listener: () => void): () => void {
+    let set = this.#ownerListeners.get(taskId)
+    if (!set) {
+      set = new Set()
+      this.#ownerListeners.set(taskId, set)
+    }
+    set.add(listener)
+    return () => {
+      set.delete(listener)
+      if (set.size === 0) this.#ownerListeners.delete(taskId)
     }
   }
 

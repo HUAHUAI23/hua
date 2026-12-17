@@ -152,6 +152,48 @@ describe('GenerateImageCard', () => {
     expect(img?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
   })
 
+  it('hands off rendering and subscription to a remaining mounted card when the first unmounts', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, actions, taskId, emitSnapshot } = fixture('en')
+    const secondProps = { ...props, callId: 'gen-call-2' }
+    const view = render(<>
+      <Card key="first" {...props as ComponentProps<typeof Card>} />
+      <Card key="second" {...secondProps as ComponentProps<typeof Card>} />
+    </>)
+    await act(async () => {})
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(actions.watchTask).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      emitSnapshot({ taskId, status: 'running', statusVersion: 2, source: 'byok', media: [] })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+
+    // Unmount only the first card; the second mounted instance takes over display and watch subscription
+    view.rerender(<Card key="second" {...secondProps as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+    expect(actions.watchTask).toHaveBeenCalledTimes(2)
+
+    act(() => {
+      emitSnapshot({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+    })
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
   it('loads same-origin thumb, opens media viewer, recovers from thumb error, and locates canvas node', async () => {
     const mediaId = newMediaObjectId()
     const { props, actions, canvasId, nodeId, taskId } = fixture('en')
