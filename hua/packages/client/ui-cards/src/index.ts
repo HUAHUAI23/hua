@@ -13,6 +13,7 @@ import type {} from '@hua/policy'
 import { AssetError, type AssetDetail, type AssetScope } from '@hua/story-assets'
 import type {
   CardApprovalGrantTarget,
+  CardApprovalStatusTarget,
   CardApprovalTarget,
   CardAssetSnapshot,
   CardAssetTarget,
@@ -225,14 +226,22 @@ export class CardTasksRemote extends TypertRemoteService {
 
   /**
    * Query the Host-side status of one spend approval call to reconcile lost grant responses.
-   * @param target - Session identifier, tool call ID, and spend tool name.
+   * When `invalidateResponderToken` is provided and the request is still pending under that token,
+   * the Host atomically invalidates it before returning `'pending'`.
+   * @param target - Session identifier, tool call ID, spend tool name, and optional token to invalidate.
    * @returns `'pending'`, the durable conclusion, or `'unknown'`.
    */
   @Remote('getSpendApprovalStatus')
-  getSpendApprovalStatus(target: CardApprovalTarget): CardSpendApprovalStatus {
+  getSpendApprovalStatus(target: CardApprovalStatusTarget): CardSpendApprovalStatus {
     const resolved = this.resolveApprovalPolicy(target)
     if (!resolved) return 'unknown'
-    return resolved.policy.getSpendApprovalStatus(resolved.session, resolved.callId, resolved.toolName)
+    const invalidateToken = target.invalidateResponderToken?.trim() || undefined
+    return resolved.policy.getSpendApprovalStatus(
+      resolved.session,
+      resolved.callId,
+      resolved.toolName,
+      invalidateToken,
+    )
   }
 
   private resolveApprovalPolicy(target: CardApprovalTarget) {

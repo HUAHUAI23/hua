@@ -405,7 +405,8 @@ describe('CardTasksRemote', () => {
     expect(cancelledOutcome).toBe(false)
     expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
 
-    // 2. First responder delegates with in-flight RPC -> second responder takes over, stale grant fails, B rejects.
+    // 2. First responder delegates with dropped release -> A's in-flight grant arrives BEFORE B claims ->
+    // stale grant fails immediately, B remains answerable and rejects.
     let staleToken: string | null = null
     const disposeDelegate1 = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string }, next: () => Promise<string>) => {
       staleToken = remote.claimSessionApproval({ sessionId, callId: req.callId!, toolName: req.toolName })
@@ -413,6 +414,14 @@ describe('CardTasksRemote', () => {
       return await next()
     }) as never)
     const disposeDelegate2 = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string; signal?: AbortSignal }) => {
+      // Deliver A's in-flight grant BEFORE B claims a new token.
+      expect(remote.grantSessionApproval({
+        sessionId,
+        callId: req.callId!,
+        toolName: req.toolName,
+        responderToken: staleToken!,
+      })).toBe(false)
+      expect(req.signal?.aborted).toBe(false)
       const tokenB = remote.claimSessionApproval({ sessionId, callId: req.callId!, toolName: req.toolName })
       expect(tokenB).toBeTruthy()
       expect(remote.grantSessionApproval({
@@ -440,6 +449,41 @@ describe('CardTasksRemote', () => {
       callId: 'call-delegated-reject',
       toolName: 'generate_image',
     })).toBe('rejected')
+
+    // 2b. Timed-out grant status check invalidates in-flight token before returning 'pending' -> late grant fails.
+    const disposeTimeoutReconcile = ctx.on('approval/request' as never, (async (req: { callId?: string; toolName: string; signal?: AbortSignal }) => {
+      const token = remote.claimSessionApproval({ sessionId, callId: req.callId!, toolName: req.toolName })
+      expect(token).toBeTruthy()
+      expect(remote.getSpendApprovalStatus({
+        sessionId,
+        callId: req.callId!,
+        toolName: req.toolName,
+        invalidateResponderToken: token!,
+      })).toBe('pending')
+      expect(remote.grantSessionApproval({
+        sessionId,
+        callId: req.callId!,
+        toolName: req.toolName,
+        responderToken: token!,
+      })).toBe(false)
+      expect(req.signal?.aborted).toBe(false)
+      return 'allowed-once'
+    }) as never)
+    const timeoutReconcileOutcome = await ctx.huaSpendPolicy.approve({
+      agent: agent as never,
+      name: 'generate_image',
+      callId: 'call-timeout-reconcile',
+      arguments: {},
+      signal: new AbortController().signal,
+    } as never, estimate)
+    disposeTimeoutReconcile()
+    expect(timeoutReconcileOutcome).toBe(true)
+    expect(ctx.huaPolicy.evaluate(session as never, 'generate_image', estimate)).toEqual({ kind: 'require_approval' })
+    expect(remote.getSpendApprovalStatus({
+      sessionId,
+      callId: 'call-timeout-reconcile',
+      toolName: 'generate_image',
+    })).toBe('allowed-once')
 
     // 3. Result append throws after session grant -> approve rejects and leaves no session grant.
     failResultCallId = 'call-append-failed'
@@ -501,6 +545,7 @@ describe('CardTasksRemote', () => {
     }))).toEqual([
       { callId: 'call-cancel-after-grant', userConclusion: 'cancelled' },
       { callId: 'call-delegated-reject', userConclusion: 'rejected' },
+      { callId: 'call-timeout-reconcile', userConclusion: 'allowed-once' },
       { callId: 'call-accept-session', userConclusion: 'allowed-session' },
     ])
   })

@@ -136,12 +136,21 @@ export interface HuaPolicy {
   requestSessionGrant(session: Session, callId: string, tool: string, responderToken: string): boolean
   /**
    * Query the current spend approval status for one call so clients can reconcile lost RPC responses.
+   * When `invalidateResponderToken` is provided and the request is still pending under that token,
+   * the Host atomically clears that token before returning `'pending'` so any in-flight grant using
+   * the timed-out token can no longer settle the request after the client allows re-selection.
    * @param session - Session owning the spend approval request.
    * @param callId - Tool call ID to inspect.
    * @param tool - Tool name expected to match the spend approval request.
+   * @param invalidateResponderToken - Optional timed-out responder token to invalidate while still pending.
    * @returns `'pending'` while awaiting decision, the durable conclusion after settlement, or `'unknown'`.
    */
-  getSpendApprovalStatus(session: Session, callId: string, tool: string): SpendApprovalStatus
+  getSpendApprovalStatus(
+    session: Session,
+    callId: string,
+    tool: string,
+    invalidateResponderToken?: string,
+  ): SpendApprovalStatus
   /**
    * @param session - 撤销同类授权的会话实例。
    * @param tool - 恢复按自主度询问的工具名。
@@ -189,6 +198,7 @@ interface PendingSpendApproval {
   readonly signal: AbortSignal
   settled: boolean
   acceptedScope: 'once' | 'session' | null
+  responderGeneration: number
   activeResponderToken: string | null
   resolveSession: (() => boolean) | null
 }
@@ -200,7 +210,44 @@ interface PendingSpendApproval {
 export function apply(ctx: Context, config: Config): void {
   const grants = new WeakMap<Session, Set<string>>()
   const pendingRequests = new WeakMap<Session, Map<string, PendingSpendApproval>>()
+  const activeByRequest = new WeakMap<ApprovalRequest, PendingSpendApproval>()
   const settledConclusions = new WeakMap<Session, Map<string, { readonly toolName: string; readonly conclusion: HuaApprovalConclusion }>>()
+  let registeringWrapped = false
+
+  // Observe every approval/request waterfall handoff so delegating via next() immediately
+  // invalidates the outgoing responder's token even if its release RPC was dropped and the
+  // next responder has not claimed a new token yet.
+  ctx.on('internal/listener', function (this: Context, eventName, listener, options) {
+    if (registeringWrapped || eventName !== 'approval/request') return
+    const approvalListener = listener as (
+      this: unknown,
+      req: ApprovalRequest,
+      next: () => Promise<ApprovalOutcome>,
+    ) => Promise<ApprovalOutcome>
+    const wrapped = function (
+      this: unknown,
+      req: ApprovalRequest,
+      next: () => Promise<ApprovalOutcome>,
+    ): Promise<ApprovalOutcome> {
+      const pending = activeByRequest.get(req)
+      if (!pending) return approvalListener.call(this, req, next)
+      const generation = ++pending.responderGeneration
+      pending.activeResponderToken = null
+      const trackedNext = () => {
+        if (pending.responderGeneration === generation) {
+          pending.activeResponderToken = null
+        }
+        return next()
+      }
+      return approvalListener.call(this, req, trackedNext)
+    }
+    registeringWrapped = true
+    try {
+      return this.on('approval/request', wrapped, options)
+    } finally {
+      registeringWrapped = false
+    }
+  })
   const recordConclusion = (session: Session, callId: string, toolName: string, conclusion: HuaApprovalConclusion): void => {
     const map = settledConclusions.get(session) ?? new Map<string, { readonly toolName: string; readonly conclusion: HuaApprovalConclusion }>()
     map.set(callId, { toolName, conclusion })
@@ -254,9 +301,12 @@ export function apply(ctx: Context, config: Config): void {
       pending.activeResponderToken = null
       return pending.resolveSession()
     },
-    getSpendApprovalStatus(session, callId, tool) {
+    getSpendApprovalStatus(session, callId, tool, invalidateResponderToken) {
       const pending = pendingRequests.get(session)?.get(callId)
       if (pending && pending.toolName === tool && !pending.settled && !pending.signal.aborted) {
+        if (invalidateResponderToken && pending.activeResponderToken === invalidateResponderToken) {
+          pending.activeResponderToken = null
+        }
         return 'pending'
       }
       const recorded = settledConclusions.get(session)?.get(callId)
@@ -341,48 +391,56 @@ export function apply(ctx: Context, config: Config): void {
         signal: exec.signal,
         settled: false,
         acceptedScope: null,
+        responderGeneration: 0,
         activeResponderToken: null,
         resolveSession: null,
       }
       const sessionPending = pendingRequests.get(agent.session) ?? new Map<string, PendingSpendApproval>()
       sessionPending.set(exec.callId, pending)
       pendingRequests.set(agent.session, sessionPending)
-      const disposeListener = ctx.on('approval/request', (req, next) => {
-        if (req !== approvalRequest) return next()
-        if (pending.signal.aborted) {
-          pending.settled = true
-          return Promise.resolve<ApprovalOutcome>('cancelled')
-        }
-        return new Promise<ApprovalOutcome>((resolve, reject) => {
-          const onAbort = () => {
+      activeByRequest.set(approvalRequest, pending)
+      registeringWrapped = true
+      let disposeListener: () => void
+      try {
+        disposeListener = ctx.on('approval/request', (req, next) => {
+          if (req !== approvalRequest) return next()
+          if (pending.signal.aborted) {
             pending.settled = true
+            return Promise.resolve<ApprovalOutcome>('cancelled')
           }
-          pending.signal.addEventListener('abort', onAbort, { once: true })
-          const finish = (accepted: ApprovalOutcome, scope: 'once' | 'session'): boolean => {
-            if (pending.settled) return false
-            pending.settled = true
-            pending.acceptedScope = scope
-            pending.signal.removeEventListener('abort', onAbort)
-            resolve(accepted)
-            return true
-          }
-          pending.resolveSession = () => {
-            if (pending.signal.aborted) return false
-            return finish('allowed-once', 'session')
-          }
-          void Promise.resolve().then(next).then(
-            (accepted) => {
-              finish(accepted, 'once')
-            },
-            (error) => {
-              if (pending.settled) return
+          return new Promise<ApprovalOutcome>((resolve, reject) => {
+            const onAbort = () => {
               pending.settled = true
+            }
+            pending.signal.addEventListener('abort', onAbort, { once: true })
+            const finish = (accepted: ApprovalOutcome, scope: 'once' | 'session'): boolean => {
+              if (pending.settled) return false
+              pending.settled = true
+              pending.acceptedScope = scope
               pending.signal.removeEventListener('abort', onAbort)
-              reject(error)
-            },
-          )
-        })
-      }, { prepend: true })
+              resolve(accepted)
+              return true
+            }
+            pending.resolveSession = () => {
+              if (pending.signal.aborted) return false
+              return finish('allowed-once', 'session')
+            }
+            void Promise.resolve().then(next).then(
+              (accepted) => {
+                finish(accepted, 'once')
+              },
+              (error: unknown) => {
+                if (pending.settled) return
+                pending.settled = true
+                pending.signal.removeEventListener('abort', onAbort)
+                reject(error instanceof Error ? error : new Error(String(error)))
+              },
+            )
+          })
+        }, { prepend: true })
+      } finally {
+        registeringWrapped = false
+      }
       let outcome: ApprovalOutcome
       try {
         outcome = await ctx.approval.request(approvalRequest)
@@ -400,6 +458,7 @@ export function apply(ctx: Context, config: Config): void {
         pending.settled = true
         pending.activeResponderToken = null
         pending.resolveSession = null
+        activeByRequest.delete(approvalRequest)
         disposeListener()
         exec.signal.removeEventListener('abort', onExecAbort)
         if (!requestController.signal.aborted) {

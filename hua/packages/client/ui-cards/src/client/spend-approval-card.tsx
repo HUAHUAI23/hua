@@ -5,6 +5,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type {
   CardApprovalGrantTarget,
+  CardApprovalStatusTarget,
   CardApprovalTarget,
   CardSpendApprovalStatus,
 } from '../types.ts'
@@ -25,7 +26,7 @@ export interface SpendApprovalActions {
   claimSessionApproval(target: CardApprovalTarget): Promise<string | null>
   releaseSessionApproval(target: CardApprovalGrantTarget): Promise<boolean>
   grantSessionApproval(target: CardApprovalGrantTarget): Promise<boolean>
-  getSpendApprovalStatus(target: CardApprovalTarget): Promise<CardSpendApprovalStatus>
+  getSpendApprovalStatus(target: CardApprovalStatusTarget): Promise<CardSpendApprovalStatus>
 }
 
 /** Structural contract satisfied by harness `PendingApproval` instances. */
@@ -495,6 +496,7 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
   const durableRef = useRef<HuaApprovalChatData | undefined>(durable)
   durableRef.current = durable
   const responderTokenRef = useRef<string | null>(null)
+  const inFlightTokenRef = useRef<string | null>(null)
   const claimPromiseRef = useRef<Promise<string | null> | null>(null)
   const activeRef = useRef(true)
 
@@ -503,6 +505,7 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
     let released = false
     const callId = approval.callId?.trim()
     responderTokenRef.current = null
+    inFlightTokenRef.current = null
     claimPromiseRef.current = null
 
     const releaseToken = (token: string | null): void => {
@@ -511,13 +514,17 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
       if (responderTokenRef.current === token) {
         responderTokenRef.current = null
       }
+      if (inFlightTokenRef.current === token) {
+        inFlightTokenRef.current = null
+      }
+      claimPromiseRef.current = null
       void actions.releaseSessionApproval({
         sessionId: approval.sessionId,
         callId,
         toolName: approval.toolName,
         responderToken: token,
       }).catch(() => {
-        // Release is best-effort; any subsequent responder claim also rotates the Host lease.
+        // Release is best-effort; Host waterfall delegation and subsequent claims also invalidate old tokens.
       })
     }
 
@@ -553,6 +560,16 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
     }
   }, [actions, approval])
 
+  const clearTokenState = useCallback((token: string | null): void => {
+    if (token !== null && responderTokenRef.current === token) {
+      responderTokenRef.current = null
+    }
+    if (token !== null && inFlightTokenRef.current === token) {
+      inFlightTokenRef.current = null
+    }
+    claimPromiseRef.current = null
+  }, [])
+
   const action = durable?.action ?? parsedReason?.action ?? approval.toolName
   const target = durable?.target ?? parsedReason?.target
   const model = durable?.model ?? parsedReason?.model
@@ -560,9 +577,11 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
   const quotaSource = durable?.quotaSource ?? parsedReason?.quotaSource
   const derivedStatus = durable ? mapDurableStatus(durable.status) : 'pending'
 
-  const reconcileStatus = useCallback(async (): Promise<InteractiveApprovalStatus> => {
+  const reconcileStatus = useCallback(async (invalidateToken?: string): Promise<InteractiveApprovalStatus> => {
+    const tokenToInvalidate = invalidateToken ?? inFlightTokenRef.current ?? undefined
     const latestDurable = durableRef.current
     if (latestDurable && latestDurable.status !== 'pending') {
+      clearTokenState(tokenToInvalidate ?? null)
       return mapDurableStatus(latestDurable.status)
     }
     const callId = approval.callId?.trim()
@@ -574,22 +593,26 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
         sessionId: approval.sessionId,
         callId,
         toolName: approval.toolName,
+        ...(tokenToInvalidate ? { invalidateResponderToken: tokenToInvalidate } : {}),
       })
       if (hostStatus === 'pending') {
+        clearTokenState(tokenToInvalidate ?? null)
         return approval.answerable ? 'pending' : 'unavailable'
       }
       if (hostStatus === 'unknown') {
         return approval.answerable ? 'unconfirmed' : 'unavailable'
       }
+      clearTokenState(tokenToInvalidate ?? null)
       return mapHostStatus(hostStatus)
     } catch (_error) {
       const refreshedDurable = durableRef.current
       if (refreshedDurable && refreshedDurable.status !== 'pending') {
+        clearTokenState(tokenToInvalidate ?? null)
         return mapDurableStatus(refreshedDurable.status)
       }
       return approval.answerable ? 'unconfirmed' : 'unavailable'
     }
-  }, [actions, approval])
+  }, [actions, approval, clearTokenState])
 
   const canAnswer = useCallback(() => approval.answerable, [approval])
   const onAllowOnce = useCallback(() => approval.answer('allowed-once'), [approval])
@@ -603,26 +626,27 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
     if (!token && claimPromiseRef.current) {
       token = await claimPromiseRef.current
     }
-    if (!token && approval.answerable) {
+    if (!token && canAnswer()) {
       try {
         token = await actions.claimSessionApproval({
           sessionId: approval.sessionId,
           callId,
           toolName: approval.toolName,
         })
-        if (activeRef.current && approval.answerable) {
+        if (activeRef.current && canAnswer()) {
           responderTokenRef.current = token
         }
       } catch (_error) {
         token = null
       }
     }
-    if (!approval.answerable) {
-      return await reconcileStatus()
+    if (!canAnswer()) {
+      return await reconcileStatus(token ?? undefined)
     }
     if (!token) {
       throw new Error('Could not claim active spend approval responder')
     }
+    inFlightTokenRef.current = token
     let granted: boolean
     try {
       granted = await actions.grantSessionApproval({
@@ -632,27 +656,26 @@ export function SpendApprovalComposer({ matched, useChat, t, actions }: SpendApp
         responderToken: token,
       })
     } catch (_error) {
-      const reconciled = await reconcileStatus()
-      if (reconciled === 'pending' && approval.answerable) {
+      const reconciled = await reconcileStatus(token)
+      if (reconciled === 'pending' && canAnswer()) {
         throw new Error('Host confirmed spend approval is still pending')
       }
       return reconciled
     }
     if (granted) {
-      if (responderTokenRef.current === token) {
-        responderTokenRef.current = null
-      }
-      if (approval.answerable) {
+      clearTokenState(token)
+      if (canAnswer()) {
         await approval.answer('allowed-once')
       }
       return 'approved-session'
     }
-    const reconciled = await reconcileStatus()
-    if (reconciled === 'pending' && approval.answerable) {
+    clearTokenState(token)
+    const reconciled = await reconcileStatus(token)
+    if (reconciled === 'pending' && canAnswer()) {
       throw new Error('Host rejected session spend approval grant')
     }
     return reconciled
-  }, [actions, approval, reconcileStatus])
+  }, [actions, approval, canAnswer, clearTokenState, reconcileStatus])
 
   return (
     <SpendApprovalCard

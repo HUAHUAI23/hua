@@ -19,6 +19,7 @@ import type { CanvasId, NodeId } from '@hua/ids'
 import type {
   AssetNavigateTarget,
   CardApprovalGrantTarget,
+  CardApprovalStatusTarget,
   CardApprovalTarget,
   CardAssetTarget,
   CardTaskRetryTarget,
@@ -293,7 +294,7 @@ function registerCards(ctx: Context): void {
     claimSessionApproval: async (target: CardApprovalTarget) => unwrap(await ctx.remote.cardTasks.claimSessionApproval(target)),
     releaseSessionApproval: async (target: CardApprovalGrantTarget) => unwrap(await ctx.remote.cardTasks.releaseSessionApproval(target)),
     grantSessionApproval: async (target: CardApprovalGrantTarget) => unwrap(await ctx.remote.cardTasks.grantSessionApproval(target)),
-    getSpendApprovalStatus: async (target: CardApprovalTarget) => unwrap(await ctx.remote.cardTasks.getSpendApprovalStatus(target)),
+    getSpendApprovalStatus: async (target: CardApprovalStatusTarget) => unwrap(await ctx.remote.cardTasks.getSpendApprovalStatus(target)),
     watchTask: (target, onSnapshot, onError) => {
       const controller = new AbortController()
       let handle: AsyncIterable<CardTaskSnapshot>

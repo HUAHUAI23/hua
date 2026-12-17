@@ -86,6 +86,11 @@ export interface CardApprovalGrantTarget extends CardApprovalTarget {
   readonly responderToken: string
 }
 
+/** Status reconciliation target, optionally invalidating a timed-out in-flight responder token. */
+export interface CardApprovalStatusTarget extends CardApprovalTarget {
+  readonly invalidateResponderToken?: string
+}
+
 /** Reconcilable Host-side spend approval status returned when a grant response is lost. */
 export type CardSpendApprovalStatus =
   | 'pending'
