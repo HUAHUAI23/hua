@@ -5,7 +5,7 @@
 #   1. 非草稿，没有冲突，分支包含当前 main；
 #   2. 最新提交上 commit-check、review-gate 和本轮 ci 汇总均成功；
 #   3. Reviewed-by 指定的审查人的 /approve 晚于最新提交（批准覆盖了最新代码）。
-#      批准之后又有推送的 PR 不自动合并，由审查人看过新增提交后手动合并。
+#      仅自动变基合入 main 且文件树与预期一致时保留原批准。
 # 最终提交信息：PR 标题 (#号) + Task、Engineer、Reviewed-by。
 set -uo pipefail
 
@@ -27,7 +27,7 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
   fi
   sha=$(jq -er .headRefOid <<<"$pr") || continue
   [ "$(jq -r .baseRefName <<<"$pr")" = main ] || continue
-  [ "$(jq -r .mergeable <<<"$pr")" = MERGEABLE ] || continue
+  jq -e '.mergeable == "MERGEABLE" or .mergeable == "CONFLICTING"' <<<"$pr" >/dev/null || continue
 
   field() { jq -r --arg k "$1" '.body // "" | capture("(?m)^" + $k + ":\\s*(?<v>\\S+)").v? // ""' <<<"$pr"; }
   task=$(field Task); engineer=$(field Engineer); reviewer=$(field Reviewed-by)
@@ -53,16 +53,7 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
        end)
   ' <<<"$runs" >/dev/null || continue
 
-  head_at=$(jq -r '.commits | last | .committedDate' <<<"$pr")
-  approved=$(jq -r --arg who "$reviewer" --arg since "$head_at" '
-    ([.comments[] | select(.body | test("^/changes\\s"))] | last | .createdAt // "") as $changes
-    | [.comments[] | select((.body | test("^/approve\\s+" + $who + "(\\s|$)")) and .createdAt > $since and .createdAt > $changes)] | length' <<<"$pr")
-  [ "$approved" -gt 0 ] || continue
-
-  # 没有启用严格分支保护时，落后的 PR 也可能显示 CLEAN 或 UNSTABLE。
-  comparison=$(gh api "repos/$repo/compare/main...$sha?per_page=1") || continue
-  [ "$(jq -r .mergeStateStatus <<<"$pr")" != BEHIND ] || continue
-  jq -e '.behind_by == 0 and .status == "ahead"' <<<"$comparison" >/dev/null || continue
+  python3 -B "$(dirname "$0")/dispatch/rebase.py" "$reviewer" "$engineer" <<<"$pr" || continue
   title=$(jq -r .title <<<"$pr")
   body=$(printf 'Task: %s\nEngineer: %s\nReviewed-by: %s' "$task" "$engineer" "$reviewer")
   if [ "$dry_run" = 1 ]; then echo "可合并 #$n $title"; continue; fi

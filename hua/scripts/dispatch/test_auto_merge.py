@@ -1,4 +1,4 @@
-"""用离线 gh 验证自动合并对 main、PR head 和检查结果的约束。"""
+"""用离线 gh 和临时 Git 仓库验证自动合并。"""
 
 import json
 import os
@@ -6,7 +6,10 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from controller import stage
+from policy import decision, new_task
 from test_flow import HERE, script
 
 
@@ -16,7 +19,8 @@ class AutoMerge(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
         self.env = dict(os.environ, HOME=temp.name, PATH=f"{temp.name}:{os.environ['PATH']}",
-                        GH_HOST="offline.invalid", DRY_RUN="0", HUA_MERGE_ONLY_PR="")
+                        GH_HOST="offline.invalid", DRY_RUN="0", HUA_MERGE_ONLY_PR="51")
+        self.enterContext(patch("rebase.STATE", self.home / "pro/hua-mina/.hua-dispatch"))
         self.pr = dict(number=51, title="test", baseRefName="main", headRefOid="abc",
                        mergeable="MERGEABLE", mergeStateStatus="CLEAN",
                        body="Task: TEST\nEngineer: E1-test\nReviewed-by: E2-test",
@@ -29,9 +33,19 @@ case "$1 $2" in
   "pr list") echo 51; echo 52 ;;
   "pr view") jq --argjson n "$3" '.number=$n' "$HOME/pr.json" ;;
   "api "*/status) echo success ;;
-  "api "*/check-runs*) echo '{"check_runs":[{"name":"commit-check","conclusion":"success"},{"name":"ci","status":"completed","conclusion":"success"}]}' ;;
+  "api "*/check-runs*)
+    if [[ "$2" == */commits/"${WAIT_SHA:-none}"/check-runs* ]]; then
+      echo '{"check_runs":[{"name":"commit-check","conclusion":"success"}]}'
+    else
+      echo '{"check_runs":[{"name":"commit-check","conclusion":"success"},{"name":"ci","status":"completed","conclusion":"success"}]}'
+    fi ;;
   "api "*/compare/main...*) cat "$HOME/comparison.json" ;;
-  "pr merge"|"pr comment"|"pr update-branch") echo "$*" >> "$HOME/actions" ;;
+  "api "*/git/commits/*) git show -s --format='{"tree":{"sha":"%T"}}' "${2##*/}" ;;
+  "pr update-branch")
+    echo "$*" >> "$HOME/actions"
+    [[ -z "${CONFLICT:-}" ]] || exit 1
+    git rebase -q main ;;
+  "pr merge"|"pr comment") echo "$*" >> "$HOME/actions" ;;
   *) echo "未预期 gh $*" >&2; exit 1 ;;
 esac
 ''')
@@ -41,18 +55,77 @@ esac
             (self.home / f"{key}.json").write_text(json.dumps(getattr(self, key)))
         actions = self.home / "actions"
         actions.write_text("")
-        subprocess.run([HERE.parent / "auto-merge.sh"], env={**self.env, **env},
-                       check=True, capture_output=True, timeout=10)
+        result = subprocess.run([HERE.parent / "auto-merge.sh"], env={**self.env, **env},
+                                check=True, capture_output=True, text=True, cwd=self.home, timeout=10)
+        self.assertEqual(result.stderr, "")
         return actions.read_text()
 
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.home, env=self.env, text=True).strip()
+
+    def commit(self, name):
+        (self.home / name).write_text(name)
+        self.git("add", name)
+        self.git("commit", "-qm", name)
+        return self.git("rev-parse", "HEAD")
+
+    def behind(self):
+        self.git("init", "-qb", "main")
+        self.git("config", "user.name", "test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("remote", "add", "origin", ".")
+        base = self.commit("base")
+        main = self.commit("upstream")
+        self.git("switch", "-qc", "topic", base)
+        self.pr.update(mergeStateStatus="BEHIND", headRefOid=self.commit("feature"))
+        self.comparison = dict(status="diverged", behind_by=1, base_commit=dict(sha=main))
+
     def test_only_one_merge_pinned_to_checked_head(self):
-        actions = self.cycle()
+        actions = self.cycle(HUA_MERGE_ONLY_PR="")
         self.assertIn("pr merge 51 --match-head-commit abc", actions)
         self.assertNotIn("pr merge 52", actions)
 
     def test_cannot_merge_without_current_main(self):
-        for self.comparison in ({}, dict(status="diverged", behind_by=1)):
-            self.assertNotIn("pr merge", self.cycle())
+        self.comparison = {}
+        self.assertEqual(self.cycle(), "")
+        self.behind()
+        self.pr["mergeStateStatus"] = "UNSTABLE"
+        self.assertEqual(self.cycle(DRY_RUN="1"), "")
+        self.assertEqual(self.cycle(), "pr update-branch 51 --rebase\n")
+
+    def test_rebase_waits_for_new_summary_and_preserves_only_reviewed_tree(self):
+        self.behind()
+        self.assertEqual(self.cycle(), "pr update-branch 51 --rebase\n")
+        head = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(head, self.pr["headRefOid"])
+        self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")])
         self.comparison = dict(status="ahead", behind_by=0)
-        self.pr["mergeStateStatus"] = "BEHIND"
-        self.assertNotIn("pr merge", self.cycle())
+        self.assertEqual(self.cycle(WAIT_SHA=head), "")
+        with patch("rebase.gh", return_value={"tree": {"sha": self.git("rev-parse", "HEAD^{tree}")}}):
+            self.assertEqual(decision(self.pr, "E2-test"), "approve")
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+        self.pr["comments"].append(dict(body="/changes E2-test", createdAt="4"))
+        self.assertEqual(self.cycle(), "")
+        self.pr["comments"].pop()
+        self.pr["headRefOid"] = self.commit("extra")
+        self.assertEqual(self.cycle(), "")
+
+    def test_update_conflict_notifies_once_and_dispatches_branch_owner(self):
+        self.behind()
+        actions = self.cycle(CONFLICT="1")
+        self.assertIn("pr update-branch 51 --rebase", actions)
+        self.assertIn("pr comment 51", actions)
+        self.assertIn("E1-test", actions)
+        self.assertNotIn("pr merge", actions)
+        self.assertEqual(self.cycle(), "")
+        self.pr.update(state="OPEN", headRefName="e1/TEST", statusCheckRollup=[])
+        issue = dict(number=42, labels={"in-progress"}, body="")
+        job = new_task(issue, "E1", "codex", "E2-test")
+        stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+
+    def test_known_conflict_never_merges(self):
+        self.pr["mergeable"] = "CONFLICTING"
+        actions = self.cycle()
+        self.assertIn("pr comment 51", actions)
+        self.assertNotIn("pr merge", actions)

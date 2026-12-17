@@ -48,7 +48,7 @@ class Policy(unittest.TestCase):
     def test_review(self):
         next_stage(self.job, "review", "E3")
         self.assertEqual((self.job["slot"], self.job["effort"]), ("E3", "high"))
-        pr = dict(commits=[dict(committedDate="1")], comments=[dict(createdAt="2", body="/changes E3-id")])
+        pr = dict(number=42, commits=[dict(committedDate="1")], comments=[dict(createdAt="2", body="/changes E3-id")])
         self.assertEqual(decision(pr, "E3-id"), "changes")
         pr["commits"][0]["committedDate"] = "3"
         self.assertIsNone(decision(pr, "E3-id"))

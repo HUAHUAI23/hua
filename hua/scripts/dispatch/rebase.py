@@ -1,0 +1,90 @@
+"""自动变基只延续已审查文件树的批准，签名及各项检查仍取自新 head。"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+from common import STATE, gh, read, run, save
+
+
+def record_path(pr):
+    return STATE / f"rebase-{pr['number']}.json"
+
+
+def review_since(pr, reviewer):
+    """变基及作者重签后的文件树必须等于已审查 head 与指定 main 的无冲突合并结果。"""
+    date = pr["commits"][-1]["committedDate"]
+    record = read(record_path(pr), {})
+    if record.get("reviewer") == reviewer and record.get("tree"):
+        head = pr["headRefOid"]
+        commit = gh("api", f"repos/{{owner}}/{{repo}}/git/commits/{head}")
+        if commit["tree"]["sha"] == record["tree"]:
+            return record["since"]
+    return date
+
+
+def needs_rebase(pr):
+    return read(record_path(pr), {}).get("failed") == pr["headRefOid"]
+
+
+def request_fix(pr, engineer):
+    number = pr["number"]
+    head = pr["headRefOid"]
+    message = (f"自动更新 main 失败（{head}）。请 {engineer} 在分支所属槽位变基到最新 "
+               "origin/main，解决冲突并签名推送。自动合并已暂停，等待新提交。")
+    run("gh", "pr", "comment", str(number), "--body", message)
+    save(record_path(pr), {"failed": head})
+    print(f"#{number} {message}")
+
+
+def ready(pr, reviewer, engineer):
+    """返回当前 head 是否可以合并。任何更新都必须等下一轮重新取检查结果。"""
+    since = review_since(pr, reviewer)
+    approved = False
+    for comment in pr["comments"]:
+        body = comment["body"]
+        if re.match(r"^/changes\s", body):
+            approved = False
+            since = max(since, comment["createdAt"])
+        elif re.match(rf"^/approve\s+{re.escape(reviewer)}(\s|$)", body) and comment["createdAt"] > since:
+            approved = True
+    if not approved or needs_rebase(pr):
+        return False
+
+    # 未启用严格分支保护时，落后的 PR 也可能显示 CLEAN 或 UNSTABLE。
+    head = pr["headRefOid"]
+    comparison = gh("api", f"repos/{{owner}}/{{repo}}/compare/main...{head}?per_page=1")
+    conflict = pr["mergeable"] == "CONFLICTING"
+    if not conflict and pr["mergeStateStatus"] != "BEHIND" and not comparison.get("behind_by"):
+        return comparison.get("behind_by") == 0 and comparison.get("status") == "ahead"
+
+    number = str(pr["number"])
+    if os.environ.get("DRY_RUN") == "1":
+        print(f"#{number} 需要更新 main")
+        return False
+    if conflict:
+        request_fix(pr, engineer)
+        return False
+    base = comparison["base_commit"]["sha"]
+    run("git", "fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "origin", base, head)
+    try:
+        tree = run("git", "merge-tree", "--write-tree", base, head)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        request_fix(pr, engineer)
+        return False
+    try:
+        run("gh", "pr", "update-branch", number, "--rebase")
+    except subprocess.CalledProcessError:
+        request_fix(pr, engineer)
+        return False
+    save(record_path(pr), dict(tree=tree, since=since, reviewer=reviewer))
+    print(f"已更新 #{number}，等待新提交的检查")
+    return False
+
+
+if __name__ == "__main__":
+    sys.exit(0 if ready(json.load(sys.stdin), *sys.argv[1:]) else 1)

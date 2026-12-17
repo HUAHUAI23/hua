@@ -12,6 +12,7 @@ import traceback
 from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, limits, new_task,
                     next_stage, priority, ready, retry)
+from rebase import needs_rebase
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
 HEALTH = STATE / "health.json"
@@ -139,7 +140,7 @@ def stage(job, issue, pr):
         return
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
-    if vote == "changes" or failed_checks(pr):
+    if vote == "changes" or failed_checks(pr) or needs_rebase(pr):
         slot = branch_slot(issue, pr["headRefName"], job)
         if not slot:
             return

@@ -3,6 +3,7 @@
 import re
 
 from common import POOLS, estimate
+from rebase import review_since
 
 LABELS = ("ready", "in-progress", "in-review", "blocked")
 EFFORTS = ("low", "medium", "high", "xhigh")
@@ -58,8 +59,9 @@ def next_stage(job, kind, slot):
 
 def decision(pr, reviewer):
     """批准与退回要比当前提交新。B0 的退回也需要处理。"""
+    since = review_since(pr, reviewer)
     for comment in reversed(pr["comments"]):
-        if comment["createdAt"] <= pr["commits"][-1]["committedDate"]:
+        if comment["createdAt"] <= since:
             break
         vote = re.match(r"^/(approve|changes)\s+(\S+)", comment["body"])
         if vote and (vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-"))):
