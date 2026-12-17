@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { dump } from 'js-yaml'
 import { readPrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 import { DesktopHostProcess } from '../src/host-process.ts'
 import { createPluginProfile } from '../src/project-manager.ts'
@@ -181,7 +182,14 @@ export function apply(ctx) {
     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
     manifest.dsh.profile.bundles.push(pluginName)
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
-    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
+    // Intel macOS runners can exceed Office Kit's 60 s limit. Use LibreOffice Kit's native
+    // 120 s budget only in the disposable unsigned CI profile.
+    const intelMacCI = runtime.platform === 'darwin' && runtime.arch === 'x64'
+      && environment.HUA_ROLE === 'CI' && environment.DSH_DESKTOP_UNSIGNED === '1'
+    writeFileSync(join(profile, 'cordis.patch.yml'), dump([
+      { id: 'webserver', config: { host: '127.0.0.1', port: 0 } },
+      ...(intelMacCI ? [{ id: 'office-kit', config: { timeoutMs: 120_000 } }] : []),
+    ]))
     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
     })])
@@ -208,7 +216,7 @@ export function apply(ctx) {
     console.log('desktop runtime: packaged Office skills listed and loaded')
     for (const { extension } of inputs) {
       const converted = await fetch(new URL(`/desktop-smoke-office/${extension}`, ready.url), {
-        headers: { cookie }, signal: AbortSignal.timeout(120_000),
+        headers: { cookie }, signal: AbortSignal.timeout(intelMacCI ? 180_000 : 120_000),
       })
       if (!converted.ok) throw new Error(`desktop runtime: ${extension} conversion failed: ${await converted.text()}`)
       const pdf = Buffer.from(await converted.arrayBuffer())
