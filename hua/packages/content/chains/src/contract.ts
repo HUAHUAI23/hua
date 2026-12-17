@@ -60,7 +60,7 @@ export interface Chains {
   cancel(runId: ChainRunId): ChainRun
   /**
    * @param runId - 已成功且允许直接应用的运行。
-   * @param selection - 整份候选或单个资产项。
+   * @param selection - 整份候选或单个资产项。同一运行的同项写入中再次确认报 HUA_CHAIN_WRITE_CONFLICT。
    * @param origin - Host 从已认证的上下文确定的发起人。
    * @returns 已提交的唯一回执，工作台候选和报告禁止直接应用。
    */

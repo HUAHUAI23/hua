@@ -10,7 +10,7 @@ import { ChainError } from './errors.ts'
 import { documentKinds, writeCandidate, type FakeChainTargets } from './fake-apply.ts'
 import type { ChainRegistry } from './registry.ts'
 import { newChainRunId, type ChainRequest, type ChainRunId, type ChainScope } from './requests.ts'
-import type { ApplyReceipt, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
+import type { ApplyReceipt, AssetCandidateId, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
 
 /** 所有权限均在 Host 侧注入。canAccess 同时检查域内资源和项目下的目标画布。 */
 export interface FakeChainsOptions {
@@ -25,6 +25,7 @@ interface Entry {
   readonly request: ChainRequest
   readonly playbookRunId: PlaybookRunId | undefined
   readonly controller: AbortController
+  readonly pending: Set<AssetCandidateId | null>
   run: ChainRun
   usage: CostEstimate
   outcome?: ChainOutcome
@@ -32,6 +33,10 @@ interface Entry {
 
 function indexKey(scope: ChainScope, key: string): string {
   return JSON.stringify([scope.kind, scope.id, key])
+}
+
+function itemKey(item: Selection | ApplyReceipt): AssetCandidateId | null {
+  return item.kind === 'asset' ? item.itemId : null
 }
 
 function workUnits(input: ChainRequest): number {
@@ -160,7 +165,7 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
       status: 'running', progress: { completed: 0, total },
     }
     const entry: Entry = {
-      request, playbookRunId, run, controller: new AbortController(),
+      request, playbookRunId, run, controller: new AbortController(), pending: new Set(),
       usage: { currency: quote.currency, amount: 0, metrics: {} },
     }
     runs.set(id, entry)
@@ -172,15 +177,20 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
   function apply(id: ChainRunId, selection: Selection, origin: TaskInitiator, playbookRunId?: PlaybookRunId): ApplyReceipt {
     const entry = lookup(id)
     if (entry.playbookRunId !== playbookRunId || entry.run.application === 'none') throw new ChainError('HUA_CHAIN_FORBIDDEN')
-    const { outcome } = entry
-    if (outcome?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-    const prior = outcome.receipts.find(receipt => selection.kind === 'asset'
-      ? receipt.kind === 'asset' && receipt.itemId === selection.itemId
-      : receipt.kind !== 'asset')
+    if (entry.outcome?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    const key = itemKey(selection)
+    const prior = entry.outcome.receipts.find(receipt => itemKey(receipt) === key)
     if (prior) return structuredClone(prior)
-    const receipt = writeCandidate(options.targets, id, entry.request, outcome.candidate, selection, origin)
-    entry.outcome = { ...outcome, receipts: [...outcome.receipts, structuredClone(receipt)] }
-    return receipt
+    if (entry.pending.has(key)) throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
+    entry.pending.add(key)
+    try {
+      const receipt = writeCandidate(options.targets, id, entry.request, entry.outcome.candidate, selection, origin)
+      // 目标提交后的同步通知可能已采纳另一项，须追加到最新回执列表。
+      entry.outcome = { ...entry.outcome, receipts: [...entry.outcome.receipts, structuredClone(receipt)] }
+      return receipt
+    } finally {
+      entry.pending.delete(key)
+    }
   }
 
   const chains: Chains = {

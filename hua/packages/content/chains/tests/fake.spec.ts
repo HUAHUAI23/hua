@@ -8,11 +8,11 @@ import { describe, onTestFinished } from 'vitest'
 import { chainsContract } from './contract.ts'
 
 describe('ctx.chains 内存服务', () => {
-  chainsContract(({ insertPlan, ...options }) => {
+  chainsContract(({ insertPlan, onDocumentCommit, ...options }) => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
     const targets = {
-      documents: createFakeDocuments(), storyAssets: createFakeStoryAssets(),
+      documents: createFakeDocuments({ emit: onDocumentCommit }), storyAssets: createFakeStoryAssets(),
       styleProfiles: createFakeStyleProfiles(), insertPlan,
     }
     const { chains, playbooks } = createFakeChains({ ...options, targets })

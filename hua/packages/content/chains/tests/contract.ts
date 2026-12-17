@@ -18,6 +18,7 @@ interface Setup {
   canAccess(scope: ChainScope, input?: ChainRequest): boolean
   quote(input: ChainRequest): CostEstimate | undefined
   approved(input: ChainRequest, estimate: CostEstimate): boolean
+  onDocumentCommit: () => void
   insertPlan: (canvasId: CanvasId, graph: PlanGraph) => InsertPlanResult
 }
 
@@ -86,6 +87,7 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     const policy = { allowed: true, approved: true, priced: true }
     const dispatch = vi.fn(execute)
     const getQuote = vi.fn(() => policy.priced ? quote : undefined)
+    const onDocumentCommit = vi.fn<() => void>()
     const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
       key, execute: dispatch, protocols: {
         en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' },
@@ -98,13 +100,13 @@ export function chainsContract(create: (setup: Setup) => Services): void {
       })),
     }))
     const services = create({
-      registry, insertPlan,
+      registry, insertPlan, onDocumentCommit,
       canAccess: (domain, input) => policy.allowed && domain.id === canvasId
         && (input?.chain !== 'shots_compile' || input.intent.canvasId === canvasId),
       quote: getQuote,
       approved: () => policy.approved,
     })
-    return { ...services, policy, getQuote, dispatch, insertPlan }
+    return { ...services, policy, getQuote, dispatch, insertPlan, onDocumentCommit }
   }
 
   it('列出七键，报价和查询均不派发，缺价与未获审批不占键', () => {
@@ -289,7 +291,21 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     expect(documents.read(result.documentId)).toMatchObject({ document: { kind: 'storyboard' }, basisRefs: [source] })
   })
 
-  it('资产每次只采纳一项，按项重放并返回 AST 实际分配的引用键', async () => {
+  it('文档提交通知同步重入只创建一份剧本，完成后重放原回执', async () => {
+    const { chains, documents, onDocumentCommit } = setup()
+    const id = await completed(chains, screenplay, script)
+    onDocumentCommit.mockImplementationOnce(() => { chains.apply(id, all, origin) })
+    const receipt = chains.apply(id, all, origin)
+    const docs = documents.list(scope)
+    expect(docs).toHaveLength(1)
+    expect(onDocumentCommit.mock.results).toMatchObject([{ type: 'throw', value: { code: 'HUA_CHAIN_WRITE_CONFLICT' } }])
+    expect(receipt).toMatchObject({ kind: 'document', documentId: docs[0]?.id, version: 1 })
+    expect(chains.apply(id, all, origin)).toEqual(receipt)
+    expect(chains.outcome(id)?.receipts).toEqual([receipt])
+    expect(documents.list(scope)).toEqual(docs)
+  })
+
+  async function extractedAssets() {
     const candidate: ChainCandidate = {
       chain: 'assets_extract', items: [
         { itemId, evidence: '小船', input: { type: 'prop', name: '小船', createOnly: true } },
@@ -301,6 +317,11 @@ export function chainsContract(create: (setup: Setup) => Services): void {
       ...base, chain: 'assets_extract', idempotencyKey: 'assets',
       intent: { script: { documentId: newDocumentId(), version: 1 }, assets: {} },
     }, candidate)
+    return { chains, storyAssets, id }
+  }
+
+  it('资产每次只采纳一项，按项重放并返回 AST 实际分配的引用键', async () => {
+    const { chains, storyAssets, id } = await extractedAssets()
     expect(() => chains.apply(id, all, origin)).toThrow('HUA_CHAIN_INVALID_INPUT')
     expect(() => chains.apply(id, { kind: 'asset', itemId: brandString<AssetCandidateId>('missing') }, origin)).toThrow('HUA_CHAIN_INVALID_INPUT')
     const one = chains.apply(id, { kind: 'asset', itemId }, origin)
@@ -311,6 +332,36 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     const two = chains.apply(id, { kind: 'asset', itemId: otherId }, origin)
     expect(storyAssets.list(scope)).toHaveLength(2)
     expect(chains.outcome(id)?.receipts).toEqual([one, two])
+  })
+
+  it('采纳资产期间同步采纳另一项，两份回执均保留且可重放', async () => {
+    const { chains, storyAssets, id } = await extractedAssets()
+    const first = { kind: 'asset', itemId } as const
+    const second = { kind: 'asset', itemId: otherId } as const
+    const upsert = storyAssets.upsert.bind(storyAssets)
+    const writes = vi.spyOn(storyAssets, 'upsert').mockImplementationOnce((...args) => {
+      const asset = upsert(...args)
+      expect(() => chains.apply(id, first, origin)).toThrow('HUA_CHAIN_WRITE_CONFLICT')
+      const nested = chains.apply(id, second, origin)
+      expect(chains.outcome(id)?.receipts).toEqual([nested])
+      return asset
+    })
+    const one = chains.apply(id, first, origin)
+    const two = chains.apply(id, second, origin)
+    expect(chains.outcome(id)?.receipts).toEqual([two, one])
+    expect(chains.apply(id, first, origin)).toEqual(one)
+    expect(writes).toHaveBeenCalledTimes(2)
+  })
+
+  it('目标明确拒绝后不留回执，消除冲突可重试同项', async () => {
+    const { chains, storyAssets, id } = await extractedAssets()
+    const existing = storyAssets.upsert(scope, { type: 'prop', name: '小船' }, origin)
+    const first = { kind: 'asset', itemId } as const
+    expect(() => chains.apply(id, first, origin)).toThrow('HUA_ASSET_CONFLICT')
+    expect(chains.outcome(id)?.receipts).toEqual([])
+    storyAssets.delete(existing.id)
+    const receipt = chains.apply(id, first, origin)
+    expect(chains.outcome(id)?.receipts).toEqual([receipt])
   })
 
   it('含阻塞项的计划可读且零写入，完整计划只插入一次', async () => {
