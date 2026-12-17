@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { act, fireEvent } from '@testing-library/react'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -255,4 +255,127 @@ it('expands conversation, pages older history to locate agent calls, and reports
     callId: 'call-99',
   })
   expect(failedSessionResult).toEqual({ ok: false, reason: 'session-failed' })
+})
+
+function SearchableFoldContainer({ hidden, onReveal, children, testId }: {
+  readonly hidden: boolean
+  readonly onReveal: () => void
+  readonly children: React.ReactNode
+  readonly testId: string
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (hidden) el.setAttribute('hidden', 'until-found')
+    else el.removeAttribute('hidden')
+  }, [hidden])
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.addEventListener('beforematch', onReveal)
+    return () => { el.removeEventListener('beforematch', onReveal) }
+  }, [onReveal])
+  return <div ref={ref} data-testid={testId}>{children}</div>
+}
+
+it('reveals nested hidden="until-found" turn and step containers before scrolling, and reports not-found when unrevealable', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const sourceSession = SessionId('sess-folded')
+  await runtime.sessions.add({ id: sourceSession, session: {} })
+
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas folded locate locale')
+
+  const canvasId = newCanvasId()
+  let locate: Parameters<NonNullable<CanvasPanelInjected['onLocateConversation']>>[0] | undefined
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(),
+    onLocateConversation: listener => { locate = listener; return vi.fn() },
+    onReset: () => vi.fn(),
+    saveView: vi.fn(async () => {}),
+    listCanvases: vi.fn(async () => ({
+      views: [{ canvasId, width: 360, mode: 'docked' as const }],
+      items: [{ id: canvasId, title: 'Folded Storyboard', sessionId: sourceSession, createdAt: 0, updatedAt: 0 }],
+    })),
+    createCanvas: async () => ({ id: canvasId }),
+    ensureMainSession: vi.fn(async () => ({ sessionId: sourceSession })),
+    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
+    openConversation: vi.fn(),
+  }
+
+  let scrolledWhileVisible = false
+  const scrollIntoView = vi.fn(function (this: HTMLElement) {
+    scrolledWhileVisible = this.closest('[hidden]') === null
+  })
+  const prevScrollDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView })
+  onTestFinished(() => {
+    if (prevScrollDesc) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', prevScrollDesc)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  })
+
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
+    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.slots.register({
+    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+  }, CanvasHome)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, function FoldedConversation() {
+    const [turnOpen, setTurnOpen] = useState(false)
+    const [groupOpen, setGroupOpen] = useState(false)
+    // Mirror ChatGroupSeat's reset while outer turn remains hidden.
+    useEffect(() => {
+      if (!turnOpen) setGroupOpen(false)
+    }, [turnOpen])
+    return (
+      <div>
+        <SearchableFoldContainer hidden={!turnOpen} onReveal={() => { setTurnOpen(true) }} testId="outer-turn">
+          <SearchableFoldContainer hidden={!groupOpen} onReveal={() => { setGroupOpen(true) }} testId="inner-group">
+            <div data-chat-call-id="call-folded-1">Folded tool row</div>
+          </SearchableFoldContainer>
+        </SearchableFoldContainer>
+        <div ref={el => { el?.setAttribute('hidden', 'until-found') }} data-testid="stuck-container">
+          <div data-chat-call-id="call-stuck-hidden">Stuck hidden row</div>
+        </div>
+      </div>
+    )
+  })
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
+
+  const view = runtime.renderRoot()
+  fireEvent.click(await view.findByText('Folded Storyboard'))
+  await view.findByTestId('outer-turn')
+
+  expect(view.getByTestId('outer-turn').getAttribute('hidden')).toBe('until-found')
+  expect(view.getByTestId('inner-group').getAttribute('hidden')).toBe('until-found')
+
+  const foldedResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: sourceSession,
+    callId: 'call-folded-1',
+  })
+  expect(foldedResult).toEqual({ ok: true })
+  expect(view.getByTestId('outer-turn').hasAttribute('hidden')).toBe(false)
+  expect(view.getByTestId('inner-group').hasAttribute('hidden')).toBe(false)
+  expect(scrolledWhileVisible).toBe(true)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(view.getByText('Folded tool row').getAttribute('data-conversation-located')).toBe('true')
+
+  const stuckResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: sourceSession,
+    callId: 'call-stuck-hidden',
+  })
+  expect(stuckResult).toEqual({ ok: false, reason: 'not-found' })
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(view.getByText('Stuck hidden row').getAttribute('data-conversation-located')).toBeNull()
 })

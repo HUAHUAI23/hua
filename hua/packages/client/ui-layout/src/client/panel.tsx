@@ -52,6 +52,119 @@ function escapeCssAttr(value: string): string {
 }
 
 const MAX_HISTORY_LOAD_PAGES = 50
+const REVEAL_TIMEOUT_MS = 600
+const REVEAL_STEP_WAIT_MS = 120
+
+function isHiddenDetailsAncestor(details: HTMLDetailsElement, target: HTMLElement): boolean {
+  if (details.open) return false
+  const summary = details.querySelector(':scope > summary')
+  return !(summary instanceof HTMLElement && summary.contains(target))
+}
+
+function collectAncestorsToRoot(root: HTMLElement, target: HTMLElement): HTMLElement[] {
+  const chain: HTMLElement[] = []
+  let current: HTMLElement | null = target
+  while (current) {
+    chain.push(current)
+    if (current === root) break
+    current = current.parentElement
+  }
+  chain.reverse()
+  return chain
+}
+
+function isElementVisible(root: HTMLElement, element: HTMLElement): boolean {
+  if (!element.isConnected || !root.contains(element)) return false
+  const chain = collectAncestorsToRoot(root, element)
+  for (const node of chain) {
+    if (node.hasAttribute('hidden')) return false
+    if (node instanceof HTMLDetailsElement && isHiddenDetailsAncestor(node, element)) return false
+    if (typeof getComputedStyle === 'function') {
+      const style = getComputedStyle(node)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+        return false
+      }
+    }
+  }
+  if (typeof element.checkVisibility === 'function') {
+    return element.checkVisibility({ checkVisibilityCSS: true })
+  }
+  return true
+}
+
+function waitForRevealChange(target: HTMLElement, root: HTMLElement, timeoutMs: number): Promise<void> {
+  return new Promise(resolve => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      observer?.disconnect()
+      clearTimeout(timer)
+      resolve()
+    }
+    const observer = typeof MutationObserver === 'function'
+      ? new MutationObserver(() => {
+        if (!target.hasAttribute('hidden')) finish()
+      })
+      : null
+    observer?.observe(root, { attributes: true, attributeFilter: ['hidden', 'open', 'style', 'class'], subtree: true, childList: true })
+    const timer = setTimeout(finish, timeoutMs)
+  })
+}
+
+async function revealConversationMessage(
+  getRoot: () => HTMLElement | null,
+  target: ConversationLocateTarget,
+  initial: HTMLElement,
+  isMounted: () => boolean,
+  timeoutMs = REVEAL_TIMEOUT_MS,
+): Promise<HTMLElement | null> {
+  const deadline = Date.now() + timeoutMs
+  let element: HTMLElement = initial
+
+  while (isMounted()) {
+    const root = getRoot()
+    if (!root) return null
+    if (!element.isConnected || !root.contains(element)) {
+      const refreshed = findConversationMessage(root, target)
+      if (!refreshed) return null
+      element = refreshed
+    }
+    if (isElementVisible(root, element)) return element
+
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return null
+
+    const chain = collectAncestorsToRoot(root, element)
+    let revealedNode: HTMLElement | null = null
+    let openedDetails = false
+
+    for (const node of chain) {
+      if (node instanceof HTMLDetailsElement && isHiddenDetailsAncestor(node, element)) {
+        node.open = true
+        openedDetails = true
+      }
+      if (node.getAttribute('hidden') === 'until-found') {
+        node.dispatchEvent(new Event('beforematch', { bubbles: false, cancelable: false }))
+        revealedNode = node
+        // Reveal one hidden="until-found" layer at a time from outer to inner so outer turn
+        // expansion commits before inner step-group disclosure state is toggled.
+        break
+      }
+    }
+
+    if (revealedNode) {
+      await waitForRevealChange(revealedNode, root, Math.min(REVEAL_STEP_WAIT_MS, remaining))
+      continue
+    }
+    if (openedDetails) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(20, remaining)))
+      continue
+    }
+    return isElementVisible(root, element) ? element : null
+  }
+  return null
+}
 
 function findConversationMessage(root: ParentNode, target: ConversationLocateTarget): HTMLElement | null {
   const selectors: string[] = []
@@ -327,13 +440,13 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
         }
       }
       if (!element) return { ok: false, reason: 'not-found' }
-      const details = element.closest('details')
-      if (details && !details.open) details.open = true
-      if (typeof element.scrollIntoView === 'function') {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const visibleElement = await revealConversationMessage(() => conversationRef.current, target, element, isMounted)
+      if (!visibleElement || !isMounted()) return { ok: false, reason: 'not-found' }
+      if (typeof visibleElement.scrollIntoView === 'function') {
+        visibleElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
-      element.setAttribute('data-conversation-located', 'true')
-      setTimeout(() => { element.removeAttribute('data-conversation-located') }, 2000)
+      visibleElement.setAttribute('data-conversation-located', 'true')
+      setTimeout(() => { visibleElement.removeAttribute('data-conversation-located') }, 2000)
       return { ok: true }
     })
   }, [actions, canvas.id, canvas.sessionId, save])
