@@ -156,7 +156,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
   return <section className={css.card} data-call-id={callId}>
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       {agent}</header>
-    {added ? meta.nodes.map(node => row(node.id, node.title, t('textNode')))
+    {added ? meta.nodes.map(node => row(node.id, node.title, t(node.type === 'text' ? 'textNode' : node.type)))
       : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => t(field)).join(' · '))}
     {failure}
     <Undo canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />

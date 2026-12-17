@@ -20,7 +20,7 @@ export function CanvasAddedCard(props: Props): ReactNode {
     <p>{props.t('card.nodeCount')}: {presentation.nodes.length}</p>
     <ul>{presentation.nodes.map(node => <li key={node.id}>
       <span>{node.title}</span>
-      <div><small>{props.t('card.text')} · {node.id}</small></div>
+      <div><small>{props.t(node.type === 'text' ? 'card.text' : 'card.image')} · {node.id}</small></div>
       <p>{node.summary}</p>
     </li>)}</ul>
   </section>
