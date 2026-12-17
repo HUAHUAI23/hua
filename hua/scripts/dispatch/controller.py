@@ -12,7 +12,7 @@ import traceback
 
 from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
-                    next_stage, priority, ready, retry)
+                    next_reviewer, next_stage, priority, ready, retry)
 from rebase import behind_main, compare_main, needs_rebase
 from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
@@ -218,7 +218,7 @@ def stage(job, issue, pr):
         set_label(issue, "in-review")
     else:
         previous = job.get("rebase_head") if job["kind"] == "fix" else None
-        next_stage(job, "review", job["reviewer"].split("-")[0], rebase_head=previous)
+        next_stage(job, "review", None, rebase_head=previous)
         set_label(issue, "in-review")
 
 
@@ -339,7 +339,7 @@ def cycle(only=None):
     for j in tasks:
         if j["state"] == "running" and j["pool"]:
             config[j["pool"]] -= 1
-    free = [s for s in roster if s not in busy and idle(s)]
+    free = [s for s in roster if s not in busy and idle(s, alert)]
     if only and not tasks and len(free) < 2:
         print(f"#{only} 等待两个空闲槽位，当前空闲 {free}")
         return
@@ -368,30 +368,40 @@ def cycle(only=None):
                 save(HEALTH, health)
             return pool
 
-    def launch(job, pool):
-        slot = job["slot"]
+    def launch(job, pool, slot):
         free.remove(slot)
-        if not idle(slot):
+        if not idle(slot, alert):
             print(f"{slot} 已被占用，推迟 #{job['number']}")
             return
-        job.update(pool=pool)
-        if job["kind"] != "review":
+        review = job["kind"] == "review"
+        if job["slot"] != slot:
+            job["sid"] = None
+        job.update(pool=pool, slot=slot)
+        if not review:
             job["original"] = pool
         config[pool] -= 1
-        set_label(issues[job["number"]], "in-review" if job["kind"] == "review" else "in-progress")
-        start(job, roster[slot])
+        set_label(issues[job["number"]], "in-review" if review else "in-progress")
+        start(job, job["reviewer"] if review else roster[slot])
 
-    for job in tasks:
-        if job["number"] not in issues or job["state"] != "queued" or job["slot"] not in free or job.get("after", 0) > now:
-            continue
+    # 先给必须回原槽位的续做和修复分配目录，再派可移动的审查。
+    queued = (j for j in tasks if j["number"] in issues and j["state"] == "queued" and j.get("after", 0) <= now)
+    for job in sorted(queued, key=lambda j: j["kind"] == "review"):
         review = job["kind"] == "review"
-        if not review and job["reviewer"].startswith(job["slot"] + "-"):
+        slot = job["slot"]
+        if review:
+            if not free:
+                continue
+            if not job.get("sid") or slot not in free:
+                slot = next((s for s in free if s != job["author"]), free[0])
+        elif slot not in free:
+            continue
+        elif job["reviewer"].startswith(slot + "-"):
             if len(roster) < 2:
                 continue
-            job["reviewer"] = next(name for s, name in roster.items() if s != job["slot"])
+            job["reviewer"] = next(name for s, name in roster.items() if s != slot)
         pool = choose(job["pool"], review, job["original"] if review else None)
         if pool:
-            launch(job, pool)
+            launch(job, pool, slot)
     known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}
     for issue in sorted(issues.values(), key=priority):
         if not free or len(roster) < 2:
@@ -406,12 +416,14 @@ def cycle(only=None):
             continue
         pool = choose(label(issue, "pool/", "any"), "block:B5" in issue["labels"])
         if pool:
-            reviewer = next(roster[s] for s in [*free, *roster] if s != slot)
+            cursor = STATE / "last-reviewer.json"
+            reviewer = next_reviewer(roster, slot, read(cursor))
             job = new_task(issue, slot, pool, reviewer)
             if branch:
                 job["branch"] = branch
             store(job)
-            launch(job, pool)
+            save(cursor, reviewer)
+            launch(job, pool, slot)
 
 
 def maintenance(only=None):

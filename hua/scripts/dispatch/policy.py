@@ -42,6 +42,13 @@ def ready(issue, merged):
             and all(merged(n) for n in dependencies(issue["body"])))
 
 
+def next_reviewer(roster, author, previous):
+    """按登记顺序从上次署名的下一位开始，跳过作者。"""
+    names = list(roster.values())
+    offset = names.index(previous) + 1 if previous in names else 0
+    return next(name for name in names[offset:] + names[:offset] if name != roster[author])
+
+
 def new_task(issue, slot, pool, reviewer):
     effort = label(issue, "effort/", "high")
     if effort not in EFFORTS:

@@ -152,7 +152,7 @@ esac
               patch("controller.monitor", return_value=dict(code=1, sid="interrupted")),
               patch("controller.store"), patch("controller.set_label")):
             reconcile(job, issue, {"codex": {}}, 1)
-        self.assertEqual((job["kind"], job["slot"], job["effort"]), ("review", "E2", "low"))
+        self.assertEqual((job["kind"], job["slot"], job["effort"]), ("review", None, "low"))
         self.pr["comments"].append(dict(body="/changes E2-test", createdAt="4"))
         stage(job, issue, self.pr)
         self.assertEqual((job["kind"], job["slot"], job["effort"]), ("fix", "E1", "high"))
@@ -257,8 +257,12 @@ esac
                            mergeStateStatus="CLEAN")
             reconcile(job, issue, {"codex": {}}, 3)
         self.assertEqual((job["state"], job["kind"], job["slot"], job["effort"]),
-                         ("queued", "review", "E2", "low"))
-        prompt = command(dict(job, id="E2-test", pool="aiproxy"))[-1]
+                         ("queued", "review", None, "low"))
+        with self.assertRaises(PermissionError):
+            command(dict(job, slot="P1", pool="aiproxy"))
+        prompt = command(dict(job, slot="E3", id=job["reviewer"], pool="aiproxy"))[-1]
+        self.assertIn("/approve E2-test", prompt)
+        self.assertIn("engineer-env.sh E3", prompt)
         self.assertIn("已批准的 abc 和变基后的 def", prompt)
         self.assertIn("无需完整复审", prompt)
         self.assertEqual(self.cycle(), "")

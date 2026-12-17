@@ -12,6 +12,8 @@ from common import HERE, ROOT, STATE, TASKS, read, run, save
 from policy import timeout_reason
 
 SESSION = "hua-dispatch"
+PROC = Path("/proc")
+STALE_SECONDS = 6 * 3600
 COLUMNS = ("key", "number", "kind", "slot", "pool", "effort", "attempt", "start", "end",
            "code", "error", "tokens", "sid")
 
@@ -36,16 +38,26 @@ def slots():
     return result
 
 
-def idle(slot):
+def idle(slot, alert):
+    """仅检查没有运行中或人工接管任务的目录，保留所有占用进程。"""
     directory = ROOT / slot / "hua"
-    # 手动派活和残留的构建进程没有调度记录，按工作目录判断占用。
-    for p in Path("/proc").glob("[0-9]*"):
+    occupied = False
+    uptime = time.clock_gettime(time.CLOCK_BOOTTIME)
+    ticks = os.sysconf("SC_CLK_TCK")
+    for p in PROC.glob("[0-9]*"):
         try:
-            if (p / "cwd").readlink().is_relative_to(directory):
-                return False
+            if not (p / "cwd").readlink().is_relative_to(directory):
+                continue
+            occupied = True
+            # stat 第 2 字段的进程名可含空格和右括号，第 22 字段是启动时钟滴答数。
+            started = int((p / "stat").read_bytes().rsplit(b")", 1)[1].split()[19])
         except (PermissionError, FileNotFoundError, ProcessLookupError):
             continue
-    return not run("git", "status", "--porcelain", cwd=directory)
+        age = uptime - started / ticks
+        if age > STALE_SECONDS:
+            alert(f"stale@{slot}/{p.name}/{started}",
+                  f"{slot} 发现未登记进程 PID {p.name}，已运行 {age / 3600:.1f} 小时，请核查")
+    return not occupied and not run("git", "--no-optional-locks", "status", "--porcelain", cwd=directory)
 
 
 def start(job, name):

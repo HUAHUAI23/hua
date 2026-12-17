@@ -13,12 +13,14 @@ from common import HERE, TASKS, read, save
 
 def command(job):
     pool, effort, sid = job["pool"], job["effort"], job.get("sid")
-    kind = "resume" if sid else job["kind"]
-    if not sid and job.get("rebase_head"):
+    kind = "resume" if sid and job["kind"] != "review" else job["kind"]
+    if kind != "resume" and job.get("rebase_head"):
         kind = "confirm" if kind == "review" else "rebase"
     template = (HERE / "prompts" / f"{kind}.txt").read_text()
+    if job["kind"] == "review" and not job["slot"].startswith("E"):
+        raise PermissionError(f"禁止在 {job['slot']} 启动审查")
     prompt = template.format(**job)
-    if not sid and job.get("reason"):
+    if kind != "resume" and job.get("reason"):
         prompt += "\n" + job["reason"]
     if pool == "agy":
         return ["agy", "-p", prompt, "--model", f"gemini-4-neon-{effort}",
