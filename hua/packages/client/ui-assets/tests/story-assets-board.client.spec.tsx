@@ -620,7 +620,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     await waitFor(() => {
       expect(view.getByTestId('hua-asset-card-char_alice')).toBeTruthy()
     })
-    const scopeSelect = view.getByLabelText<HTMLSelectElement>(en.scopeLabel)
+    const scopeSelect = within(view.container).getByLabelText<HTMLSelectElement>(en.scopeLabel)
     expect(scopeSelect.value).toBe(canvasA1Id)
     expect(view.queryByTestId('hua-asset-card-prop_solo')).toBeNull()
 
@@ -722,7 +722,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
       await queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all })
     })
     await waitFor(() => {
-      expect(view.getByLabelText<HTMLSelectElement>(en.scopeLabel).value).toBe(canvasBId)
+      expect(within(view.container).getByLabelText<HTMLSelectElement>(en.scopeLabel).value).toBe(canvasBId)
     })
 
     // Validation and @ref preview in the open modal still use locked scope A, not B.
