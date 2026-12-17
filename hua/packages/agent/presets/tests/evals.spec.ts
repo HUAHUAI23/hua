@@ -1,8 +1,11 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import * as canvas from '@hua/canvas-yjs'
+import * as db from '@hua/db'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { assert, expect, it } from 'vitest'
 import { recordings, type Recording } from '../../../../evals/recordings.ts'
@@ -146,4 +149,63 @@ it.each(['restore', 'pending'] as const)('counts prior authorizations at %s befo
   expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_POLICY_BUDGET_EXCEEDED')
   expect(create).not.toHaveBeenCalled()
   expect(attachJob).not.toHaveBeenCalled()
+})
+
+it('keeps the Agent image on the canvas after a failed regeneration and Host restart', async () => {
+  const { ctx, home, open, create } = await host({ sessionBudget: { USD: 1, CNY: 0 } })
+  const agent = await open('writeback')
+  const { id } = ctx.canvas.create({ title: '猫' })
+  ctx.canvas.bindSession(id, agent.session.id)
+  const { created } = ctx.canvas.apply(id, [
+    { op: 'add_node', tempId: 'image', node: {
+      nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: openAIImageSpec.key,
+      params: { quality: 'high', size: '1024x1024' },
+    } },
+  ], { author: 'person', clientId: 'eval' })
+  const nodeId = created.image
+  assert.isDefined(nodeId)
+  const path = join(home, 'cat.png')
+  await writeFile(path, Buffer.from(png, 'base64'))
+  const { id: mediaId } = await ctx.mediaStore.importFile(path, { purpose: 'upload' })
+  const recording = recordings(nodeId, '', mediaId).approved
+  const adapter = new Playback({ ...recording, replies: [...recording.replies, ...recording.replies] })
+  const dispose = ctx.llm.registerAdapter([route.provider], adapter)
+  agent.ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
+
+  const submit = async () => {
+    const { events } = await replay(agent, adapter)
+    const result = create.mock.results.at(-1)
+    assert(result?.type === 'return')
+    const task = result.value
+    expect(events.findLast(event => event.type === 'tool/result')?.data.meta).toMatchObject({ taskId: task.id, nodeId })
+    expect(ctx.flows.nodeState(id, nodeId)).toMatchObject({ genTaskId: task.id, status: 'running' })
+    return task
+  }
+  const first = await submit()
+  ctx.emit('hua/task/settled', {
+    ...first, status: 'succeeded', resources: [{ role: 'output', slot: 'image', ordinal: 0, mediaId }],
+  })
+  const version = { taskId: first.id, mediaIds: [mediaId] }
+  const checkVersion = (host: Context) => {
+    expect(host.canvas.read(id).nodes.find(node => node.id === nodeId)?.data).toMatchObject({
+      mediaView: { versions: [version] },
+    })
+  }
+  checkVersion(ctx)
+  const second = await submit()
+  dispose()
+  expect(create).toHaveBeenCalledTimes(2)
+  ctx.emit('hua/task/settled', { ...second, status: 'failed' })
+  expect(ctx.flows.nodeState(id, nodeId)).toMatchObject({ status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED' })
+  checkVersion(ctx)
+
+  await ctx.fiber.dispose()
+  const restarted = new Context()
+  try {
+    await restarted.plugin(db, { path: join(home, 'hua.db') })
+    await restarted.plugin(canvas)
+    checkVersion(restarted)
+  } finally {
+    await restarted.fiber.dispose()
+  }
 })

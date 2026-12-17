@@ -43,7 +43,13 @@ function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
 type TaskInput = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
 type PlannedInput = TaskInput | ((signal: AbortSignal) => Promise<TaskInput>)
 
-function taskInputFor(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId): PlannedInput {
+/**
+ * @param ctx - Host model and connection services.
+ * @param snapshot - Canvas state used for pricing or submission.
+ * @param nodeId - Generation target.
+ * @returns The draft and billing source, deferred for video continuation.
+ */
+export function resolveNodeTaskInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId): PlannedInput {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
@@ -110,7 +116,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   function submit(run: FlowRunView, nodeId: NodeId, initial?: PlannedInput): void {
     let input: PlannedInput
     try {
-      input = initial ?? taskInputFor(ctx, ctx.canvas.read(run.canvasId), nodeId)
+      input = initial ?? resolveNodeTaskInput(ctx, ctx.canvas.read(run.canvasId), nodeId)
     } catch (error) {
       finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
       return
@@ -220,7 +226,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       if (origin.author === 'plan') throw new FlowError('HUA_FLOW_TARGET_INVALID')
       if ('nodeId' in target) {
         const { nodeId } = target
-        const input = taskInputFor(ctx, snapshot, nodeId)
+        const input = resolveNodeTaskInput(ctx, snapshot, nodeId)
         const id = store.start(canvasId, origin, target)
         submit(store.status(id), nodeId, input)
         if (typeof input === 'function') publish(id)

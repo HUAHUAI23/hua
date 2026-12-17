@@ -20,6 +20,7 @@
     "@deepseek-ai/dsh-llm": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
+    "@hua/db": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
     "@hua/ids": "workspace:~"
   },
@@ -31,6 +32,7 @@
     "@hua/contracts": "workspace:~",
     "@hua/connections": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
+    "@hua/flows": "workspace:~",
     "@hua/generation": "workspace:~"
   }
 }

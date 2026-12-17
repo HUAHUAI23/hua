@@ -34,6 +34,7 @@
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/facts": "workspace:~",
+    "@hua/flows": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
