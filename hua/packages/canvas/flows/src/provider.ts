@@ -119,11 +119,14 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       finish(run, nodeId, 'cancelled')
       return
     }
-    if (typeof input !== 'function') return createTask(run, nodeId, input, !!initial)
+    if (typeof input !== 'function') {
+      createTask(run, nodeId, input, !!initial)
+      return
+    }
     const key = `${run.id}:${nodeId}`
     const controller = new AbortController()
     deriving.set(key, controller)
-    void input(controller.signal).then(ready => complete(ready), () => complete()).catch(error => {
+    void input(controller.signal).then(complete, () => { complete() }).catch((error: unknown) => {
       ctx.logger.error('Failed to commit continuation state', run.id, nodeId, error)
     })
 

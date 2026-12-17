@@ -40,7 +40,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
   ctx.provide('connections', { resolveSource: () => 'byok' })
   const capabilities = { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true }
   ctx.provide('generation', { spec: () => ({ kind, capabilities }) })
-  const derive = vi.fn()
+  const derive = vi.fn<(...args: Parameters<typeof ctx.mediaDerive.derive>) => Promise<{ bytes: Buffer }>>()
   const importStream = vi.fn()
   ctx.provide('mediaDerive', { derive })
   ctx.provide('mediaStore', { importStream })
@@ -544,7 +544,7 @@ function shots() {
 it('derives and imports each predecessor’s tail before submitting the next of three shots', async () => {
   const { ctx, canvasId, id, create, runGroup, submitted, succeed, derive, importStream } = await shots()
   const frames = [newMediaObjectId(), newMediaObjectId()]
-  const pngs = [Buffer.from('tail A'), Buffer.from('tail B')]
+  const pngs = [Buffer.from('tail A'), Buffer.from('tail B')] as const
   const imported: Uint8Array[] = []
   derive.mockResolvedValueOnce({ bytes: pngs[0] }).mockResolvedValueOnce({ bytes: pngs[1] })
   importStream.mockImplementation(async (stream: ReadableStream<Uint8Array>) => {
@@ -556,11 +556,18 @@ it('derives and imports each predecessor’s tail before submitting the next of 
   expect(submitted()).toEqual(['A'])
   expect(derive).not.toHaveBeenCalled()
   const first = succeed('A')
-  await vi.waitFor(() => expect(submitted()).toEqual(['A', 'B']))
+  await vi.waitFor(() => {
+    expect(submitted()).toEqual(['A', 'B'])
+  })
   const second = succeed('B')
-  await vi.waitFor(() => expect(submitted()).toEqual(['A', 'B', 'C']))
+  await vi.waitFor(() => {
+    expect(submitted()).toEqual(['A', 'B', 'C'])
+  })
   const third = succeed('C')
-  expect(derive.mock.calls).toEqual([first, second].map(mediaId => [mediaId, { kind: 'tail_frame' }, expect.any(AbortSignal)]))
+  expect(derive.mock.calls).toEqual([
+    [first, { kind: 'tail_frame' }, expect.any(AbortSignal)],
+    [second, { kind: 'tail_frame' }, expect.any(AbortSignal)],
+  ])
   expect(imported).toEqual(pngs)
   expect(importStream).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ purpose: 'derived', mimeHint: 'image/png' }))
   expect(create.mock.calls.map(([request]) => request.draft.media)).toEqual([
@@ -582,7 +589,9 @@ it('continues a selected video in a batch and follows the first latest video aft
   importStream.mockResolvedValue({ id: image })
   ctx.flows.selectOutput(canvasId, nodeId, { taskId, index: 1 }, origin)
   const run = ctx.flows.run(canvasId, { nodeId: id('B') }, origin)
-  await vi.waitFor(() => expect(ctx.flows.status(run.id).nodes[0]?.genTaskId).toBeDefined())
+  await vi.waitFor(() => {
+    expect(ctx.flows.status(run.id).nodes[0]?.genTaskId).toBeDefined()
+  })
   ctx.flows.selectOutput(canvasId, nodeId, null, origin)
   await expect(flows.resolveNodeMediaInputs(ctx, ctx.canvas.read(canvasId), id('B'))).resolves.toEqual([
     { kind: 'image', role: 'first_frame', mediaObjectId: image },
@@ -615,13 +624,15 @@ it.each(['derive', 'import'] as const)('fails a continuation on %s error and ski
   }
   const run = runGroup()
   succeed('A')
-  await vi.waitFor(() => expect(ctx.flows.status(run.id)).toMatchObject({
-    status: 'failed', nodes: [
-      { status: 'succeeded' },
-      { status: 'failed', errorCode: 'HUA_FLOW_TAIL_FRAME_FAILED' },
-      { status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
-    ],
-  }))
+  await vi.waitFor(() => {
+    expect(ctx.flows.status(run.id)).toMatchObject({
+      status: 'failed', nodes: [
+        { status: 'succeeded' },
+        { status: 'failed', errorCode: 'HUA_FLOW_TAIL_FRAME_FAILED' },
+        { status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
+      ],
+    })
+  })
   expect(submitted()).toEqual(['A'])
   expect(JSON.stringify(events)).not.toContain(error.message)
 })
@@ -634,7 +645,7 @@ it('cancels a pending tail frame and ignores a late result before task creation'
   succeed('A')
   expect(derive).toHaveBeenCalledOnce()
   await ctx.flows.cancel(run.id)
-  expect(derive.mock.calls[0]?.[2].aborted).toBe(true)
+  expect(derive.mock.calls[0]?.[2]?.aborted).toBe(true)
   tail.resolve({ bytes: Buffer.from('late') })
   await tail.promise
   expect(ctx.flows.status(run.id).status).toBe('cancelled')
