@@ -15,6 +15,7 @@ import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
 import { GenerationError, HuaGenerationService, RetryableSubmissionRejection } from '@hua/generation'
+import { openAIImageSpec } from '@hua/generation-openai-images'
 import { volcengineSeedreamProSpec } from '@hua/model-catalog'
 import {
   ProviderCallerError,
@@ -82,6 +83,89 @@ describe('@hua/gen-tasks', () => {
     if (initiator.author !== 'agent') throw new Error('Expected an agent')
     return { draft: { model }, origin: { ...origin, initiator }, source: 'byok' as const, idempotencyKey: 'agent' }
   }
+
+  it.each(['unchanged', 'default quality', 'price', 'source', 'missing digest'])(
+    'checks queued Agent approval after restart with %s', async change => {
+      const { deps, service: base } = await fixture()
+      base.dispose()
+      const generation = new HuaGenerationService()
+      const unregister = generation.models.register(openAIImageSpec)
+      const draft = { model: openAIImageSpec.key, params: { prompt: 'sky' } }
+      const validated = generation.validate(draft)
+      const estimate = generation.estimate(validated)
+      expect(validated.parsedConfig.quality).toBe('medium')
+      expect(estimate).toMatchObject({ amount: 0.042, currency: 'USD' })
+      const approvalDigest = genTasksPlugin.taskApprovalDigest(draft, validated, estimate, 'byok')
+      const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({ status: 'running', providerTaskId: 'accepted' })
+      const dependencies: GenTaskDependencies = {
+        ...deps, submit,
+        validate: input => generation.validate(input),
+        estimate: task => generation.estimate(task),
+        selectConnection: ({ source }) => ({ ...binding, source }),
+      }
+      const before = new GenTasksService(dependencies)
+      const { id } = before.create({ ...agentInput('owner'), draft, approvalDigest })
+      before.dispose()
+      expect(submit).not.toHaveBeenCalled()
+      expect(before.get(id)).toMatchObject({ status: 'queued', estimate })
+      unregister()
+      generation.models.register({
+        ...openAIImageSpec,
+        ...(change === 'default quality' && {
+          paramsSchema: openAIImageSpec.paramsSchema.transform(params => ({ ...params, quality: 'high' })),
+        }),
+        ...(change === 'price' && {
+          pricingProfile: { currency: 'USD', estimate: () => ({ ...estimate, amount: 0.2 }) },
+        }),
+      })
+      if (change === 'default quality') expect(generation.estimate(generation.validate(draft)).amount).toBe(0.167)
+      if (change === 'source') deps.database.transaction(db => {
+        db.run("UPDATE gen_tasks SET connection_source='cloud' WHERE id=?", [id])
+      })
+      if (change === 'missing digest') deps.database.transaction(db => {
+        db.run('UPDATE gen_tasks SET approval_digest=NULL WHERE id=?', [id])
+      })
+      const recovered = new GenTasksService(dependencies)
+      try {
+        if (change === 'unchanged') {
+          await vi.waitFor(() => { expect(recovered.get(id)?.status).toBe('running') })
+          expect(submit).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ parsedConfig: validated.parsedConfig }), expect.objectContaining({ source: 'byok' }),
+          )
+        } else {
+          await vi.waitFor(() => {
+            expect(recovered.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_APPROVAL_REQUIRED' })
+          })
+          expect(() => recovered.retry(id)).toThrow('HUA_TASK_APPROVAL_REQUIRED')
+          expect(submit).not.toHaveBeenCalled()
+        }
+      } finally { recovered.dispose() }
+    },
+  )
+
+  it('rejects a different approval at creation and stops a price change during route resolution', async () => {
+    const { deps, service: base } = await fixture()
+    base.dispose()
+    const submit = vi.fn(deps.submit)
+    const estimate = vi.fn(deps.estimate)
+    const service = new GenTasksService({
+      ...deps, submit, estimate,
+      resolveRoute: (...args) => {
+        estimate.mockReturnValue({ amount: 2, currency: 'USD', metrics: {} })
+        return deps.resolveRoute(...args)
+      },
+    })
+    try {
+      const input = agentInput('owner')
+      const task = deps.validate(input.draft)
+      const wrongSource = genTasksPlugin.taskApprovalDigest(input.draft, task, estimate(task), 'cloud')
+      expect(() => service.create({ ...input, approvalDigest: wrongSource })).toThrow('HUA_TASK_APPROVAL_REQUIRED')
+      expect(service.list()).toHaveLength(0)
+      const { id } = service.create(input)
+      await vi.waitFor(() => { expect(service.get(id)?.errorCode).toBe('HUA_TASK_APPROVAL_REQUIRED') })
+      expect(submit).not.toHaveBeenCalled()
+    } finally { service.dispose() }
+  })
 
   function withJobs(deps: GenTaskDependencies) {
     const jobs: JobHooks[] = []

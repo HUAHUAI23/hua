@@ -3321,6 +3321,9 @@ importers:
       '@deepseek-ai/dsh-jobs-local':
         specifier: workspace:~
         version: link:../../../../packages/jobs/jobs-local
+      '@hua/generation-openai-images':
+        specifier: workspace:~
+        version: link:../generation-openai-images
       '@hua/model-catalog':
         specifier: workspace:~
         version: link:../../model-catalog/model-catalog
