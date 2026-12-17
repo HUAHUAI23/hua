@@ -314,7 +314,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     }])
     ctx.provide('generation', {
       spec: () => ({ kind, capabilities: spec.capabilities }),
-      models: { list: requested => requested === kind ? [spec] : [], get: () => spec },
+      models: { list: (requested?: typeof kind) => requested === kind ? [spec] : [], get: () => spec },
     })
     const create = vi.fn((request: GenTaskCreateInput): GenTask => ({
       ...request, id: newGenTaskId(), model: spec.key, status: 'queued', statusVersion: 1, attempt: 0, config: {},
