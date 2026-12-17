@@ -53,6 +53,50 @@ it('reports duplicate shot numbers, missing predecessors and cycles', () => {
     .toEqual([{ code: 'missing_predecessor', shotIndex: 0, value: 'sh_missing' }])
 })
 
+it.each([
+  ['continues', ''],
+  ['continues', 's01'],
+  ['predecessor', 'sh_123456789'],
+  ['接续', 'shot_a001'],
+])('reports an unreadable %s value "%s" without creating an edge', (key, value) => {
+  const result = parseShotText(`#shot 1 [sh_a001]\n---\nA.\n#shot 2\n${key}: ${value}\n---\nB.`)
+  expect(result.shots[1]).not.toHaveProperty('predecessor')
+  expect(result.diagnostics).toEqual([{ code: 'invalid_predecessor', shotIndex: 1, value }])
+})
+
+it('reports a reference to a later shot in text order even when its number is smaller', () => {
+  const result = parseShotText('#shot 2\ncontinues: sh_a001\n---\nB.\n#shot 1 [sh_a001]\n---\nA.')
+  expect(result.diagnostics).toEqual([{ code: 'forward_predecessor', shotIndex: 0, value: 'sh_a001' }])
+})
+
+it('reports a self-loop and a repeated shot ID with different shot numbers', () => {
+  const result = parseShotText('#shot 1 [sh_a001]\n接续：sh_a001\n---\nA.\n#shot 2 [sh_a001]\n---\nB.')
+  expect(result.diagnostics).toEqual([
+    { code: 'predecessor_cycle', shotIndex: 0 },
+    { code: 'duplicate_shot_id', shotIndex: 1, value: 'sh_a001' },
+  ])
+})
+
+it('reads default durations and Chinese settings with a bracketed predecessor', () => {
+  const result = parseShotText(`#shot 1 [sh_a001]
+duration: default
+---
+A.
+#shot 2
+时长：默认
+接续：[sh_a001]｜保持姿势
+首帧：侧脸
+---
+她转身。`)
+  expect(result).toEqual({
+    shots: [
+      { index: 1, shotId: 'sh_a001', duration: { kind: 'default' }, body: 'A.' },
+      { index: 2, duration: { kind: 'default' }, predecessor: 'sh_a001', firstFrame: '侧脸', body: '她转身。' },
+    ],
+    diagnostics: [],
+  })
+})
+
 it('keeps invalid durations diagnosable and produces identical output for identical text', () => {
   const text = '#shot 1 [sh_a001]\nduration: someday\n---\nA.'
   expect(parseShotText(text).diagnostics).toEqual([{ code: 'invalid_duration', shotIndex: 0, value: 'someday' }])

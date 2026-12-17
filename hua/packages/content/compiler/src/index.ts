@@ -11,7 +11,7 @@ export interface CompiledShotText {
   shotId?: string
   /** Duration setting, when present. */
   duration?: ShotDuration
-  /** Earlier shot identity named by the continuation setting. */
+  /** Parsed continuation target, retained even when diagnostics flag its order or existence. */
   predecessor?: string
   /** Main video prompt text. */
   body: string
@@ -20,7 +20,14 @@ export interface CompiledShotText {
 /** Stable diagnostic produced while reading storyboard text. */
 export interface ShotTextDiagnostic {
   /** Machine-readable diagnostic code. */
-  code: 'duplicate_shot_number' | 'duplicate_shot_id' | 'missing_predecessor' | 'predecessor_cycle' | 'invalid_duration'
+  code:
+    | 'duplicate_shot_number'
+    | 'duplicate_shot_id'
+    | 'invalid_duration'
+    | 'invalid_predecessor'
+    | 'missing_predecessor'
+    | 'forward_predecessor'
+    | 'predecessor_cycle'
   /** Index of the affected shot in the returned list. */
   shotIndex: number
   /** Relevant predecessor or setting value, when applicable. */
@@ -75,6 +82,7 @@ const parseBlocks = (text: string, diagnostics: ShotTextDiagnostic[]): CompiledS
       } else if (predecessorKeys.has(key)) {
         const predecessor = predecessorValue.exec(value)
         if (predecessor?.[1]) current.shot.predecessor = predecessor[1].toLowerCase()
+        else diagnostics.push({ code: 'invalid_predecessor', shotIndex: shots.length, value })
       } else if (key === 'first_frame' || key === 'keyframe' || key === '首帧' || key === '关键帧') {
         if (!firstFrame && value) current.shot.firstFrame = value
       }
@@ -165,8 +173,13 @@ export const parseShotText = (text: string): ShotTextResult => {
     }
     for (const index of path) visited.add(index)
   }
-  for (const shotIndex of [...cycleReported].sort((left, right) => left - right)) {
-    diagnostics.push({ code: 'predecessor_cycle', shotIndex })
+  for (const [shotIndex, shot] of shots.entries()) {
+    const target = predecessors.get(shotIndex)
+    if (cycleReported.has(shotIndex)) {
+      diagnostics.push({ code: 'predecessor_cycle', shotIndex })
+    } else if (target !== undefined && target > shotIndex && shot.predecessor) {
+      diagnostics.push({ code: 'forward_predecessor', shotIndex, value: shot.predecessor })
+    }
   }
   diagnostics.sort((left, right) => left.shotIndex - right.shotIndex || (left.code < right.code ? -1 : left.code > right.code ? 1 : 0))
   return { shots, diagnostics }
