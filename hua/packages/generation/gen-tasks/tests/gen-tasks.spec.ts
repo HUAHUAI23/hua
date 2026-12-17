@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
@@ -518,7 +518,8 @@ describe('@hua/gen-tasks', () => {
       .mockRejectedValueOnce(new GenerationError('transient', 'HUA_GEN_PROVIDER_RETRYABLE'))
       .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote', retryAfterMs: 30 })
       .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
-    const { service, id, jobs, submit, media, selectConnection, resolveRoute } = await remote({ poll })
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const { service, id, jobs, submit, media, selectConnection, resolveRoute } = await remote({ poll }, { callFinished })
     poll.mockResolvedValueOnce({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ mediaObjectId: media.id }] })
     expect(service.get(id)).toMatchObject({ status: 'running', nextPollAt: 1010 })
     for (const [advance, nextPollAt] of [[10, 1030], [20, 1060], [30, 1080]] as const) {
@@ -539,6 +540,43 @@ describe('@hua/gen-tasks', () => {
       expect(context).toMatchObject({ providerTaskId: 'remote', source: 'byok', connectionId, submissionToken: '1' })
     }
     expect(vi.getTimerCount()).toBe(0)
+    expect(callFinished.mock.calls.map(([event]) => [event.operation, event.outcome, event.costRef])).toEqual([
+      ['start', 'succeeded', undefined],
+      ['poll', 'unknown', undefined],
+      ['poll', 'succeeded', undefined],
+      ['poll', 'succeeded', undefined],
+      ['poll', 'succeeded', 1],
+    ])
+  })
+
+  it('records a permanent submission error as a failed call without a cost estimate', async () => {
+    const submit = vi.fn<GenTaskDependencies['submit']>()
+      .mockRejectedValue(new GenerationError('Unsupported generation', 'HUA_GEN_UNSUPPORTED'))
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const { service, id } = await remote({}, { submit, callFinished })
+    onTestFinished(() => { service.dispose() })
+    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_GEN_UNSUPPORTED' })
+    expect(callFinished).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      taskId: id, operation: 'start', outcome: 'failed',
+    }))
+    expect(callFinished.mock.calls[0]?.[0]).not.toHaveProperty('costRef')
+  })
+
+  it.each([
+    ['permanent error', () => Promise.reject(new GenerationError('Rejected poll', 'HUA_GEN_PROVIDER_FAILED'))],
+    ['mismatched successful response', async (): Promise<ProviderPoll> => ({
+      status: 'succeeded', providerTaskId: 'another-task', outputs: [], usage: { images: 9 },
+    })],
+  ] as const)('records a poll with a %s as failed without a cost estimate', async (_case, poll) => {
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const { service, id } = await remote({ poll }, { callFinished })
+    onTestFinished(() => { service.dispose() })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_GEN_PROVIDER_FAILED', providerTaskId: 'remote' })
+    expect(callFinished.mock.calls.map(([event]) => [event.operation, event.outcome, event.metric, event.quantity, event.costRef])).toEqual([
+      ['start', 'succeeded', 'call', 1, undefined],
+      ['poll', 'failed', 'call', 1, undefined],
+    ])
   })
 
   it('switches on a confirmed unaccepted response and pins poll and cancel to the accepted connection', async () => {
@@ -767,17 +805,22 @@ describe('@hua/gen-tasks', () => {
   })
 
   it('stops a local video poll without resolving another route when the caller lacks cancel', async () => {
-    const pending = Promise.withResolvers<ProviderPoll>()
-    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockReturnValue(pending.promise)
-    const { service, id, resolveRoute, jobs, env } = await remote({ poll })
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>((_task, { signal }) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+    }))
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const { service, id, resolveRoute, jobs, env } = await remote({ poll }, { callFinished })
     await vi.advanceTimersByTimeAsync(10)
     await service.cancel(id)
     await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'killed' })
     expect(poll.mock.calls[0]?.[1].signal?.aborted).toBe(true)
     expect(resolveRoute).toHaveBeenCalledTimes(2)
-    pending.resolve({ status: 'running', providerTaskId: 'remote' })
     await vi.advanceTimersByTimeAsync(100)
     expect(poll).toHaveBeenCalledOnce()
+    expect(callFinished.mock.calls.map(([event]) => [event.operation, event.outcome, event.costRef])).toEqual([
+      ['start', 'succeeded', undefined],
+      ['poll', 'cancelled', undefined],
+    ])
     const cancelled = service.get(id)
     expect(cancelled).toMatchObject({
       status: 'cancelled', providerTaskId: 'remote', errorCode: 'HUA_TASK_CANCELLED',

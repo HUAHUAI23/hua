@@ -636,7 +636,7 @@ export class GenTasksService implements GenTasks {
           start = await this.dependencies.submit(validated, route)
           this.#recordCall(submitting, attempt, 'start', startedAt, 'succeeded', start.usage, start.status === 'succeeded')
         } catch (error) {
-          this.#recordCall(submitting, attempt, 'start', startedAt, error instanceof RetryableSubmissionRejection ? 'failed' : 'unknown')
+          this.#recordCall(submitting, attempt, 'start', startedAt, providerCallFailureOutcome(error, signal))
           throw error
         }
       } catch (error) {
@@ -815,10 +815,14 @@ export class GenTasksService implements GenTasks {
         if (!caller.poll) throw new GenerationError('Polling unsupported', 'HUA_GEN_UNSUPPORTED')
         const startedAt = this.#now()
         try {
-          poll = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
+          const response = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
+          if (response.providerTaskId !== providerTaskId) {
+            throw new GenerationError('Poll response returned a different provider task ID', 'HUA_GEN_PROVIDER_FAILED')
+          }
+          poll = response
           this.#recordCall(task, attempt, 'poll', startedAt, poll.status === 'failed' ? 'failed' : 'succeeded', poll.usage, poll.status === 'succeeded')
         } catch (error) {
-          this.#recordCall(task, attempt, 'poll', startedAt, 'unknown')
+          this.#recordCall(task, attempt, 'poll', startedAt, providerCallFailureOutcome(error, signal))
           throw error
         }
       } catch (error) {
@@ -837,10 +841,6 @@ export class GenTasksService implements GenTasks {
       if (this.#active.get(id) !== attempt) return
       if (this.#now() >= task.deadlineAt) {
         this.#expire(id)
-        return
-      }
-      if (poll && poll.providerTaskId !== providerTaskId) {
-        this.#transition(task, 'failed', { errorCode: 'HUA_GEN_PROVIDER_FAILED' })
         return
       }
       if (poll?.status === 'succeeded') {
@@ -1197,6 +1197,10 @@ function safeError(error: unknown): string { return error instanceof HarnessErro
 function isPermanentGenerationError(error: unknown): error is GenerationError | ProviderCallerError {
   return (error instanceof GenerationError || error instanceof ProviderCallerError)
     && error.code !== 'HUA_GEN_PROVIDER_RETRYABLE'
+}
+function providerCallFailureOutcome(error: unknown, signal: AbortSignal): 'failed' | 'cancelled' | 'unknown' {
+  if (error instanceof RetryableSubmissionRejection || isPermanentGenerationError(error)) return 'failed'
+  return signal.aborted ? 'cancelled' : 'unknown'
 }
 function isSettled(status: GenTaskStatus): boolean { return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'unknown' }
 
