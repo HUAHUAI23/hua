@@ -137,9 +137,11 @@ export async function saveMedia(
     ...input.mediaType.startsWith('audio/') ? { maxDurationMs: config.maxAudioDurationMs } : {},
   })
   const name = cleanName(input.name)
-  ctx.huaDb.transaction(db => ctx.mediaStore.ref(object.id, {
-    kind: 'chat_attachment', id: String(object.id), role: 'media',
-  }, db))
+  ctx.huaDb.transaction(db => {
+    ctx.mediaStore.ref(object.id, {
+      kind: 'chat_attachment', id: String(object.id), role: 'media',
+    }, db)
+  })
   return {
     mediaId: MediaObjectIdSchema.parse(object.id), mediaType: object.mime as MediaAttachmentRef['mediaType'],
     bytes: object.bytes, name,

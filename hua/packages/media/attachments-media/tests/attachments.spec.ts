@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { buildSessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as SqlitePersistence from '@deepseek-ai/dsh-session-persistence-sqlite'
@@ -16,6 +16,12 @@ import * as Media from '@hua/media-store'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import MediaAttachmentStore, { type Config } from '../src/index.ts'
+
+function expectTextContaining(block: ContentBlock | undefined, expected: string): void {
+  expect(block?.type).toBe('text')
+  if (block?.type !== 'text') throw new Error('Expected a text content block')
+  expect(block.text).toContain(expected)
+}
 
 async function fixture(config: Partial<Config> = {}, initialVersion: 'current' | 'v1' = 'current') {
   const home = await mkdtemp(join(tmpdir(), 'hua-attachments-'))
@@ -98,8 +104,8 @@ it('stores video, audio, text, Markdown, and PDF under stable media IDs and proj
   const videoBlocks = await ctx.mediaAttachments.toModelInput(video, ['text', 'image'])
   expect(derive).toHaveBeenCalledWith(video.mediaId, { kind: 'frames', timesMs: [0, 9_999] }, undefined)
   expect(videoBlocks.map(block => block.type)).toEqual(['text', 'image', 'image'])
-  expect(videoBlocks[0]).toMatchObject({ type: 'text', text: expect.stringContaining('10000 ms') })
-  expect(videoBlocks[0]).toMatchObject({ type: 'text', text: expect.stringContaining('0, 9999 ms') })
+  expectTextContaining(videoBlocks[0], '10000 ms')
+  expectTextContaining(videoBlocks[0], '0, 9999 ms')
   const controller = new AbortController()
   const saving = vi.spyOn(ctx.attachments, 'saveImages')
   const pending = ctx.mediaAttachments.toModelInput(video, ['image'], controller.signal)
@@ -107,19 +113,14 @@ it('stores video, audio, text, Markdown, and PDF under stable media IDs and proj
   await expect(pending).rejects.toBe(controller.signal.reason)
   expect(saving).not.toHaveBeenCalled()
   const unsupportedVideo = await ctx.mediaAttachments.toModelInput(video, ['text'])
-  expect(unsupportedVideo).toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('no video frames were sent') })])
-  expect(await ctx.mediaAttachments.toModelInput(audio, ['text']))
-    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('voice.wav') })])
-  expect(await ctx.mediaAttachments.toModelInput(markdown, ['text']))
-    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('truncated at the 2-token budget') })])
-  expect(await ctx.mediaAttachments.toModelInput(text, ['text']))
-    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('plain te') })])
-  expect(await ctx.mediaAttachments.toModelInput(pdf, ['text']))
-    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('PDF text extraction is unavailable') })])
+  expectTextContaining(unsupportedVideo[0], 'no video frames were sent')
+  expectTextContaining((await ctx.mediaAttachments.toModelInput(audio, ['text']))[0], 'voice.wav')
+  expectTextContaining((await ctx.mediaAttachments.toModelInput(markdown, ['text']))[0], 'truncated at the 2-token budget')
+  expectTextContaining((await ctx.mediaAttachments.toModelInput(text, ['text']))[0], 'plain te')
+  expectTextContaining((await ctx.mediaAttachments.toModelInput(pdf, ['text']))[0], 'PDF text extraction is unavailable')
   const image = await ctx.attachments.saveImage(input)
   expect(await ctx.mediaAttachments.toModelInput(image, ['text', 'image'])).toEqual([{ type: 'image', attachment: image }])
-  expect(await ctx.mediaAttachments.toModelInput(image, ['text']))
-    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('image input is not supported') })])
+  expectTextContaining((await ctx.mediaAttachments.toModelInput(image, ['text']))[0], 'image input is not supported')
 })
 
 it('rejects oversized attachments and overlong audio and video before publication', async () => {
