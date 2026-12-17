@@ -90,7 +90,27 @@ def status_body(now, plan, milestones, issues):
     return "\n".join(lines)
 
 
-def overview(now, plan, milestones, issues, pools):
+def latest_packages():
+    try:
+        runs = gh(
+            "api",
+            "repos/{owner}/{repo}/actions/workflows/hua-desktop-packages.yml/runs"
+            "?branch=main&status=success&per_page=1",
+        ).get("workflow_runs") or []
+        if not runs:
+            return None
+        run_info = runs[0]
+        artifacts = gh(
+            "api",
+            f"repos/{{owner}}/{{repo}}/actions/runs/{run_info['id']}/artifacts",
+        ).get("artifacts") or []
+    except (subprocess.SubprocessError, ValueError, KeyError, OSError):
+        return None
+    names = [a["name"] for a in artifacts if not a.get("expired")]
+    return {"url": run_info["html_url"], "artifacts": names}
+
+
+def overview(now, plan, milestones, issues, pools, packages=None):
     beijing = now.astimezone(BEIJING)
     lines = ["## 🎯 hua 工程总览", "", f"> 更新于 {beijing:%m-%d %H:%M}（北京时间）", "",
              f"### 整体进度：{plan['overall']}", "",
@@ -98,7 +118,9 @@ def overview(now, plan, milestones, issues, pools):
     summary = [f"整体{plan['overall']}"]
     for key, info, m, done, total in progress_rows(plan, milestones):
         progress, count = "未拆分", "—"
-        if total:
+        if info.get("phase") == "spec":
+            progress = info.get("note") or "规格阶段"
+        elif total:
             filled = round(10 * done / total)
             bar = "█" * filled + "░" * (10 - filled)
             progress, count = f"`{bar}` {done / total:.0%}", f"{done} / {total}"
@@ -107,6 +129,11 @@ def overview(now, plan, milestones, issues, pools):
                 summary.append(f"{key} {name} {done / total:.0%}（预计 {info['eta'].removeprefix('约 ')}）")
         due = m["due_on"][5:10] if m["due_on"] else "未设置"
         lines.append(f"| **{key}** {info['name']} | {progress} | {count} | {due} | {info['eta']} |")
+
+    for title, key in (("本期重点", "highlights"), ("风险", "risks")):
+        items = plan.get(key)
+        if items:
+            lines += ["", f"### {title}"] + [f"- {item}" for item in items]
 
     counts = Counter()
     decisions = []
@@ -125,6 +152,23 @@ def overview(now, plan, milestones, issues, pools):
               f"排队待派 **{counts['ready']}** · 卡住 **{counts['blocked']}**",
               f"- 工程师并发：{concurrency}", "", "### 需要你做的"]
     lines += decisions or ["- 暂无待拍板事项"]
+
+    downloads = plan.get("downloads") or {}
+    download_lines = []
+    note, url = downloads.get("note"), downloads.get("url")
+    if note and url:
+        download_lines.append(f"- {note}（[查看全部构建]({url})）")
+    elif note:
+        download_lines.append(f"- {note}")
+    elif url:
+        download_lines.append(f"- [查看全部构建]({url})")
+    if packages:
+        names = "、".join(f"`{name}`" for name in packages.get("artifacts") or [])
+        suffix = f" · 制品：{names}" if names else ""
+        download_lines.append(f"- 最近成功构建：[运行记录]({packages['url']}){suffix}")
+    if download_lines:
+        lines += ["", "### 测试安装包"] + download_lines
+
     lines += ["", "### 怎么看", "- **里程碑** 视图列出各阶段的任务和状态",
               "- **派活看板** 显示待派 → 开发中 → 审查中 → 完成",
               "- [时间线](https://github.com/users/HUAHUAI23/projects/1/views/4) 显示各任务的计划起止日期",
@@ -222,7 +266,8 @@ if __name__ == "__main__":
             publish_status(now, plan["status"], body)
     else:
         pools = limits((STATE / "pools.conf").read_text())
-        summary, body = overview(now, plan, milestones, issues, pools)
+        packages = latest_packages() if plan.get("downloads") else None
+        summary, body = overview(now, plan, milestones, issues, pools, packages=packages)
         if not args.project:
             body = report(now.date(), body, issues)
         if args.preview:
