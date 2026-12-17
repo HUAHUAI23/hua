@@ -12,6 +12,7 @@
     { "path": "packages/agent/policy" },
     { "path": "packages/agent/presets" },
     { "path": "packages/agent/prompt-presets" },
+    { "path": "packages/agent/tool-flows" },
     { "path": "packages/agent/tool-generate" },
     { "path": "packages/agent/tool-assets" },
     { "path": "packages/agent/agent-wake" },
