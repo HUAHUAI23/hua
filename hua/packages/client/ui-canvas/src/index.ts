@@ -8,6 +8,7 @@ import {
   ModelKeySchema,
   NodeIdSchema,
   NodePatchSchema,
+  SelectedOutputSchema,
   type GenTaskStatus,
   type NodePatch,
 } from '@hua/contracts'
@@ -36,6 +37,7 @@ import type {
   RunCanvasGroupRequest,
   RunCanvasNodeRequest,
   RunImage,
+  SelectCanvasOutputRequest,
   UngroupCanvasNodeRequest,
   UpdateCanvasNodeRequest,
   ValidateModelParamsRequest,
@@ -335,6 +337,19 @@ export class CanvasImages extends TypertRemoteService {
     const flows = this.ctx.get('flows')
     if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
     await flows.cancel(runId)
+  }
+
+  /** Select a specific output version or pass null to follow the latest successful version. */
+  @Remote('selectOutput')
+  selectOutput(request: SelectCanvasOutputRequest): void {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    this.ctx.canvas.get(canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const selected = SelectedOutputSchema.nullable().parse(request.selected)
+    const flows = this.ctx.get('flows')
+    if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    flows.selectOutput(canvasId, nodeId, selected, origin)
   }
 
   /** Return the latest flow run state for each node and flow_group currently in the canvas. */

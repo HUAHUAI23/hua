@@ -114,14 +114,14 @@ export class HuaToolRegistry extends Service {
   }
 }
 
-/** Optional Host policy for one call. M1 installs no provider. */
+/** Scoped Host policy for one call. */
 export interface HuaSpendPolicy {
   /**
    * @param exec - Current invocation, including caller and cancellation.
    * @param estimate - Estimated cost of the validated arguments.
-   * @returns True only when this invocation is approved.
+   * @returns True for one approval, false for refusal, or a distinct budget denial.
    */
-  approve(exec: ToolExecution, estimate: CostEstimate): Promise<boolean>
+  approve(exec: ToolExecution, estimate: CostEstimate): Promise<boolean | 'budget-exceeded'>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -161,6 +161,12 @@ export function apply(ctx: Context): void {
       if (policy !== ctx.get('huaSpendPolicy')) return denied
       const allowed = await policy.approve(exec, cost)
       exec.signal.throwIfAborted()
+      if (allowed === 'budget-exceeded') {
+        return {
+          kind: 'deny', reason: 'Session budget exceeded. Do not retry automatically.',
+          info: { name: 'HuaSpendError', code: 'HUA_POLICY_BUDGET_EXCEEDED' },
+        }
+      }
       if (!allowed) return denied
     } catch (error) {
       if (error instanceof ToolArgsError) throw error

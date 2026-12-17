@@ -29,7 +29,6 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-account', '@hua/ui-account'],
     ['hua-ui-hello', '@hua/ui-hello'],
     ['hua-canvas-yjs', '@hua/canvas-yjs'],
-    ['hua-facts', '@hua/facts'],
     ['hua-ui-layout-host', '@hua/ui-layout-host'],
     ['hua-ui-layout', '@hua/ui-layout'],
     ['hua-ui-canvas', '@hua/ui-canvas'],
@@ -39,11 +38,8 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-documents', '@hua/ui-documents'],
     ['hua-ui-brand', '@hua/ui-brand'],
     ['hua-prompt-presets', '@hua/prompt-presets'],
-    ['hua-agent-kit', '@hua/agent-kit'],
     ['hua-documents', '@hua/documents'],
     ['hua-knowledge', '@hua/knowledge'],
-    ['hua-tool-canvas', '@hua/tool-canvas'],
-    ['hua-tool-media', '@hua/tool-media'],
     ['hua-generation', '@hua/generation'],
     ['hua-model-catalog', '@hua/model-catalog'],
     ['hua-connections', '@hua/connections'],
@@ -53,10 +49,8 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-generation-route', '@hua/generation-route'],
     ['hua-gen-tasks', '@hua/gen-tasks'],
     ['hua-usage', '@hua/usage'],
-    ['hua-agent-wake', '@hua/agent-wake'],
-    ['hua-tool-generate', '@hua/tool-generate'],
-    ['hua-tool-assets', '@hua/tool-assets'],
     ['hua-flows', '@hua/flows'],
+    ['hua-preset-general', '@hua/preset-general'],
   ])
 
   const context = new Context()
@@ -89,13 +83,18 @@ it('composes and mounts the generation services from the Hua base profile', asyn
 })
 
 it('mounts document tools inside hua-general only', () => {
-  const entries = composeEntries([loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH)])
+  const base = fileURLToPath(new URL('../../../bundle/base/cordis.patch.yml', import.meta.url))
+  const entries = composeEntries([
+    loadOverlayPatches('base', base),
+    loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH),
+  ])
   expect(entries.some(entry => entry.name === '@hua/tool-documents')).toBe(false)
-  const preset = entries.find(entry => entry.id === 'preset-hua-general')
-  expect(preset).toMatchObject({
-    name: '@deepseek-ai/dsh-agent-preset',
-    config: { id: 'hua-general' },
-  })
+  expect(entries.find(entry => entry.id === 'agent-preset-registry')).toHaveProperty('config.default', 'hua-general')
+  expect(entries.filter(entry => entry.name === '@hua/preset-general')).toHaveLength(1)
+  for (const entry of entries.filter(entry => entry.name === '@deepseek-ai/dsh-agent-preset')) {
+    expect(entry).not.toHaveProperty('config.id', 'hua-general')
+  }
+  const preset = entries.find(entry => entry.id === 'hua-preset-general')
   expect(preset).toHaveProperty('config.plugins', expect.arrayContaining([
     expect.objectContaining({ name: '@hua/tool-documents' }),
   ]))
