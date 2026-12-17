@@ -63,6 +63,8 @@ import {
   type DocumentAgentSyncRequest,
   type DocumentAgentSyncResult,
   type DocumentCanvasSummary,
+  type DocumentClientUpdatePayload,
+  type DocumentNavigateTarget,
   type DocumentsActions,
   type RestoreDocumentVersionVariables,
   type SaveDocumentVariables,
@@ -139,8 +141,10 @@ export {
   type DocumentAgentSyncRequest,
   type DocumentAgentSyncResult,
   type DocumentCanvasSummary,
+  type DocumentClientUpdatePayload,
   type DocumentConflictState,
   type DocumentEditorLabels,
+  type DocumentNavigateTarget,
   type DocumentPlateEditorProps,
   type DocumentsActions,
   type DocumentsLocaleKey,
@@ -171,6 +175,18 @@ declare module '@deepseek-ai/cordis' {
      * @returns Promise resolving to whether a conversation surface handled the sync request.
      */
     'hua/documents/request-agent-sync'(request: DocumentAgentSyncRequest): Promise<DocumentAgentSyncResult> | undefined
+    /**
+     * Open the Documents main panel focused on a specific document.
+     * @mode emit
+     * @param target - Target document identifier and optional workspace scope.
+     */
+    'hua/documents/navigate'(target: DocumentNavigateTarget): void
+    /**
+     * Notify client subscribers that a document was saved or restored in the editor.
+     * @mode emit
+     * @param payload - Updated document id and new version number.
+     */
+    'hua/documents/client-updated'(payload: DocumentClientUpdatePayload): void
   }
 }
 
@@ -222,18 +238,45 @@ function registerDocuments(ctx: Context): void {
     void queryClient.invalidateQueries({ queryKey: documentsKeys.all })
   })
 
+  let queuedNavigate: DocumentNavigateTarget | undefined
+  let navigateListener: ((target: DocumentNavigateTarget) => void) | undefined
+  ctx.on('hua/documents/navigate', target => {
+    if (navigateListener) navigateListener(target)
+    else queuedNavigate = target
+    ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
+  })
+
   const actions: DocumentsActions = {
     listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
     listDocuments: (scope, filter) => ctx.remote.documents.list(scope, filter).then(unwrap),
     readDocument: (id, options) => ctx.remote.documents.read(id, options).then(unwrap),
     createDocument: (scope, input) => ctx.remote.documents.create(scope, input).then(unwrap),
-    saveDocument: (id, content, options) => ctx.remote.documents.save(id, content, options).then(unwrap),
+    saveDocument: async (id, content, options) => {
+      const saved = await ctx.remote.documents.save(id, content, options).then(unwrap)
+      ctx.emit('hua/documents/client-updated', { documentId: saved.documentId, version: saved.version })
+      return saved
+    },
     history: (id) => ctx.remote.documents.history(id).then(unwrap),
-    restoreVersion: (id, version, options) => ctx.remote.documents.restoreVersion(id, version, options).then(unwrap),
+    restoreVersion: async (id, version, options) => {
+      const restored = await ctx.remote.documents.restoreVersion(id, version, options).then(unwrap)
+      ctx.emit('hua/documents/client-updated', { documentId: restored.documentId, version: restored.version })
+      return restored
+    },
     staleness: (id) => ctx.remote.documents.staleness(id).then(unwrap),
     requestAgentSync: async (request) => {
       const handled = await ctx.bail('hua/documents/request-agent-sync', request)
       return handled ?? { handled: false }
+    },
+    onNavigate: (listener) => {
+      navigateListener = listener
+      if (queuedNavigate) {
+        const target = queuedNavigate
+        queuedNavigate = undefined
+        listener(target)
+      }
+      return () => {
+        if (navigateListener === listener) navigateListener = undefined
+      }
     },
   }
 

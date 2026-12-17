@@ -194,12 +194,14 @@ function Inspector({
 
 /** Keep the preview drafts stable while the locale changes. */
 export function Preview({
+  uploadOnly = false,
   canvasId,
   images,
   close,
   t,
   onOpenMedia,
 }: {
+  uploadOnly?: boolean
   images: Images
   canvasId: CanvasId
   close: () => void
@@ -215,15 +217,15 @@ export function Preview({
   useEffect(() => {
     let disposed = false
     let service: PreviewHost | undefined
-    void images.models().then(models => {
+    void (uploadOnly ? Promise.resolve([]) : images.models()).then(models => {
       if (disposed) return
       service = new PreviewHost(canvasId, setNodes, models, images)
       setHost(service)
-      select(service.add('image_generation', currentT.current('image')))
-      setUnavailable(!models.length)
+      select(uploadOnly ? service.add('local_upload', currentT.current('upload')) : service.add('image_generation', currentT.current('image')))
+      setUnavailable(!uploadOnly && !models.length)
     }).catch(() => { if (!disposed) setUnavailable(true) })
     return () => { disposed = true; service?.dispose() }
-  }, [canvasId, images])
+  }, [canvasId, images, uploadOnly])
   const types = useMemo(() => ({ preview: ({ data: { value, status }, selected: active }: Pick<NodeProps<PreviewNode>, 'data' | 'selected'>) => {
     const media = host && previewMedia(value, host)
     return <article className={css.card} data-selected={active}>
@@ -262,9 +264,11 @@ export function Preview({
   </header></section>
   return <section className={css.preview}>
     <header><strong>{t('temporary')}</strong>
+      {!uploadOnly && <>
       <button onClick={() => { select(host.add('image_generation', t('image'))) }}>{t('image')}</button>
       <button onClick={() => { select(host.add('text', t('title'))) }}>{t('add')}</button>
       <button onClick={() => { select(host.add('local_upload', t('upload'))) }}>{t('upload')}</button>
+      </>}
       {unavailable && <p role="alert">{t('noModel')}</p>}
       <button onClick={close}>{t('close')}</button>
     </header>

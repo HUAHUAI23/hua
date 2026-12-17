@@ -22,6 +22,40 @@ describe('@hua/canvas-yjs', () => {
     for (const entry of databases.splice(0)) entry.cleanup()
   })
 
+  it('adds an image at the requested position under the connected person origin', async () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const context = Object.assign(new Context(), { huaDb: database.database })
+    contexts.push(context)
+    apply(context, config)
+    const { id } = context.canvas.create({ title: 'Images' })
+    const signal = new AbortController().signal
+    const invocation: RemoteInvocation = {
+      request: { namespace: 'canvas', method: 'edit', args: {} }, service: 'canvasRemote', signal,
+      peer: { id: 'peer' as PeerId, ctx: context, principal: { kind: 'owner' }, interactions: 'answer', signal, dispose: async () => {} },
+      uplinkWindow: { maxBytes: 256, frameOverheadBytes: 54 },
+      uplink: () => (async function* () {})(),
+    }
+    const remote = new CanvasRemoteController(context.extend({ invocation }), config)
+    const result = remote.edit({ canvasId: id }, { op: 'add_image', title: 'Image', model: 'test', x: -12, y: 60 })
+    const nodes = context.canvas.read(id).nodes
+    expect(result).toEqual({ seq: 1, nodeId: nodes[0]?.id })
+    expect(nodes).toMatchObject([{ data: { nodeType: 'image_generation', model: 'test', prompt: '' },
+      frame: { position: { x: -12, y: 60 } } }])
+    expect((await context.canvasYjs.nextDelta(id, 0, signal))?.origin).toEqual({ author: 'person', clientId: 'peer' })
+    const undo = { op: 'undo_add_image', seq: 1 } as const
+    const peer = invocation.peer
+    Object.assign(invocation, { peer: { ...peer, id: 'other', signal: new AbortController().signal } })
+    expect(() => remote.edit({ canvasId: id }, undo)).toThrow()
+    Object.assign(invocation, { peer })
+    expect(remote.edit({ canvasId: id }, undo)).toBe(2)
+    expect(context.canvas.read(id).nodes).toHaveLength(0)
+    remote.edit({ canvasId: id }, { op: 'add_image', title: 'Image', x: 0, y: 0 })
+    remote.edit({ canvasId: id }, { op: 'add', title: 'Text', text: 'Later' })
+    expect(() => remote.edit({ canvasId: id }, { ...undo, seq: 3 })).toThrow()
+    expect(context.canvas.read(id).nodes).toHaveLength(2)
+  })
+
   it('registers the module migration and internal service through the plugin entry', () => {
     const database = openTestDatabase()
     databases.push(database)

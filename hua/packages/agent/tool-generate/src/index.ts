@@ -8,11 +8,12 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
+import { FlowError, resolveNodeTaskInput } from '@hua/flows'
 import type { GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 
 export const name = 'hua-tool-generate'
-export const inject = ['huaTools', 'canvas', 'generation', 'connections', 'genTasks']
+export const inject = ['huaTools', 'canvas', 'generation', 'connections', 'genTasks', 'flows']
 
 // agent-kit 允许可修正的参数错误穿过审批门控，其他估价异常一律拒绝。
 class NodeInputError extends ToolArgsError {
@@ -33,8 +34,14 @@ function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution) {
   try {
     const canvasId = ctx.canvas.canvasForSession(sessionId)
     if (!canvasId) throw new NodeInputError('HUA_CANVAS_NOT_BOUND', '请先打开已绑定画布的会话。')
-    const draft = ctx.generation.fromCanvasNode(canvasId, nodeId)
-    const source = ctx.connections.resolveSource('image', String(draft.model))
+    const snapshot = ctx.canvas.read(canvasId)
+    const data = snapshot.nodes.find(node => node.id === nodeId)?.data
+    if (!data) throw new NodeInputError('HUA_CANVAS_NODE_NOT_FOUND', '请用 canvas_read 确认生图节点仍然存在。')
+    if (data.nodeType !== 'image_generation') throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择生图节点。')
+    if (!data.model || !data.prompt.trim()) throw new NodeInputError('HUA_GEN_INVALID_CONFIG', '请选择模型并填写提示词。')
+    const input = resolveNodeTaskInput(ctx, snapshot, nodeId)
+    if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    const { draft, source } = input
     const validated = ctx.generation.validate(draft)
     const estimate = ctx.generation.estimate(validated)
     const modelName = ctx.generation.spec(draft.model).displayName
@@ -44,7 +51,7 @@ function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution) {
     if (error instanceof CanvasError) {
       throw new NodeInputError(error.code, '请用 canvas_read 确认画布和生图节点仍然存在。')
     }
-    if (error instanceof GenerationError) {
+    if (error instanceof GenerationError || error instanceof FlowError) {
       throw new NodeInputError(error.code, '请选择生图节点，检查模型、提示词、参数和参考图后重新估价。')
     }
     throw new HarnessError('无法确认生图费用，请检查画布和模型配置。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
@@ -74,7 +81,7 @@ function card(task: GenTask, modelName: string) {
     nodeId: task.origin.nodeId,
     modelName,
     estimate: { amount: task.estimate.amount, currency: task.estimate.currency },
-    mediaIds: task.resources.filter(resource => resource.role === 'output').map(resource => resource.mediaId),
+    mediaIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
   }
 }
 
@@ -122,15 +129,20 @@ export function apply(ctx: Context): void {
       if (!previous || !isDeepStrictEqual(previous, quote(ctx, args, exec))) {
         throw new HarnessError('节点或费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
       }
-      const { sessionId, canvasId, nodeId, draft, modelName, source } = previous
+      const { sessionId, canvasId, nodeId, modelName } = previous
       const callId = exec.callId
       exec.signal.throwIfAborted()
       let task: GenTask | undefined
       try {
-        task = ctx.genTasks.create({
-          draft, source, idempotencyKey: `${sessionId}:${callId}`,
-          origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'agent', sessionId, callId } },
-        })
+        const initiator = { author: 'agent', sessionId, callId } as const
+        // 每次 run 都会新建计费任务，同一次工具调用重入时复用已提交的任务。
+        task = ctx.genTasks.list({ origin: { kind: 'canvas_node', canvasId, nodeId, initiator }, limit: 1 })[0]
+        if (!task) {
+          const run = ctx.flows.run(canvasId, { nodeId }, initiator)
+          const member = ctx.flows.status(run.id).nodes.find(node => node.nodeId === nodeId)
+          task = member?.genTaskId ? ctx.genTasks.get(member.genTaskId) : undefined
+          if (!task) throw new HarnessError('无法确认生图任务。', 'HUA_TASK_SUBMISSION_UNKNOWN')
+        }
         const jobId = ctx.genTasks.attachJob(task.id, sessionId)
         cards.set(args, card(task, modelName))
         exec.concludeTurn()

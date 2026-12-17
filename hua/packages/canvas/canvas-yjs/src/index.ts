@@ -15,7 +15,7 @@ import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeIdSchema, ProjectIdSchema,
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
@@ -192,6 +192,8 @@ async function acknowledged(acknowledgements: AsyncIterator<CanvasAck>, seq: num
 
 /** Canvas metadata and view preferences for Home. */
 export class CanvasRemoteController extends TypertRemoteService {
+  private readonly lastImage = new WeakMap<AbortSignal, Map<CanvasId, { seq: number; nodeId: CanvasNode['id'] }>>()
+
   static inject = ['huaDb', 'canvasYjs', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
 
   constructor(ctx: Context, private readonly limits: Pick<Config, 'maxFrameBytes' | 'ackTimeoutMs'>) {
@@ -207,11 +209,34 @@ export class CanvasRemoteController extends TypertRemoteService {
 
   /** Apply a person gesture under the connection's identity. */
   @Remote('edit')
-  edit(target: CanvasTarget, edit: CanvasEdit): number {
+  edit(target: CanvasTarget, edit: CanvasEdit): number | { seq: number; nodeId: string } {
     const id = target.canvasId
     const peer = this.ctx.invocation?.peer
     if (!peer) throw invalidOperation('Canvas edit requires a connection')
     const origin = { author: 'person', clientId: peer.id } as const
+    if (edit.op === 'undo_add_image') {
+      const additions = this.lastImage.get(peer.signal)
+      const last = additions?.get(id)
+      if (!last || last.seq !== edit.seq || this.ctx.canvas.read(id).seq !== last.seq) {
+        throw invalidOperation('Image creation is no longer the latest edit for this connection')
+      }
+      const result = this.ctx.canvas.apply(id, [{ op: 'remove_node', nodeId: last.nodeId }], origin)
+      additions?.delete(id)
+      return result.seq
+    }
+    if (edit.op === 'add_image') {
+      const result = this.ctx.canvas.apply(id, [{
+        op: 'add_node', tempId: 'image',
+        node: { nodeType: 'image_generation', title: edit.title,
+          ...(edit.model !== undefined && { model: ModelKeySchema.parse(edit.model) }) },
+        frame: { position: { x: edit.x, y: edit.y } },
+      }], origin)
+      const receipt = { seq: result.seq, nodeId: NodeIdSchema.parse(result.created.image) }
+      const additions = this.lastImage.get(peer.signal) ?? new Map<CanvasId, typeof receipt>()
+      additions.set(id, receipt)
+      this.lastImage.set(peer.signal, additions)
+      return receipt
+    }
     if (edit.op === 'add') {
       return this.ctx.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }], origin).seq
     }

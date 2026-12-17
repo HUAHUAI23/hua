@@ -92,7 +92,7 @@ export function apply(ctx: Context, config?: Config): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('flows', FLOW_MIGRATIONS), 'flows migrations')
   ctx.plugin({
     name: 'hua-flows-executor',
-    inject: ['huaDb', 'canvas', 'canvasYjs', 'generation', 'connections', 'genTasks'],
+    inject: ['huaDb', 'canvas', 'canvasYjs', 'generation', 'connections', 'genTasks', 'mediaDerive', 'mediaStore'],
     apply(child: Context) { installFlows(child, groupConcurrency) },
   })
   ctx.plugin(FlowsRemoteController)

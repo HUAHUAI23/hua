@@ -8,6 +8,7 @@ import type { CanvasEdit } from '@hua/canvas-yjs/types'
 import type { CanvasNode, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
+import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasFlowActions,
   CanvasFlowRunHandle,
@@ -78,6 +79,7 @@ type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & Pr
   images: Images
   registry?: NodeUiRegistry
   generation?: CanvasGenerationBridge
+  documents?: CanvasDocumentBridge
   models?: readonly GenerationModelOption[]
   flows?: CanvasFlowActions
   onChangeNode?: (id: NodeId, nextData: CanvasNode['data']) => void
@@ -155,6 +157,7 @@ export function Surface({
   images,
   registry: providedRegistry,
   generation,
+  documents,
   models,
   flows,
   onChangeNode,
@@ -178,7 +181,12 @@ export function Surface({
   }, [registry, registryVersion])
 
   const [preview, setPreview] = useState(false)
-  const closePreview = useCallback(() => { setPreview(false) }, [])
+  const [upload, setUpload] = useState(false)
+  const closeUpload = useCallback(() => { setUpload(false) }, [])
+  const pendingSelection = useRef<string | undefined>(undefined)
+  const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
+  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number }>()
+  const addButton = useRef<HTMLButtonElement>(null)
   const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
   const [loadedModels, setLoadedModels] = useState<readonly GenerationModelOption[]>([])
@@ -222,6 +230,10 @@ export function Surface({
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
     activeCanvasRef.current = canvasId
+    setAddition(undefined)
+    setAddMenu(undefined)
+    setPreview(false)
+    setUpload(false)
     setCollapsedGroupIds(new Set())
     setGroupLayoutMetrics(new Map())
     const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
@@ -424,6 +436,20 @@ export function Surface({
     })
   }, [focus, graph, ready])
 
+  useEffect(() => {
+    if (!addition || !mirror || mirror.seq < addition.seq) return
+    if (mirror.seq > addition.seq) {
+      setAddition(undefined)
+      return
+    }
+    const target = graph?.nodes.find(node => node.id === addition.nodeId)
+    if (!target || pendingSelection.current !== target.id) return
+    pendingSelection.current = undefined
+    setGraph(current => current && {
+      ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === target.id })),
+    })
+  }, [addition, graph, mirror])
+
   const projectedGraph = useMemo(
     () => (graph ? projectGroupedGraph(graph.nodes, graph.edges, collapsedGroupIds, groupLayoutMetrics) : undefined),
     [collapsedGroupIds, graph, groupLayoutMetrics],
@@ -473,7 +499,13 @@ export function Surface({
     try {
       const result = await actions.edit(canvasId, operation)
       if (!result.ok) throw new Error(result.error.message)
+      if (activeCanvasRef.current !== canvasId) return
       if (operation.op === 'add') setDraft('')
+      if (operation.op === 'add_image' && typeof result.value !== 'number') {
+        pendingSelection.current = result.value.nodeId
+        setAddition(result.value)
+      }
+      if (operation.op === 'undo_add_image') setAddition(undefined)
     } catch {
       setFailed(true)
       if (confirmed.current) setGraph(confirmed.current)
@@ -808,8 +840,10 @@ export function Surface({
       ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
+      ...(documents ? { documents } : {}),
+      canvasId,
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const selectedCards = graph ? graph.nodes.filter(item => item.selected) : []
   const selectedId = selectedCards.length === 1 ? selectedCards[0]?.data.nodeId : undefined
@@ -857,13 +891,18 @@ export function Surface({
   }, [selectedNodes])
 
   useEffect(() => {
-    if (!contextMenu) return
+    if (!contextMenu && !addMenu) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setContextMenu(null)
+      if (event.key === 'Escape') {
+        if (addMenu) addButton.current?.focus()
+        setAddMenu(undefined)
+        setContextMenu(null)
+      }
     }
     const onPointerDown = (event: PointerEvent) => {
       if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) return
       setContextMenu(null)
+      setAddMenu(undefined)
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('pointerdown', onPointerDown)
@@ -871,7 +910,7 @@ export function Surface({
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [contextMenu])
+  }, [addMenu, contextMenu])
 
   const sendNodesToAgent = useCallback(async (cards: readonly Card[]) => {
     const referenceNodes = actions.referenceNodes
@@ -912,7 +951,7 @@ export function Surface({
     })
   }, [actions.referenceNodes, hasGroupAction, hasUngroupAction])
 
-  const closeContextMenu = useCallback(() => { setContextMenu(null) }, [])
+  const closeContextMenu = useCallback(() => { setContextMenu(null); setAddMenu(undefined) }, [])
 
   const contextIncludesSelection = Boolean(
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
@@ -950,23 +989,72 @@ export function Surface({
   )
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !projectedGraph
-  return <div className={css.surface} data-canvas-surface="true" ref={area}>
+  const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
+  const imagePosition = useCallback((clientX?: number, clientY?: number) => {
+    const rect = area.current?.getBoundingClientRect()
+    if (!rect || !flow.current) return
+    const center = flow.current.screenToFlowPosition({
+      x: clientX ?? rect.left + rect.width * 0.3,
+      y: clientY ?? rect.top + rect.height / 2,
+    })
+    const { w, h } = registry.get('image_generation')?.defaultSize ?? { w: 280, h: 240 }
+    const point = { x: center.x - w / 2, y: center.y - h / 2 }
+    if (clientX === undefined) {
+      while (graph?.nodes.some(node => Math.abs(node.position.x - point.x) < 20 && Math.abs(node.position.y - point.y) < 20)) {
+        point.x += 32
+        point.y += 32
+      }
+    }
+    return point
+  }, [graph, registry])
+  const createImage = (point = imagePosition()) => {
+    if (!point || disabled) return
+    setAddMenu(undefined)
+    void edit({ op: 'add_image', title: t('image'), x: point.x, y: point.y, ...(imageModel && { model: imageModel.key }) })
+  }
+  const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
+    const toolbar = event.currentTarget === addButton.current
+    event.preventDefault()
+    const rect = area.current?.getBoundingClientRect()
+    const point = toolbar ? imagePosition() : imagePosition(event.clientX, event.clientY)
+    if (!rect || !point || disabled) return
+    const button = toolbar ? addButton.current?.getBoundingClientRect() : undefined
+    const width = Math.min(304, Math.max(0, rect.width - 24))
+    const maxHeight = Math.min(88, Math.max(0, rect.height - 24))
+    setContextMenu(null)
+    setAddMenu({
+      ...point, width, maxHeight,
+      left: Math.max(12, Math.min((button?.left ?? event.clientX) - rect.left, rect.width - width - 12)),
+      top: Math.max(12, Math.min((button ? button.bottom + 6 : event.clientY) - rect.top, rect.height - maxHeight - 12)),
+    })
+  }, [disabled, imagePosition])
+  return <div className={css.surface} data-canvas-surface="true" ref={area}
+    role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
         nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements} nodesConnectable={false}
         elevateNodesOnSelect={false}
         deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
         onNodesChange={changes} onInit={init} onMove={moved} onMoveEnd={stopped}
-        onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
+        onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
         {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
       </ReactFlow>
     </CanvasNodeProvider>}
+    {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
+      style={{ left: addMenu.left, top: addMenu.top, width: addMenu.width, maxHeight: addMenu.maxHeight }}>
+      <div className={css.contextMenuHeader}>{t('newNode')}</div>
+      <button type="button" role="menuitem" autoFocus className={css.contextMenuItem} disabled={disabled}
+        onKeyDown={event => {
+          if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(event.key)) event.preventDefault()
+        }} onClick={() => { createImage(addMenu) }}>{t('image')}</button>
+    </div>}
     {showSelectionBar && (
       <div
         className={css.selectionBar}
         role="toolbar"
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"
+        data-image-selected={selectedNode?.data.nodeType === 'image_generation'}
         data-selected-count={selectedNodes.length}
       >
         <span className={css.selectionSummary}>
@@ -1142,11 +1230,33 @@ export function Surface({
       event.preventDefault()
       if (!disabled && draft.trim()) void edit({ op: 'add', text: draft, title: t('title') })
     }}>
-      <button type="button" onClick={() => { setPreview(true) }}>{t('preview')}</button>
+      {addition && <button type="button" disabled={disabled} onClick={() => {
+        void edit({ op: 'undo_add_image', seq: addition.seq })
+      }}>{t('undoImage')}</button>}
+      {preview ? <>
+        <strong>{t('preview')}</strong>
+        <button type="button" disabled={disabled} onClick={() => { createImage() }}>{t('image')}</button>
+        <button type="button" onClick={() => { setUpload(true) }}>{t('upload')}</button>
+        <button type="button" onClick={() => { setPreview(false) }}>{t('close')}</button>
+      </> : <>
+        <button type="button" ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu)}
+          disabled={disabled || !ready} onClick={openAddMenu}>{t('newNode')}</button>
+        <button type="button" disabled={disabled || !ready} onClick={() => {
+          setPreview(true)
+          const image = graph?.nodes.find(node => node.selected && node.data.nodeType === 'image_generation')
+            ?? graph?.nodes.find(node => node.data.nodeType === 'image_generation')
+          if (!image) createImage()
+          else {
+            setGraph(current => current && {
+              ...current, nodes: current.nodes.map(node => ({ ...node, selected: node.id === image.id })),
+            })
+          }
+        }}>{t('preview')}</button>
+      </>}
       <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
       <button disabled={disabled || !draft.trim()}>{t('add')}</button>
     </form>
-    {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} onOpenMedia={actions.openMedia} />}
+    {upload && <Preview uploadOnly images={images} key={canvasId} canvasId={canvasId} t={t} close={closeUpload} onOpenMedia={actions.openMedia} />}
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>

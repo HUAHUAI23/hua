@@ -44,6 +44,7 @@
     "@deepseek-ai/dsh-brand": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/connections": "workspace:~",
+    "@hua/documents": "workspace:~",
     "@hua/flows": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~",

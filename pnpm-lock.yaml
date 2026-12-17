@@ -1468,6 +1468,9 @@ importers:
       '@hua/flows':
         specifier: workspace:~
         version: link:../../packages/canvas/flows
+      '@hua/free-chat':
+        specifier: workspace:~
+        version: link:../../packages/agent/free-chat
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../packages/generation/gen-tasks
@@ -1721,6 +1724,58 @@ importers:
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
 
+  hua/packages/agent/free-chat:
+    dependencies:
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:^
+        version: link:../../../../packages/core/agent
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-session-projection':
+        specifier: workspace:^
+        version: link:../../../../packages/session/session-projection
+      '@deepseek-ai/dsh-token-meter':
+        specifier: workspace:^
+        version: link:../../../../packages/llm/token-meter
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
+      '@hua/knowledge':
+        specifier: workspace:~
+        version: link:../knowledge
+      '@hua/prompt-presets':
+        specifier: workspace:~
+        version: link:../prompt-presets
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:^
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-session-persistence-jsonl':
+        specifier: workspace:^
+        version: link:../../../../packages/session/session-persistence-jsonl
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+
   hua/packages/agent/knowledge:
     dependencies:
       '@deepseek-ai/dsh-brand':
@@ -1879,6 +1934,9 @@ importers:
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../canvas/flows
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
@@ -2178,6 +2236,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../canvas/flows
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
@@ -2203,6 +2264,9 @@ importers:
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/generation-openai-images':
         specifier: workspace:~
         version: link:../../generation/generation-openai-images
@@ -2488,6 +2552,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
       '@hua/flows':
         specifier: workspace:~
         version: link:../../canvas/flows
@@ -2698,6 +2765,12 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/ui-canvas':
+        specifier: workspace:~
+        version: link:../ui-canvas
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

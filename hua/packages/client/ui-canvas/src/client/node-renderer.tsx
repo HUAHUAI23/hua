@@ -1,9 +1,10 @@
 import { createContext, memo, useCallback, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CanvasNode, ModelKey } from '@hua/contracts'
-import type { MediaObjectId, NodeId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
+import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import type {
   CanvasFlowActions,
@@ -23,7 +24,8 @@ import {
   type NodeUiDefinition,
   type RunStateSyncStatus,
 } from './node-registry.ts'
-import { videoNodeDefinition } from './video-node.tsx'
+import { GenerationNodeInspector } from './generation-inspector.tsx'
+import { resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
 import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
 import { isGroupNodeType } from './group-layout.ts'
 import css from './surface.module.css'
@@ -55,6 +57,8 @@ export interface CanvasNodeContextValue {
   onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
   onUngroup?: ((groupId: NodeId) => void) | undefined
   onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
+  documents?: CanvasDocumentBridge | undefined
+  canvasId?: CanvasId | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -94,13 +98,37 @@ export const textNodeDefinition: NodeUiDefinition = {
   handles: () => TEXT_HANDLES,
 }
 
+const imageNodeDefinition: NodeUiDefinition = {
+  type: 'image_generation',
+  defaultSize: { w: 280, h: 240 },
+  handles: () => TEXT_HANDLES,
+  inspector: GenerationNodeInspector,
+  render({ node, selected, runtime, t, urlFor, onOpenMedia }) {
+    const data = node.data
+    if (data.nodeType !== 'image_generation') return null
+    const mediaId = resolveVideoMediaId(data.mediaView)
+    const image = mediaId && <img className={css.thumb} src={urlFor(mediaId)} alt={data.title} />
+    return <article className={css.card} data-node-type={data.nodeType} data-selected={selected}>
+      <strong>{data.title}</strong>
+      {mediaId && onOpenMedia ? <button type="button" className={css.imageOutput} onClick={event => {
+        event.stopPropagation()
+        onOpenMedia({ items: [{ mediaId, kind: 'image', title: data.title }], index: 0, source: 'canvas' })
+      }}>{image}</button> : image}
+      {runtime?.status && <div role="status">{runtime.status === 'failed' ? t('taskError') : t(runtime.status)}</div>}
+      <p>{data.prompt || t('missing')}</p>
+    </article>
+  },
+}
+
 /** Create a NodeUiRegistry pre-populated with built-in canvas node definitions. */
 export function createDefaultNodeUiRegistry(): NodeUiRegistry {
   const registry = new NodeUiRegistry()
   registry.register(textNodeDefinition)
+  registry.register(imageNodeDefinition)
   registry.register(videoNodeDefinition)
   registry.register(flowGroupNodeDefinition)
   registry.register(nodeGroupNodeDefinition)
+  registry.register(documentRefNodeDefinition)
   return registry
 }
 
@@ -258,6 +286,8 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         hasAttributionBadge={Boolean(attribution)}
         {...(ctx.onOpenMedia ? { onOpenMedia: ctx.onOpenMedia } : {})}
         flows={ctx.flows}
+        documents={ctx.documents}
+        canvasId={ctx.canvasId}
         {...(isGroup ? {
           groupCollapsed: ctx.collapsedGroupIds?.has(node.id) ?? false,
           groupMembers,

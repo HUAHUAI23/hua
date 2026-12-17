@@ -9,7 +9,9 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import type { CanvasService } from '@hua/canvas'
 import { GenTaskIdSchema, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
-import type { GenTasks } from '@hua/gen-tasks'
+import { openTestDatabase } from '@hua/db'
+import * as flows from '@hua/flows'
+import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
@@ -30,7 +32,14 @@ const image = {
 
 async function setup(status: GenTaskStatus = 'queued') {
   const ctx = new Context()
-  onTestFinished(() => ctx.fiber.dispose())
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(async () => {
+    try { await ctx.fiber.dispose() } finally { cleanup() }
+  })
+  ctx.provide('huaDb', database)
+  ctx.provide('canvasYjs', { transact: vi.fn() })
+  ctx.provide('mediaDerive', { derive: vi.fn() })
+  ctx.provide('mediaStore', { importStream: vi.fn() })
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(kit)
   const nodes: CanvasNode[] = [{
@@ -44,21 +53,24 @@ async function setup(status: GenTaskStatus = 'queued') {
   } satisfies CanvasService)
   await ctx.plugin(generation)
   ctx.generation.models.register(openAIImageSpec)
+  let submitted: GenTask | undefined
   const create = vi.fn<GenTasks['create']>(input => {
     const validated = ctx.generation.validate(input.draft)
-    return {
+    submitted = {
       ...input, id: taskId, status, config: validated.config, model: validated.model,
       estimate: ctx.generation.estimate(validated), statusVersion: 1, attempt: 0,
       createdAt: 1, updatedAt: 1, deadlineAt: 999, connectionId: 'private-connection',
       errorDetail: 'https://provider.invalid/private', providerTaskId: 'private-provider-id',
       resources: status === 'succeeded' ? [{ role: 'output', slot: 'image', ordinal: 0, mediaId }] : [],
     }
+    return submitted
   })
   const attachJob = vi.fn<GenTasks['attachJob']>(() => jobId)
   const retry = vi.fn<GenTasks['retry']>()
   const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
   ctx.provide('connections', { resolveSource } as never)
-  ctx.provide('genTasks', { create, attachJob, retry, cancel: vi.fn(), get: vi.fn(), list: vi.fn() })
+  ctx.provide('genTasks', { create, attachJob, retry, cancel: vi.fn(), get: () => submitted, list: () => submitted ? [submitted] : [] })
+  await ctx.plugin(flows)
   const registration = ctx.plugin(plugin)
   await registration
   const harness = await mountAgentLoopTestHarness(ctx)
@@ -82,12 +94,12 @@ describe('generate_image', () => {
     const estimate = ctx.generation.estimate(ctx.generation.validate(draft))
     const result = await invoke()
     expect(canvasForSession).toHaveBeenCalledWith(sessionId)
-    expect(resolveSource).toHaveBeenCalledTimes(2)
+    expect(resolveSource).toHaveBeenCalledTimes(3)
     expect(resolveSource).toHaveBeenCalledWith('image', String(openAIImageSpec.key))
     expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ callId }), estimate)
     expect(approve).toHaveBeenCalledBefore(create)
     expect(create).toHaveBeenCalledExactlyOnceWith({
-      draft, idempotencyKey: 'session-image:image-1', source: 'byok',
+      draft, idempotencyKey: `${ctx.flows.nodeState(canvasId, nodeId)?.runId}:${nodeId}`, source: 'byok',
       origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'agent', sessionId, callId } },
     })
     expect(attachJob).toHaveBeenCalledExactlyOnceWith(taskId, sessionId)
@@ -167,6 +179,15 @@ describe('generate_image', () => {
       expect(attachJob).not.toHaveBeenCalled()
     },
   )
+
+  it('reuses the task for a repeated Agent call without another billable run', async () => {
+    const { ctx, invoke, create } = await setup()
+    const run = vi.spyOn(ctx.flows, 'run')
+    expect(await invoke()).toMatchObject({ value: { taskId } })
+    expect(await invoke()).toMatchObject({ value: { taskId } })
+    expect(run).toHaveBeenCalledOnce()
+    expect(create).toHaveBeenCalledOnce()
+  })
 
   it('reports the persisted task when job attachment fails without resubmitting', async () => {
     const { invoke, create, attachJob, retry } = await setup()

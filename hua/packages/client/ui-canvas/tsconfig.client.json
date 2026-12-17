@@ -26,6 +26,9 @@
       "path": "../../canvas/canvas-yjs"
     },
     {
+      "path": "../../content/documents"
+    },
+    {
       "path": "../../foundation/contracts"
     },
     {
