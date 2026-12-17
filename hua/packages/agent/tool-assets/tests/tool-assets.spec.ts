@@ -138,6 +138,28 @@ describe('story asset tools', () => {
     expect(JSON.stringify(result)).toContain('asset_list')
   })
 
+  it('rejects explicit empty and wrong-kind write references without modifying assets', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const item = storyAssets.upsert(scope, { type: 'character', name: '林花' }, { author: 'person' })
+    const image = storyAssets.addImage(item.defaultVariantId, newMediaObjectId())
+    const before = storyAssets.get(item.id)
+    const [state] = before.variants
+    if (!state) throw new Error('Missing default state')
+    const update = { type: 'character', name: '新名字' }
+    for (const [tool, args, code] of [
+      ['asset_upsert', { ...update, ref: '' }, 'HUA_ASSET_REF_NOT_FOUND'],
+      ['asset_upsert', { ...update, ref: state.refKey }, 'HUA_ASSET_REF_INVALID'],
+      ['asset_upsert', { ...update, ref: image.refKey }, 'HUA_ASSET_REF_INVALID'],
+      ['asset_attach_image', { ref: image.refKey, mediaId: newMediaObjectId(), isPrimary: true }, 'HUA_ASSET_REF_INVALID'],
+    ] as const) {
+      const result = await invoke(tool, args)
+      expect(result).toMatchObject({ isError: true, error: { info: { name: 'AssetToolError', code } } })
+      expect(JSON.stringify(result.content)).toContain('asset_list')
+      expect(storyAssets.list(scope)).toEqual([item])
+      expect(storyAssets.get(item.id)).toEqual(before)
+    }
+  })
+
   it('rejects invalid image IDs before calling the story asset service', async () => {
     const { storyAssets, scope, invoke } = await setup()
     const item = storyAssets.upsert(scope, { type: 'prop', name: '钥匙' }, { author: 'person' })

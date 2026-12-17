@@ -60,7 +60,11 @@ function resolve(ctx: Context, scope: AssetScope, ref: string): ResolvedRef {
 }
 
 function assetId(ctx: Context, scope: AssetScope, ref: string) {
-  return resolve(ctx, scope, ref).assetId
+  const target = resolve(ctx, scope, ref)
+  if (target.kind !== 'asset') {
+    throw new AssetToolError('HUA_ASSET_REF_INVALID', 'Use an asset reference from asset_list. State and image references cannot update an asset.')
+  }
+  return target.assetId
 }
 
 function summarize(value: string): string {
@@ -192,7 +196,7 @@ export function apply(ctx: Context): void {
         const agent = agentFor(exec)
         const scope = scopeFor(ctx, agent)
         const input = {
-          ...(args.ref ? { id: assetId(ctx, scope, args.ref) } : {}),
+          ...(args.ref === undefined ? {} : { id: assetId(ctx, scope, args.ref) }),
           type: args.type as AssetType, name: args.name,
           ...(args.description === undefined ? {} : { description: args.description }),
         }
@@ -230,6 +234,9 @@ export function apply(ctx: Context): void {
           throw new AssetToolError('HUA_ASSET_MEDIA_INVALID', 'Use the ID of an image already imported into Hua.')
         }
         const target = resolve(ctx, scope, args.ref)
+        if (target.kind === 'image') {
+          throw new AssetToolError('HUA_ASSET_REF_INVALID', 'Use an asset reference from asset_list or a state reference from asset_read, not an image reference.')
+        }
         const asset = ctx.storyAssets.get(target.assetId)
         const variantId = target.kind === 'asset' ? asset.defaultVariantId : target.variantId
         const image = ctx.storyAssets.addImage(variantId, parsedMediaId.data, {
