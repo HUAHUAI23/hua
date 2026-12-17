@@ -341,7 +341,7 @@ describe('@hua/canvas-yjs', () => {
     expect(service.read(id).nodes).toMatchObject([{ data: { text: 'ab' } }])
   })
 
-  it('does not replay a person text replacement over a later Agent write', () => {
+  it.each([false, true])('rejects a stale person text replacement when the Agent restores the initial value: %s', restore => {
     const { service, id, call, provider, database } = historyCanvas()
     const node = { nodeType: 'text', title: 'Note', text: 'initial' } as const
     const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], { ...call, callId: 'create' }).created.a!
@@ -349,13 +349,14 @@ describe('@hua/canvas-yjs', () => {
     service.apply(id, [replace('user')], origin)
     service.undo(id, origin)
     service.apply(id, [replace('agent')], call)
+    if (restore) service.apply(id, [replace('initial')], call)
     const before = service.read(id)
     service.redo(id, origin)
     expect(service.read(id)).toEqual(before)
     expect(service.undoAgentCall(id, call.callId)).toBe('undone')
     expect(service.read(id).nodes).toMatchObject([{ data: node }])
     provider.dispose()
-    expect(createProvider(database, providers).read(id)).toMatchObject({ seq: 5, nodes: [{ data: node }] })
+    expect(createProvider(database, providers).read(id)).toMatchObject({ seq: before.seq + 1, nodes: [{ data: node }] })
   })
 
   it('supersedes an undone Agent edit when its target creation is undone', () => {
