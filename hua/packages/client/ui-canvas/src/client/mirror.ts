@@ -21,6 +21,7 @@ export interface CardData extends Record<string, unknown> {
   nodeType: CanvasNode['data']['nodeType']
   title: string
   text?: string
+  readonly parentId?: NodeId
   readonly createdBy?: 'person' | 'agent' | 'plan'
   readonly attribution?: AgentAttribution
   readonly highlighted?: boolean
@@ -70,6 +71,8 @@ const FALLBACK_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
   text: { w: 280, h: 132 },
   video_generation: { w: 300, h: 268 },
   image_generation: { w: 280, h: 240 },
+  flow_group: { w: 360, h: 220 },
+  node_group: { w: 360, h: 220 },
 }
 
 const DEFAULT_FALLBACK_SIZE = { w: 280, h: 160 }
@@ -86,7 +89,9 @@ export class Mirror {
   readonly #attributions = new Map<string, AgentAttribution>()
   readonly #snapshots = new Map<string, CanvasNode>()
   readonly #nodeListeners = new Map<string, Set<() => void>>()
+  readonly #structureListeners = new Set<() => void>()
   readonly #resolveDefaultSize: DefaultNodeSizeResolver | undefined
+  #allNodesCache: readonly CanvasNode[] = []
   #attributionMapSeen = false
   #seq = -1
 
@@ -121,6 +126,19 @@ export class Mirror {
     return this.#snapshots.get(id)
   }
 
+  /** Return a stable cached array of all confirmed CanvasNode snapshots. */
+  listNodes(): readonly CanvasNode[] {
+    return this.#allNodesCache
+  }
+
+  /** Subscribe to node additions, removals, or parent-membership changes. */
+  subscribeStructure(listener: () => void): () => void {
+    this.#structureListeners.add(listener)
+    return () => {
+      this.#structureListeners.delete(listener)
+    }
+  }
+
   /** Read the latest Agent or Plan attribution for a single node ID. */
   getAttribution(id: string): AgentAttribution | undefined {
     return this.#attributions.get(id)
@@ -149,20 +167,26 @@ export class Mirror {
     const changedNodeIds: string[] = []
     const highlightedNodeIds: string[] = []
     const changedIds = new Set<string>()
+    let structureChanged = snapshot
     for (const id of this.#dirty) {
       const node = this.#nodes.get(id)
       if (!node) {
+        if (this.#snapshots.has(id)) structureChanged = true
         this.#cards.delete(id)
         this.#attributions.delete(id)
         this.#snapshots.delete(id)
         changedIds.add(id)
         continue
       }
+      const prevSnapshot = this.#snapshots.get(id)
       const existed = this.#cards.has(id)
       changedNodeIds.push(id)
       const parsed = CanvasNodeSchema.parse({ ...node.toJSON(), frame: this.#frames.get(id)?.toJSON() })
       const { frame, data } = parsed
       if (id !== parsed.id) throw new Error('Mismatched canvas node id')
+      if (!prevSnapshot || prevSnapshot.frame.parentId !== frame.parentId || prevSnapshot.data.nodeType !== data.nodeType) {
+        structureChanged = true
+      }
       this.#snapshots.set(id, parsed)
       changedIds.add(id)
       const attribution = this.#resolveAttribution(id, existed, parsed.createdBy, delta.seq, origin)
@@ -175,6 +199,7 @@ export class Mirror {
         nodeType: data.nodeType,
         title: data.title,
         ...(data.nodeType === 'text' ? { text: data.text } : {}),
+        ...(frame.parentId ? { parentId: frame.parentId } : {}),
         createdBy: parsed.createdBy,
         ...(attribution ? { attribution } : {}),
       }
@@ -190,10 +215,16 @@ export class Mirror {
     const edges = Array.from(this.#edges.values(), value => CanvasEdgeSchema.parse(value.toJSON()))
     this.#dirty.clear()
     this.#seq = delta.seq
+    if (changedIds.size > 0 || snapshot) {
+      this.#allNodesCache = Array.from(this.#snapshots.values())
+    }
     for (const id of changedIds) {
       const listeners = this.#nodeListeners.get(id)
       if (!listeners) continue
       for (const listener of listeners) listener()
+    }
+    if (structureChanged) {
+      for (const listener of this.#structureListeners) listener()
     }
     return {
       nodes: Array.from(this.#cards.values()),
@@ -260,7 +291,9 @@ export class Mirror {
   /** Release the Y.Doc mirror and all per-node subscriptions. */
   dispose(): void {
     this.#nodeListeners.clear()
+    this.#structureListeners.clear()
     this.#snapshots.clear()
+    this.#allNodesCache = []
     this.#attributions.clear()
     this.#cards.clear()
     this.#doc.destroy()
