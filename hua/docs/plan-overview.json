@@ -41,7 +41,7 @@
     "aiproxy 今日两次间歇 502/503，已恢复，持续观察"
   ],
   "downloads": {
-    "note": "三平台测试包（main 8178cdb0）：可在画布上让 Agent 画一只猫（含生图回写、花钱审批、BYOK 设置）；重做功能 #443 进行中",
-    "url": "https://github.com/HUAHUAI23/hua/actions/runs/50141921159"
+    "note": "M1 完成版三平台测试包（main d613e6d7）：「画一只猫」八步全部可用，含撤销与重做",
+    "url": "https://github.com/HUAHUAI23/hua/actions/runs/50176171800"
   }
 }

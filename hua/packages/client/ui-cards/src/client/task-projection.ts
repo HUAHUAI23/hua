@@ -1,7 +1,10 @@
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 import type { CardTaskMedia, CardTaskSnapshot, CardTaskSource } from '../types.ts'
-import type { GenerateImageEstimate, GenerateImagePresentation } from './router.ts'
+import type { GenerateImageEstimate, GenerateImagePresentation, GenerateVideoPresentation } from './router.ts'
+
+/** Supported generation task presentation payloads backed by TaskProjectionStore. */
+export type GenerationTaskPresentation = GenerateImagePresentation | GenerateVideoPresentation
 
 /** Projected state rendered by a generate_image task card. */
 export interface ProjectedTask {
@@ -22,10 +25,10 @@ export interface ProjectedTask {
 
 /**
  * Construct initial task card state purely from persisted Session metadata.
- * @param meta - validated hua.generate-image.v1 presentation payload.
+ * @param meta - validated hua.generate-image.v1 or hua.generate-video.v1 presentation payload.
  * @returns Initial projected task state prior to Host reconciliation.
  */
-export function initialTaskProjection(meta: GenerateImagePresentation): ProjectedTask {
+export function initialTaskProjection(meta: GenerationTaskPresentation): ProjectedTask {
   return {
     taskId: meta.taskId,
     canvasId: meta.canvasId,
@@ -161,10 +164,10 @@ export class TaskProjectionStore {
 
   /**
    * Seed state from Session metadata without downgrading an already-newer Host projection.
-   * @param meta - validated hua.generate-image.v1 presentation payload.
+   * @param meta - validated hua.generate-image.v1 or hua.generate-video.v1 presentation payload.
    * @returns Current projected state for the task.
    */
-  seed(meta: GenerateImagePresentation): ProjectedTask {
+  seed(meta: GenerationTaskPresentation): ProjectedTask {
     const existing = this.#tasks.get(meta.taskId)
     const seeded = initialTaskProjection(meta)
     if (!existing) {

@@ -60,8 +60,72 @@
   color: var(--dsw-alias-label-primary);
 }
 .viewer::backdrop { background: rgba(0, 0, 0, 0.6); }
-.viewer img { display: block; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
+.viewer img, .viewer video { display: block; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
 .viewerClose { margin-bottom: 8px; }
+.stageTrack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 2px 0 6px;
+  padding: 0;
+}
+.stageItem {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-caption);
+}
+.stageItem[data-state="active"] {
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+.stageItem[data-state="done"] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.card .videoCoverButton {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  overflow: hidden;
+  background: transparent;
+  line-height: 0;
+}
+.videoCoverImage { display: block; width: 160px; height: 96px; object-fit: cover; }
+.playBadge {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.65);
+  color: #ffffff;
+  font-size: 12px;
+  padding-inline-start: 2px;
+}
+.card .flowNodeList {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px 0 6px;
+}
+.card .flowNodeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+}
 .card .entityRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
 .card .entitySummary { display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 0; flex: 1; padding: 0; }
 .card .entityInfo { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; min-width: 0; padding: 0; }
