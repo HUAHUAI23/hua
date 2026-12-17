@@ -74,8 +74,10 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   hasAttributionBadge,
   onOpenMedia,
   flows,
+  continuationPreview,
 }: CanvasNodeUiProps) {
   const [posterFailed, setPosterFailed] = useState(false)
+  const [tailFrameFailed, setTailFrameFailed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [localRunId, setLocalRunId] = useState<string | undefined>(undefined)
@@ -97,10 +99,17 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const data = node.data.nodeType === 'video_generation' ? node.data : null
   const mediaId = data ? resolveVideoMediaId(data.mediaView) : undefined
   const posterUrl = mediaId ? urlFor(mediaId, 'poster') : undefined
+  const tailFrameUrl = continuationPreview?.mediaId
+    ? urlFor(continuationPreview.mediaId, 'tail_frame')
+    : undefined
 
   useEffect(() => {
     setPosterFailed(false)
   }, [posterUrl])
+
+  useEffect(() => {
+    setTailFrameFailed(false)
+  }, [tailFrameUrl])
 
   useEffect(() => {
     setConfirmedUnknownKey(undefined)
@@ -325,6 +334,25 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     </div>
   )
 
+  const continuationLabel = continuationPreview
+    ? `${t('continuedFrom')} ${continuationPreview.sourceTitle}`
+    : undefined
+  const continuationThumb = tailFrameUrl && !tailFrameFailed ? (
+    <img
+      className={css.continuationThumb}
+      src={tailFrameUrl}
+      alt={continuationLabel ?? t('continuationTailFrame')}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={() => { setTailFrameFailed(true) }}
+    />
+  ) : (
+    <div className={css.continuationThumbPlaceholder} data-testid="video-continuation-placeholder">
+      <span>{tailFrameFailed ? '!' : '—'}</span>
+    </div>
+  )
+
   return (
     <article
       className={`${css.card} ${css.videoCard}`}
@@ -332,6 +360,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
       data-selected={selected ? 'true' : 'false'}
       data-state={state}
       data-agent={isAgent ? 'true' : 'false'}
+      data-has-continuation={continuationPreview ? 'true' : 'false'}
     >
       <header className={css.videoHeader}>
         <strong className={css.videoTitle} title={data.title}>{data.title}</strong>
@@ -341,6 +370,57 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
           </span>
         )}
       </header>
+
+      {continuationPreview && continuationLabel && (
+        <div
+          className={css.continuationPreview}
+          data-testid="video-continuation-preview"
+          data-continuation-source={continuationPreview.sourceNodeId}
+          data-continuation-state={tailFrameUrl && !tailFrameFailed ? 'ready' : tailFrameFailed ? 'error' : 'waiting'}
+        >
+          <div className={css.continuationThumbFrame}>
+            {onOpenMedia && continuationPreview.mediaId !== undefined && tailFrameUrl && !tailFrameFailed ? (
+              (() => {
+                const tailMediaId = continuationPreview.mediaId
+                return (
+                  <button
+                    type="button"
+                    className={css.continuationThumbButton}
+                    aria-haspopup="dialog"
+                    aria-label={continuationLabel}
+                    onClick={event => {
+                      event.stopPropagation()
+                      onOpenMedia({
+                        items: [{
+                          mediaId: tailMediaId,
+                          kind: 'image',
+                          title: continuationLabel,
+                          src: tailFrameUrl,
+                        }],
+                        index: 0,
+                        source: 'canvas',
+                      })
+                    }}
+                  >
+                    {continuationThumb}
+                  </button>
+                )
+              })()
+            ) : continuationThumb}
+          </div>
+          <div className={css.continuationMeta}>
+            <span className={css.continuationTag}>{t('continuationTailFrame')}</span>
+            <span className={css.continuationLabel} data-testid="video-continuation-label" title={continuationLabel}>
+              {continuationLabel}
+            </span>
+            {(!tailFrameUrl || tailFrameFailed) && (
+              <span className={css.continuationHint} data-testid="video-continuation-hint">
+                {tailFrameFailed ? t('continuationTailFrameUnavailable') : t('continuationWaitingUpstream')}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className={css.videoPosterFrame}>
         {onOpenMedia && mediaId ? (

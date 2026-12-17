@@ -8,6 +8,7 @@
   },
   "include": [
     "src/client",
+    "src/continuation.ts",
     "src/css-modules.d.ts",
     "src/model-params.ts",
     "src/types.ts"

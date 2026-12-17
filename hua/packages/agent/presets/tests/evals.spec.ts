@@ -65,6 +65,14 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
       expect(asks[0]?.data.reason).toContain('0.167 USD')
       expect(events.find(event => event.type === 'approval/decided')?.data.outcome).toBe(approved ? 'allowed-once' : 'rejected')
     }
+    if (recording.spend === 'reject') {
+      expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_POLICY_APPROVAL_DENIED')
+      const feedback = adapter.requests[1]?.messages.find(message => message.role === 'tool')
+      expect(feedback?.content).toHaveLength(1)
+      const block = feedback?.content[0]
+      assert(block?.type === 'text')
+      expect(block.text).toContain('用户已拒绝本次花费，未提交任务。请勿自动重试。')
+    }
     if (recording.spend === 'budget') {
       expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_POLICY_BUDGET_EXCEEDED')
     }
@@ -138,7 +146,7 @@ it('asks once and refuses submission when quota source changes during approval',
   const { events } = await replay(agent, adapter)
   dispose()
   expect(asks).toBe(1)
-  expect(resolveSource).toHaveBeenCalledTimes(3)
+  expect(resolveSource).toHaveBeenCalledTimes(2)
   expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_SPEND_NOT_APPROVED')
   expect(create).not.toHaveBeenCalled()
   const audit = events.filter(event => event.type === 'hua/approval')

@@ -60,7 +60,23 @@ describe.skipIf(process.platform === 'win32')('managed media commands', { timeou
     expect(() => service.resolve()).toThrow(expect.objectContaining(unavailable))
     await expect(service.run([])).rejects.toMatchObject(unavailable)
     await expect(service.probe(ffprobe, new AbortController().signal)).rejects.toMatchObject(unavailable)
+    await expect(FFmpeg.checkComposeCapabilities(service, { dissolve: true, captions: false }, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'HUA_COMPOSE_UNSUPPORTED', cause: unavailable })
     expect(spawn).toHaveBeenCalledTimes(failure === 'version' ? 1 : 0)
+  })
+
+  it('requires the pinned font before spawning a caption probe', async () => {
+    const { ctx, mount, root } = await scripts()
+    const service = await mount('7.1')
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+    const check = () => FFmpeg.checkComposeCapabilities(service, { dissolve: false, captions: true }, new AbortController().signal)
+    await expect(check()).rejects.toMatchObject({ code: 'HUA_COMPOSE_UNSUPPORTED', cause: { code: 'ENOENT' } })
+    await mkdir(join(root, 'fonts'))
+    await writeFile(join(root, 'fonts', 'NotoSansCJK-Regular.ttc'), 'invalid')
+    const invalidFont = check()
+    await expect(invalidFont).rejects.toHaveProperty('code', 'HUA_COMPOSE_UNSUPPORTED')
+    await expect(invalidFont).rejects.toHaveProperty('cause.message', expect.stringContaining('SHA-256'))
+    expect(spawn).not.toHaveBeenCalled()
   })
 
   it('uses absolute paths, restricts library lookup and limits decoding, filtering and encoding', async () => {

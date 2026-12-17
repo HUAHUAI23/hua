@@ -464,6 +464,28 @@ it('cancels a task whose ID is still being bound and submits no more group membe
   expect(ctx.flows.status(run.id).status).toBe('cancelled')
 })
 
+it('checks the resolved request before reserving a billable run', async () => {
+  const { ctx, canvasId, nodeId, create, database } = await setup()
+  const accepts = vi.fn<(request: flows.NodeTaskRequest) => string | undefined>(() => undefined)
+  expect(() => ctx.flows.run(canvasId, { nodeId }, origin, accepts)).toThrow('HUA_FLOW_TARGET_INVALID')
+  expect(accepts).toHaveBeenCalledTimes(1)
+  const request = accepts.mock.calls[0]?.[0]
+  expect(request).toMatchObject({ source: 'byok', draft: { model } })
+  expect(request?.draft.params).toEqual({ size: 'large', prompt: 'sky' })
+  expect(new FlowStore(database).active()).toHaveLength(0)
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('never recreates an unbound Agent task from current canvas data after restart', async () => {
+  const { ctx, plugin, database, canvasId, nodeId, create } = await setup()
+  await plugin.dispose()
+  const agent = { author: 'agent', sessionId: 'session', callId: 'call' } as const
+  const id = new FlowStore(database).start(canvasId, agent, { nodeId })
+  await ctx.plugin(flows)
+  expect(ctx.flows.status(id).status).toBe('unknown')
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('resumes a reservation interrupted before task creation using the original key', async () => {
   const { ctx, plugin, database, canvasId, nodeId, create, settle } = await setup()
   await plugin.dispose()

@@ -1,7 +1,7 @@
-# 07 · Backlog（M0–M2）
+# 07 · Backlog（M0–M3）
 
-> 卡片编号与看板一致。估时以人日计。「依赖」中列出的任务完成，或者已有 fake，卡片才能进入 Ready。
-> M3 及以后的 backlog 在 M2 中期细化。
+> 卡片编号与看板一致。估时以人日计。M0–M2 的依赖任务完成或已有 fake 后，卡片才能进入 Ready。
+> M3 按 [派发规则 §3](16-task-dispatch.md#3-任务-issue) 在依赖合并后派发。使用 fake 的任务须等提供该 fake 的接口 PR 合并。
 
 ## M0 地基（W1–W2）
 
@@ -75,7 +75,138 @@
 | FREECHAT-1 | 自由对话补充能力：从 mina free-chat 移植知识库与预设提示词（作为插件） | E4（M2 末）或顺延到 M3 | 4 |
 | E2E-M2 | 「三镜头短片」演示脚本自动化 | E1 | 3 |
 
-## M3 / M4 预览（M2 中期细化）
+## M3 一句话成片
 
-- **M3**：CHN（按链拆分：screenplay、style、assets_extract、storyboard、shots_compile、review、watch）、编译器与提示词包移植、AIGC 导演 preset 与 skills、CMP 成片合成、参考片复刻、PLY 剧本工作台。
+共 92 项，80.25 人日，估时包含各项的聚焦验证。依赖列使用任务 ID，各 Issue 的依赖链接可追溯到 M2 子任务和规格任务。
+
+首批 15 项的依赖均已合并，待 B0 确认后可并行派发。
+
+- 共享类型、提示词和风格服务（CHN-0a、CHN-2a、CHN-2c），编译器与样本（CHN-4t、CHN-4f）
+- 导演（DIR-0、DIR-1），合成与媒体（CMP-0、CMP-1a、CMP-2a、CMP-4d）
+- 参考片（REF-0、REF-1），工作台样本（PLY-0），验收脚本（E2E-M3a）
+
+### CHN 链、编译器与提示词包
+
+| ID | 任务 | 估时 | 依赖 |
+|---|---|---:|---|
+| CHN-0a | 固定 @ref 语法、PlanGraph 和插入回执类型 [#343](https://github.com/HUAHUAI23/hua/issues/343) | 1 | SPEC-CHN、AST-1b、FLW-1b |
+| CHN-0b | 定义 CanvasService.insertPlan 与契约 fake [#357](https://github.com/HUAHUAI23/hua/issues/357) | 0.5 | CHN-0a、CNV-1、CNV-2 |
+| CHN-0c | 在 Host 实现画布计划插入和重编合并 [#358](https://github.com/HUAHUAI23/hua/issues/358) | 1 | CHN-0b、FLW-1b、FLW-2c |
+| CHN-1a | 定义七链目录、运行与应用契约及 fake [#359](https://github.com/HUAHUAI23/hua/issues/359) | 1 | CHN-0a、AST-1a、DOC-1a、CNV-1 |
+| CHN-1b | 持久化链运行、计划和幂等占位 [#360](https://github.com/HUAHUAI23/hua/issues/360) | 1 | CHN-1a、F7b |
+| CHN-1c | 接入链 job、进度、取消和重启对账 [#361](https://github.com/HUAHUAI23/hua/issues/361) | 1 | CHN-1b、TSK-2b |
+| CHN-2a | 移植七链中英提示词包与构建校验 [#344](https://github.com/HUAHUAI23/hua/issues/344) | 0.75 | SPEC-CHN |
+| CHN-2b | 实现提示词模块覆盖、重置和三层组装 [#362](https://github.com/HUAHUAI23/hua/issues/362) | 1 | CHN-2a、F7b |
+| CHN-2c | 实现风格档案读写与修订检查 [#345](https://github.com/HUAHUAI23/hua/issues/345) | 0.75 | SPEC-CHN、F7b、DOC-1a |
+| CHN-3a | 冻结链输入并记录可回放的 Session 请求 [#363](https://github.com/HUAHUAI23/hua/issues/363) | 1 | CHN-1a、CHN-2b、CHN-2c、AST-1c、DOC-1b、PLT-ATTACHd |
+| CHN-3b | 接入 ctx.llm 流式执行、估价审批与用量 [#364](https://github.com/HUAHUAI23/hua/issues/364) | 1 | CHN-1c、CHN-3a、GEN-POOLc、UI-MODELSa、POL-1a、POL-1c |
+| CHN-3c | 实现共享输出解析、有限修复与失败分类 [#365](https://github.com/HUAHUAI23/hua/issues/365) | 0.5 | CHN-3b |
+| CHN-3d | 复核上游版本并恢复候选应用回执 [#366](https://github.com/HUAHUAI23/hua/issues/366) | 1 | CHN-1b、CHN-3a、AST-1b、DOC-1b |
+| CHN-4a | 移植镜头解析、稳定引用与素材绑定 [#367](https://github.com/HUAHUAI23/hua/issues/367) | 1 | CHN-0a、CHN-4t、CHN-4f、AST-1b、AST-1c、MED-1 |
+| CHN-4b | 移植槽位分配、模型回退与双语渲染 [#368](https://github.com/HUAHUAI23/hua/issues/368) | 1 | CHN-4a、GEN-1、GEN-ARKa、GEN-GOOGLEa |
+| CHN-4c | 生成确定性 PlanGraph、指纹和逐镜报告 [#369](https://github.com/HUAHUAI23/hua/issues/369) | 1 | CHN-4b、CHN-0a |
+| CHN-4f | 建立编译器引用与槽位回归样本 [#347](https://github.com/HUAHUAI23/hua/issues/347) | 0.5 | SPEC-CHN、AST-1b、GEN-ARKa |
+| CHN-4t | 移植镜头时长与首帧接续解析 [#346](https://github.com/HUAHUAI23/hua/issues/346) | 0.5 | SPEC-CHN、FLW-2b |
+| CHN-5a | 移植 screenplay 链和剧本版本回放 [#370](https://github.com/HUAHUAI23/hua/issues/370) | 0.5 | CHN-3c、CHN-3d、CHN-2a、DOC-1b |
+| CHN-5b | 移植 style 链和风格档案冲突回放 [#371](https://github.com/HUAHUAI23/hua/issues/371) | 0.5 | CHN-3c、CHN-3d、CHN-2c |
+| CHN-5c | 移植 assets_extract 链和逐项确认 [#372](https://github.com/HUAHUAI23/hua/issues/372) | 1 | CHN-3c、CHN-3d、AST-1b、AST-1c |
+| CHN-5d | 移植 storyboard 链和分镜版本校验 [#373](https://github.com/HUAHUAI23/hua/issues/373) | 1 | CHN-3c、CHN-3d、DOC-1b、AST-1c |
+| CHN-5e | 移植 shots_compile 链和逐镜计划预览 [#374](https://github.com/HUAHUAI23/hua/issues/374) | 1 | CHN-5d、CHN-4c |
+| CHN-5f | 确认计划并保护手改镜头 [#375](https://github.com/HUAHUAI23/hua/issues/375) | 1 | CHN-5e、CHN-0c |
+| CHN-5g | 移植 watch 链和有序看片回放 [#376](https://github.com/HUAHUAI23/hua/issues/376) | 1 | CHN-3c、MED-3b、PLT-ATTACHd、GEN-POOLc |
+| CHN-5h | 移植 review 链和逐镜诊断回放 [#377](https://github.com/HUAHUAI23/hua/issues/377) | 0.5 | CHN-3c、CHN-5e、CHN-5g |
+| CHN-6a | 注册链工具与审批、分页和结果快照 [#378](https://github.com/HUAHUAI23/hua/issues/378) | 1 | CHN-3c、CHN-3d、TOOL-GENa、POL-1c |
+| CHN-6b | 接入链和提示词 Remote 查询、命令与订阅 [#379](https://github.com/HUAHUAI23/hua/issues/379) | 0.75 | CHN-1c、CHN-3d、CHN-2b、DOC-1c |
+| CHN-6c | 接入链结果卡片与工作台审阅面板 [#396](https://github.com/HUAHUAI23/hua/issues/396) | 1 | CHN-6a、CHN-6b、PLY-5c、UI-CARDS-2b、UI-CARDS-2c |
+| CHN-6d | 在设置页编辑、停用和重置提示词模块 [#380](https://github.com/HUAHUAI23/hua/issues/380) | 0.5 | CHN-2b、CHN-6b、UI-MODELSd |
+| CHN-6e | 接入本地编译预览和真实七链注册 [#423](https://github.com/HUAHUAI23/hua/issues/423) | 0.75 | CHN-6a、CHN-6b、CHN-5a、CHN-5b、CHN-5c、CHN-5d、CHN-5e、CHN-5f、CHN-5g、CHN-5h、SPEC-DIRECTOR |
+| CHN-7 | 验收七链、三镜计划与看片审阅回放 [#424](https://github.com/HUAHUAI23/hua/issues/424) | 1 | CHN-6c、CHN-6e、CMP-5、FLW-1d、FLW-2b、TSK-3c、E2E-M3a |
+
+### DIR AIGC 导演 preset 与 skills
+
+| ID | 任务 | 估时 | 依赖 |
+|---|---|---:|---|
+| DIR-0 | 准备导演目标分流与停步回放样本 [#349](https://github.com/HUAHUAI23/hua/issues/349) | 0.5 | SPEC-DIRECTOR、PRE-1、FCT-1 |
+| DIR-1 | 注册 hua-director、persona 与会话绑定 [#348](https://github.com/HUAHUAI23/hua/issues/348) | 0.5 | SPEC-DIRECTOR、PRE-1、F3 |
+| DIR-2 | 限制导演工具发现、执行和花费权限 [#425](https://github.com/HUAHUAI23/hua/issues/425) | 1 | DIR-1、CHN-6e、PLY-4b、CMP-4a、TOOL-GENa、POL-1a、POL-1c、AST-1d、DOC-1c、TOOL-FLOWa、TOOL-FLOWb |
+| DIR-3 | 发布导演专属 skill 目录与按需加载 [#426](https://github.com/HUAHUAI23/hua/issues/426) | 0.5 | DIR-1 |
+| DIR-4 | 编写 director-brief 和 director-look 指南 [#427](https://github.com/HUAHUAI23/hua/issues/427) | 0.75 | DIR-3、DIR-0、CHN-5a、CHN-5b、CHN-5c、CHN-6a、AST-1d、DOC-1c |
+| DIR-5 | 编写 director-board 分镜与计划指南 [#428](https://github.com/HUAHUAI23/hua/issues/428) | 0.75 | DIR-4、CHN-5d、CHN-5f、CHN-6e |
+| DIR-6 | 编写 director-finish 生成、审片和成片指南 [#429](https://github.com/HUAHUAI23/hua/issues/429) | 0.75 | DIR-5、CHN-5g、CHN-5h、CMP-4a、CMP-2d、TOOL-FLOWa、TOOL-FLOWb、TSK-3c |
+| DIR-7 | 接入导演选择器、阶段卡片和失败操作 [#430](https://github.com/HUAHUAI23/hua/issues/430) | 0.75 | DIR-2、DIR-6、CHN-6c、PLY-5d、UI-CARDS-2a、UI-CARDS-2c |
+| DIR-8 | 验证导演并发预算、重启、取消与部分重做 [#431](https://github.com/HUAHUAI23/hua/issues/431) | 1 | DIR-2、DIR-6、POL-1c、TSK-2b、FLW-1e、CMP-3e |
+| DIR-9 | 录制导演无密钥快照并验收雨夜三镜 [#432](https://github.com/HUAHUAI23/hua/issues/432) | 1 | DIR-7、DIR-8、FCT-1、CHN-7、E2E-M3a |
+
+### CMP 成片规划与本地合成
+
+| ID | 任务 | 估时 | 依赖 |
+|---|---|---:|---|
+| CMP-0 | 制作离线合成的异构媒体与探测夹具 [#352](https://github.com/HUAHUAI23/hua/issues/352) | 0.5 | SPEC-CMP、MED-3a、MED-1 |
+| CMP-1a | 定义 EDL v1、Compose 服务及契约 fake [#350](https://github.com/HUAHUAI23/hua/issues/350) | 1 | SPEC-CMP、MED-1、TSK-1 |
+| CMP-1b | 定义 TSK 本地任务、事务回调与事件 fake [#397](https://github.com/HUAHUAI23/hua/issues/397) | 1 | CMP-1a、TSK-1、TSK-3c |
+| CMP-1c | 实现本地任务迁移、幂等入队和认领 [#398](https://github.com/HUAHUAI23/hua/issues/398) | 1 | CMP-1b、F7b |
+| CMP-1d | 接入本地任务取消、恢复和 job 收据 [#399](https://github.com/HUAHUAI23/hua/issues/399) | 1 | CMP-1c、TSK-2b |
+| CMP-2a | 探测发行包合成编码、滤镜和字体能力 [#351](https://github.com/HUAHUAI23/hua/issues/351) | 0.75 | SPEC-CMP、S4、MED-3a |
+| CMP-2b | 增加 MED 转码配方、缓存与取消 [#400](https://github.com/HUAHUAI23/hua/issues/400) | 1 | CMP-2a、MED-3b |
+| CMP-2c | 校验剪辑清单、累计帧时长与磁盘预算 [#401](https://github.com/HUAHUAI23/hua/issues/401) | 1 | CMP-1a、CMP-2a |
+| CMP-2d | 从分镜选版生成 composePlanner 清单 [#402](https://github.com/HUAHUAI23/hua/issues/402) | 0.75 | CMP-1a、FLW-2a、DOC-1b、CHN-5d |
+| CMP-3a | 持久化合成快照、输入引用与任务查询 [#403](https://github.com/HUAHUAI23/hua/issues/403) | 1 | CMP-1c、CMP-2c、MED-3c |
+| CMP-3b | 执行逐段转码、硬切与叠化 [#404](https://github.com/HUAHUAI23/hua/issues/404) | 1 | CMP-2b、CMP-3a、CMP-0 |
+| CMP-3c | 实现原声裁剪、交叉淡化和多轨混音 [#405](https://github.com/HUAHUAI23/hua/issues/405) | 1 | CMP-3b |
+| CMP-3d | 烧录字幕、封装 MP4 并探测输出 [#406](https://github.com/HUAHUAI23/hua/issues/406) | 1 | CMP-3c |
+| CMP-3e | 完成成片导入、取消清理与崩溃恢复 [#407](https://github.com/HUAHUAI23/hua/issues/407) | 1 | CMP-1d、CMP-3d、MED-3c |
+| CMP-4a | 注册合成工具、job 关联与结果卡片 [#408](https://github.com/HUAHUAI23/hua/issues/408) | 1 | CMP-1b、TOOL-GENa、UI-CARDS-1c、CMP-2d |
+| CMP-4b | 接入 ComposeController 与工作台清单编辑 [#409](https://github.com/HUAHUAI23/hua/issues/409) | 1 | CMP-1a、PLY-5a、CMP-2d |
+| CMP-4c | 订阅合成进度并接入取消、预览和另存 [#410](https://github.com/HUAHUAI23/hua/issues/410) | 1 | CMP-4b、CMP-1d、UI-CANVAS-4a、MED-2 |
+| CMP-4d | 让 Agent 按时间点查看成片帧 [#411](https://github.com/HUAHUAI23/hua/issues/411) | 0.5 | TOOL-GENc、MED-3b、PLT-ATTACHd、SPEC-CMP |
+| CMP-5 | 验收工作台与 Agent 离线合成 [#412](https://github.com/HUAHUAI23/hua/issues/412) | 1 | CMP-3e、CMP-4a、CMP-4c、CMP-4d、CMP-2d、CMP-0 |
+
+### REF 参考片复刻
+
+| ID | 任务 | 估时 | 依赖 |
+|---|---|---:|---|
+| REF-0 | 准备参考片采样时间轴与视觉回复夹具 [#355](https://github.com/HUAHUAI23/hua/issues/355) | 0.5 | SPEC-REF、MED-3b |
+| REF-1 | 定义参考片服务、事件、错误与契约 fake [#354](https://github.com/HUAHUAI23/hua/issues/354) | 1 | SPEC-REF、DOC-1a、MED-1 |
+| REF-2 | 持久化参考片绑定、媒体引用和分页 [#413](https://github.com/HUAHUAI23/hua/issues/413) | 1 | REF-1、F7b、MED-3c、DOC-1b |
+| REF-3 | 实现视频区间采样与本地预览 [#414](https://github.com/HUAHUAI23/hua/issues/414) | 0.75 | REF-2、REF-0、MED-3a、MED-3b |
+| REF-4 | 绑定外发帧、视觉报价、审批和请求日志 [#415](https://github.com/HUAHUAI23/hua/issues/415) | 1 | REF-3、POL-1c、PLT-ATTACHd、GEN-POOLc |
+| REF-5 | 执行视觉分批分析并合并切点 [#416](https://github.com/HUAHUAI23/hua/issues/416) | 1 | REF-4 |
+| REF-6 | 接入分析 job、取消、防重和启动对账 [#417](https://github.com/HUAHUAI23/hua/issues/417) | 1 | REF-2、REF-5、TSK-2b |
+| REF-7 | 实现逐镜拆合、资产替换与 DOC 差异保存 [#418](https://github.com/HUAHUAI23/hua/issues/418) | 1 | REF-2、REF-5、AST-1b、DOC-1b、CHN-5d |
+| REF-8 | 接入参考片工具、授权和卡片回放 [#419](https://github.com/HUAHUAI23/hua/issues/419) | 1 | REF-6、REF-7、TOOL-GENa、UI-CARDS-2b、UI-CARDS-2c |
+| REF-9 | 接入参考片 Controller、导入采样和分析面板 [#420](https://github.com/HUAHUAI23/hua/issues/420) | 1 | REF-6、UI-LAYOUT、UI-CANVAS-4a、UI-CARDS-2c |
+| REF-10 | 编辑参考分镜、比较保存并预览编译 [#421](https://github.com/HUAHUAI23/hua/issues/421) | 1 | REF-7、REF-9、CHN-5e、CHN-6b |
+| REF-11 | 确认插入并交接画布运行，验收参考片三镜复刻 [#422](https://github.com/HUAHUAI23/hua/issues/422) | 1 | REF-8、REF-10、CHN-5f、FLW-1d、FLW-1e、TSK-3c、TOOL-FLOWb、E2E-M3a |
+
+### PLY 剧本工作台
+
+| ID | 任务 | 估时 | 依赖 |
+|---|---|---:|---|
+| PLY-0 | 移植分集推进与依据失效的表驱动样本 [#353](https://github.com/HUAHUAI23/hua/issues/353) | 0.5 | SPEC-PLY、DOC-1b |
+| PLY-1a | 定义 Playbooks 服务、错误、事件与契约 fake [#381](https://github.com/HUAHUAI23/hua/issues/381) | 1 | SPEC-PLY、CHN-1a、DOC-1a |
+| PLY-1b | 登记工作台迁移、备份与活动运行约束 [#382](https://github.com/HUAHUAI23/hua/issues/382) | 0.5 | PLY-1a、F7b |
+| PLY-2a | 发布不可变方法并创建、查询作品 [#383](https://github.com/HUAHUAI23/hua/issues/383) | 1 | PLY-1b、DOC-1b |
+| PLY-2b | 移植分集阶段、批次和承接引擎 [#384](https://github.com/HUAHUAI23/hua/issues/384) | 1 | PLY-2a、PLY-0 |
+| PLY-2c | 追溯检查点、人工改稿和交接版本 [#385](https://github.com/HUAHUAI23/hua/issues/385) | 1 | PLY-2b、DOC-1b |
+| PLY-3a | 冻结单步写作报价并幂等启动 screenplay [#386](https://github.com/HUAHUAI23/hua/issues/386) | 1 | PLY-2c、CHN-5a、POL-1c |
+| PLY-3b | 采纳或拒绝候选并记录 DOC 回执 [#387](https://github.com/HUAHUAI23/hua/issues/387) | 1 | PLY-3a、CHN-3d |
+| PLY-3c | 实现工作台取消与重启对账 [#388](https://github.com/HUAHUAI23/hua/issues/388) | 1 | PLY-3b、CHN-1c |
+| PLY-4a | 接入 PlaybooksController 与重连订阅 [#389](https://github.com/HUAHUAI23/hua/issues/389) | 0.5 | PLY-1a、DOC-1c |
+| PLY-4b | 注册工作台工具、付费 job 和卡片摘要 [#390](https://github.com/HUAHUAI23/hua/issues/390) | 1 | PLY-3c、TOOL-GENa、POL-1c、UI-CARDS-2b |
+| PLY-5a | 接入工作台主面板、作品列表与创建向导 [#391](https://github.com/HUAHUAI23/hua/issues/391) | 0.75 | PLY-4a、UI-LAYOUT |
+| PLY-5b | 编辑、调序并发布写作方法 [#392](https://github.com/HUAHUAI23/hua/issues/392) | 1 | PLY-5a、PLY-2a |
+| PLY-5c | 展示分集导航、稿件对比与依据过期路径 [#393](https://github.com/HUAHUAI23/hua/issues/393) | 1 | PLY-5a、PLY-2c、DOC-1d、DOC-1e |
+| PLY-5d | 接入写作审批、候选采纳、取消和交接 [#394](https://github.com/HUAHUAI23/hua/issues/394) | 1 | PLY-5c、PLY-3c、CHN-6b、UI-CARDS-2c |
+| PLY-6 | 验收三集改稿、备份恢复和分镜交接 [#395](https://github.com/HUAHUAI23/hua/issues/395) | 1 | PLY-4b、PLY-5b、PLY-5d、CHN-5d、E2E-M3a |
+
+### E2E M3 端到端验收
+
+| ID | 任务 | 估时 | 依赖 |
+|---|---|---:|---|
+| E2E-M3a | 编排一句话成片的离线验收脚本和数据 [#356](https://github.com/HUAHUAI23/hua/issues/356) | 0.75 | SPEC-CHN、SPEC-DIRECTOR、SPEC-CMP、SPEC-PLY、SPEC-REF、E2E-M1a |
+| E2E-M3b | 验收一句话成片的双入口主流程 [#433](https://github.com/HUAHUAI23/hua/issues/433) | 1 | E2E-M3a、DIR-9、CHN-7、CHN-6d、PLY-6、REF-11、CMP-5、E2E-M2b |
+| E2E-M3c | 验收改稿、拒批、断点恢复与历史回放 [#434](https://github.com/HUAHUAI23/hua/issues/434) | 1 | E2E-M3b、E2E-M2c、FCT-1、FLW-2c |
+
+## M4 预览
+
 - **M4**：从 mina 后端裁剪出云端服务（accounts、growth、payments、billing、pricing、ai-routing）、AI 网关、权益签发、目录与提示词下发；桌面端的账号、权益、云端 adapter 插件。

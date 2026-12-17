@@ -3,7 +3,9 @@ import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { CanvasOrigin } from '@hua/canvas'
 import type { SelectedOutput } from '@hua/contracts'
+import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import { uuidv7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
+import type { Dependencies } from './dependencies.ts'
 
 /** UUIDv7 for one invocation, shared by all its member nodes. */
 export type FlowRunId = Branded<'HuaFlowRunId'>
@@ -21,6 +23,7 @@ export const HUA_FLOW_ERROR_CODES = [
   'HUA_FLOW_CYCLE_DETECTED',
   'HUA_FLOW_NO_OUTPUT',
   'HUA_FLOW_TAIL_FRAME_FAILED',
+  'HUA_FLOW_INPUT_CHANGED',
   'HUA_FLOW_INPUT_UNSUPPORTED',
   'HUA_FLOW_INPUT_LIMIT',
   'HUA_FLOW_TASK_FAILED',
@@ -41,6 +44,9 @@ export class FlowError extends HarnessError {
     this.code = code
   }
 }
+
+/** Resolved draft and billing source for a single node, before a run is reserved. */
+export type NodeTaskRequest = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
 
 /** A group is itself a canvas node. */
 export type FlowTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId }
@@ -85,6 +91,21 @@ export interface FlowRunView extends FlowRun {
   readonly nodes: readonly NodeRunState[]
 }
 
+/** Resolved generation request and the media used to prepare it. */
+export interface NodeTaskInput {
+  readonly request: NodeTaskRequest & { readonly approvalDigest?: string }
+  readonly dependencies: Dependencies
+  readonly continuation?: { readonly source: NodeId; readonly videoId: MediaObjectId }
+}
+
+/** A single-node quote that must still match before a run is reserved. */
+export interface NodeApproval {
+  readonly input: NodeTaskInput
+  readonly config: GenTask['config']
+  readonly estimate: GenTask['estimate']
+  readonly signal: AbortSignal
+}
+
 /** Host service shared by canvas controls and agent tools. */
 export interface Flows {
   /**
@@ -97,9 +118,10 @@ export interface Flows {
    * @param canvasId - canvas containing the target.
    * @param target - runnable node or nonempty group.
    * @param origin - initiator assigned by the Host.
-   * @returns The newly accepted run.
+   * @param approval - Return the approved digest for a final image request or supply a prepared video quote.
+   * @returns The newly accepted run. With approval, the task is bound before returning.
    */
-  run(canvasId: CanvasId, target: FlowTarget, origin: CanvasOrigin): FlowRun
+  run(canvasId: CanvasId, target: FlowTarget, origin: CanvasOrigin, approval?: NodeApproval | ((request: NodeTaskRequest) => string | undefined)): FlowRun
   /**
    * Requests cancellation of unfinished members. Repeated cancellation is safe.
    * @param runId - existing invocation.

@@ -5,7 +5,7 @@
 #   1. 非草稿，没有冲突，分支包含当前 main，或在本次批准下同步过且距同步不超过 24 小时；
 #   2. 最新提交上 commit-check、review-gate 和本轮 ci 汇总均成功；
 #   3. 交叉审查人的 /approve 或作者的 /approve self 晚于最新提交（批准覆盖了最新代码）。
-#      仅交叉审查在自动同步 main 且文件树与预期一致时保留原批准。
+#      自动同步 main 且文件树与预期一致时保留原批准，自审还需核对同步父提交与 GitHub 签名。
 # 最终提交信息：PR 标题 (#号) + Task、Engineer、Reviewed-by。
 set -uo pipefail
 

@@ -177,6 +177,20 @@ class FailedChecks(unittest.TestCase):
 
         self.assertEqual(failed_checks(pr), {"ci"})
 
+    def test_running_build_defers_previous_ci_failure_but_not_signature_failure(self):
+        checks = [
+            dict(name="ci", startedAt="2", conclusion="FAILURE"),
+            dict(name="ci-build", startedAt="1", conclusion="CANCELLED"),
+            dict(name="ci-build", startedAt="3", status="IN_PROGRESS", conclusion=""),
+            dict(name="commit-check", conclusion="FAILURE"),
+        ]
+        pr = dict(statusCheckRollup=checks)
+        self.assertEqual(failed_checks(pr), {"commit-check"})
+        checks[2].update(status="COMPLETED", conclusion="SUCCESS")
+        self.assertEqual(failed_checks(pr), {"commit-check"})
+        checks.append(dict(name="ci", startedAt="4", conclusion="FAILURE"))
+        self.assertEqual(failed_checks(pr), {"ci", "commit-check"})
+
     def test_approved_pr_does_not_return_to_fix_for_superseded_failure(self):
         pr = {
             "number": 155,
@@ -213,7 +227,7 @@ class FixSlot(unittest.TestCase):
                        headRefOid="current", commits=[dict(committedDate="1")],
                        comments=[dict(createdAt="2", body="/changes E3-codex")], statusCheckRollup=[])
 
-    def finish_fix(self):
+    def finish_session(self):
         self.job.update(state="running", directory="checkout")
         self.pr["isDraft"] = False
         with (patch("controller.monitor", return_value=dict(code=0)),
@@ -221,6 +235,18 @@ class FixSlot(unittest.TestCase):
               patch("controller.pull", return_value=self.pr),
               patch("controller.run", return_value="")):
             reconcile(self.job, self.issue, {self.job["pool"]: {}}, 10)
+
+    @patch("controller.gh", return_value=dict(comments=[dict(body="已完成 #155")]))
+    def test_work_on_existing_draft_goes_to_review_when_ready(self, gh):
+        self.job.update(kind="work", head="draft", slot="E1")
+        self.pr.update(body="Reviewed-by: E3-codex", comments=[], statusCheckRollup=[
+            dict(name="ci", startedAt="1", conclusion="FAILURE"),
+            dict(name="ci-build", startedAt="2", status="IN_PROGRESS"),
+        ])
+        self.finish_session()
+        gh.assert_called_once_with("issue", "view", "110", "--json", "comments")
+        self.assertEqual((self.job["kind"], self.job["state"], self.job["retries"]), ("review", "queued", 0))
+        self.assertEqual(self.issue["labels"], {"in-review"})
 
     def test_missing_conversation_requeues_even_at_retry_limit(self):
         self.job.update(kind="fix", state="running", retries=2, sid_cli="agy")
@@ -240,15 +266,41 @@ class FixSlot(unittest.TestCase):
         self.pr.update(headRefOid="ee13e29a", commits=[dict(committedDate="03:06")],
                        comments=[dict(createdAt="02:26", body="/changes E3-codex"),
                                  dict(createdAt="03:07", body="/changes E4-other")])
-        self.finish_fix()
+        self.finish_session()
         self.assertEqual((self.job["state"], self.job["kind"], self.job["slot"]),
                          ("queued", "review", None))
+
+    def test_author_requests_review_after_supplying_evidence_on_same_commit(self):
+        self.pr.update(author=dict(login="team"), statusCheckRollup=[dict(name="ci", conclusion="SUCCESS")])
+        stage(self.job, self.issue, self.pr)
+        self.pr["comments"].append(dict(createdAt="3", author=self.pr["author"],
+                                        body="请 E3-codex 复审 #155。三平台验收均已通过，无新增代码改动。"))
+        self.finish_session()
+        self.assertEqual((self.job["kind"], self.job["state"], self.job["retries"]), ("review", "queued", 0))
+        self.assertEqual(self.issue["labels"], {"in-review"})
+        # 复审仍需新的审查结论，不能复用此前的 /changes。
+        self.job.update(pool="agy", slot="E3")
+        self.finish_session()
+        self.assertEqual(self.job["reason"], "缺少审查结论")
+        self.pr["comments"].append(dict(createdAt="4", body="/changes E3-codex"))
+        self.finish_session()
+        self.assertEqual((self.job["kind"], self.job["fix_for"]), ("fix", "changes"))
+
+    def test_review_request_does_not_override_b0_or_count_for_another_reviewer(self):
+        self.pr["author"] = dict(login="team")
+        for who, login, target in (("B0-test", "team", "E3-codex"), ("E3-codex", "other", "E3-codex"),
+                                   ("E3-codex", "team", "E4-other")):
+            with self.subTest(who=who, login=login, target=target):
+                self.pr["comments"] = [dict(createdAt="2", body=f"/changes {who}"),
+                                       dict(createdAt="3", author=dict(login=login), body=f"请 {target} 复审")]
+                stage(self.job, self.issue, self.pr)
+                self.assertEqual((self.job["kind"], self.job["fix_for"]), ("fix", "changes"))
 
     def test_fix_needs_commit_after_latest_return_including_b0(self):
         stage(self.job, self.issue, self.pr)
         self.pr.update(headRefOid="new", commits=[dict(committedDate="3")])
         self.pr["comments"].append(dict(createdAt="4", body="/changes B0-claude"))
-        self.finish_fix()
+        self.finish_session()
         self.assertEqual((self.job["kind"], self.job["retries"], self.job["reason"]),
                          ("fix", 1, "修复尚未推送"))
 
@@ -256,8 +308,41 @@ class FixSlot(unittest.TestCase):
         self.pr.update(commits=[dict(committedDate="3")],
                        statusCheckRollup=[dict(name="ci", conclusion="FAILURE")])
         stage(self.job, self.issue, self.pr)
-        self.finish_fix()
+        self.finish_session()
         self.assertEqual((self.job["kind"], self.job["retries"]), ("fix", 1))
+
+    def test_approved_fix_with_ci_rerun_waits_on_same_head(self):
+        self.pr.update(comments=[dict(createdAt="2", body="/approve E3-codex")],
+                       baseRefName="main", mergeStateStatus="UNSTABLE",
+                       statusCheckRollup=[dict(name="ci", startedAt="1", conclusion="FAILURE")])
+        with patch("controller.compare_main", return_value=dict(behind_by=0)):
+            stage(self.job, self.issue, self.pr)
+        self.assertEqual(self.job["fix_for"], "checks")
+        self.pr["statusCheckRollup"].append(dict(name="ci-build", status="QUEUED"))
+        self.finish_session()
+        self.assertEqual((self.job["state"], self.job["retries"]), ("waiting", 0))
+        self.assertEqual(self.issue["labels"], {"in-review"})
+
+    def test_running_build_replaces_queued_ci_fix_with_review(self):
+        self.pr.update(comments=[], isDraft=False,
+                       statusCheckRollup=[dict(name="ci", startedAt="1", conclusion="FAILURE")])
+        stage(self.job, self.issue, self.pr)
+        self.pr["statusCheckRollup"].append(dict(name="ci-build", startedAt="2", status="IN_PROGRESS"))
+        with (patch("controller.pull", return_value=self.pr), patch("controller.store"),
+              patch("controller.run")):
+            reconcile(self.job, self.issue, {}, 10)
+        self.assertEqual((self.job["kind"], self.job["state"]), ("review", "queued"))
+
+    def test_green_ci_with_only_missing_approval_goes_to_review(self):
+        self.job.update(kind="fix", fix_for="checks", head="current")
+        self.pr.update(comments=[], statusCheckRollup=[
+            dict(name="ci", conclusion="SUCCESS"), dict(name="commit-check", conclusion="SUCCESS"),
+            dict(name="review-gate", conclusion="SUCCESS"),
+            dict(context="review-gate", state="FAILURE"),
+        ])
+        self.finish_session()
+        self.assertEqual((self.job["kind"], self.job["state"], self.job["retries"]), ("review", "queued", 0))
+        self.assertEqual(self.issue["labels"], {"in-review"})
 
     def test_changes_follow_branch_even_after_pool_switch(self):
         stage(self.job, self.issue, self.pr)
