@@ -78,7 +78,11 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     notify(options.onCheckpoint, { scriptId, revision, position, seq, ...basis(cp) })
   }
 
-  const runs = createRuns(options, work => authorize(work.method.scope), event => notify(options.onRun, event), committed)
+  const runs = createRuns(options,
+    work => { authorize(work.method.scope) },
+    event => { notify(options.onRun, event) },
+    committed,
+  )
   return {
     methods(scope, page) {
       authorize(scope)

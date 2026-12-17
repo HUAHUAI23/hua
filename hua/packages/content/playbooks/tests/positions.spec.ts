@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { expand, validateMethod } from '../src/fake-positions.ts'
 import type { FixtureMethodDefinition, ProgressionFixtureSet } from './fixtures/schema.ts'
 
-const fixtures: ProgressionFixtureSet = JSON.parse(readFileSync(new URL('./fixtures/progression.fixtures.json', import.meta.url), 'utf8'))
+const fixtures = JSON.parse(readFileSync(new URL('./fixtures/progression.fixtures.json', import.meta.url), 'utf8')) as ProgressionFixtureSet
 const stage = brandString<StageId>
 const step = brandString<StepId>
 
@@ -34,7 +34,7 @@ function definition(method: FixtureMethodDefinition): MethodDefinition {
 
 describe('内存工作台的方法和位置', () => {
   it.each(fixtures.methodValidationCases)('$id', ({ method, expectedValid, expectedErrorCode }) => {
-    const publish = () => validateMethod(definition(method))
+    const publish = () => { validateMethod(definition(method)) }
     if (expectedValid) expect(publish).not.toThrow()
     else expect(publish).toThrow(expect.objectContaining({ code: expectedErrorCode }))
   })

@@ -30,7 +30,7 @@ const episodes = [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢'
 const person = { author: 'person' } as const
 const cost = { currency: 'CNY', amount: 2, metrics: { calls: 1 } }
 const requestId = () => brandString<RequestId>(uuidv7())
-const error = (code: PlaybookError['code']) => expect.objectContaining({ name: 'PlaybookError', code })
+const error = (code: PlaybookError['code']): unknown => expect.objectContaining({ name: 'PlaybookError', code })
 const edit = (view: ScriptView): Step => ({ scriptId: view.id, expectedRevision: view.revision, ...view.focus })
 
 function unused(): never {
@@ -63,8 +63,8 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const onCheckpoint = vi.fn<(event: PlaybookCheckpointEvent) => void>()
     const onRun = vi.fn<(event: PlaybookRunEvent) => void>()
     const find = vi.spyOn(chains, 'findByKey')
-    const run = vi.fn(privileged.run)
-    const apply = vi.fn(privileged.apply)
+    const run = vi.fn(privileged.run.bind(privileged))
+    const apply = vi.fn(privileged.apply.bind(privileged))
     const service = create({
       documents, chains, playbookChains: { run, apply }, canAccess, approved: () => policy.approved, origin: () => person,
       onChanged, onRun, onCheckpoint,
