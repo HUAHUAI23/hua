@@ -49,7 +49,7 @@ const dict: Record<string, string> = {
   imageOutput: 'Image',
 }
 
-const t: CanvasTranslate = key => dict[key] ?? key
+const t: CanvasTranslate = (key: string): string => dict[key] ?? key
 
 function makeGenerationNode(
   nodeType: 'image_generation' | 'video_generation',
@@ -58,7 +58,7 @@ function makeGenerationNode(
 ): CanvasNode {
   return {
     id: newNodeId(),
-    position: { x: 0, y: 0 },
+    frame: { position: { x: 0, y: 0 }, size: { width: 280, height: 240 } },
     createdBy: 'person',
     data: {
       nodeType,
