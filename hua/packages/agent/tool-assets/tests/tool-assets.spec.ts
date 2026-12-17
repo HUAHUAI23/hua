@@ -37,7 +37,8 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) 
       sessionId, createdAt: 1, updatedAt: 1,
     })),
     create: vi.fn(), list: vi.fn(), read: vi.fn(), bindSession: vi.fn(), apply: vi.fn(),
-    canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), fingerprint: vi.fn(), describeChanges: vi.fn(),
+    undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
+    fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService
   const storyAssets = createFakeStoryAssets()
   const getMedia = vi.fn<MediaStoreHost['get']>()

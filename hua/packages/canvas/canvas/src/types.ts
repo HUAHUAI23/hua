@@ -12,4 +12,5 @@ export type {
   CanvasService,
   ChangeOptions,
   ReplaceTextRange,
+  UndoScope,
 } from './index.ts'

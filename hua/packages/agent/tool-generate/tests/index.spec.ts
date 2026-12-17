@@ -57,7 +57,8 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   ctx.provide('canvas', {
     canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
     apply: vi.fn(), get: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(),
-    canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), fingerprint: vi.fn(), describeChanges: vi.fn(),
+    undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
+    fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService)
   await ctx.plugin(generation)
   ctx.generation.models.register(openAIImageSpec)
