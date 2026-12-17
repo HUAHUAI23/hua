@@ -3,7 +3,7 @@ export type ShotDuration = { kind: 'default' } | { kind: 'seconds'; seconds: num
 
 /** One independently readable shot extracted from storyboard text. */
 export interface CompiledShotText {
-  /** Text for the shot's first frame, when present. */
+  /** First-frame section text, falling back to the header if the section has no text. */
   firstFrame?: string
   /** Display ordinal from the `#shot` header. */
   index: number
@@ -76,7 +76,7 @@ const parseBlocks = (text: string, diagnostics: ShotTextDiagnostic[]): CompiledS
         const predecessor = predecessorValue.exec(value)
         if (predecessor?.[1]) current.shot.predecessor = predecessor[1].toLowerCase()
       } else if (key === 'first_frame' || key === 'keyframe' || key === '首帧' || key === '关键帧') {
-        if (value) current.shot.firstFrame = value
+        if (!firstFrame && value) current.shot.firstFrame = value
       }
     }
     shots.push(current.shot)

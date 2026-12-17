@@ -12,6 +12,34 @@ it('parses duration, first-frame text and predecessor references', () => {
   })
 })
 
+it.each(['keyframe', 'first_frame', '首帧', '关键帧'])('prefers the first-frame section over the %s header', (key) => {
+  const result = parseShotText(`#shot 1
+${key}: match the opening pose
+---
+Camera moves in.
+--- keyframe ---
+Wide shot.
+Lights off.`)
+  expect(result.shots).toEqual([{ index: 1, body: 'Camera moves in.', firstFrame: 'Wide shot.\nLights off.' }])
+})
+
+it('uses the first-frame header when the section is absent or blank', () => {
+  const result = parseShotText(`#shot 1
+首帧：街景
+---
+行人走近。
+#shot 2
+first_frame: Close-up.
+---
+She smiles.
+--- keyframe ---
+`)
+  expect(result.shots).toEqual([
+    { index: 1, body: '行人走近。', firstFrame: '街景' },
+    { index: 2, body: 'She smiles.', firstFrame: 'Close-up.' },
+  ])
+})
+
 it('reports duplicate shot numbers, missing predecessors and cycles', () => {
   const text = `#shot 1 [sh_a001]\ncontinues: sh_a003\n---\nA.\n#shot 1 [sh_a002]\ncontinues: sh_a001\n---\nB.\n#shot 3 [sh_a003]\ncontinues: sh_a002\n---\nC.`
   const result = parseShotText(text)

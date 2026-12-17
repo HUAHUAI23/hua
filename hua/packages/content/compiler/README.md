@@ -1,5 +1,5 @@
 # @hua/compiler
 
-The compiler package contains pure functions that read storyboard text into ordered shot records and diagnostics. `parseShotText` reads duration settings, stable shot IDs, first-frame prompts, and predecessor references. It reports duplicate shot numbers or IDs, missing predecessors, and predecessor cycles. It does not create a plan graph or access services.
+`parseShotText` 是纯函数，按分镜文本顺序返回镜号、镜头 ID、时长、视频正文、首帧提示词和前驱引用。它会诊断重复镜号或 ID、无效时长、前驱缺失和接续环。解析过程不生成计划图，也不调用服务。
 
-The parser follows mina's storyboard shot header, duration, and continuation conventions. The package keeps those rules independent from mina's framework and service code.
+镜头标题、时长和接续写法沿用 mina 分镜协议。首帧提示词优先取 `--- keyframe ---` 节正文。该节缺失或仅含空白时，才使用 `keyframe:`、`first_frame:`、`首帧:` 或 `关键帧:` 头部值。
