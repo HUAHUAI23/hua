@@ -1188,3 +1188,13 @@
 .surface .imageOutput { width: 100%; padding: 0; cursor: zoom-in; }
 .entry button, .entry strong { white-space: nowrap; }
 .entry { overflow-x: auto; }
+.selectionBar[data-image-selected=true] {
+  left: 12px;
+  bottom: 68px;
+  transform: none;
+  max-width: calc(100% - min(320px, 42%) - 60px);
+  flex-wrap: wrap;
+  border-radius: 14px;
+  white-space: nowrap;
+}
+.selectionBar[data-image-selected=true] .selectionSummary { display: none; }

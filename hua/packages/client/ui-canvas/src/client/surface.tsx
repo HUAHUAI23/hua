@@ -1031,6 +1031,7 @@ export function Surface({
         role="toolbar"
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"
+        data-image-selected={selectedNode?.data.nodeType === 'image_generation'}
         data-selected-count={selectedNodes.length}
       >
         <span className={css.selectionSummary}>
