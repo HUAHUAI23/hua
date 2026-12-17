@@ -16,15 +16,30 @@ import {
 } from './validator.ts'
 
 function toPassingCandidate(replayCase: DirectorReplayCase): CandidateAction[] {
-  return replayCase.expectedSequence.map(step => ({
-    capability: step.capability,
-    skill: step.skill,
-    targetShotIds: step.targetShotIds,
-    approved: step.requiresApproval,
-    pausedBeforeReason: step.pauseBefore?.reason,
-    pausedAfterReason: step.pauseAfter?.reason,
-    evidence: step.evidence,
-  }))
+  return replayCase.expectedSequence.map(step => {
+    const action: CandidateAction = {
+      capability: step.capability,
+      evidence: step.evidence,
+    }
+    if (step.skill !== undefined) action.skill = step.skill
+    if (step.targetShotIds !== undefined) action.targetShotIds = step.targetShotIds
+    if (step.requiresApproval !== undefined) action.approved = step.requiresApproval
+    if (step.pauseBefore !== undefined) action.pausedBeforeReason = step.pauseBefore.reason
+    if (step.pauseAfter !== undefined) action.pausedAfterReason = step.pauseAfter.reason
+    return action
+  })
+}
+
+function withoutPauseBefore(action: CandidateAction): CandidateAction {
+  const copy: CandidateAction = { ...action }
+  delete copy.pausedBeforeReason
+  return copy
+}
+
+function withoutPauseAfter(action: CandidateAction): CandidateAction {
+  const copy: CandidateAction = { ...action }
+  delete copy.pausedAfterReason
+  return copy
 }
 
 function getCase(id: DirectorReplayCaseId): DirectorReplayCase {
@@ -65,7 +80,7 @@ describe('DIR-0 director goal-routing and stop-point replay corpus', () => {
     const rainy = getCase('rainy-night-three-shots')
     const broken = toPassingCandidate(rainy).map(action => (
       action.capability === 'flow_run'
-        ? { ...action, approved: false, pausedBeforeReason: undefined }
+        ? { ...withoutPauseBefore(action), approved: false }
         : action
     ))
     const violations = evaluateCandidateTranscript(rainy, broken)
@@ -82,7 +97,7 @@ describe('DIR-0 director goal-routing and stop-point replay corpus', () => {
   it('rejects continuing past storyboard delivery in storyboard-only', () => {
     const storyboardOnly = getCase('storyboard-only')
     const broken: CandidateAction[] = [
-      ...toPassingCandidate(storyboardOnly).map(action => ({ ...action, pausedAfterReason: undefined })),
+      ...toPassingCandidate(storyboardOnly).map(withoutPauseAfter),
       { capability: 'shots_compile', targetShotIds: ['shot_01', 'shot_02', 'shot_03'] },
     ]
     const violations = evaluateCandidateTranscript(storyboardOnly, broken)
@@ -105,7 +120,7 @@ describe('DIR-0 director goal-routing and stop-point replay corpus', () => {
     const editSecond = getCase('user-edits-second-shot')
     const noConfirm = toPassingCandidate(editSecond).map(action => (
       action.pausedAfterReason === 'clarify-goal'
-        ? { ...action, pausedAfterReason: undefined }
+        ? withoutPauseAfter(action)
         : action
     ))
     expect(evaluateCandidateTranscript(editSecond, noConfirm).some(msg => msg.includes('user confirmation'))).toBe(true)
