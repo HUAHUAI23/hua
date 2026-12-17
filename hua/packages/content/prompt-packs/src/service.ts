@@ -76,13 +76,6 @@ function stateFromBuiltIn(chain: PromptChainKey, locale: PromptLocale, moduleKey
   return { ...module, ...input, digest: contentDigest(input.content), source: 'override', rev: integer(row.rev) }
 }
 
-function findRow(database: HuaDb, chain: PromptChainKey, locale: PromptLocale, moduleKey: string): SqliteRow | undefined {
-  return database.read(session => session.get(
-    'SELECT * FROM prompt_modules WHERE chain_key=? AND locale=? AND module_key=?',
-    [chain, locale, moduleKey],
-  ))
-}
-
 /** Create a prompt module service over the registered SQLite table. */
 export function createPromptPacksService(database: HuaDb): PromptPacks {
   function list(chain: PromptChainKey, locale: PromptLocale): readonly PromptModuleState[] {
@@ -137,13 +130,17 @@ export function createPromptPacksService(database: HuaDb): PromptPacks {
     validateLocale(locale)
     builtIn(chain, locale, moduleKey)
     validateExpectedRev(expectedRev)
-    const current = findRow(database, chain, locale, moduleKey)
-    const currentRev = current ? integer(current.rev) : null
-    if (expectedRev !== currentRev) throw new PromptPackError('HUA_PROMPT_PACK_REV_CONFLICT', currentRev)
-    if (!current || current.deleted_at !== null) return stateFromBuiltIn(chain, locale, moduleKey, current)
     const resetRow = database.transaction(session => {
-      session.writeSyncable('prompt_modules', { id: rowId(current), deleted: true })
-      const deleted = session.get('SELECT * FROM prompt_modules WHERE id=?', [rowId(current)])
+      const current = session.get(
+        'SELECT * FROM prompt_modules WHERE chain_key=? AND locale=? AND module_key=?',
+        [chain, locale, moduleKey],
+      )
+      const currentRev = current ? integer(current.rev) : null
+      if (expectedRev !== currentRev) throw new PromptPackError('HUA_PROMPT_PACK_REV_CONFLICT', currentRev)
+      if (!current || current.deleted_at !== null) return current
+      const id = rowId(current)
+      session.writeSyncable('prompt_modules', { id, deleted: true })
+      const deleted = session.get('SELECT * FROM prompt_modules WHERE id=?', [id])
       if (!deleted) throw new PromptPackError('HUA_PROMPT_PACK_STORAGE_FAILED')
       return deleted
     })
