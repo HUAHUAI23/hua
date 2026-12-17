@@ -25,6 +25,7 @@ on:
       - apps/desktop/scripts/windows-token-*
       - apps/desktop/scripts/smoke-*
       - scripts/primary-runtime/**
+      - hua/scripts/engineer-env.sh
       - .github/workflows/hua-desktop-packages.yml
   workflow_dispatch:
   schedule:
@@ -76,7 +77,11 @@ jobs:
         shell: bash
         env:
           PACKAGE_SCRIPT: ${{ matrix.script }}
-        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run "$PACKAGE_SCRIPT"
+        run: |
+          echo "$(date -u +%FT%TZ) Loading CI environment"
+          source hua/scripts/engineer-env.sh CI >/dev/null
+          echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
+          pnpm run "$PACKAGE_SCRIPT"
       - uses: actions/upload-artifact@v4
         with:
           name: hua-unsigned-${{ matrix.target }}

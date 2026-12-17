@@ -13,7 +13,7 @@ import traceback
 from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
                     next_reviewer, next_stage, priority, ready, retry)
-from rebase import behind_main, compare_main, needs_rebase
+from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
 from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
@@ -151,7 +151,8 @@ def checks_need_fix(pr, vote):
     # 签名失败会阻止自动同步，仍需作者处理。已批准的旧基线先交给 auto-merge。
     if "commit-check" in failures or vote != "approve" or pr["baseRefName"] != "main":
         return True
-    return not behind_main(pr, compare_main(pr))
+    comparison = compare_main(pr)
+    return not behind_main(pr, comparison) or waiting_for_checks(pr, comparison)
 
 
 def fix_pushed(job, pr):

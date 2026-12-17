@@ -54,6 +54,7 @@
       "@hua/sample-notes/types": ["./hua/packages/agent/sample-notes/src/types.ts"],
       "@hua/sample-notes/remote": ["./hua/packages/agent/sample-notes/lib/typert.remote-client.d.ts"],
       "@hua/tool-canvas": ["./hua/packages/agent/tool-canvas/src/index.ts"],
+      "@hua/tool-assets": ["./hua/packages/agent/tool-assets/src/index.ts"],
       "@hua/tool-canvas/client": ["./hua/packages/agent/tool-canvas/src/client/index.ts"],
       "@hua/tool-canvas/types": ["./hua/packages/agent/tool-canvas/src/types.ts"],
       "@deepseek-ai/dsh-desktop-publisher/*": ["./apps/desktop-publisher/src/*"],

@@ -1,6 +1,6 @@
 /** Persist redacted packaging evidence and terminate the owned stage tree on fatal signing failures. */
 import { randomUUID } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
@@ -14,7 +14,12 @@ const FATAL_NOTIFICATION = 'DSH_DESKTOP_PACKAGING_FATAL'
  * @returns {void}
  */
 export function recordPackagingEvent(directory, event) {
-  appendFileSync(join(directory, 'events.jsonl'), `${JSON.stringify({ time: new Date().toISOString(), pid: process.pid, ...event })}\n`, { flush: true })
+  const time = new Date().toISOString()
+  if (process.env.HUA_ROLE === 'CI' && (event.type === 'stage-start' || event.type === 'stage-end')) {
+    const duration = event.elapsedMs === undefined ? '' : ` (${Math.round(event.elapsedMs)} ms)`
+    console.log(`[${time}] ${event.type} ${event.stage}${duration}`)
+  }
+  appendFileSync(join(directory, 'events.jsonl'), `${JSON.stringify({ time, pid: process.pid, ...event })}\n`, { flush: true })
 }
 
 /**
@@ -53,6 +58,28 @@ export function packagingOutputRedactor(secrets, emit) {
   return {
     write(chunk) { buffer += decoder.write(chunk); drain(false) },
     end() { buffer += decoder.end(); drain(true) },
+  }
+}
+
+// Capture only process identities before termination. Command lines can contain credentials.
+function reportStageProcesses(pid, env) {
+  const windows = process.platform === 'win32'
+  const command = windows ? 'pwsh.exe' : 'ps'
+  const args = windows
+    ? ['-NoProfile', '-NonInteractive', '-Command',
+      'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }']
+    : ['-axo', 'pid=,ppid=,comm=']
+  const result = spawnSync(command, args, {
+    env, windowsHide: true, encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (result.status !== 0) throw new Error('process query failed')
+  const rows = result.stdout.trim().split(/\r?\n/u).map(line => line.trim().split(/\s+/u))
+  const owned = new Set([String(pid)])
+  for (const parent of owned) {
+    for (const [child, ppid] of rows) if (ppid === parent) owned.add(child)
+  }
+  for (const [child, ppid, ...name] of rows) {
+    if (owned.has(child)) console.error(`desktop package: live pid=${child} ppid=${ppid} name=${name.join(' ')}`)
   }
 }
 
@@ -98,13 +125,19 @@ export function createPackagingRun(root, metadata, settings = {}) {
       if (termination !== undefined || child?.pid === undefined || stageClosed) return
       if (process.platform === 'win32') {
         const killer = spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], {
-          env: safeEnvironment, windowsHide: true, stdio: 'ignore',
+          env: safeEnvironment, windowsHide: true, stdio: 'ignore', timeout: 10_000,
         })
         termination = new Promise(resolveTermination => {
           killer.once('error', () => { terminationError = true })
           killer.once('close', code => {
             terminationCode = code
-            if (code !== 0) { terminationError = true; child.kill() }
+            if (code !== 0) {
+              terminationError = true
+              child.kill()
+              // A surviving descendant may hold the pipes after the stage leader has exited.
+              child.stdout.destroy()
+              child.stderr.destroy()
+            }
             resolveTermination()
           })
         })
@@ -125,7 +158,13 @@ export function createPackagingRun(root, metadata, settings = {}) {
         child.once('close', (code, signal) => { stageClosed = true; resolveClose({ code, signal }) })
       })
       recordPackagingEvent(directory, { type: 'stage-spawn', stage, stageId, childPid: child.pid })
-      if (options.timeoutMs !== undefined) deadline = setTimeout(() => { timedOut = true; stop() }, options.timeoutMs)
+      if (options.timeoutMs !== undefined) deadline = setTimeout(() => {
+        timedOut = true
+        console.error(`[${new Date().toISOString()}] desktop package: ${stage} timed out after ${options.timeoutMs} ms (pid=${child.pid})`)
+        try { reportStageProcesses(child.pid, safeEnvironment) }
+        catch { console.error('desktop package: process list unavailable') }
+        finally { stop() }
+      }, options.timeoutMs)
       const secrets = [...(settings.secrets ?? []), ...Object.entries(options.env).filter(([name]) => /KEY|SECRET|TOKEN|PASSWORD|APPLE_ID/iu.test(name)).map(([, value]) => value ?? '')]
       const streams = [['stdout', child.stdout, process.stdout], ['stderr', child.stderr, process.stderr]]
       for (const [name, stream, consoleStream] of streams) {

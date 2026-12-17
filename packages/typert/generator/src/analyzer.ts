@@ -2902,8 +2902,9 @@ function parseConfig(path: string, aggregate = false): ParsedConfig {
   return { path, parsed }
 }
 
+/** Match TypeScript's forward-slash references against native aggregate and package paths. */
 function projectConfigPath(path: string): string {
-  if (extname(path) === '.json') return path
+  if (extname(path) === '.json') return resolve(path)
   return join(path, 'tsconfig.json')
 }
 
