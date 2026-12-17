@@ -1,7 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { CanvasError } from '@hua/canvas'
 import { ModelKeySchema } from '@hua/contracts'
 import { DocumentError, newDocumentId } from '@hua/documents'
+import { FlowError, newFlowRunId, type FlowRunView } from '@hua/flows'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId } from '@hua/ids'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { AssetError, newAssetId, newAssetImageId, newVariantId, type AssetDetail, type AssetScope } from '@hua/story-assets'
@@ -45,10 +47,14 @@ function setup(initial?: GenTask) {
     current = { ...rest, status: 'queued', statusVersion: current.statusVersion + 1 }
     return current
   })
+  const cancel = vi.fn(async (id: string) => {
+    if (!current || current.id !== id) throw new GenTaskError('HUA_TASK_NOT_FOUND')
+    current = { ...current, status: 'cancelled', statusVersion: current.statusVersion + 1 }
+  })
   const urlFor = vi.fn((id: string, variant?: string) => (
     variant === 'thumb' ? `/hua/media/${id}?v=thumb&rev=1` : `/hua/media/${id}`
   ))
-  ctx.provide('genTasks', { get, retry })
+  ctx.provide('genTasks', { get, retry, cancel })
   ctx.provide('mediaStore', { urlFor })
   ctx.provide('remoteAccess', {})
   ctx.provide('typert', {})
@@ -59,6 +65,7 @@ function setup(initial?: GenTask) {
     remote,
     get,
     retry,
+    cancel,
     urlFor,
     setTask(task: GenTask) { current = task },
   }
@@ -269,5 +276,132 @@ describe('CardTasksRemote', () => {
     deleted = true
     expect(remote.getDocument(documentId)).toBeNull()
     expect(remote.getDocument('not-a-uuid' as typeof documentId)).toBeNull()
+  })
+
+  it('cancels an owned generation task and rejects mismatched targets', async () => {
+    const task = createTask({ status: 'running', statusVersion: 2 })
+    const { remote, cancel } = setup(task)
+    const target = { canvasId: task.origin.canvasId, nodeId: task.origin.nodeId, taskId: task.id }
+    await expect(remote.cancel(target)).resolves.toMatchObject({
+      taskId: task.id,
+      status: 'cancelled',
+      statusVersion: 3,
+    })
+    expect(cancel).toHaveBeenCalledWith(task.id)
+    await expect(remote.cancel({ ...target, nodeId: newNodeId() })).rejects.toThrow(GenTaskError)
+  })
+
+  it('reads, cancels, and watches flow runs with optional canvas node titles', async () => {
+    const { ctx, remote } = setup()
+    const canvasId = newCanvasId()
+    const runId = newFlowRunId()
+    const nodeA = newNodeId()
+    const nodeB = newNodeId()
+    const nodeAState = { runId, nodeId: nodeA, status: 'succeeded' as const, createdAt: 100, updatedAt: 150, settledAt: 150 }
+    const nodeBState = { runId, nodeId: nodeB, status: 'running' as const, createdAt: 100, updatedAt: 200 }
+    let view: FlowRunView = {
+      id: runId,
+      canvasId,
+      target: { groupId: newNodeId() },
+      origin: { author: 'person' },
+      status: 'running',
+      createdAt: 100,
+      updatedAt: 200,
+      nodes: [nodeAState, nodeBState],
+    }
+    let canvasDeleted = false
+    ctx.provide('canvas', {
+      read: (id: string) => {
+        if (canvasDeleted || id !== canvasId) throw new CanvasError('HUA_CANVAS_NOT_FOUND')
+        return {
+          nodes: [
+            { id: nodeA, data: { title: 'Shot 1' } },
+            { id: nodeB, data: { title: 'Shot 2' } },
+          ],
+        }
+      },
+    })
+    const cancelFlow = vi.fn(async (id: string) => {
+      if (id !== runId) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
+      view = {
+        ...view,
+        status: 'cancelled',
+        updatedAt: 300,
+        settledAt: 300,
+        nodes: [
+          nodeAState,
+          { ...nodeBState, status: 'cancelled', updatedAt: 300, settledAt: 300 },
+        ],
+      }
+    })
+    ctx.provide('flows', {
+      status: (id: string) => {
+        if (id !== runId) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
+        return view
+      },
+      cancel: cancelFlow,
+    })
+
+    expect(remote.getFlowRun({ canvasId, runId })).toEqual({
+      runId,
+      canvasId,
+      status: 'running',
+      updatedAt: 200,
+      nodes: [
+        { nodeId: nodeA, title: 'Shot 1', status: 'succeeded', updatedAt: 150 },
+        { nodeId: nodeB, title: 'Shot 2', status: 'running', updatedAt: 200 },
+      ],
+    })
+    expect(remote.getFlowRun({ canvasId: newCanvasId(), runId })).toBeNull()
+    expect(remote.getFlowRun({ canvasId, runId: newFlowRunId() })).toBeNull()
+    expect(() => remote.getFlowRun({ canvasId, runId: 'not-a-uuid' as typeof runId })).toThrow(FlowError)
+
+    const controller = new AbortController()
+    const stream = remote.watchFlowRun({ canvasId, runId }, controller.signal)[Symbol.asyncIterator]()
+    const first = await stream.next()
+    expect(first.value).toMatchObject({ runId, status: 'running', updatedAt: 200 })
+
+    // Unrelated run is ignored
+    ctx.emit('hua/canvas/run-state', { ...view, id: newFlowRunId(), status: 'failed', updatedAt: 250 })
+    const failedView: FlowRunView = {
+      ...view,
+      status: 'failed',
+      updatedAt: 260,
+      settledAt: 260,
+      nodes: [
+        nodeAState,
+        { ...nodeBState, status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED', updatedAt: 260, settledAt: 260 },
+      ],
+    }
+    ctx.emit('hua/canvas/run-state', failedView)
+    const second = await stream.next()
+    expect(second.value).toMatchObject({
+      runId,
+      status: 'failed',
+      updatedAt: 260,
+      nodes: [
+        { nodeId: nodeA, title: 'Shot 1', status: 'succeeded' },
+        { nodeId: nodeB, title: 'Shot 2', status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED' },
+      ],
+    })
+    controller.abort()
+    expect((await stream.next()).done).toBe(true)
+
+    // Graceful title fallback when canvas was deleted
+    canvasDeleted = true
+    const cancelled = await remote.cancelFlowRun({ canvasId, runId })
+    expect(cancelFlow).toHaveBeenCalledWith(runId)
+    expect(cancelled).toEqual({
+      runId,
+      canvasId,
+      status: 'cancelled',
+      updatedAt: 300,
+      settledAt: 300,
+      nodes: [
+        { nodeId: nodeA, status: 'succeeded', updatedAt: 150 },
+        { nodeId: nodeB, status: 'cancelled', updatedAt: 300 },
+      ],
+    })
+    await expect(remote.cancelFlowRun({ canvasId: newCanvasId(), runId })).rejects.toThrow(FlowError)
   })
 })
