@@ -105,16 +105,18 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
   })
 })
 
+async function writeNormalized(args: readonly string[]) {
+  const output = args.at(-1)
+  if (!output) throw new Error('Missing output')
+  await writeFile(output, 'normalized')
+  return ''
+}
+
 it('publishes a validated normalized output and reuses the cache', async () => {
   const directory = await temporaryDirectory()
   const inputPath = join(directory, 'source.mp4')
   await writeFile(inputPath, 'source')
-  const run = vi.fn<FFmpeg.Ffmpeg['run']>(async args => {
-    const output = args.at(-1)
-    if (!output) throw new Error('Missing output')
-    await writeFile(output, 'normalized')
-    return ''
-  })
+  const run = vi.fn<FFmpeg.Ffmpeg['run']>(writeNormalized)
   const probe = vi.fn<FFmpeg.Ffmpeg['probe']>(async () => outputProbe)
   const ffmpeg = { run, probe } as Pick<FFmpeg.Ffmpeg, 'run' | 'probe'>
   const recipe = normalizeRecipe(source, request)
@@ -127,6 +129,27 @@ it('publishes a validated normalized output and reuses the cache', async () => {
 
   probe.mockResolvedValueOnce({ ...outputProbe, streams: [{ ...outputProbe.streams[0], width: 1280 }, outputProbe.streams[1]] })
   expect(await files.cached(ffmpeg, new AbortController().signal)).toBeUndefined()
+})
+
+it.each(['cancel', 'rename failure'])('keeps the previous clip on %s during publication', async mode => {
+  const directory = await temporaryDirectory()
+  const recipe = normalizeRecipe(source, request)
+  const files = new NormalizedVideoFiles(directory, recipe)
+  const input = join(directory, 'source.mp4')
+  const name = `normalized-${recipe.paramsHash}-v${recipe.generatorVersion}.mp4`
+  const destination = join(directory, name)
+  await writeFile(destination, 'previous')
+  const controller = new AbortController()
+  const probe = async (staged: string) => {
+    if (mode === 'cancel') controller.abort(new Error('cancelled before publication'))
+    else await rm(staged)
+    return outputProbe
+  }
+  const pending = files.generate({ run: writeNormalized, probe }, input, source, controller.signal)
+  if (mode === 'cancel') await expect(pending).rejects.toThrow('cancelled before publication')
+  else await expect(pending).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readdir(directory)).toEqual([name])
+  expect(await readFile(destination, 'utf8')).toBe('previous')
 })
 
 it('removes staged output when normalization is cancelled', async () => {

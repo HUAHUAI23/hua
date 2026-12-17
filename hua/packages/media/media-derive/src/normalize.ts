@@ -187,7 +187,6 @@ export class NormalizedVideoFiles {
       await ffmpeg.run(normalizeArguments(inputPath, source, this.recipe, outputPath), { signal })
       const result = await inspect(ffmpeg, outputPath, this.recipe, signal)
       signal.throwIfAborted()
-      await rm(this.destination, { force: true })
       await rename(outputPath, this.destination)
       return { ...result, path: this.destination }
     } finally {
