@@ -34,6 +34,7 @@
       "@hua/ui-cards/types": ["./hua/packages/client/ui-cards/src/types.ts"],
       "@hua/ui-cards/client": ["./hua/packages/client/ui-cards/src/client/index.tsx"],
       "@hua/ui-layout/client": ["./hua/packages/client/ui-layout/src/client/index.ts"],
+      "@hua/ui-media/client": ["./hua/packages/client/ui-media/src/client/index.ts"],
       "@hua/ui-layout-host": ["./hua/packages/client/ui-layout-host/src"],
       "@hua/ui-layout-host/types": ["./hua/packages/client/ui-layout-host/src/types.ts"],
       "@hua/canvas-yjs/types": ["./hua/packages/canvas/canvas-yjs/src/types.ts"],

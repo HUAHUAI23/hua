@@ -2,6 +2,7 @@ import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-p
 import type { CanvasAck, CanvasDelta, CanvasEdit, CanvasFrame } from '@hua/canvas-yjs/types'
 import type { CanvasId } from '@hua/ids'
 import type { ConversationLocateResult, ConversationLocateTarget } from '@hua/ui-layout/client'
+import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import type { Mirror, Graph } from './mirror.ts'
 
 export type { ConversationLocateResult, ConversationLocateTarget }
@@ -13,6 +14,7 @@ export interface Actions {
   edit(id: CanvasId, edit: CanvasEdit): Promise<RemoteResult<number>>
   onReset(listener: () => void): () => void
   readonly locateConversation?: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>
+  readonly openMedia?: (request: MediaViewerOpenRequest) => boolean
 }
 
 /** Resume a confirmed mirror after compaction, lost frames or connection reset. */

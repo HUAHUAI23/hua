@@ -19,6 +19,9 @@
       "path": "../ui-layout"
     },
     {
+      "path": "../ui-media"
+    },
+    {
       "path": "../../canvas/canvas-yjs"
     },
     {

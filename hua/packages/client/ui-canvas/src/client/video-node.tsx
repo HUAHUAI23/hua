@@ -63,6 +63,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   t,
   runtime,
   hasAttributionBadge,
+  onOpenMedia,
 }: CanvasNodeUiProps) {
   const [posterFailed, setPosterFailed] = useState(false)
   const data = node.data.nodeType === 'video_generation' ? node.data : null
@@ -104,15 +105,48 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
 
       <div className={css.videoPosterFrame}>
         {posterUrl && !posterFailed ? (
-          <img
-            className={css.videoPoster}
-            src={posterUrl}
-            alt={data.title}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={() => { setPosterFailed(true) }}
-          />
+          onOpenMedia && mediaId ? (
+            <button
+              type="button"
+              className={css.thumbButton}
+              aria-haspopup="dialog"
+              aria-label={data.title}
+              onClick={event => {
+                event.stopPropagation()
+                onOpenMedia({
+                  items: [{
+                    mediaId,
+                    kind: 'video',
+                    title: data.title,
+                    posterSrc: posterUrl,
+                    ...(runtime?.durationMs !== undefined ? { durationMs: runtime.durationMs } : {}),
+                  }],
+                  index: 0,
+                  source: 'canvas',
+                })
+              }}
+            >
+              <img
+                className={css.videoPoster}
+                src={posterUrl}
+                alt={data.title}
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                onError={() => { setPosterFailed(true) }}
+              />
+            </button>
+          ) : (
+            <img
+              className={css.videoPoster}
+              src={posterUrl}
+              alt={data.title}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              onError={() => { setPosterFailed(true) }}
+            />
+          )
         ) : (
           <div className={css.videoPlaceholder} data-testid="video-poster-placeholder">
             <span>

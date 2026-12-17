@@ -18,7 +18,7 @@ export interface NodeActions {
   save(id: NodeId, value: NodeData): void
   run(id: NodeId, key: string): Promise<void>
   upload(id: NodeId, file: File, signal: AbortSignal): Promise<void>
-  url(id: MediaObjectId): string | undefined
+  url(id: MediaObjectId, variant?: 'original' | 'thumb'): string | undefined
 }
 
 /** Previews own drafts and upload URLs. Closing one stops observation, never the persisted job. */
@@ -67,7 +67,12 @@ export class PreviewHost implements NodeActions {
       return typeof current === 'string' && field.options.includes(current)
     })
   }
-  url(id: MediaObjectId) { return this.urls.get(id) ?? '/hua/media/' + encodeURIComponent(id) }
+  url(id: MediaObjectId, variant: 'original' | 'thumb' = 'original') {
+    const local = this.urls.get(id)
+    if (local) return local
+    const base = '/hua/media/' + encodeURIComponent(id)
+    return variant === 'thumb' ? `${base}?v=thumb&rev=1` : base
+  }
 
   async run(id: NodeId, key: string) {
     const data = this.nodes.find(node => node.id === id)?.data
