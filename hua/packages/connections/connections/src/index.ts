@@ -38,6 +38,13 @@ export interface ConnectionHealthEvent {
   readonly errorCode?: GenerationErrorCode
 }
 
+/** Remote-safe connection health update with plain string id matching {@link ConnectionSettingsView}. */
+export interface ConnectionHealthUpdate {
+  readonly connectionId: string
+  readonly state: ConnectionHealth
+  readonly errorCode?: GenerationErrorCode
+}
+
 /** A connection record contains a reference to a secret, never the secret itself. */
 export interface ConnectionRecord {
   readonly id: ConnectionId
@@ -408,8 +415,11 @@ declare module '@deepseek-ai/cordis' {
 export class ConnectionsRemoteController extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'connections', 'credentials', 'modelCatalog']
 
+  private readonly lifetime = new AbortController()
+
   constructor(ctx: Context) {
     super(ctx, 'connectionsRemote', { namespace: 'connections' })
+    ctx.effect(() => () => { this.lifetime.abort() }, 'connections health subscriptions')
   }
 
   /** List connections without returning credential references or values. */
@@ -509,6 +519,48 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   @Remote('setSourceFor')
   setSourceFor(kind: ConnectionKind, source: 'byok' | 'cloud'): void {
     this.ctx.connections.setSourceFor(z.enum(['llm', 'image', 'video', 'audio']).parse(kind), z.enum(['byok', 'cloud']).parse(source))
+  }
+
+  /**
+   * Subscribe to live `hua/generation/connection-health` state transitions.
+   * @param signal - Remote subscriber lifetime.
+   * @returns Future connection health updates in emit order until disconnect or plugin disposal.
+   */
+  @Remote({ mode: 'stream' })
+  async *followHealth(signal: AbortSignal): AsyncIterable<ConnectionHealthUpdate> {
+    const lifetime = AbortSignal.any([signal, this.lifetime.signal])
+    if (lifetime.aborted) return
+    const pending: ConnectionHealthUpdate[] = []
+    let ready = Promise.withResolvers<void>()
+    const stop = this.ctx.on('hua/generation/connection-health', event => {
+      pending.push({
+        connectionId: String(event.connectionId),
+        state: event.state,
+        ...(event.errorCode === undefined ? {} : { errorCode: event.errorCode }),
+      })
+      ready.resolve()
+    })
+    let closed = false
+    const close = () => {
+      if (closed) return
+      closed = true
+      stop()
+      ready.resolve()
+    }
+    lifetime.addEventListener('abort', close, { once: true })
+    try {
+      while (!lifetime.aborted) {
+        const next = pending.shift()
+        if (next) yield next
+        else {
+          await ready.promise
+          ready = Promise.withResolvers<void>()
+        }
+      }
+    } finally {
+      lifetime.removeEventListener('abort', close)
+      close()
+    }
   }
 }
 

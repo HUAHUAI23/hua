@@ -1,11 +1,17 @@
 /** Model catalog and BYOK connection settings section for Hua Settings. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ConnectionKind, ConnectionSettingsView } from '@hua/connections/types'
+import type {
+  ConnectionHealthUpdate,
+  ConnectionKind,
+  ConnectionSettingsView,
+  ConnectionTestResult,
+} from '@hua/connections/types'
 import type { ModelInfo } from '@hua/generation/types'
 import { ConnectionFormModal } from './ConnectionFormModal.tsx'
 import { DeleteConnectionDialog } from './DeleteConnectionDialog.tsx'
 import {
+  CONNECTION_KINDS,
   buildCatalogEntries,
   filterCatalogEntries,
   filterConnections,
@@ -15,6 +21,19 @@ import {
   type CatalogModelEntry,
   type ConnectionUpsertPayload,
 } from './connection-form-domain.ts'
+import {
+  DEFAULT_CAPABILITY_SOURCES,
+  applyHealthUpdate,
+  countEnabledByokConnections,
+  formatHealthScore,
+  formatLatencyMs,
+  healthLocaleKey,
+  toConnectionTestErrorState,
+  toConnectionTestState,
+  type CapabilitySource,
+  type CapabilitySourceMap,
+  type ConnectionTestState,
+} from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
@@ -24,6 +43,10 @@ export interface ModelsSettingsActions {
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
   readonly upsertConnection: (input: ConnectionUpsertPayload) => Promise<ConnectionSettingsView>
   readonly removeConnection: (id: string) => Promise<void>
+  readonly testConnection: (id: string) => Promise<ConnectionTestResult>
+  readonly getCapabilitySource: (kind: ConnectionKind) => Promise<CapabilitySource>
+  readonly setCapabilitySource: (kind: ConnectionKind, source: CapabilitySource) => Promise<void>
+  readonly followHealth: (signal: AbortSignal) => AsyncIterable<ConnectionHealthUpdate>
 }
 
 /** Props injected into {@link ModelsSettingsSection} by the settings slot. */
@@ -78,6 +101,10 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
   const [phase, setPhase] = useState<LoadPhase>('loading')
   const [models, setModels] = useState<readonly ModelInfo[]>([])
   const [connections, setConnections] = useState<readonly ConnectionSettingsView[]>([])
+  const [sources, setSources] = useState<CapabilitySourceMap>(DEFAULT_CAPABILITY_SOURCES)
+  const [savingSourceKind, setSavingSourceKind] = useState<ConnectionKind | null>(null)
+  const [testStates, setTestStates] = useState<Readonly<Record<string, ConnectionTestState>>>({})
+  const [healthErrors, setHealthErrors] = useState<Readonly<Record<string, string>>>({})
   const [filter, setFilter] = useState<CapabilityFilter>('all')
   const [search, setSearch] = useState('')
   const [formModal, setFormModal] = useState<FormModalState | null>(null)
@@ -85,21 +112,45 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
   const [busyConnectionId, setBusyConnectionId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<ModelsSettingsLocaleKey | null>(null)
   const requestSeq = useRef(0)
+  const testSeq = useRef(new Map<string, number>())
   // Remember unmasked Base URLs entered during this session so quick enable/disable works without re-typing.
   const sessionBaseUrls = useRef(new Map<string, string>())
+
+  const clearConnectionTest = useCallback((id: string) => {
+    testSeq.current.set(id, (testSeq.current.get(id) ?? 0) + 1)
+    setTestStates(prev => {
+      if (!(id in prev)) return prev
+      const { [id]: _removed, ...rest } = prev
+      return rest
+    })
+  }, [])
 
   const loadData = useCallback(async () => {
     const seq = ++requestSeq.current
     setPhase('loading')
     setActionError(null)
     try {
-      const [nextModels, nextConnections] = await Promise.all([
+      const [nextModels, nextConnections, sourceEntries] = await Promise.all([
         actions.listModels(),
         actions.listConnections(),
+        Promise.all(CONNECTION_KINDS.map(async kind => [kind, await actions.getCapabilitySource(kind)] as const)),
       ])
       if (seq !== requestSeq.current) return
+      const nextSources: Record<ConnectionKind, CapabilitySource> = { ...DEFAULT_CAPABILITY_SOURCES }
+      for (const [kind, source] of sourceEntries) {
+        nextSources[kind] = source
+      }
       setModels(nextModels)
       setConnections(nextConnections)
+      setSources(nextSources)
+      setHealthErrors(prev => {
+        const next: Record<string, string> = {}
+        for (const item of nextConnections) {
+          const code = prev[item.id]
+          if (code && item.health !== 'healthy') next[item.id] = code
+        }
+        return next
+      })
       setPhase('ready')
     } catch {
       if (seq !== requestSeq.current) return
@@ -111,6 +162,33 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
     void loadData()
     return () => { requestSeq.current += 1 }
   }, [loadData])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        for await (const update of actions.followHealth(controller.signal)) {
+          if (controller.signal.aborted) break
+          setConnections(prev => applyHealthUpdate(prev, update))
+          setHealthErrors(prev => {
+            if (update.state === 'healthy' || !update.errorCode) {
+              if (!(update.connectionId in prev)) return prev
+              const { [update.connectionId]: _removed, ...rest } = prev
+              return rest
+            }
+            if (prev[update.connectionId] === update.errorCode) return prev
+            return { ...prev, [update.connectionId]: update.errorCode }
+          })
+        }
+      } catch (error) {
+        // Subscription ended on unmount or host disconnect; keep the last known health state.
+        void error
+      }
+    })()
+    return () => {
+      controller.abort()
+    }
+  }, [actions])
 
   const catalogEntries = useMemo(
     () => buildCatalogEntries(models, connections),
@@ -139,12 +217,13 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
   const handleSaveConnection = useCallback(async (payload: ConnectionUpsertPayload): Promise<void> => {
     const saved = await actions.upsertConnection(payload)
     sessionBaseUrls.current.set(saved.id, payload.baseUrl)
+    clearConnectionTest(saved.id)
     setConnections(prev => {
       const exists = prev.some(item => item.id === saved.id)
       return exists ? prev.map(item => (item.id === saved.id ? saved : item)) : [...prev, saved]
     })
     setActionError(null)
-  }, [actions])
+  }, [actions, clearConnectionTest])
 
   const handleToggleEnabled = async (connection: ConnectionSettingsView): Promise<void> => {
     if (busyConnectionId !== null) return
@@ -186,9 +265,44 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
   const handleDeleteConnection = useCallback(async (id: string): Promise<void> => {
     await actions.removeConnection(id)
     sessionBaseUrls.current.delete(id)
+    clearConnectionTest(id)
+    setHealthErrors(prev => {
+      if (!(id in prev)) return prev
+      const { [id]: _removed, ...rest } = prev
+      return rest
+    })
     setConnections(prev => prev.filter(item => item.id !== id))
     setActionError(null)
-  }, [actions])
+  }, [actions, clearConnectionTest])
+
+  const handleSelectSource = async (kind: ConnectionKind, nextSource: CapabilitySource): Promise<void> => {
+    if (sources[kind] === nextSource || savingSourceKind === kind) return
+    setSavingSourceKind(kind)
+    setActionError(null)
+    try {
+      await actions.setCapabilitySource(kind, nextSource)
+      setSources(prev => ({ ...prev, [kind]: nextSource }))
+    } catch {
+      setActionError('errorSourceUpdateGeneric')
+    } finally {
+      setSavingSourceKind(prev => (prev === kind ? null : prev))
+    }
+  }
+
+  const handleTestConnection = async (connection: ConnectionSettingsView): Promise<void> => {
+    if (testStates[connection.id]?.status === 'testing') return
+    const seq = (testSeq.current.get(connection.id) ?? 0) + 1
+    testSeq.current.set(connection.id, seq)
+    setTestStates(prev => ({ ...prev, [connection.id]: { status: 'testing' } }))
+    try {
+      const result = await actions.testConnection(connection.id)
+      if (testSeq.current.get(connection.id) !== seq) return
+      setTestStates(prev => ({ ...prev, [connection.id]: toConnectionTestState(result) }))
+    } catch (error) {
+      if (testSeq.current.get(connection.id) !== seq) return
+      setTestStates(prev => ({ ...prev, [connection.id]: toConnectionTestErrorState(error) }))
+    }
+  }
 
   const closeFormModal = useCallback(() => { setFormModal(null) }, [])
   const closeDeleteDialog = useCallback(() => { setDeleteTarget(null) }, [])
@@ -291,6 +405,73 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
             </div>
           ) : null}
 
+          <section className={styles.section} aria-labelledby="hua-sources-heading">
+            <div className={styles.sectionHeader}>
+              <h2 id="hua-sources-heading" className={styles.sectionTitle}>{t('sectionSourcesTitle')}</h2>
+              <p className={styles.sectionSubtitle}>{t('sectionSourcesSubtitle')}</p>
+            </div>
+
+            <div className={styles.noticeBanner}>{t('sourceNoFallbackNotice')}</div>
+
+            <ul className={styles.sourceGrid}>
+              {CONNECTION_KINDS.map(kind => {
+                const selected = sources[kind]
+                const saving = savingSourceKind === kind
+                const enabledByokCount = countEnabledByokConnections(connections, kind)
+                const kindLabel = t(kindLocaleKey(kind))
+                return (
+                  <li key={kind} className={styles.sourceCard} data-capability={kind} data-source={selected}>
+                    <div className={styles.sourceCardHeader}>
+                      <h3 className={styles.sourceCardTitle}>{kindLabel}</h3>
+                      <span className={selected === 'byok' && enabledByokCount > 0 ? styles.enabledBadge : styles.badge}>
+                        {saving
+                          ? t('sourceSaving')
+                          : selected === 'byok'
+                            ? t('sourceByok')
+                            : t('sourceCloud')}
+                      </span>
+                    </div>
+
+                    <div
+                      className={styles.sourceSegment}
+                      role="radiogroup"
+                      aria-label={`${kindLabel} ${t('sectionSourcesTitle')}`}
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selected === 'byok'}
+                        className={styles.sourceOption}
+                        disabled={saving}
+                        onClick={() => { void handleSelectSource(kind, 'byok') }}
+                      >
+                        {t('sourceByok')}
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selected === 'cloud'}
+                        className={styles.sourceOption}
+                        disabled={saving}
+                        onClick={() => { void handleSelectSource(kind, 'cloud') }}
+                      >
+                        {t('sourceCloud')}
+                      </button>
+                    </div>
+
+                    <p className={styles.sourceCardMeta}>
+                      {selected === 'cloud'
+                        ? t('sourceCloudDescription')
+                        : enabledByokCount > 0
+                          ? `${t('sourceByokReady')} (${enabledByokCount})`
+                          : t('sourceByokEmpty')}
+                    </p>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+
           <section className={styles.section} aria-labelledby="hua-connections-heading">
             <div className={styles.sectionHeader}>
               <h2 id="hua-connections-heading" className={styles.sectionTitle}>{t('sectionConnectionsTitle')}</h2>
@@ -314,6 +495,9 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
               <ul className={styles.connectionList}>
                 {visibleConnections.map(connection => {
                   const busy = busyConnectionId === connection.id
+                  const testState = testStates[connection.id]
+                  const isTesting = testState?.status === 'testing'
+                  const lastErrorCode = healthErrors[connection.id]
                   const keyStatus = connection.credentialConfigured
                     ? (connection.maskedSecret ?? t('credentialConfigured'))
                     : t('credentialMissing')
@@ -322,6 +506,7 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
                       key={connection.id}
                       className={styles.connectionCard}
                       data-enabled={connection.enabled ? 'true' : 'false'}
+                      data-health={connection.health}
                     >
                       <div className={styles.cardHeader}>
                         <div className={styles.cardIdentity}>
@@ -333,9 +518,24 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
                           <span className={connection.enabled ? styles.enabledBadge : styles.badge}>
                             {connection.enabled ? t('statusEnabled') : t('statusDisabled')}
                           </span>
+                          <span className={styles.healthBadge} data-health={connection.health}>
+                            <span className={styles.healthDot} aria-hidden="true" />
+                            <span>{t(healthLocaleKey(connection.health))}</span>
+                          </span>
+                          {lastErrorCode ? (
+                            <span className={styles.errorCodeTag}>{lastErrorCode}</span>
+                          ) : null}
                         </div>
 
                         <div className={styles.cardActions}>
+                          <button
+                            type="button"
+                            className={styles.smallButton}
+                            disabled={busy || isTesting}
+                            onClick={() => { void handleTestConnection(connection) }}
+                          >
+                            {isTesting ? t('actionTesting') : t('actionTest')}
+                          </button>
                           <button
                             type="button"
                             className={styles.smallButton}
@@ -363,6 +563,37 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
                         </div>
                       </div>
 
+                      {testState ? (
+                        <div
+                          className={styles.testFeedback}
+                          data-status={testState.status}
+                          role={testState.status === 'error' ? 'alert' : 'status'}
+                          aria-live="polite"
+                        >
+                          <div className={styles.testFeedbackMain}>
+                            <span className={styles.testFeedbackLabel}>
+                              {testState.status === 'testing'
+                                ? t('actionTesting')
+                                : testState.status === 'success'
+                                  ? t('testSuccessLabel')
+                                  : t('testErrorLabel')}
+                            </span>
+                            {testState.status === 'success' ? (
+                              <span className={styles.testFeedbackMessage}>{testState.message}</span>
+                            ) : testState.status === 'error' ? (
+                              <span className={styles.testFeedbackMessage}>
+                                {testState.message ?? t(testState.fallbackKey ?? 'errorTestGeneric')}
+                              </span>
+                            ) : null}
+                          </div>
+                          {testState.status !== 'testing' && testState.latencyMs !== undefined ? (
+                            <span className={styles.testLatency}>
+                              {t('testLatencyLabel')}: {formatLatencyMs(testState.latencyMs)}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+
                       <dl className={styles.metaGrid}>
                         <div className={styles.metaItem}>
                           <dt className={styles.metaLabel}>{t('connectionFormatLabel')}</dt>
@@ -379,6 +610,12 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
                         <div className={styles.metaItem}>
                           <dt className={styles.metaLabel}>{t('connectionWeightLabel')}</dt>
                           <dd className={styles.metaValue}>{connection.weight}</dd>
+                        </div>
+                        <div className={styles.metaItem}>
+                          <dt className={styles.metaLabel}>{t('connectionHealthLabel')}</dt>
+                          <dd className={styles.metaValue}>
+                            {t(healthLocaleKey(connection.health))} · {formatHealthScore(connection.healthScore)}
+                          </dd>
                         </div>
                       </dl>
 
