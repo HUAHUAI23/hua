@@ -1858,6 +1858,9 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
       '@hua/facts':
         specifier: workspace:~
         version: link:../facts
@@ -1885,6 +1888,9 @@ importers:
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../tool-canvas
+      '@hua/tool-documents':
+        specifier: workspace:~
+        version: link:../tool-documents
       '@hua/tool-generate':
         specifier: workspace:~
         version: link:../tool-generate

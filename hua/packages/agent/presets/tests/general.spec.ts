@@ -42,7 +42,7 @@ it('isolates tools and services across switches and intersects Agent restriction
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
     'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes', 'canvas_read',
-    'canvas_update_node', 'generate_image', 'media_view', 'todo_write',
+    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'generate_image', 'media_view', 'todo_write',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeUndefined()

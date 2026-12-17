@@ -24,7 +24,7 @@ export const Config = Schema.object({
 
 const required = [
   '@hua/preset-general/spend', '@hua/agent-kit', '@hua/facts', '@hua/agent-wake',
-  '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-media', '@hua/tool-generate',
+  '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-documents', '@hua/tool-media', '@hua/tool-generate',
 ]
 
 /** Compose the profile's enabled general tools, preserving group isolation and conditions.

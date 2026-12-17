@@ -33,6 +33,7 @@
     "@hua/agent-wake": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
     "@hua/db": "workspace:~",
+    "@hua/documents": "workspace:~",
     "@hua/facts": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
@@ -42,6 +43,7 @@
     "@hua/story-assets": "workspace:~",
     "@hua/tool-assets": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
+    "@hua/tool-documents": "workspace:~",
     "@hua/tool-generate": "workspace:~",
     "@hua/tool-media": "workspace:~"
   },

@@ -20,6 +20,7 @@ import * as kit from '@hua/agent-kit'
 import * as wake from '@hua/agent-wake'
 import * as canvas from '@hua/canvas-yjs'
 import * as db from '@hua/db'
+import * as documents from '@hua/documents'
 import * as facts from '@hua/facts'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
@@ -29,6 +30,7 @@ import * as media from '@hua/media-store'
 import * as assets from '@hua/story-assets'
 import * as toolAssets from '@hua/tool-assets'
 import * as toolCanvas from '@hua/tool-canvas'
+import * as toolDocuments from '@hua/tool-documents'
 import * as toolGenerate from '@hua/tool-generate'
 import * as toolMedia from '@hua/tool-media'
 import { onTestFinished, vi } from 'vitest'
@@ -41,7 +43,7 @@ const modules = new Map<string, unknown>([
   ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
   ['@hua/preset-general/spend', spend], ['@hua/agent-kit', kit], ['@hua/facts', facts],
   ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
-  ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
+  ['@hua/tool-documents', toolDocuments], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
 ])
 
 function patch(path: string) {
@@ -81,6 +83,7 @@ export async function host(missing?: 'approval' | 'storyAssets') {
   if (missing !== 'approval') await ctx.plugin(Approval)
   await ctx.plugin(Attachments, { dshHome: home })
   await ctx.plugin(db)
+  await ctx.plugin(documents)
   await ctx.plugin(canvas)
   await ctx.plugin(media)
   if (missing !== 'storyAssets') await ctx.plugin(assets)

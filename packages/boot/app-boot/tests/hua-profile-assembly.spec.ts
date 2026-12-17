@@ -83,7 +83,11 @@ it('composes and mounts the generation services from the Hua base profile', asyn
 })
 
 it('mounts document tools inside hua-general only', () => {
-  const entries = composeEntries([loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH)])
+  const base = fileURLToPath(new URL('../../../bundle/base/cordis.patch.yml', import.meta.url))
+  const entries = composeEntries([
+    loadOverlayPatches('base', base),
+    loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH),
+  ])
   expect(entries.some(entry => entry.name === '@hua/tool-documents')).toBe(false)
   expect(entries.find(entry => entry.id === 'agent-preset-registry')).toHaveProperty('config.default', 'hua-general')
   expect(entries.filter(entry => entry.name === '@hua/preset-general')).toHaveLength(1)
