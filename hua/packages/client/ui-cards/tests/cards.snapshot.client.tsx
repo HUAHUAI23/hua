@@ -12,16 +12,14 @@ import * as menus from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import * as conversation from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as chat from '@deepseek-ai/dsh-client-ui-chat/client'
 import * as tool from '@deepseek-ai/dsh-client-ui-tool/client'
+import type { CardTaskSnapshot, CardTaskTarget } from '../src/types.ts'
 import * as cards from '../src/client/index.tsx'
 
 function Root({ renderSlot }: PropsRenderSlots<'main'>) {
   return <>{renderSlot('main', {}, { entryKey: 'conversation' })}</>
 }
 
-it('replays recorded canvas calls through chat and keyed tool views without edits', async () => {
-  const log = readFileSync(join(import.meta.dirname, 'session.v4.jsonl'), 'utf8')
-  const events = parseSessionLog(log)
-  const id = SessionId('canvas-cards')
+function stubDomApis() {
   const fonts = Object.getOwnPropertyDescriptor(document, 'fonts')
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -34,15 +32,22 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
     if (fonts) Object.defineProperty(document, 'fonts', fonts)
     else Reflect.deleteProperty(document, 'fonts')
   })
+}
+
+async function mountReplay(
+  fixtureFile: string,
+  sessionName: string,
+  namespaces: Readonly<Record<string, object>>,
+) {
+  const log = readFileSync(join(import.meta.dirname, fixtureFile), 'utf8')
+  const events = parseSessionLog(log)
+  const id = SessionId(sessionName)
   const runtime = await SlotTestRuntime.create()
-  onTestFinished(() => runtime.dispose())
   const { ctx, sessions } = runtime
-  const canUndoAgentCall = vi.fn(async () => ({ ok: true, value: 'history-cleared' }))
-  const write = vi.fn()
   runtime.remote.provideNamespaces({
-    session: {}, desktopFiles: {},
-    canvas: { canUndoAgentCall, undoAgentCall: write, apply: write },
-    genTasks: { create: write }, mediaDerive: write,
+    session: {},
+    desktopFiles: {},
+    ...namespaces,
   })
   const locale = new LocaleRuntime(ctx)
   locale.setLocale('en')
@@ -65,7 +70,20 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
   await runtime.mount(chat)
   await runtime.mount(tool)
   await runtime.mount(cards)
-  const view = runtime.renderRoot()
+  return { runtime, view: runtime.renderRoot() }
+}
+
+it('replays recorded canvas calls through chat and keyed tool views without edits', async () => {
+  stubDomApis()
+  const canUndoAgentCall = vi.fn(async () => ({ ok: true, value: 'history-cleared' }))
+  const write = vi.fn()
+  const { runtime, view } = await mountReplay('session.v4.jsonl', 'canvas-cards', {
+    canvas: { canUndoAgentCall, undoAgentCall: write, apply: write },
+    cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: write },
+    genTasks: { create: write },
+    mediaDerive: write,
+  })
+  onTestFinished(() => runtime.dispose())
   const rows = view.getAllByText('Agent', { selector: 'small[title]' })
   expect(rows.map(row => row.title)).toEqual(['add-scene', 'rename-scene', 'read-scene'])
   expect(rows[2]?.closest('details')?.open).toBe(false)
@@ -82,5 +100,89 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
     [{ canvasId: '01a280f2-fc39-758c-886e-10acc0ae2fb5' }, 'rename-scene'],
   ])
   expect(view.container.textContent).not.toContain('private prompt')
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('cold-recovers generate_image cards from Session events and ctx.remote without writes', async () => {
+  stubDomApis()
+  const mediaId = '01a28100-0000-7000-8000-000000000099'
+  const snapshots: Record<string, CardTaskSnapshot> = {
+    '01a28100-0000-7000-8000-000000000001': {
+      taskId: '01a28100-0000-7000-8000-000000000001' as CardTaskSnapshot['taskId'],
+      status: 'running',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    },
+    '01a28100-0000-7000-8000-000000000002': {
+      taskId: '01a28100-0000-7000-8000-000000000002' as CardTaskSnapshot['taskId'],
+      status: 'succeeded',
+      statusVersion: 4,
+      source: 'cloud',
+      media: [{
+        id: mediaId as CardTaskSnapshot['media'][number]['id'],
+        thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+        fullUrl: `/hua/media/${mediaId}`,
+      }],
+    },
+    '01a28100-0000-7000-8000-000000000003': {
+      taskId: '01a28100-0000-7000-8000-000000000003' as CardTaskSnapshot['taskId'],
+      status: 'failed',
+      statusVersion: 3,
+      errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+      source: 'byok',
+      media: [],
+    },
+    '01a28100-0000-7000-8000-000000000004': {
+      taskId: '01a28100-0000-7000-8000-000000000004' as CardTaskSnapshot['taskId'],
+      status: 'unknown',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    },
+  }
+  const write = vi.fn()
+  const getTask = vi.fn(async (target: CardTaskTarget) => ({
+    ok: true,
+    value: snapshots[target.taskId] ?? null,
+  }))
+
+  let firstTexts: (string | null)[] = []
+  for (let boot = 0; boot < 2; boot++) {
+    const { runtime, view } = await mountReplay('generate-image.session.v4.jsonl', `gen-cards-${boot}`, {
+      canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
+      cardTasks: { get: getTask, retry: write },
+      genTasks: { create: write },
+      mediaDerive: write,
+    })
+    await view.findByText('Could not download the generated image. You can retry.')
+    await view.findByText('Image generation · Completed')
+    const cardsRendered = Array.from(view.container.querySelectorAll('section[data-task-id]'))
+    expect(cardsRendered).toHaveLength(4)
+    expect(cardsRendered.map(el => el.getAttribute('data-task-status'))).toEqual([
+      'running', 'succeeded', 'failed', 'unknown',
+    ])
+    const thumb = view.container.querySelector('section[data-task-status="succeeded"] button[aria-label="Open image preview"] img')
+    expect(thumb?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+    expect(view.queryByText('Undo')).toBeNull()
+    const confirmBtn = view.container.querySelector('section[data-task-status="unknown"] footer button')
+    expect(confirmBtn?.textContent).toBe('Confirm retry')
+    expect(confirmBtn?.hasAttribute('disabled')).toBe(true)
+    const texts = cardsRendered.map(el => el.textContent)
+    if (boot === 0) firstTexts = texts
+    else expect(texts).toEqual(firstTexts)
+    view.unmount()
+    await runtime.dispose()
+  }
+
+  expect(firstTexts).toMatchInlineSnapshot(`
+    [
+      "Image generation · Generating…AgentGPT Image 1Est. USD 0.25 · BYOKLocate",
+      "Image generation · CompletedAgentGPT Image 1Est. USD 0.25 · Cloud creditsLocate",
+      "Image generation · Generation failedAgentSeedream 3.0Est. USD 0.12 · BYOKLocateCould not download the generated image. You can retry.Retry",
+      "Image generation · Status unconfirmedAgentSeedream 3.0Est. USD 0.12 · BYOKLocateSubmission outcome is unconfirmed. Check task records before deciding to retry.I checked the task record and want to retryConfirm retry",
+    ]
+  `)
+  expect(getTask).toHaveBeenCalledTimes(8)
   expect(write).not.toHaveBeenCalled()
 })

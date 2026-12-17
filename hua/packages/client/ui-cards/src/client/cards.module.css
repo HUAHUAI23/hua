@@ -28,7 +28,7 @@
 .card summary { font-weight: 600; }
 .card p { margin: 4px 0 8px; font-size: 13px; }
 .mediaRow { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; align-items: flex-start; }
-.thumbButton {
+.card .thumbButton {
   padding: 0;
   border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 8px;

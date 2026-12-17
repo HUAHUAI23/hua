@@ -84,11 +84,19 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
     return () => { actions.tasks.release(meta.taskId, ownerId) }
   }, [actions, isOwner, meta.taskId, ownerId])
 
+  const metaRef = useRef(meta)
+  metaRef.current = meta
+
   useEffect(() => {
     if (!isOwner) return
-    const target: CardTaskTarget = { canvasId: meta.canvasId, nodeId: meta.nodeId, taskId: meta.taskId }
-    setTask(actions.tasks.seed(meta))
-    const unsubscribeStore = actions.tasks.subscribe(meta.taskId, next => {
+    const currentMeta = metaRef.current
+    const target: CardTaskTarget = {
+      canvasId: currentMeta.canvasId,
+      nodeId: currentMeta.nodeId,
+      taskId: currentMeta.taskId,
+    }
+    setTask(actions.tasks.seed(currentMeta))
+    const unsubscribeStore = actions.tasks.subscribe(currentMeta.taskId, next => {
       setTask(next)
       setSyncError(false)
       if (next.status !== 'unknown') setConfirmedUnknown(false)
@@ -126,7 +134,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
       unwatch()
       offReset()
     }
-  }, [actions, isOwner, meta, refreshTick])
+  }, [actions, isOwner, meta.canvasId, meta.nodeId, meta.taskId, refreshTick])
 
   useEffect(() => {
     if (!viewer) return
