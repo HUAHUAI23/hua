@@ -804,11 +804,11 @@
       "@hua/ui-brand": ["./hua/packages/client/ui-brand/src"],
       "@hua/ui-cards": ["./hua/packages/client/ui-cards/src"],
       "@hua/ui-documents": ["./hua/packages/client/ui-documents/src"],
+      "@hua/ui-free-chat": ["./hua/packages/client/ui-free-chat/src"],
       "@hua/ui-hello": ["./hua/packages/client/ui-hello/src"],
       "@hua/ui-layout": ["./hua/packages/client/ui-layout/src"],
       "@hua/ui-media": ["./hua/packages/client/ui-media/src"],
       "@hua/ui-settings-models": ["./hua/packages/client/ui-settings-models/src"],
-      "@hua/ui-free-chat": ["./hua/packages/client/ui-free-chat/src"],
       "@hua/usage": ["./hua/packages/generation/usage/src"]
       // END generated package aliases
     }
