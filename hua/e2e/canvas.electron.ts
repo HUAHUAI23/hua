@@ -7,7 +7,7 @@ import { withApp } from './fixtures.ts'
 test('启动桌面应用并新建画布', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
-    await expect(page.getByText(/Add a text node to begin|添加文本节点以开始创作/)).toBeVisible()
+    await expect(page.getByText(/Add an image or text node to begin|添加生图或文本节点以开始创作/)).toBeVisible()
   })
 })
 
@@ -16,6 +16,29 @@ test('画布首条消息由本地模型回放', async () => {
     await openCanvas()
     await chat('你好')
     await expect(page.getByText('Hua mock reply', { exact: true })).toBeVisible()
+  })
+})
+
+test('菜单新建生图节点可撤销，预览重新打开后保留同一节点', async () => {
+  await withApp(async ({ openCanvas, page }) => {
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.screenshot({ path: test.info().outputPath('menu.png') })
+    await page.getByRole('menuitem', { name: /Generate image|生成图片/ }).click()
+    const nodes = page.locator('.react-flow__node-image_generation')
+    await expect(nodes).toHaveCount(1)
+    await page.getByRole('button', { name: /Undo creation|撤销新建/ }).click()
+    await expect(nodes).toHaveCount(0)
+    const preview = page.getByRole('button', { name: /Node preview|节点预览/ })
+    await preview.click()
+    await expect(nodes).toHaveCount(1)
+    const id = await nodes.getAttribute('data-id')
+    await page.getByRole('dialog', { name: /Node preview|节点预览/ }).getByRole('button', { name: /^(Close|关闭)$/ }).click()
+    await preview.click()
+    await expect(nodes).toHaveCount(1)
+    expect(await nodes.getAttribute('data-id')).toBe(id)
+    await page.getByRole('button', { name: /^(Generate image|生成图片)$/ }).click()
+    await expect(nodes).toHaveCount(2)
   })
 })
 
@@ -30,6 +53,9 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     await expect(card).toContainText(/Completed|已完成/)
     const image = card.getByRole('img')
     await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    const bar = await page.locator('[data-canvas-selection-bar]').boundingBox()
+    const zoom = await page.getByRole('button', { name: /Zoom out|缩小/ }).boundingBox()
+    expect(bar && zoom && bar.y + bar.height <= zoom.y).toBe(true)
     await page.screenshot({ path: test.info().outputPath('result.png') })
     expect(requests).toEqual([recording.request.body])
     const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })

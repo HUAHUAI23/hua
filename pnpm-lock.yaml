@@ -1934,6 +1934,9 @@ importers:
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../canvas/flows
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
@@ -2233,6 +2236,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../canvas/flows
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
@@ -2258,6 +2264,9 @@ importers:
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/generation-openai-images':
         specifier: workspace:~
         version: link:../../generation/generation-openai-images
