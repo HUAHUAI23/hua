@@ -48,6 +48,15 @@ interface RegisteredChain {
   readonly protocols: ChainModule['protocols']
 }
 
+function checkProtocols(key: ChainKey, protocols?: Partial<Record<PromptLocale, Partial<PromptProtocols>>>): void {
+  for (const locale of promptLocales) {
+    const pair = protocols?.[locale]
+    if (!pair?.system?.trim() || !pair.output?.trim()) {
+      throw new ChainError('HUA_CHAIN_PACK_INVALID', { cause: { key, locale } })
+    }
+  }
+}
+
 /** 在 Host 装配时一次注册七个模块，后续查询均返回独立快照。 */
 export class ChainRegistry {
   readonly #entries = new Map<ChainKey, RegisteredChain>()
@@ -58,10 +67,7 @@ export class ChainRegistry {
       if (!definition || this.#entries.has(key) || typeof execute !== 'function') {
         throw new ChainError('HUA_CHAIN_INVALID_INPUT')
       }
-      for (const locale of promptLocales) {
-        const pair = protocols?.[locale]
-        if (!pair?.system?.trim() || !pair.output?.trim()) throw new ChainError('HUA_CHAIN_PACK_INVALID')
-      }
+      checkProtocols(key, protocols)
       const descriptor: ChainDescriptor = unavailableReason
         ? { ...definition, available: false, reason: unavailableReason }
         : { ...definition, available: true }

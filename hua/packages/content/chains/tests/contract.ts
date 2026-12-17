@@ -18,7 +18,7 @@ interface Setup {
   canAccess(scope: ChainScope, input?: ChainRequest): boolean
   quote(input: ChainRequest): CostEstimate | undefined
   approved(input: ChainRequest, estimate: CostEstimate): boolean
-  insertPlan(canvasId: CanvasId, graph: PlanGraph): InsertPlanResult
+  insertPlan: (canvasId: CanvasId, graph: PlanGraph) => InsertPlanResult
 }
 
 interface Services {
@@ -73,7 +73,7 @@ function plan(input: ChainRequest<'shots_compile'>, blocked: boolean): ChainCand
 
 async function completed(chains: Chains, input: ChainRequest, candidate: ChainCandidate) {
   const run = chains.run(input)
-  await vi.waitFor(() => expect(chains.get(run.id).status).toBe('succeeded'))
+  await vi.waitFor(() => { expect(chains.get(run.id).status).toBe('succeeded') })
   expect(chains.outcome(run.id)).toMatchObject({ status: 'succeeded', candidate, usage, receipts: [] })
   return run.id
 }
@@ -139,7 +139,7 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     expect(separate.jobId).not.toBe(first.jobId)
     expect(chains.findByKey(project, 'script')).toEqual(separate)
     pending.resolve(success(script))
-    await vi.waitFor(() => expect(chains.get(first.id).status).toBe('succeeded'))
+    await vi.waitFor(() => { expect(chains.get(first.id).status).toBe('succeeded') })
     expect(chains.run(screenplay)).toEqual(chains.get(first.id))
     expect(chains.cancel(first.id)).toEqual(chains.get(first.id))
     expect(dispatch).toHaveBeenCalledTimes(2)
@@ -171,7 +171,7 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     expect(() => chains.get(missing)).toThrow('HUA_CHAIN_RUN_NOT_FOUND')
     expect(() => chains.outcome(missing)).toThrow('HUA_CHAIN_RUN_NOT_FOUND')
     const { id } = chains.run(watch)
-    await vi.waitFor(() => expect(chains.get(id).progress).toEqual({ completed: 1, total: 2 }))
+    await vi.waitFor(() => { expect(chains.get(id).progress).toEqual({ completed: 1, total: 2 }) })
     const cancelled = chains.cancel(id)
     expect(cancelled.status).toBe('cancelled')
     expect(dispatch.mock.calls[0]?.[1].signal.aborted).toBe(true)
@@ -190,7 +190,7 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     expect(chains.findByKey(scope, 'script')).toMatchObject({ id, application: 'playbook' })
     expect(() => chains.run(screenplay)).toThrow('HUA_CHAIN_KEY_CONFLICT')
     expect(() => playbooks.run(other, screenplay)).toThrow('HUA_CHAIN_KEY_CONFLICT')
-    await vi.waitFor(() => expect(chains.outcome(id)?.status).toBe('succeeded'))
+    await vi.waitFor(() => { expect(chains.outcome(id)?.status).toBe('succeeded') })
     expect(() => chains.apply(id, all, origin)).toThrow('HUA_CHAIN_FORBIDDEN')
     expect(() => playbooks.apply(other, id, origin)).toThrow('HUA_CHAIN_FORBIDDEN')
     expect(documents.list(scope)).toHaveLength(0)
@@ -210,7 +210,7 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     } as const
     const { chains } = setup(async () => failure)
     const { id } = chains.run(screenplay)
-    await vi.waitFor(() => expect(chains.outcome(id)).toMatchObject(failure))
+    await vi.waitFor(() => { expect(chains.outcome(id)).toMatchObject(failure) })
     expect(() => chains.apply(id, all, origin)).toThrow('HUA_CHAIN_INVALID_INPUT')
   })
 
