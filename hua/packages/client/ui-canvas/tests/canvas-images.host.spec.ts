@@ -471,7 +471,18 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       read: () => ({
         id: canvasId,
         seq: 1,
-        nodes: [{ id: nodeA }, { id: nodeB }],
+        nodes: [
+          {
+            id: nodeA,
+            frame: { position: { x: 0, y: 0 } },
+            data: { nodeType: 'image_generation', title: 'A', prompt: '', model: '', params: {}, mediaView: { versions: [] } },
+          },
+          {
+            id: nodeB,
+            frame: { position: { x: 100, y: 0 } },
+            data: { nodeType: 'image_generation', title: 'B', prompt: '', model: '', params: {}, mediaView: { versions: [] } },
+          },
+        ],
         edges: [],
       }),
     } as never)
@@ -659,7 +670,11 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       get: () => ({ id: canvasId }),
       read: () => ({
         id: canvasId,
-        nodes: members.map(item => ({ id: item.nodeId })),
+        nodes: members.map(item => ({
+          id: item.nodeId,
+          frame: { position: { x: 0, y: 0 } },
+          data: { nodeType: 'video_generation', title: '', prompt: '', model: '', params: {}, mediaView: { versions: [] } },
+        })),
         edges: [],
       }),
     } as never)
@@ -809,7 +824,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       get: () => ({ id: canvasId }),
       read: () => ({
         id: canvasId,
-        nodes: [{ id: nodeId, data: nodeData }],
+        nodes: [{ id: nodeId, frame: { position: { x: 0, y: 0 } }, data: nodeData }],
         edges: [],
       }),
     } as never)
@@ -993,7 +1008,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       ctx.provide('mediaStore', {} as never)
       ctx.provide('canvas', {
         get: () => ({ id: canvasId }),
-        read: () => ({ id: canvasId, nodes: [{ id: nodeId, data: nodeData }], edges: [] }),
+        read: () => ({ id: canvasId, nodes: [{ id: nodeId, frame: { position: { x: 0, y: 0 } }, data: nodeData }], edges: [] }),
       } as never)
       ctx.provide('canvasYjs', { transact: transactSpy } as never)
       ctx.provide('genTasks', {
@@ -1153,7 +1168,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ctx.provide('mediaStore', {} as never)
     ctx.provide('canvas', {
       get: () => ({ id: canvasId }),
-      read: () => ({ id: canvasId, nodes: [{ id: nodeId, data: nodeData }], edges: [] }),
+      read: () => ({ id: canvasId, nodes: [{ id: nodeId, frame: { position: { x: 0, y: 0 } }, data: nodeData }], edges: [] }),
     } as never)
     ctx.provide('canvasYjs', { transact: transactSpy } as never)
     ctx.provide('genTasks', {
@@ -1312,7 +1327,15 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       ctx.provide('mediaStore', {} as never)
       ctx.provide('canvas', {
         get: () => ({ id: canvasId }),
-        read: () => ({ id: canvasId, nodes: [{ id: nodeId }], edges: [] }),
+        read: () => ({
+          id: canvasId,
+          nodes: [{
+            id: nodeId,
+            frame: { position: { x: 0, y: 0 } },
+            data: { nodeType: 'image_generation', title: '', prompt: '', model: '', params: {}, mediaView: { versions: [] } },
+          }],
+          edges: [],
+        }),
       } as never)
       ctx.provide('genTasks', {
         get: (id: string) => (id === taskId ? currentTask : undefined),
@@ -1582,7 +1605,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
         seq: 1,
         nodes: [{
           id: nodeId,
-          position: { x: 0, y: 0 },
+          frame: { position: { x: 0, y: 0 } },
           createdBy: 'person',
           data: {
             nodeType: 'video_generation',

@@ -680,7 +680,7 @@ export class CanvasImages extends TypertRemoteService {
     if (!flows) return []
     const updates: CanvasNodeRunStateUpdate[] = []
     const nodes = this.ctx.canvas.read(canvasId).nodes
-    const flowGroupIds = new Set(nodes.filter(node => node.data?.nodeType === 'flow_group').map(node => node.id))
+    const flowGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'flow_group').map(node => node.id))
     const latestGroupRuns = new Map<string, FlowRunView>()
     for (const node of nodes) {
       const state = flows.nodeState(canvasId, node.id)
@@ -706,7 +706,7 @@ export class CanvasImages extends TypertRemoteService {
         }
       }
       updates.push(projectNodeRunState(state, task, recoveryError, recoveredOutputPersisted))
-      const parentId = node.frame?.parentId
+      const parentId = node.frame.parentId
       if (parentId && flowGroupIds.has(parentId)) {
         let view: FlowRunView | undefined
         try {
