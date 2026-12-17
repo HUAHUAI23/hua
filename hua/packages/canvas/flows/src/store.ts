@@ -1,8 +1,9 @@
-/** Local run and member transitions. Generation and Y.Doc writes own separate transactions. */
+/** Local run and member transitions. Cancellation blocks task submission in the same transaction. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CanvasOrigin } from '@hua/canvas'
 import { CanvasIdSchema, GenTaskIdSchema, NodeIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
+import type { GenTasks } from '@hua/gen-tasks'
 import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type NodeId } from '@hua/ids'
 import { z } from 'zod'
 import {
@@ -176,10 +177,19 @@ export class FlowStore {
     })
   }
 
-  /** Prevent cancellation from releasing more members while active task requests are being cancelled. */
-  cancelQueued(id: FlowRunId): boolean {
+  cancellationRequested(id: FlowRunId): boolean {
+    return storage(() => this.database.read(db =>
+      db.get('SELECT cancel_requested FROM flow_runs WHERE id = ?', [id])?.cancel_requested === 1))
+  }
+
+  /** Persist intent even when every member is already active. Returns whether queued members changed. */
+  requestCancellation(id: FlowRunId, tasks: Pick<GenTasks, 'blockSubmission'>): boolean {
     const now = Date.now()
     return this.write(db => {
+      db.run("UPDATE flow_runs SET cancel_requested = 1, updated_at = ? WHERE id = ? AND status = 'running' AND cancel_requested = 0", [now, id])
+      for (const member of members(db, id)) {
+        if (member.status === 'running') tasks.blockSubmission(db, `${id}:${member.nodeId}`)
+      }
       const result = db.run(`UPDATE flow_node_states SET status = 'cancelled', updated_at = ?, settled_at = ?
         WHERE run_id = ? AND status = 'queued'`, [now, now, id])
       if (!result.changes) return false

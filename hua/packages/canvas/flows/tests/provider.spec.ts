@@ -3,10 +3,11 @@ import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import * as canvas from '@hua/canvas-yjs'
 import { ModelKeySchema, type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
-import type { GenTask, GenTasks } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type GenTaskId, type NodeId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as flows from '../src/index.ts'
+import { FlowStore } from '../src/store.ts'
 import { singleNodeContract } from './contract.ts'
 
 const origin = { author: 'person', clientId: 'local' } as const
@@ -56,7 +57,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
     ctx.emit('hua/task/settled', result)
   }
   const cancel = vi.fn(async (id: GenTaskId) => { settle(id, 'cancelled') })
-  ctx.provide('genTasks', { create, get: (id: GenTaskId) => tasks.get(id), cancel, list: () => [...tasks.values()] })
+  ctx.provide('genTasks', { blockSubmission: vi.fn(), create, get: (id: GenTaskId) => tasks.get(id), cancel, list: () => [...tasks.values()] })
   const events: flows.FlowRunView[] = []
   ctx.on('hua/canvas/run-state', view => {
     expect(ctx.flows.status(view.id)).toEqual(view)
@@ -448,4 +449,79 @@ it('cancels a task whose ID is still being bound and submits no more group membe
   expect(cancel.mock.calls).toEqual([[task('A').id]])
   expect(submitted()).toEqual(['A'])
   expect(ctx.flows.status(run.id).status).toBe('cancelled')
+})
+
+it('resumes a reservation interrupted before task creation using the original key', async () => {
+  const { ctx, plugin, database, canvasId, nodeId, create, settle } = await setup()
+  await plugin.dispose()
+  const id = new FlowStore(database).start(canvasId, origin, { nodeId })
+  await ctx.plugin(flows)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ idempotencyKey: `${id}:${nodeId}` }))
+  const taskId = ctx.flows.nodeState(canvasId, nodeId)?.genTaskId
+  if (!taskId) throw new Error('No recovered task')
+  settle(taskId, 'succeeded', [{ role: 'output', ordinal: 0, slot: 'main', mediaId: newMediaObjectId() }])
+  expect(ctx.flows.status(id).status).toBe('succeeded')
+})
+
+it('binds a committed task after a crash without creating it twice', async () => {
+  const { ctx, plugin, database, canvasId, task, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  await plugin.dispose()
+  database.transaction(db => db.run('UPDATE flow_node_states SET gen_task_id = NULL WHERE run_id = ?', [run.id]))
+  await ctx.plugin(flows)
+  expect(ctx.flows.nodeState(canvasId, task('A').origin.nodeId)?.genTaskId).toBe(task('A').id)
+  succeed('A')
+  succeed('B')
+  expect(submitted()).toEqual(['A', 'B'])
+  expect(ctx.flows.status(run.id).status).toBe('succeeded')
+})
+
+it('never replaces a missing bound task and skips its downstream nodes', async () => {
+  const { ctx, plugin, database, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  await plugin.dispose()
+  database.transaction(db => db.run("UPDATE flow_node_states SET gen_task_id = ? WHERE status = 'running'", [newGenTaskId()]))
+  await ctx.plugin(flows)
+  expect(ctx.flows.status(run.id)).toMatchObject({
+    status: 'unknown', nodes: [{ status: 'unknown' }, { status: 'skipped' }],
+  })
+  expect(submitted()).toEqual(['A'])
+})
+
+it('retries a pending cancellation on reload even when no queued member remains', async () => {
+  const { ctx, plugin, cancel, runGroup, submitted } = await setupGroup(['A'], [])
+  const run = runGroup()
+  cancel.mockRejectedValueOnce(new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED'))
+  await expect(ctx.flows.cancel(run.id)).rejects.toMatchObject({ code: 'HUA_TASK_CANCEL_UNCONFIRMED' })
+  await plugin.dispose()
+  await ctx.plugin(flows)
+  expect(cancel).toHaveBeenCalledTimes(2)
+  expect(ctx.flows.status(run.id).status).toBe('cancelled')
+  expect(submitted()).toEqual(['A'])
+})
+
+it('cancels a sent submission once it receives a remote ID', async () => {
+  const { ctx, task, cancel, runGroup, submitted, settle } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  const a = task('A')
+  settle(a.id, 'submitting')
+  cancel.mockRejectedValueOnce(new GenTaskError('HUA_TASK_STATE_CONFLICT'))
+  await Promise.all([ctx.flows.cancel(run.id), ctx.flows.cancel(run.id)])
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(ctx.flows.status(run.id).nodes[1]?.status).toBe('cancelled')
+  ctx.emit('hua/task/updated', { ...a, status: 'running', providerTaskId: 'remote' }, 'submitting')
+  expect(cancel).toHaveBeenCalledTimes(2)
+  expect(ctx.flows.status(run.id).status).toBe('cancelled')
+  expect(submitted()).toEqual(['A'])
+})
+
+it('does not submit an unbound reservation after cancellation survives a restart', async () => {
+  const { ctx, plugin, database, canvasId, nodeId, create } = await setup()
+  await plugin.dispose()
+  const store = new FlowStore(database)
+  const id = store.start(canvasId, origin, { nodeId })
+  store.requestCancellation(id, ctx.genTasks)
+  await ctx.plugin(flows)
+  expect(ctx.flows.status(id).status).toBe('cancelled')
+  expect(create).not.toHaveBeenCalled()
 })
