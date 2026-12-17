@@ -1,6 +1,5 @@
 /** 注册基于当前 Agent 会话画布的图片、视频生成与后台任务工具。 */
 
-import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -10,7 +9,7 @@ import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { GenTaskIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
 import { FlowError, resolveNodeTaskInput, type NodeTaskRequest } from '@hua/flows'
-import { GenTaskError, type GenTask } from '@hua/gen-tasks'
+import { GenTaskError, taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 
 export const name = 'hua-tool-generate'
@@ -28,7 +27,7 @@ function price(ctx: Context, { draft, source }: NodeTaskRequest) {
   const validated = ctx.generation.validate(draft)
   const estimate = ctx.generation.estimate(validated)
   // 草稿与模型解析结果都参与绑定，防止同价改词或模型默认值变化沿用授权。
-  const digest = createHash('sha256').update(JSON.stringify({ draft, validated, estimate, source })).digest('hex')
+  const digest = taskApprovalDigest(draft, validated, estimate, source)
   return { digest, estimate, source, modelName: ctx.generation.spec(validated.model).displayName }
 }
 
@@ -235,7 +234,7 @@ export function apply(ctx: Context): void {
         task = ctx.genTasks.list({ origin: { kind: 'canvas_node', canvasId, nodeId, initiator }, limit: 1 })[0]
         if (!task) {
           const run = ctx.flows.run(canvasId, { nodeId }, initiator, request =>
-            price(ctx, request).digest === previous.digest)
+            price(ctx, request).digest === previous.digest ? previous.digest : undefined)
           const member = ctx.flows.status(run.id).nodes.find(node => node.nodeId === nodeId)
           task = member?.genTaskId ? ctx.genTasks.get(member.genTaskId) : undefined
           if (!task) throw new HarnessError('无法确认生图任务。', 'HUA_TASK_SUBMISSION_UNKNOWN')

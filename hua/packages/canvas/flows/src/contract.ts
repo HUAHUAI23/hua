@@ -93,7 +93,7 @@ export interface FlowRunView extends FlowRun {
 
 /** Resolved generation request and the media used to prepare it. */
 export interface NodeTaskInput {
-  readonly request: Pick<GenTask, 'draft' | 'source'>
+  readonly request: NodeTaskRequest & { readonly approvalDigest?: string }
   readonly dependencies: Dependencies
   readonly continuation?: { readonly source: NodeId; readonly videoId: MediaObjectId }
 }
@@ -118,10 +118,10 @@ export interface Flows {
    * @param canvasId - canvas containing the target.
    * @param target - runnable node or nonempty group.
    * @param origin - initiator assigned by the Host.
-   * @param approval - Check the final request with a callback or reuse its prepared frame and reject changed inputs or pricing.
+   * @param approval - Return the approved digest for a final image request or supply a prepared video quote.
    * @returns The newly accepted run. With approval, the task is bound before returning.
    */
-  run(canvasId: CanvasId, target: FlowTarget, origin: CanvasOrigin, approval?: NodeApproval | ((request: NodeTaskRequest) => boolean)): FlowRun
+  run(canvasId: CanvasId, target: FlowTarget, origin: CanvasOrigin, approval?: NodeApproval | ((request: NodeTaskRequest) => string | undefined)): FlowRun
   /**
    * Requests cancellation of unfinished members. Repeated cancellation is safe.
    * @param runId - existing invocation.

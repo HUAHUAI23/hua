@@ -466,7 +466,7 @@ it('cancels a task whose ID is still being bound and submits no more group membe
 
 it('checks the resolved request before reserving a billable run', async () => {
   const { ctx, canvasId, nodeId, create, database } = await setup()
-  const accepts = vi.fn<(request: flows.NodeTaskRequest) => boolean>(() => false)
+  const accepts = vi.fn<(request: flows.NodeTaskRequest) => string | undefined>(() => undefined)
   expect(() => ctx.flows.run(canvasId, { nodeId }, origin, accepts)).toThrow('HUA_FLOW_TARGET_INVALID')
   expect(accepts).toHaveBeenCalledTimes(1)
   const request = accepts.mock.calls[0]?.[0]

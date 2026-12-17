@@ -1052,7 +1052,7 @@ describe('@hua/gen-tasks', () => {
       expect(submit.mock.calls[0]?.[1]).toMatchObject({
         connectionId, taskId: id, baseUrl: binding.baseUrl, source: 'byok',
       })
-      expect(env.database.read(db => db.get("SELECT MAX(version) AS version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(2)
+      expect(env.database.read(db => db.get("SELECT MAX(version) AS version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(3)
       await context.fiber.dispose()
       expect(env.database.read(db => db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='gen_tasks'")?.name)).toBe('gen_tasks')
       env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)()

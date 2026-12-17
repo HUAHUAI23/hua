@@ -72,9 +72,9 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
 
   return {
     observe() {},
-    run(canvasId, target, origin, accepts) {
+    run(canvasId, target, origin, confirm) {
       // The fake has no draft or billing source to confirm.
-      if (accepts) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+      if (confirm) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const members = 'nodeId' in target ? [target.nodeId] : options.groupNodes?.(canvasId, target.groupId)
       if (!members?.length || new Set(members).size !== members.length) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const id = newFlowRunId()
