@@ -1,5 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas'
 import { CanvasIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
@@ -7,8 +9,10 @@ import { DocumentError, type DocumentId } from '@hua/documents'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { isUuidV7, type MediaObjectId } from '@hua/ids'
 import type {} from '@hua/media-store'
+import type {} from '@hua/policy'
 import { AssetError, type AssetDetail, type AssetScope } from '@hua/story-assets'
 import type {
+  CardApprovalGrantTarget,
   CardAssetSnapshot,
   CardAssetTarget,
   CardDocumentSnapshot,
@@ -165,6 +169,25 @@ export class CardTasksRemote extends TypertRemoteService {
       if (error instanceof DocumentError && error.code === 'HUA_DOC_NOT_FOUND') return null
       throw error
     }
+  }
+
+  /**
+   * Grant session-scoped spend approval for one tool on the active Agent session.
+   * @param target - Session identifier and spend tool name confirmed by the user.
+   * @returns True when the Host policy recorded the session grant, otherwise false.
+   */
+  @Remote('grantSessionApproval')
+  grantSessionApproval(target: CardApprovalGrantTarget): boolean {
+    const sessionId = target.sessionId.trim()
+    const toolName = target.toolName.trim()
+    if (!sessionId || !toolName) return false
+    const policy = this.ctx.get('huaPolicy')
+    const agents = this.ctx.get('agents')
+    if (!policy || !agents) return false
+    const agent = agents.get(brandString<SessionId>(sessionId))
+    if (!agent) return false
+    policy.grant(agent.session, toolName)
+    return true
   }
 
   private projectMedia(mediaId: MediaObjectId): CardTaskMedia {

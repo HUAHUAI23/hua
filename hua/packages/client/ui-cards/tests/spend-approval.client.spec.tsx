@@ -1,0 +1,330 @@
+// @vitest-environment jsdom
+import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import {
+  deriveApprovalStatus,
+  formatApprovalEstimate,
+  parseHuaApprovalEventData,
+  parseSpendApprovalReason,
+  type HuaApprovalChatData,
+} from '../src/client/approval-definition.ts'
+import { en, zh } from '../src/client/locales.ts'
+import {
+  matchHuaSpendApproval,
+  SpendApprovalCard,
+  SpendApprovalHistoryView,
+  type PendingApprovalLike,
+} from '../src/client/spend-approval-card.tsx'
+
+afterEach(cleanup)
+
+function createLocale(language: 'en' | 'zh' = 'en') {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaCards', { en, zh }), 'test: spend approval dictionaries')
+  locale.setLocale(language)
+  return locale.bind('huaCards')
+}
+
+describe('approval-definition parsers', () => {
+  it('validates durable hua/approval payloads and rejects malformed records', () => {
+    expect(parseHuaApprovalEventData({
+      callId: 'call-1',
+      stage: 'request',
+      action: 'generate_image',
+      target: 'Shot 1 · Hero Frame',
+      model: 'GPT Image 1',
+      estimate: { amount: 0.25, currency: 'USD' },
+      quotaSource: 'byok',
+      budgetDecision: 'require_approval',
+    })).toEqual({
+      callId: 'call-1',
+      stage: 'request',
+      action: 'generate_image',
+      target: 'Shot 1 · Hero Frame',
+      model: 'GPT Image 1',
+      estimate: { amount: 0.25, currency: 'USD' },
+      quotaSource: 'byok',
+      budgetDecision: 'require_approval',
+    })
+
+    expect(parseHuaApprovalEventData({
+      callId: 'call-2',
+      stage: 'result',
+      action: 'generate_image',
+      estimate: { amount: -1, currency: 'USD' },
+      quotaSource: 'byok',
+      budgetDecision: 'require_approval',
+    })).toBeNull()
+
+    expect(parseHuaApprovalEventData({
+      callId: 'call-3',
+      stage: 'result',
+      action: 'generate_image',
+      estimate: { amount: 0.1, currency: 'USD' },
+      quotaSource: 'unknown',
+      budgetDecision: 'require_approval',
+    })).toBeNull()
+  })
+
+  it('parses @hua/policy spend approval reasons and ignores unrelated reasons', () => {
+    expect(parseSpendApprovalReason(
+      'generate_image，目标 节点-分镜1，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
+    )).toEqual({
+      action: 'generate_image',
+      target: '节点-分镜1',
+      model: 'GPT Image 1',
+      estimate: { amount: 0.25, currency: 'USD' },
+      quotaSource: 'byok',
+    })
+
+    expect(parseSpendApprovalReason(
+      'flow_run_group，目标 分组-序幕，估算 1.5 CNY，额度来源：cloud。',
+    )).toEqual({
+      action: 'flow_run_group',
+      target: '分组-序幕',
+      estimate: { amount: 1.5, currency: 'CNY' },
+      quotaSource: 'cloud',
+    })
+
+    expect(parseSpendApprovalReason('Run shell command rm -rf')).toBeNull()
+  })
+
+  it('formats estimates and derives pending, approved, rejected, budget-exceeded, and timed-out statuses', () => {
+    expect(formatApprovalEstimate({ amount: 0.25, currency: 'USD' })).toBe('USD 0.25')
+    expect(formatApprovalEstimate({ amount: 1.5, currency: 'CNY' })).toBe('CNY 1.50')
+    expect(formatApprovalEstimate({ amount: 0.0025, currency: 'USD' })).toBe('USD 0.0025')
+
+    const base = {
+      callId: 'c1',
+      action: 'generate_image',
+      estimate: { amount: 0.25, currency: 'USD' },
+      quotaSource: 'byok' as const,
+      budgetDecision: 'require_approval' as const,
+    }
+    expect(deriveApprovalStatus({ ...base, stage: 'request' }, false)).toBe('pending')
+    expect(deriveApprovalStatus({ ...base, stage: 'request' }, true)).toBe('timed-out')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'allowed-once' }, true)).toBe('approved-once')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'rejected' }, true)).toBe('rejected')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'unavailable' }, true)).toBe('timed-out')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', userConclusion: 'cancelled' }, true)).toBe('cancelled')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', budgetDecision: 'allow' }, true)).toBe('auto-allowed')
+    expect(deriveApprovalStatus({ ...base, stage: 'result', budgetDecision: 'deny_budget' }, true)).toBe('budget-exceeded')
+  })
+
+  it('matches only Hua spend PendingApproval interactions', () => {
+    const spendPending: PendingApprovalLike = {
+      kind: 'approval',
+      key: 'approval:1',
+      sessionId: 'sess-1',
+      toolName: 'generate_image',
+      callId: 'call-1',
+      reason: 'generate_image，目标 Shot 1，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
+      answerable: true,
+      answer: vi.fn(async () => {}),
+    }
+    const matched = matchHuaSpendApproval(spendPending as never)
+    expect(matched?.approval).toBe(spendPending)
+    expect(matched?.parsedReason?.model).toBe('GPT Image 1')
+
+    const shellPending: PendingApprovalLike = {
+      kind: 'approval',
+      key: 'approval:2',
+      sessionId: 'sess-1',
+      toolName: 'bash',
+      callId: 'call-2',
+      reason: 'Execute shell command',
+      answerable: true,
+      answer: vi.fn(async () => {}),
+    }
+    expect(matchHuaSpendApproval(shellPending as never)).toBeNull()
+    expect(matchHuaSpendApproval(null)).toBeNull()
+  })
+})
+
+describe('SpendApprovalCard', () => {
+  it.each(['en', 'zh'] as const)('renders %s pending card with action, target, model, estimate, quota source, and 3 actions', (lang) => {
+    const t = createLocale(lang)
+    const dict = lang === 'en' ? en : zh
+    const view = render(
+      <SpendApprovalCard
+        requestKey="approval:10"
+        callId="call-pending"
+        action="generate_image"
+        target="Shot 1 · Sunrise"
+        model="GPT Image 1"
+        estimate={{ amount: 0.25, currency: 'USD' }}
+        quotaSource="byok"
+        canAnswer={() => true}
+        onAllowOnce={vi.fn(async () => {})}
+        onAllowSession={vi.fn(async () => {})}
+        onReject={vi.fn(async () => {})}
+        t={t}
+      />,
+    )
+    expect(view.getByText(dict.approvalTitle)).toBeTruthy()
+    expect(view.getByText(dict.approvalStatusPending)).toBeTruthy()
+    expect(view.getByText(dict.approvalActionGenerateImage)).toBeTruthy()
+    expect(view.getByText('Shot 1 · Sunrise')).toBeTruthy()
+    expect(view.getByText('GPT Image 1')).toBeTruthy()
+    expect(view.getByText(dict.approvalEstimateByok.replace('{amount}', 'USD 0.25'))).toBeTruthy()
+    expect(view.getByText(dict.sourceByok)).toBeTruthy()
+    expect(view.getByRole('button', { name: dict.approvalReject }).hasAttribute('disabled')).toBe(false)
+    expect(view.getByRole('button', { name: dict.approvalAllowOnce }).hasAttribute('disabled')).toBe(false)
+    expect(view.getByRole('button', { name: dict.approvalAllowSession }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('submits allow-once once and transitions to approved-once', async () => {
+    const t = createLocale('zh')
+    const onAllowOnce = vi.fn(async () => {})
+    const onAllowSession = vi.fn(async () => {})
+    const onReject = vi.fn(async () => {})
+    const view = render(
+      <SpendApprovalCard
+        requestKey="approval:11"
+        callId="call-once"
+        action="generate_video"
+        target="分镜组 A"
+        model="Seedance 1.0"
+        estimate={{ amount: 1.2, currency: 'USD' }}
+        quotaSource="cloud"
+        canAnswer={() => true}
+        onAllowOnce={onAllowOnce}
+        onAllowSession={onAllowSession}
+        onReject={onReject}
+        t={t}
+      />,
+    )
+    expect(view.getByText('USD 1.20（云端额度）')).toBeTruthy()
+    expect(view.getByText(zh.sourceCloud)).toBeTruthy()
+
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: zh.approvalAllowOnce }))
+    })
+    expect(onAllowOnce).toHaveBeenCalledTimes(1)
+    expect(onAllowSession).not.toHaveBeenCalled()
+    expect(onReject).not.toHaveBeenCalled()
+    expect(view.container.querySelector('[data-approval-status="approved-once"]')).toBeTruthy()
+    expect(view.getByRole('button', { name: zh.approvalAllowOnce }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('submits allow-session and recovers cleanly when session grant fails', async () => {
+    const t = createLocale('zh')
+    const onAllowSession = vi.fn()
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce(undefined)
+    const view = render(
+      <SpendApprovalCard
+        requestKey="approval:12"
+        callId="call-session"
+        action="generate_image"
+        target="节点 3"
+        model="GPT Image 1"
+        estimate={{ amount: 0.25, currency: 'USD' }}
+        quotaSource="byok"
+        canAnswer={() => true}
+        onAllowOnce={vi.fn(async () => {})}
+        onAllowSession={onAllowSession}
+        onReject={vi.fn(async () => {})}
+        t={t}
+      />,
+    )
+    const sessionButton = view.getByRole('button', { name: zh.approvalAllowSession })
+    await act(async () => { fireEvent.click(sessionButton) })
+    expect(view.getByRole('alert').textContent).toBe(zh.approvalSessionGrantFailed)
+    expect(sessionButton.hasAttribute('disabled')).toBe(false)
+
+    await act(async () => { fireEvent.click(sessionButton) })
+    expect(onAllowSession).toHaveBeenCalledTimes(2)
+    expect(view.container.querySelector('[data-approval-status="approved-session"]')).toBeTruthy()
+  })
+
+  it('submits reject on click and Escape key', async () => {
+    const t = createLocale('en')
+    const onReject = vi.fn(async () => {})
+    const view = render(
+      <SpendApprovalCard
+        requestKey="approval:13"
+        callId="call-reject"
+        action="flow_run_group"
+        target="Group · Act 1"
+        model="GPT Image 1"
+        estimate={{ amount: 0.5, currency: 'USD' }}
+        quotaSource="byok"
+        canAnswer={() => true}
+        onAllowOnce={vi.fn(async () => {})}
+        onAllowSession={vi.fn(async () => {})}
+        onReject={onReject}
+        t={t}
+      />,
+    )
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: en.approvalReject }))
+    })
+    expect(onReject).toHaveBeenCalledTimes(1)
+    expect(view.container.querySelector('[data-approval-status="rejected"]')).toBeTruthy()
+  })
+
+  it('renders timed-out state with disabled buttons and handles expired answerable state', async () => {
+    const t = createLocale('zh')
+    const onAllowOnce = vi.fn(async () => {})
+    const answerable = false
+    const view = render(
+      <SpendApprovalCard
+        requestKey="approval:14"
+        callId="call-timeout"
+        action="generate_image"
+        target="节点 4"
+        model="Seedream 3.0"
+        estimate={{ amount: 0.12, currency: 'USD' }}
+        quotaSource="cloud"
+        canAnswer={() => answerable}
+        onAllowOnce={onAllowOnce}
+        onAllowSession={vi.fn(async () => {})}
+        onReject={vi.fn(async () => {})}
+        t={t}
+      />,
+    )
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: zh.approvalAllowOnce }))
+    })
+    expect(onAllowOnce).not.toHaveBeenCalled()
+    expect(view.container.querySelector('[data-approval-status="timed-out"]')).toBeTruthy()
+    expect(view.getByText(zh.approvalStatusTimedOut)).toBeTruthy()
+    expect(view.getByText(zh.approvalNoteTimedOut)).toBeTruthy()
+    for (const button of view.getAllByRole('button')) {
+      expect(button.hasAttribute('disabled')).toBe(true)
+    }
+  })
+})
+
+describe('SpendApprovalHistoryView', () => {
+  it.each([
+    ['pending', en.approvalStatusPending, en.approvalNotePending],
+    ['approved-once', en.approvalStatusApprovedOnce, en.approvalNoteApprovedOnce],
+    ['auto-allowed', en.approvalStatusAutoAllowed, en.approvalNoteAutoAllowed],
+    ['rejected', en.approvalStatusRejected, en.approvalNoteRejected],
+    ['budget-exceeded', en.approvalStatusBudgetExceeded, en.approvalNoteBudgetExceeded],
+    ['timed-out', en.approvalStatusTimedOut, en.approvalNoteTimedOut],
+    ['cancelled', en.approvalStatusCancelled, en.approvalNoteCancelled],
+  ] as const)('renders read-only %s conclusion state with no interactive buttons', (status, statusLabel, note) => {
+    const t = createLocale('en')
+    const data: HuaApprovalChatData = {
+      callId: `history-${status}`,
+      action: 'generate_image',
+      target: 'Shot 2 · Corridor',
+      model: 'GPT Image 1',
+      estimate: { amount: 0.25, currency: 'USD' },
+      quotaSource: status === 'timed-out' ? 'cloud' : 'byok',
+      budgetDecision: status === 'budget-exceeded' ? 'deny_budget' : status === 'auto-allowed' ? 'allow' : 'require_approval',
+      status,
+    }
+    const view = render(<SpendApprovalHistoryView data={data} t={t} />)
+    expect(view.getByText(statusLabel)).toBeTruthy()
+    expect(view.getByText(note)).toBeTruthy()
+    expect(view.queryAllByRole('button')).toHaveLength(0)
+  })
+})

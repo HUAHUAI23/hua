@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { act, fireEvent } from '@testing-library/react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -8,6 +9,7 @@ import { SlotTestRuntime, stubConfigForm, syncedConfig } from '@deepseek-ai/dsh-
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+import * as approvalUi from '@deepseek-ai/dsh-client-ui-approval/client'
 import * as menus from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import * as conversation from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as chat from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -76,8 +78,17 @@ async function mountReplay(
   await runtime.mount(conversation, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
   await runtime.mount(chat)
   await runtime.mount(tool)
+  let approvalListener: ((this: unknown, req: Record<string, unknown>, next: () => Promise<string>) => Promise<string>) | undefined
+  const origOn = runtime.remote.$on.bind(runtime.remote)
+  vi.spyOn(runtime.remote, '$on').mockImplementation((event, listener) => {
+    if (event === 'approval/request') {
+      approvalListener = listener as typeof approvalListener
+    }
+    return origOn(event, listener)
+  })
+  await runtime.mount(approvalUi)
   await runtime.mount(cards)
-  return { runtime, view: runtime.renderRoot() }
+  return { runtime, view: runtime.renderRoot(), approvalListener }
 }
 
 it('replays recorded canvas calls through chat and keyed tool views without edits', async () => {
@@ -273,4 +284,106 @@ it('cold-recovers asset and document change cards from Session events without wr
     ]
   `)
   expect(write).not.toHaveBeenCalled()
+})
+
+it('replays durable hua/approval events as read-only conclusion cards without writes', async () => {
+  stubDomApis()
+  const write = vi.fn()
+  let firstTexts: (string | null)[] = []
+  for (let boot = 0; boot < 2; boot++) {
+    const { runtime, view } = await mountReplay('approval.session.v4.jsonl', `approval-cards-${boot}`, {
+      canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
+      cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: write, grantSessionApproval: write },
+      genTasks: { create: write },
+      mediaDerive: write,
+    })
+    const cardsRendered = Array.from(view.container.querySelectorAll('section[data-approval-card="history"]'))
+    expect(cardsRendered).toHaveLength(5)
+    expect(cardsRendered.map(el => el.getAttribute('data-approval-status'))).toEqual([
+      'approved-once',
+      'auto-allowed',
+      'rejected',
+      'timed-out',
+      'budget-exceeded',
+    ])
+    for (const card of cardsRendered) {
+      expect(card.querySelectorAll('button')).toHaveLength(0)
+    }
+    const texts = cardsRendered.map(el => el.textContent)
+    if (boot === 0) firstTexts = texts
+    else expect(texts).toEqual(firstTexts)
+    view.unmount()
+    await runtime.dispose()
+  }
+
+  expect(firstTexts).toMatchInlineSnapshot(`
+    [
+      "Spend approvalApproved (once)AgentActionImage generationTargetShot 1 · SunriseModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this single execution.",
+      "Spend approvalAllowed automaticallyAgentActionVideo generationTargetShot 2 · CorridorModelSeedance 1.0Estimated costUSD 0.80 (Cloud credits)Quota sourceCloud creditsAllowed automatically by session policy.",
+      "Spend approvalRejectedAgentActionRun flow groupTargetGroup · Act 1ModelSeedream 3.0Estimated costCNY 3.50 (BYOK reference)Quota sourceBYOKRejected by user. No paid request was submitted.",
+      "Spend approvalTimed outAgentActionImage generationTargetShot 3 · SkylineModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsApproval timed out. No paid request was submitted.",
+      "Spend approvalBlocked by budgetAgentActionImage generationTargetShot 4 · FinaleModelGPT Image 1Estimated costUSD 12.00 (BYOK reference)Quota sourceBYOKBlocked because this call exceeds the session budget.",
+    ]
+  `)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('takes over the harness approval composer for Hua spend requests and delegates allow-session to Host', async () => {
+  stubDomApis()
+  const grantSessionApproval = vi.fn(async () => ({ ok: true, value: true }))
+  const { runtime, view, approvalListener } = await mountReplay('approval.session.v4.jsonl', 'approval-live', {
+    canvas: { canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), apply: vi.fn() },
+    cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: vi.fn(), grantSessionApproval },
+  })
+  onTestFinished(() => runtime.dispose())
+  expect(approvalListener).toBeTypeOf('function')
+
+  const sessionScope = runtime.sessions.scope(SessionId('approval-live'))
+  expect(sessionScope).toBeDefined()
+  const spendPromise = approvalListener!.call(
+    sessionScope,
+    {
+      toolName: 'generate_image',
+      callId: 'live-call-1',
+      reason: 'generate_image，目标 Shot 5 · Alley，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
+      displayReason: {
+        en: 'Approve generate_image',
+        zh: '批准 generate_image',
+      },
+    },
+    async () => 'unavailable',
+  )
+
+  const allowSessionBtn = await view.findByRole('button', { name: 'Allow in this session' })
+  const interactiveCard = view.container.querySelector('section[data-approval-card="interactive"]')
+  expect(interactiveCard?.textContent).toContain('Spend approval required')
+  expect(interactiveCard?.textContent).toContain('Shot 5 · Alley')
+  expect(interactiveCard?.textContent).toContain('USD 0.25 (BYOK reference)')
+
+  await act(async () => {
+    fireEvent.click(allowSessionBtn)
+    expect(await spendPromise).toBe('allowed-once')
+  })
+  expect(grantSessionApproval).toHaveBeenCalledWith({
+    sessionId: 'approval-live',
+    toolName: 'generate_image',
+  })
+
+  const controller = new AbortController()
+  const shellPromise = approvalListener!.call(
+    sessionScope,
+    {
+      toolName: 'bash',
+      callId: 'live-call-2',
+      reason: 'Run shell command ls',
+      signal: controller.signal,
+    },
+    async () => 'unavailable',
+  )
+  expect(await view.findByText('Run shell command ls')).toBeTruthy()
+  expect(view.queryByText('Spend approval required')).toBeNull()
+  await act(async () => {
+    controller.abort(new Error('done'))
+    await shellPromise.catch(() => {})
+  })
 })

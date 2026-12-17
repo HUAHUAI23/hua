@@ -270,4 +270,21 @@ describe('CardTasksRemote', () => {
     expect(remote.getDocument(documentId)).toBeNull()
     expect(remote.getDocument('not-a-uuid' as typeof documentId)).toBeNull()
   })
+
+  it('grants session-scoped spend approval on Host policy and rejects missing session or services', () => {
+    const { ctx, remote } = setup()
+    expect(remote.grantSessionApproval({ sessionId: 'sess-1', toolName: 'generate_image' })).toBe(false)
+
+    const session = { id: 'sess-1' }
+    const grant = vi.fn()
+    ctx.provide('huaPolicy', { evaluate: vi.fn(), grant, revoke: vi.fn() } as never)
+    ctx.provide('agents', { get: vi.fn((id: string) => (id === 'sess-1' ? { session } : undefined)) } as never)
+
+    expect(remote.grantSessionApproval({ sessionId: '   ', toolName: 'generate_image' })).toBe(false)
+    expect(remote.grantSessionApproval({ sessionId: 'sess-1', toolName: '' })).toBe(false)
+    expect(remote.grantSessionApproval({ sessionId: 'missing', toolName: 'generate_image' })).toBe(false)
+    expect(remote.grantSessionApproval({ sessionId: 'sess-1', toolName: 'generate_image' })).toBe(true)
+    expect(grant).toHaveBeenCalledTimes(1)
+    expect(grant).toHaveBeenCalledWith(session, 'generate_image')
+  })
 })

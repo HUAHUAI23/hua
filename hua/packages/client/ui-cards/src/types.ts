@@ -73,3 +73,9 @@ export interface DocumentNavigateTarget {
   readonly scope: DocumentScope
   readonly version?: number
 }
+
+/** Session-scoped spend approval grant request sent from the approval interaction card. */
+export interface CardApprovalGrantTarget {
+  readonly sessionId: string
+  readonly toolName: string
+}
