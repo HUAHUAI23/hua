@@ -57,15 +57,19 @@ def next_stage(job, kind, slot):
                pool=None if review else job["original"], effort="high" if review else job["level"])
 
 
-def decision(pr, reviewer):
-    """批准与退回要比当前提交新。B0 的退回也需要处理。"""
-    since = review_since(pr, reviewer)
+def latest_vote(pr, reviewer):
+    """只认指定审查人的结论和 B0 的退回。"""
     for comment in reversed(pr["comments"]):
-        if comment["createdAt"] <= since:
-            break
         vote = re.match(r"^/(approve|changes)\s+(\S+)", comment["body"])
         if vote and (vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-"))):
-            return vote[1]
+            return vote[1], comment["createdAt"]
+    return None, None
+
+
+def decision(pr, reviewer):
+    vote, date = latest_vote(pr, reviewer)
+    if vote and date > review_since(pr, reviewer):
+        return vote
 
 
 def timeout_reason(job, now, last_log, last_commit):

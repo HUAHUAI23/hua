@@ -10,7 +10,7 @@ import time
 import traceback
 
 from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
-from policy import (LABELS, agy_available, decision, label, limits, new_task,
+from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
                     next_stage, priority, ready, retry)
 from rebase import behind_main, compare_main, needs_rebase
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
@@ -115,6 +115,16 @@ def checks_need_fix(pr, vote):
     return not behind_main(pr, compare_main(pr))
 
 
+def fix_pushed(job, pr):
+    """重试记录可能已经指向修复提交。旧任务没有记录派修原因。"""
+    cause = job.get("fix_for")
+    if cause == "changes" or (not cause and not needs_rebase(pr) and not failed_checks(pr)):
+        vote, date = latest_vote(pr, job["reviewer"])
+        if vote == "changes":
+            return pr["commits"][-1]["committedDate"] > date
+    return job["head"] != pr["headRefOid"]
+
+
 def recorded_branch(issue):
     """只认当前任务的分支，避免把正文或评论引用的其他任务当作续做目标。"""
     task = re.match(r"\[([^\]]+)\]", issue["title"])
@@ -151,11 +161,13 @@ def stage(job, issue, pr):
         return
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
-    if vote == "changes" or needs_rebase(pr) or checks_need_fix(pr, vote):
+    rebase = needs_rebase(pr)
+    if vote == "changes" or rebase or checks_need_fix(pr, vote):
         slot = branch_slot(issue, pr["headRefName"], job)
         if not slot:
             return
         next_stage(job, "fix", slot)
+        job["fix_for"] = "changes" if vote == "changes" else "rebase" if rebase else "checks"
         set_label(issue, "in-progress")
     elif vote == "approve":
         job.update(state="waiting")
@@ -220,7 +232,7 @@ def reconcile(job, issue, health, now):
             reason = reason or missing
         elif job["kind"] == "review" and not decision(pr, job["reviewer"]):
             reason = reason or "缺少审查结论"
-        elif job["kind"] == "fix" and job["head"] == pr["headRefOid"]:
+        elif job["kind"] == "fix" and not fix_pushed(job, pr):
             reason = reason or "修复尚未推送"
         elif result["code"] == 0 and not reason and error not in ("host", "failed"):
             stage(job, issue, pr)
