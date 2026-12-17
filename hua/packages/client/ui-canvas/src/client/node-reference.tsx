@@ -148,7 +148,7 @@ export function createCanvasNodeTriggerSource(options?: CanvasNodeTriggerSourceO
     trigger: '@',
     name: CANVAS_NODE_REFERENCE_SOURCE,
     showGroupTitle: false,
-    candidates: async () => [],
+    candidates: () => Promise.resolve([]),
     onPick: () => undefined,
     openReference(_session, { ref }) {
       const parsed = parseCanvasNodeMention(ref)
