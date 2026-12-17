@@ -6,6 +6,7 @@
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
   "include": [
+    "src/continuation.ts",
     "src/index.ts",
     "src/model-params.ts",
     "src/types.ts"

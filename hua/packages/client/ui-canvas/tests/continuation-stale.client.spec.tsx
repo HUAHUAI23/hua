@@ -1,0 +1,672 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { ReactFlowProvider } from '@xyflow/react'
+import * as Y from 'yjs'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type MediaObjectId, type NodeId } from '@hua/ids'
+import {
+  collectDownstreamRunnablePlan,
+  continuationRunOrder,
+  continuationSourceOf,
+  continuationsOf,
+  hasDownstreamRunnableNodes,
+  resolveContinuationPreview,
+} from '../src/client/continuation.ts'
+import { Mirror } from '../src/client/mirror.ts'
+import { defaultMediaUrlFor, type CanvasNodeRuntimeState, type CanvasTranslate } from '../src/client/node-registry.ts'
+import { CanvasNodeProvider, createDefaultNodeUiRegistry, RegisteredNodeView } from '../src/client/node-renderer.tsx'
+import { NodeRunOverlay } from '../src/client/node-run-overlay.tsx'
+import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
+import { Surface, type CanvasGenerationBridge } from '../src/client/surface.tsx'
+import { VideoGenerationCard } from '../src/client/video-node.tsx'
+import type { CanvasFlowActions, CanvasNodeRunStateUpdate, GenerationModelOption } from '../src/types.ts'
+
+beforeAll(() => {
+  if (!globalThis.ResizeObserver) {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  }
+  if (!globalThis.DOMMatrixReadOnly) {
+    Object.defineProperty(globalThis, 'DOMMatrixReadOnly', {
+      configurable: true,
+      value: class DOMMatrixReadOnly {
+        m22 = 1
+        m41 = 0
+        m42 = 0
+      },
+    })
+  }
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+const ZH_DICT: Record<string, string> = {
+  agentBadge: 'Agent',
+  noModelSelected: '未选择模型',
+  videoEmpty: '暂无视频输出',
+  videoPromptEmpty: '暂无提示词',
+  videoFailed: '视频生成失败',
+  videoPosterUnavailable: '封面预览不可用',
+  versions: '版本',
+  run: '运行',
+  cancel: '取消',
+  queued: '排队中',
+  submitting: '正在提交…',
+  running: '生成中…',
+  downloading: '正在准备结果…',
+  cancelling: '正在取消…',
+  runStateFailed: '失败',
+  skipped: '因上游失败跳过',
+  skippedDetail: '上游节点失败，已跳过此节点。',
+  cancelled: '已取消',
+  unknown: '等待确认',
+  succeeded: '已完成',
+  retryRun: '重试',
+  taskError: '生成失败，请检查模型连接后重试。',
+  unknownConfirmTitle: '确认重试',
+  unknownConfirmBody: '厂商可能已接受任务，确认后才会重试。再次运行可能产生重复费用。',
+  unknownConfirmAction: '确认并重试',
+  continuedFrom: '接续自',
+  continuationTailFrame: '上游尾帧',
+  continuationWaitingUpstream: '等待上游生成尾帧',
+  continuationTailFrameUnavailable: '尾帧预览不可用',
+  staleBadge: '已过期',
+  staleUpstreamUpdated: '上游版本已更新',
+  rerunNode: '重新运行',
+  rerunDownstream: '从此处向下重跑',
+  slotFirstFrame: '首帧',
+  slotLastFrame: '尾帧',
+  slotReferenceImages: '参考图',
+  slotReferenceVideos: '参考视频',
+  slotReferenceAudios: '参考音频',
+  slotReference: '引用',
+  slotVideoOutput: '视频输出',
+  slotContinuationOutput: '接续输出',
+  slotUnsupportedBadge: '不兼容',
+  preview: '节点预览',
+  add: '添加文本',
+  title: '文本',
+  fit: '适应视图',
+  loading: '正在打开画布…',
+  empty: '添加生图或文本节点以开始创作。',
+  offline: '画布连接已断开。',
+  retry: '重新连接',
+  failed: '无法保存更改。',
+  input: '新节点文本',
+  zoomIn: '放大',
+  zoomOut: '缩小',
+  missingModel: '请先选择模型。',
+  missing: '请输入提示词。',
+  invalidParams: '请检查模型参数后再运行。',
+  noConnection: '没有可用的模型连接。',
+}
+
+const t = ((key: string) => ZH_DICT[key] ?? key) as CanvasTranslate
+
+function makeVideoNode(options: {
+  id?: NodeId
+  title: string
+  parentId?: NodeId
+  versions?: ReadonlyArray<{ taskId: ReturnType<typeof newGenTaskId>; mediaIds: MediaObjectId[] }>
+  selected?: { taskId: ReturnType<typeof newGenTaskId>; index: number }
+}): CanvasNode {
+  return {
+    id: options.id ?? newNodeId(),
+    createdBy: 'person',
+    frame: {
+      position: { x: 0, y: 0 },
+      size: { width: 280, height: 240 },
+      ...(options.parentId ? { parentId: options.parentId } : {}),
+    },
+    data: {
+      nodeType: 'video_generation',
+      title: options.title,
+      prompt: 'cinematic night street',
+      model: 'seedance-2.0-mini' as ModelKey,
+      params: { duration: '5s' },
+      mediaSlots: {},
+      mediaView: {
+        versions: options.versions ? options.versions.map(v => ({ taskId: v.taskId, mediaIds: [...v.mediaIds] })) : [],
+        ...(options.selected ? { selected: options.selected } : {}),
+      },
+    },
+  }
+}
+
+function makeImageNode(options: { id?: NodeId; title: string; parentId?: NodeId }): CanvasNode {
+  return {
+    id: options.id ?? newNodeId(),
+    createdBy: 'person',
+    frame: {
+      position: { x: 0, y: 0 },
+      size: { width: 280, height: 240 },
+      ...(options.parentId ? { parentId: options.parentId } : {}),
+    },
+    data: {
+      nodeType: 'image_generation',
+      title: options.title,
+      prompt: 'portrait',
+      model: 'seedream-5.5' as ModelKey,
+      params: {},
+      mediaSlots: {},
+      mediaView: { versions: [] },
+    },
+  }
+}
+
+function makeTextNode(options: { id?: NodeId; title: string }): CanvasNode {
+  return {
+    id: options.id ?? newNodeId(),
+    createdBy: 'person',
+    frame: { position: { x: 0, y: 0 }, size: { width: 260, height: 120 } },
+    data: { nodeType: 'text', title: options.title, text: 'notes' },
+  }
+}
+
+function makeFlowGroup(id: NodeId, title: string): CanvasNode {
+  return {
+    id,
+    createdBy: 'person',
+    frame: { position: { x: 0, y: 0 }, size: { width: 500, height: 320 } },
+    data: { nodeType: 'flow_group', title },
+  }
+}
+
+function writeVideoNodeToDoc(doc: Y.Doc, node: CanvasNode): void {
+  const nodeData = node.data
+  if (nodeData.nodeType !== 'video_generation') return
+  doc.transact(() => {
+    const yNode = new Y.Map<unknown>()
+    yNode.set('id', node.id)
+    yNode.set('createdBy', node.createdBy)
+    const yData = new Y.Map<unknown>()
+    yData.set('nodeType', 'video_generation')
+    yData.set('title', nodeData.title)
+    yData.set('prompt', new Y.Text(nodeData.prompt))
+    if (nodeData.model) yData.set('model', nodeData.model)
+    yData.set('params', nodeData.params)
+    yData.set('mediaSlots', nodeData.mediaSlots)
+    yData.set('mediaView', nodeData.mediaView)
+    yNode.set('data', yData)
+    doc.getMap('nodes').set(node.id, yNode)
+    const yFrame = new Y.Map<unknown>()
+    yFrame.set('position', node.frame.position)
+    yFrame.set('size', node.frame.size)
+    doc.getMap('nodeFrames').set(node.id, yFrame)
+  })
+}
+
+function writeEdgeToDoc(doc: Y.Doc, edge: CanvasEdge): void {
+  doc.transact(() => {
+    const yEdge = new Y.Map<unknown>()
+    yEdge.set('id', edge.id)
+    yEdge.set('source', edge.source)
+    yEdge.set('target', edge.target)
+    yEdge.set('kind', edge.kind)
+    if (edge.kind === 'media') {
+      yEdge.set('targetSlot', edge.targetSlot)
+      yEdge.set('targetSlotItemId', edge.targetSlotItemId)
+    }
+    doc.getMap('edges').set(edge.id, yEdge)
+  })
+}
+
+describe('continuation and downstream pure domain logic (ported from mina)', () => {
+  it('resolves continuationSourceOf, multi-hop continuationsOf, and protects against cycles', () => {
+    const a = makeVideoNode({ title: 'Shot A' })
+    const b = makeVideoNode({ title: 'Shot B' })
+    const c = makeVideoNode({ title: 'Shot C' })
+    const img = makeImageNode({ title: 'Image D' })
+    const edges: CanvasEdge[] = [
+      { id: newEdgeId(), source: a.id, target: b.id, kind: 'continuation' },
+      { id: newEdgeId(), source: b.id, target: c.id, kind: 'continuation' },
+      { id: newEdgeId(), source: a.id, target: img.id, kind: 'media', targetSlot: 'inputImages', targetSlotItemId: newSlotItemId() },
+    ]
+
+    expect(continuationSourceOf(a, edges)).toBeUndefined()
+    expect(continuationSourceOf(b, edges)).toBe(a.id)
+    expect(continuationSourceOf(c, edges)).toBe(b.id)
+    expect(continuationSourceOf(img, edges)).toBeUndefined()
+    expect(continuationsOf([a, b, c, img], edges, a.id).map(node => node.id)).toEqual([b.id, c.id])
+
+    const cyclicEdges: CanvasEdge[] = [
+      ...edges,
+      { id: newEdgeId(), source: c.id, target: a.id, kind: 'continuation' },
+    ]
+    expect(continuationsOf([a, b, c], cyclicEdges, a.id).map(node => node.id)).toEqual([b.id, c.id])
+  })
+
+  it('computes continuationRunOrder across groups and drops cyclic target dependencies', () => {
+    const g1 = newNodeId()
+    const g2 = newNodeId()
+    const a = makeVideoNode({ title: 'Shot A', parentId: g1 })
+    const b = makeVideoNode({ title: 'Shot B', parentId: g2 })
+    const nodes = [makeFlowGroup(g1, 'G1'), makeFlowGroup(g2, 'G2'), a, b]
+    const edges: CanvasEdge[] = [
+      { id: newEdgeId(), source: a.id, target: b.id, kind: 'continuation' },
+    ]
+
+    const order = continuationRunOrder(nodes, edges, [g1, g2])
+    expect(order.get(g2)).toBe(g1)
+    expect(order.has(g1)).toBe(false)
+
+    const cyclicEdges: CanvasEdge[] = [
+      ...edges,
+      { id: newEdgeId(), source: b.id, target: a.id, kind: 'continuation' },
+    ]
+    expect(continuationRunOrder(nodes, cyclicEdges, [g1, g2]).size).toBe(0)
+  })
+
+  it('resolves continuation preview from upstream selected version or latest version', () => {
+    const t1 = newGenTaskId()
+    const t2 = newGenTaskId()
+    const m1 = newMediaObjectId()
+    const m2 = newMediaObjectId()
+    const upstream = makeVideoNode({
+      title: '镜头 1：雨夜开场',
+      versions: [
+        { taskId: t1, mediaIds: [m1] },
+        { taskId: t2, mediaIds: [m2] },
+      ],
+      selected: { taskId: t1, index: 0 },
+    })
+    const downstream = makeVideoNode({ title: '镜头 2：特写推镜' })
+    const edge: CanvasEdge = { id: newEdgeId(), source: upstream.id, target: downstream.id, kind: 'continuation' }
+    const byId = new Map<NodeId, CanvasNode>([[upstream.id, upstream], [downstream.id, downstream]])
+
+    const pinned = resolveContinuationPreview(downstream, id => byId.get(id), [edge])
+    expect(pinned).toEqual({
+      edgeId: edge.id,
+      sourceNodeId: upstream.id,
+      sourceTitle: '镜头 1：雨夜开场',
+      mediaId: m1,
+    })
+
+    const upstreamLatest = makeVideoNode({
+      id: upstream.id,
+      title: '镜头 1：雨夜开场',
+      versions: [
+        { taskId: t1, mediaIds: [m1] },
+        { taskId: t2, mediaIds: [m2] },
+      ],
+    })
+    byId.set(upstream.id, upstreamLatest)
+    const latest = resolveContinuationPreview(downstream, id => byId.get(id), [edge])
+    expect(latest?.mediaId).toBe(m2)
+  })
+
+  it('collects topological downstream runnable plan ignoring reference edges and non-runnable nodes', () => {
+    const a = makeVideoNode({ title: 'A' })
+    const b = makeVideoNode({ title: 'B' })
+    const c = makeImageNode({ title: 'C' })
+    const d = makeVideoNode({ title: 'D' })
+    const note = makeTextNode({ title: 'Note' })
+    const nodes = [a, b, c, d, note]
+    const edges: CanvasEdge[] = [
+      { id: newEdgeId(), source: a.id, target: b.id, kind: 'continuation' },
+      { id: newEdgeId(), source: a.id, target: c.id, kind: 'media', targetSlot: 'inputImages', targetSlotItemId: newSlotItemId() },
+      { id: newEdgeId(), source: b.id, target: d.id, kind: 'continuation' },
+      { id: newEdgeId(), source: c.id, target: d.id, kind: 'media', targetSlot: 'referenceImages', targetSlotItemId: newSlotItemId() },
+      { id: newEdgeId(), source: d.id, target: note.id, kind: 'reference' },
+    ]
+    const byId = new Map(nodes.map(n => [n.id, n]))
+
+    expect(hasDownstreamRunnableNodes(a.id, id => byId.get(id), edges)).toBe(true)
+    expect(hasDownstreamRunnableNodes(d.id, id => byId.get(id), edges)).toBe(false)
+
+    const plan = collectDownstreamRunnablePlan(a.id, nodes, edges)
+    expect(plan.hasCycle).toBe(false)
+    expect(plan.order[0]).toBe(a.id)
+    expect(plan.order[plan.order.length - 1]).toBe(d.id)
+    expect(new Set(plan.order)).toEqual(new Set([a.id, b.id, c.id, d.id]))
+    expect(plan.predecessors.get(d.id)?.slice().sort()).toEqual([b.id, c.id].sort())
+
+    const cyclic = collectDownstreamRunnablePlan(a.id, nodes, [
+      ...edges,
+      { id: newEdgeId(), source: d.id, target: a.id, kind: 'continuation' },
+    ])
+    expect(cyclic.hasCycle).toBe(true)
+  })
+})
+
+describe('VideoGenerationCard continuation tail-frame preview', () => {
+  it('renders tail-frame thumbnail with upstream label and reacts to upstream version changes in Y.Doc', () => {
+    const doc = new Y.Doc()
+    const t1 = newGenTaskId()
+    const t2 = newGenTaskId()
+    const m1 = newMediaObjectId()
+    const m2 = newMediaObjectId()
+    const upstream = makeVideoNode({
+      title: '镜头 1：雨夜开场',
+      versions: [{ taskId: t1, mediaIds: [m1] }],
+    })
+    const downstream = makeVideoNode({ title: '镜头 2：特写推镜' })
+    writeVideoNodeToDoc(doc, upstream)
+    writeVideoNodeToDoc(doc, downstream)
+    writeEdgeToDoc(doc, { id: newEdgeId(), source: upstream.id, target: downstream.id, kind: 'continuation' })
+
+    const mirror = new Mirror()
+    mirror.receive({ seq: 1, update: Y.encodeStateAsUpdate(doc) }, true)
+    const registry = createDefaultNodeUiRegistry()
+    const onOpenMedia = vi.fn(() => true)
+
+    render(
+      <ReactFlowProvider>
+        <CanvasNodeProvider
+          value={{
+            mirror,
+            registry,
+            urlFor: defaultMediaUrlFor,
+            t,
+            onOpenMedia,
+          }}
+        >
+          <RegisteredNodeView
+            id={downstream.id}
+            type="video_generation"
+            data={{ nodeId: downstream.id, nodeType: 'video_generation', title: downstream.data.title }}
+            selected={false}
+            dragging={false}
+            draggable
+            selectable
+            deletable
+            zIndex={0}
+            isConnectable
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+          />
+        </CanvasNodeProvider>
+      </ReactFlowProvider>,
+    )
+
+    const preview = screen.getByTestId('video-continuation-preview')
+    expect(preview.getAttribute('data-continuation-source')).toBe(upstream.id)
+    expect(preview.getAttribute('data-continuation-state')).toBe('ready')
+    expect(screen.getByTestId('video-continuation-label').textContent).toBe('接续自 镜头 1：雨夜开场')
+
+    const thumb = screen.getByAltText('接续自 镜头 1：雨夜开场') as HTMLImageElement
+    expect(thumb.getAttribute('src')).toBe(`/hua/media/${m1}?v=tail_frame`)
+
+    fireEvent.click(thumb.closest('button')!)
+    expect(onOpenMedia).toHaveBeenCalledWith({
+      items: [{
+        mediaId: m1,
+        kind: 'image',
+        title: '接续自 镜头 1：雨夜开场',
+        src: `/hua/media/${m1}?v=tail_frame`,
+      }],
+      index: 0,
+      source: 'canvas',
+    })
+
+    // Upstream adds v2 and renames -> downstream tail-frame preview updates reactively.
+    act(() => {
+      writeVideoNodeToDoc(doc, makeVideoNode({
+        id: upstream.id,
+        title: '镜头 1：雨夜长镜头',
+        versions: [
+          { taskId: t1, mediaIds: [m1] },
+          { taskId: t2, mediaIds: [m2] },
+        ],
+      }))
+      mirror.receive({ seq: 2, update: Y.encodeStateAsUpdate(doc) })
+    })
+
+    expect(screen.getByTestId('video-continuation-label').textContent).toBe('接续自 镜头 1：雨夜长镜头')
+    const updatedThumb = screen.getByAltText('接续自 镜头 1：雨夜长镜头') as HTMLImageElement
+    expect(updatedThumb.getAttribute('src')).toBe(`/hua/media/${m2}?v=tail_frame`)
+  })
+
+  it('shows waiting state when upstream has no output yet and handles tail-frame load error', () => {
+    const node = makeVideoNode({ title: '镜头 2' })
+    const sourceId = newNodeId()
+    const edgeId = newEdgeId()
+    const { rerender } = render(
+      <VideoGenerationCard
+        id={node.id}
+        node={node}
+        selected={false}
+        urlFor={defaultMediaUrlFor}
+        t={t}
+        continuationPreview={{ edgeId, sourceNodeId: sourceId, sourceTitle: '镜头 1' }}
+      />,
+    )
+
+    expect(screen.getByTestId('video-continuation-preview').getAttribute('data-continuation-state')).toBe('waiting')
+    expect(screen.getByTestId('video-continuation-hint').textContent).toBe('等待上游生成尾帧')
+
+    const m1 = newMediaObjectId()
+    rerender(
+      <VideoGenerationCard
+        id={node.id}
+        node={node}
+        selected={false}
+        urlFor={defaultMediaUrlFor}
+        t={t}
+        continuationPreview={{ edgeId, sourceNodeId: sourceId, sourceTitle: '镜头 1', mediaId: m1 }}
+      />,
+    )
+    const img = screen.getByAltText('接续自 镜头 1')
+    fireEvent.error(img)
+    expect(screen.getByTestId('video-continuation-preview').getAttribute('data-continuation-state')).toBe('error')
+    expect(screen.getByTestId('video-continuation-hint').textContent).toBe('尾帧预览不可用')
+  })
+})
+
+describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', () => {
+  it('renders stale badge, reason, and triggers single-node or downstream rerun and clears when fresh', async () => {
+    const nodeId = newNodeId()
+    const run = vi.fn().mockResolvedValue({ id: 'run-single' })
+    const runDownstream = vi.fn().mockResolvedValue({ id: 'run-downstream' })
+    const flows: CanvasFlowActions = {
+      run,
+      runDownstream,
+      cancel: vi.fn(),
+    }
+    const staleRuntime: CanvasNodeRuntimeState = {
+      runId: 'run-1',
+      status: 'succeeded',
+      stale: true,
+    }
+
+    const { rerender } = render(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="video_generation"
+        runtime={staleRuntime}
+        t={t}
+        flows={flows}
+        hasDownstream
+      />,
+    )
+
+    expect(screen.getByTestId('node-stale-badge').textContent).toContain('已过期')
+    expect(screen.getByTestId('node-stale-reason').textContent).toBe('上游版本已更新')
+    expect(screen.getByTestId('node-stale-rerun-button').textContent).toBe('重新运行')
+    expect(screen.getByTestId('node-stale-rerun-downstream-button').textContent).toBe('从此处向下重跑')
+
+    fireEvent.click(screen.getByTestId('node-stale-rerun-button'))
+    await waitFor(() => {
+      expect(run).toHaveBeenCalledWith({ nodeId })
+    })
+
+    fireEvent.click(screen.getByTestId('node-stale-rerun-downstream-button'))
+    await waitFor(() => {
+      expect(runDownstream).toHaveBeenCalledWith({ nodeId })
+    })
+
+    // Leaf node hides the downstream rerun button.
+    rerender(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="video_generation"
+        runtime={staleRuntime}
+        t={t}
+        flows={flows}
+        hasDownstream={false}
+      />,
+    )
+    expect(screen.getByTestId('node-stale-rerun-button')).toBeTruthy()
+    expect(screen.queryByTestId('node-stale-rerun-downstream-button')).toBeNull()
+
+    // While actively running, stale indicators are hidden.
+    rerender(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="video_generation"
+        runtime={{ runId: 'run-2', status: 'running', stale: true }}
+        t={t}
+        flows={flows}
+        hasDownstream
+      />,
+    )
+    expect(screen.queryByTestId('node-stale-badge')).toBeNull()
+    expect(screen.queryByTestId('node-stale-bar')).toBeNull()
+
+    // Once settled with stale: false, stale badge and bar are cleared.
+    rerender(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="video_generation"
+        runtime={{ runId: 'run-2', status: 'succeeded', stale: false }}
+        t={t}
+        flows={flows}
+        hasDownstream
+      />,
+    )
+    expect(screen.queryByTestId('node-stale-badge')).toBeNull()
+    expect(screen.queryByTestId('node-stale-bar')).toBeNull()
+    expect(screen.getByTestId('node-run-badge').textContent).toContain('已完成')
+  })
+
+  it('streams stale transitions through Surface without mutating Y.Doc and routes downstream rerun to generation bridge', async () => {
+    const canvasId = newCanvasId()
+    const doc = new Y.Doc()
+    const t1 = newGenTaskId()
+    const m1 = newMediaObjectId()
+    const shot1 = makeVideoNode({ title: '镜头 1', versions: [{ taskId: t1, mediaIds: [m1] }] })
+    const shot2 = makeVideoNode({ title: '镜头 2', versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }] })
+    const shot3 = makeVideoNode({ title: '镜头 3' })
+    writeVideoNodeToDoc(doc, shot1)
+    writeVideoNodeToDoc(doc, shot2)
+    writeVideoNodeToDoc(doc, shot3)
+    writeEdgeToDoc(doc, { id: newEdgeId(), source: shot1.id, target: shot2.id, kind: 'continuation' })
+    writeEdgeToDoc(doc, { id: newEdgeId(), source: shot2.id, target: shot3.id, kind: 'continuation' })
+
+    const initialUpdate = Y.encodeStateAsUpdate(doc)
+    const yjsWrites = vi.fn()
+    doc.on('update', yjsWrites)
+
+    const queue: CanvasNodeRunStateUpdate[] = []
+    let wake: (() => void) | undefined
+    const pushUpdate = (update: CanvasNodeRunStateUpdate) => {
+      queue.push(update)
+      const resolve = wake
+      wake = undefined
+      resolve?.()
+    }
+
+    const runNode = vi.fn().mockResolvedValue({ id: 'run-single', createdAt: 2000 })
+    const runDownstream = vi.fn().mockResolvedValue({ id: 'run-downstream', createdAt: 2001 })
+    const videoModel: GenerationModelOption = {
+      key: 'seedance-2.0-mini' as ModelKey,
+      kind: 'video',
+      displayName: 'Seedance 2.0 Mini',
+      ui: { defaults: {}, fields: [] },
+      hasConnection: true,
+    }
+    const generation: CanvasGenerationBridge = {
+      models: async () => [videoModel],
+      reconcileParams: async (_m, p) => p as Record<string, string>,
+      validateParams: async () => ({ valid: true, missingKeys: [], invalidKeys: [] }),
+      updateNode: async () => 1,
+      runNode,
+      runDownstream,
+      cancelRun: async () => {},
+      nodeRunStates: async () => [
+        { nodeId: shot2.id, runId: 'run-prev', status: 'succeeded', stale: true, createdAt: 1000, updatedAt: 1000 },
+      ],
+      followRuns: async function* (_cid, signal) {
+        while (!signal.aborted) {
+          const item = queue.shift()
+          if (item) {
+            yield item
+            continue
+          }
+          await new Promise<void>(resolve => {
+            wake = resolve
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        }
+      },
+    }
+
+    const store = createNodeRuntimeStore()
+    expect(store).toBeDefined()
+
+    render(
+      <Surface
+        canvasId={canvasId}
+        t={t}
+        actions={{
+          changed: () => {},
+          snapshot: async () => ({ ok: true, value: { seq: 1, update: initialUpdate } }),
+          follow: (_cid, _seq, signal) => ({
+            send: () => {},
+            end: () => {},
+            dispose: () => {},
+            async *[Symbol.asyncIterator]() {
+              await new Promise<void>(resolve => {
+                if (signal.aborted) resolve()
+                else signal.addEventListener('abort', () => { resolve() }, { once: true })
+              })
+            },
+          }),
+          edit: async () => ({ ok: true, value: 1 }),
+          onReset: () => () => {},
+        }}
+        images={{
+          models: async () => [],
+          run: async () => { throw new Error('unused') },
+          read: async () => { throw new Error('unused') },
+        }}
+        generation={generation}
+        models={[videoModel]}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('node-stale-badge').textContent).toContain('已过期')
+    })
+    expect(screen.getByTestId('node-stale-reason').textContent).toBe('上游版本已更新')
+    expect(yjsWrites).not.toHaveBeenCalled()
+
+    // Trigger downstream rerun on shot2 (which continues into shot3).
+    fireEvent.click(screen.getByTestId('node-stale-rerun-downstream-button'))
+    await waitFor(() => {
+      expect(runDownstream).toHaveBeenCalledWith(canvasId, shot2.id)
+    })
+
+    // Host emits settled fresh state -> stale badge clears.
+    act(() => {
+      pushUpdate({
+        nodeId: shot2.id,
+        runId: 'run-downstream',
+        status: 'succeeded',
+        stale: false,
+        createdAt: 2001,
+        updatedAt: 2050,
+      })
+    })
+    await waitFor(() => {
+      expect(screen.queryByTestId('node-stale-badge')).toBeNull()
+    })
+    expect(yjsWrites).not.toHaveBeenCalled()
+  })
+})

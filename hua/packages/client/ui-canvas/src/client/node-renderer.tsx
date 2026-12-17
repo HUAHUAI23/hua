@@ -5,6 +5,11 @@ import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
 import { countNodeSlotEffectiveItems, effectiveNodeOutputCount, resolveModelCapabilities, resolveNodeHandles } from './connection-policy.ts'
+import {
+  continuationSourceOf,
+  hasDownstreamRunnableNodes,
+  resolveContinuationPreview,
+} from './continuation.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import type {
@@ -278,7 +283,15 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [ctx, isGeneration],
   )
   const allEdges = useSyncExternalStore(subscribeEdges, getAllEdges, getAllEdges)
-  const slotSourceIdsKey = useMemo(() => collectMediaSlotSourceIds(node).join('|'), [node])
+  const continuationSourceId = useMemo(
+    () => continuationSourceOf(node, allEdges),
+    [allEdges, node],
+  )
+  const slotSourceIdsKey = useMemo(() => {
+    const ids = new Set<string>(collectMediaSlotSourceIds(node))
+    if (continuationSourceId) ids.add(continuationSourceId)
+    return ids.size ? Array.from(ids).sort().join('|') : ''
+  }, [continuationSourceId, node])
   const slotSourceIds = useMemo(
     () => (slotSourceIdsKey ? slotSourceIdsKey.split('|') : EMPTY_IDS),
     [slotSourceIdsKey],
@@ -300,10 +313,15 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     return slotSourceIds
       .map(sourceId => {
         const sourceNode = ctx.getNode ? ctx.getNode(sourceId) : ctx.mirror.getNode(sourceId)
-        return `${sourceId}:${effectiveNodeOutputCount(sourceNode)}`
+        const base = `${sourceId}:${effectiveNodeOutputCount(sourceNode)}`
+        if (sourceId !== continuationSourceId || !sourceNode) return base
+        const mediaId = sourceNode.data.nodeType === 'video_generation'
+          ? resolveVideoMediaId(sourceNode.data.mediaView) ?? ''
+          : ''
+        return `${base}:${sourceNode.data.title}:${mediaId}`
       })
       .join('|')
-  }, [ctx, slotSourceIds])
+  }, [continuationSourceId, ctx, slotSourceIds])
   useSyncExternalStore(subscribeSlotSources, getSlotSourceSignature, getSlotSourceSignature)
   const groupMembers = useMemo(
     () => (isGroup && nodeId ? allNodes.filter(item => item.frame.parentId === nodeId) : EMPTY_NODES),
@@ -349,8 +367,22 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     />
   ) : null
 
+  const readNodeById = (targetId: NodeId): CanvasNode | undefined => (
+    ctx.getNode ? ctx.getNode(targetId) : ctx.mirror.getNode(targetId)
+  )
+  const continuationPreview = resolveContinuationPreview(node, readNodeById, allEdges)
+  const hasDownstream = isGeneration
+    ? hasDownstreamRunnableNodes(node.id, readNodeById, allEdges)
+    : false
   const displayRunStatus = resolveDisplayRunStatus(runtime)
-  const runOverlay = displayRunStatus ? (
+  const isStale = Boolean(runtime?.stale) && !(
+    displayRunStatus === 'queued'
+    || displayRunStatus === 'submitting'
+    || displayRunStatus === 'running'
+    || displayRunStatus === 'downloading'
+    || displayRunStatus === 'cancelling'
+  )
+  const runOverlay = (displayRunStatus || isStale) ? (
     <NodeRunOverlay
       nodeId={node.id}
       nodeType={node.data.nodeType}
@@ -358,6 +390,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       t={ctx.t}
       flows={ctx.flows}
       runStateSync={ctx.runStateSync}
+      hasDownstream={hasDownstream}
     />
   ) : null
 
@@ -376,6 +409,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         data-agent-origin={attribution?.author}
         data-agent-highlighted={highlighted ? 'true' : undefined}
         data-run-status={displayRunStatus}
+        data-stale={isStale ? 'true' : undefined}
       >
         {renderNodeHandles(resolvedHandles, node, handleNodes, allEdges, ctx.t)}
         {badge}
@@ -397,6 +431,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       data-agent-origin={attribution?.author}
       data-agent-highlighted={highlighted ? 'true' : undefined}
       data-run-status={displayRunStatus}
+      data-stale={isStale ? 'true' : undefined}
     >
       {renderNodeHandles(resolvedHandles, node, handleNodes, allEdges, ctx.t)}
       {badge}
@@ -418,6 +453,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         flows={ctx.flows}
         documents={ctx.documents}
         canvasId={ctx.canvasId}
+        {...(continuationPreview ? { continuationPreview } : {})}
         {...(isGroup ? {
           groupCollapsed: ctx.collapsedGroupIds?.has(node.id) ?? false,
           groupMembers,

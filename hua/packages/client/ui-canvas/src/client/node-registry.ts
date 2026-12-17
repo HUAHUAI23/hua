@@ -4,6 +4,7 @@ import type { CanvasEdge, CanvasNode, MediaSlotName, ModelKey } from '@hua/contr
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
+import type { ContinuationPreviewInfo } from './continuation.ts'
 import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasFlowActions,
@@ -43,6 +44,7 @@ export interface HandleSpec {
 export interface CanvasNodeRuntimeState {
   runId?: string
   status?: CanvasNodeRunStatus
+  stale?: boolean
   createdAt?: number
   updatedAt?: number
   submitting?: boolean
@@ -83,6 +85,7 @@ export interface CanvasNodeUiProps {
   subscribeMemberRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
   documents?: CanvasDocumentBridge | undefined
   canvasId?: CanvasId | undefined
+  continuationPreview?: ContinuationPreviewInfo | undefined
 }
 
 /** Props passed to an optional node inspector panel when the node is selected. */
