@@ -29,7 +29,7 @@ export type CanvasOrigin =
   | { readonly author: 'plan'; readonly planRunId: string }
 
 /** A connected person's gestures or one Agent call in the bound Session. */
-export type UndoScope = Extract<CanvasOrigin, { author: 'person' | 'agent' }>
+export type UndoScope = Extract<CanvasOrigin, { author: 'person' | 'agent' | 'plan' }>
 
 /** Host 为已确认的编译结果指定的事务来源。 */
 export type PlanOrigin = Extract<CanvasOrigin, { author: 'plan' }>
@@ -170,9 +170,9 @@ export interface CanvasService {
    * @returns 提交后的序号、逐镜映射、跳过与过期标记，以及保留的孤儿节点。无变更时沿用当前序号。
    */
   insertPlan?(id: CanvasId, input: InsertPlanInput, origin: PlanOrigin): InsertPlanResult
-  /** Reverts one gesture or all writes from one Agent call. Empty stacks leave the sequence unchanged. */
+  /** Reverts one gesture or all writes from one Agent call or plan run. Empty stacks leave the sequence unchanged. */
   undo(id: CanvasId, scope: UndoScope): void
-  /** Restores one gesture or all writes from one previously undone Agent call. */
+  /** Restores one gesture or all writes from one previously undone Agent call or plan run. */
   redo(id: CanvasId, scope: UndoScope): void
   /** Reports whether the Host still authorizes undo for one Agent call.
    * @param canvasId - canvas containing the recorded call.

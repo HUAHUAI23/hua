@@ -17,7 +17,7 @@ import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
@@ -166,6 +166,7 @@ interface CanvasRoom {
   readonly doc: Y.Doc
   readonly calls: Map<string, AgentHistory>
   readonly clients: Map<string, Y.UndoManager>
+  readonly plans: Map<string, { readonly origin: PlanOrigin; readonly manager: Y.UndoManager }>
   lastTextEdit?: CanvasChange
   writeVersions: Map<string, number>
   seq: number
@@ -780,7 +781,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       return
     }
     const room = this.getRoom(id)
-    const manager = room.clients.get(scope.clientId)
+    const manager = scope.author === 'plan' ? room.plans.get(scope.planRunId)?.manager : room.clients.get(scope.clientId)
     if (!manager) return
     const stack = action === 'undo' ? manager.undoStack : manager.redoStack
     // Graph dependencies throw before the pop so a later retry sees the same gesture.
@@ -952,6 +953,15 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
         existing.status = 'available'
         token = existing.origin
         existing.changes.push(...changes)
+      }
+    } else if (canonicalOrigin.author === 'plan') {
+      const existing = room.plans.get(canonicalOrigin.planRunId)
+      if (existing) {
+        manager = existing.manager
+        token = existing.origin
+      } else {
+        manager = new Y.UndoManager(room.doc, { trackedOrigins: new Set([canonicalOrigin]), captureTimeout: 0 })
+        room.plans.set(canonicalOrigin.planRunId, { origin: canonicalOrigin, manager })
       }
     } else if (canonicalOrigin.author === 'person') {
       const { clientId } = canonicalOrigin
@@ -1150,7 +1160,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
               throw storageError('Canvas plan output projection is invalid', error)
             }
           }
-          plan.set(row.projection_key, { key: row.projection_key, nodeId: NodeIdSchema.parse(row.node_id), documentId: row.document_id as PlanProjectionRecord['documentId'], inputFingerprint: row.input_fingerprint, ...(typeof row.projected_prompt === 'string' ? { projectedPrompt: row.projected_prompt } : {}), ...(output ? { output } : {}) })
+          plan.set(row.projection_key, { key: row.projection_key, nodeId: NodeIdSchema.parse(row.node_id), documentId: DocumentIdSchema.parse(row.document_id), inputFingerprint: row.input_fingerprint, ...(typeof row.projected_prompt === 'string' ? { projectedPrompt: row.projected_prompt } : {}), ...(output ? { output } : {}) })
         }
       })
     } catch (error) {
@@ -1196,7 +1206,7 @@ function createDocument(): Y.Doc {
 }
 
 function createRoom(doc: Y.Doc, seq: number, lastActivityAt: number, plan = new Map<string, PlanProjectionRecord>()): CanvasRoom {
-  return { doc, seq, lastActivityAt, calls: new Map(), clients: new Map(), writeVersions: new Map(), plan }
+  return { doc, seq, lastActivityAt, calls: new Map(), clients: new Map(), plans: new Map(), writeVersions: new Map(), plan }
 }
 
 function cloneDocument(doc: Y.Doc): Y.Doc {

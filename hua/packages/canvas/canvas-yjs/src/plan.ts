@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util'
 import {
-  InsertablePlanGraphSchema, PlanGraphSchema, planItemIdentityKey,
+  CanvasIdSchema, InsertablePlanGraphSchema, PlanGraphSchema, planItemIdentityKey,
   type CanvasEdge, type CanvasNode, type MediaSlotItem, type MediaSlotName, type NodeData, type NodeMediaSlots,
   type PlanGraph, type PlanItem, type PlanNode, type PlanNodeKey, type PlanNodeReceipt,
 } from '@hua/contracts'
-import { newEdgeId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
+import { newEdgeId, newNodeId, newSlotItemId, type CanvasId, type NodeId } from '@hua/ids'
 import { CanvasError, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
 
 export interface PlanProjectionRecord {
@@ -184,6 +184,6 @@ export function projectPlan(graph: PlanGraph, previousNodes: readonly CanvasNode
   return { nodes: [...rows.values()], edges: [...edges.values()], records: [...nextRecords.values()], items, orphanNodeIds: [...orphans] }
 }
 
-export function planResult(canvasId: string, seq: number, projected: PlanProjectionResult): import('@hua/contracts').InsertPlanResult {
-  return { canvasId: canvasId as import('@hua/ids').CanvasId, seq, items: [...projected.items], orphanNodeIds: [...projected.orphanNodeIds] }
+export function planResult(canvasId: CanvasId, seq: number, projected: PlanProjectionResult): import('@hua/contracts').InsertPlanResult {
+  return { canvasId: CanvasIdSchema.parse(canvasId), seq, items: [...projected.items], orphanNodeIds: [...projected.orphanNodeIds] }
 }

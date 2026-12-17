@@ -72,4 +72,28 @@ describe('CanvasService.insertPlan (Yjs Host)', () => {
     expect(replay.seq).toBe(first.seq)
     expect(replay.items[0]?.nodes[0]).toMatchObject({ nodeId, action: 'skipped', skipReason: 'unchanged' })
   })
+
+  it('undoes and redoes all writes associated with one plan origin', () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)
+    const provider = new CanvasYjsProviderService(database.database, config)
+    providers.push(provider)
+    const id = provider.create({ title: 'Undo plan' }).id
+    const input = {
+      scope: { kind: 'canvas' as const, id }, canvasId: id, expectedFingerprint: provider.fingerprint(id),
+      graph: {
+        items: [{ identity: { kind: 'shot', documentId: uuidv7(), shotId: 'shot-undo' }, inputFingerprint: 'a'.repeat(64),
+          nodes: [{ key: 'text-undo', nodeType: 'text', title: 'Shot', text: 'Description' }], edges: [],
+          report: { adjustments: [], blockedRefs: [], issues: [] } }],
+      },
+    }
+    const origin = { author: 'plan' as const, planRunId: 'run-undo' }
+    provider.insertPlan(id, input, origin)
+    expect(provider.read(id).nodes).toHaveLength(1)
+    provider.undo(id, origin)
+    expect(provider.read(id)).toMatchObject({ seq: 2, nodes: [], edges: [] })
+    provider.redo(id, origin)
+    expect(provider.read(id)).toMatchObject({ seq: 3, nodes: [{ data: { text: 'Description' } }] })
+  })
 })
