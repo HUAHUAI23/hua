@@ -1,7 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import {
+  createUnpublishedSession, MemorySessionDataService, mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
+} from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
@@ -131,7 +133,7 @@ it('does not dispatch on a thrown or invalid tool estimate in full auto', async 
   expect(execute).toHaveBeenCalledOnce()
 })
 
-it('requests approval for spend and records the decision with its quote details', async () => {
+it('replays messages and tool results when a reader skips approval audit events', async () => {
   const { ctx, agent } = await setup()
   await ctx.plugin(policy)
   const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
@@ -164,6 +166,31 @@ it('requests approval for spend and records the decision with its quote details'
     },
   ])
   expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').every(event => event.ignorable === true)).toBe(true)
+  const replayCallId = ToolCallId('replay-call')
+  agent.session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'Generate an image' }], source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+  agent.session.append('assistant/message', {
+    turn: 1, step: 1, stream: [],
+    message: createMessage({
+      role: 'assistant',
+      content: [{ type: 'tool-call', id: replayCallId, name: image, arguments: '{}' }],
+      source: { kind: 'model', provider: 'mock', model: 'mock' },
+    }),
+  }, { surfaceOp: 'append' })
+  agent.session.append('tool/result', {
+    turn: 1, step: 1,
+    message: createToolResultMessage({ callId: replayCallId, content: [{ type: 'text', text: 'done' }], isError: false }),
+  }, { surfaceOp: 'append' })
+  const replayCtx = new Context()
+  onTestFinished(() => replayCtx.fiber.dispose())
+  await replayCtx.plugin(MemorySessionDataService)
+  const replay = await createUnpublishedSession(replayCtx, {
+    id: SessionId('policy-replay'), seed: agent.session.snapshotEvents(),
+  })
+  expect(replay.deriveMessages()).toEqual(agent.session.deriveMessages())
+  expect(replay.deriveMessages().map(message => message.role)).toEqual(['user', 'assistant', 'tool'])
+  expect(replay.deriveMessages()[2]).toMatchObject({ role: 'tool', content: [{ type: 'text', text: 'done' }] })
 })
 
 it.each(['read', 'draft'] as const)('passes %s tools through without requesting spend approval', async sideEffect => {
