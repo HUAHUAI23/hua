@@ -9,6 +9,7 @@ import { definition, directorDefinition, directorId, directorPersona, directorPe
 import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
 
 it('keeps the versioned identity static and inherits installed general tools', () => {
+  expect(generalConfig).not.toHaveProperty('sessionBudget')
   expect(registry.disabled).toBe(false)
   expect(registryConfig.default).toBe('hua-general')
   const zh = definition(generalConfig, standardConfig.plugins)
@@ -97,8 +98,9 @@ it('isolates tools and services across switches and intersects Agent restriction
   const agent = await open('general')
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
-    'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes', 'canvas_read',
-    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'generate_image', 'generate_video', 'media_view', 'task_cancel', 'task_status', 'todo_write',
+    'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes',
+    'canvas_connect', 'canvas_group', 'canvas_read', 'canvas_remove_nodes',
+    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'flow_status', 'generate_image', 'generate_video', 'media_view', 'task_cancel', 'task_status', 'todo_write',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeDefined()

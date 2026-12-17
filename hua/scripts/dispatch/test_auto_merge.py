@@ -46,6 +46,10 @@ case "$1 $2" in
     fi ;;
   "api "*/compare/main...*) cat "$HOME/comparison.json" ;;
   "api "*/git/commits/*) git show -s --format='{"tree":{"sha":"%T"}}' "${2##*/}" ;;
+  "api "*/commits/*)
+    git -C "$HOME" show -s --format='{"tree":{"sha":"%T"},"parents":"%P"}' "${2##*/}" |
+      jq --argjson verified "${VERIFIED:-true}" '{committer:{login:"web-flow"},
+        commit:{tree,verification:{verified:$verified}},parents:(.parents|split(" ")|map({sha:.}))}' ;;
   "pr update-branch")
     echo "$*" >> "$HOME/actions"
     [[ -z "${CONFLICT:-}" ]] || exit 1
@@ -176,34 +180,43 @@ esac
         self.assertTrue(needs_rebase(self.pr))
         self.assertEqual(self.cycle(GATE="failure"), "")
 
-    def test_self_review_after_sync_uses_remaining_window_when_main_advances(self):
+    def test_self_sync_uses_remaining_window_when_main_advances(self):
         self.self_review("review/self")
         head = self.advance_after_sync()
-        self.assertEqual(self.cycle(), "")
-        self.pr["comments"].append(dict(self.pr["comments"][0], createdAt="4"))
         self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+        self.pr["comments"].append(dict(body="/changes B0-test", createdAt="4"))
+        self.assertEqual(self.cycle(), "")
 
-    def test_self_sync_requires_new_approval_even_for_expected_tree(self):
+    def test_self_sync_waits_for_current_checks_without_dispatching_another_review(self):
         self.behind()
         self.self_review("review/self")
         self.assertEqual(self.cycle(), "pr update-branch 51\n")
         head = self.git("rev-parse", "HEAD")
-        self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")])
+        self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")],
+                       state="OPEN", headRefName="e1/TEST", statusCheckRollup=[])
         self.comparison = dict(status="ahead", behind_by=0)
-        self.assertEqual(self.cycle(), "")
-        self.assertIsNone(decision(self.pr, "self"))
-        self.pr.update(state="OPEN", headRefName="e1/TEST", statusCheckRollup=[])
+        for checks in (dict(GATE="failure"), dict(SIGNATURE="failure"), dict(WAIT_SHA=head), dict(SUMMARY="failure")):
+            self.assertEqual(self.cycle(**checks), "")
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
         issue = dict(number=42, labels={"in-review", "review/self"}, body="")
         job = new_task(issue, "E5", "codex", "E2-test")
-        with patch("controller.set_label"):
+        with patch("controller.set_label"), patch.dict(os.environ, self.env):
             stage(job, issue, self.pr)
-            self.assertEqual((job["kind"], job["slot"]), ("work", "E1"))
+            self.assertEqual(job["state"], "waiting")
             self.pr["statusCheckRollup"] = [dict(name="commit-check", conclusion="FAILURE")]
             stage(job, issue, self.pr)
             self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
-        self.pr["comments"].append(dict(self.pr["comments"][0], createdAt="4"))
-        self.assertEqual(decision(self.pr, "self"), "approve")
-        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+
+    def test_self_requires_fresh_approval_for_unverified_or_different_parents(self):
+        self.self_review("review/self")
+        self.advance_after_sync()
+        self.comparison = dict(status="ahead", behind_by=0)
+        self.assertEqual(self.cycle(VERIFIED="false"), "")
+        self.git("commit", "--allow-empty", "-qm", "same tree")
+        self.pr.update(headRefOid=self.git("rev-parse", "HEAD"), commits=[dict(committedDate="4")])
+        self.assertEqual(self.cycle(), "")
+        self.pr["comments"].append(dict(self.pr["comments"][0], createdAt="5"))
+        self.assertIn("Reviewed-by: self", self.cycle())
 
     def test_only_one_merge_pinned_to_checked_head(self):
         actions = self.cycle(HUA_MERGE_ONLY_PR="")

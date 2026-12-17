@@ -5,6 +5,7 @@
   "files": [],
   "references": [
     { "path": "packages/media/attachments-media" },
+    { "path": "packages/media/compose" },
     { "path": "packages/media/ffmpeg" },
     { "path": "packages/agent/free-chat" },
     { "path": "packages/agent/knowledge" },
@@ -12,6 +13,7 @@
     { "path": "packages/agent/policy" },
     { "path": "packages/agent/presets" },
     { "path": "packages/agent/prompt-presets" },
+    { "path": "packages/agent/tool-flows" },
     { "path": "packages/agent/tool-generate" },
     { "path": "packages/agent/tool-assets" },
     { "path": "packages/agent/agent-wake" },
@@ -65,9 +67,6 @@
     },
     {
       "path": "packages/account/account-platform"
-    },
-    {
-      "path": "packages/agent/sample-notes/tsconfig.host.json"
     },
     {
       "path": "packages/agent/tool-canvas/tsconfig.host.json"

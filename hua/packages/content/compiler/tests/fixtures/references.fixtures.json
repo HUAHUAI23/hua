@@ -50,7 +50,7 @@
             {
               "id": "img_linlan_young_1",
               "variantId": "var_linlan_young_base",
-              "refKey": "img_linlan_young",
+              "refKey": "img_linlan-young",
               "mediaId": "media_linlan_young",
               "isPrimary": true,
               "caption": "少年林岚正面"
@@ -77,7 +77,7 @@
             {
               "id": "img_linlan_adult_1",
               "variantId": "var_linlan_adult_base",
-              "refKey": "img_linlan_adult",
+              "refKey": "img_linlan-adult",
               "mediaId": "media_linlan_adult",
               "isPrimary": true,
               "caption": "成年林岚正面"
@@ -238,21 +238,21 @@
             {
               "id": "img_hero_base_id",
               "variantId": "var_hero_base_id",
-              "refKey": "img_hero_base",
+              "refKey": "img_hero-base",
               "mediaId": "media_hero_base",
               "isPrimary": true
             },
             {
               "id": "img_hero_wet_id",
               "variantId": "var_hero_wet_id",
-              "refKey": "img_hero_wet",
+              "refKey": "img_hero-wet",
               "mediaId": "media_hero_wet",
               "isPrimary": true
             },
             {
               "id": "img_hero_formal_id",
               "variantId": "var_hero_formal_id",
-              "refKey": "img_hero_formal",
+              "refKey": "img_hero-formal",
               "mediaId": "media_hero_formal",
               "isPrimary": true
             }
@@ -269,8 +269,8 @@
             "shotId": "sh_var_01",
             "ordinal": 1,
             "title": "显式图片键最高优先",
-            "rawEnvelope": "duration: 5s\n---\n陈尘 @img_hero_wet 推开雨中的铁门。",
-            "sourceShotBody": "陈尘 @img_hero_wet 推开雨中的铁门。",
+            "rawEnvelope": "duration: 5s\n---\n陈尘 @img_hero-wet 推开雨中的铁门。",
+            "sourceShotBody": "陈尘 @img_hero-wet 推开雨中的铁门。",
             "sourceDuration": { "kind": "seconds", "seconds": 5 },
             "episodeVariantBindings": [
               { "assetId": "asset_hero", "variantId": "var_hero_formal_id", "segmentKey": "1-1" }
@@ -283,7 +283,7 @@
             "mode": "reference_images",
             "durationSeconds": 5,
             "renderedPromptContains": ["陈尘(图1)推开雨中的铁门。"],
-            "renderedPromptExcludes": ["@img_hero_wet"],
+            "renderedPromptExcludes": ["@img_hero-wet"],
             "promptMentions": [{ "slotKey": "slot-image-1", "token": "图1" }],
             "mediaSlots": [
               {
@@ -462,7 +462,7 @@
           "label": "reference camera R1-R2"
         },
         {
-          "refKey": "upload_private_99",
+          "refKey": "upload_private-99",
           "kind": "image",
           "mediaId": "media_other_scope",
           "authorized": false,
@@ -528,8 +528,8 @@
             "shotId": "sh_up_02",
             "ordinal": 2,
             "title": "Unauthorized and unlisted uploads block plan insertion",
-            "rawEnvelope": "duration: 5s\n---\nInspect @upload_private_99 next to @upload_ghost.",
-            "sourceShotBody": "Inspect @upload_private_99 next to @upload_ghost.",
+            "rawEnvelope": "duration: 5s\n---\nInspect @upload_private-99 next to @upload_ghost.",
+            "sourceShotBody": "Inspect @upload_private-99 next to @upload_ghost.",
             "sourceDuration": { "kind": "seconds", "seconds": 5 }
           },
           "expected": {
@@ -545,11 +545,11 @@
             "edges": [],
             "adjustments": [],
             "blockedRefs": [
-              { "refKey": "upload_private_99", "reason": "unauthorized_upload" },
+              { "refKey": "upload_private-99", "reason": "unauthorized_upload" },
               { "refKey": "upload_ghost", "reason": "unknown_reference" }
             ],
             "issues": [
-              { "code": "unauthorized_upload", "severity": "error", "refKey": "upload_private_99" },
+              { "code": "unauthorized_upload", "severity": "error", "refKey": "upload_private-99" },
               { "code": "unknown_reference", "severity": "error", "refKey": "upload_ghost" }
             ],
             "deterministic": true

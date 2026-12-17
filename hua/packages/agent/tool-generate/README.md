@@ -1,12 +1,12 @@
 # @hua/tool-generate
 
-Host 插件通过 `@hua/agent-kit` 注册 `generate_image`、`generate_video`、`task_status` 和 `task_cancel`，依赖 `canvas`、`generation`、`connections`、`flows` 和 `genTasks`。生成任务沿用画布解析的计费来源。M1 默认没有 `huaSpendPolicy`，包括 mock 在内的花费调用都会被拒绝。
+Host 插件通过 `@hua/agent-kit` 注册 `generate_image`、`generate_video`、`task_status` 和 `task_cancel`，依赖 `canvas`、`generation`、`connections`、`flows` 和 `genTasks`。生成任务沿用画布解析的计费来源。缺少 `huaSpendPolicy`，包括 mock 在内的花费调用都会被拒绝。
 
 ## Model Experience
 
 仅在用户明确要求生成或重新生成图片、视频时调用。用 `canvas_read` 查找当前会话中已配置模型、提示词和参数的生图或视频生成节点，仅传 `{ nodeId }`。视频模型必须支持异步任务。缺少节点或配置无效时，根据错误码刷新画布或修正节点。缺少审批、被拒绝或超出预算时停止，不自动重试。
 
-工具用 FLW 的 `resolveNodeTaskInput` 解析节点和参考媒体，调用 `validate` 和 `estimate` 估价。审批后再次核对画布、草稿、模型配置和费用，变化时需要重新审批。通过后以 Agent 会话和调用 ID 为发起人，通过 `flows.run` 单节点运行，从该次运行读取任务并关联到发起会话的 job。同一调用重入时复用已有任务。仅 FLW 在成功时追加 `mediaView.versions`，失败时记录节点错误并保留已有版本。创建前取消会中止提交，创建后使用 `task_cancel` 或任务界面显式取消。
+工具用 FLW 的 `resolveNodeTaskInput` 解析节点和参考媒体，调用 `validate` 和 `estimate` 估价。每次生图调用在 Host 内存中绑定会话、画布、节点和首次报价。草稿、完整 `ValidatedGeneration`、费用与来源共同计算 SHA-256 摘要，审批后、流程创建前和任务入库时均需一致。任务持久化该摘要，首次调度或重启恢复时在调用厂商前再次核对。输入或报价变化时停止提交，需发起新调用并重新审批。通过后以 Agent 会话和调用 ID 为发起人，通过 `flows.run` 单节点运行，从该次运行读取任务并关联到发起会话的 job。同一调用重入时复用已有任务。仅 FLW 在成功时追加 `mediaView.versions`，失败时记录节点错误并保留已有版本。创建前取消会中止提交，创建后使用 `task_cancel` 或任务界面显式取消。
 
 视频续写会先等待上游尾帧提取和导入。FLW 在创建运行前核对上游所选视频、媒体输入、节点参数、计费来源和估价。变化时返回 `HUA_SPEND_NOT_APPROVED`，需要重新审批。
 

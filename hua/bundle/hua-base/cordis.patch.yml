@@ -104,9 +104,6 @@
     - id: hua-ui-tasks
       name: '@hua/ui-tasks'
 
-    - id: sample-notes
-      name: '@hua/sample-notes'
-
     - id: hua-ui-brand
       name: '@hua/ui-brand'
 
@@ -164,7 +161,6 @@
       name: '@hua/preset-general'
       config:
         locale: zh
-        sessionBudget: { USD: 1, CNY: 10 }
         plugins:
           - id: hua-facts
             name: '@hua/facts'
@@ -174,6 +170,8 @@
             name: '@hua/tool-canvas'
           - id: hua-tool-media
             name: '@hua/tool-media'
+          - id: hua-tool-flows
+            name: '@hua/tool-flows'
           - id: hua-tool-generate
             name: '@hua/tool-generate'
           - id: hua-tool-assets

@@ -22,6 +22,31 @@ export interface PromptModule {
   readonly digest: string
 }
 
+/** User-editable fields for one prompt module override. */
+export interface PromptModuleInput {
+  readonly content: string
+  readonly isEnabled: boolean
+}
+
+/** Built-in module combined with its optional persisted override revision. */
+export interface PromptModuleState extends PromptModule, PromptModuleInput {
+  readonly source: 'default' | 'override'
+  readonly rev: number | null
+}
+
+/** Code-owned protocol ends surrounding the user-editable module layer. */
+export interface PromptProtocols {
+  readonly system: string
+  readonly output: string
+}
+
+/** Input to the deterministic three-layer prompt assembly. */
+export interface PromptAssemblyInput {
+  readonly locale: PromptLocale
+  readonly modules: readonly PromptModuleState[]
+  readonly protocols: PromptProtocols
+}
+
 /** 一种语言下一条链的有序默认模块，摘要包含顺序、键、名称、启用状态及正文。 */
 export interface PromptPack {
   readonly order: readonly string[]

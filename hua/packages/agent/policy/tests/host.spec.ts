@@ -262,6 +262,7 @@ it.each(['rejected', 'unavailable', 'cancelled'] as const)('fails closed on appr
     agent, name: image, callId: ToolCallId(`approval-${outcome}`), arguments: {}, signal: new AbortController().signal,
   })
   expect(result.isError).toBe(true)
+  expect(result.error?.info?.code).toBe(outcome === 'rejected' ? 'HUA_POLICY_APPROVAL_DENIED' : 'HUA_SPEND_NOT_APPROVED')
   expect(execute).not.toHaveBeenCalled()
 })
 

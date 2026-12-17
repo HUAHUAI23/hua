@@ -16,4 +16,6 @@
 
 `getPromptPack('writing.screenplay', 'zh-Hans')` 按 [CHN §1](../../../docs/modules/CHN.md) 的 mina 入口键和语言读取静态索引。按 `order` 遍历键，从 `byKey` 读取模块。中英文各自保留源文件顺序。包的 `digest` 是有序模块数组 JSON 的 SHA-256，改顺序、标题、默认启用状态或正文都会更新。单个模块用 `getPromptModule(chain, locale, key)` 读取，键不存在时抛错。
 
-本包只提供内置默认内容。用户覆盖、重置和系统协议组装由后续服务处理。
+本包提供 `ctx.promptPacks` Host 服务。用户覆盖保存在 `prompt_modules`，按链、语言和模块键隔离，并使用预期修订号检查并发写入。`list` 按内置顺序返回覆盖或默认内容，`reset` 写墓碑后恢复对应默认模块。`assemble` 只把系统协议、启用的中间层模块和输出协议按固定顺序拼接，协议两端不进入用户可编辑数据。
+
+迁移和 Host 服务由 `hua-prompt-packs` 插件注册。客户端通过同名 Remote 服务调用 `list`、`save`、`reset` 和 `assemble`。内置包随应用发布，数据库只保存用户覆盖。

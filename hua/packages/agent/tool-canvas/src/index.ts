@@ -1,4 +1,4 @@
-/** Agent tool for adding text and image-generation nodes through the Host Canvas Service. */
+/** Agent tools for reading and editing the main canvas through the Host Canvas Service. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
@@ -8,6 +8,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ApplyResult, CanvasService } from '@hua/canvas'
 import { ModelKeySchema, type ModelKey } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
+import { graphTools } from './graph.ts'
 import { createCanvasReadTool } from './read.ts'
 import type { AddedCanvasNode } from './types.ts'
 import { createCanvasUpdateNodeTool } from './update.ts'
@@ -15,7 +16,7 @@ import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './
 import type { CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
 
 export const name = 'hua-tool-canvas'
-export const inject = ['tools', 'canvas']
+export const inject = ['tools', 'canvas', 'huaTools']
 
 export type { AddedCanvasNode, CanvasNodesAddedPresentation } from './types.ts'
 export { canvasToolMetadata } from './metadata.ts'
@@ -120,6 +121,7 @@ export function apply(ctx: Context): void {
   const tools = [createCanvasReadTool(ctx.canvas, logger), createCanvasAddNodesTool(ctx.canvas, logger), createCanvasUpdateNodeTool(ctx.canvas, logger)]
   if (!scopeOf(ctx)) throw new Error('Canvas tools require an Agent scope')
   for (const tool of tools) ctx.tools.register(tool)
+  for (const tool of graphTools(ctx.canvas, logger)) ctx.huaTools.register(tool)
 }
 
 interface NodeInput {
