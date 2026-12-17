@@ -6,6 +6,8 @@ import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import {
   CanvasIdSchema,
+  EdgeIdSchema,
+  EdgeInitSchema,
   ModelKeySchema,
   NodeIdSchema,
   NodePatchSchema,
@@ -25,6 +27,8 @@ import type {
   CanvasNodeRunStateUpdate,
   CanvasNodeRunStatus,
   CanvasRunTarget,
+  ConnectCanvasEdgeRequest,
+  DisconnectCanvasEdgeRequest,
   GenerationModelOption,
   GroupCanvasNodesRequest,
   ImageField,
@@ -352,6 +356,7 @@ export class CanvasImages extends TypertRemoteService {
         displayName: spec.displayName,
         ...(spec.description !== undefined ? { description: spec.description } : {}),
         ui: resolvedUi,
+        capabilities: { ...spec.capabilities },
         hasConnection,
       }
     })
@@ -400,6 +405,24 @@ export class CanvasImages extends TypertRemoteService {
     const groupId = NodeIdSchema.parse(request.groupId)
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     return this.ctx.canvas.apply(canvasId, [{ op: 'ungroup', groupId }], origin).seq
+  }
+
+  /** Create a validated media, continuation, or reference edge under the person origin. */
+  @Remote('connectEdge')
+  connectEdge(request: ConnectCanvasEdgeRequest): number {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const edge = EdgeInitSchema.parse(request.edge)
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return this.ctx.canvas.apply(canvasId, [{ op: 'connect', edge }], origin).seq
+  }
+
+  /** Remove a canvas edge and its bound media slot item under the person origin. */
+  @Remote('disconnectEdge')
+  disconnectEdge(request: DisconnectCanvasEdgeRequest): number {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const edgeId = EdgeIdSchema.parse(request.edgeId)
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return this.ctx.canvas.apply(canvasId, [{ op: 'disconnect', edgeId }], origin).seq
   }
 
   /** Start a single-node flow run under the authenticated person origin. */

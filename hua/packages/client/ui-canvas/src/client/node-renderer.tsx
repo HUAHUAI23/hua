@@ -4,6 +4,7 @@ import type { CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
+import { resolveModelCapabilities, resolveNodeHandles } from './connection-policy.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import type {
@@ -86,16 +87,12 @@ export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasA
   )
 })
 
-const TEXT_HANDLES: HandleSpec[] = [
-  { id: 'output', type: 'source', position: Position.Right },
-]
-
 /** Built-in NodeUiDefinition for text canvas nodes. */
 export const textNodeDefinition: NodeUiDefinition = {
   type: 'text',
   render: TextNodeCard,
   defaultSize: { w: 280, h: 132 },
-  handles: () => TEXT_HANDLES,
+  handles: node => resolveNodeHandles(node),
 }
 
 const imageNodeDefinition: NodeUiDefinition = {
@@ -136,6 +133,61 @@ function handleStyle(index: number, total: number): { top: string } | undefined 
   if (total <= 1) return undefined
   const percent = Math.round(((index + 1) / (total + 1)) * 100)
   return { top: `${percent}%` }
+}
+
+function resolveHandleTitle(spec: HandleSpec, node: CanvasNode, t: CanvasTranslate): string | undefined {
+  const baseLabel = spec.label ?? (spec.labelKey ? t(spec.labelKey as Parameters<CanvasTranslate>[0]) : undefined)
+  if (!baseLabel) return undefined
+  if (spec.slot && 'mediaSlots' in node.data) {
+    const count = node.data.mediaSlots[spec.slot]?.length ?? 0
+    if (spec.maxItems !== undefined) return `${baseLabel} (${count}/${spec.maxItems})`
+    if (count > 0) return `${baseLabel} (${count})`
+  }
+  return baseLabel
+}
+
+function handleClassName(spec: HandleSpec): string {
+  if (spec.edgeKind === 'continuation') return `${css.nodeHandle} ${css.nodeHandleContinuation}`
+  if (spec.edgeKind === 'reference') return `${css.nodeHandle} ${css.nodeHandleReference}`
+  return `${css.nodeHandle} ${css.nodeHandleMedia}`
+}
+
+function renderNodeHandles(handles: readonly HandleSpec[], node: CanvasNode, t: CanvasTranslate) {
+  const leftHandles = handles.filter(item => item.position === Position.Left)
+  const rightHandles = handles.filter(item => item.position === Position.Right)
+  return handles.map(spec => {
+    const group = spec.position === Position.Left ? leftHandles : spec.position === Position.Right ? rightHandles : [spec]
+    const index = group.indexOf(spec)
+    const label = resolveHandleTitle(spec, node, t)
+    const style = handleStyle(index, group.length)
+    return (
+      <Handle
+        key={`${spec.type}:${spec.id}`}
+        id={spec.id}
+        type={spec.type}
+        position={spec.position}
+        style={style}
+        className={handleClassName(spec)}
+        title={label}
+        aria-label={label ?? spec.id}
+        data-handle-id={spec.id}
+        data-handle-slot={spec.slot}
+        data-edge-kind={spec.edgeKind ?? 'media'}
+        data-media-kind={spec.mediaKind}
+        data-max-items={spec.maxItems !== undefined ? String(spec.maxItems) : undefined}
+      >
+        {label && (
+          <span
+            className={spec.position === Position.Right ? css.handleTagRight : css.handleTagLeft}
+            data-edge-kind={spec.edgeKind ?? 'media'}
+            aria-hidden="true"
+          >
+            {label}
+          </span>
+        )}
+      </Handle>
+    )
+  })
 }
 
 /**
@@ -222,7 +274,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   ) : null
 
   const definition = ctx.registry.get(node.data.nodeType)
+  const capabilities = resolveModelCapabilities(node, ctx.models)
   if (!definition) {
+    const fallbackHandles = resolveNodeHandles(node, capabilities)
     return (
       <div
         className={css.nodeShell}
@@ -232,6 +286,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         data-agent-highlighted={highlighted ? 'true' : undefined}
         data-run-status={displayRunStatus}
       >
+        {renderNodeHandles(fallbackHandles, node, ctx.t)}
         {badge}
         {runOverlay}
         <article className={css.card} data-node-type={node.data.nodeType} data-selected={selected ? 'true' : 'false'}>
@@ -241,9 +296,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     )
   }
 
-  const handles = definition.handles(node)
-  const leftHandles = handles.filter(item => item.position === Position.Left)
-  const rightHandles = handles.filter(item => item.position === Position.Right)
+  const handles = definition.handles(node, capabilities)
   const Component = definition.render
 
   return (
@@ -255,20 +308,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       data-agent-highlighted={highlighted ? 'true' : undefined}
       data-run-status={displayRunStatus}
     >
-      {handles.map(spec => {
-        const group = spec.position === Position.Left ? leftHandles : spec.position === Position.Right ? rightHandles : [spec]
-        const index = group.indexOf(spec)
-        return (
-          <Handle
-            key={`${spec.type}:${spec.id}`}
-            id={spec.id}
-            type={spec.type}
-            position={spec.position}
-            style={handleStyle(index, group.length)}
-            className={css.nodeHandle}
-          />
-        )
-      })}
+      {renderNodeHandles(handles, node, ctx.t)}
       {badge}
       {runOverlay}
       <Component

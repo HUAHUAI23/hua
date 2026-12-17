@@ -108,12 +108,12 @@ function groupZIndex(nodeType: CanvasNode['data']['nodeType'], selected?: boolea
  * @param groupMetrics - Optional per-group measured chrome insets and collapsed heights.
  * @returns Projected nodes and edges ready for React Flow rendering.
  */
-export function projectGroupedGraph(
+export function projectGroupedGraph<E extends Edge = Edge>(
   nodes: readonly Card[],
-  edges: readonly Edge[],
+  edges: readonly E[],
   collapsedGroupIds: ReadonlySet<string>,
   groupMetrics?: ReadonlyMap<string, GroupLayoutMetrics>,
-): { nodes: Card[]; edges: Edge[] } {
+): { nodes: Card[]; edges: E[] } {
   const map = new Map<string, Card>()
   const childrenByParent = new Map<string, string[]>()
   for (const node of nodes) {

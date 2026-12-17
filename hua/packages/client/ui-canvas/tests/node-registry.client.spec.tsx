@@ -347,13 +347,15 @@ describe('VideoGenerationCard', () => {
 
     const node = makeVideoNode()
     const handles = videoNodeDefinition.handles(node)
-    expect(handles.filter(item => item.type === 'target').map(item => item.slot)).toEqual([
+    expect(handles.filter(item => item.type === 'target' && item.slot).map(item => item.slot)).toEqual([
       'firstFrame',
       'lastFrame',
       'referenceImages',
       'referenceVideos',
       'referenceAudios',
     ])
+    expect(handles.some(item => item.type === 'target' && item.id === 'reference' && item.edgeKind === 'reference')).toBe(true)
     expect(handles.some(item => item.type === 'source' && item.id === 'output')).toBe(true)
+    expect(handles.some(item => item.type === 'source' && item.id === 'continuation' && item.edgeKind === 'continuation')).toBe(true)
   })
 })

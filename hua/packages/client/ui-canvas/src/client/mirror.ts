@@ -1,9 +1,10 @@
 import * as Y from 'yjs'
-import { Position, type Edge, type Node } from '@xyflow/react'
+import { Position, type Node } from '@xyflow/react'
 import type { CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasDelta } from '@hua/canvas-yjs/types'
-import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasNode } from '@hua/contracts'
+import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasEdge, type CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
+import { projectCanvasEdgeToFlowEdge, type CanvasFlowEdge } from './connection-policy.ts'
 
 /** Latest Agent or Plan attribution tracked for a canvas node. */
 export interface AgentAttribution {
@@ -33,7 +34,7 @@ export type Card = Node<CardData, string>
 /** Immutable snapshot of React Flow nodes and edges derived from the Y.Doc mirror. */
 export interface Graph {
   nodes: Card[]
-  edges: Edge[]
+  edges: CanvasFlowEdge[]
   readonly changedNodeIds?: readonly string[]
   readonly highlightedNodeIds?: readonly string[]
   readonly origin?: CanvasOrigin
@@ -93,6 +94,7 @@ export class Mirror {
   readonly #structureListeners = new Set<() => void>()
   readonly #resolveDefaultSize: DefaultNodeSizeResolver | undefined
   #allNodesCache: readonly CanvasNode[] = []
+  #allEdgesCache: readonly CanvasEdge[] = []
   #attributionMapSeen = false
   #seq = -1
 
@@ -130,6 +132,11 @@ export class Mirror {
   /** Return a stable cached array of all confirmed CanvasNode snapshots. */
   listNodes(): readonly CanvasNode[] {
     return this.#allNodesCache
+  }
+
+  /** Return a stable cached array of all confirmed CanvasEdge records. */
+  listEdges(): readonly CanvasEdge[] {
+    return this.#allEdgesCache
   }
 
   /** Subscribe to node additions, removals, or parent-membership changes. */
@@ -222,7 +229,9 @@ export class Mirror {
         data: cardData,
       })
     }
-    const edges = Array.from(this.#edges.values(), value => CanvasEdgeSchema.parse(value.toJSON()))
+    const rawEdges = Array.from(this.#edges.values(), value => CanvasEdgeSchema.parse(value.toJSON()))
+    this.#allEdgesCache = rawEdges
+    const edges = rawEdges.map(projectCanvasEdgeToFlowEdge)
     this.#dirty.clear()
     this.#seq = delta.seq
     if (changedIds.size > 0 || snapshot) {
@@ -304,6 +313,7 @@ export class Mirror {
     this.#structureListeners.clear()
     this.#snapshots.clear()
     this.#allNodesCache = []
+    this.#allEdgesCache = []
     this.#attributions.clear()
     this.#cards.clear()
     this.#doc.destroy()

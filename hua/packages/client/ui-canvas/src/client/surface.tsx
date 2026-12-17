@@ -1,13 +1,31 @@
 import type { Images } from './preview-host.ts'
 import { Preview } from './preview.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react'
-import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type ReactFlowInstance, type NodeChange } from '@xyflow/react'
+import {
+  ReactFlow,
+  applyEdgeChanges,
+  applyNodeChanges,
+  getNodesBounds,
+  getViewportForBounds,
+  type Connection,
+  type EdgeChange,
+  type IsValidConnection,
+  type NodeChange,
+  type ReactFlowInstance,
+} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasEdit } from '@hua/canvas-yjs/types'
-import type { CanvasNode, ModelKey, SelectedOutput } from '@hua/contracts'
-import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
+import type { CanvasNode, EdgeInit, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
+import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
+import { CanvasEdgeProvider, canvasEdgeTypes } from './canvas-edges.tsx'
+import {
+  validateConnectionAttempt,
+  type CanvasFlowEdge,
+  type ConnectionRejectionReason,
+  type ConnectionValidationResult,
+} from './connection-policy.ts'
 import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasFlowActions,
@@ -64,6 +82,8 @@ export interface CanvasGenerationBridge {
   ): Promise<number>
   groupNodes?(canvasId: CanvasId, nodeIds: readonly NodeId[], kind: CanvasGroupKind): Promise<number>
   ungroupNode?(canvasId: CanvasId, groupId: NodeId): Promise<number>
+  connectEdge?(canvasId: CanvasId, edge: EdgeInit): Promise<number>
+  disconnectEdge?(canvasId: CanvasId, edgeId: EdgeId): Promise<number>
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId): Promise<CanvasFlowRunHandle>
   retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
@@ -85,6 +105,8 @@ type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & Pr
   onChangeNode?: (id: NodeId, nextData: CanvasNode['data']) => void
   onGroupNodes?: (nodeIds: readonly NodeId[], kind: CanvasGroupKind) => Promise<void> | void
   onUngroupNode?: (groupId: NodeId) => Promise<void> | void
+  onConnectEdge?: (edge: EdgeInit) => Promise<void> | void
+  onDisconnectEdge?: (edgeId: EdgeId) => Promise<void> | void
   urlFor?: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   getRuntime?: (id: NodeId) => CanvasNodeRuntimeState | undefined
   subscribeRuntime?: (id: NodeId, listener: () => void) => () => void
@@ -149,6 +171,48 @@ function createHighlightStore(): HighlightStore {
 }
 const noopSubscribe = () => () => {}
 
+function slotTitleForRejection(slot: MediaSlotName, t: PropsLocale<'huaFlow'>['t']): string {
+  switch (slot) {
+    case 'inputImages': return t('slotInputImages')
+    case 'firstFrame': return t('slotFirstFrame')
+    case 'lastFrame': return t('slotLastFrame')
+    case 'referenceImages': return t('slotReferenceImages')
+    case 'referenceVideos': return t('slotReferenceVideos')
+    case 'referenceAudios': return t('slotReferenceAudios')
+  }
+}
+
+function formatConnectionRejection(
+  result: Extract<ConnectionValidationResult, { valid: false }>,
+  t: PropsLocale<'huaFlow'>['t'],
+): string {
+  switch (result.reason) {
+    case 'self_loop':
+      return t('connectionSelfLoop')
+    case 'group_not_connectable':
+      return t('connectionGroupUnsupported')
+    case 'source_not_ready':
+      return t('connectionSourceNotReady')
+    case 'slot_unsupported':
+      return result.slot
+        ? `${slotTitleForRejection(result.slot, t)}: ${t('connectionSlotUnsupported')}`
+        : t('connectionSlotUnsupported')
+    case 'slot_limit_exceeded': {
+      const limitText = result.limit !== undefined ? ` (${result.limit})` : ''
+      return result.slot
+        ? `${slotTitleForRejection(result.slot, t)}: ${t('connectionSlotLimit')}${limitText}`
+        : `${t('connectionSlotLimit')}${limitText}`
+    }
+    case 'continuation_already_connected':
+      return t('connectionContinuationLimit')
+    case 'duplicate_edge':
+      return t('connectionDuplicate')
+    case 'missing_node':
+    case 'type_mismatch':
+      return t('connectionTypeMismatch')
+  }
+}
+
 /** Render confirmed cards and keep gesture previews out of the mirror. */
 export function Surface({
   canvasId,
@@ -163,6 +227,8 @@ export function Surface({
   onChangeNode,
   onGroupNodes,
   onUngroupNode,
+  onConnectEdge,
+  onDisconnectEdge,
   urlFor = defaultMediaUrlFor,
   getRuntime,
   subscribeRuntime,
@@ -218,7 +284,11 @@ export function Surface({
   const [groupLayoutMetrics, setGroupLayoutMetrics] = useState<ReadonlyMap<string, GroupLayoutMetrics>>(() => new Map())
   const [referencing, setReferencing] = useState(false)
   const [referenceFailed, setReferenceFailed] = useState(false)
-  const flow = useRef<ReactFlowInstance<Card> | null>(null)
+  const [connectionHint, setConnectionHint] = useState<{
+    readonly reason: ConnectionRejectionReason
+    readonly message: string
+  } | null>(null)
+  const flow = useRef<ReactFlowInstance<Card, CanvasFlowEdge> | null>(null)
   const [ready, setReady] = useState(false)
   const focusRef = useRef<Props['focus']>(focus)
   focusRef.current = focus
@@ -286,14 +356,23 @@ export function Surface({
       }
       setGraph(old => {
         if (!old) return next
-        const local = new Map(old.nodes.filter(node => node.dragging || node.selected).map(node => [node.id, node]))
-        if (!local.size) return next
-        return { ...next, nodes: next.nodes.map(node => {
-          const prior = local.get(node.id)
-          if (!prior) return node
-          return prior.dragging ? { ...node, position: prior.position, dragging: true, selected: prior.selected === true }
-            : { ...node, selected: true }
-        }) }
+        const localNodes = new Map(old.nodes.filter(node => node.dragging || node.selected).map(node => [node.id, node]))
+        const selectedEdgeIds = new Set(old.edges.filter(edge => edge.selected).map(edge => edge.id))
+        if (!localNodes.size && !selectedEdgeIds.size) return next
+        return {
+          ...next,
+          nodes: localNodes.size
+            ? next.nodes.map(node => {
+              const prior = localNodes.get(node.id)
+              if (!prior) return node
+              return prior.dragging ? { ...node, position: prior.position, dragging: true, selected: prior.selected === true }
+                : { ...node, selected: true }
+            })
+            : next.nodes,
+          edges: selectedEdgeIds.size
+            ? next.edges.map(edge => (selectedEdgeIds.has(edge.id) ? { ...edge, selected: true } : edge))
+            : next.edges,
+        }
       })
     }
     reconnect.current = () => {
@@ -520,7 +599,7 @@ export function Surface({
     setGraph(old => (old ? { ...old, nodes: withDraggedGroups } : old))
     if (movedPositions.length) void edit({ op: 'move', positions: movedPositions })
   }, [edit])
-  const init = useCallback((instance: ReactFlowInstance<Card>) => { flow.current = instance; setReady(true) }, [])
+  const init = useCallback((instance: ReactFlowInstance<Card, CanvasFlowEdge>) => { flow.current = instance; setReady(true) }, [])
   const moved = useCallback((_: unknown, view: { zoom: number }) => {
     setSmall(view.zoom < 0.45)
   }, [])
@@ -764,6 +843,110 @@ export function Surface({
   }, [generation])
   const hasGroupAction = Boolean(onGroupNodes) || (generation?.groupNodes ? true : false)
   const hasUngroupAction = Boolean(onUngroupNode) || (generation?.ungroupNode ? true : false)
+  const hasConnectAction = Boolean(onConnectEdge) || (generation?.connectEdge ? true : false)
+  const hasDisconnectAction = Boolean(onDisconnectEdge) || (generation?.disconnectEdge ? true : false)
+
+  const handleDisconnectEdge = useCallback(async (edgeId: EdgeId) => {
+    if (saving || (!onDisconnectEdge && !generation?.disconnectEdge)) return
+    setSaving(true)
+    setFailed(false)
+    try {
+      if (onDisconnectEdge) {
+        await onDisconnectEdge(edgeId)
+      } else if (generation?.disconnectEdge) {
+        await generation.disconnectEdge(canvasId, edgeId)
+      }
+      setConnectionHint(null)
+    } catch {
+      setFailed(true)
+    } finally {
+      setSaving(false)
+    }
+  }, [canvasId, generation, onDisconnectEdge, saving])
+
+  const evaluateConnection = useCallback((connection: {
+    readonly source: string | null | undefined
+    readonly target: string | null | undefined
+    readonly sourceHandle?: string | null | undefined
+    readonly targetHandle?: string | null | undefined
+  }) => {
+    const nodes = mirror ? mirror.listNodes().map(node => pendingEdits.mergeNode(node) ?? node) : []
+    const edges = mirror ? mirror.listEdges() : []
+    return validateConnectionAttempt({
+      sourceId: connection.source,
+      targetId: connection.target,
+      sourceHandle: connection.sourceHandle,
+      targetHandle: connection.targetHandle,
+      nodes,
+      edges,
+      models: resolvedModels,
+    })
+  }, [mirror, pendingEdits, resolvedModels])
+
+  const showConnectionRejection = useCallback((result: Extract<ConnectionValidationResult, { valid: false }>) => {
+    const message = formatConnectionRejection(result, t)
+    setConnectionHint(prev => (prev && prev.reason === result.reason && prev.message === message
+      ? prev
+      : { reason: result.reason, message }))
+  }, [t])
+
+  const isValidConnection = useCallback<IsValidConnection<CanvasFlowEdge>>(connection => {
+    const result = evaluateConnection(connection)
+    if (!result.valid) {
+      showConnectionRejection(result)
+      return false
+    }
+    setConnectionHint(null)
+    return true
+  }, [evaluateConnection, showConnectionRejection])
+
+  const handleConnectStart = useCallback(() => {
+    setConnectionHint(null)
+  }, [])
+
+  const handleConnect = useCallback((connection: Connection) => {
+    if (saving || (!onConnectEdge && !generation?.connectEdge)) return
+    const result = evaluateConnection(connection)
+    if (!result.valid) {
+      showConnectionRejection(result)
+      return
+    }
+    setConnectionHint(null)
+    setSaving(true)
+    setFailed(false)
+    void (async () => {
+      try {
+        if (onConnectEdge) {
+          await onConnectEdge(result.edge)
+        } else if (generation?.connectEdge) {
+          await generation.connectEdge(canvasId, result.edge)
+        }
+      } catch {
+        setFailed(true)
+      } finally {
+        setSaving(false)
+      }
+    })()
+  }, [canvasId, evaluateConnection, generation, onConnectEdge, saving, showConnectionRejection])
+
+  const handleEdgesChange = useCallback((items: EdgeChange<CanvasFlowEdge>[]) => {
+    const removedIds: EdgeId[] = []
+    const nonRemoveChanges: EdgeChange<CanvasFlowEdge>[] = []
+    for (const item of items) {
+      if (item.type === 'remove') {
+        const edge = mirror?.listEdges().find(entry => entry.id === item.id)
+        if (edge) removedIds.push(edge.id)
+      } else {
+        nonRemoveChanges.push(item)
+      }
+    }
+    if (nonRemoveChanges.length > 0) {
+      setGraph(old => (old ? { ...old, edges: applyEdgeChanges(nonRemoveChanges, old.edges) } : old))
+    }
+    for (const edgeId of removedIds) {
+      void handleDisconnectEdge(edgeId)
+    }
+  }, [handleDisconnectEdge, mirror])
 
   const handleGroupSelection = useCallback(async (cards: readonly Card[], kind: CanvasGroupKind) => {
     if (!cards.length || saving) return
@@ -1028,17 +1211,29 @@ export function Surface({
       top: Math.max(12, Math.min((button ? button.bottom + 6 : event.clientY) - rect.top, rect.height - maxHeight - 12)),
     })
   }, [disabled, imagePosition])
+  const edgeContext = useMemo(
+    () => ({
+      t,
+      disabled,
+      ...(hasDisconnectAction ? { onDisconnect: (edgeId: EdgeId) => { void handleDisconnectEdge(edgeId) } } : {}),
+    }),
+    [disabled, handleDisconnectEdge, hasDisconnectAction, t],
+  )
   return <div className={css.surface} data-canvas-surface="true" ref={area}
     role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
-      <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
-        nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements} nodesConnectable={false}
-        elevateNodesOnSelect={false}
-        deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
-        onNodesChange={changes} onInit={init} onMove={moved} onMoveEnd={stopped}
-        onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
-        {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
-      </ReactFlow>
+      <CanvasEdgeProvider value={edgeContext}>
+        <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
+          nodeTypes={nodeTypes} edgeTypes={canvasEdgeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements}
+          nodesConnectable={!disabled && hasConnectAction}
+          elevateNodesOnSelect={false}
+          deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
+          isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart}
+          onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}
+          onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
+          {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
+        </ReactFlow>
+      </CanvasEdgeProvider>
     </CanvasNodeProvider>}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
       style={{ left: addMenu.left, top: addMenu.top, width: addMenu.width, maxHeight: addMenu.maxHeight }}>
@@ -1193,6 +1388,17 @@ export function Surface({
             <span>{t('sendToAgent')}</span>
           </button>
         ))}
+      </div>
+    )}
+    {connectionHint && (
+      <div
+        className={css.connectionHint}
+        role="alert"
+        data-canvas-connection-hint="true"
+        data-rejection-reason={connectionHint.reason}
+      >
+        <span>{connectionHint.message}</span>
+        <button type="button" onClick={() => { setConnectionHint(null) }}>{t('close')}</button>
       </div>
     )}
     {referenceFailed && (

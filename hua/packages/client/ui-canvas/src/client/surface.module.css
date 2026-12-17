@@ -1198,3 +1198,176 @@
   white-space: nowrap;
 }
 .selectionBar[data-image-selected=true] .selectionSummary { display: none; }
+
+/* Connection slot handles */
+.nodeHandle {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base);
+  border: 2px solid var(--dsw-alias-border-l3);
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+.nodeHandleMedia {
+  border-color: var(--dsw-alias-brand-primary, #3b82f6);
+}
+.nodeHandleContinuation {
+  border-color: var(--dsw-alias-state-warning-primary, #d97706);
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 16%, var(--dsw-alias-bg-base));
+}
+.nodeHandleReference {
+  border-color: var(--dsw-alias-label-caption, #64748b);
+  border-style: dashed;
+}
+.nodeHandle:hover {
+  transform: scale(1.2);
+}
+.handleTagLeft, .handleTagRight {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.4;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-secondary);
+  border: 1px solid var(--dsw-alias-border-l3);
+  box-shadow: 0 1px 4px #0001;
+}
+.handleTagLeft {
+  right: 14px;
+}
+.handleTagRight {
+  left: 14px;
+}
+.handleTagLeft[data-edge-kind=media], .handleTagRight[data-edge-kind=media] {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #3b82f6) 45%, var(--dsw-alias-border-l3));
+  color: var(--dsw-alias-brand-text, #2563eb);
+}
+.handleTagLeft[data-edge-kind=continuation], .handleTagRight[data-edge-kind=continuation] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 55%, var(--dsw-alias-border-l3));
+  color: var(--dsw-alias-state-warning-primary, #b45309);
+}
+.handleTagLeft[data-edge-kind=reference], .handleTagRight[data-edge-kind=reference] {
+  border-style: dashed;
+  color: var(--dsw-alias-label-caption, #64748b);
+}
+
+/* Canvas edges: media (solid primary), continuation (dashed amber), reference (dotted muted) */
+.edgeGroup {
+  cursor: pointer;
+}
+.edgeHitArea {
+  pointer-events: stroke;
+}
+.edgePathMedia {
+  stroke: var(--dsw-alias-brand-primary, #3b82f6);
+  stroke-width: 2px;
+  transition: stroke-width 140ms ease, stroke 140ms ease;
+}
+.edgeGroup[data-active=true] .edgePathMedia {
+  stroke-width: 3px;
+}
+.edgePathContinuation {
+  stroke: var(--dsw-alias-state-warning-primary, #d97706);
+  stroke-width: 2.5px;
+  stroke-dasharray: 8 4;
+  transition: stroke-width 140ms ease, stroke 140ms ease;
+}
+.edgeGroup[data-active=true] .edgePathContinuation {
+  stroke-width: 3.5px;
+}
+.edgePathReference {
+  stroke: var(--dsw-alias-label-caption, #64748b);
+  stroke-width: 1.75px;
+  stroke-dasharray: 3 4;
+  transition: stroke-width 140ms ease, stroke 140ms ease;
+}
+.edgeGroup[data-active=true] .edgePathReference {
+  stroke: var(--dsw-alias-label-secondary, #475569);
+  stroke-width: 2.5px;
+}
+.edgeLabel {
+  position: absolute;
+  pointer-events: all;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 600;
+  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
+  border: 1px solid var(--dsw-alias-border-l3);
+  box-shadow: 0 2px 8px #0002;
+}
+.edgeBadgeMedia {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #3b82f6) 55%, var(--dsw-alias-border-l3));
+  color: var(--dsw-alias-brand-text, #2563eb);
+}
+.edgeBadgeContinuation {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 65%, var(--dsw-alias-border-l3));
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 12%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-warning-primary, #b45309);
+}
+.edgeBadgeReference {
+  border-style: dashed;
+  color: var(--dsw-alias-label-secondary, #475569);
+}
+.edgeLabelText {
+  white-space: nowrap;
+}
+.edgeDisconnectButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 14%, transparent);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 700;
+  cursor: pointer;
+}
+.edgeDisconnectButton:hover {
+  background: var(--dsw-alias-state-error-primary, #dc2626);
+  color: var(--dsw-alias-label-primary-inverted, #fff);
+}
+.connectionHint {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(460px, calc(100% - 32px));
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 45%, var(--dsw-alias-border-l3));
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-error-primary, #b91c1c);
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 6px 18px #0002;
+}
+.connectionHint button {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
