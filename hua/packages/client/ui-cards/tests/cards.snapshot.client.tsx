@@ -12,7 +12,13 @@ import * as menus from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import * as conversation from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as chat from '@deepseek-ai/dsh-client-ui-chat/client'
 import * as tool from '@deepseek-ai/dsh-client-ui-tool/client'
-import type { CardTaskSnapshot, CardTaskTarget } from '../src/types.ts'
+import type {
+  CardAssetSnapshot,
+  CardAssetTarget,
+  CardDocumentSnapshot,
+  CardTaskSnapshot,
+  CardTaskTarget,
+} from '../src/types.ts'
 import * as cards from '../src/client/index.tsx'
 
 function Root({ renderSlot }: PropsRenderSlots<'main'>) {
@@ -188,5 +194,82 @@ it('cold-recovers generate_image cards from Session events and ctx.remote withou
     ]
   `)
   expect(getTask).toHaveBeenCalledTimes(8)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('cold-recovers asset and document change cards from Session events without writes', async () => {
+  stubDomApis()
+  const mediaId = '01a28200-0000-7000-8000-000000000099'
+  const canvasId = '01a28200-0000-7000-8000-000000000010'
+  const assetId = '01a28200-0000-7000-8000-000000000030'
+  const docId = '01a28200-0000-7000-8000-000000000020'
+  const assetSnapshot: CardAssetSnapshot = {
+    assetId: assetId as CardAssetSnapshot['assetId'],
+    scope: { kind: 'canvas', id: canvasId as CardAssetSnapshot['scope']['id'] },
+    ref: '@char_lin',
+    name: 'Lin',
+    type: 'character',
+    media: {
+      id: mediaId as NonNullable<CardAssetSnapshot['media']>['id'],
+      thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+      fullUrl: `/hua/media/${mediaId}`,
+    },
+  }
+  const docSnapshot: CardDocumentSnapshot = {
+    documentId: docId as CardDocumentSnapshot['documentId'],
+    scope: { kind: 'canvas', id: canvasId as CardDocumentSnapshot['scope']['id'] },
+    kind: 'script',
+    title: 'Episode 1',
+    currentVersion: 2,
+  }
+  const write = vi.fn()
+  const getAsset = vi.fn(async (target: CardAssetTarget) => ({
+    ok: true,
+    value: target.ref === '@char_lin' ? assetSnapshot : null,
+  }))
+  const getDocument = vi.fn(async (id: string) => ({
+    ok: true,
+    value: id === docId ? docSnapshot : null,
+  }))
+
+  let firstTexts: (string | null)[] = []
+  for (let boot = 0; boot < 2; boot++) {
+    const { runtime, view } = await mountReplay('asset-document.session.v4.jsonl', `asset-doc-cards-${boot}`, {
+      canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
+      cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: write, getAsset, getDocument },
+      storyAssets: { upsert: write, addImage: write },
+      documents: { create: write, save: write },
+      genTasks: { create: write },
+      mediaDerive: write,
+    })
+    await view.findByText('This story asset is unavailable or may have been deleted.')
+    await view.findByText('This document is unavailable or may have been deleted.')
+    const cardsRendered = Array.from(view.container.querySelectorAll('section[data-card-kind]'))
+    expect(cardsRendered).toHaveLength(6)
+    expect(cardsRendered.map(el => el.getAttribute('data-call-id'))).toEqual([
+      'upsert-lin',
+      'attach-lin',
+      'upsert-deleted',
+      'create-script',
+      'save-script',
+      'save-deleted-doc',
+    ])
+    const texts = cardsRendered.map(el => el.textContent)
+    if (boot === 0) firstTexts = texts
+    else expect(texts).toEqual(firstTexts)
+    view.unmount()
+    await runtime.dispose()
+  }
+
+  expect(firstTexts).toMatchInlineSnapshot(`
+    [
+      "Story asset savedAgentLinCharacter@char_linLocate in assets",
+      "Asset image attachedAgentLinCharacter@char_linImage @img_lin_1Locate in assets",
+      "Story asset savedAgentOld KeyProp@prop_old_keyLocate in assetsThis story asset is unavailable or may have been deleted.",
+      "Document createdAgentEpisode 1Scriptv1Open in editor",
+      "Document savedAgentEpisode 1Scriptv1 → v21 upstream refOpen in editor",
+      "Document savedAgentUntitled documentv2 → v3Open in editorThis document is unavailable or may have been deleted.",
+    ]
+  `)
   expect(write).not.toHaveBeenCalled()
 })
