@@ -778,6 +778,7 @@
       "@hua/attachments-media": ["./hua/packages/media/attachments-media/src"],
       "@hua/canvas": ["./hua/packages/canvas/canvas/src"],
       "@hua/canvas-yjs": ["./hua/packages/canvas/canvas-yjs/src"],
+      "@hua/compiler": ["./hua/packages/content/compiler/src"],
       "@hua/connections": ["./hua/packages/connections/connections/src"],
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
       "@hua/credentials-keychain": ["./hua/packages/foundation/credentials-keychain/src"],
