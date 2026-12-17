@@ -214,6 +214,24 @@ async function mountRegisteredSlot(options: {
     }
   }
 
+  const applyExternalUpdate = (mutate: (targetDoc: Y.Doc) => void): number => {
+    let encodedDelta: Uint8Array | undefined
+    const onUpdate = (delta: Uint8Array) => { encodedDelta = delta }
+    doc.on('update', onUpdate)
+    try {
+      doc.transact(() => {
+        mutate(doc)
+      })
+    } finally {
+      doc.off('update', onUpdate)
+    }
+    seq += 1
+    if (encodedDelta) {
+      deliverDelta({ seq, update: Buffer.from(encodedDelta).toString('base64') })
+    }
+    return seq
+  }
+
   const pushRunUpdate = (update: CanvasNodeRunStateUpdate) => {
     pendingRunUpdates.push(update)
   }
@@ -388,6 +406,7 @@ async function mountRegisteredSlot(options: {
     injectedProps: registeredSlot!.inject(),
     updateNodeCalls,
     runNodeSpy,
+    applyExternalUpdate,
     cancelRunSpy,
     pushRunUpdate,
     flushRunUpdates,
@@ -2008,6 +2027,134 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         })
         expect(promptAtRunTime).toBe('replacement')
         expect(durationAtRunTime).toBe(6)
+
+        rendered.unmount()
+      } finally {
+        await harness.dispose()
+      }
+    }
+  })
+
+  it('preserves externally saved params during queued prompt-only edits across inspector, card and edit-only paths', async () => {
+    for (const mode of ['inspector', 'card', 'edit-only'] as const) {
+      const canvasId = newCanvasId()
+      const nodeId = newNodeId()
+      const doc = createYVideoDoc(nodeId, {
+        title: `Concurrent external param update (${mode})`,
+        prompt: 'initial',
+        model: seedance20MiniModel.key,
+        params: { durationSeconds: 5, ratio: '16:9', resolution: '720p' },
+      })
+
+      let releaseFirstReceipt: (() => void) | undefined
+      let promptAtRunTime: string | undefined
+      let durationAtRunTime: unknown
+
+      const readNodeSnapshot = () => {
+        const rawNode = doc.getMap('nodes').get(nodeId) as Y.Map<unknown> | undefined
+        const rawData = rawNode?.get('data') as Y.Map<unknown> | undefined
+        const promptText = rawData?.get('prompt')
+        const prompt = promptText instanceof Y.Text
+          ? promptText.toJSON()
+          : typeof promptText === 'string'
+            ? promptText
+            : ''
+        const params = rawData?.get('params') as Record<string, unknown> | undefined
+        return { prompt, durationSeconds: params?.durationSeconds }
+      }
+
+      const harness = await mountRegisteredSlot({
+        doc,
+        onUpdateNode: (req, defaultApply) => {
+          if (req.prompt === 'initiala' && !releaseFirstReceipt) {
+            // Apply the first prompt write immediately, but hold its receipt.
+            const appliedPromise = defaultApply()
+            return new Promise(resolve => {
+              releaseFirstReceipt = () => {
+                void appliedPromise.then(resolve)
+              }
+            })
+          }
+          return defaultApply()
+        },
+        onRunNode: (_req, defaultRun) => {
+          const snapshot = readNodeSnapshot()
+          promptAtRunTime = snapshot.prompt
+          durationAtRunTime = snapshot.durationSeconds
+          return defaultRun()
+        },
+      })
+
+      try {
+        const rendered = render(
+          <harness.SlotComponent
+            {...harness.injectedProps}
+            canvasId={canvasId}
+            focus={{ nodeId }}
+            t={translate}
+          />,
+        )
+
+        const inspector = await screen.findByTestId('generation-node-inspector')
+        await waitFor(() => {
+          expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
+          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
+        })
+
+        // 1. First prompt edit is applied on Host, receipt held.
+        const promptInput = within(inspector).getByLabelText<HTMLTextAreaElement>('prompt')
+        fireEvent.change(promptInput, { target: { value: 'initiala' } })
+        await waitFor(() => {
+          expect(releaseFirstReceipt).toBeDefined()
+        })
+
+        // 2. Second prompt edit is queued while first receipt is still in flight; optionally click Run.
+        fireEvent.change(promptInput, { target: { value: 'initialab' } })
+        if (mode !== 'edit-only') {
+          fireEvent.click(
+            mode === 'inspector'
+              ? within(inspector).getByTestId('node-run-button')
+              : screen.getByTestId('video-card-run-button'),
+          )
+        }
+
+        // 3. Another writer updates durationSeconds from 5 to 6 and delivers the delta to the mirror.
+        harness.applyExternalUpdate(targetDoc => {
+          const rawNode = targetDoc.getMap('nodes').get(nodeId) as Y.Map<unknown> | undefined
+          const rawData = rawNode?.get('data') as Y.Map<unknown> | undefined
+          const currentParams = (rawData?.get('params') as Record<string, unknown> | undefined) ?? {}
+          rawData?.set('params', { ...currentParams, durationSeconds: 6 })
+        })
+
+        const durationSelect = inspector.querySelector<HTMLSelectElement>('[data-param-key="durationSeconds"] select')
+        expect(durationSelect).toBeTruthy()
+        await waitFor(() => {
+          expect(durationSelect!.value).toBe('6')
+        })
+
+        // 4. Release the first prompt write receipt so the second prompt edit dequeues and persists.
+        releaseFirstReceipt?.()
+
+        await waitFor(() => {
+          expect(harness.updateNodeCalls.length).toBe(2)
+        })
+        expect(harness.updateNodeCalls[0]?.prompt).toBe('initiala')
+        expect(harness.updateNodeCalls[0]?.params).toBeUndefined()
+        expect(harness.updateNodeCalls[1]?.prompt).toBe('initialab')
+        expect(harness.updateNodeCalls[1]?.params).toBeUndefined()
+
+        if (mode !== 'edit-only') {
+          await waitFor(() => {
+            expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
+          })
+          expect(promptAtRunTime).toBe('initialab')
+          expect(durationAtRunTime).toBe(6)
+        }
+
+        // Node re-read retains both the second prompt edit and the externally saved 6s duration.
+        await waitFor(() => {
+          expect(readNodeSnapshot()).toEqual({ prompt: 'initialab', durationSeconds: 6 })
+        })
 
         rendered.unmount()
       } finally {

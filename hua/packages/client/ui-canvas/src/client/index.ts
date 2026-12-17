@@ -77,6 +77,7 @@ import type {
 } from '../types.ts'
 import type { Images } from './preview-host.ts'
 import { Surface, type CanvasGenerationBridge } from './surface.tsx'
+import { sameJsonValue, sameSelectedOutput } from './pending-edits.ts'
 import type { Actions } from './sync.ts'
 
 export {
@@ -277,32 +278,6 @@ function cloneJsonParams(raw: Readonly<Record<string, unknown>>): Record<string,
     if (cloned !== undefined) params[key] = cloned
   }
   return params
-}
-
-function sameJsonValue(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true
-  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
-    return left.every((item, index) => sameJsonValue(item, right[index]))
-  }
-  const leftEntries = Object.entries(left).filter(([, value]) => value !== undefined)
-  const rightEntries = Object.entries(right).filter(([, value]) => value !== undefined)
-  if (leftEntries.length !== rightEntries.length) return false
-  for (const [key, value] of leftEntries) {
-    if (!Object.hasOwn(right, key)) return false
-    if (!sameJsonValue(value, (right as Record<string, unknown>)[key])) return false
-  }
-  return true
-}
-
-function sameSelectedOutput(
-  left: { readonly taskId: string; readonly index: number } | undefined,
-  right: { readonly taskId: string; readonly index: number } | undefined,
-): boolean {
-  if (left === right) return true
-  if (!left || !right) return false
-  return left.taskId === right.taskId && left.index === right.index
 }
 
 /** Mount image commands and the shared node UI registry for the lifetime of the canvas surface. */

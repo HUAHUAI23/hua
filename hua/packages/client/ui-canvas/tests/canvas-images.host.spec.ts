@@ -248,8 +248,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     })
     ctx.provide('connections', {
       selector,
-      list: kind => selector.list(kind),
-      select: request => selector.select(request),
+      list: (kind?: Parameters<ConnectionSelector['list']>[0]) => selector.list(kind),
+      select: (request: Parameters<ConnectionSelector['select']>[0]) => selector.select(request),
     })
     ctx.provide('flows', fakeFlows)
 
@@ -401,8 +401,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     } as never)
     ctx.provide('connections', {
       selector,
-      list: kind => selector.list(kind),
-      select: request => selector.select(request),
+      list: (kind?: Parameters<ConnectionSelector['list']>[0]) => selector.list(kind),
+      select: (request: Parameters<ConnectionSelector['select']>[0]) => selector.select(request),
     })
 
     const host = new CanvasImages(ctx)

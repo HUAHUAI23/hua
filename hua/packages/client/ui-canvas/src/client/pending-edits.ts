@@ -3,11 +3,47 @@
 import type { CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 
+type GenerationNodeData = Extract<CanvasNode['data'], { nodeType: 'video_generation' | 'image_generation' }>
+type SelectedOutput = GenerationNodeData['mediaView']['selected']
+type NodeModel = GenerationNodeData['model']
+type NodeParams = GenerationNodeData['params']
+
+type ParamsPatch =
+  | { readonly mode: 'replace'; readonly value: NodeParams }
+  | { readonly mode: 'merge'; readonly set: NodeParams; readonly deleted: readonly string[] }
+
+interface GenerationNodeDataPatch {
+  readonly kind: 'generation'
+  readonly nodeType: GenerationNodeData['nodeType']
+  readonly title?: string
+  readonly prompt?: string
+  readonly model?: { readonly value: NodeModel }
+  readonly params?: ParamsPatch
+  readonly selectedOutput?: { readonly value: SelectedOutput }
+}
+
+interface ReplaceNodeDataPatch {
+  readonly kind: 'replace'
+  readonly data: CanvasNode['data']
+}
+
+type NodeDataPatch = GenerationNodeDataPatch | ReplaceNodeDataPatch
+
+interface PendingWrite {
+  readonly revision: number
+  readonly patch: NodeDataPatch
+}
+
 interface PendingEntry {
-  data: CanvasNode['data']
+  fallbackData: CanvasNode['data']
+  lastVisibleData: CanvasNode['data']
+  unreconciledPatch: NodeDataPatch | undefined
+  failedPatch: NodeDataPatch | undefined
+  queuedWrites: PendingWrite[]
   lastConfirmedData: CanvasNode['data'] | undefined
   lastConfirmedSeq: number | undefined
   revision: number
+  overlayVersion: number
   inFlight: number
   confirmedSeq: number | undefined
   queue: Promise<void>
@@ -26,8 +62,224 @@ export class PendingEditSaveError extends Error {
 
 interface MergedNodeCache {
   base: CanvasNode
-  pendingData: CanvasNode['data']
+  overlayVersion: number
   merged: CanvasNode
+}
+
+/**
+ * Deeply compare two JSON-compatible values while ignoring object keys whose value is `undefined`.
+ * @param left First value to compare.
+ * @param right Second value to compare.
+ * @returns True when both values are structurally equal.
+ */
+export function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    return left.every((item, index) => sameJsonValue(item, right[index]))
+  }
+  const leftEntries = Object.entries(left).filter(([, value]) => value !== undefined)
+  const rightEntries = Object.entries(right).filter(([, value]) => value !== undefined)
+  if (leftEntries.length !== rightEntries.length) return false
+  for (const [key, value] of leftEntries) {
+    if (!Object.hasOwn(right, key)) return false
+    if (!sameJsonValue(value, (right as Record<string, unknown>)[key])) return false
+  }
+  return true
+}
+
+/**
+ * Compare two optional selected output pointers for equality.
+ * @param left First selection pointer.
+ * @param right Second selection pointer.
+ * @returns True when both point to the same task output or are both undefined.
+ */
+export function sameSelectedOutput(
+  left: { readonly taskId: string; readonly index: number } | undefined,
+  right: { readonly taskId: string; readonly index: number } | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return left.taskId === right.taskId && left.index === right.index
+}
+
+function isGenerationNodeData(data: CanvasNode['data'] | undefined): data is GenerationNodeData {
+  return data?.nodeType === 'video_generation' || data?.nodeType === 'image_generation'
+}
+
+function diffParams(
+  prevParams: Readonly<NodeParams>,
+  nextParams: Readonly<NodeParams>,
+): ParamsPatch | undefined {
+  if (prevParams === nextParams || sameJsonValue(prevParams, nextParams)) return undefined
+  const set: NodeParams = {}
+  const deleted: string[] = []
+  for (const [key, value] of Object.entries(nextParams)) {
+    if (!Object.hasOwn(prevParams, key) || !sameJsonValue(prevParams[key], value)) {
+      set[key] = value
+    }
+  }
+  for (const key of Object.keys(prevParams)) {
+    if (!Object.hasOwn(nextParams, key)) {
+      deleted.push(key)
+    }
+  }
+  if (!Object.keys(set).length && !deleted.length) return undefined
+  return { mode: 'merge', set, deleted }
+}
+
+function applyParamsPatch(
+  baseParams: Readonly<NodeParams>,
+  patch: ParamsPatch,
+): NodeParams {
+  if (patch.mode === 'replace') return { ...patch.value }
+  const deleted = new Set(patch.deleted)
+  const next: NodeParams = {}
+  for (const [key, value] of Object.entries(baseParams)) {
+    if (!deleted.has(key)) next[key] = value
+  }
+  for (const [key, value] of Object.entries(patch.set)) next[key] = value
+  return next
+}
+
+function mergeParamsPatches(
+  earlier: ParamsPatch | undefined,
+  later: ParamsPatch | undefined,
+): ParamsPatch | undefined {
+  if (!earlier) return later
+  if (!later) return earlier
+  if (later.mode === 'replace') return later
+  if (earlier.mode === 'replace') {
+    return { mode: 'replace', value: applyParamsPatch(earlier.value, later) }
+  }
+  const deleted = new Set(earlier.deleted)
+  const laterDeleted = new Set(later.deleted)
+  const set: NodeParams = {}
+  for (const [key, value] of Object.entries(earlier.set)) {
+    if (!laterDeleted.has(key)) set[key] = value
+  }
+  for (const [key, value] of Object.entries(later.set)) {
+    set[key] = value
+    deleted.delete(key)
+  }
+  for (const key of later.deleted) {
+    deleted.add(key)
+  }
+  return { mode: 'merge', set, deleted: [...deleted] }
+}
+
+function diffNodeData(
+  prevData: CanvasNode['data'] | undefined,
+  nextData: CanvasNode['data'],
+): NodeDataPatch {
+  if (!isGenerationNodeData(nextData) || !isGenerationNodeData(prevData) || prevData.nodeType !== nextData.nodeType) {
+    return { kind: 'replace', data: nextData }
+  }
+  const modelChanged = prevData.model !== nextData.model
+  const paramsPatch = modelChanged
+    ? (sameJsonValue(prevData.params, nextData.params)
+        ? undefined
+        : { mode: 'replace' as const, value: { ...nextData.params } })
+    : diffParams(prevData.params, nextData.params)
+  return {
+    kind: 'generation',
+    nodeType: nextData.nodeType,
+    ...(prevData.title !== nextData.title ? { title: nextData.title } : {}),
+    ...(prevData.prompt !== nextData.prompt ? { prompt: nextData.prompt } : {}),
+    ...(modelChanged ? { model: { value: nextData.model } } : {}),
+    ...(paramsPatch ? { params: paramsPatch } : {}),
+    ...(!sameSelectedOutput(prevData.mediaView.selected, nextData.mediaView.selected)
+      ? { selectedOutput: { value: nextData.mediaView.selected } }
+      : {}),
+  }
+}
+
+function mergeNodeDataPatches(
+  earlier: NodeDataPatch | undefined,
+  later: NodeDataPatch | undefined,
+): NodeDataPatch | undefined {
+  if (!earlier) return later
+  if (!later) return earlier
+  if (later.kind === 'replace') return later
+  if (earlier.kind === 'replace') {
+    return { kind: 'replace', data: applyNodeDataPatch(earlier.data, later, earlier.data) }
+  }
+  if (earlier.nodeType !== later.nodeType) return later
+  const params = mergeParamsPatches(earlier.params, later.params)
+  return {
+    kind: 'generation',
+    nodeType: later.nodeType,
+    ...(later.title !== undefined
+      ? { title: later.title }
+      : earlier.title !== undefined
+        ? { title: earlier.title }
+        : {}),
+    ...(later.prompt !== undefined
+      ? { prompt: later.prompt }
+      : earlier.prompt !== undefined
+        ? { prompt: earlier.prompt }
+        : {}),
+    ...(later.model !== undefined
+      ? { model: later.model }
+      : earlier.model !== undefined
+        ? { model: earlier.model }
+        : {}),
+    ...(params ? { params } : {}),
+    ...(later.selectedOutput !== undefined
+      ? { selectedOutput: later.selectedOutput }
+      : earlier.selectedOutput !== undefined
+        ? { selectedOutput: earlier.selectedOutput }
+        : {}),
+  }
+}
+
+function applyNodeDataPatch(
+  baseData: CanvasNode['data'] | undefined,
+  patch: NodeDataPatch | undefined,
+  fallbackData: CanvasNode['data'],
+): CanvasNode['data'] {
+  if (!patch) return baseData ?? fallbackData
+  if (patch.kind === 'replace') return patch.data
+  if (!isGenerationNodeData(baseData) || baseData.nodeType !== patch.nodeType) return fallbackData
+  if (
+    patch.title === undefined
+    && patch.prompt === undefined
+    && patch.model === undefined
+    && patch.params === undefined
+    && patch.selectedOutput === undefined
+  ) {
+    return baseData
+  }
+  const nextMediaView = patch.selectedOutput === undefined
+    ? baseData.mediaView
+    : patch.selectedOutput.value !== undefined
+      ? { ...baseData.mediaView, selected: patch.selectedOutput.value }
+      : { versions: baseData.mediaView.versions }
+  const nextParams = patch.params ? applyParamsPatch(baseData.params, patch.params) : baseData.params
+  const nextTitle = patch.title ?? baseData.title
+  const nextPrompt = patch.prompt ?? baseData.prompt
+  const hasModel = patch.model !== undefined ? patch.model.value !== undefined : baseData.model !== undefined
+  const nextModel = patch.model !== undefined ? patch.model.value : baseData.model
+
+  const baseRest = { ...baseData }
+  delete baseRest.model
+  return {
+    ...baseRest,
+    title: nextTitle,
+    prompt: nextPrompt,
+    params: nextParams,
+    mediaView: nextMediaView,
+    ...(hasModel && nextModel !== undefined ? { model: nextModel } : {}),
+  }
+}
+
+function collectActivePatch(entry: PendingEntry): NodeDataPatch | undefined {
+  let combined = mergeNodeDataPatches(entry.unreconciledPatch, entry.failedPatch)
+  for (const item of entry.queuedWrites) {
+    combined = mergeNodeDataPatches(combined, item.patch)
+  }
+  return combined
 }
 
 /** Per-node pending edit store shared by Surface's selected inspector and canvas cards. */
@@ -68,7 +320,7 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
 
   return {
     get(nodeId) {
-      return entries.get(nodeId)?.data
+      return entries.get(nodeId)?.lastVisibleData
     },
 
     mergeNode(node) {
@@ -76,11 +328,14 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
       const pending = entries.get(node.id)
       if (!pending) return node
       const cached = mergedCache.get(node.id)
-      if (cached && cached.base === node && cached.pendingData === pending.data) {
+      if (cached && cached.base === node && cached.overlayVersion === pending.overlayVersion) {
         return cached.merged
       }
-      const merged: CanvasNode = { ...node, data: pending.data }
-      mergedCache.set(node.id, { base: node, pendingData: pending.data, merged })
+      const activePatch = collectActivePatch(pending)
+      const mergedData = applyNodeDataPatch(node.data, activePatch, pending.fallbackData)
+      pending.lastVisibleData = mergedData
+      const merged: CanvasNode = mergedData === node.data ? node : { ...node, data: mergedData }
+      mergedCache.set(node.id, { base: node, overlayVersion: pending.overlayVersion, merged })
       return merged
     },
 
@@ -99,19 +354,30 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
 
     submit(nodeId, nextData, persist, getConfirmedData, getMirrorSeq, onError, onSuccess) {
       const existing = entries.get(nodeId)
+      const prevVisible = existing ? existing.lastVisibleData : getConfirmedData()
+      const deltaPatch = diffNodeData(prevVisible, nextData)
       const revision = (existing?.revision ?? 0) + 1
+      const queuedWrite: PendingWrite = { revision, patch: deltaPatch }
       const entry: PendingEntry = existing ?? {
-        data: nextData,
+        fallbackData: nextData,
+        lastVisibleData: nextData,
+        unreconciledPatch: undefined,
+        failedPatch: undefined,
+        queuedWrites: [],
         lastConfirmedData: undefined,
         lastConfirmedSeq: undefined,
         revision,
+        overlayVersion: 0,
         inFlight: 0,
         confirmedSeq: undefined,
         queue: Promise.resolve(),
         lastWriteOutcome: undefined,
       }
-      entry.data = nextData
+      entry.fallbackData = nextData
+      entry.lastVisibleData = nextData
+      entry.queuedWrites.push(queuedWrite)
       entry.revision = revision
+      entry.overlayVersion += 1
       entry.inFlight += 1
       entry.confirmedSeq = undefined
       entry.lastWriteOutcome = undefined
@@ -125,10 +391,21 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
           && getMirrorSeq() < entry.lastConfirmedSeq
             ? entry.lastConfirmedData
             : getConfirmedData()
+        const effectivePatch = mergeNodeDataPatches(entry.failedPatch, queuedWrite.patch)
+        const dataToPersist = applyNodeDataPatch(baselineData, effectivePatch, nextData)
         try {
-          const confirmedSeq = await persist(nextData, baselineData)
-          entry.lastConfirmedData = nextData
+          const confirmedSeq = await persist(dataToPersist, baselineData)
+          const index = entry.queuedWrites.indexOf(queuedWrite)
+          if (index >= 0) entry.queuedWrites.splice(index, 1)
+          entry.failedPatch = undefined
+          entry.lastConfirmedData = dataToPersist
           entry.lastConfirmedSeq = confirmedSeq
+          if (getMirrorSeq() >= confirmedSeq) {
+            entry.unreconciledPatch = undefined
+          } else {
+            entry.unreconciledPatch = mergeNodeDataPatches(entry.unreconciledPatch, effectivePatch)
+          }
+          entry.overlayVersion += 1
           if (entry.revision === revision) {
             entry.lastWriteOutcome = { revision, ok: true }
           }
@@ -144,6 +421,8 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
             entry.confirmedSeq = confirmedSeq
           }
         } catch (error) {
+          const index = entry.queuedWrites.indexOf(queuedWrite)
+          if (index >= 0) entry.queuedWrites.splice(index, 1)
           if (entry.revision === revision) {
             entry.lastWriteOutcome = { revision, ok: false, error }
           }
@@ -151,18 +430,25 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
           if (current !== entry) return
           entry.inFlight = Math.max(0, entry.inFlight - 1)
           if (entry.revision === revision) {
+            entry.failedPatch = undefined
+            entry.queuedWrites.length = 0
             if (
               entry.lastConfirmedData !== undefined
               && entry.lastConfirmedSeq !== undefined
               && getMirrorSeq() < entry.lastConfirmedSeq
             ) {
-              entry.data = entry.lastConfirmedData
+              entry.fallbackData = entry.lastConfirmedData
+              entry.lastVisibleData = entry.lastConfirmedData
               entry.confirmedSeq = entry.lastConfirmedSeq
+              entry.overlayVersion += 1
               notify(nodeId)
             } else {
               entries.delete(nodeId)
               notify(nodeId)
             }
+          } else {
+            entry.failedPatch = effectivePatch
+            entry.overlayVersion += 1
           }
           onError()
         }
@@ -173,13 +459,25 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
 
     reconcileSeq(mirrorSeq) {
       const cleared: NodeId[] = []
+      const updated: NodeId[] = []
       for (const [nodeId, entry] of entries) {
         if (entry.inFlight === 0 && entry.confirmedSeq !== undefined && mirrorSeq >= entry.confirmedSeq) {
           cleared.push(nodeId)
+        } else if (
+          entry.unreconciledPatch !== undefined
+          && entry.lastConfirmedSeq !== undefined
+          && mirrorSeq >= entry.lastConfirmedSeq
+        ) {
+          entry.unreconciledPatch = undefined
+          entry.overlayVersion += 1
+          updated.push(nodeId)
         }
       }
       for (const nodeId of cleared) {
         entries.delete(nodeId)
+        notify(nodeId)
+      }
+      for (const nodeId of updated) {
         notify(nodeId)
       }
     },
