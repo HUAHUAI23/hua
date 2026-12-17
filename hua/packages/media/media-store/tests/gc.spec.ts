@@ -67,7 +67,7 @@ it('starts the grace window at last release and restores the tombstone and owner
   expect(row()).toEqual({ status: 'trashed', deleted_at: deletedAt, rev: 2 })
   expect(events.trashed).toHaveBeenCalledExactlyOnceWith(id, deletedAt)
   expect(store.get(id)).toBeUndefined()
-  expect(() => store.ref(id, canvas)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
+  expect(() => { store.ref(id, canvas) }).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
   expect(await readFile(path)).toEqual(bytes)
   advance(30 * day - 1)
   expect(store.restore(id, canvas).status).toBe('ready')
@@ -87,7 +87,7 @@ it('starts the grace window at last release and restores the tombstone and owner
 
 it('waits for the delete revision to leave the outbox, then releases the digest after unlink', async () => {
   const { id, sha256, store, file, path, gc, events, row, advance, acknowledge } = await fixture()
-  advance(7 * day)
+  const deletedAt = advance(7 * day)
   await gc.batch()
   advance(30 * day)
   expect(() => store.restore(id, task)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
@@ -96,7 +96,7 @@ it('waits for the delete revision to leave the outbox, then releases the digest 
   expect(existsSync(path)).toBe(true)
   expect(acknowledge().changes).toBe(1)
   await Promise.all([gc.batch(), gc.batch()])
-  expect(row()).toEqual({ status: 'purged', deleted_at: expect.any(Number), rev: 2 })
+  expect(row()).toEqual({ status: 'purged', deleted_at: deletedAt, rev: 2 })
   expect(events.purged).toHaveBeenCalledExactlyOnceWith(id, sha256)
   expect(existsSync(path)).toBe(false)
   const fresh = await store.importFile(file, { ...upload, owner: task })
@@ -117,7 +117,7 @@ it('leaves a failed unlink in purging, rejects owners and resumes after a restar
   expect(events.failed).toHaveBeenCalledExactlyOnceWith(id)
   expect(events.purged).not.toHaveBeenCalled()
   expect(row()?.status).toBe('purging')
-  expect(() => store.ref(id, task)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
+  expect(() => { store.ref(id, task) }).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
   expect(() => store.restore(id, canvas)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
   await expect(store.importFile(file, upload)).rejects.toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
   await writeFile(file, await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } }).png().toBuffer())
@@ -178,7 +178,7 @@ it.each([canvas, task])('rechecks a $kind owner committed through another SQLite
     advance(7 * day)
     await gc.batch()
     expect(row()?.status).toBe('trashed')
-    expect(() => peer.ref(id, owner)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
+    expect(() => { peer.ref(id, owner) }).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
   } finally {
     writer.close()
   }

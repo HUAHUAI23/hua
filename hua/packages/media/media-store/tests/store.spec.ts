@@ -203,6 +203,8 @@ it('restores a trashed object but never reuses a purged identity', async () => {
     db.run("UPDATE media_objects SET status='trashed' WHERE id=?", [id])
     db.writeSyncable('media_objects', { id, deleted: true })
   })
+  const deletedAt = database.read(db => db.get('SELECT deleted_at FROM media_objects WHERE id=?', [id]))?.deleted_at
+  expect(deletedAt).toBeTypeOf('number')
   database.transaction(db => {
     expect(() => store.restore(id, { ...owner, kind: 'invalid' }, db)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
   })
@@ -211,7 +213,7 @@ it('restores a trashed object but never reuses a purged identity', async () => {
     throw new Error('rollback')
   })).toThrow('rollback')
   expect(database.read(db => db.get('SELECT status,deleted_at FROM media_objects'))).toMatchObject({
-    status: 'trashed', deleted_at: expect.any(Number),
+    status: 'trashed', deleted_at: deletedAt,
   })
   database.transaction(db => {
     expect(store.restore(id, owner, db)).toMatchObject({ id, status: 'ready' })

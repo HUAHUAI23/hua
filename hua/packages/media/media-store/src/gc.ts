@@ -126,10 +126,11 @@ export class MediaGc {
       } catch {
         this.notify.failed()
       } finally {
-        if (!stopped) timer = setTimeout(tick, delay).unref()
+        if (!stopped) timer = schedule()
       }
     }
-    let timer = setTimeout(tick, delay).unref()
+    const schedule = () => setTimeout(() => { void tick() }, delay).unref()
+    let timer = schedule()
     return () => {
       stopped = true
       clearTimeout(timer)
