@@ -228,6 +228,15 @@ export class ConnectionSelector {
     }
   }
 
+  /** Release a selection when no request was sent, preserving its failure streak. */
+  release(selection: ConnectionRecord): void {
+    const entry = this.#connections.get(selection.id)
+    if (!entry?.pending.delete(selection)) return
+    if (entry.record.health !== 'half_open') return
+    entry.retryAt = Date.now()
+    this.#transition(entry, 'open')
+  }
+
   #transition(entry: Entry, state: ConnectionHealth, errorCode?: GenerationErrorCode): void {
     if (entry.record.health === state) return
     entry.record = { ...entry.record, health: state }

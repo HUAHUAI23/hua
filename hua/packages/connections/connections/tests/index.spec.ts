@@ -163,6 +163,19 @@ describe('connection health', () => {
     expect(selector.list()).toEqual([])
   })
 
+  it('releases an unused half-open probe without clearing failures', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+    onTestFinished(() => { clock.mockRestore() })
+    const selector = new ConnectionSelector({ failureThreshold: 1, cooldownMs: 50 })
+    selector.register(connection('001', 'byok'))
+    selector.reportFailure(selector.select(request), errorCode)
+    clock.mockReturnValue(50)
+    const unusedProbe = selector.select(request)
+    selector.release(unusedProbe)
+    expect(selector.list()[0]).toMatchObject({ health: 'open' })
+    expect(selector.select(request)).toMatchObject({ health: 'half_open' })
+  })
+
   it('shares the circuit across models and gives a due probe priority over healthy peers', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
     onTestFinished(() => { clock.mockRestore() })

@@ -8,7 +8,7 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 选择器按来源、能力和模型分别维护轮询进度。除到期探测外，优先选择 `healthy` 连接，其次是 `degraded` 连接。在同一健康状态下，只对 `healthScore` 最高的连接按 `weight` 平滑加权轮询。
 
-每次调用 `ctx.connections.select(request)` 后，调用方都要保留返回的原始快照 `selection`，并在请求结束时向同一个选择器回报一次。成功时调用 `ctx.connections.selector.reportSuccess(selection)`，失败时调用 `ctx.connections.selector.reportFailure(selection, errorCode)`。
+每次调用 `ctx.connections.select(request)` 后，调用方都要保留返回的原始快照 `selection`，并在请求结束时向同一个选择器回报一次。成功时调用 `ctx.connections.selector.reportSuccess(selection)`，请求失败时调用 `ctx.connections.selector.reportFailure(selection, errorCode)`。确认没有发送请求时调用 `ctx.connections.selector.release(selection)`，释放选择而不更改失败计数。释放半开探测会让连接立即重新可探测。
 
 选择器按对象身份识别快照。副本、`list()` 或 `candidates()` 的结果都不能用于回报。选择器会忽略重复回报，以及连接熔断或替换前发出的请求的迟到回报。
 
@@ -26,7 +26,7 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 - 失败次数未达阈值时，连接降为 `degraded`。成功会清零计数并恢复 `healthy`。
 - 连续失败达到阈值时，连接进入 `open`，冷却期间跳过该连接。
 - 冷却到期后，下一次匹配的 `select()` 优先选出该连接，进入 `half_open`。只有这一次请求可探测该连接。`candidates()` 仅预览候选，不占用探测机会。
-- 探测成功后恢复 `healthy` 并清零计数，失败则立即回到 `open` 并重新冷却。若调用方漏报探测结果，连接会停留在 `half_open`，后续请求无法选中它。
+- 探测成功后恢复 `healthy` 并清零计数，失败则立即回到 `open` 并重新冷却。未发送请求而释放探测时回到可立即重试的 `open`。若调用方漏报探测结果，连接会停留在 `half_open`，后续请求无法选中它。
 
 仅当健康状态改变时，插件才发出 `hua/generation/connection-health` 事件。载荷只含连接 ID `connectionId`、新状态 `state` 和失败时的错误码 `errorCode`。
 
