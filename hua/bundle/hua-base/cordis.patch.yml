@@ -121,3 +121,6 @@
 
     - id: hua-gen-tasks
       name: '@hua/gen-tasks'
+
+    - id: hua-tool-generate
+      name: '@hua/tool-generate'

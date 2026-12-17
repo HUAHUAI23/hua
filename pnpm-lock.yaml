@@ -1486,6 +1486,9 @@ importers:
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../../packages/agent/tool-canvas
+      '@hua/tool-generate':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-generate
       '@hua/tool-media':
         specifier: workspace:~
         version: link:../../packages/agent/tool-media
@@ -1752,6 +1755,55 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+
+  hua/packages/agent/tool-generate:
+    dependencies:
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@hua/generation-openai-images':
+        specifier: workspace:~
+        version: link:../../generation/generation-openai-images
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
 
   hua/packages/agent/tool-media:
     dependencies:

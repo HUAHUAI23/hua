@@ -33,6 +33,7 @@
     "@hua/agent-kit": "workspace:~",
     "@hua/knowledge": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
+    "@hua/tool-generate": "workspace:~",
     "@hua/tool-media": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~",
