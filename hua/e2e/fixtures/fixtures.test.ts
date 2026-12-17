@@ -102,9 +102,13 @@ describe('M2 offline BYOK async provider replay', () => {
     const apiKey = 'test-byok-key'
     const pollGate = Promise.withResolvers<void>()
     let gatedOnce = false
+    let beforeVideoCount = 0
 
     const server = await startAsyncProviderReplay(apiKey, {
       videoPollsBeforeSuccess: 2,
+      beforeVideo: async () => {
+        beforeVideoCount += 1
+      },
       beforeVideoPoll: async (_taskId, attempt) => {
         if (attempt === 1 && !gatedOnce) {
           gatedOnce = true
@@ -179,12 +183,20 @@ describe('M2 offline BYOK async provider replay', () => {
       assert.equal(started.status, 'running')
       assert.equal(started.providerTaskId, 'cgt-e2e-001')
       assert.equal(server.videoRequests.length, 1)
+      assert.equal(server.videoRequests[0]?.duplicate, false)
       assert.equal(server.videoRequests[0]?.returnLastFrame, true)
+      assert.deepEqual(server.videoTaskIds, ['cgt-e2e-001'])
+      assert.equal(beforeVideoCount, 1)
 
-      // Verify idempotent submission token replay does not create a duplicate task.
+      // Verify idempotent submission token replay keeps one task while recording both POST attempts.
       const dupStarted = await caller.start(task, callContext)
       assert.equal(dupStarted.providerTaskId, started.providerTaskId)
-      assert.equal(server.videoRequests.length, 1)
+      assert.equal(server.videoRequests.length, 2)
+      assert.equal(server.videoRequests[1]?.taskId, started.providerTaskId)
+      assert.equal(server.videoRequests[1]?.duplicate, true)
+      assert.equal(server.videoRequests[1]?.submissionToken, task.submissionToken)
+      assert.deepEqual(server.videoTaskIds, ['cgt-e2e-001'])
+      assert.equal(beforeVideoCount, 2)
 
       const pollContext = { ...callContext, providerTaskId: started.providerTaskId }
       const poll1 = await caller.poll(task, pollContext)
@@ -236,6 +248,10 @@ describe('M2 offline BYOK async provider replay', () => {
         },
       }
       const started2 = await caller.start(cancelTask, cancelContext)
+      assert.equal(started2.providerTaskId, 'cgt-e2e-002')
+      assert.equal(server.videoRequests.length, 3)
+      assert.equal(server.videoRequests[2]?.duplicate, false)
+      assert.deepEqual(server.videoTaskIds, ['cgt-e2e-001', 'cgt-e2e-002'])
       await caller.cancel(cancelTask, { ...cancelContext, providerTaskId: started2.providerTaskId })
       const afterCancel = await caller.poll(cancelTask, { ...cancelContext, providerTaskId: started2.providerTaskId })
       assert.equal(afterCancel.status, 'failed')
@@ -474,8 +490,9 @@ describe('M2 scripted three-shot LLM server', () => {
     assert.equal(typeof failedUpsertReply, 'string')
     assert.ok(typeof failedUpsertReply === 'string' && failedUpsertReply.includes('失败'))
 
-    // Full Step 3 flow: reject -> confirm -> generate char -> wake -> attach char -> generate scene -> task_status -> attach scene.
-    const rejectedHistory: ScriptedMessageBlock[] = [
+    // Full Step 3 flow: real @hua/agent-kit spend decline -> no auto-retry -> explicit confirm retries original node
+    // -> generate char -> wake -> attach char -> generate scene -> task_status -> attach scene.
+    const step3BaseHistory: ScriptedMessageBlock[] = [
       { type: 'text', text: THREE_SHOT_PROMPTS.extractAssets },
       { type: 'tool_use', id: 'tu1', name: 'asset_upsert' },
       { type: 'tool_result', tool_use_id: 'tu1', content: '已保存角色 @char_linlan_01 林岚。' },
@@ -484,7 +501,15 @@ describe('M2 scripted three-shot LLM server', () => {
       { type: 'tool_use', id: 'tu3', name: 'canvas_add_nodes' },
       { type: 'tool_result', tool_use_id: 'tu3', content: `Added 2 nodes.\n${charNodeId} [image_generation] 角色资产：林岚: prompt\n${sceneNodeId} [image_generation] 场景资产：雨夜老港口: prompt` },
       { type: 'tool_use', id: 'tu4', name: 'generate_image', input: { nodeId: charNodeId } },
-      { type: 'tool_result', tool_use_id: 'tu4', is_error: true, content: 'Rejected by user' },
+    ]
+    const rejectedHistory: ScriptedMessageBlock[] = [
+      ...step3BaseHistory,
+      {
+        type: 'tool_result',
+        tool_use_id: 'tu4',
+        is_error: true,
+        content: 'Error: Spend approval is missing or was declined. Do not retry automatically.',
+      },
     ]
     const rejectedReply = resolveThreeShotReply(rejectedHistory)
     assert.ok(typeof rejectedReply === 'string' && rejectedReply.includes('已收到拒绝审批'))
@@ -497,6 +522,37 @@ describe('M2 scripted three-shot LLM server', () => {
       name: 'generate_image',
       input: { nodeId: charNodeId },
     })
+
+    // A second decline after confirmation stops again instead of auto-retrying.
+    const declinedAgainReply = resolveThreeShotReply([
+      ...confirmedHistory,
+      { type: 'tool_use', id: 'tu4b', name: 'generate_image', input: { nodeId: charNodeId } },
+      {
+        type: 'tool_result',
+        tool_use_id: 'tu4b',
+        is_error: true,
+        content: 'Error: Spend approval is missing or was declined. Do not retry automatically.',
+      },
+    ])
+    assert.ok(typeof declinedAgainReply === 'string' && declinedAgainReply.includes('已收到拒绝审批'))
+
+    // Ordinary provider/budget failures stop cleanly and do NOT retry even if confirmAssetImages is sent.
+    for (const ordinaryError of [
+      'Error: HUA_GEN_FAILED: provider unavailable',
+      'Error: Session budget exceeded. Do not retry automatically.',
+    ]) {
+      const failedHistory: ScriptedMessageBlock[] = [
+        ...step3BaseHistory,
+        { type: 'tool_result', tool_use_id: 'tu4', is_error: true, content: ordinaryError },
+      ]
+      const failedReply = resolveThreeShotReply(failedHistory)
+      assert.equal(failedReply, '角色资产参考图生成失败，未能完成资产图绑定。')
+      const failedAfterConfirmReply = resolveThreeShotReply([
+        ...failedHistory,
+        { type: 'text', text: THREE_SHOT_PROMPTS.confirmAssetImages },
+      ])
+      assert.equal(failedAfterConfirmReply, '角色资产参考图生成失败，未能完成资产图绑定。')
+    }
 
     // After char image wakes with mediaId, responder calls asset_attach_image with actual ref and mediaId.
     const charCompletedHistory: ScriptedMessageBlock[] = [

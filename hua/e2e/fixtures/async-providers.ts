@@ -21,9 +21,11 @@ export interface RecordedImageRequest {
   readonly body: Record<string, unknown>
 }
 
-/** Recorded video generation request sent to the local replay server. */
+/** Recorded video generation submission attempt sent to the local replay server. */
 export interface RecordedVideoRequest {
   readonly taskId: string
+  /** True when the request replayed an already-seen `submissionToken` and reused the existing task. */
+  readonly duplicate: boolean
   readonly model?: string
   readonly returnLastFrame: boolean
   readonly submissionToken?: string
@@ -69,7 +71,10 @@ export interface AsyncProviderReplayServer {
   readonly mapLogicalUrl: (url: string | URL) => string
   readonly transport: ReplayHttpTransport
   readonly imageRequests: RecordedImageRequest[]
+  /** Every `POST /api/v3/contents/generations/tasks` submission attempt, including idempotent token replays. */
   readonly videoRequests: RecordedVideoRequest[]
+  /** Unique provider task IDs created by non-duplicate video submissions. */
+  readonly videoTaskIds: readonly string[]
   readonly close: () => Promise<void>
 }
 
@@ -168,6 +173,7 @@ export async function startAsyncProviderReplay(
   const lastFramePng = getMockPngBuffer('lastFrame')
   const imageRequests: RecordedImageRequest[] = []
   const videoRequests: RecordedVideoRequest[] = []
+  const videoTaskIds: string[] = []
   const imageTasksByToken = new Map<string, ImageTaskRecord>()
   const videoTasksById = new Map<string, VideoTaskRecord>()
   const videoTaskIdByToken = new Map<string, string>()
@@ -247,29 +253,33 @@ export async function startAsyncProviderReplay(
         }
         const rawToken = request.headers['x-hua-submission-token']
         const submissionToken = typeof rawToken === 'string' && rawToken.length > 0 ? rawToken : undefined
-        const existingId = submissionToken ? videoTaskIdByToken.get(submissionToken) : undefined
-        if (existingId) {
-          sendJson(response, 200, { id: existingId }, { 'x-request-id': `req-video-${existingId}` })
-          return
-        }
-        videoSeq += 1
-        const taskId = `cgt-e2e-${String(videoSeq).padStart(3, '0')}`
-        const duration = typeof body.duration === 'number' && Number.isFinite(body.duration) && body.duration > 0
-          ? body.duration
-          : 5
         const returnLastFrame = body.return_last_frame === true
-        const record: VideoTaskRecord = {
-          id: taskId,
-          ...(submissionToken ? { submissionToken } : {}),
-          returnLastFrame,
-          duration,
-          pollCount: 0,
-          cancelled: false,
+        const existingId = submissionToken ? videoTaskIdByToken.get(submissionToken) : undefined
+        const duplicate = existingId !== undefined
+        let taskId: string
+        if (existingId) {
+          taskId = existingId
+        } else {
+          videoSeq += 1
+          taskId = `cgt-e2e-${String(videoSeq).padStart(3, '0')}`
+          const duration = typeof body.duration === 'number' && Number.isFinite(body.duration) && body.duration > 0
+            ? body.duration
+            : 5
+          const record: VideoTaskRecord = {
+            id: taskId,
+            ...(submissionToken ? { submissionToken } : {}),
+            returnLastFrame,
+            duration,
+            pollCount: 0,
+            cancelled: false,
+          }
+          videoTasksById.set(taskId, record)
+          videoTaskIds.push(taskId)
+          if (submissionToken) videoTaskIdByToken.set(submissionToken, taskId)
         }
-        videoTasksById.set(taskId, record)
-        if (submissionToken) videoTaskIdByToken.set(submissionToken, taskId)
         videoRequests.push({
           taskId,
+          duplicate,
           ...(typeof body.model === 'string' ? { model: body.model } : {}),
           returnLastFrame,
           ...(submissionToken ? { submissionToken } : {}),
@@ -358,6 +368,7 @@ export async function startAsyncProviderReplay(
     transport,
     imageRequests,
     videoRequests,
+    videoTaskIds,
     close: () => new Promise<void>(resolve => {
       server.close(() => { resolve() })
       server.closeAllConnections()

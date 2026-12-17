@@ -228,7 +228,7 @@ function extractAssetRefs(invocations: readonly ToolInvocation[]): { readonly ch
 }
 
 function isRejectionText(text: string): boolean {
-  return /reject|denied|拒绝|取消/i.test(text)
+  return /reject|denied|declined|HUA_SPEND_NOT_APPROVED|拒绝|取消/i.test(text)
 }
 
 function parseMediaIds(raw: string): string[] {
