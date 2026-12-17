@@ -66,8 +66,8 @@ it('isolates tools and services across switches and intersects Agent restriction
     'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'generate_image', 'media_view', 'todo_write',
   ])
   expect(ctx.tools.getAll()).toEqual([])
-  expect(ctx.get('huaTools')).toBeUndefined()
-  expect(ctx.get('huaSpendPolicy')).toBeUndefined()
+  expect(ctx.get('huaTools')).toBeDefined()
+  expect(ctx.get('huaSpendPolicy')).toBeDefined()
   expect(ctx.agentPresets.inspectCompositions(agent.ctx)[0]?.leakedServices).toEqual([])
   expect(ctx.agentPresets.serviceFor(agent, 'huaTools')?.get('generate_image', agent)?.sideEffect).toBe('spend')
   expect((await ctx.systemPrompt.assemble(assembleContextFor(agent))).sections.map(row => row.text)).toContain(persona)

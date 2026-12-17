@@ -8,4 +8,4 @@ Hua profile 默认绑定 `hua-general`。Host 通过 `locale` 选择中英文名
 
 agent-kit 在预执行阶段估价并调用 `@hua/policy` 提供的 huaSpendPolicy。profile 的 `sessionBudget` 按币种设置每个会话的已入账费用上限，默认 USD 1、CNY 10，互不折算。未知币种或本次估价加上同币种已入账费用超过上限时，直接返回 `HUA_POLICY_BUDGET_EXCEEDED`，不发起审批。恰好达到上限时仍需单次批准。审批返回时再次检查预算，避免等待期间新入账费用导致超预算提交。
 
-旧的 `hua-spend` Session 预留事件不再参与审批。`@hua/policy` 按用量服务报告的当前会话已入账费用重新核对预算，用户批准后再次检查费用与报价；期间发生变化时拒绝提交。未挂载 approval 的组合无法绑定。
+`@hua/policy` 按用量服务报告的当前会话已入账费用核对预算，用户批准后再次检查费用、估价和额度来源；等待期间费用超限时以 `HUA_POLICY_BUDGET_EXCEEDED` 拒绝，报价或来源变化时以 `HUA_SPEND_NOT_APPROVED` 拒绝。审批请求和结果写入可忽略的 `hua/approval` 审计事件。未挂载 approval 的组合不能获得策略放行，agent-kit 默认拒绝 spend 工具。

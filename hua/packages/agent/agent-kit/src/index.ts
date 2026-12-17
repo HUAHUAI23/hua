@@ -148,13 +148,14 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'hua-agent-kit'
 export const inject = ['tools']
 
+const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
+
 /**
  * Install the Host registry used by policy and preset assembly.
  * @param ctx - Plugin context owning the registry.
  */
 export function apply(ctx: Context): void {
   new HuaToolRegistry(ctx)
-  const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
   const denied = {
     kind: 'deny',
     reason: 'Spend approval is missing or was declined. Do not retry automatically.',
@@ -163,6 +164,8 @@ export function apply(ctx: Context): void {
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const decision = await next()
     if (decision.kind === 'deny' || decision.kind === 'cancel') return decision
+    const priorPolicy = approved.get(exec)
+    if (priorPolicy && priorPolicy === ctx.get('huaSpendPolicy')) return decision
     const tool = findHuaTool(exec.definition)
     if (tool?.hua.sideEffect !== 'spend') return decision
     const policy = ctx.get('huaSpendPolicy')
