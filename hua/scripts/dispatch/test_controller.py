@@ -1,11 +1,38 @@
 """控制器处理 PR 检查与审查结论。"""
 
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from controller import failed_checks, reconcile, stage
+from controller import cycle, failed_checks, reconcile, stage
 from policy import new_task, retry
 from worker import command
+
+
+class Dispatch(unittest.TestCase):
+    def setUp(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
+        (state / "pools.conf").write_text("codex 2\naiproxy 2\n")
+        self.enterContext(patch("controller.STATE", state))
+        self.enterContext(patch("controller.HEALTH", state / "health.json"))
+        self.enterContext(patch("controller.slots", return_value={
+            f"E{i}": f"E{i}-test" for i in range(1, 5)}))
+        self.jobs = self.enterContext(patch("controller.jobs", return_value=[]))
+        self.issues = self.enterContext(patch("controller.gh"))
+        self.enterContext(patch("controller.recorded_branch", return_value=None))
+        self.idle = self.enterContext(patch("controller.idle", return_value=True))
+        self.start = self.enterContext(patch("controller.start"))
+        self.enterContext(patch("controller.store"))
+        self.enterContext(patch("controller.run"))
+
+    def test_reviewers_rotate_across_cycles_with_only_author_free(self):
+        self.idle.side_effect = lambda slot: slot == "E2"
+        for number in range(4):
+            self.issues.return_value = [dict(number=number, labels=[dict(name="ready")], body="")]
+            cycle()
+        self.assertEqual([call.args[0]["reviewer"] for call in self.start.call_args_list],
+                         ["E1-test", "E3-test", "E4-test", "E1-test"])
 
 
 class FailedChecks(unittest.TestCase):

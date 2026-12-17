@@ -11,7 +11,7 @@ import traceback
 
 from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
-                    next_stage, priority, ready, retry)
+                    next_reviewer, next_stage, priority, ready, retry)
 from rebase import behind_main, compare_main, needs_rebase
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
@@ -367,11 +367,13 @@ def cycle(only=None):
             continue
         pool = choose(label(issue, "pool/", "any"), "block:B5" in issue["labels"])
         if pool:
-            reviewer = next(roster[s] for s in [*free, *roster] if s != slot)
+            cursor = STATE / "last-reviewer.json"
+            reviewer = next_reviewer(roster, slot, read(cursor))
             job = new_task(issue, slot, pool, reviewer)
             if branch:
                 job["branch"] = branch
             store(job)
+            save(cursor, reviewer)
             launch(job, pool)
 
 
