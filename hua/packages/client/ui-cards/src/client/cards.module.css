@@ -62,3 +62,17 @@
 .viewer::backdrop { background: rgba(0, 0, 0, 0.6); }
 .viewer img { display: block; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
 .viewerClose { margin-bottom: 8px; }
+.card .entityRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
+.card .entitySummary { display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 0; flex: 1; padding: 0; }
+.card .entityInfo { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; min-width: 0; padding: 0; }
+.entityTitle { font-weight: 600; overflow-wrap: anywhere; }
+.entityMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-caption); }
+.refBadge {
+  font-family: monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+}
+.assetThumb { display: block; width: 56px; height: 56px; object-fit: cover; }
