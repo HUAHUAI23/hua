@@ -1,0 +1,122 @@
+import { Context } from '@deepseek-ai/cordis'
+import {
+  mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
+} from '@deepseek-ai/dsh-agent-loop-testkit'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import type { CanvasService } from '@hua/canvas'
+import * as kit from '@hua/agent-kit'
+import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
+import { createFakeStoryAssets, type AssetScope } from '@hua/story-assets'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as plugin from '../src/index.ts'
+
+const sessionId = SessionId('asset-tools-session')
+const callId = ToolCallId('asset-tools-call')
+
+async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(kit)
+  const canvasId = scope.kind === 'canvas' ? scope.id : newCanvasId()
+  const projectId = scope.kind === 'project' ? scope.id : undefined
+  const canvas = {
+    canvasForSession: vi.fn<CanvasService['canvasForSession']>(() => canvasId),
+    get: vi.fn<CanvasService['get']>(() => ({
+      id: canvasId, title: 'Test canvas', ...(projectId ? { projectId } : {}),
+      sessionId, createdAt: 1, updatedAt: 1,
+    })),
+  } as CanvasService
+  const storyAssets = createFakeStoryAssets()
+  ctx.provide('canvas', canvas)
+  ctx.provide('storyAssets', storyAssets)
+  const registration = ctx.plugin(plugin)
+  await registration
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const agent = await harness.create(sessionId)
+  const invoke = (name: string, args: object) => executeModelToolFixture(ctx, {
+    name, agent, callId, arguments: args, signal: new AbortController().signal,
+  })
+  return { ctx, canvas, storyAssets, registration, agent, invoke, scope }
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('story asset tools', () => {
+  it('registers read and draft metadata and resolves the project scope for the Session canvas', async () => {
+    const scope: AssetScope = { kind: 'project', id: newProjectId() }
+    const { ctx, canvas, scope: actualScope, registration, agent, invoke } = await setup(scope)
+    expect(ctx.huaTools.get('asset_list', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
+    expect(ctx.huaTools.get('asset_read', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
+    expect(ctx.huaTools.get('asset_upsert', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
+    expect(ctx.huaTools.get('asset_attach_image', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
+    await invoke('asset_list', {})
+    expect(canvas.get).toHaveBeenCalledWith(canvas.canvasForSession(sessionId))
+    expect(actualScope).toEqual(scope)
+    await registration.dispose()
+    expect(ctx.tools.get('asset_list', agent)).toBeUndefined()
+  })
+
+  it('lists assets and reads a matching detail using the service reference index', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const created = storyAssets.upsert(scope, { type: 'character', name: '林花', description: '穿蓝色外套' }, { author: 'person' })
+    const listed = await invoke('asset_list', { type: 'character' })
+    expect(listed).toMatchObject({ isError: false, value: { assets: [{ ref: created.refKey, name: '林花' }] } })
+    expect(listed.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining(created.refKey) })
+
+    const read = await invoke('asset_read', { ref: created.refKey })
+    expect(read).toMatchObject({
+      isError: false,
+      value: { asset: { ref: created.refKey, name: '林花', variants: [{ ref: expect.any(String), stateKey: 'base' }] } },
+    })
+    expect(storyAssets.resolveRef(scope, created.refKey)).toMatchObject({ kind: 'asset', assetId: created.id })
+  })
+
+  it('matches UI service upsert and image attachment results and persists versioned metadata', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const mediaId = newMediaObjectId()
+    const uiResult = storyAssets.upsert(scope, { type: 'scene', name: '旧车站' }, { author: 'person' })
+    const write = await invoke('asset_upsert', { ref: uiResult.refKey, type: 'scene', name: '旧车站' })
+    expect(write.value).toMatchObject({ ref: uiResult.refKey, name: uiResult.name, type: uiResult.type })
+    expect(write.meta).toEqual({
+      schema: 'hua.asset.changed.v1', version: 1, action: 'upsert',
+      ref: uiResult.refKey, name: uiResult.name, type: uiResult.type,
+    })
+
+    const directImage = storyAssets.addImage(uiResult.defaultVariantId, mediaId, { caption: '站台全景', isPrimary: true })
+    const attachment = await invoke('asset_attach_image', {
+      ref: uiResult.refKey, mediaId, caption: '站台全景', isPrimary: true,
+    })
+    expect(attachment.value).toMatchObject({ ref: directImage.refKey, assetRef: uiResult.refKey, mediaId })
+    expect(attachment.meta).toEqual({
+      schema: 'hua.asset.changed.v1', version: 1, action: 'attach_image',
+      ref: directImage.refKey, assetRef: uiResult.refKey, mediaId,
+    })
+    expect(storyAssets.get(uiResult.id).images).toContainEqual(directImage)
+  })
+
+  it.each([
+    ['asset_read', { ref: 'missing_asset' }],
+    ['asset_upsert', { ref: 'missing_asset', type: 'prop', name: '钥匙' }],
+    ['asset_attach_image', { ref: 'missing_asset', mediaId: newMediaObjectId() }],
+  ])('returns corrective guidance for stale %s references', async (name, args) => {
+    const { invoke } = await setup()
+    const result = await invoke(name, args)
+    expect(result).toMatchObject({
+      isError: true,
+      error: { info: { code: 'HUA_ASSET_REF_NOT_FOUND' } },
+    })
+    expect(JSON.stringify(result)).toContain('asset_list')
+  })
+
+  it('rejects invalid image IDs before calling the story asset service', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const item = storyAssets.upsert(scope, { type: 'prop', name: '钥匙' }, { author: 'person' })
+    const addImage = vi.spyOn(storyAssets, 'addImage')
+    const result = await invoke('asset_attach_image', { ref: item.refKey, mediaId: 'not-a-media-id' })
+    expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_ASSET_MEDIA_INVALID' } } })
+    expect(addImage).not.toHaveBeenCalled()
+  })
+})

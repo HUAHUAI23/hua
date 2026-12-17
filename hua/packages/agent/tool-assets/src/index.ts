@@ -118,7 +118,7 @@ export function apply(ctx: Context): void {
     name: 'asset_read',
     description: 'Read one story asset, state or image reference from asset_list. Returns its current description, states and image references. This does not change data.',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-detail'] },
-    parameters: { ref: { type: 'string', minLength: 1, required: true, description: 'A reference returned by asset_list or another asset_read.' } },
+    parameters: { ref: { type: 'string', required: true, description: 'A reference returned by asset_list or another asset_read.' } },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
         asset: { type: 'object', additionalProperties: false, properties: {
@@ -168,7 +168,7 @@ export function apply(ctx: Context): void {
     hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['story-asset'] },
     parameters: {
       type: { type: 'string', required: true, enum: ['character', 'scene', 'prop'], description: 'Asset category.' },
-      name: { type: 'string', required: true, minLength: 1, description: 'Asset name.' },
+      name: { type: 'string', required: true, description: 'Asset name.' },
       description: { type: 'string', description: 'Optional concise description. Omit to retain the existing description.' },
       ref: { type: 'string', description: 'Optional existing asset reference to update.' },
     },
@@ -202,8 +202,8 @@ export function apply(ctx: Context): void {
     description: 'Attach an already imported image to a story asset or one of its states. Use media_view to inspect imported images first. This changes an asset draft and does not generate media.',
     hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets', 'image'], produces: ['story-asset-image'] },
     parameters: {
-      ref: { type: 'string', required: true, minLength: 1, description: 'An asset or state reference. An asset reference attaches to its default state.' },
-      mediaId: { type: 'string', required: true, minLength: 1, description: 'ID of an image already imported into Hua.' },
+      ref: { type: 'string', required: true, description: 'An asset or state reference. An asset reference attaches to its default state.' },
+      mediaId: { type: 'string', required: true, description: 'ID of an image already imported into Hua.' },
       caption: { type: 'string', description: 'Optional short image caption.' },
       isPrimary: { type: 'boolean', description: 'Whether this should be the primary image for the selected state.' },
     },
