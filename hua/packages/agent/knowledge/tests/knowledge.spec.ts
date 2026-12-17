@@ -104,6 +104,8 @@ it('returns updated text and skips entries tombstoned by a syncable write', asyn
   const request = { collectionId, query: '新稿', topK: 1, maxTokens: 24 }
   expect(service.search({ ...request, query: '旧稿' })).toEqual([])
   expect(service.search(request)[0]?.entryId).toBe(entryId)
-  database.transaction(db => db.writeSyncable('knowledge_entries', { id: entryId, deleted: true }))
+  database.transaction(db => {
+    db.writeSyncable('knowledge_entries', { id: entryId, deleted: true })
+  })
   expect(service.search(request)).toEqual([])
 })
