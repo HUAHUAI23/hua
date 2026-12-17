@@ -1,0 +1,3 @@
+/** 成片合成服务与 EDL v1。 */
+export * from './contract.ts'
+export * from './edl.ts'
