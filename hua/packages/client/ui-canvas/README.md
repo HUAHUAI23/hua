@@ -11,3 +11,5 @@
 主画布当前只支持文本操作。预览中的节点草稿、版本选择和本地上传预览随窗口关闭释放，关闭不会取消已提交的任务。任务和输出由 TSK 与媒体库持久化。离线联调见 [Electron 夹具](../../../e2e/)。
 
 收到画布定位请求后，以 100% 缩放居中并选中目标节点。镜像确认更新后发出 `hua/canvas/changed`，让卡片重新查询撤销状态。
+
+画布节点通过 `NodeUiRegistry`（`NodeUiDefinition`）注册，内置 `text` 与 `video_generation` 节点定义，并通过 Client 服务 `ctx.canvasNodeUi` 开放给 B7 等后续扩展插件使用。节点视图通过 `Mirror.subscribeNode(id, listener)` 按节点 ID 粒度订阅 Y.Map 变更，并由 `React.memo` 隔离无关节点的重渲染。`video_generation` 卡片展示标题、模型、提示词摘要、封面缩略图（`urlFor(id, 'poster')`）、时长角标与 Agent 标记，并覆盖空态、有结果态、运行态与错误态。
