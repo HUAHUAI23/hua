@@ -335,7 +335,6 @@
 }
 .groupCollapsed {
   height: auto;
-  min-height: 100%;
   background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
   box-shadow: 0 4px 14px #0002;
 }

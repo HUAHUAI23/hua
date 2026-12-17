@@ -572,4 +572,171 @@ describe('canvas flow_group and node_group browser flow', () => {
       await server.close()
     }
   }, 30000)
+
+  it.skipIf(!chromium)('shrinks collapsed group frame and hit area for both group kinds and adapts height as warnings appear and clear', async () => {
+    if (!chromium) return
+    const repoRoot = process.cwd()
+    const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
+    const server = await createServer({
+      root: pkgRoot,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
+    })
+    await server.listen()
+    const address = server.httpServer?.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const url = `http://127.0.0.1:${port}/`
+
+    const browser = await chromium.launch({ headless: true })
+    try {
+      const page = await browser.newPage({ viewport: { width: 1240, height: 680 } })
+      const errors: string[] = []
+      page.on?.('pageerror', err => { errors.push(String(err)) })
+
+      await page.goto(url, { waitUntil: 'networkidle' })
+      await page.waitForSelector('[data-group-kind="flow_group"]', { timeout: 10000 })
+      await page.waitForSelector('[data-group-kind="node_group"]', { timeout: 10000 })
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const ids = await page.evaluate(() => Reflect.get(window, '__groupTestIds') as {
+        flowGroupId: string
+        nodeGroupId: string
+        shot1: string
+        note1: string
+      })
+
+      const measureGroup = (groupId: string) => page.evaluate((gid: string) => {
+        const wrapper = document.querySelector(`.react-flow__node[data-id="${gid}"]`) as HTMLElement | null
+        const section = document.querySelector(`[data-group-id="${gid}"]`) as HTMLElement | null
+        const summary = document.querySelector(`[data-group-id="${gid}"] [data-group-collapsed-summary="true"]`) as HTMLElement | null
+        if (!wrapper || !section) return null
+        const wRect = wrapper.getBoundingClientRect()
+        const sRect = section.getBoundingClientRect()
+        const summaryRect = summary?.getBoundingClientRect() ?? null
+        const probeX = wRect.left + 100
+        const probeY = wRect.top + 300
+        const hitEl = document.elementFromPoint(probeX, probeY)
+        const hitsGroup = Boolean(hitEl && (wrapper.contains(hitEl) || section.contains(hitEl)))
+        return {
+          wrapperWidth: wRect.width,
+          wrapperHeight: wRect.height,
+          wrapperLeft: wRect.left,
+          wrapperTop: wRect.top,
+          wrapperTransform: wrapper.style.transform,
+          sectionWidth: sRect.width,
+          sectionHeight: sRect.height,
+          summaryBottomOffset: summaryRect ? summaryRect.bottom - sRect.top : null,
+          hitsFormerMemberArea: hitsGroup,
+          probeX,
+          probeY,
+        }
+      }, groupId)
+
+      const expandedFlow = await measureGroup(ids.flowGroupId)
+      const expandedNode = await measureGroup(ids.nodeGroupId)
+      expect(expandedFlow?.wrapperHeight ?? 0).toBeGreaterThan(300)
+      expect(expandedNode?.wrapperHeight ?? 0).toBeGreaterThan(300)
+
+      // Directly collapse both flow_group and node_group.
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="toggle-collapse"]`)
+      await page.click(`[data-group-id="${ids.nodeGroupId}"] [data-action="toggle-collapse"]`)
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+      await page.waitForSelector(`[data-group-id="${ids.nodeGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const collapsedFlow = await measureGroup(ids.flowGroupId)
+      const collapsedNode = await measureGroup(ids.nodeGroupId)
+      expect(collapsedFlow).not.toBeNull()
+      expect(collapsedNode).not.toBeNull()
+      if (!collapsedFlow || !collapsedNode) return
+
+      // Both outer React Flow wrappers and inner cards shrink tightly to actual collapsed content.
+      expect(collapsedFlow.wrapperHeight).toBeLessThan(140)
+      expect(collapsedNode.wrapperHeight).toBeLessThan(140)
+      expect(Math.abs(collapsedFlow.wrapperHeight - collapsedFlow.sectionHeight)).toBeLessThanOrEqual(2)
+      expect(Math.abs(collapsedNode.wrapperHeight - collapsedNode.sectionHeight)).toBeLessThanOrEqual(2)
+      expect(Math.abs(collapsedFlow.wrapperHeight - (collapsedFlow.summaryBottomOffset ?? 0))).toBeLessThanOrEqual(6)
+      expect(Math.abs(collapsedNode.wrapperHeight - (collapsedNode.summaryBottomOffset ?? 0))).toBeLessThanOrEqual(6)
+      expect(collapsedFlow.hitsFormerMemberArea).toBe(false)
+      expect(collapsedNode.hitsFormerMemberArea).toBe(false)
+
+      // Dragging in the former member area below the collapsed node_group pans the viewport without moving the group.
+      const viewportBeforeDrag = await page.evaluate(() => {
+        const vp = document.querySelector('.react-flow__viewport') as HTMLElement | null
+        return vp?.style.transform ?? ''
+      })
+      await page.mouse.move(collapsedNode.probeX, collapsedNode.probeY)
+      await page.mouse.down()
+      await page.mouse.move(collapsedNode.probeX + 44, collapsedNode.probeY + 32, { steps: 6 })
+      await page.mouse.up()
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const afterFormerAreaDrag = await page.evaluate((gid: string) => {
+        const wrapper = document.querySelector(`.react-flow__node[data-id="${gid}"]`) as HTMLElement | null
+        const vp = document.querySelector('.react-flow__viewport') as HTMLElement | null
+        return {
+          wrapperTransform: wrapper?.style.transform ?? '',
+          viewportTransform: vp?.style.transform ?? '',
+        }
+      }, ids.nodeGroupId)
+
+      expect(afterFormerAreaDrag.wrapperTransform).toBe(collapsedNode.wrapperTransform)
+      expect(afterFormerAreaDrag.viewportTransform).not.toBe(viewportBeforeDrag)
+
+      // While flow_group stays collapsed, push an unknown run update and verify it expands to fit the warning.
+      await page.evaluate((shot1Id: string) => {
+        const bridge = Reflect.get(window, '__groupTestBridge') as {
+          pushRunUpdate(update: Record<string, unknown>): void
+        }
+        bridge.pushRunUpdate({
+          nodeId: shot1Id,
+          runId: 'solo-unknown-collapsed-1',
+          status: 'unknown',
+          createdAt: 3000,
+          updatedAt: 3010,
+        })
+      }, ids.shot1)
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-unknown-warning="true"]`, { timeout: 5000 })
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const collapsedWithWarning = await measureGroup(ids.flowGroupId)
+      expect(collapsedWithWarning).not.toBeNull()
+      if (!collapsedWithWarning) return
+      expect(collapsedWithWarning.wrapperHeight).toBeGreaterThan(collapsedFlow.wrapperHeight + 20)
+      expect(Math.abs(collapsedWithWarning.wrapperHeight - collapsedWithWarning.sectionHeight)).toBeLessThanOrEqual(2)
+      expect(collapsedWithWarning.hitsFormerMemberArea).toBe(false)
+
+      // Confirm the unknown warning while still collapsed and verify height shrinks back to the compact baseline.
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="confirm-group-unknown"]`)
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const warningStillPresent = await page.evaluate((gid: string) => {
+        return Boolean(document.querySelector(`[data-group-id="${gid}"] [data-group-unknown-warning="true"]`))
+      }, ids.flowGroupId)
+      expect(warningStillPresent).toBe(false)
+
+      const collapsedAfterConfirm = await measureGroup(ids.flowGroupId)
+      expect(collapsedAfterConfirm).not.toBeNull()
+      if (!collapsedAfterConfirm) return
+      expect(Math.abs(collapsedAfterConfirm.wrapperHeight - collapsedFlow.wrapperHeight)).toBeLessThanOrEqual(2)
+      expect(Math.abs(collapsedAfterConfirm.wrapperHeight - collapsedAfterConfirm.sectionHeight)).toBeLessThanOrEqual(2)
+
+      // The area just below the shrunk collapsed group (previously occupied by the warning) no longer hits the group.
+      const hitsClearedWarningArea = await page.evaluate((gid: string) => {
+        const wrapper = document.querySelector(`.react-flow__node[data-id="${gid}"]`) as HTMLElement | null
+        const section = document.querySelector(`[data-group-id="${gid}"]`) as HTMLElement | null
+        if (!wrapper || !section) return true
+        const rect = wrapper.getBoundingClientRect()
+        const el = document.elementFromPoint(rect.left + rect.width / 2, rect.bottom + 18)
+        return Boolean(el && (wrapper.contains(el) || section.contains(el)))
+      }, ids.flowGroupId)
+      expect(hitsClearedWarningArea).toBe(false)
+      expect(errors).toEqual([])
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  }, 30000)
 })
