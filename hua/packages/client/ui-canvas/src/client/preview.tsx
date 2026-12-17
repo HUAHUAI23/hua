@@ -5,6 +5,9 @@ import { newGenTaskId, type CanvasId, type MediaObjectId, type NodeId } from '@h
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerItem, MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { PreviewHost, type Images, type NodeActions, type PreviewNode } from './preview-host.ts'
+import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
+import { imageModelToParamsUi, reconcileModelParams } from './model-params.ts'
+import type { ModelParamField } from '../types.ts'
 import css from './surface.module.css'
 
 type T = PropsLocale<'huaFlow'>['t']
@@ -108,11 +111,23 @@ function Inspector({
       first.focus()
     }
   }
-  const save = (next: NodeData) => { actions.save(node.id, next) }
+  const save = useCallback((next: NodeData) => { actions.save(node.id, next) }, [actions, node.id])
   const media = previewMedia(value, actions)
   const busy = status !== undefined && !isSettledGenTaskStatus(status)
   const image = value.nodeType === 'image_generation' ? value : null
   const spec = actions.models.find(model => model.key === image?.model)
+  const specUi = spec ? imageModelToParamsUi(spec) : undefined
+  const formatImageFieldLabel = useCallback(
+    (field: ModelParamField) => (field.key === 'size' || field.key === 'quality' ? t(field.key) : field.label),
+    [t],
+  )
+  const handleImageParamsChange = useCallback(
+    (nextParams: GenerationNodeParams) => {
+      if (!image) return
+      save({ ...image, params: nextParams })
+    },
+    [image, save],
+  )
   const openViewer = () => {
     if (!media) return
     if (onOpenMedia?.({ items: [toViewerItem(media)], index: 0, source: 'canvas' })) return
@@ -138,16 +153,20 @@ function Inspector({
       <fieldset disabled={busy}>
         <label>{t('prompt')}<textarea value={image.prompt} onChange={e => { save({ ...image, prompt: e.target.value }) }} /></label>
         {!image.prompt.trim() && <small>{t('missing')}</small>}
-        <label>{t('model')}<select value={image.model} onChange={e => { save({ ...image, model: ModelKeySchema.parse(e.target.value), params: {} }) }}>
+        <label>{t('model')}<select value={image.model} onChange={e => {
+          const nextModel = actions.models.find(model => model.key === e.target.value)
+          const nextParams = nextModel ? reconcileModelParams(image.params, imageModelToParamsUi(nextModel)) : {}
+          save({ ...image, model: ModelKeySchema.parse(e.target.value), params: nextParams })
+        }}>
           {actions.models.map(model => <option key={model.key} value={model.key}>{model.displayName}</option>)}</select></label>
-        {spec?.fields.map(field => {
-          const param = image.params[field.key]
-          return <label key={field.key}>{t(field.key)}
-            <select value={typeof param === 'string' ? param : field.initial} onChange={event => {
-              save({ ...image, params: { ...image.params, [field.key]: event.target.value } })
-            }}>{field.options.map(option => <option key={option}>{option}</option>)}</select>
-          </label>
-        })}
+        {specUi && <ModelParamsForm
+          ui={specUi}
+          values={image.params}
+          disabled={busy}
+          t={t}
+          formatLabel={formatImageFieldLabel}
+          onChange={handleImageParamsChange}
+        />}
         <button className={css.run} disabled={!image.prompt.trim() || !actions.validParams(image.model, image.params)}>{t('run')}</button>
       </fieldset>
       {image.mediaView.versions.length > 0 && <label>{t('versions')}

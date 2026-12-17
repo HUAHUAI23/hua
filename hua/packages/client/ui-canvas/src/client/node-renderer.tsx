@@ -1,8 +1,15 @@
 import { createContext, memo, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
+import type { CanvasNode, ModelKey } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
+import type {
+  CanvasFlowActions,
+  GenerationModelOption,
+  ModelParamJsonValue,
+  ModelParamValidationResult,
+} from '../types.ts'
 import type { Card, Mirror } from './mirror.ts'
 import type { ConversationLocateResult, ConversationLocateTarget } from './sync.ts'
 import {
@@ -13,6 +20,7 @@ import {
   type CanvasTranslate,
   type HandleSpec,
   type NodeUiDefinition,
+  type RunStateSyncStatus,
 } from './node-registry.ts'
 import { videoNodeDefinition } from './video-node.tsx'
 import css from './surface.module.css'
@@ -23,12 +31,23 @@ export interface CanvasNodeContextValue {
   registry: NodeUiRegistry
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   t: CanvasTranslate
+  getNode?: ((id: string) => CanvasNode | undefined) | undefined
+  subscribeNode?: ((id: string, listener: () => void) => () => void) | undefined
   getRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
   isHighlighted?: ((id: string) => boolean) | undefined
   subscribeHighlight?: ((id: string, listener: () => void) => () => void) | undefined
   onLocateConversation?: ((target: Omit<ConversationLocateTarget, 'canvasId'>) => Promise<ConversationLocateResult> | ConversationLocateResult) | undefined
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
+  models?: readonly GenerationModelOption[] | undefined
+  flows?: CanvasFlowActions | undefined
+  runStateSync?: RunStateSyncStatus | undefined
+  onRetryRunStateSync?: (() => void) | undefined
+  onRefreshModels?: (() => void) | undefined
+  validateParams?: ((
+    model: ModelKey,
+    params: Readonly<Record<string, ModelParamJsonValue>>,
+  ) => Promise<ModelParamValidationResult> | ModelParamValidationResult) | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -87,15 +106,22 @@ function handleStyle(index: number, total: number): { top: string } | undefined 
  */
 export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selected }: NodeProps<Card>) {
   const ctx = useContext(CanvasNodeContext)
-  const subscribeNode = useCallback(
+  const subscribeMirrorNode = useCallback(
     (listener: () => void) => (ctx ? ctx.mirror.subscribeNode(id, listener) : () => {}),
     [ctx, id],
   )
-  const getNode = useCallback(() => ctx?.mirror.getNode(id), [ctx, id])
+  const subscribeNode = useCallback(
+    (listener: () => void) => (ctx?.subscribeNode ? ctx.subscribeNode(id, listener) : subscribeMirrorNode(listener)),
+    [ctx, id, subscribeMirrorNode],
+  )
+  const getNode = useCallback(
+    () => (ctx?.getNode ? ctx.getNode(id) : ctx?.mirror.getNode(id)),
+    [ctx, id],
+  )
   const node = useSyncExternalStore(subscribeNode, getNode, getNode)
 
   const getAttribution = useCallback(() => ctx?.mirror.getAttribution(id), [ctx, id])
-  const attribution = useSyncExternalStore(subscribeNode, getAttribution, getAttribution)
+  const attribution = useSyncExternalStore(subscribeMirrorNode, getAttribution, getAttribution)
 
   const subscribeHighlight = useCallback(
     (listener: () => void) => (ctx?.subscribeHighlight ? ctx.subscribeHighlight(id, listener) : noopSubscribe()),
@@ -182,9 +208,15 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         selected={selected}
         urlFor={ctx.urlFor}
         t={ctx.t}
+        models={ctx.models}
         runtime={runtime}
+        runStateSync={ctx.runStateSync}
+        onRetryRunStateSync={ctx.onRetryRunStateSync}
+        onRefreshModels={ctx.onRefreshModels}
+        validateParams={ctx.validateParams}
         hasAttributionBadge={Boolean(attribution)}
         {...(ctx.onOpenMedia ? { onOpenMedia: ctx.onOpenMedia } : {})}
+        flows={ctx.flows}
       />
     </div>
   )

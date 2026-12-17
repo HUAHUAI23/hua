@@ -207,6 +207,7 @@ const autoResumeRemoteBuild = fileURLToPath(new URL('./packages/experimental/ses
 const hmrRemoteBuild = fileURLToPath(new URL('./packages/client/hmr/lib/typert.remote-client.js', import.meta.url))
 const connectorsRemoteBuild = fileURLToPath(new URL('./packages/experimental/client-ui-connectors/lib/typert.remote-client.js', import.meta.url))
 const environmentRemoteBuild = fileURLToPath(new URL('./packages/experimental/client-ui-environment/lib/typert.remote-client.js', import.meta.url))
+const uiCanvasRemoteBuild = fileURLToPath(new URL('./hua/packages/client/ui-canvas/lib/typert.remote-client.js', import.meta.url))
 const generatedRemoteAliases = {
   ...existsSync(hmrRemoteBuild) ? {} : {
     '@deepseek-ai/dsh-client-hmr/remote': fileURLToPath(new URL('./packages/client/hmr/tests/generated-remote-stub.ts', import.meta.url)),
@@ -225,6 +226,9 @@ const generatedRemoteAliases = {
   },
   ...existsSync(autoResumeRemoteBuild) ? {} : {
     '@deepseek-ai/dsh-session-auto-resume/remote': fileURLToPath(new URL('./packages/experimental/session-auto-resume/tests/generated-remote-stub.ts', import.meta.url)),
+  },
+  ...existsSync(uiCanvasRemoteBuild) ? {} : {
+    '@hua/ui-canvas/remote': fileURLToPath(new URL('./hua/packages/client/ui-canvas/tests/generated-remote-stub.ts', import.meta.url)),
   },
 }
 const testingAliases = { ...claudeCodeTestingAliases, ...generatedRemoteAliases }

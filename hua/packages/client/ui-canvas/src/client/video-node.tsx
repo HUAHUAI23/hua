@@ -1,7 +1,9 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Position } from '@xyflow/react'
 import { isSettledGenTaskStatus, type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
+import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
+import { evaluateGenerationRunReadiness, type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
 import css from './surface.module.css'
 
@@ -57,15 +59,40 @@ export function summarizePrompt(prompt: string, maxLength = PROMPT_SUMMARY_LIMIT
 
 /** Canvas card for video_generation nodes showing poster, duration, model, prompt summary and Agent badge. */
 export const VideoGenerationCard = memo(function VideoGenerationCard({
+  id,
   node,
   selected,
   urlFor,
   t,
+  models = [],
   runtime,
+  runStateSync = 'ready',
+  onRetryRunStateSync,
+  onRefreshModels,
+  validateParams,
   hasAttributionBadge,
   onOpenMedia,
+  flows,
 }: CanvasNodeUiProps) {
   const [posterFailed, setPosterFailed] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [localRunId, setLocalRunId] = useState<string | undefined>(undefined)
+  const [localCancellingRunId, setLocalCancellingRunId] = useState<string | undefined>(undefined)
+  const [confirmedUnknownKey, setConfirmedUnknownKey] = useState<string | undefined>(undefined)
+  const [actionError, setActionError] = useState<string | undefined>(undefined)
+  const [schemaValidation, setSchemaValidation] = useState<{
+    readonly key: string
+    readonly result: ModelParamValidationResult
+  } | undefined>(undefined)
+  const activeNodeIdRef = useRef<typeof id | undefined>(id)
+  activeNodeIdRef.current = id
+  const runtimeRef = useRef(runtime)
+  runtimeRef.current = runtime
+
+  useEffect(() => () => {
+    activeNodeIdRef.current = undefined
+  }, [])
   const data = node.data.nodeType === 'video_generation' ? node.data : null
   const mediaId = data ? resolveVideoMediaId(data.mediaView) : undefined
   const posterUrl = mediaId ? urlFor(mediaId, 'poster') : undefined
@@ -74,17 +101,206 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     setPosterFailed(false)
   }, [posterUrl])
 
-  if (!data) return null
+  useEffect(() => {
+    setConfirmedUnknownKey(undefined)
+    setSchemaValidation(undefined)
+  }, [id])
+
+  const paramsSignature = useMemo(() => JSON.stringify(data?.params ?? {}), [data?.params])
+  const selectedModelOption = useMemo(
+    () => (data?.model ? models.find(item => item.kind === 'video' && item.key === data.model) : undefined),
+    [data?.model, models],
+  )
+  const schemaValidationKey = selectedModelOption && data ? `${selectedModelOption.key}:${paramsSignature}` : undefined
+
+  useEffect(() => {
+    if (!validateParams || !selectedModelOption || !data || !schemaValidationKey) {
+      setSchemaValidation(undefined)
+      return
+    }
+    let cancelled = false
+    void Promise.resolve(validateParams(selectedModelOption.key, data.params))
+      .then(result => {
+        if (!cancelled) {
+          setSchemaValidation({ key: schemaValidationKey, result })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSchemaValidation(undefined)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [validateParams, selectedModelOption, data, schemaValidationKey])
+
+  const activeSchemaValidation = schemaValidation && schemaValidation.key === schemaValidationKey
+    ? schemaValidation.result
+    : null
+
+  useEffect(() => {
+    if (localRunId) {
+      if (runtime?.runId === localRunId && runtime.status !== undefined && isSettledGenTaskStatus(runtime.status)) {
+        setLocalRunId(undefined)
+      } else if (runtime?.runId && runtime.runId !== localRunId && runtime.status !== undefined && !isSettledGenTaskStatus(runtime.status)) {
+        setLocalRunId(undefined)
+      }
+    }
+    if (localCancellingRunId) {
+      if (runtime?.runId === localCancellingRunId && runtime.status !== undefined && isSettledGenTaskStatus(runtime.status)) {
+        setLocalCancellingRunId(undefined)
+      } else if (runtime?.runId && runtime.runId !== localCancellingRunId && runtime.status !== undefined && !isSettledGenTaskStatus(runtime.status)) {
+        setLocalCancellingRunId(undefined)
+      }
+    }
+  }, [localCancellingRunId, localRunId, runtime?.runId, runtime?.status])
+
+  const readiness = useMemo(
+    () => (data
+      ? evaluateGenerationRunReadiness({
+        kind: 'video',
+        model: data.model,
+        prompt: data.prompt,
+        params: data.params,
+        models,
+        schemaValidation: activeSchemaValidation,
+      })
+      : null),
+    [activeSchemaValidation, data, models],
+  )
+
+  if (!data || !readiness) return null
 
   const durationLabel = formatVideoDuration(data.params, runtime?.durationMs)
   const promptSummary = summarizePrompt(data.prompt)
-  const isError = runtime?.status === 'failed' || Boolean(runtime?.error)
-  const busyStatus = runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status)
-    ? runtime.status
-    : undefined
+  const isError = Boolean(actionError) || runtime?.status === 'failed' || Boolean(runtime?.error) || Boolean(runtime?.errorCode)
+  const runtimeSettled = runtime?.status !== undefined && isSettledGenTaskStatus(runtime.status)
+  const runtimeSupersededLocal = Boolean(
+    localRunId !== undefined
+    && runtime?.runId
+    && runtime.runId !== localRunId
+    && runtime.status !== undefined
+    && !runtimeSettled,
+  )
+  const localRunActive = localRunId !== undefined && !runtimeSupersededLocal && !(
+    runtime !== undefined
+    && runtime.runId === localRunId
+    && runtimeSettled
+  )
+  const activeRunId = localRunActive && runtime?.runId !== localRunId
+    ? localRunId
+    : (runtime?.runId ?? localRunId)
+  const runtimeCancelling = runtime?.cancelling === true && !runtimeSettled
+  const localCancelling = localCancellingRunId !== undefined
+    && localCancellingRunId === activeRunId
+    && !(runtime?.runId === localCancellingRunId && runtimeSettled)
+  const isCancelling = cancelling || runtimeCancelling || localCancelling
+  const busyStatus = isCancelling
+    ? 'cancelling'
+    : submitting || runtime?.submitting
+      ? 'submitting'
+      : runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId)
+        ? runtime.status
+        : localRunActive
+          ? 'running'
+          : undefined
   const state = isError ? 'error' : posterUrl ? 'ready' : 'empty'
   const isAgent = node.createdBy === 'agent'
   const versionCount = data.mediaView.versions.length
+  const runStateReady = runStateSync === 'ready'
+  const unknownRunKey = runtime?.status === 'unknown' ? `${id}:${runtime.runId ?? 'unknown'}` : undefined
+  const isUnknownUnconfirmed = Boolean(
+    !busyStatus && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
+  )
+  const canQuickRun = Boolean(flows) && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
+  const missingConnection = Boolean(flows) && Boolean(readiness.selectedModel) && !readiness.hasConnection
+  const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && !readiness.paramsValid
+
+  const errorMessage = actionError
+    ?? (runtime?.errorCode ? localizeGenerationError(runtime.errorCode, t, true) : runtime?.error)
+    ?? t('videoFailed')
+
+  const handleConfirmUnknown = () => {
+    if (!unknownRunKey) return
+    setActionError(undefined)
+    setConfirmedUnknownKey(unknownRunKey)
+    flows?.confirmUnknown?.({
+      nodeId: id,
+      ...(runtime?.runId !== undefined ? { runId: runtime.runId } : {}),
+    })
+  }
+
+  const handleQuickRun = async () => {
+    if (!flows || !canQuickRun) return
+    const targetId = id
+    const runtimeBeforeSubmit = runtimeRef.current
+    setActionError(undefined)
+    setSubmitting(true)
+    try {
+      if (validateParams && readiness.selectedModel) {
+        const checked = activeSchemaValidation ?? await validateParams(readiness.selectedModel.key, data.params)
+        if (!checked.valid) {
+          if (activeNodeIdRef.current === targetId) {
+            if (schemaValidationKey) {
+              setSchemaValidation({ key: schemaValidationKey, result: checked })
+            }
+            setActionError(t('invalidParams'))
+          }
+          return
+        }
+      }
+      const handle = await flows.run({ nodeId: targetId })
+      if (activeNodeIdRef.current === targetId) {
+        const latest = runtimeRef.current
+        const supersededByLatest = Boolean(
+          latest?.runId
+          && latest.runId !== handle.id
+          && (
+            latest.runId !== runtimeBeforeSubmit?.runId
+            || (latest.status !== undefined && !isSettledGenTaskStatus(latest.status))
+            || (handle.createdAt !== undefined && latest.createdAt !== undefined && handle.createdAt <= latest.createdAt)
+          ),
+        )
+        const alreadySettled = latest?.runId === handle.id
+          && latest.status !== undefined
+          && isSettledGenTaskStatus(latest.status)
+        if (!supersededByLatest && !alreadySettled) {
+          setLocalRunId(handle.id)
+        }
+      }
+    } catch (error) {
+      if (activeNodeIdRef.current === targetId) {
+        setActionError(localizeGenerationError(error, t, true))
+      }
+    } finally {
+      if (activeNodeIdRef.current === targetId) {
+        setSubmitting(false)
+      }
+    }
+  }
+
+  const handleQuickCancel = async () => {
+    if (!flows || !activeRunId || isCancelling) return
+    const targetId = id
+    const runIdToCancel = activeRunId
+    setActionError(undefined)
+    setCancelling(true)
+    try {
+      await flows.cancel(runIdToCancel)
+      if (activeNodeIdRef.current === targetId) {
+        setLocalCancellingRunId(runIdToCancel)
+      }
+    } catch (error) {
+      if (activeNodeIdRef.current === targetId) {
+        setActionError(localizeGenerationError(error, t, true))
+      }
+    } finally {
+      if (activeNodeIdRef.current === targetId) {
+        setCancelling(false)
+      }
+    }
+  }
 
   const posterContent = posterUrl && !posterFailed ? (
     <img
@@ -172,14 +388,111 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
         {promptSummary ?? t('videoPromptEmpty')}
       </p>
 
+      {isUnknownUnconfirmed && (
+        <div className={css.videoError} role="alert" data-testid="video-card-unknown-warning">
+          {t('unknownRetryWarning')}
+        </div>
+      )}
       {isError && (
         <div className={css.videoError} role="alert">
-          {runtime?.error || t('videoFailed')}
+          {errorMessage}
+        </div>
+      )}
+      {!isError && !busyStatus && missingConnection && (
+        <div className={css.videoError} role="alert" data-testid="video-card-no-connection">
+          {t('noConnection')}
+        </div>
+      )}
+      {!isError && !busyStatus && missingConnection && onRefreshModels && (
+        <button
+          type="button"
+          className={css.videoCancelButton}
+          data-testid="video-card-recheck-connection"
+          onClick={event => {
+            event.stopPropagation()
+            onRefreshModels()
+          }}
+        >
+          {t('recheckConnection')}
+        </button>
+      )}
+      {runStateSync === 'syncing' && !busyStatus && (
+        <div className={css.videoStatus} role="status" data-testid="video-card-run-state-syncing">
+          {t('syncingRunState')}
+        </div>
+      )}
+      {runStateSync === 'failed' && (
+        <div className={css.videoError} role="alert" data-testid="video-card-run-state-sync-failed">
+          <span>{t('runStateSyncFailed')}</span>
+          {onRetryRunStateSync && (
+            <button
+              type="button"
+              className={css.videoCancelButton}
+              data-testid="video-card-retry-run-state-sync"
+              onClick={event => {
+                event.stopPropagation()
+                onRetryRunStateSync()
+              }}
+            >
+              {t('retrySync')}
+            </button>
+          )}
+        </div>
+      )}
+      {!isError && !busyStatus && invalidParams && (
+        <div className={css.videoError} role="alert" data-testid="video-card-invalid-params">
+          {t('invalidParams')}
         </div>
       )}
       {!isError && busyStatus && (
         <div className={css.videoStatus} role="status">
           {t(busyStatus)}
+        </div>
+      )}
+      {flows && (
+        <div className={css.videoFooter}>
+          {busyStatus ? (
+            <button
+              type="button"
+              className={css.videoCancelButton}
+              data-testid="video-card-cancel-button"
+              disabled={!activeRunId || isCancelling}
+              onClick={event => {
+                event.stopPropagation()
+                void handleQuickCancel()
+              }}
+            >
+              {t('cancel')}
+            </button>
+          ) : (
+            <>
+              {isUnknownUnconfirmed && (
+                <button
+                  type="button"
+                  className={css.videoCancelButton}
+                  data-testid="video-card-confirm-unknown-button"
+                  onClick={event => {
+                    event.stopPropagation()
+                    handleConfirmUnknown()
+                  }}
+                >
+                  {t('confirmUnknownRetry')}
+                </button>
+              )}
+              <button
+                type="button"
+                className={css.videoRunButton}
+                data-testid="video-card-run-button"
+                disabled={!canQuickRun}
+                onClick={event => {
+                  event.stopPropagation()
+                  void handleQuickRun()
+                }}
+              >
+                {t('run')}
+              </button>
+            </>
+          )}
         </div>
       )}
     </article>
@@ -199,6 +512,7 @@ const VIDEO_HANDLES: HandleSpec[] = [
 export const videoNodeDefinition: NodeUiDefinition = {
   type: 'video_generation',
   render: VideoGenerationCard,
+  inspector: GenerationNodeInspector,
   defaultSize: { w: 300, h: 268 },
   handles: () => VIDEO_HANDLES,
 }

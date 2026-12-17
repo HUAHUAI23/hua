@@ -7,6 +7,7 @@
   },
   "include": [
     "src/index.ts",
+    "src/model-params.ts",
     "src/types.ts"
   ],
   "references": [
@@ -14,10 +15,19 @@
       "path": "../../../../vendor/cordis"
     },
     {
+      "path": "../../../../packages/util/brand"
+    },
+    {
       "path": "../../../../packages/typert/protocol/tsconfig.json"
     },
     {
       "path": "../../canvas/canvas"
+    },
+    {
+      "path": "../../canvas/flows"
+    },
+    {
+      "path": "../../connections/connections"
     },
     {
       "path": "../../foundation/ids"

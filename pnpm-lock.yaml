@@ -2285,6 +2285,9 @@ importers:
 
   hua/packages/client/ui-canvas:
     dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../../../packages/util/brand
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
@@ -2294,9 +2297,15 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../canvas/flows
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
@@ -2337,6 +2346,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout

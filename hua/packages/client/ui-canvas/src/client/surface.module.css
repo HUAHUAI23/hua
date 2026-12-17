@@ -132,7 +132,29 @@
   background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 12%, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-brand-text, var(--dsw-alias-button-primary-fill));
 }
+.videoFooter { display: flex; flex-shrink: 0; justify-content: flex-end; gap: 6px; padding-top: 2px; }
+.videoRunButton, .videoCancelButton { font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; border: 0; cursor: pointer; }
+.videoRunButton { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-button-primary-fill); }
+.videoCancelButton { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-l2); border: 1px solid var(--dsw-alias-border-l3); }
 .controls, .entry, .notice { display: flex; position: absolute; align-items: center; gap: 6px; padding: 6px; }
+.surfaceInspector { position: absolute; top: 64px; right: 12px; bottom: 12px; width: min(320px, 42%); z-index: 6; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: 0 6px 20px #0002; overflow: hidden; display: flex; flex-direction: column; }
+.surfaceInspector .inspector { border-inline-start: 0; height: 100%; box-sizing: border-box; }
+.inspectorHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.paramsForm { display: flex; flex-direction: column; gap: 10px; }
+.paramSection { display: flex; flex-direction: column; gap: 10px; }
+.paramField { display: grid; gap: 5px; margin-block: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.checkboxField { display: flex; align-items: center; gap: 8px; margin-block: 0; font-size: 12px; color: var(--dsw-alias-label-primary); cursor: pointer; }
+.checkboxField input[type="checkbox"] { width: auto; padding: 0; margin: 0; }
+.sliderHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sliderHeader output { font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary); font-weight: 600; }
+.advancedParams { border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; padding: 8px 10px; margin-block: 4px; }
+.advancedParams summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); list-style: none; }
+.advancedParams[open] summary { margin-bottom: 10px; }
+.inspectorHint { display: block; font-size: 12px; color: var(--dsw-alias-label-caption); margin-top: 4px; }
+.inspectorAlert { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
+.inspectorStatus { margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-l2); }
+.inspectorActions { display: flex; gap: 8px; margin-top: 12px; }
+.inspector .cancelButton { padding: 10px; width: 100%; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-l2); border: 1px solid var(--dsw-alias-border-l3); font-weight: 600; cursor: pointer; }
 .controls { bottom: 12px; left: 12px; }
 .entry { top: 12px; right: 12px; max-width: calc(100% - 40px); }
 .notice { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 14px; }

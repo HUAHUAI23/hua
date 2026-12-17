@@ -1,0 +1,811 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
+import { newNodeId } from '@hua/ids'
+import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
+import { GenerationNodeInspector, localizeGenerationError } from '../src/client/generation-inspector.tsx'
+import { ModelParamsForm } from '../src/client/model-params-form.tsx'
+import {
+  collectValidatedModelParams,
+  imageModelToParamsUi,
+  reconcileModelParams,
+  resolveEffectiveParamFields,
+  validateModelParams,
+} from '../src/client/model-params.ts'
+import { defaultMediaUrlFor } from '../src/client/node-registry.ts'
+import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
+import { VideoGenerationCard, videoNodeDefinition } from '../src/client/video-node.tsx'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const translate = (key: string): string => key
+
+const seedance20Model: GenerationModelOption = {
+  key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-260128'),
+  kind: 'video',
+  displayName: 'Seedance 2.0',
+  hasConnection: true,
+  ui: {
+    defaults: {
+      durationSeconds: 5,
+      ratio: '16:9',
+      resolution: '720p',
+      generateAudio: true,
+      returnLastFrame: false,
+      webSearch: false,
+    },
+    fields: [
+      { key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', defaultValue: 5, min: 4, max: 15, step: 1 },
+      {
+        key: 'ratio',
+        label: 'Ratio',
+        kind: 'select',
+        section: 'basic',
+        defaultValue: '16:9',
+        options: [
+          { label: '16:9', value: '16:9' },
+          { label: '9:16', value: '9:16' },
+          { label: '1:1', value: '1:1' },
+        ],
+      },
+      {
+        key: 'resolution',
+        label: 'Resolution',
+        kind: 'select',
+        section: 'basic',
+        defaultValue: '720p',
+        options: [
+          { label: '480p', value: '480p' },
+          { label: '720p', value: '720p' },
+          { label: '1080p', value: '1080p' },
+        ],
+      },
+      { key: 'generateAudio', label: 'Generate audio', kind: 'boolean', section: 'advanced', defaultValue: true },
+      { key: 'returnLastFrame', label: 'Return last frame', kind: 'boolean', section: 'advanced', defaultValue: false },
+      { key: 'webSearch', label: 'Web search', kind: 'boolean', section: 'advanced', defaultValue: false },
+    ],
+  },
+}
+
+const seedance15ProModel: GenerationModelOption = {
+  key: ModelKeySchema.parse('video/volcengine/doubao-seedance-1-5-pro-251215'),
+  kind: 'video',
+  displayName: 'Seedance 1.5 Pro',
+  hasConnection: true,
+  ui: {
+    defaults: {
+      durationSeconds: 5,
+      ratio: '16:9',
+      resolution: '720p',
+      generateAudio: true,
+      cameraFixed: false,
+      serviceTier: 'default',
+    },
+    fields: [
+      { key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', defaultValue: 5, min: 4, max: 12, step: 1 },
+      {
+        key: 'ratio',
+        label: 'Ratio',
+        kind: 'select',
+        section: 'basic',
+        defaultValue: '16:9',
+        options: [
+          { label: '16:9', value: '16:9' },
+          { label: '9:16', value: '9:16' },
+        ],
+      },
+      {
+        key: 'resolution',
+        label: 'Resolution',
+        kind: 'select',
+        section: 'basic',
+        defaultValue: '720p',
+        options: [
+          { label: '480p', value: '480p' },
+          { label: '720p', value: '720p' },
+        ],
+      },
+      { key: 'generateAudio', label: 'Generate audio', kind: 'boolean', section: 'advanced', defaultValue: true },
+      { key: 'cameraFixed', label: 'Camera fixed', kind: 'boolean', section: 'advanced', defaultValue: false },
+      {
+        key: 'serviceTier',
+        label: 'Service tier',
+        kind: 'select',
+        section: 'advanced',
+        defaultValue: 'default',
+        options: [
+          { label: 'default', value: 'default' },
+          { label: 'flex', value: 'flex' },
+        ],
+      },
+    ],
+  },
+}
+
+const seedreamImageModel: GenerationModelOption = {
+  key: ModelKeySchema.parse('image/volcengine/doubao-seedream-5-0-pro-260628'),
+  kind: 'image',
+  displayName: 'Seedream 5.0 Pro',
+  hasConnection: true,
+  ui: {
+    defaults: { size: '1024x1024', guidanceScale: 7.5, watermark: false },
+    fields: [
+      {
+        key: 'size',
+        label: 'Size',
+        kind: 'select',
+        section: 'basic',
+        defaultValue: '1024x1024',
+        options: [
+          { label: '1K · 1:1', value: '1024x1024' },
+          { label: '2K · 16:9', value: '2816x1584' },
+        ],
+      },
+      { key: 'guidanceScale', label: 'Guidance', kind: 'slider', section: 'advanced', defaultValue: 7.5, min: 1, max: 20, step: 0.5 },
+      { key: 'watermark', label: 'Watermark', kind: 'boolean', section: 'advanced', defaultValue: false },
+    ],
+  },
+}
+
+function makeVideoNode(overrides: {
+  title?: string
+  prompt?: string
+  model?: string
+  params?: Record<string, string | number | boolean>
+} = {}): CanvasNode {
+  return {
+    id: newNodeId(),
+    createdBy: 'person',
+    frame: { position: { x: 0, y: 0 }, size: { width: 300, height: 268 } },
+    data: {
+      nodeType: 'video_generation',
+      title: overrides.title ?? 'City rain shot',
+      prompt: overrides.prompt ?? '',
+      ...(overrides.model ? { model: ModelKeySchema.parse(overrides.model) } : {}),
+      params: overrides.params ?? {},
+      mediaSlots: {},
+      mediaView: { versions: [] },
+    },
+  }
+}
+
+function makeImageNode(overrides: {
+  title?: string
+  prompt?: string
+  model?: string
+  params?: Record<string, string | number | boolean>
+} = {}): CanvasNode {
+  return {
+    id: newNodeId(),
+    createdBy: 'person',
+    frame: { position: { x: 0, y: 0 }, size: { width: 280, height: 240 } },
+    data: {
+      nodeType: 'image_generation',
+      title: overrides.title ?? 'Poster keyframe',
+      prompt: overrides.prompt ?? 'Morning mist over alpine lake',
+      ...(overrides.model ? { model: ModelKeySchema.parse(overrides.model) } : {}),
+      params: overrides.params ?? {},
+      mediaSlots: {},
+      mediaView: { versions: [] },
+    },
+  }
+}
+
+describe('ModelParamsForm', () => {
+  it('renders select, number, integer, slider, boolean and text fields split into basic and advanced sections', () => {
+    const ui: ModelParamsUi = {
+      defaults: {
+        ratio: '16:9',
+        durationSeconds: 5,
+        fps: 24,
+        motionStrength: 0.7,
+        generateAudio: true,
+        negativePrompt: '',
+      },
+      fields: [
+        {
+          key: 'ratio',
+          label: 'Aspect ratio',
+          kind: 'select',
+          section: 'basic',
+          defaultValue: '16:9',
+          options: [
+            { label: '16:9', value: '16:9' },
+            { label: '9:16', value: '9:16' },
+          ],
+        },
+        { key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', defaultValue: 5, min: 4, max: 15, step: 1 },
+        { key: 'fps', label: 'Frame rate', kind: 'number', section: 'basic', defaultValue: 24, min: 12, max: 60, step: 0.5 },
+        { key: 'motionStrength', label: 'Motion', kind: 'slider', section: 'advanced', defaultValue: 0.7, min: 0, max: 1, step: 0.1 },
+        { key: 'generateAudio', label: 'Generate audio', kind: 'boolean', section: 'advanced', defaultValue: true },
+        { key: 'negativePrompt', label: 'Negative prompt', kind: 'text', section: 'advanced', defaultValue: '' },
+      ],
+    }
+
+    const onChange = vi.fn()
+    const { container } = render(
+      <ModelParamsForm ui={ui} values={{}} t={translate} onChange={onChange} />,
+    )
+
+    const basicSection = container.querySelector('[data-param-section="basic"]') as HTMLElement
+    const advancedSection = container.querySelector('details[data-param-section="advanced"]') as HTMLDetailsElement
+    expect(basicSection).toBeTruthy()
+    expect(advancedSection).toBeTruthy()
+    expect(advancedSection.open).toBe(false)
+
+    fireEvent.change(within(basicSection).getByLabelText('Aspect ratio'), { target: { value: '9:16' } })
+    expect(onChange).toHaveBeenLastCalledWith({ ratio: '9:16' })
+
+    fireEvent.change(within(basicSection).getByLabelText('Duration'), { target: { value: '9.8' } })
+    expect(onChange).toHaveBeenLastCalledWith({ durationSeconds: 9 })
+
+    fireEvent.change(within(basicSection).getByLabelText('Frame rate'), { target: { value: '29.5' } })
+    expect(onChange).toHaveBeenLastCalledWith({ fps: 29.5 })
+
+    fireEvent.change(within(basicSection).getByLabelText('Frame rate'), { target: { value: '' } })
+    expect(onChange).toHaveBeenLastCalledWith({})
+
+    const slider = within(advancedSection).getByRole('slider')
+    expect(screen.getByTestId('param-slider-value-motionStrength').textContent).toBe('0.7')
+    fireEvent.change(slider, { target: { value: '0.4' } })
+    expect(onChange).toHaveBeenLastCalledWith({ motionStrength: 0.4 })
+
+    const checkbox = within(advancedSection).getByRole('checkbox', { name: 'Generate audio' })
+    expect((checkbox as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(checkbox)
+    expect(onChange).toHaveBeenLastCalledWith({ generateAudio: false })
+
+    const textInput = within(advancedSection).getByLabelText('Negative prompt')
+    fireEvent.change(textInput, { target: { value: 'blurry, lowres' } })
+    expect(onChange).toHaveBeenLastCalledWith({ negativePrompt: 'blurry, lowres' })
+  })
+
+  it('reconciles compatible params and resets incompatible or removed fields when switching models', () => {
+    const previous = {
+      durationSeconds: 15,
+      ratio: '9:16',
+      resolution: '1080p',
+      generateAudio: false,
+      webSearch: true,
+      obsoleteFlag: 'keep-out',
+    }
+    const reconciled = reconcileModelParams(previous, seedance15ProModel.ui)
+    expect(reconciled).toEqual({
+      durationSeconds: 5,
+      ratio: '9:16',
+      resolution: '720p',
+      generateAudio: false,
+      cameraFixed: false,
+      serviceTier: 'default',
+    })
+
+    const keptDuration = reconcileModelParams({ durationSeconds: 8, ratio: '9:16' }, seedance15ProModel.ui)
+    expect(keptDuration.durationSeconds).toBe(8)
+    expect(keptDuration.ratio).toBe('9:16')
+
+    expect(validateModelParams({ durationSeconds: 99, ratio: '16:9', resolution: '720p' }, seedance15ProModel.ui)).toEqual({
+      valid: false,
+      missingKeys: [],
+      invalidKeys: ['durationSeconds'],
+    })
+
+    const legacyUi = imageModelToParamsUi({
+      key: ModelKeySchema.parse('image/openai/gpt-image-1'),
+      displayName: 'GPT image 1',
+      fields: [{ key: 'size', options: ['1024x1024', '1536x1024'], initial: '1024x1024' }],
+    })
+    expect(legacyUi.defaults).toEqual({ size: '1024x1024' })
+    expect(legacyUi.fields[0]?.kind).toBe('select')
+  })
+
+  it('validates, reconciles and converts numeric select options and step-aligned integers', () => {
+    const seedanceMiniUi: ModelParamsUi = {
+      defaults: { durationSeconds: 5, ratio: '16:9', resolution: '720p' },
+      fields: [
+        {
+          key: 'durationSeconds',
+          label: 'Duration',
+          kind: 'select',
+          section: 'basic',
+          defaultValue: 5,
+          options: [
+            { label: 'Auto', value: '-1' },
+            { label: '4s', value: '4' },
+            { label: '5s', value: '5' },
+            { label: '6s', value: '6' },
+            { label: '15s', value: '15' },
+          ],
+        },
+        {
+          key: 'ratio',
+          label: 'Ratio',
+          kind: 'select',
+          section: 'basic',
+          defaultValue: '16:9',
+          options: [
+            { label: '16:9', value: '16:9' },
+            { label: '9:16', value: '9:16' },
+          ],
+        },
+        {
+          key: 'resolution',
+          label: 'Resolution',
+          kind: 'select',
+          section: 'basic',
+          defaultValue: '720p',
+          options: [
+            { label: '480p', value: '480p' },
+            { label: '720p', value: '720p' },
+          ],
+        },
+      ],
+    }
+    const veoStepUi: ModelParamsUi = {
+      defaults: { durationSeconds: 8, aspectRatio: '16:9', resolution: '720p' },
+      fields: [
+        { key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', min: 4, max: 8, step: 2 },
+        {
+          key: 'resolution',
+          label: 'Resolution',
+          kind: 'select',
+          section: 'basic',
+          defaultValue: '720p',
+          options: [
+            { label: '720p', value: '720p' },
+            { label: '1080p', value: '1080p' },
+          ],
+        },
+      ],
+    }
+
+    expect(validateModelParams({}, seedanceMiniUi)).toEqual({ valid: true, missingKeys: [], invalidKeys: [] })
+    expect(validateModelParams({ durationSeconds: -1 }, seedanceMiniUi)).toEqual({ valid: true, missingKeys: [], invalidKeys: [] })
+    expect(validateModelParams({ durationSeconds: '6' }, seedanceMiniUi).invalidKeys).toContain('durationSeconds')
+
+    // Selecting "6" in ModelParamsForm must emit numeric 6.
+    const onChange = vi.fn()
+    render(<ModelParamsForm ui={seedanceMiniUi} values={{}} t={translate} onChange={onChange} />)
+    const durationSelect = screen.getByLabelText('Duration') as HTMLSelectElement
+    expect(durationSelect.value).toBe('5')
+    fireEvent.change(durationSelect, { target: { value: '6' } })
+    expect(onChange).toHaveBeenCalledWith({ durationSeconds: 6 })
+    expect(typeof (onChange.mock.calls[0]?.[0] as Record<string, unknown>).durationSeconds).toBe('number')
+
+    // Step-aligned integer field (min=4, max=8, step=2): 5s is rejected and reset to 8s, 6s is kept.
+    expect(validateModelParams({ durationSeconds: 5, resolution: '720p' }, veoStepUi)).toEqual({
+      valid: false,
+      missingKeys: [],
+      invalidKeys: ['durationSeconds'],
+    })
+    expect(reconcileModelParams({ durationSeconds: 5, resolution: '720p' }, veoStepUi).durationSeconds).toBe(8)
+    expect(reconcileModelParams({ durationSeconds: 6, resolution: '720p' }, veoStepUi).durationSeconds).toBe(6)
+  })
+})
+
+describe('GenerationNodeInspector & video run/cancel', () => {
+  it('wires videoNodeDefinition.inspector, switches models with param reconciliation, and reuses for image_generation', () => {
+    expect(videoNodeDefinition.inspector).toBe(GenerationNodeInspector)
+
+    const onChangeNode = vi.fn()
+    const videoNode = makeVideoNode({
+      prompt: 'Drone shot across neon skyline',
+      model: seedance20Model.key,
+      params: { durationSeconds: 15, ratio: '9:16', resolution: '1080p', webSearch: true },
+    })
+
+    render(
+      <GenerationNodeInspector
+        id={videoNode.id}
+        node={videoNode}
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model, seedance15ProModel, seedreamImageModel]}
+        onChangeNode={onChangeNode}
+      />,
+    )
+
+    const modelSelect = screen.getByLabelText('model') as HTMLSelectElement
+    expect([...modelSelect.options].map(option => option.text)).toEqual(['Seedance 2.0', 'Seedance 1.5 Pro'])
+
+    fireEvent.change(modelSelect, { target: { value: seedance15ProModel.key } })
+    expect(onChangeNode).toHaveBeenCalledWith(expect.objectContaining({
+      nodeType: 'video_generation',
+      model: seedance15ProModel.key,
+      params: {
+        durationSeconds: 5,
+        ratio: '9:16',
+        resolution: '720p',
+        generateAudio: true,
+        cameraFixed: false,
+        serviceTier: 'default',
+      },
+    }))
+
+    cleanup()
+
+    const imageNode = makeImageNode({ model: seedreamImageModel.key })
+    render(
+      <GenerationNodeInspector
+        id={imageNode.id}
+        node={imageNode}
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model, seedreamImageModel]}
+        onChangeNode={onChangeNode}
+      />,
+    )
+
+    const imageModelSelect = screen.getByLabelText('model') as HTMLSelectElement
+    expect([...imageModelSelect.options].map(option => option.text)).toEqual(['Seedream 5.0 Pro'])
+    expect(screen.getByLabelText('Size')).toBeTruthy()
+    expect(screen.getByTestId('param-slider-value-guidanceScale').textContent).toBe('7.5')
+  })
+
+  it('calls ctx.flows.run({ nodeId }) and cancel(runId), stays busy after acceptance, and displays localized hints', async () => {
+    const run = vi.fn(async () => ({ id: 'run-video-1' }))
+    const cancel = vi.fn(async () => {})
+    const flows: CanvasFlowActions = { run, cancel }
+
+    const emptyPromptNode = makeVideoNode({ model: seedance20Model.key, prompt: '' })
+    const { rerender } = render(
+      <GenerationNodeInspector
+        id={emptyPromptNode.id}
+        node={emptyPromptNode}
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model]}
+        flows={flows}
+      />,
+    )
+    expect(screen.getByTestId('inspector-missing-prompt').textContent).toBe('missing')
+    expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
+
+    const noConnModel: GenerationModelOption = { ...seedance20Model, hasConnection: false }
+    const readyNode = makeVideoNode({
+      model: seedance20Model.key,
+      prompt: 'Slow pan across sunlit bamboo forest',
+      params: { durationSeconds: 6, ratio: '16:9', resolution: '720p' },
+    })
+    rerender(
+      <GenerationNodeInspector
+        id={readyNode.id}
+        node={readyNode}
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[noConnModel]}
+        flows={flows}
+      />,
+    )
+    expect(screen.getByTestId('inspector-no-connection').textContent).toBe('noConnection')
+    expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
+
+    rerender(
+      <GenerationNodeInspector
+        id={readyNode.id}
+        node={readyNode}
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model]}
+        flows={flows}
+      />,
+    )
+    const runButton = screen.getByTestId<HTMLButtonElement>('node-run-button')
+    expect(runButton.disabled).toBe(false)
+    fireEvent.click(runButton)
+    await waitFor(() => {
+      expect(run).toHaveBeenCalledWith({ nodeId: readyNode.id })
+    })
+
+    // Without injecting runtime via rerender, accepted run must stay busy and expose Cancel to prevent double submit.
+    await waitFor(() => {
+      expect(screen.getByTestId('inspector-status').textContent).toBe('running')
+      expect(screen.queryByTestId('node-run-button')).toBeNull()
+      expect(screen.getByTestId<HTMLButtonElement>('node-cancel-button').disabled).toBe(false)
+    })
+    fireEvent.click(screen.getByTestId('node-cancel-button'))
+    await waitFor(() => {
+      expect(cancel).toHaveBeenCalledWith('run-video-1')
+    })
+    // Until a settled runtime arrives, Cancel stays disabled and Run does not reappear.
+    await waitFor(() => {
+      expect(screen.getByTestId('inspector-status').textContent).toBe('cancelling')
+      expect(screen.queryByTestId('node-run-button')).toBeNull()
+      expect(screen.getByTestId<HTMLButtonElement>('node-cancel-button').disabled).toBe(true)
+    })
+
+    rerender(
+      <GenerationNodeInspector
+        id={readyNode.id}
+        node={readyNode}
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model]}
+        runtime={{ runId: 'run-video-1', status: 'cancelled' }}
+        flows={flows}
+      />,
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-button')).toBeTruthy()
+    })
+
+    const failingRun = vi.fn(async () => {
+      const error = Object.assign(new Error('missing connection'), { code: 'HUA_GEN_CONNECTION_MISSING' })
+      throw error
+    })
+    const failingFlows: CanvasFlowActions = {
+      run: failingRun,
+      cancel: vi.fn(async () => {}),
+    }
+    rerender(
+      <GenerationNodeInspector
+        id={readyNode.id}
+        node={readyNode}
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model]}
+        flows={failingFlows}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('node-run-button'))
+    await waitFor(() => {
+      expect(screen.getByTestId('inspector-error').textContent).toBe('noConnection')
+    })
+
+    expect(localizeGenerationError('HUA_GEN_INVALID_CONFIG', translate, true)).toBe('invalidParams')
+    expect(localizeGenerationError('HUA_GEN_MODEL_NOT_FOUND', translate, true)).toBe('missingModel')
+  })
+
+  it('enforces shared model/connection/param validation and supports quick Run and Cancel on VideoGenerationCard', async () => {
+    const run = vi.fn(async () => ({ id: 'run-card-42' }))
+    const cancel = vi.fn(async () => {})
+    const flows: CanvasFlowActions = { run, cancel }
+    const node = makeVideoNode({
+      model: seedance20Model.key,
+      prompt: 'Ocean waves breaking at golden hour',
+      params: { durationSeconds: 5 },
+    })
+
+    const noConnModel: GenerationModelOption = { ...seedance20Model, hasConnection: false }
+    const { rerender } = render(
+      <VideoGenerationCard
+        id={node.id}
+        node={node}
+        selected
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[noConnModel]}
+        flows={flows}
+      />,
+    )
+    expect(screen.getByTestId('video-card-no-connection').textContent).toBe('noConnection')
+    expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
+    fireEvent.click(screen.getByTestId('video-card-run-button'))
+    expect(run).not.toHaveBeenCalled()
+
+    const invalidNode = makeVideoNode({
+      model: seedance20Model.key,
+      prompt: 'Ocean waves breaking at golden hour',
+      params: { durationSeconds: 99 },
+    })
+    rerender(
+      <VideoGenerationCard
+        id={invalidNode.id}
+        node={invalidNode}
+        selected
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model]}
+        flows={flows}
+      />,
+    )
+    expect(screen.getByTestId('video-card-invalid-params').textContent).toBe('invalidParams')
+    expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
+    fireEvent.click(screen.getByTestId('video-card-run-button'))
+    expect(run).not.toHaveBeenCalled()
+
+    rerender(
+      <VideoGenerationCard
+        id={node.id}
+        node={node}
+        selected
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model]}
+        flows={flows}
+      />,
+    )
+
+    fireEvent.click(screen.getByTestId('video-card-run-button'))
+    await waitFor(() => {
+      expect(run).toHaveBeenCalledWith({ nodeId: node.id })
+    })
+
+    // Must stay busy and show Cancel before any external runtime update arrives.
+    await waitFor(() => {
+      expect(screen.queryByTestId('video-card-run-button')).toBeNull()
+      expect(screen.getByTestId<HTMLButtonElement>('video-card-cancel-button').disabled).toBe(false)
+    })
+
+    fireEvent.click(screen.getByTestId('video-card-cancel-button'))
+    await waitFor(() => {
+      expect(cancel).toHaveBeenCalledWith('run-card-42')
+    })
+    await waitFor(() => {
+      expect(screen.queryByTestId('video-card-run-button')).toBeNull()
+      expect(screen.getByTestId<HTMLButtonElement>('video-card-cancel-button').disabled).toBe(true)
+    })
+
+    rerender(
+      <VideoGenerationCard
+        id={node.id}
+        node={node}
+        selected
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        models={[seedance20Model]}
+        runtime={{ runId: 'run-card-42', status: 'cancelled' }}
+        flows={flows}
+      />,
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('video-card-run-button')).toBeTruthy()
+    })
+  })
+
+  it('recognizes ui.frame across Veo 3.1/Fast switching, Imagen 4 submission, and deduplicates Seedance controls', () => {
+    const veo31Ui: ModelParamsUi = {
+      defaults: { aspectRatio: '16:9', durationSeconds: 8, resolution: '720p' },
+      frame: {
+        ratioKey: 'aspectRatio',
+        ratios: [{ label: '16:9', value: '16:9' }, { label: '9:16', value: '9:16' }],
+        resolutionKey: 'resolution',
+        resolutions: [{ label: '720p', value: '720p' }, { label: '1080p', value: '1080p' }, { label: '4k', value: '4k' }],
+      },
+      fields: [
+        { key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', min: 4, max: 8, step: 2 },
+      ],
+    }
+    const veo31FastUi: ModelParamsUi = { ...veo31Ui }
+    const imagen4Ui: ModelParamsUi = {
+      defaults: { aspectRatio: '1:1', imageSize: '1K', count: 1, personGeneration: 'allow_adult' },
+      frame: {
+        ratioKey: 'aspectRatio',
+        ratios: ['1:1', '3:4', '4:3', '9:16', '16:9'].map(value => ({ label: value, value })),
+        resolutionKey: 'imageSize',
+        resolutions: [{ label: '1K', value: '1K' }, { label: '2K', value: '2K' }],
+      },
+      fields: [
+        { key: 'count', label: 'Count', kind: 'integer', section: 'basic', min: 1, max: 4, step: 1, defaultValue: 1 },
+      ],
+    }
+    const seedanceWithFrameUi: ModelParamsUi = {
+      ...seedance20Model.ui,
+      frame: {
+        ratioKey: 'ratio',
+        ratios: [{ label: '16:9', value: '16:9' }, { label: '9:16', value: '9:16' }],
+        resolutionKey: 'resolution',
+        resolutions: [{ label: '720p', value: '720p' }, { label: '1080p', value: '1080p' }],
+      },
+    }
+
+    const veoInput = { aspectRatio: '9:16', resolution: '4k', durationSeconds: 8 }
+
+    // Switching Veo 3.1 -> Veo 3.1 Fast preserves both aspectRatio and resolution declared in ui.frame.
+    const switched = reconcileModelParams(veoInput, veo31FastUi)
+    expect(switched).toEqual(veoInput)
+    expect(validateModelParams(switched, veo31FastUi).valid).toBe(true)
+
+    // ModelParamsForm renders frame selectors for Veo 3.1.
+    const onChange = vi.fn()
+    const { container, rerender } = render(
+      <ModelParamsForm
+        ui={veo31Ui}
+        values={veoInput}
+        t={translate}
+        onChange={onChange}
+      />,
+    )
+    expect(container.querySelectorAll('[data-param-key="aspectRatio"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-param-key="resolution"]')).toHaveLength(1)
+    expect(container.querySelector<HTMLSelectElement>('[data-param-key="aspectRatio"] select')?.value).toBe('9:16')
+    expect(container.querySelector<HTMLSelectElement>('[data-param-key="resolution"] select')?.value).toBe('4k')
+
+    // Seedance declares ratio & resolution in both ui.fields and ui.frame -> must deduplicate.
+    const seedanceFields = resolveEffectiveParamFields(seedanceWithFrameUi)
+    expect(seedanceFields.filter(field => field.key === 'ratio')).toHaveLength(1)
+    expect(seedanceFields.filter(field => field.key === 'resolution')).toHaveLength(1)
+    rerender(
+      <ModelParamsForm
+        ui={seedanceWithFrameUi}
+        values={{ durationSeconds: 5, ratio: '16:9', resolution: '720p' }}
+        t={translate}
+        onChange={onChange}
+      />,
+    )
+    expect(container.querySelectorAll('[data-param-key="ratio"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-param-key="resolution"]')).toHaveLength(1)
+
+    // Imagen 4 frame params (imageSize & aspectRatio) are preserved by collectValidatedModelParams.
+    const imagenInput = { aspectRatio: '16:9', imageSize: '2K', count: 2 }
+    const collected = collectValidatedModelParams(imagenInput, imagen4Ui)
+    expect(collected).toEqual(imagenInput)
+  })
+
+  it('obeys FLW start order when a late run A receipt resolves after run B is already running', async () => {
+    const nodeId = newNodeId()
+    const store = createNodeRuntimeStore()
+    let clock = 1_000
+    let seq = 0
+    const runStatus = new Map<string, { nodeId: typeof nodeId; status: 'running' | 'cancelled'; createdAt: number; updatedAt: number }>()
+    const latestRunByNode = new Map<string, string>()
+
+    const startFlowRun = (targetNodeId: typeof nodeId) => {
+      const id = `run-${++seq}`
+      const now = ++clock
+      runStatus.set(id, { nodeId: targetNodeId, status: 'running', createdAt: now, updatedAt: now })
+      latestRunByNode.set(targetNodeId, id)
+      store.setRemote(
+        targetNodeId,
+        { runId: id, status: 'running', createdAt: now, updatedAt: now },
+        { source: 'live', syncEpoch: 1 },
+      )
+      return { id, createdAt: now }
+    }
+
+    const cancelFlowRun = (runId: string) => {
+      const entry = runStatus.get(runId)
+      if (!entry) return
+      const now = ++clock
+      entry.status = 'cancelled'
+      entry.updatedAt = now
+      store.setRemote(
+        entry.nodeId,
+        { runId, status: 'cancelled', createdAt: entry.createdAt, updatedAt: now },
+        { source: 'live', syncEpoch: 1 },
+      )
+    }
+
+    let resolveRunA: ((handle: CanvasFlowRunHandle) => void) | undefined
+    let runAId: string | undefined
+    const cancelled: string[] = []
+    const wrapped = store.wrapFlows({
+      run: ({ nodeId: targetNodeId }) => {
+        const runA = startFlowRun(targetNodeId)
+        runAId = runA.id
+        return new Promise<CanvasFlowRunHandle>(resolve => {
+          resolveRunA = resolve
+        })
+      },
+      cancel: async runId => {
+        cancelled.push(runId)
+        cancelFlowRun(runId)
+      },
+    })
+
+    const pendingA = wrapped.run({ nodeId })
+    expect(runAId).toBeDefined()
+
+    // Newer run B starts on the same node before A's receipt returns.
+    const runB = startFlowRun(nodeId)
+    expect(latestRunByNode.get(nodeId)).toBe(runB.id)
+
+    // Late receipt for A resolves (even without createdAt, A was already superseded by B).
+    resolveRunA?.({ id: runAId! })
+    await pendingA
+
+    expect(store.get(nodeId)?.runId).toBe(runB.id)
+    expect(store.get(nodeId)?.status).toBe('running')
+
+    // Cancelling the active UI run cancels B, not A, and delivers B's terminal state.
+    await wrapped.cancel(store.get(nodeId)!.runId!)
+    expect(cancelled).toEqual([runB.id])
+    expect(runStatus.get(runB.id)?.status).toBe('cancelled')
+    expect(runStatus.get(runAId!)?.status).toBe('running')
+    expect(store.get(nodeId)?.runId).toBe(runB.id)
+    expect(store.get(nodeId)?.status).toBe('cancelled')
+  })
+})
