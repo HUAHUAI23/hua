@@ -15,7 +15,7 @@ type FileUploadHttpResult =
 
 /**
  * Handle one authenticated raw-byte upload. A `mediaType` query parameter
- * stages the body as a prompt image; without it the body is stored verbatim.
+ * stages a prompt image. `promptMediaType` selects bounded non-image media.
  * @param service - Host upload service receiving streamed bytes.
  * @param request - authenticated HTTP request from Connection.
  * @returns JSON result using HTTP status 200 after request validation.
@@ -35,7 +35,10 @@ export async function handleFileUploadHttp(service: FileUploads, request: Reques
   }
   const name = url.searchParams.get('name') ?? undefined
   const imageMediaType = url.searchParams.get('mediaType') ?? undefined
+  const promptMediaType = url.searchParams.get('promptMediaType')
+  if (promptMediaType !== null && imageMediaType !== undefined) return new Response(null, { status: 400 })
   const upload = {
+    ...(promptMediaType === null ? {} : { promptMediaType }),
     sessionId: brandString<SessionId>(sessionId),
     data: requestBodyChunks(request.body),
     signal: request.signal,

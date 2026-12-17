@@ -181,6 +181,39 @@ describe('Session file uploads', () => {
       .resolves.toMatchObject({ status: 405 })
   })
 
+  it('bounds media intake and retries failed projection with the same Session receipt', async () => {
+    const { ctx, controller, uploads, agent, followup, resolveModelInfo } = await uploadHarness()
+    const project = vi.fn(async (images: boolean) => images
+      ? [{ type: 'image' as const, attachment: STAGED_IMAGE }]
+      : [{ type: 'text' as const, text: 'metadata' }])
+    project.mockRejectedValueOnce(new Error('derive failed'))
+    const stage = vi.fn(async () => ({
+      type: 'media' as const,
+      file: { attachmentId: brandString<AttachmentId>('clip'), name: 'clip.mp4', bytes: 2 },
+      project,
+    }))
+    Object.defineProperty(ctx.attachments, 'promptMedia', { value: { maxBytes: 2, stage } })
+    const upload = { sessionId: SESSION, name: 'clip.mp4', promptMediaType: 'video/mp4' }
+    await expect(uploads.uploadStream({ ...upload, data: chunks([1], [2, 3]) }))
+      .rejects.toMatchObject({ details: { reason: 'MEDIA_TOO_LARGE' } })
+    expect(stage).not.toHaveBeenCalled()
+    const { receiptId } = await uploads.uploadStream({ ...upload, data: chunks([1, 2]) })
+    const request = promptRequest([{ type: 'file', receiptId }, { type: 'text', text: 'question' }])
+    resolveModelInfo.mockResolvedValueOnce({
+      provider: 'fixture', id: 'fixture-model', name: 'Vision', inputModalities: ['image'],
+    })
+    await expect(controller.prompt(request, USER_SOURCE))
+      .rejects.toMatchObject({ details: { reason: 'MEDIA_PROCESSING_FAILED' } })
+    expect(followup).not.toHaveBeenCalled()
+    expect(uploads.resolve(agent, receiptId)?.type).toBe('media')
+    await controller.prompt(request, USER_SOURCE)
+    expect(project.mock.calls).toEqual([[true], [false]])
+    expect(stage).toHaveBeenCalledOnce()
+    expect(followup).toHaveBeenCalledWith(expect.objectContaining({
+      content: [{ type: 'text', text: 'metadata' }, { type: 'text', text: 'question' }],
+    }))
+  })
+
   it('stages one verbatim upload and preserves its order with an admitted image', async () => {
     const { ctx, controller, uploads, agent, followup, saveFile, saveImages } = await uploadHarness()
     const receipt = await uploads.upload(agent, { data: 'AAAA', name: 'notes.pdf' }, new AbortController().signal)
