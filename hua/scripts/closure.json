@@ -69,7 +69,7 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "Desktop runtime root; apps/cli dependencies and devDependencies; Imported by scripts or snapshot sources"
+      "reason": "Desktop runtime root; apps/cli dependencies and devDependencies"
     },
     {
       "name": "@deepseek-ai/dsh-acp-app",
@@ -83,16 +83,6 @@
     },
     {
       "name": "@deepseek-ai/dsh-agent",
-      "sections": [
-        "dependencies",
-        "optionalDependencies",
-        "peerDependencies",
-        "devDependencies"
-      ],
-      "reason": "Imported by scripts or snapshot sources"
-    },
-    {
-      "name": "@deepseek-ai/dsh-agent-loop",
       "sections": [
         "dependencies",
         "optionalDependencies",
@@ -1172,16 +1162,6 @@
       "reason": "Named by an official bundle or installation catalog"
     },
     {
-      "name": "@deepseek-ai/dsh-subagent-spawn-in-process",
-      "sections": [
-        "dependencies",
-        "optionalDependencies",
-        "peerDependencies",
-        "devDependencies"
-      ],
-      "reason": "Imported by scripts or snapshot sources"
-    },
-    {
       "name": "@deepseek-ai/dsh-subprocess-local",
       "sections": [
         "dependencies",
@@ -1692,6 +1672,56 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@hua/account",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/account/account is a Hua workspace package"
+    },
+    {
+      "name": "@hua/account-platform",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/account/account-platform is a Hua workspace package"
+    },
+    {
+      "name": "@hua/agent-kit",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/agent-kit is a Hua workspace package"
+    },
+    {
+      "name": "@hua/agent-wake",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/agent-wake is a Hua workspace package"
+    },
+    {
+      "name": "@hua/attachments-media",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/media/attachments-media is a Hua workspace package"
+    },
+    {
       "name": "@hua/canvas",
       "sections": [
         "dependencies",
@@ -1712,6 +1742,26 @@
       "reason": "hua/packages/canvas/canvas-yjs is a Hua workspace package"
     },
     {
+      "name": "@hua/compiler",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/compiler is a Hua workspace package"
+    },
+    {
+      "name": "@hua/connections",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/connections/connections is a Hua workspace package"
+    },
+    {
       "name": "@hua/contracts",
       "sections": [
         "dependencies",
@@ -1722,6 +1772,16 @@
       "reason": "hua/packages/foundation/contracts is a Hua workspace package"
     },
     {
+      "name": "@hua/credentials-keychain",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/foundation/credentials-keychain is a Hua workspace package"
+    },
+    {
       "name": "@hua/db",
       "sections": [
         "dependencies",
@@ -1730,6 +1790,126 @@
         "devDependencies"
       ],
       "reason": "hua/packages/foundation/db is a Hua workspace package"
+    },
+    {
+      "name": "@hua/documents",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/documents is a Hua workspace package"
+    },
+    {
+      "name": "@hua/e2e",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/e2e is a Hua workspace package"
+    },
+    {
+      "name": "@hua/facts",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/facts is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ffmpeg",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/media/ffmpeg is a Hua workspace package"
+    },
+    {
+      "name": "@hua/flows",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/canvas/flows is a Hua workspace package"
+    },
+    {
+      "name": "@hua/free-chat",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/free-chat is a Hua workspace package"
+    },
+    {
+      "name": "@hua/gen-tasks",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/gen-tasks is a Hua workspace package"
+    },
+    {
+      "name": "@hua/generation",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/generation is a Hua workspace package"
+    },
+    {
+      "name": "@hua/generation-google-genai",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/generation-google-genai is a Hua workspace package"
+    },
+    {
+      "name": "@hua/generation-openai-images",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/generation-openai-images is a Hua workspace package"
+    },
+    {
+      "name": "@hua/generation-route",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/generation-route is a Hua workspace package"
+    },
+    {
+      "name": "@hua/generation-volcengine-ark",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/generation-volcengine-ark is a Hua workspace package"
     },
     {
       "name": "@hua/hello",
@@ -1762,6 +1942,26 @@
       "reason": "hua/packages/foundation/ids is a Hua workspace package"
     },
     {
+      "name": "@hua/knowledge",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/knowledge is a Hua workspace package"
+    },
+    {
+      "name": "@hua/media-derive",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/media/media-derive is a Hua workspace package"
+    },
+    {
       "name": "@hua/media-store",
       "sections": [
         "dependencies",
@@ -1772,14 +1972,84 @@
       "reason": "hua/packages/media/media-store is a Hua workspace package"
     },
     {
-      "name": "@hua/sample-notes",
+      "name": "@hua/model-catalog",
       "sections": [
         "dependencies",
         "optionalDependencies",
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "hua/packages/agent/sample-notes is a Hua workspace package"
+      "reason": "hua/packages/model-catalog/model-catalog is a Hua workspace package"
+    },
+    {
+      "name": "@hua/policy",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/policy is a Hua workspace package"
+    },
+    {
+      "name": "@hua/preset-general",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/presets is a Hua workspace package"
+    },
+    {
+      "name": "@hua/prompt-packs",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/prompt-packs is a Hua workspace package"
+    },
+    {
+      "name": "@hua/prompt-presets",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/prompt-presets is a Hua workspace package"
+    },
+    {
+      "name": "@hua/provider-callers",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/provider-callers/provider-callers is a Hua workspace package"
+    },
+    {
+      "name": "@hua/story-assets",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/story-assets is a Hua workspace package"
+    },
+    {
+      "name": "@hua/style-profiles",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/style-profiles is a Hua workspace package"
     },
     {
       "name": "@hua/test-support",
@@ -1792,6 +2062,86 @@
       "reason": "hua/packages/test-support/test-support is a Hua workspace package"
     },
     {
+      "name": "@hua/tool-assets",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-assets is a Hua workspace package"
+    },
+    {
+      "name": "@hua/tool-canvas",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-canvas is a Hua workspace package"
+    },
+    {
+      "name": "@hua/tool-documents",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-documents is a Hua workspace package"
+    },
+    {
+      "name": "@hua/tool-generate",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-generate is a Hua workspace package"
+    },
+    {
+      "name": "@hua/tool-media",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-media is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-account",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-account is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-assets",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-assets is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-brand",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-brand is a Hua workspace package"
+    },
+    {
       "name": "@hua/ui-canvas",
       "sections": [
         "dependencies",
@@ -1800,6 +2150,26 @@
         "devDependencies"
       ],
       "reason": "hua/packages/client/ui-canvas is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-cards",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-cards is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-documents",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-documents is a Hua workspace package"
     },
     {
       "name": "@hua/ui-hello",
@@ -1830,11 +2200,51 @@
         "devDependencies"
       ],
       "reason": "hua/packages/client/ui-layout-host is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-media",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-media is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-settings-models",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-settings-models is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-tasks",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-tasks is a Hua workspace package"
+    },
+    {
+      "name": "@hua/usage",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/usage is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 483,
-  "reachablePackageCount": 450,
-  "removablePackageCount": 22,
+  "workspacePackageCount": 501,
+  "reachablePackageCount": 493,
+  "removablePackageCount": 0,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
     {
@@ -1862,8 +2272,68 @@
       "path": "hua/bundle/hua-base"
     },
     {
-      "name": "@hua/sample-notes",
-      "path": "hua/packages/agent/sample-notes"
+      "name": "@hua/e2e",
+      "path": "hua/e2e"
+    },
+    {
+      "name": "@hua/account",
+      "path": "hua/packages/account/account"
+    },
+    {
+      "name": "@hua/account-platform",
+      "path": "hua/packages/account/account-platform"
+    },
+    {
+      "name": "@hua/agent-kit",
+      "path": "hua/packages/agent/agent-kit"
+    },
+    {
+      "name": "@hua/agent-wake",
+      "path": "hua/packages/agent/agent-wake"
+    },
+    {
+      "name": "@hua/facts",
+      "path": "hua/packages/agent/facts"
+    },
+    {
+      "name": "@hua/free-chat",
+      "path": "hua/packages/agent/free-chat"
+    },
+    {
+      "name": "@hua/knowledge",
+      "path": "hua/packages/agent/knowledge"
+    },
+    {
+      "name": "@hua/policy",
+      "path": "hua/packages/agent/policy"
+    },
+    {
+      "name": "@hua/preset-general",
+      "path": "hua/packages/agent/presets"
+    },
+    {
+      "name": "@hua/prompt-presets",
+      "path": "hua/packages/agent/prompt-presets"
+    },
+    {
+      "name": "@hua/tool-assets",
+      "path": "hua/packages/agent/tool-assets"
+    },
+    {
+      "name": "@hua/tool-canvas",
+      "path": "hua/packages/agent/tool-canvas"
+    },
+    {
+      "name": "@hua/tool-documents",
+      "path": "hua/packages/agent/tool-documents"
+    },
+    {
+      "name": "@hua/tool-generate",
+      "path": "hua/packages/agent/tool-generate"
+    },
+    {
+      "name": "@hua/tool-media",
+      "path": "hua/packages/agent/tool-media"
     },
     {
       "name": "@hua/canvas",
@@ -1874,8 +2344,32 @@
       "path": "hua/packages/canvas/canvas-yjs"
     },
     {
+      "name": "@hua/flows",
+      "path": "hua/packages/canvas/flows"
+    },
+    {
+      "name": "@hua/ui-account",
+      "path": "hua/packages/client/ui-account"
+    },
+    {
+      "name": "@hua/ui-assets",
+      "path": "hua/packages/client/ui-assets"
+    },
+    {
+      "name": "@hua/ui-brand",
+      "path": "hua/packages/client/ui-brand"
+    },
+    {
       "name": "@hua/ui-canvas",
       "path": "hua/packages/client/ui-canvas"
+    },
+    {
+      "name": "@hua/ui-cards",
+      "path": "hua/packages/client/ui-cards"
+    },
+    {
+      "name": "@hua/ui-documents",
+      "path": "hua/packages/client/ui-documents"
     },
     {
       "name": "@hua/ui-hello",
@@ -1890,8 +2384,48 @@
       "path": "hua/packages/client/ui-layout-host"
     },
     {
+      "name": "@hua/ui-media",
+      "path": "hua/packages/client/ui-media"
+    },
+    {
+      "name": "@hua/ui-settings-models",
+      "path": "hua/packages/client/ui-settings-models"
+    },
+    {
+      "name": "@hua/ui-tasks",
+      "path": "hua/packages/client/ui-tasks"
+    },
+    {
+      "name": "@hua/connections",
+      "path": "hua/packages/connections/connections"
+    },
+    {
+      "name": "@hua/compiler",
+      "path": "hua/packages/content/compiler"
+    },
+    {
+      "name": "@hua/documents",
+      "path": "hua/packages/content/documents"
+    },
+    {
+      "name": "@hua/prompt-packs",
+      "path": "hua/packages/content/prompt-packs"
+    },
+    {
+      "name": "@hua/story-assets",
+      "path": "hua/packages/content/story-assets"
+    },
+    {
+      "name": "@hua/style-profiles",
+      "path": "hua/packages/content/style-profiles"
+    },
+    {
       "name": "@hua/contracts",
       "path": "hua/packages/foundation/contracts"
+    },
+    {
+      "name": "@hua/credentials-keychain",
+      "path": "hua/packages/foundation/credentials-keychain"
     },
     {
       "name": "@hua/db",
@@ -1906,8 +2440,56 @@
       "path": "hua/packages/foundation/ids"
     },
     {
+      "name": "@hua/gen-tasks",
+      "path": "hua/packages/generation/gen-tasks"
+    },
+    {
+      "name": "@hua/generation",
+      "path": "hua/packages/generation/generation"
+    },
+    {
+      "name": "@hua/generation-google-genai",
+      "path": "hua/packages/generation/generation-google-genai"
+    },
+    {
+      "name": "@hua/generation-openai-images",
+      "path": "hua/packages/generation/generation-openai-images"
+    },
+    {
+      "name": "@hua/generation-route",
+      "path": "hua/packages/generation/generation-route"
+    },
+    {
+      "name": "@hua/generation-volcengine-ark",
+      "path": "hua/packages/generation/generation-volcengine-ark"
+    },
+    {
+      "name": "@hua/usage",
+      "path": "hua/packages/generation/usage"
+    },
+    {
+      "name": "@hua/attachments-media",
+      "path": "hua/packages/media/attachments-media"
+    },
+    {
+      "name": "@hua/ffmpeg",
+      "path": "hua/packages/media/ffmpeg"
+    },
+    {
+      "name": "@hua/media-derive",
+      "path": "hua/packages/media/media-derive"
+    },
+    {
       "name": "@hua/media-store",
       "path": "hua/packages/media/media-store"
+    },
+    {
+      "name": "@hua/model-catalog",
+      "path": "hua/packages/model-catalog/model-catalog"
+    },
+    {
+      "name": "@hua/provider-callers",
+      "path": "hua/packages/provider-callers/provider-callers"
     },
     {
       "name": "@hua/test-support",
@@ -3638,118 +4220,7 @@
       "path": "vendor/timer"
     }
   ],
-  "removablePackages": [
-    {
-      "name": "@deepseek-ai/dsh-experimental-client-ui-claude-code-mods",
-      "path": "packages/experimental/client-ui-claude-code-mods",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-client-ui-im-connector",
-      "path": "packages/experimental/client-ui-im-connector",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-client-ui-sidechat",
-      "path": "packages/experimental/client-ui-sidechat",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp",
-      "path": "packages/experimental/computer-use-cua-driver-mcp",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-im-bundle",
-      "path": "packages/experimental/im-bundle",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-im-connector",
-      "path": "packages/experimental/im-connector",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-im-connector-lark",
-      "path": "packages/experimental/im-connector-lark",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-im-connector-qq",
-      "path": "packages/experimental/im-connector-qq",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-im-session-commands",
-      "path": "packages/experimental/im-session-commands",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-im-telegram-store",
-      "path": "packages/experimental/im-telegram-store",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-llm-mock",
-      "path": "packages/experimental/llm-mock",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-experimental-subagent-oar",
-      "path": "packages/experimental/subagent-oar",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-experimental-webworker-packer",
-      "path": "packages/experimental/webworker-packer",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-experimental-webworker-runtime",
-      "path": "packages/experimental/webworker-runtime",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (experimental package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-fs-ssh",
-      "path": "packages/ssh/fs-ssh",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-sandbox-ssh",
-      "path": "packages/ssh/sandbox-ssh",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-ssh",
-      "path": "packages/ssh/ssh",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-ssh-helper-runtime",
-      "path": "packages/ssh/ssh-helper-runtime",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-subprocess-ssh",
-      "path": "packages/ssh/subprocess-ssh",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (ssh package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-storage-sqlite",
-      "path": "packages/storage/storage-sqlite",
-      "reason": "Not reachable from the retained desktop, Hua, profile, test or script roots (storage package group)."
-    },
-    {
-      "name": "@deepseek-ai/dsh-subagent-acp",
-      "path": "packages/subagent/subagent-acp",
-      "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
-    },
-    {
-      "name": "@deepseek-ai/dsh-subagent-dsh-sdk",
-      "path": "packages/subagent/subagent-dsh-sdk",
-      "reason": "Optional external-agent integration, not mounted by a retained desktop profile."
-    }
-  ],
+  "removablePackages": [],
   "suspiciousRetainedPackages": [
     {
       "name": "@deepseek-ai/dsh-experimental-api-speech-to-text",
