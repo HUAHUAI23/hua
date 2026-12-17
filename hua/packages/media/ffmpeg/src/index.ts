@@ -7,6 +7,8 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import Schema from '@deepseek-ai/schemastery'
 import { execute, limitedArgs } from './process.ts'
 
+export { checkComposeCapabilities } from './compose.ts'
+
 export const name = 'hua-ffmpeg'
 export const inject = ['subprocess']
 
@@ -96,7 +98,7 @@ export async function apply(ctx: Context, config: Config) {
         ...(stream ? ['-select_streams', stream] : []),
         '-show_entries', stream
           ? 'format=start_time:stream=start_time,duration:stream_tags=DURATION'
-          : 'format=duration,format_name:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
+          : 'format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
         '-of', 'json', '-i', path,
       ], { signal })
       const result: unknown = JSON.parse(output)

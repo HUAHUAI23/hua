@@ -60,6 +60,8 @@ describe.skipIf(process.platform === 'win32')('managed media commands', { timeou
     expect(() => service.resolve()).toThrow(expect.objectContaining(unavailable))
     await expect(service.run([])).rejects.toMatchObject(unavailable)
     await expect(service.probe(ffprobe, new AbortController().signal)).rejects.toMatchObject(unavailable)
+    await expect(FFmpeg.checkComposeCapabilities(service, { dissolve: true }, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'HUA_COMPOSE_UNSUPPORTED', cause: unavailable })
     expect(spawn).toHaveBeenCalledTimes(failure === 'version' ? 1 : 0)
   })
 
