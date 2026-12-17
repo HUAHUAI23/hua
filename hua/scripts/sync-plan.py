@@ -42,8 +42,16 @@ def update(project_id, fields, item_id, values):
     gh("api", "graphql", "-f", "query=mutation{" + "\n".join(changes) + "}")
 
 
+def project_fields():
+    return {f["name"]: f for f in project("field-list", "--limit", "100")["fields"]}
+
+
 def sync():
-    fields = {f["name"]: f for f in project("field-list", "--limit", "100")["fields"]}
+    fields = project_fields()
+    if "审查等级" not in fields:
+        project("field-create", "--name", "审查等级", "--data-type", "SINGLE_SELECT",
+                "--single-select-options", "self,cross")
+        fields = project_fields()
     project_id = project("view")["id"]
     # gh project item-list 会把中文字段名的第一个字损坏，直接读取 GraphQL 字段名。
     query = """query($id:ID!, $endCursor:String){
@@ -73,6 +81,7 @@ def sync():
         if not status and not (item and issue["state"] == "closed"):
             continue
         values = {"状态": "done" if issue["state"] == "closed" else status}
+        values["审查等级"] = "self" if labels.intersection({"review/self", "review/cross"}) == {"review/self"} else "cross"
         for label in labels:
             prefix, _, value = label.partition("/")
             if prefix in ("pool", "effort") and value:
