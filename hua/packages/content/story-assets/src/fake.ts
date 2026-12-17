@@ -89,11 +89,13 @@ export function createFakeStoryAssets(): StoryAssets {
     },
     upsert(scope, input, origin) {
       const name = input.name.normalize('NFKC').trim()
-      if (!name || (input.voiceMediaId != null && input.type !== 'character')) {
+      if (!name || (input.voiceMediaId != null && input.type !== 'character') || (input.createOnly && input.id !== undefined)) {
         throw new AssetError('HUA_ASSET_INVALID_INPUT')
       }
       const scoped = select(scope)
-      const match = scoped.find(asset => asset.type === input.type && asset.name.toLowerCase() === name.toLowerCase())
+      const normalizedKey = name.toLocaleLowerCase('und')
+      const match = scoped.find(asset => asset.type === input.type && asset.name.toLocaleLowerCase('und') === normalizedKey)
+      if (input.createOnly && match) throw new AssetError('HUA_ASSET_CONFLICT')
       const prior = input.id === undefined ? match : scoped.find(asset => asset.id === input.id)
       if (input.id !== undefined && !prior) throw new AssetError('HUA_ASSET_NOT_FOUND')
       if (prior && (prior.type !== input.type || (match && match.id !== prior.id))) {

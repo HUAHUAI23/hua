@@ -57,6 +57,8 @@ export interface VariantInput {
 /** Omitted optional fields are retained. Null clears the corresponding value. */
 export interface AssetInput {
   readonly id?: AssetId
+  /** When true, fail with `HUA_ASSET_CONFLICT` instead of updating a same-type, same-name asset. */
+  readonly createOnly?: boolean
   readonly type: AssetType
   readonly name: string
   readonly description?: string | null

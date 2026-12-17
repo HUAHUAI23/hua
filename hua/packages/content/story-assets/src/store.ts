@@ -240,7 +240,9 @@ export function createStoryAssets(
 
   function insertAsset(session: SqliteSession, scope: AssetScope, input: AssetInput, origin: TaskInitiator): AssetView {
     const name = normalizeName(input.name)
-    if (!name || (input.voiceMediaId != null && input.type !== 'character')) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+    if (!name || (input.voiceMediaId != null && input.type !== 'character') || (input.createOnly && input.id !== undefined)) {
+      throw new AssetError('HUA_ASSET_INVALID_INPUT')
+    }
     const key = nameKey(name)
     const byId = input.id === undefined ? undefined : row(session,
       'SELECT * FROM story_assets WHERE id=? AND scope_kind=? AND scope_id=? AND deleted_at IS NULL',
@@ -250,6 +252,7 @@ export function createStoryAssets(
     const byName = row(session,
       'SELECT * FROM story_assets WHERE scope_kind=? AND scope_id=? AND asset_type=? AND name_key=? AND deleted_at IS NULL',
       [scope.kind, scope.id, input.type, key])
+    if (input.createOnly && byName) throw new AssetError('HUA_ASSET_CONFLICT')
     if (byName && byId && byName.id !== byId.id) throw new AssetError('HUA_ASSET_CONFLICT')
     const prior = byId ?? byName
     const id = prior ? prior.id as AssetId : newAssetId()

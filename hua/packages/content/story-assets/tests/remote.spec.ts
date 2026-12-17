@@ -3,6 +3,7 @@ import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import { TaskInitiatorSchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
 import { expect, it, onTestFinished } from 'vitest'
@@ -35,6 +36,10 @@ it('shares scoped CRUD, variant edits and media references between the Gateway a
   await expect(invoke('list', { scope: canvas })).resolves.toEqual([])
   await expect(invoke('upsert', { scope: canvas, input: { ...input, id } }))
     .rejects.toMatchObject({ code: 'HUA_ASSET_NOT_FOUND' })
+  await expect(invoke('upsert', { scope, input: { ...input, id } }))
+    .resolves.toMatchObject({ id, refKey, name: 'Li' })
+  await expect(invoke('upsert', { scope, input: { type: 'character', name: 'li', createOnly: true } }))
+    .rejects.toMatchObject({ code: 'HUA_ASSET_CONFLICT' })
   await expect(invoke('upsert', { scope, input: { ...input, id, name: 'Lin' } }))
     .resolves.toMatchObject({ id, refKey, name: 'Lin' })
   const variant = ctx.storyAssets.get(id).variants.find(item => item.stateKey === 'wet')
@@ -73,9 +78,8 @@ it('streams Host story asset changes over storyAssets.watch and closes on abort 
   const iterator = ctx.storyAssetsRemote.watch(controller.signal)[Symbol.asyncIterator]()
 
   const nextUpsert = iterator.next()
-  const created = ctx.storyAssets.upsert(scope, { type: 'character', name: 'Nora' }, {
-    author: 'agent', sessionId: 'sess-1', callId: 'call-1',
-  })
+  const agentOrigin = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'sess-1', callId: 'call-1' })
+  const created = ctx.storyAssets.upsert(scope, { type: 'character', name: 'Nora' }, agentOrigin)
   expect(await nextUpsert).toEqual({
     done: false,
     value: { kind: 'upsert', scope, assetId: created.id },
