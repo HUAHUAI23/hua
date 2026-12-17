@@ -216,11 +216,16 @@ describe('Surface event-driven run-state subscription, reconnect, and Y.Doc isol
     const actions: Actions = {
       changed: vi.fn(),
       snapshot: vi.fn().mockResolvedValue({ ok: true, value: { seq: 1, update: initialSnapshot } }),
-      follow: vi.fn(async function* (_id, _seq, signal) {
-        await new Promise<void>(resolve => {
-          signal.addEventListener('abort', () => { resolve() }, { once: true })
-        })
-      }),
+      follow: vi.fn<Actions['follow']>((_id, _seq, signal) => ({
+        send: vi.fn(),
+        end: vi.fn(),
+        dispose: vi.fn(),
+        async *[Symbol.asyncIterator]() {
+          await new Promise<void>(resolve => {
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        },
+      })),
       edit: editSpy,
       onReset: listener => {
         resetListeners.add(listener)
@@ -256,7 +261,7 @@ describe('Surface event-driven run-state subscription, reconnect, and Y.Doc isol
       runNode: runNodeSpy,
       cancelRun: vi.fn().mockResolvedValue(undefined),
       nodeRunStates: nodeRunStatesSpy,
-      followRuns: vi.fn((_cid, signal) => {
+      followRuns: vi.fn<NonNullable<CanvasGenerationBridge['followRuns']>>((_cid, signal) => {
         const queue = new AsyncQueue<CanvasNodeRunStateUpdate>()
         queues.push({ queue, signal })
         return queue.iterate(signal)

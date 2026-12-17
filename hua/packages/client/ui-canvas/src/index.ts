@@ -435,7 +435,7 @@ export class CanvasImages extends TypertRemoteService {
     })
     const disposeTask = this.ctx.on('hua/task/updated', (task: GenTask) => {
       if (!isActiveTaskStage(task.status)) return
-      if (task.origin.kind !== 'canvas_node' || task.origin.canvasId !== canvasId) return
+      if (task.origin.canvasId !== canvasId) return
       const flows = this.ctx.get('flows')
       const latest = flows?.nodeState(canvasId, task.origin.nodeId)
       if (!latest || latest.status !== 'running' || latest.genTaskId !== task.id) return
