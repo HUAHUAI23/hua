@@ -12,6 +12,7 @@ import * as menus from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import * as conversation from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as chat from '@deepseek-ai/dsh-client-ui-chat/client'
 import * as tool from '@deepseek-ai/dsh-client-ui-tool/client'
+import type { CanvasId } from '@hua/ids'
 import type {
   CardAssetSnapshot,
   CardAssetTarget,
@@ -205,7 +206,7 @@ it('cold-recovers asset and document change cards from Session events without wr
   const docId = '01a28200-0000-7000-8000-000000000020'
   const assetSnapshot: CardAssetSnapshot = {
     assetId: assetId as CardAssetSnapshot['assetId'],
-    scope: { kind: 'canvas', id: canvasId as CardAssetSnapshot['scope']['id'] },
+    scope: { kind: 'canvas', id: canvasId as CanvasId },
     ref: '@char_lin',
     name: 'Lin',
     type: 'character',
@@ -217,7 +218,7 @@ it('cold-recovers asset and document change cards from Session events without wr
   }
   const docSnapshot: CardDocumentSnapshot = {
     documentId: docId as CardDocumentSnapshot['documentId'],
-    scope: { kind: 'canvas', id: canvasId as CardDocumentSnapshot['scope']['id'] },
+    scope: { kind: 'canvas', id: canvasId as CanvasId },
     kind: 'script',
     title: 'Episode 1',
     currentVersion: 2,

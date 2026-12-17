@@ -176,7 +176,7 @@ describe('CardTasksRemote', () => {
       description: null,
       voiceMediaId: null,
       defaultVariantId: variantId,
-      origin: { author: 'agent' },
+      origin: { author: 'person' },
       variants: [{ id: variantId, assetId, stateKey: 'base', title: 'Base', refKey: '@var_lin_base' }],
       images: [{
         id: newAssetImageId(),
