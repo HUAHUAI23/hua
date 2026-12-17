@@ -10,7 +10,6 @@ import {
   NodeUiRegistry,
   defaultMediaUrlFor,
   type CanvasNodeUiProps,
-  type CanvasTranslate,
   type NodeUiDefinition,
 } from '../src/client/node-registry.ts'
 import {
@@ -32,7 +31,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const translate = ((key: string) => key) as CanvasTranslate
+const translate = (key: string): string => key
 
 function makeVideoNode(overrides: {
   createdBy?: CanvasNode['createdBy']

@@ -77,7 +77,9 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const durationLabel = formatVideoDuration(data.params, runtime?.durationMs)
   const promptSummary = summarizePrompt(data.prompt)
   const isError = runtime?.status === 'failed' || Boolean(runtime?.error)
-  const isBusy = runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status)
+  const busyStatus = runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status)
+    ? runtime.status
+    : undefined
   const state = isError ? 'error' : posterUrl ? 'ready' : 'empty'
   const isAgent = node.createdBy === 'agent'
   const versionCount = data.mediaView.versions.length
@@ -148,9 +150,9 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
           {runtime?.error || t('videoFailed')}
         </div>
       )}
-      {!isError && isBusy && runtime?.status && (
+      {!isError && busyStatus && (
         <div className={css.videoStatus} role="status">
-          {t(runtime.status)}
+          {t(busyStatus)}
         </div>
       )}
     </article>

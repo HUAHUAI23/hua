@@ -133,7 +133,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       <Component
         id={node.id}
         node={node}
-        selected={Boolean(selected)}
+        selected={selected}
         urlFor={ctx.urlFor}
         t={ctx.t}
         runtime={runtime}
