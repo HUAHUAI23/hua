@@ -65,6 +65,7 @@ export interface CanvasGenerationBridge {
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId): Promise<CanvasFlowRunHandle>
   retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
+  retryNodeSave?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasNodeRunStateUpdate>
   cancelRun(runId: string): Promise<void>
   selectOutput?(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null): Promise<void>
   nodeRunStates?(canvasId: CanvasId): Promise<readonly CanvasNodeRunStateUpdate[]>
@@ -609,6 +610,24 @@ export function Surface({
           )
         }
         return generation.retryNodeDownload(canvasId, nodeId, runId)
+      },
+      retrySave: async ({ nodeId, runId }) => {
+        if (activeCanvasRef.current !== canvasId) {
+          throw new Error('HUA_CANVAS_UNMOUNTED')
+        }
+        if (runStateSyncRef.current === 'syncing') {
+          throw new Error('HUA_FLOW_STATE_SYNC_PENDING')
+        }
+        if (runStateSyncRef.current === 'failed') {
+          throw new Error('HUA_FLOW_STATE_SYNC_FAILED')
+        }
+        if (!generation.retryNodeSave) {
+          throw Object.assign(
+            new Error('HUA_FLOW_STORAGE_FAILED'),
+            { code: 'HUA_FLOW_STORAGE_FAILED' },
+          )
+        }
+        return generation.retryNodeSave(canvasId, nodeId, runId)
       },
       cancel: runId => generation.cancelRun(runId),
       ...(generation.selectOutput ? {

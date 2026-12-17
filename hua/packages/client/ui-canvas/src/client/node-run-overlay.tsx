@@ -127,6 +127,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     : undefined
 
   const isDownloadFailure = displayStatus === 'failed' && runtime.errorCode === 'HUA_TASK_DOWNLOAD_FAILED'
+  const isSaveFailure = displayStatus === 'failed' && runtime.errorCode === 'HUA_FLOW_STORAGE_FAILED'
 
   const triggerRetry = async (confirmUnknownFirst: boolean): Promise<void> => {
     if (!flows || retrying) return
@@ -139,6 +140,24 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
       setRetrying(true)
       try {
         await flows.retryDownload({
+          nodeId,
+          ...(runtime.runId !== undefined ? { runId: runtime.runId } : {}),
+        })
+      } catch (error) {
+        setRetryError(localizeGenerationError(error, t, isVideo))
+      } finally {
+        setRetrying(false)
+      }
+      return
+    }
+    if (isSaveFailure) {
+      if (!flows.retrySave) {
+        setRetryError(localizeGenerationError('HUA_FLOW_STORAGE_FAILED', t, isVideo))
+        return
+      }
+      setRetrying(true)
+      try {
+        await flows.retrySave({
           nodeId,
           ...(runtime.runId !== undefined ? { runId: runtime.runId } : {}),
         })

@@ -2,7 +2,7 @@
 
 import { isSettledGenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import type { CanvasFlowActions, CanvasFlowRunHandle, CanvasNodeRunStatus } from '../types.ts'
+import type { CanvasFlowActions, CanvasFlowRunHandle, CanvasNodeRunStateUpdate, CanvasNodeRunStatus } from '../types.ts'
 import type { CanvasNodeRuntimeState } from './node-registry.ts'
 
 /** Delivery metadata used to merge parallel snapshots and live run-state events without regressing. */
@@ -83,6 +83,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
   const cancellingRuns = new Set<string>()
   const confirmedUnknownRuns = new Set<string>()
   const inFlightRuns = new Map<NodeId, Promise<CanvasFlowRunHandle>>()
+  const inFlightSaveRetries = new Map<NodeId, Promise<CanvasNodeRunStateUpdate>>()
   const listeners = new Map<NodeId, Set<() => void>>()
   const mergedCache = new Map<NodeId, {
     opt: CanvasNodeRuntimeState | undefined
@@ -234,6 +235,68 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
     return arrivedDuringSubmit
   }
 
+  const setRemote: NodeRuntimeStore['setRemote'] = (nodeId, state, options) => {
+    if (state) {
+      if (isSuperseded(nodeId, state.runId)) {
+        if (state.runId && isSettledState(state)) {
+          cancellingRuns.delete(state.runId)
+        }
+        return
+      }
+      const prevRemote = remote.get(nodeId)
+      const prevOpt = optimistic.get(nodeId)
+      if (state.runId) {
+        if (prevOpt?.runId && prevOpt.runId !== state.runId) {
+          if (prevOpt.createdAt !== undefined && state.createdAt !== undefined) {
+            if (state.createdAt < prevOpt.createdAt) {
+              markSuperseded(nodeId, state.runId)
+              if (isSettledState(state)) cancellingRuns.delete(state.runId)
+              return
+            }
+          } else if (isSettledState(state)) {
+            markSuperseded(nodeId, state.runId)
+            cancellingRuns.delete(state.runId)
+            return
+          }
+        }
+        if (prevRemote && isStaleRemoteUpdate(nodeId, prevRemote, state, options)) {
+          if (prevRemote.runId && prevRemote.runId !== state.runId) {
+            markSuperseded(nodeId, state.runId)
+          }
+          if (isSettledState(state)) {
+            cancellingRuns.delete(state.runId)
+          }
+          return
+        }
+        if (prevRemote?.runId && prevRemote.runId !== state.runId) {
+          markSuperseded(nodeId, prevRemote.runId)
+        }
+        if (prevOpt?.runId && prevOpt.runId !== state.runId) {
+          markSuperseded(nodeId, prevOpt.runId)
+          optimistic.delete(nodeId)
+        }
+        runToNode.set(state.runId, nodeId)
+        if (isSettledState(state)) {
+          cancellingRuns.delete(state.runId)
+        }
+      }
+      if (options?.source === 'live' && options.syncEpoch !== undefined) {
+        liveEpochByNode.set(nodeId, options.syncEpoch)
+      }
+      const nextRemote = state.runId && cancellingRuns.has(state.runId) && !isSettledState(state)
+        ? { ...state, cancelling: true }
+        : state
+      remote.set(nodeId, nextRemote)
+      const opt = optimistic.get(nodeId)
+      if (opt?.runId && state.runId === opt.runId) {
+        optimistic.delete(nodeId)
+      }
+    } else {
+      remote.delete(nodeId)
+    }
+    notify(nodeId)
+  }
+
   return {
     get(nodeId) {
       return merge(nodeId, optimistic.get(nodeId), remote.get(nodeId))
@@ -256,67 +319,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       }
     },
 
-    setRemote(nodeId, state, options) {
-      if (state) {
-        if (isSuperseded(nodeId, state.runId)) {
-          if (state.runId && isSettledState(state)) {
-            cancellingRuns.delete(state.runId)
-          }
-          return
-        }
-        const prevRemote = remote.get(nodeId)
-        const prevOpt = optimistic.get(nodeId)
-        if (state.runId) {
-          if (prevOpt?.runId && prevOpt.runId !== state.runId) {
-            if (prevOpt.createdAt !== undefined && state.createdAt !== undefined) {
-              if (state.createdAt < prevOpt.createdAt) {
-                markSuperseded(nodeId, state.runId)
-                if (isSettledState(state)) cancellingRuns.delete(state.runId)
-                return
-              }
-            } else if (isSettledState(state)) {
-              markSuperseded(nodeId, state.runId)
-              cancellingRuns.delete(state.runId)
-              return
-            }
-          }
-          if (prevRemote && isStaleRemoteUpdate(nodeId, prevRemote, state, options)) {
-            if (prevRemote.runId && prevRemote.runId !== state.runId) {
-              markSuperseded(nodeId, state.runId)
-            }
-            if (isSettledState(state)) {
-              cancellingRuns.delete(state.runId)
-            }
-            return
-          }
-          if (prevRemote?.runId && prevRemote.runId !== state.runId) {
-            markSuperseded(nodeId, prevRemote.runId)
-          }
-          if (prevOpt?.runId && prevOpt.runId !== state.runId) {
-            markSuperseded(nodeId, prevOpt.runId)
-            optimistic.delete(nodeId)
-          }
-          runToNode.set(state.runId, nodeId)
-          if (isSettledState(state)) {
-            cancellingRuns.delete(state.runId)
-          }
-        }
-        if (options?.source === 'live' && options.syncEpoch !== undefined) {
-          liveEpochByNode.set(nodeId, options.syncEpoch)
-        }
-        const nextRemote = state.runId && cancellingRuns.has(state.runId) && !isSettledState(state)
-          ? { ...state, cancelling: true }
-          : state
-        remote.set(nodeId, nextRemote)
-        const opt = optimistic.get(nodeId)
-        if (opt?.runId && state.runId === opt.runId) {
-          optimistic.delete(nodeId)
-        }
-      } else {
-        remote.delete(nodeId)
-      }
-      notify(nodeId)
-    },
+    setRemote,
 
     getMerged(nodeId, external) {
       const authoritative = external ?? remote.get(nodeId)
@@ -461,6 +464,42 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
             })()
             inFlightRuns.set(nodeId, retryPromise)
             return retryPromise
+          },
+        } : {}),
+
+        ...(flows.retrySave ? {
+          async retrySave(target) {
+            const { nodeId } = target
+            const existing = inFlightSaveRetries.get(nodeId)
+            if (existing) return existing
+            const savePromise = (async () => {
+              try {
+                if (!flows.retrySave) {
+                  throw Object.assign(
+                    new Error('HUA_FLOW_STORAGE_FAILED'),
+                    { code: 'HUA_FLOW_STORAGE_FAILED' },
+                  )
+                }
+                const update = await flows.retrySave(target)
+                setRemote(
+                  nodeId,
+                  {
+                    runId: update.runId,
+                    status: update.status,
+                    ...(update.createdAt !== undefined ? { createdAt: update.createdAt } : {}),
+                    ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
+                    ...(update.error !== undefined ? { error: update.error } : {}),
+                    ...(update.errorCode !== undefined ? { errorCode: update.errorCode } : {}),
+                  },
+                  { source: 'live' },
+                )
+                return update
+              } finally {
+                inFlightSaveRetries.delete(nodeId)
+              }
+            })()
+            inFlightSaveRetries.set(nodeId, savePromise)
+            return savePromise
           },
         } : {}),
 

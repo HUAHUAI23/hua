@@ -675,4 +675,213 @@ describe('Surface event-driven run-state subscription, reconnect, and Y.Doc isol
     expect(runNodeSpy).not.toHaveBeenCalled()
     expect(generationSubmitCount).toBe(1)
   })
+
+  it('retries HUA_FLOW_STORAGE_FAILED via retrySave without re-running generation, preserves error while storage fails, and clears on recovery', async () => {
+    const nodeId = newNodeId()
+    const runId = 'run-save-1'
+    let generationSubmitCount = 1
+    let failWrite = true
+    const persistedVersions: string[] = []
+
+    const store = createNodeRuntimeStore()
+    store.setRemote(
+      nodeId,
+      {
+        runId,
+        status: 'failed',
+        errorCode: 'HUA_FLOW_STORAGE_FAILED',
+        error: 'disk full',
+        createdAt: 1_000,
+        updatedAt: 2_500,
+      },
+      { source: 'live', syncEpoch: 1 },
+    )
+
+    const rawRunSpy = vi.fn(async () => {
+      generationSubmitCount += 1
+      return { id: 'run-rebill', createdAt: 9_000 }
+    })
+    const rawRetrySaveSpy = vi.fn(async (): Promise<CanvasNodeRunStateUpdate> => {
+      if (failWrite) {
+        throw Object.assign(new Error('HUA_FLOW_STORAGE_FAILED'), { code: 'HUA_FLOW_STORAGE_FAILED' })
+      }
+      if (!persistedVersions.length) persistedVersions.push('version-1')
+      return {
+        nodeId,
+        runId,
+        status: 'succeeded',
+        createdAt: 1_000,
+        updatedAt: 2_500,
+      }
+    })
+    const wrappedFlows = store.wrapFlows({
+      run: rawRunSpy,
+      retrySave: rawRetrySaveSpy,
+      cancel: vi.fn(),
+    })
+
+    const { rerender } = render(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="image_generation"
+        runtime={store.get(nodeId)}
+        t={t}
+        flows={wrappedFlows}
+      />,
+    )
+
+    // Storage still full: retry only attempts save, preserves clear localized error, and never submits generation.
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(rawRetrySaveSpy).toHaveBeenCalledTimes(1)
+      expect(rawRetrySaveSpy).toHaveBeenCalledWith({ nodeId, runId })
+    })
+    expect(screen.getByTestId('node-run-error-summary').textContent).toBe('flowStorageFailed')
+    expect(store.get(nodeId)?.status).toBe('failed')
+    expect(persistedVersions).toHaveLength(0)
+    expect(rawRunSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+
+    // Storage recovers: retry saves once, updates store to succeeded, and clears error + retry button.
+    failWrite = false
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(rawRetrySaveSpy).toHaveBeenCalledTimes(2)
+      expect(store.get(nodeId)?.status).toBe('succeeded')
+    })
+    rerender(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="image_generation"
+        runtime={store.get(nodeId)}
+        t={t}
+        flows={wrappedFlows}
+      />,
+    )
+    expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('succeeded')
+    expect(screen.queryByTestId('node-run-error-summary')).toBeNull()
+    expect(screen.queryByTestId('node-run-retry-button')).toBeNull()
+    expect(persistedVersions).toHaveLength(1)
+    expect(rawRunSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+
+    // Missing retrySave handler never falls back to flows.run.
+    rerender(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="image_generation"
+        runtime={{ runId, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED', createdAt: 1_000, updatedAt: 2_500 }}
+        t={t}
+        flows={{ run: rawRunSpy, cancel: vi.fn() }}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-error-summary').textContent).toBe('flowStorageFailed')
+    })
+    expect(rawRunSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+  })
+
+  it('routes Surface retry on HUA_FLOW_STORAGE_FAILED through retryNodeSave without calling runNode', async () => {
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const doc = buildTextDoc(nodeId, 'Direct Retry Save Shot')
+    const initialSnapshot = Y.encodeStateAsUpdate(doc)
+    const actions: Actions = {
+      changed: vi.fn(),
+      snapshot: vi.fn().mockResolvedValue({ ok: true, value: { seq: 1, update: initialSnapshot } }),
+      follow: vi.fn<Actions['follow']>((_id, _seq, signal) => ({
+        send: vi.fn(),
+        end: vi.fn(),
+        dispose: vi.fn(),
+        async *[Symbol.asyncIterator]() {
+          await new Promise<void>(resolve => {
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        },
+      })),
+      edit: vi.fn().mockResolvedValue({ ok: true, value: 2 }),
+      onReset: () => () => undefined,
+    }
+    const images: Images = {
+      models: vi.fn().mockResolvedValue([]),
+      run: vi.fn(),
+      read: vi.fn(),
+    }
+
+    let generationSubmitCount = 1
+    let failWrite = true
+    const runNodeSpy = vi.fn(async () => {
+      generationSubmitCount += 1
+      return { id: 'run-rebill-2', createdAt: 9_000 }
+    })
+    const retryNodeSaveSpy = vi.fn(async (): Promise<CanvasNodeRunStateUpdate> => {
+      if (failWrite) {
+        throw Object.assign(new Error('HUA_FLOW_STORAGE_FAILED'), { code: 'HUA_FLOW_STORAGE_FAILED' })
+      }
+      return {
+        nodeId,
+        runId: 'run-save-surface',
+        status: 'succeeded',
+        createdAt: 1_000,
+        updatedAt: 2_500,
+      }
+    })
+    const generation: CanvasGenerationBridge = {
+      models: vi.fn().mockResolvedValue([]),
+      updateNode: vi.fn().mockResolvedValue(1),
+      runNode: runNodeSpy,
+      retryNodeSave: retryNodeSaveSpy,
+      cancelRun: vi.fn().mockResolvedValue(undefined),
+      nodeRunStates: vi.fn().mockResolvedValue([{
+        nodeId,
+        runId: 'run-save-surface',
+        status: 'failed',
+        errorCode: 'HUA_FLOW_STORAGE_FAILED',
+        error: 'disk full',
+        createdAt: 1_000,
+        updatedAt: 2_500,
+      }]),
+      followRuns: vi.fn<NonNullable<CanvasGenerationBridge['followRuns']>>((_cid, signal) => new AsyncQueue<CanvasNodeRunStateUpdate>().iterate(signal)),
+    }
+
+    render(
+      <Surface
+        canvasId={canvasId}
+        actions={actions}
+        images={images}
+        generation={generation}
+        t={t}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('failed')
+      expect(screen.getByTestId('node-run-retry-button')).toBeTruthy()
+    })
+
+    // First click while storage is still full preserves error and never submits a new run.
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(retryNodeSaveSpy).toHaveBeenCalledTimes(1)
+      expect(retryNodeSaveSpy).toHaveBeenCalledWith(canvasId, nodeId, 'run-save-surface')
+    })
+    expect(screen.getByTestId('node-run-error-summary').textContent).toBe('flowStorageFailed')
+    expect(runNodeSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+
+    // Second click after storage recovers clears error and retry button.
+    failWrite = false
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(retryNodeSaveSpy).toHaveBeenCalledTimes(2)
+      expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('succeeded')
+    })
+    expect(screen.queryByTestId('node-run-bar')).toBeNull()
+    expect(screen.queryByTestId('node-run-error-summary')).toBeNull()
+    expect(screen.queryByTestId('node-run-retry-button')).toBeNull()
+    expect(runNodeSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+  })
 })

@@ -19,7 +19,6 @@ import {
   volcengineSeedream55Spec,
 } from '@hua/model-catalog'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
 import { CanvasImages } from '../src/index.ts'
 import {
   collectValidatedModelParams,
@@ -1015,28 +1014,6 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       return { ctx, host: new CanvasImages(ctx) }
     }
 
-    const clientStore = createNodeRuntimeStore()
-    let syncEpoch = 0
-    const applySnapshotToClient = (host: CanvasImages) => {
-      const epoch = ++syncEpoch
-      const updates = host.nodeRunStates({ canvasId })
-      for (const item of updates) {
-        clientStore.setRemote(
-          item.nodeId,
-          {
-            runId: item.runId,
-            status: item.status,
-            ...(item.createdAt !== undefined ? { createdAt: item.createdAt } : {}),
-            ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
-            ...(item.error !== undefined ? { error: item.error } : {}),
-            ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
-          },
-          { source: 'snapshot', syncEpoch: epoch },
-        )
-      }
-      return updates
-    }
-
     // Host 1: download succeeds, but writing the result into Y.Doc throws.
     const first = createHost()
     first.host.retryDownload({ canvasId, nodeId, runId })
@@ -1049,7 +1026,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     }
     first.ctx.emit('hua/task/settled', currentTask)
 
-    expect(applySnapshotToClient(first.host)).toEqual([
+    expect(first.host.nodeRunStates({ canvasId })).toEqual([
       {
         nodeId,
         runId,
@@ -1060,20 +1037,12 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
         updatedAt: 2_500,
       },
     ])
-    expect(clientStore.get(nodeId)).toEqual({
-      runId,
-      status: 'failed',
-      errorCode: 'HUA_FLOW_STORAGE_FAILED',
-      error: 'disk full',
-      createdAt: 1_000,
-      updatedAt: 2_500,
-    })
     expect(nodeData.mediaView.versions).toEqual([])
     await first.ctx.fiber.dispose()
 
     // Host 2: rebuilt with the same persisted state while storage still fails; must NOT report succeeded.
     const second = createHost()
-    expect(applySnapshotToClient(second.host)).toEqual([
+    expect(second.host.nodeRunStates({ canvasId })).toEqual([
       {
         nodeId,
         runId,
@@ -1084,8 +1053,6 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
         updatedAt: 2_500,
       },
     ])
-    expect(clientStore.get(nodeId)?.status).toBe('failed')
-    expect(clientStore.get(nodeId)?.errorCode).toBe('HUA_FLOW_STORAGE_FAILED')
     expect(nodeData.mediaView.versions).toEqual([])
     await second.ctx.fiber.dispose()
 
@@ -1094,31 +1061,200 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     transactSpy.mockClear()
     const third = createHost()
     onTestFinished(async () => { await third.ctx.fiber.dispose() })
-    expect(applySnapshotToClient(third.host)).toEqual([
+    expect(third.host.nodeRunStates({ canvasId })).toEqual([
       { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
-    expect(clientStore.get(nodeId)).toEqual({
-      runId,
-      status: 'succeeded',
-      createdAt: 1_000,
-      updatedAt: 2_500,
-    })
-    expect(clientStore.get(nodeId)?.error).toBeUndefined()
-    expect(clientStore.get(nodeId)?.errorCode).toBeUndefined()
     expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
     expect(transactSpy).toHaveBeenCalledTimes(1)
 
-    // Subsequent reconnect snapshot reads keep succeeded in the same client store and do not rewrite Y.Doc.
-    expect(applySnapshotToClient(third.host)).toEqual([
+    // Subsequent reconnect snapshot reads keep succeeded and do not rewrite Y.Doc.
+    expect(third.host.nodeRunStates({ canvasId })).toEqual([
       { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
-    expect(clientStore.get(nodeId)).toEqual({
+    expect(transactSpy).toHaveBeenCalledTimes(1)
+    expect(flowRunSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+  })
+
+  it('reconciles storage-failed output on the same Host via reconnect and retrySave without re-billing', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const runId = newFlowRunId()
+    const taskId = newGenTaskId()
+    const outputMediaId = newMediaObjectId()
+    let generationSubmitCount = 1
+
+    let nodeData: {
+      nodeType: 'image_generation'
+      title: string
+      prompt: string
+      model: typeof volcengineSeedream55Spec.key
+      params: Record<string, unknown>
+      mediaSlots: Record<string, unknown>
+      mediaView: { versions: Array<{ taskId: ReturnType<typeof newGenTaskId>; mediaIds: Array<ReturnType<typeof newMediaObjectId>> }> }
+    } = {
+      nodeType: 'image_generation',
+      title: 'Frame 1',
+      prompt: 'A red kite',
+      model: volcengineSeedream55Spec.key,
+      params: {},
+      mediaSlots: {},
+      mediaView: { versions: [] },
+    }
+
+    let currentTask: GenTask = {
+      id: taskId,
+      origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
+      idempotencyKey: `${runId}:${nodeId}`,
+      model: volcengineSeedream55Spec.key,
+      draft: { model: volcengineSeedream55Spec.key, params: { prompt: 'A red kite' } },
+      config: { prompt: 'A red kite' },
+      source: 'byok',
+      status: 'failed',
+      statusVersion: 3,
+      attempt: 1,
+      errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+      deadlineAt: 60_000,
+      estimate: { currency: 'USD', amount: 0.04, metrics: {} },
+      createdAt: 1_000,
+      updatedAt: 1_200,
+      resources: [],
+    }
+
+    let memberState: NodeRunState = {
+      runId,
+      nodeId,
+      status: 'failed',
+      genTaskId: taskId,
+      errorCode: 'HUA_FLOW_TASK_FAILED',
+      createdAt: 1_000,
+      updatedAt: 1_250,
+    }
+
+    let failWrite = true
+    const transactSpy = vi.fn((_cid: unknown, _origin: unknown, ops: ReadonlyArray<{ kind: string; node?: { data: typeof nodeData } }>) => {
+      if (failWrite) throw new Error('disk full')
+      for (const op of ops) {
+        if (op.kind === 'write_node' && op.node) nodeData = op.node.data
+      }
+    })
+    const flowRunSpy = vi.fn(() => {
+      generationSubmitCount += 1
+      return { id: newFlowRunId(), createdAt: 9_000 }
+    })
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('generation', { models: { list: () => [], get: () => volcengineSeedream55Spec } } as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('canvas', {
+      get: () => ({ id: canvasId }),
+      read: () => ({ id: canvasId, nodes: [{ id: nodeId, data: nodeData }], edges: [] }),
+    } as never)
+    ctx.provide('canvasYjs', { transact: transactSpy } as never)
+    ctx.provide('genTasks', {
+      get: (id: string) => (id === taskId ? currentTask : undefined),
+      retry: (id: ReturnType<typeof newGenTaskId>) => {
+        if (id !== taskId) throw new GenTaskError('HUA_TASK_NOT_FOUND')
+        const { errorCode: _cleared, ...rest } = currentTask
+        currentTask = { ...rest, status: 'downloading', statusVersion: currentTask.statusVersion + 1, updatedAt: 2_000 }
+        ctx.emit('hua/task/updated', currentTask, 'failed')
+        return currentTask
+      },
+      cancel: vi.fn(),
+    } as never)
+    ctx.provide('flows', {
+      run: flowRunSpy,
+      nodeState: (_cid: unknown, nid: unknown) => (nid === nodeId ? memberState : undefined),
+    } as never)
+
+    const host = new CanvasImages(ctx)
+
+    // Path A: Download recovery succeeds, initial Y.Doc write fails on the same Host.
+    host.retryDownload({ canvasId, nodeId, runId })
+    currentTask = {
+      ...currentTask,
+      status: 'succeeded',
+      statusVersion: currentTask.statusVersion + 1,
+      updatedAt: 2_500,
+      resources: [{ role: 'output', slot: 'default', mediaId: outputMediaId, ordinal: 0 }],
+    }
+    ctx.emit('hua/task/settled', currentTask)
+    expect(transactSpy).toHaveBeenCalledTimes(1)
+    expect(nodeData.mediaView.versions).toEqual([])
+
+    // While storage is still full, retrySave fails clearly without re-submitting generation.
+    expect(() => host.retrySave({ canvasId, nodeId, runId })).toThrow(/HUA_FLOW_STORAGE_FAILED/)
+    expect(transactSpy).toHaveBeenCalledTimes(2)
+    expect(nodeData.mediaView.versions).toEqual([])
+    expect(flowRunSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+
+    // Storage recovers -> same Host reconnect snapshot idempotently backfills missing output.
+    failWrite = false
+    expect(host.nodeRunStates({ canvasId })).toEqual([
+      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+    ])
+    expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
+    expect(transactSpy).toHaveBeenCalledTimes(3)
+
+    // Second reconnect on the same Host does not duplicate versions or rewrite Y.Doc.
+    expect(host.nodeRunStates({ canvasId })).toEqual([
+      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+    ])
+    expect(nodeData.mediaView.versions).toHaveLength(1)
+    expect(transactSpy).toHaveBeenCalledTimes(3)
+    expect(flowRunSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+
+    // Path B: Direct retrySave on a fresh storage failure (including FLW-originated HUA_FLOW_STORAGE_FAILED)
+    // writes once and broadcasts succeeded to followRuns without re-billing generation.
+    nodeData = { ...nodeData, mediaView: { versions: [] } }
+    memberState = {
+      ...memberState,
+      errorCode: 'HUA_FLOW_STORAGE_FAILED',
+    }
+    failWrite = true
+    transactSpy.mockClear()
+
+    expect(() => host.retrySave({ canvasId, nodeId, runId })).toThrow(/HUA_FLOW_STORAGE_FAILED/)
+    expect(transactSpy).toHaveBeenCalledTimes(1)
+    expect(nodeData.mediaView.versions).toEqual([])
+    expect(generationSubmitCount).toBe(1)
+
+    const controller = new AbortController()
+    const streamed: Array<{ status: string; errorCode?: string }> = []
+    const reader = (async () => {
+      for await (const item of host.followRuns({ canvasId }, controller.signal)) {
+        streamed.push({
+          status: item.status,
+          ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
+        })
+        controller.abort()
+      }
+    })()
+
+    await Promise.resolve()
+    failWrite = false
+    expect(host.retrySave({ canvasId, nodeId, runId })).toEqual({
+      nodeId,
       runId,
       status: 'succeeded',
       createdAt: 1_000,
       updatedAt: 2_500,
     })
-    expect(transactSpy).toHaveBeenCalledTimes(1)
+    await reader
+    expect(streamed).toEqual([{ status: 'succeeded' }])
+    expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
+    expect(transactSpy).toHaveBeenCalledTimes(2)
+    expect(host.nodeRunStates({ canvasId })).toEqual([
+      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+    ])
+    expect(transactSpy).toHaveBeenCalledTimes(2)
     expect(flowRunSpy).not.toHaveBeenCalled()
     expect(generationSubmitCount).toBe(1)
   })
@@ -1765,7 +1901,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       },
     })
     expect(received.find(item => item.nodeId === memberA)?.status).toBe('failed')
-    expect(received.find(item => item.nodeId === memberB)?.status).toBe('cancelled')
+    expect(received.find(item => item.nodeId === memberB)?.status).toBe('skipped')
 
     await host.cancelRun({ runId: handle.id })
     expect(cancelSpy).toHaveBeenCalledWith(handle.id)

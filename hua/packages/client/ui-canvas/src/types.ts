@@ -84,11 +84,12 @@ export interface CanvasFlowRunHandle {
   readonly createdAt?: number
 }
 
-/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), download recovery, ctx.flows.cancel(runId), and selectOutput. */
+/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), download/save recovery, ctx.flows.cancel(runId), and selectOutput. */
 export interface CanvasFlowActions {
   run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runGroup?(target: { readonly groupId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retryDownload?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  retrySave?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasNodeRunStateUpdate> | CanvasNodeRunStateUpdate
   cancel(runId: string): Promise<void> | void
   confirmUnknown?(target: { readonly nodeId: NodeId; readonly runId?: string }): void
   selectOutput?(target: { readonly nodeId: NodeId; readonly selected: SelectedOutput | null }): Promise<void> | void
@@ -148,6 +149,13 @@ export interface RunCanvasNodeRequest {
 
 /** Request payload for resuming result download of a failed canvas node task without re-billing generation. */
 export interface RetryCanvasNodeDownloadRequest {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly runId?: string
+}
+
+/** Request payload for retrying persistence of an already-succeeded task output onto a canvas node. */
+export interface RetryCanvasNodeSaveRequest {
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
   readonly runId?: string

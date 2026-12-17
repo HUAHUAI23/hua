@@ -597,6 +597,11 @@ function register(ctx: Context) {
       nodeId,
       ...(runId !== undefined ? { runId } : {}),
     }).then(unwrap),
+    retryNodeSave: (canvasId, nodeId, runId) => ctx.remote.canvasImages.retrySave({
+      canvasId,
+      nodeId,
+      ...(runId !== undefined ? { runId } : {}),
+    }).then(unwrap),
     cancelRun: runId => ctx.remote.canvasImages.cancelRun({ runId }).then(unwrap),
     selectOutput: (canvasId, nodeId, selected) => ctx.remote.canvasImages.selectOutput({ canvasId, nodeId, selected }).then(unwrap),
     nodeRunStates: canvasId => ctx.remote.canvasImages.nodeRunStates({ canvasId }).then(unwrap),

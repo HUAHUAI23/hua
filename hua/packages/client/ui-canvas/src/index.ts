@@ -12,7 +12,7 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import { FlowError, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
@@ -37,6 +37,7 @@ import type {
   ModelParamsUi,
   ReconcileModelParamsRequest,
   RetryCanvasNodeDownloadRequest,
+  RetryCanvasNodeSaveRequest,
   RunCanvasGroupRequest,
   RunCanvasNodeRequest,
   RunImage,
@@ -129,7 +130,7 @@ interface DownloadRecoveryTarget {
 }
 
 interface DownloadRecoveryError {
-  readonly code: string
+  readonly code: FlowErrorCode
   readonly detail?: string
 }
 
@@ -139,6 +140,16 @@ function isActiveTaskStage(status: GenTask['status']): status is 'queued' | 'sub
 
 function isRecoverableFlowTaskFailure(state: NodeRunState, task: GenTask | undefined): boolean {
   return Boolean(task && state.status === 'failed' && state.errorCode === 'HUA_FLOW_TASK_FAILED' && state.genTaskId === task.id)
+}
+
+function isRecoverableStorageFailure(state: NodeRunState, task: GenTask | undefined): boolean {
+  return Boolean(
+    task
+    && task.status === 'succeeded'
+    && state.status === 'failed'
+    && state.errorCode === 'HUA_FLOW_STORAGE_FAILED'
+    && state.genTaskId === task.id,
+  )
 }
 
 function hasPersistedTaskOutput(
@@ -154,6 +165,7 @@ function projectNodeRunState(
   state: NodeRunState,
   task?: GenTask,
   recoveryError?: DownloadRecoveryError,
+  recoveredOutputPersisted = false,
 ): CanvasNodeRunStateUpdate {
   let status: CanvasNodeRunStatus = state.status
   let errorCode: string | undefined
@@ -180,6 +192,14 @@ function projectNodeRunState(
     } else {
       errorCode = task.errorCode ?? state.errorCode
       error = task.errorDetail ?? state.errorDetail
+    }
+  } else if (task && isRecoverableStorageFailure(state, task)) {
+    if (recoveredOutputPersisted) {
+      status = 'succeeded'
+    } else {
+      status = 'failed'
+      errorCode = recoveryError?.code ?? state.errorCode
+      error = recoveryError?.detail ?? state.errorDetail
     }
   } else {
     errorCode = state.errorCode === 'HUA_FLOW_TASK_FAILED'
@@ -465,6 +485,43 @@ export class CanvasImages extends TypertRemoteService {
     return { id: state.runId, createdAt: state.createdAt }
   }
 
+  /** Retry persisting an already-succeeded task output onto its canvas node without re-submitting generation. */
+  @Remote('retrySave')
+  retrySave(request: RetryCanvasNodeSaveRequest): CanvasNodeRunStateUpdate {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    this.ctx.canvas.get(canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const flows = this.ctx.get('flows')
+    if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    const state = flows.nodeState(canvasId, nodeId)
+    if (!state || state.status !== 'failed' || !state.genTaskId) {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    if (request.runId !== undefined && state.runId !== request.runId) {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    if (state.errorCode !== 'HUA_FLOW_TASK_FAILED' && state.errorCode !== 'HUA_FLOW_STORAGE_FAILED') {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    const task = this.ctx.genTasks.get(state.genTaskId)
+    if (!task || task.origin.canvasId !== canvasId || task.origin.nodeId !== nodeId) {
+      throw new GenTaskError('HUA_TASK_NOT_FOUND')
+    }
+    if (task.status !== 'succeeded') {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    const recoveryError = this.reconcileRecoveredTaskOutput(canvasId, nodeId, state.runId, task)
+    const update = projectNodeRunState(state, task, recoveryError, recoveryError === undefined)
+    this.emitRecoveryUpdate(canvasId, update)
+    if (recoveryError) {
+      throw new FlowError(
+        recoveryError.code,
+        ...(recoveryError.detail ? [{ cause: new Error(recoveryError.detail) }] : []),
+      )
+    }
+    return update
+  }
+
   /** Request cancellation of an active flow run or download recovery via ctx.flows.cancel / ctx.genTasks.cancel. */
   @Remote('cancelRun')
   async cancelRun(request: CancelCanvasRunRequest): Promise<void> {
@@ -533,20 +590,22 @@ export class CanvasImages extends TypertRemoteService {
     }])
   }
 
+  private canBackfillTaskOutput(node: { readonly data?: unknown } | undefined, task: GenTask): boolean {
+    if (!node || !node.data || typeof node.data !== 'object' || !('mediaView' in node.data)) return false
+    return task.resources.some(item => item.role === 'output')
+  }
+
   private reconcileRecoveredTaskOutput(
     canvasId: CanvasId,
     nodeId: NodeId,
     runId: FlowRunId,
     task: GenTask,
-    force: boolean,
   ): DownloadRecoveryError | undefined {
     const node = this.ctx.canvas.read(canvasId).nodes.find(item => item.id === nodeId)
     if (hasPersistedTaskOutput(node, task.id)) {
       this.recoveryErrors.delete(task.id)
       return undefined
     }
-    const existing = this.recoveryErrors.get(task.id)
-    if (!force && existing) return existing
     try {
       this.appendTaskOutput(canvasId, nodeId, runId, task)
       this.recoveryErrors.delete(task.id)
@@ -597,12 +656,12 @@ export class CanvasImages extends TypertRemoteService {
     const runId = tracked?.runId ?? latest?.runId
     let recoveryError: DownloadRecoveryError | undefined
     if (task.status === 'succeeded' && runId) {
-      recoveryError = this.reconcileRecoveredTaskOutput(canvasId, nodeId, runId, task, true)
+      recoveryError = this.reconcileRecoveredTaskOutput(canvasId, nodeId, runId, task)
     } else {
       this.recoveryErrors.delete(task.id)
     }
     if (latest && latest.genTaskId === task.id) {
-      this.emitRecoveryUpdate(canvasId, projectNodeRunState(latest, task, recoveryError))
+      this.emitRecoveryUpdate(canvasId, projectNodeRunState(latest, task, recoveryError, recoveryError === undefined))
     }
   }
 
@@ -621,22 +680,33 @@ export class CanvasImages extends TypertRemoteService {
     if (!flows) return []
     const updates: CanvasNodeRunStateUpdate[] = []
     const nodes = this.ctx.canvas.read(canvasId).nodes
-    const flowGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'flow_group').map(node => node.id))
+    const flowGroupIds = new Set(nodes.filter(node => node.data?.nodeType === 'flow_group').map(node => node.id))
     const latestGroupRuns = new Map<string, FlowRunView>()
     for (const node of nodes) {
       const state = flows.nodeState(canvasId, node.id)
       if (!state) continue
       const task = this.readTask(state)
       let recoveryError = task ? this.recoveryErrors.get(task.id) : undefined
+      let recoveredOutputPersisted = false
       if (task && isRecoverableFlowTaskFailure(state, task)) {
         if (task.status === 'downloading') {
           this.downloadRecoveries.set(task.id, { canvasId, nodeId: node.id, runId: state.runId })
         } else if (task.status === 'succeeded') {
-          recoveryError = this.reconcileRecoveredTaskOutput(canvasId, node.id, state.runId, task, false)
+          recoveryError = this.reconcileRecoveredTaskOutput(canvasId, node.id, state.runId, task)
+          recoveredOutputPersisted = recoveryError === undefined
+        }
+      } else if (task && isRecoverableStorageFailure(state, task)) {
+        if (hasPersistedTaskOutput(node, task.id)) {
+          this.recoveryErrors.delete(task.id)
+          recoveryError = undefined
+          recoveredOutputPersisted = true
+        } else if (this.canBackfillTaskOutput(node, task)) {
+          recoveryError = this.reconcileRecoveredTaskOutput(canvasId, node.id, state.runId, task)
+          recoveredOutputPersisted = recoveryError === undefined
         }
       }
-      updates.push(projectNodeRunState(state, task, recoveryError))
-      const parentId = node.frame.parentId
+      updates.push(projectNodeRunState(state, task, recoveryError, recoveredOutputPersisted))
+      const parentId = node.frame?.parentId
       if (parentId && flowGroupIds.has(parentId)) {
         let view: FlowRunView | undefined
         try {
@@ -689,10 +759,22 @@ export class CanvasImages extends TypertRemoteService {
         if (latest && latest.runId !== member.runId) continue
         const task = this.readTask(member)
         let recoveryError = task ? this.recoveryErrors.get(task.id) : undefined
+        let recoveredOutputPersisted = false
         if (task && isRecoverableFlowTaskFailure(member, task) && task.status === 'succeeded') {
-          recoveryError = this.reconcileRecoveredTaskOutput(canvasId, member.nodeId, member.runId, task, false)
+          recoveryError = this.reconcileRecoveredTaskOutput(canvasId, member.nodeId, member.runId, task)
+          recoveredOutputPersisted = recoveryError === undefined
+        } else if (task && isRecoverableStorageFailure(member, task)) {
+          const node = this.ctx.canvas.read(canvasId).nodes.find(item => item.id === member.nodeId)
+          if (hasPersistedTaskOutput(node, task.id)) {
+            this.recoveryErrors.delete(task.id)
+            recoveryError = undefined
+            recoveredOutputPersisted = true
+          } else if (this.canBackfillTaskOutput(node, task)) {
+            recoveryError = this.reconcileRecoveredTaskOutput(canvasId, member.nodeId, member.runId, task)
+            recoveredOutputPersisted = recoveryError === undefined
+          }
         }
-        queue.push(projectNodeRunState(member, task, recoveryError))
+        queue.push(projectNodeRunState(member, task, recoveryError, recoveredOutputPersisted))
         pushed = true
       }
       if (pushed) notify()
