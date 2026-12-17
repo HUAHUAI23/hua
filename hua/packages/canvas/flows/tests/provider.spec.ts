@@ -7,6 +7,7 @@ import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type GenTaskId, type NodeId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as flows from '../src/index.ts'
+import { FlowStore } from '../src/store.ts'
 import { singleNodeContract } from './contract.ts'
 
 const origin = { author: 'person', clientId: 'local' } as const
@@ -448,4 +449,41 @@ it('cancels a task whose ID is still being bound and submits no more group membe
   expect(cancel.mock.calls).toEqual([[task('A').id]])
   expect(submitted()).toEqual(['A'])
   expect(ctx.flows.status(run.id).status).toBe('cancelled')
+})
+
+it('resumes a reservation interrupted before task creation using the original key', async () => {
+  const { ctx, plugin, database, canvasId, nodeId, create, settle } = await setup()
+  await plugin.dispose()
+  const id = new FlowStore(database).start(canvasId, origin, { nodeId })
+  await ctx.plugin(flows)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ idempotencyKey: `${id}:${nodeId}` }))
+  const taskId = ctx.flows.nodeState(canvasId, nodeId)?.genTaskId
+  if (!taskId) throw new Error('No recovered task')
+  settle(taskId, 'succeeded', [{ role: 'output', ordinal: 0, slot: 'main', mediaId: newMediaObjectId() }])
+  expect(ctx.flows.status(id).status).toBe('succeeded')
+})
+
+it('binds a committed task after a crash without creating it twice', async () => {
+  const { ctx, plugin, database, canvasId, task, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  await plugin.dispose()
+  database.transaction(db => db.run('UPDATE flow_node_states SET gen_task_id = NULL WHERE run_id = ?', [run.id]))
+  await ctx.plugin(flows)
+  expect(ctx.flows.nodeState(canvasId, task('A').origin.nodeId)?.genTaskId).toBe(task('A').id)
+  succeed('A')
+  succeed('B')
+  expect(submitted()).toEqual(['A', 'B'])
+  expect(ctx.flows.status(run.id).status).toBe('succeeded')
+})
+
+it('never replaces a missing bound task and skips its downstream nodes', async () => {
+  const { ctx, plugin, database, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  await plugin.dispose()
+  database.transaction(db => db.run("UPDATE flow_node_states SET gen_task_id = ? WHERE status = 'running'", [newGenTaskId()]))
+  await ctx.plugin(flows)
+  expect(ctx.flows.status(run.id)).toMatchObject({
+    status: 'unknown', nodes: [{ status: 'unknown' }, { status: 'skipped' }],
+  })
+  expect(submitted()).toEqual(['A'])
 })
