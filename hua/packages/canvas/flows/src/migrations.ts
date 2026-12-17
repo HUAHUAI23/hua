@@ -55,6 +55,17 @@ export const FLOW_MIGRATIONS: readonly ModuleMigration[] = [
       db.exec("ALTER TABLE flow_runs ADD COLUMN plan_json TEXT CHECK (plan_json IS NULL OR json_valid(plan_json))")
     },
   },
+  {
+    version: 4,
+    up(db) {
+      db.exec(`
+        ALTER TABLE flow_runs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1));
+        UPDATE flow_runs SET cancel_requested = 1 WHERE status = 'running' AND id IN (
+          SELECT run_id FROM flow_node_states WHERE status = 'cancelled' AND started_at IS NULL
+        );
+      `)
+    },
+  },
 ]
 
 /** Host migration plugin for the flows module. */
