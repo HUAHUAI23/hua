@@ -96,14 +96,16 @@ export function singleNodeContract(setup: (view?: NodeMediaView) => NodeFixture 
     flows.selectOutput(canvasId, nodeId, { taskId, index: 1 }, origin)
     expect(flows.effectiveOutput(canvasId, nodeId)).toEqual([chosen])
     for (const stale of [{ taskId, index: 2 }, { taskId: newGenTaskId(), index: 0 }]) {
-      expect(() => flows.selectOutput(canvasId, nodeId, stale, origin))
-        .toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
+      expect(() => {
+        flows.selectOutput(canvasId, nodeId, stale, origin)
+      }).toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
       expect(flows.effectiveOutput(canvasId, nodeId)).toEqual([chosen])
     }
     flows.selectOutput(canvasId, nodeId, null, origin)
     expect(flows.effectiveOutput(canvasId, nodeId)).toEqual(latest)
-    expect(() => flows.selectOutput(canvasId, newNodeId(), null, origin))
-      .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+    expect(() => {
+      flows.selectOutput(canvasId, newNodeId(), null, origin)
+    }).toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
     expect(events).toEqual([])
   })
 

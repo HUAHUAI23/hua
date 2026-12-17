@@ -77,8 +77,9 @@ it('uses the connected person for Remote selection and the Host origin for Agent
   const target = { canvasId }
   const selected = { taskId, index: 1 }
   const before = ctx.canvas.read(canvasId).seq
-  expect(() => new flows.FlowsRemoteController(ctx).selectOutput(target, nodeId, selected))
-    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+  expect(() => {
+    new flows.FlowsRemoteController(ctx).selectOutput(target, nodeId, selected)
+  }).toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
   const signal = new AbortController().signal
   const invocation: RemoteInvocation = {
     request: { namespace: 'flows', method: 'selectOutput', args: {} }, service: 'flowsRemote', signal,
@@ -86,8 +87,9 @@ it('uses the connected person for Remote selection and the Host origin for Agent
     uplink: () => { throw new Error('Unexpected uplink') },
   }
   const remote = new flows.FlowsRemoteController(ctx.isolate('flowsRemote').extend({ invocation }))
-  expect(() => remote.selectOutput(target, nodeId, { taskId, index: -1 }))
-    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+  expect(() => {
+    remote.selectOutput(target, nodeId, { taskId, index: -1 })
+  }).toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
   expect(ctx.canvas.read(canvasId).seq).toBe(before)
   remote.selectOutput(target, nodeId, selected)
   expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([mediaIds[1]])

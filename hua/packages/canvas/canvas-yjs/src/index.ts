@@ -729,8 +729,8 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const nextDoc = cloneDocument(room.doc)
     const beforeVector = Y.encodeStateVector(nextDoc)
     // State-vector diffs can include earlier deletions even when this transaction is a no-op.
-    let changed = false
-    nextDoc.once('update', () => { changed = true })
+    const transaction = { emittedUpdate: false }
+    nextDoc.once('update', () => { transaction.emittedUpdate = true })
     try {
       nextDoc.transact(() => { applyWrites(nextDoc, writes) }, canonicalOrigin)
       readSnapshot(id, { ...room, doc: nextDoc })
@@ -740,7 +740,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       throw new CanvasError('Canvas update is invalid', 'HUA_CANVAS_OP_INVALID', { cause: error })
     }
 
-    if (!changed) {
+    if (!transaction.emittedUpdate) {
       nextDoc.destroy()
       return room.seq
     }
