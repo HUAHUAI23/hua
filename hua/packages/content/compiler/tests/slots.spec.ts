@@ -90,11 +90,14 @@ it('uses mode-specific durations, preferring shorter ties and an explicit storyb
 
 it('blocks missing modes, missing frame inputs and conflicting text-only requests', () => {
   const refs = resolveShotReferences({ ...context, body: '@upload_one' }, manifest)
-  expect(packShotSlots(refs, { ...model, durations: {} }, {}).report.issues)
-    .toContainEqual({ code: 'no_supported_video_mode', severity: 'error' })
+  const unsupported = packShotSlots(refs, { ...model, durations: {} }, {})
+  expect(unsupported.video.mediaSlots).toEqual([])
+  expect(unsupported.report.issues).toContainEqual({ code: 'no_supported_video_mode', severity: 'error' })
   expect(packShotSlots(refs, model, { plan: 'first_last_frame' }).report.issues)
     .toContainEqual({ code: 'missing_mode_input', severity: 'error' })
   expect(isPlanItemBlocked(packShotSlots(refs, model, { plan: 'text_to_video' }))).toBe(true)
+  const aliases = resolveShotReferences({ ...context, body: '@upload_one @upload_alias' }, manifest)
+  expect(isPlanItemBlocked(packShotSlots(aliases, model, { plan: 'first_last_frame' }))).toBe(true)
   const pair = resolveShotReferences({ ...context, body: '@upload_one @upload_two' }, manifest)
   expect(packShotSlots(pair, model, { plan: 'first_last_frame' }).video.mediaSlots)
     .toMatchObject([{ slot: 'firstFrame', order: 0 }, { slot: 'lastFrame', order: 0 }])

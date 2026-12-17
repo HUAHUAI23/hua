@@ -30,6 +30,7 @@ export interface PackedShot {
 }
 
 function limits(target: Target, model: ShotCapabilities): Record<Kind, number> {
+  if (target !== 'keyframe' && !model.durations[target]?.length) return { image: 0, audio: 0, video: 0 }
   switch (target) {
     case 'keyframe': return { image: model.maxKeyframeInputs, audio: 0, video: 0 }
     case 'text_to_video': return { image: 0, audio: 0, video: 0 }
@@ -75,6 +76,11 @@ function pack(prompt: ResolvedPrompt, target: Target, model: ShotCapabilities, r
     })
   }
   const mediaSlots = [...slots.image, ...slots.video, ...slots.audio]
+  if ((target === 'reference_images' && !prompt.bindings.length)
+    || (target === 'first_frame' && !slots.image.length)
+    || (target === 'first_last_frame' && slots.image.length < 2)) {
+    report.issues.push({ code: 'missing_mode_input', severity: 'error' })
+  }
   const bindings = mediaSlots.flatMap(({ source, slot, order, refKeys }) => source.type === 'media_object'
     ? [{ refKeys: [...refKeys], mediaObjectId: source.mediaId, slot, order, required: true }] : [])
   return { mediaSlots, bindings }

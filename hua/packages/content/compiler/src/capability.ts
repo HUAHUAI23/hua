@@ -31,10 +31,10 @@ export interface ShotSettings {
  * @returns Selected mode, retained for preview even when blocked.
  */
 export function resolveVideoMode(video: ResolvedPrompt, model: ShotCapabilities, settings: ShotSettings, report: CompileReport): Mode {
-  const images = video.bindings.filter(binding => binding.kind === 'image').length
+  const hasImage = video.bindings.some(binding => binding.kind === 'image')
   const preferred = settings.plan ?? (video.bindings.length ? 'reference_images' : 'text_to_video')
   let mode = preferred
-  if (preferred === 'reference_images' && images && (!model.maxReferenceImages || !model.durations.reference_images?.length)
+  if (preferred === 'reference_images' && hasImage && (!model.maxReferenceImages || !model.durations.reference_images?.length)
     && model.durations.first_frame?.length) {
     mode = 'first_frame'
     report.adjustments.push({ code: 'mode_fallback', before: preferred, after: mode })
@@ -44,10 +44,6 @@ export function resolveVideoMode(video: ResolvedPrompt, model: ShotCapabilities,
   if (!durations?.length) {
     report.issues.push({ code: 'no_supported_video_mode', severity: 'error' })
     return mode
-  }
-  if ((mode === 'reference_images' && !video.bindings.length)
-    || (mode === 'first_frame' && !images) || (mode === 'first_last_frame' && images < 2)) {
-    report.issues.push({ code: 'missing_mode_input', severity: 'error' })
   }
   const duration = settings.sourceDuration ?? settings.duration
   const requested = duration?.kind === 'seconds' ? duration.seconds : model.defaultDurationSeconds
