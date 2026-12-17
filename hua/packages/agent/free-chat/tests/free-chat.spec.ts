@@ -77,10 +77,13 @@ it('retrieves only for the bound session and stops after unbinding without chang
   ctx.freeChat.setCollection(sessionId, null)
   await send(agent, '雪山')
   expect(search).toHaveBeenCalledTimes(1)
-  expect(await contexts(agent)).toMatchObject([{
-    source: { collectionId, entryIds: [entryId], presetId: null },
-    content: [{ text: expect.stringContaining('雪山 北坡') }],
-  }])
+  const messages = await contexts(agent)
+  expect(messages).toHaveLength(1)
+  const [context] = messages
+  expect.assert(context)
+  expect(context.source).toMatchObject({ collectionId, entryIds: [entryId], presetId: null })
+  expect(context.content).toMatchObject([{ type: 'text' }])
+  expect(body(context)).toContain('雪山 北坡')
   expect(adapter.requests).toHaveLength(4)
   const systems = adapter.requests.map(request => request.messages.find(message => message.role === 'system')?.content)
   expect(JSON.stringify(systems[0])).toContain('固定身份')
@@ -117,8 +120,12 @@ it('reopens the JSONL log with the exact earlier request, then retrieves fresh e
   const messages = await contexts(agent)
   expect(messages).toHaveLength(2)
   expect(messages[0]).toEqual(recorded)
-  expect(messages[1]?.content).toMatchObject([{ text: expect.stringContaining('港口 新址') }])
-  expect(messages[1]?.content).toMatchObject([{ text: expect.stringContaining('请用黑白写分镜。') }])
+  const refreshed = messages[1]
+  expect.assert(refreshed)
+  expect(refreshed.content).toMatchObject([{ type: 'text' }])
+  const text = body(refreshed)
+  expect(text).toContain('港口 新址')
+  expect(text).toContain('请用黑白写分镜。')
 })
 
 it('keeps a valid selection after invalid changes and fits the combined message to one budget', async () => {
