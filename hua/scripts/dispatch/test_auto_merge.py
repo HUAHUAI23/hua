@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -72,7 +73,7 @@ esac
         self.git("commit", "-qm", name)
         return self.git("rev-parse", "HEAD")
 
-    def behind(self):
+    def behind(self, feature="feature"):
         self.git("init", "-qb", "main")
         self.git("config", "user.name", "test")
         self.git("config", "user.email", "test@example.invalid")
@@ -80,8 +81,62 @@ esac
         base = self.commit("base")
         main = self.commit("upstream")
         self.git("switch", "-qc", "topic", base)
-        self.pr.update(mergeStateStatus="BEHIND", headRefOid=self.commit("feature"))
+        self.pr.update(mergeStateStatus="BEHIND", headRefOid=self.commit(feature))
         self.comparison = dict(status="diverged", behind_by=1, base_commit=dict(sha=main))
+
+    def advance_after_sync(self, upstream="unrelated", age=0):
+        feature = "hua/packages/canvas/editor/feature"
+        (self.home / feature).parent.mkdir(parents=True)
+        self.behind(feature)
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
+        head = self.git("rev-parse", "HEAD")
+        self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")])
+        self.git("switch", "-q", "main")
+        (self.home / upstream).parent.mkdir(parents=True, exist_ok=True)
+        with patch.dict(self.env, GIT_COMMITTER_DATE=f"@{int(time.time()) - age} +0000"):
+            main = self.commit(upstream)
+        self.comparison["base_commit"]["sha"] = main
+        self.git("switch", "-q", "topic")
+        return head
+
+    def test_synced_head_merges_after_unrelated_main_update_only_with_green_checks(self):
+        head = self.advance_after_sync("hua/packages/canvas/viewer/file")
+        self.assertEqual(self.cycle(WAIT_SHA=head), "")
+        self.assertEqual(self.cycle(SUMMARY="failure"), "")
+        self.pr.update(state="OPEN", headRefName="e1/TEST",
+                       statusCheckRollup=[dict(name="ci", conclusion="FAILURE")])
+        issue = dict(number=42, labels={"in-review"}, body="")
+        job = new_task(issue, "E1", "codex", "E2-test")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        with (patch("controller.set_label"), patch("controller.compare_main", return_value=self.comparison),
+              patch("rebase.gh", return_value={"tree": {"sha": tree}})):
+            stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+
+    def test_same_package_requires_another_sync(self):
+        self.advance_after_sync("hua/packages/canvas/editor/other")
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
+
+    def test_over_a_day_behind_requires_another_sync(self):
+        self.advance_after_sync(age=86401)
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
+
+    def test_merge_tree_conflict_after_sync_routes_to_branch_owner(self):
+        self.advance_after_sync()
+        self.git("switch", "-q", "main")
+        (self.home / "hua/packages/canvas/editor").mkdir(parents=True)
+        (self.home / "hua/packages/canvas/editor/feature").write_text("conflict")
+        self.git("add", "hua")
+        self.git("commit", "-qm", "conflict")
+        self.comparison["base_commit"]["sha"] = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "topic")
+        actions = self.cycle()
+        self.assertIn("pr comment 51", actions)
+        self.assertNotIn("pr update-branch", actions)
+        self.assertNotIn("pr merge", actions)
+        self.assertTrue(needs_rebase(self.pr))
+        self.assertEqual(self.cycle(), "")
 
     def test_only_one_merge_pinned_to_checked_head(self):
         actions = self.cycle(HUA_MERGE_ONLY_PR="")
