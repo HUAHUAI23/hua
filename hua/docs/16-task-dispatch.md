@@ -77,7 +77,7 @@ agy 2
 2. PR 开出后，派另一个池开审查会话；审查要求修改，派原池开修复会话。重试时以最近一次有效退回后是否有新提交判断修复是否已推送。`hua/scripts/auto-merge.sh` 每轮最多合并一个 PR，签名与审查门禁通过后，落后于当前 main 的分支即使旧 CI 失败也先自动变基，遇到冲突或自动更新失败时，同一提交只给分支所属槽位派一次低强度变基，推送后由原审查人低强度确认变基结果。变基超时后先重查远端提交，确认未更新才提醒作者，结果未知时暂停合并并在下一轮重查。只有文件树与已审查版本合入 main 的结果一致才保留批准，新提交仍须通过签名检查、审查门禁和本轮分片测试的 `ci` 汇总。
 3. 记录每个任务的开始与结束时间、尝试次数、token 用量（codex `--json` 与 agy `stream-json` 输出中都有），写入日志。
 4. 运行 `hua/scripts/b0-pending.sh`，B0 待办照旧追加到 `b0-alerts.log`。
-5. 每小时更新计划表简介和 README，运行 `hua/scripts/progress-report.sh --project --preview` 可预览。总览与日报共用 GitHub 统计、各池并发配置和 B0 维护的 [整体进度、里程碑名称及预计完成时间](plan-overview.json)。按 UTC 每天更新一次置顶的[进度总表](https://github.com/HUAHUAI23/hua/issues/116)并执行 `hua/scripts/sync-plan.py`。同步保留手工排期，首次用里程碑起止日期填充。手动预览总表用 `hua/scripts/progress-report.sh --preview`。
+5. 每小时更新计划表简介和 README，运行 `hua/scripts/progress-report.sh --project --preview` 可预览。总览与日报共用 GitHub 统计、各池并发配置和 B0 维护的 [整体进度、里程碑名称及预计完成时间](plan-overview.json)。北京时间每天 09:00 起首次维护时发布项目状态，失败后下轮重试，当天已有更新则跳过。B0 在同一配置中维护 `status`（`ON_TRACK`、`AT_RISK` 或 `OFF_TRACK`）。风险列出带 `blocked` 的打开 Issue，预览用 `hua/scripts/progress-report.sh --status --preview`。按 UTC 每天更新一次置顶的[进度总表](https://github.com/HUAHUAI23/hua/issues/116)并执行 `hua/scripts/sync-plan.py`。同步保留手工排期，首次用里程碑起止日期填充。手动预览总表用 `hua/scripts/progress-report.sh --preview`。
 
 优先级按 M0–M5、关键路径（`critical-path`、`critical` 或 `关键路径`）、指定池优先于 any、Issue 编号升序排列。`Depends on #N` 可指 PR 或由合并 PR 关闭的 Issue，多个编号用逗号分隔。实现和修复由同一槽位处理，审查用另一个槽位和池，优先 agy。仅接管脚本已派发的任务。任务从 `ready` 转为 `in-progress`，有可审查 PR 且在 Issue 回报了 PR 编号或链接后转为 `in-review`，退回改为 `in-progress`。合并后移除状态标签。处理完阻塞后 B0 移除 `blocked` 与 `b0` 并重新加 `ready`。
 

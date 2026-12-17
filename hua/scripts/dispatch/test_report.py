@@ -59,3 +59,55 @@ class Overview(unittest.TestCase):
         self.assertIn("id=project-id", args)
         self.assertIn("summary=简介", args)
         self.assertIn("body=正文", args)
+
+
+class ProjectStatus(unittest.TestCase):
+    now = dt.datetime(2026, 12, 17, 1, tzinfo=dt.UTC)
+
+    def test_status_sections(self):
+        from report import status_body
+
+        plan = {"overall": "约 35%", "status": "AT_RISK",
+                "milestones": {"M1": {"name": "画一只猫", "eta": "约 12-20"}}}
+        milestones = [dict(title="M1", closed_issues=3, open_issues=1)]
+        issues = [dict(number=1, title="生图", pull_request={"merged_at": "2026-12-16T01:00:00Z"}),
+                  dict(number=2, title="过期", pull_request={"merged_at": "2026-12-16T00:59:59Z"}),
+                  dict(number=3, title="受阻", state="open", labels=[{"name": "blocked"}]),
+                  dict(number=4, title="确认", state="open", labels=[{"name": "owner-decision"}]),
+                  dict(number=5, title="已关闭", state="closed", labels=[{"name": "blocked"}])]
+        body = status_body(self.now, plan, milestones, issues)
+        for text in ("整体约 35% · 存在风险", "| M1 画一只猫 | 75%（3 / 4） | 约 12-20 |",
+                     "合并 1 个 PR。#1 生图", "**风险**：#3 受阻", "**需要你做的**：#4 确认"):
+            self.assertIn(text, body)
+        self.assertNotIn("过期", body)
+        self.assertNotIn("已关闭", body)
+
+    def test_only_latest_five_titles_with_full_count(self):
+        from report import status_body
+
+        issues = [dict(number=n, title="完成", pull_request={"merged_at": f"2026-12-17T00:0{n}:00Z"})
+                  for n in range(6)]
+        body = status_body(self.now, {"overall": "约 35%", "status": "ON_TRACK", "milestones": {}}, [], issues)
+        self.assertIn("合并 6 个 PR。最近 5 项：#5 完成、#4 完成", body)
+        self.assertNotIn("#0 完成", body)
+
+    @patch("report.gh")
+    def test_publish_once_per_beijing_day(self, gh):
+        from report import publish_status
+
+        def project(stamp):
+            updates = {"nodes": [{"createdAt": stamp}]}
+            return {"data": {"user": {"projectV2": {"id": "project-id", "statusUpdates": updates}}}}
+
+        gh.side_effect = [project("2026-12-16T15:59:59Z"),
+                          {"data": {"createProjectV2StatusUpdate": {"statusUpdate": {"id": "update"}}}},
+                          project("2026-12-16T16:00:00Z")]
+        publish_status(self.now, "OFF_TRACK", "正文")
+        args = gh.call_args.args
+        for field in ("createProjectV2StatusUpdate", "projectId:$id", "status:$status", "body:$body",
+                      'startDate:"2026-12-14"', 'targetDate:"2027-02-05"'):
+            self.assertIn(field, args[3])
+        for arg in ("id=project-id", "status=OFF_TRACK", "body=正文"):
+            self.assertIn(arg, args)
+        publish_status(self.now, "OFF_TRACK", "正文")
+        self.assertEqual(gh.call_count, 3)
