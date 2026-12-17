@@ -23,8 +23,7 @@ async function killDuringCancellation(path: string, phase: 'queued' | 'running')
     ready = message === 'cancel-requested'
     child.kill('SIGKILL')
   })
-  const [, signal] = await once(child, 'exit')
-  expect(signal).toBe('SIGKILL')
+  expect(await once(child, 'exit')).toEqual([null, 'SIGKILL'])
   expect(ready).toBe(phase === 'running')
   expect(child.killed).toBe(phase === 'running')
 }
