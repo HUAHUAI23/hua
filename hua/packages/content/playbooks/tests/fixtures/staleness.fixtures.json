@@ -531,10 +531,19 @@
               "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
             },
             {
+              "id": "cp-o2-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-2",
+              "version": 1,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
               "id": "cp-o2-2",
               "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
               "seq": 2,
-              "parentId": null,
+              "parentId": "cp-o2-1",
               "documentId": "doc-outline-2",
               "version": 2,
               "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
@@ -702,10 +711,19 @@
           ],
           "checkpoints": [
             {
+              "id": "cp-syn-4",
+              "position": { "stageId": "concept", "stepId": "synopsis", "episode": null },
+              "seq": 4,
+              "parentId": null,
+              "documentId": "doc-synopsis",
+              "version": 4,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
               "id": "cp-syn-5",
               "position": { "stageId": "concept", "stepId": "synopsis", "episode": null },
               "seq": 5,
-              "parentId": null,
+              "parentId": "cp-syn-4",
               "documentId": "doc-synopsis",
               "version": 5,
               "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]

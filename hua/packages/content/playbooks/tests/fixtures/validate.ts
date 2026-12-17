@@ -30,6 +30,19 @@ interface MethodIndex {
 
 const stepKey = (stageId: string, stepId: string): string => `${stageId}::${stepId}`
 
+const positionKey = (position: FixturePosition): string =>
+  `${position.stageId}:${position.stepId}:${String(position.episode)}`
+
+const positionSeqKey = (position: FixturePosition, seq: number): string =>
+  `${positionKey(position)}:${seq}`
+
+const positionsEqual = (a: FixturePosition | null, b: FixturePosition | null): boolean => {
+  if (a === null || b === null) {
+    return a === b
+  }
+  return a.stageId === b.stageId && a.stepId === b.stepId && a.episode === b.episode
+}
+
 const buildMethodIndex = (method: FixtureMethodDefinition): MethodIndex => {
   const stageOrder = new Map<string, number>()
   const stageById = new Map<string, FixtureMethodDefinition['stages'][number]>()
@@ -398,7 +411,23 @@ export function validateStalenessFixtureSet(fixtureSet: StalenessFixtureSet): Fi
       const phasePath = `${casePath}.phases[${pIdx}](${phase.id})`
       const docById = new Map(phase.documents.map(doc => [doc.documentId, doc]))
       const checkpointById = new Map<string, FixtureCheckpointSnapshot>()
-      const positionSeqSet = new Set<string>()
+      const checkpointByPosSeq = new Map<string, FixtureCheckpointSnapshot>()
+      const latestCheckpointByPos = new Map<string, FixtureCheckpointSnapshot>()
+
+      const expectedMissingDocs = new Set<string>()
+      const expectedMissingSources = new Set<string>()
+      for (const target of phase.expectedTargets) {
+        for (const vp of target.versionPaths) {
+          for (const hop of vp) {
+            if (hop.reason === 'missing_document') {
+              expectedMissingDocs.add(hop.documentId)
+              if (hop.position) {
+                expectedMissingSources.add(`${positionKey(hop.position)}::${hop.documentId}`)
+              }
+            }
+          }
+        }
+      }
 
       for (let dIdx = 0; dIdx < phase.documents.length; dIdx += 1) {
         const doc = phase.documents[dIdx]!
@@ -419,11 +448,23 @@ export function validateStalenessFixtureSet(fixtureSet: StalenessFixtureSet): Fi
         checkpointById.set(cp.id, cp)
 
         issues.push(...validatePosition(cp.position, index, episodeSet, `${cpPath}.position`))
-        const posSeqKey = `${cp.position.stageId}:${cp.position.stepId}:${String(cp.position.episode)}:${cp.seq}`
-        if (positionSeqSet.has(posSeqKey)) {
+        if (!Number.isInteger(cp.seq) || cp.seq < 1) {
+          issues.push({ path: `${cpPath}.seq`, message: `Checkpoint seq must be >= 1, got ${cp.seq}.` })
+        }
+        if (!Number.isInteger(cp.version) || cp.version < 1) {
+          issues.push({ path: `${cpPath}.version`, message: `Checkpoint version must be >= 1, got ${cp.version}.` })
+        }
+        const posKey = positionKey(cp.position)
+        const posSeqKey = positionSeqKey(cp.position, cp.seq)
+        if (checkpointByPosSeq.has(posSeqKey)) {
           issues.push({ path: cpPath, message: `Duplicate (position, seq) tuple "${posSeqKey}".` })
         }
-        positionSeqSet.add(posSeqKey)
+        checkpointByPosSeq.set(posSeqKey, cp)
+
+        const prevLatest = latestCheckpointByPos.get(posKey)
+        if (!prevLatest || cp.seq > prevLatest.seq) {
+          latestCheckpointByPos.set(posKey, cp)
+        }
 
         if (!docById.has(cp.documentId)) {
           issues.push({
@@ -449,11 +490,73 @@ export function validateStalenessFixtureSet(fixtureSet: StalenessFixtureSet): Fi
 
       for (let kIdx = 0; kIdx < phase.checkpoints.length; kIdx += 1) {
         const cp = phase.checkpoints[kIdx]!
-        if (cp.parentId !== null && !checkpointById.has(cp.parentId)) {
-          issues.push({
-            path: `${phasePath}.checkpoints[${kIdx}](${cp.id}).parentId`,
-            message: `Checkpoint parentId "${cp.parentId}" does not exist in phase.`,
-          })
+        const cpPath = `${phasePath}.checkpoints[${kIdx}](${cp.id})`
+        if (cp.parentId !== null) {
+          const parent = checkpointById.get(cp.parentId)
+          if (!parent) {
+            issues.push({
+              path: `${cpPath}.parentId`,
+              message: `Checkpoint parentId "${cp.parentId}" does not exist in phase.`,
+            })
+          } else {
+            if (!positionsEqual(parent.position, cp.position)) {
+              issues.push({
+                path: `${cpPath}.parentId`,
+                message: `Checkpoint parentId "${cp.parentId}" is at a different position (${positionKey(parent.position)} vs ${positionKey(cp.position)}).`,
+              })
+            }
+            if (parent.seq >= cp.seq) {
+              issues.push({
+                path: `${cpPath}.parentId`,
+                message: `Checkpoint parentId "${cp.parentId}" (seq=${parent.seq}) must precede seq=${cp.seq}.`,
+              })
+            }
+          }
+        }
+
+        for (let iIdx = 0; iIdx < cp.inputs.length; iIdx += 1) {
+          const inp = cp.inputs[iIdx]!
+          const inpPath = `${cpPath}.inputs[${iIdx}]`
+          const allowMissingDoc = expectedMissingDocs.has(inp.documentId)
+          if (!docById.has(inp.documentId) && !allowMissingDoc) {
+            issues.push({
+              path: `${inpPath}.documentId`,
+              message: `Checkpoint input references unknown document "${inp.documentId}".`,
+            })
+          }
+
+          if (inp.sourcePosition !== null) {
+            if (inp.sourceSeq === undefined || !Number.isInteger(inp.sourceSeq) || inp.sourceSeq < 1) {
+              issues.push({
+                path: `${inpPath}.sourceSeq`,
+                message: `Checkpoint input with sourcePosition must declare integer sourceSeq >= 1, got ${String(inp.sourceSeq)}.`,
+              })
+            } else {
+              const sourceKey = positionSeqKey(inp.sourcePosition, inp.sourceSeq)
+              const sourceCp = checkpointByPosSeq.get(sourceKey)
+              const allowMissingSource = expectedMissingSources.has(
+                `${positionKey(inp.sourcePosition)}::${inp.documentId}`,
+              )
+              if (!sourceCp) {
+                if (!allowMissingSource) {
+                  issues.push({
+                    path: inpPath,
+                    message: `Checkpoint input references missing source checkpoint "${sourceKey}".`,
+                  })
+                }
+              } else if (sourceCp.documentId !== inp.documentId || sourceCp.version !== inp.version) {
+                issues.push({
+                  path: inpPath,
+                  message: `Checkpoint input ${inp.documentId}@v${inp.version} does not match source checkpoint "${sourceCp.id}" (${sourceCp.documentId}@v${sourceCp.version}).`,
+                })
+              }
+            }
+          } else if (inp.sourceSeq !== undefined) {
+            issues.push({
+              path: `${inpPath}.sourceSeq`,
+              message: `Source-less input "${inp.documentId}" must not declare sourceSeq.`,
+            })
+          }
         }
       }
 
@@ -461,12 +564,50 @@ export function validateStalenessFixtureSet(fixtureSet: StalenessFixtureSet): Fi
         const target = phase.expectedTargets[tIdx]!
         const targetPath = `${phasePath}.expectedTargets[${tIdx}]`
         issues.push(...validatePosition(target.position, index, episodeSet, `${targetPath}.position`))
-        if (!docById.has(target.documentId)) {
+        const targetDoc = docById.get(target.documentId)
+        if (!targetDoc) {
           issues.push({
             path: `${targetPath}.documentId`,
             message: `Expected target references unknown document "${target.documentId}".`,
           })
+        } else {
+          const expectedCurrentDocVersion = targetDoc.deleted ? null : targetDoc.currentVersion
+          if (target.currentDocVersion !== expectedCurrentDocVersion) {
+            issues.push({
+              path: `${targetPath}.currentDocVersion`,
+              message: `Expected target currentDocVersion=${String(target.currentDocVersion)} does not match document "${target.documentId}" currentVersion=${String(expectedCurrentDocVersion)}.`,
+            })
+          }
         }
+
+        const latestCp = latestCheckpointByPos.get(positionKey(target.position))
+        if (!latestCp) {
+          issues.push({
+            path: `${targetPath}.position`,
+            message: `Expected target has no adopted checkpoint at "${positionKey(target.position)}".`,
+          })
+        } else {
+          if (latestCp.documentId !== target.documentId || latestCp.version !== target.adoptedVersion) {
+            issues.push({
+              path: targetPath,
+              message: `Expected target ${target.documentId}@v${target.adoptedVersion} does not match latest checkpoint "${latestCp.id}" (${latestCp.documentId}@v${latestCp.version}).`,
+            })
+          }
+          if (target.directBasisDocumentIds !== undefined) {
+            const actualBasis = new Set(latestCp.inputs.map(inp => inp.documentId))
+            const expectedBasis = new Set(target.directBasisDocumentIds)
+            const hasDuplicates = expectedBasis.size !== target.directBasisDocumentIds.length
+            const matchesSet = actualBasis.size === expectedBasis.size
+              && [...expectedBasis].every(docId => actualBasis.has(docId))
+            if (hasDuplicates || !matchesSet) {
+              issues.push({
+                path: `${targetPath}.directBasisDocumentIds`,
+                message: `Expected directBasisDocumentIds [${target.directBasisDocumentIds.join(', ')}] does not match checkpoint "${latestCp.id}" inputs [${[...actualBasis].join(', ')}].`,
+              })
+            }
+          }
+        }
+
         if (target.earliestRedoPosition) {
           issues.push(
             ...validatePosition(target.earliestRedoPosition, index, episodeSet, `${targetPath}.earliestRedoPosition`),
@@ -488,24 +629,129 @@ export function validateStalenessFixtureSet(fixtureSet: StalenessFixtureSet): Fi
           const vp = target.versionPaths[vpIdx]!
           if (vp.length === 0) {
             issues.push({ path: `${targetPath}.versionPaths[${vpIdx}]`, message: 'Version path must not be empty.' })
+            continue
           }
+          let currentCp: FixtureCheckpointSnapshot | undefined = latestCp
           for (let hIdx = 0; hIdx < vp.length; hIdx += 1) {
             const hop = vp[hIdx]!
+            const hopPath = `${targetPath}.versionPaths[${vpIdx}][${hIdx}]`
             if (hop.position) {
               issues.push(
                 ...validatePosition(
                   hop.position,
                   index,
                   episodeSet,
-                  `${targetPath}.versionPaths[${vpIdx}][${hIdx}].position`,
+                  `${hopPath}.position`,
                 ),
               )
             }
-            if (hop.reason !== 'missing_document' && !docById.has(hop.documentId)) {
+            const hopDoc = docById.get(hop.documentId)
+            const liveDocVersion = hopDoc && !hopDoc.deleted ? hopDoc.currentVersion : null
+            if (hop.reason === 'missing_document') {
+              if (liveDocVersion !== null) {
+                issues.push({
+                  path: hopPath,
+                  message: `Version hop with reason "missing_document" references existing document "${hop.documentId}"@v${liveDocVersion}.`,
+                })
+              }
+              if (hop.currentVersion !== null) {
+                issues.push({
+                  path: `${hopPath}.currentVersion`,
+                  message: `Version hop with reason "missing_document" must use currentVersion: null, got ${String(hop.currentVersion)}.`,
+                })
+              }
+            } else {
+              if (liveDocVersion === null) {
+                issues.push({
+                  path: `${hopPath}.documentId`,
+                  message: `Version hop references unknown or deleted document "${hop.documentId}".`,
+                })
+              } else if (hop.currentVersion !== liveDocVersion) {
+                issues.push({
+                  path: `${hopPath}.currentVersion`,
+                  message: `Version hop currentVersion=${String(hop.currentVersion)} does not match document "${hop.documentId}" currentVersion=${liveDocVersion}.`,
+                })
+              }
+            }
+
+            if (hop.reason === 'version_changed' || hop.reason === 'unconfirmed_draft') {
+              if (hop.currentVersion === null || hop.currentVersion === hop.expectedVersion) {
+                issues.push({
+                  path: hopPath,
+                  message: `Version hop "${hop.documentId}" with reason "${hop.reason}" must have differing expectedVersion (${hop.expectedVersion}) and currentVersion (${String(hop.currentVersion)}).`,
+                })
+              }
+            } else if (hop.reason === 'upstream_stale' || hop.reason === 'cycle_detected') {
+              if (hop.currentVersion !== hop.expectedVersion) {
+                issues.push({
+                  path: hopPath,
+                  message: `Version hop "${hop.documentId}" with reason "${hop.reason}" expects currentVersion (${String(hop.currentVersion)}) to equal expectedVersion (${hop.expectedVersion}).`,
+                })
+              }
+            }
+
+            if (hop.reason === 'upstream_stale' && hIdx === vp.length - 1) {
               issues.push({
-                path: `${targetPath}.versionPaths[${vpIdx}][${hIdx}].documentId`,
-                message: `Version hop references unknown document "${hop.documentId}".`,
+                path: hopPath,
+                message: 'Version hop with reason "upstream_stale" must not terminate a version path.',
               })
+            }
+
+            if (!currentCp) {
+              continue
+            }
+
+            if (hIdx === 0 && hop.reason === 'unconfirmed_draft') {
+              if (
+                !positionsEqual(hop.position, currentCp.position)
+                || hop.documentId !== currentCp.documentId
+                || hop.expectedVersion !== currentCp.version
+              ) {
+                issues.push({
+                  path: hopPath,
+                  message: `Unconfirmed draft hop does not match target checkpoint "${currentCp.id}" (${currentCp.documentId}@v${currentCp.version}).`,
+                })
+              }
+              currentCp = undefined
+              continue
+            }
+
+            const matchedInput = currentCp.inputs.find(
+              inp => inp.documentId === hop.documentId && positionsEqual(inp.sourcePosition, hop.position),
+            )
+            if (!matchedInput) {
+              issues.push({
+                path: hopPath,
+                message: `Version hop "${hop.documentId}" does not match any input of checkpoint "${currentCp.id}".`,
+              })
+              currentCp = undefined
+              continue
+            }
+            if (hop.expectedVersion !== matchedInput.version) {
+              issues.push({
+                path: `${hopPath}.expectedVersion`,
+                message: `Version hop "${hop.documentId}" expectedVersion=${hop.expectedVersion} does not match checkpoint "${currentCp.id}" input version=${matchedInput.version}.`,
+              })
+            }
+
+            if (hIdx < vp.length - 1) {
+              if (matchedInput.sourcePosition === null || matchedInput.sourceSeq === undefined) {
+                issues.push({
+                  path: hopPath,
+                  message: `Non-terminal version hop "${hop.documentId}" cannot traverse source-less input of checkpoint "${currentCp.id}".`,
+                })
+                currentCp = undefined
+              } else {
+                const nextKey = positionSeqKey(matchedInput.sourcePosition, matchedInput.sourceSeq)
+                const nextCp = checkpointByPosSeq.get(nextKey)
+                if (!nextCp) {
+                  issues.push({
+                    path: hopPath,
+                    message: `Non-terminal version hop "${hop.documentId}" cannot resolve source checkpoint "${nextKey}".`,
+                  })
+                }
+                currentCp = nextCp
+              }
             }
           }
         }

@@ -179,4 +179,77 @@ describe('PLY-0 staleness and revision-basis fixtures', () => {
     expect(issues.some(issue => issue.message.includes('doc-nonexistent'))).toBe(true)
     expect(issues.some(issue => issue.message.includes('cp-nonexistent'))).toBe(true)
   })
+
+  it('rejects broken input refs, cross-position or non-earlier parentId, and mismatched versionPaths or directBasis', () => {
+    const threeEp = stalenessFixtures.cases[0]!
+    const withPhase0 = (
+      baseCase: StalenessFixtureSet['cases'][number],
+      patch: Partial<StalenessFixtureSet['cases'][number]['phases'][number]>,
+    ): StalenessFixtureSet => ({
+      ...stalenessFixtures,
+      cases: [
+        {
+          ...baseCase,
+          phases: [{ ...baseCase.phases[0]!, ...patch }, ...baseCase.phases.slice(1)],
+        },
+      ],
+    })
+
+    const basePhase = threeEp.phases[0]!
+    const s2 = basePhase.checkpoints.find(cp => cp.id === 'cp-s2-3')!
+
+    const ghostDocSet = withPhase0(threeEp, {
+      checkpoints: basePhase.checkpoints.map(cp =>
+        cp.id === 'cp-s2-3'
+          ? { ...cp, inputs: [{ ...s2.inputs[0]!, documentId: 'doc-ghost' }, ...cp.inputs.slice(1)] }
+          : cp,
+      ),
+    })
+    expect(validateStalenessFixtureSet(ghostDocSet).some(i => i.message.includes('doc-ghost'))).toBe(true)
+
+    const badSeqSet = withPhase0(threeEp, {
+      checkpoints: basePhase.checkpoints.map(cp =>
+        cp.id === 'cp-s2-3'
+          ? { ...cp, inputs: [{ ...s2.inputs[0]!, sourceSeq: 999 }, ...cp.inputs.slice(1)] }
+          : cp,
+      ),
+    })
+    expect(validateStalenessFixtureSet(badSeqSet).some(i => i.message.includes('999'))).toBe(true)
+
+    const crossPosParentSet = withPhase0(threeEp, {
+      checkpoints: basePhase.checkpoints.map(cp =>
+        cp.id === 'cp-o2-2' ? { ...cp, parentId: 'cp-o1-1' } : cp,
+      ),
+    })
+    expect(validateStalenessFixtureSet(crossPosParentSet).some(i => i.message.includes('different position'))).toBe(true)
+
+    const nonEarlierParentSet = withPhase0(threeEp, {
+      checkpoints: basePhase.checkpoints.map(cp =>
+        cp.id === 'cp-o2-1' ? { ...cp, parentId: 'cp-o2-2' } : cp,
+      ),
+    })
+    expect(validateStalenessFixtureSet(nonEarlierParentSet).some(i => i.message.includes('must precede'))).toBe(true)
+
+    const badExpectedVerSet = withPhase0(threeEp, {
+      expectedTargets: basePhase.expectedTargets.map(target =>
+        target.position.episode === 2
+          ? {
+              ...target,
+              versionPaths: [[{ ...target.versionPaths[0]![0]!, expectedVersion: 999 }]],
+            }
+          : target,
+      ),
+    })
+    expect(validateStalenessFixtureSet(badExpectedVerSet).some(i => i.message.includes('expectedVersion=999'))).toBe(true)
+
+    const isolatedCase = stalenessFixtures.cases.find(item => item.id === 'unrelated-episode-isolation-and-continuity-zero')!
+    const badBasisSet = withPhase0(isolatedCase, {
+      expectedTargets: isolatedCase.phases[0]!.expectedTargets.map(target =>
+        target.position.episode === 1
+          ? { ...target, directBasisDocumentIds: ['doc-outline-2'] }
+          : target,
+      ),
+    })
+    expect(validateStalenessFixtureSet(badBasisSet).some(i => i.message.includes('directBasisDocumentIds'))).toBe(true)
+  })
 })
