@@ -3,7 +3,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type {} from '@hua/db'
 import type {} from '@hua/gen-tasks'
@@ -19,7 +18,8 @@ export interface UsageRecordInput {
   readonly connectionId?: ConnectionId
   readonly source: 'byok' | 'cloud'
   readonly modelKey: string
-  readonly metric: 'token' | 'image' | 'duration_second' | 'call'
+  readonly currency?: string
+  readonly metric: string
   readonly quantity: number
   readonly costRef?: number
   readonly latencyMs: number
@@ -29,10 +29,14 @@ export interface UsageRecordInput {
 
 /** Totals returned for a requested session or time interval. */
 export interface UsageSummary {
-  readonly calls: number
-  readonly quantity: number
-  readonly costRef: number
-  readonly byModel: readonly { readonly modelKey: string; readonly calls: number; readonly quantity: number; readonly costRef: number }[]
+  readonly groups: readonly {
+    readonly currency?: string
+    readonly metric: string
+    readonly calls: number
+    readonly quantity: number
+    readonly costRef: number
+    readonly byModel: readonly { readonly modelKey: string; readonly calls: number; readonly quantity: number; readonly costRef: number }[]
+  }[]
 }
 
 /** Remote query filter. Time bounds are inclusive start and exclusive end. */
@@ -66,20 +70,6 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('usage', USAGE_MIGRATIONS), 'usage migrations')
   new UsageController(ctx)
   ctx.on('hua/generation/call-finished', event => recordUsage(ctx, event))
-  ctx.on('hua/task/settled', task => recordUsage(ctx, {
-    callRef: `task:${task.id}:${task.statusVersion}`,
-    taskId: task.id,
-    ...(task.origin.initiator.author === 'agent' ? { sessionId: task.origin.initiator.sessionId } : {}),
-    ...(task.connectionId === undefined ? {} : { connectionId: brandString<ConnectionId>(task.connectionId) }),
-    source: task.source,
-    modelKey: task.model,
-    metric: 'call',
-    quantity: 1,
-    ...(task.estimate.amount > 0 ? { costRef: task.estimate.amount } : {}),
-    latencyMs: Math.max(0, (task.settledAt ?? task.updatedAt) - task.createdAt),
-    outcome: task.status === 'succeeded' ? 'succeeded' : task.status === 'cancelled' ? 'cancelled' : task.status === 'unknown' ? 'unknown' : 'failed',
-    createdAt: task.settledAt ?? task.updatedAt,
-  }))
   ctx.on('session/event', (session, event) => recordLlmUsage(ctx, session.id, event))
 }
 
@@ -107,12 +97,12 @@ function recordLlmUsage(ctx: Context, sessionId: SessionId, event: SessionEvent)
 export function recordUsage(ctx: Context, input: UsageRecordInput): void {
   const createdAt = input.createdAt ?? Date.now()
   ctx.huaDb.transaction(db => db.run(`
-    INSERT INTO usage_records (id, call_ref, session_id, task_id, connection_id, source, model_key, metric, quantity, cost_ref, latency_ms, outcome, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO usage_records (id, call_ref, session_id, task_id, connection_id, source, model_key, currency, metric, quantity, cost_ref, latency_ms, outcome, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(call_ref) DO NOTHING`, [
     uuidv7(), input.callRef, input.sessionId ?? null, input.taskId ?? null,
-    input.connectionId ?? null, input.source, input.modelKey, input.metric,
-    input.quantity, input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
+    input.connectionId ?? null, input.source, input.modelKey, input.currency ?? null,
+    input.metric, input.quantity, input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
   ]))
 }
 
@@ -135,11 +125,22 @@ export class UsageController extends TypertRemoteService {
     if (parsed.to !== undefined) { where.push('created_at < ?'); values.push(parsed.to) }
     const predicate = where.length ? `WHERE ${where.join(' AND ')}` : ''
     return this.ctx.huaDb.read(db => {
-      const totals = db.get(`SELECT COUNT(*) AS calls, COALESCE(SUM(quantity), 0) AS quantity, COALESCE(SUM(cost_ref), 0) AS costRef FROM usage_records ${predicate}`, values)
-      const byModel = db.all(`SELECT model_key AS modelKey, COUNT(*) AS calls, COALESCE(SUM(quantity), 0) AS quantity, COALESCE(SUM(cost_ref), 0) AS costRef FROM usage_records ${predicate} GROUP BY model_key ORDER BY model_key`, values)
+      const groups = db.all(`SELECT currency, metric, COUNT(*) AS calls, COALESCE(SUM(quantity), 0) AS quantity,
+        COALESCE(SUM(cost_ref), 0) AS costRef FROM usage_records ${predicate}
+        GROUP BY currency, metric ORDER BY currency, metric`, values)
       return {
-        calls: Number(totals?.calls ?? 0), quantity: Number(totals?.quantity ?? 0), costRef: Number(totals?.costRef ?? 0),
-        byModel: byModel.map(row => ({ modelKey: String(row.modelKey), calls: Number(row.calls), quantity: Number(row.quantity), costRef: Number(row.costRef) })),
+        groups: groups.map(group => {
+          const groupWhere = [...where, 'currency IS ? AND metric = ?']
+          const groupValues = [...values, group.currency ?? null, String(group.metric)]
+          const byModel = db.all(`SELECT model_key AS modelKey, COUNT(*) AS calls, COALESCE(SUM(quantity), 0) AS quantity,
+            COALESCE(SUM(cost_ref), 0) AS costRef FROM usage_records WHERE ${groupWhere.join(' AND ')}
+            GROUP BY model_key ORDER BY model_key`, groupValues)
+          return {
+            ...(group.currency === null ? {} : { currency: String(group.currency) }),
+            metric: String(group.metric), calls: Number(group.calls), quantity: Number(group.quantity), costRef: Number(group.costRef),
+            byModel: byModel.map(row => ({ modelKey: String(row.modelKey), calls: Number(row.calls), quantity: Number(row.quantity), costRef: Number(row.costRef) })),
+          }
+        }),
       }
     })
   }

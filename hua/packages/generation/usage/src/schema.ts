@@ -24,4 +24,9 @@ export const USAGE_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE INDEX usage_records_created ON usage_records(created_at);
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    db.exec('ALTER TABLE usage_records ADD COLUMN currency TEXT')
+  },
 }]
