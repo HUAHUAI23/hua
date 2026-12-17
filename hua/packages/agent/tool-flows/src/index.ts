@@ -61,13 +61,13 @@ export function apply(ctx: Context): void {
         quotes.set(exec, { initial: previous?.initial ?? latest, latest, calls })
         return latest.estimate
       },
-      async approvalDetails(_, exec) {
+      approvalDetails(_, exec) {
         const current = quotes.get(exec)?.latest
         if (!current) throw denied()
-        return {
+        return Promise.resolve({
           target: current.id, model: [...new Set(current.items.map(item => item.model))].join('、'),
           quotaSource: current.source, snapshot: current,
-        }
+        })
       },
     },
     output: {
@@ -82,7 +82,7 @@ export function apply(ctx: Context): void {
       render: (_, value) => huaToolText(`流程 ${value.runId} [${value.status}]，共 ${value.nodeCount} 个生成节点。用 flow_status 查询。`),
       presentationMeta: (_, value) => ({ schema: 'hua.flow.run.v1', version: 1, ...value }),
     },
-    async execute(args, exec) {
+    execute(args, exec) {
       const saved = quotes.get(exec)
       quotes.delete(exec)
       if (!saved || saved.calls.has(exec.callId)) throw denied()
@@ -100,10 +100,10 @@ export function apply(ctx: Context): void {
       const { run, jobId } = start(ctx, approved, exec)
       exec.concludeTurn()
       const { amount, currency } = approved.estimate
-      return {
+      return Promise.resolve({
         runId: run.id, jobId, canvasId: run.canvasId, ...run.target, status: run.status,
         nodeCount: approved.items.length, estimate: { amount, currency },
-      }
+      })
     },
   }))
 
@@ -127,7 +127,7 @@ export function apply(ctx: Context): void {
       },
       render: (_, value) => huaToolText(JSON.stringify(value)),
     },
-    async execute({ runId }, exec) {
+    execute({ runId }, exec) {
       if (!isUuidV7(runId)) throw new ToolArgsError(['请传入 flow_run 返回的 runId。'])
       try {
         const { canvasId } = binding(ctx, exec)
@@ -136,7 +136,7 @@ export function apply(ctx: Context): void {
         const nodes = view.nodes.map(({ nodeId, status, stale, genTaskId, errorCode }) => ({
           nodeId, status, ...(stale !== undefined && { stale }), ...(genTaskId && { genTaskId }), ...(errorCode && { errorCode }),
         }))
-        return { runId, ...view.target, status: view.status, nodeCount: nodes.length, nodes }
+        return Promise.resolve({ runId, ...view.target, status: view.status, nodeCount: nodes.length, nodes })
       } catch (error) {
         if (error instanceof ToolArgsError) throw error
         if (error instanceof FlowError && error.code === 'HUA_FLOW_RUN_NOT_FOUND') {

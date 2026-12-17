@@ -29,7 +29,7 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
         function finish(outcome: JobOutcome) {
           if (closed) return
           closed = true
-          release()
+          void release()
           resolve(outcome)
         }
         function update({ status }: FlowRun) {
@@ -54,7 +54,7 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
           done,
           cancel(reason) {
             if (reason === 'owner disposed' || reason === 'jobs service disposed') {
-              release()
+              void release()
             } else if (!closed && !cancelling) {
               cancelling = true
               void ctx.flows.cancel(run.id).catch(() => {

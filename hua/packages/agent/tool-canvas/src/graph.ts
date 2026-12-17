@@ -49,10 +49,10 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger) {
         schema: { type: 'object', properties: { ...receipt, source: id, target: id }, additionalProperties: false },
         render: (_, value) => huaToolText(`已连接 ${value.source} → ${value.target}。`),
       },
-      async execute(args, exec) {
+      execute(args, exec) {
         const edge = EdgeInitSchema.safeParse(args)
         if (!edge.success) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '请使用两个不同的节点 ID，仅在连接 media 时指定 targetSlot。')
-        return { ...write(exec, [{ op: 'connect', edge: edge.data }]), source: edge.data.source, target: edge.data.target }
+        return Promise.resolve({ ...write(exec, [{ op: 'connect', edge: edge.data }]), source: edge.data.source, target: edge.data.target })
       },
     }),
     defineHuaTool({
@@ -64,14 +64,14 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger) {
         schema: { type: 'object', properties: { ...receipt, groupId: id }, additionalProperties: false },
         render: (_, value) => huaToolText(`已编组，groupId 为 ${value.groupId}。`),
       },
-      async execute(args, exec) {
+      execute(args, exec) {
         const nodeIds = parseMembers(args.nodeIds)
         const result = write(exec, [{ op: 'group', nodeIds, kind: args.kind ?? 'flow_group' }])
         // group 没有 tempId，显式核对刚写入的版本，避免返回后续编辑的父级。
         try {
           const snapshot = canvas.read(result.canvasId)
           const groupId = snapshot.nodes.find(node => node.id === nodeIds[0])?.frame.parentId
-          if (snapshot.seq === result.seq && groupId) return { ...result, groupId }
+          if (snapshot.seq === result.seq && groupId) return Promise.resolve({ ...result, groupId })
         } catch (error) {
           logger.warn('Cannot read group after canvas write', { cause: error })
         }
@@ -87,7 +87,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger) {
         schema: { type: 'object', properties: { ...receipt, nodeIds: members }, additionalProperties: false },
         render: (_, value) => huaToolText(`已删除节点 ${value.nodeIds.join('、')}。`),
       },
-      async execute(args, exec) {
+      execute(args, exec) {
         const nodeIds = parseMembers(args.nodeIds)
         const result = write(exec, snapshot => {
           const groups = new Set(snapshot.nodes.filter(({ data }) =>
@@ -96,7 +96,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger) {
             ? { op: 'ungroup', groupId: nodeId }
             : { op: 'remove_node', nodeId })
         })
-        return { ...result, nodeIds }
+        return Promise.resolve({ ...result, nodeIds })
       },
     }),
   ]
