@@ -375,6 +375,8 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   modeRef.current = mode
   const activeSessionRef = useRef(activeSession)
   activeSessionRef.current = activeSession
+  const sendingRef = useRef(sending)
+  sendingRef.current = sending
   const conversationRef = useRef<HTMLElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const draftTextareaRef = useRef<HTMLTextAreaElement>(null)
@@ -496,6 +498,9 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
     return actions.onReferenceNodes(async request => {
       if (request.canvasId !== canvas.id) return { ok: false, reason: 'canvas-mismatch' }
       if (request.nodes.length === 0) return { ok: false, reason: 'empty' }
+      if (activeSessionRef.current === null && !boundOnOpen && sendingRef.current) {
+        return { ok: false, reason: 'insert-unavailable' }
+      }
       const inserts = request.nodes.map(toFallbackNodeReference)
       const expanded = modeRef.current === 'collapsed' || modeRef.current === 'canvas'
       if (expanded) save('docked')
@@ -558,7 +563,8 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
 
   const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (draft.trim() === '' || sending) return
+    if (draft.trim() === '' || sendingRef.current) return
+    sendingRef.current = true
     setSending(true)
     setFailure(false)
     try {
@@ -580,6 +586,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       retainRef.current = null
       setFailure(true)
     } finally {
+      sendingRef.current = false
       if (mounted.current) setSending(false)
     }
   }

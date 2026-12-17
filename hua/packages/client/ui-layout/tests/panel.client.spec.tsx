@@ -581,3 +581,117 @@ it('preserves existing draft text on an unbound canvas even when insertReference
     { source: 'canvasNode', ref: `@[分镜一](node:${nodeA})`, label: '分镜一', clipboardText: `@[分镜一](node:${nodeA})` },
   ])
 })
+
+it('rejects node references while the initial draft send is pending and inserts normally once bound', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const sessionId = SessionId('sess-ref-pending')
+  let resolvePrompt: ((result: { readonly ok: true; readonly value: { readonly accepted: true } }) => void) | undefined
+  let markPromptCalled: (() => void) | undefined
+  const promptCalled = new Promise<void>(resolve => { markPromptCalled = resolve })
+  const send = vi.fn(() => {
+    markPromptCalled?.()
+    return new Promise<{ readonly ok: true; readonly value: { readonly accepted: true } }>(resolve => {
+      resolvePrompt = resolve
+    })
+  })
+  await runtime.sessions.add({ id: sessionId, session: { prompt: send } })
+
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas pending send ref locale')
+
+  const canvasId = newCanvasId()
+  const nodeA = newNodeId()
+  const nodeB = newNodeId()
+  const nodeC = newNodeId()
+  const ensureMainSession = vi.fn(async () => ({ sessionId }))
+  const insertReferences = vi.fn(() => true)
+  let referenceNodes: Parameters<NonNullable<CanvasPanelInjected['onReferenceNodes']>>[0] | undefined
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(),
+    onReferenceNodes: listener => {
+      referenceNodes = listener
+      return () => { referenceNodes = undefined }
+    },
+    insertReferences,
+    onReset: () => vi.fn(),
+    saveView: vi.fn(async () => {}),
+    listCanvases: async () => ({
+      views: [{ canvasId, mode: 'docked', width: 360 }],
+      items: [{ id: canvasId, title: 'Pending Send Canvas', createdAt: 0, updatedAt: 0 }],
+    }),
+    createCanvas: async () => ({ id: canvasId }),
+    ensureMainSession,
+    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
+    openConversation: vi.fn(),
+  }
+
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
+    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.slots.register({
+    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+  }, CanvasHome)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
+
+  const view = runtime.renderRoot()
+  fireEvent.click(await view.findByText('Pending Send Canvas'))
+  await view.findByText('surface')
+
+  const textarea = view.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(textarea, { target: { value: '调整节奏' } })
+  await act(async () => {
+    await referenceNodes!({
+      canvasId,
+      nodes: [
+        { nodeId: nodeA, title: '分镜一' },
+        { nodeId: nodeB, title: '雨夜特写' },
+      ],
+    })
+  })
+  const sentText = `调整节奏 @[分镜一](node:${nodeA}) @[雨夜特写](node:${nodeB}) `
+  expect(textarea.value).toBe(sentText)
+
+  // Start initial send and wait until session.prompt is awaiting confirmation.
+  fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
+  await promptCalled
+  expect(textarea.disabled).toBe(true)
+
+  // Referencing a third node while the first send is in flight must reject rather than silently drop.
+  let duringSend: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
+  await act(async () => {
+    duringSend = await referenceNodes!({
+      canvasId,
+      nodes: [{ nodeId: nodeC, title: '夜景镜头' }],
+    })
+  })
+  expect(duringSend).toEqual({ ok: false, reason: 'insert-unavailable' })
+  expect(textarea.value).toBe(sentText)
+  expect(insertReferences).not.toHaveBeenCalled()
+
+  // Complete the initial send and verify subsequent references insert into the bound session.
+  await act(async () => {
+    resolvePrompt?.({ ok: true, value: { accepted: true } })
+  })
+  await view.findByText(sessionId)
+  expect(send).toHaveBeenCalledWith([{ type: 'text', text: sentText }], 'queue')
+  expect(ensureMainSession).toHaveBeenCalledTimes(1)
+
+  let afterSend: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
+  await act(async () => {
+    afterSend = await referenceNodes!({
+      canvasId,
+      nodes: [{ nodeId: nodeC, title: '夜景镜头' }],
+    })
+  })
+  expect(afterSend).toEqual({ ok: true, count: 1, expanded: false })
+  expect(ensureMainSession).toHaveBeenCalledTimes(1)
+  expect(insertReferences).toHaveBeenCalledTimes(1)
+  expect(insertReferences).toHaveBeenCalledWith(sessionId, [
+    { source: 'canvasNode', ref: `@[夜景镜头](node:${nodeC})`, label: '夜景镜头', clipboardText: `@[夜景镜头](node:${nodeC})` },
+  ])
+})
