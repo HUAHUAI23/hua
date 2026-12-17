@@ -108,15 +108,15 @@ export function apply(ctx: Context): void {
         if (!quotes.has(exec)) quotes.set(exec, structuredClone(current))
         return Promise.resolve(current.estimate)
       },
-      async approvalDetails(args, exec) {
+      approvalDetails(args, exec) {
         const initial = quotes.get(exec)
         if (!initial) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
         const current = initialDetails.has(exec) ? quote(ctx, args, exec) : initial
         initialDetails.add(exec)
-        return {
+        return Promise.resolve({
           target: current.nodeId, model: current.modelName, quotaSource: current.source,
           snapshot: structuredClone({ draft: current.draft, source: current.source }),
-        }
+        })
       },
     },
     output: {

@@ -70,11 +70,13 @@ export function decideSpend(config: Config, estimate: CostEstimate, usage: Usage
     spent = spent.plus(costRef)
   }
 
-  const configuredBudget = config.sessionBudget.get()
-  const budget = typeof configuredBudget === 'number'
-    ? configuredBudget
-    : configuredBudget[estimate.currency as keyof typeof configuredBudget]
-  if (budget === undefined) throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
+  let budget = config.sessionBudget.get()
+  if (typeof budget !== 'number') {
+    const { currency } = estimate
+    if (currency !== 'USD' && currency !== 'CNY') throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
+    budget = budget[currency]
+  }
+  if (!Number.isFinite(budget)) throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
   if (spent.gte(budget) || spent.plus(estimate.amount).gt(budget)) {
     return { kind: 'deny_budget', code: 'HUA_POLICY_BUDGET_EXCEEDED' }
   }
