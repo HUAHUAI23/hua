@@ -8,6 +8,8 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image`、`generate_video`、
 
 工具用 FLW 的 `resolveNodeTaskInput` 解析节点和参考媒体，调用 `validate` 和 `estimate` 估价。审批后再次核对画布、草稿、模型配置和费用，变化时需要重新审批。通过后以 Agent 会话和调用 ID 为发起人，通过 `flows.run` 单节点运行，从该次运行读取任务并关联到发起会话的 job。同一调用重入时复用已有任务。仅 FLW 在成功时追加 `mediaView.versions`，失败时记录节点错误并保留已有版本。创建前取消会中止提交，创建后使用 `task_cancel` 或任务界面显式取消。
 
-调用立即返回 `{ taskId, jobId, status, summary }` 并结束回合，模型正文只显示任务 ID、状态和摘要。若状态为 `unknown` 或无法确认提交结果，请用户在任务界面核实，避免重复扣费。`task_status` 仅查询当前 Agent 会话发起的任务，返回状态摘要与已保存媒体 ID。`task_cancel` 仅取消当前会话发起的任务，并返回取消后的状态。关联 job 失败时使用已返回的任务 ID 查询。
+视频续写会先等待上游尾帧提取和导入。FLW 在创建运行前核对上游所选视频、媒体输入、节点参数、计费来源和估价。变化时返回 `HUA_SPEND_NOT_APPROVED`，需要重新审批。
+
+任务绑定并关联 job 后立即返回 `{ taskId, jobId, status, summary }` 并结束回合，无需等待厂商生成完成。模型正文只显示任务 ID、状态和摘要。若状态为 `unknown` 或无法确认提交结果，请用户在任务界面核实，避免重复扣费。`task_status` 仅查询当前 Agent 会话发起的任务，返回状态摘要与已保存媒体 ID。`task_cancel` 仅取消当前会话发起的任务，并返回取消后的状态。关联 job 失败时使用已返回的任务 ID 查询。
 
 Session 的 `tool/result` 保存 `hua.generate-image.v1` 或 `hua.generate-video.v1` 卡片数据，包括任务与 job ID、画布与节点 ID、模型展示名、估价金额和币种、状态以及已有输出媒体 ID。回放直接使用记录，不重新提交。任务摘要仅投影任务 ID、状态、模型、时间、估价、错误码和输出媒体 ID，不返回连接 ID、提交令牌、厂商任务 ID、厂商 URL、提示词、凭据或媒体字节。

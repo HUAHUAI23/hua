@@ -116,16 +116,17 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     if (!data.model || !data.prompt.trim()) throw new NodeInputError('HUA_GEN_INVALID_CONFIG', '请选择模型并填写提示词。')
     const plan = resolveNodeTaskInput(ctx, snapshot, nodeId)
     const input = typeof plan === 'function' ? await plan(exec.signal) : plan
-    const { draft, source } = input.request
+    exec.signal.throwIfAborted()
+    const { draft } = input.request
     const validated = ctx.generation.validate(draft)
     if (validated.kind !== 'video' || validated.mode !== 'async') {
       throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择支持异步生成的视频模型。')
     }
     const estimate = ctx.generation.estimate(validated)
     const modelName = ctx.generation.spec(draft.model).displayName
-    return { sessionId, canvasId, nodeId, draft, config: validated.config, estimate, modelName, source }
+    return { sessionId, canvasId, nodeId, input, config: validated.config, estimate, modelName }
   } catch (error) {
-    if (exec.signal.aborted) throw error
+    exec.signal.throwIfAborted()
     if (error instanceof NodeInputError) throw error
     if (error instanceof CanvasError) throw new NodeInputError(error.code, '请用 canvas_read 确认画布和视频生成节点仍然存在。')
     if (error instanceof GenerationError || error instanceof FlowError) {
@@ -267,8 +268,8 @@ export function apply(ctx: Context): void {
         if (!initial) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
         const current = videoDetails.has(exec) ? await quoteVideo(ctx, args, exec) : initial
         videoDetails.add(exec)
-        return { target: current.nodeId, model: current.modelName, quotaSource: current.source,
-          snapshot: structuredClone({ draft: current.draft, source: current.source }) }
+        return { target: current.nodeId, model: current.modelName, quotaSource: current.input.request.source,
+          snapshot: structuredClone(current.input) }
       },
     },
     output: {
@@ -283,7 +284,8 @@ export function apply(ctx: Context): void {
     async execute(args, exec) {
       const previous = videoQuotes.get(exec)
       videoQuotes.delete(exec)
-      if (!previous || !isDeepStrictEqual(previous, await quoteVideo(ctx, args, exec))) {
+      if (!previous || !isDeepStrictEqual(previous, await quoteVideo(ctx, args, exec)) ||
+          ctx.canvas.canvasForSession(previous.sessionId) !== previous.canvasId) {
         throw new HarnessError('节点或费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
       }
       const { sessionId, canvasId, nodeId, modelName } = previous
@@ -293,7 +295,9 @@ export function apply(ctx: Context): void {
         const initiator = { author: 'agent', sessionId, callId: exec.callId } as const
         task = ctx.genTasks.list({ origin: { kind: 'canvas_node', canvasId, nodeId, initiator }, limit: 1 })[0]
         if (!task) {
-          const run = ctx.flows.run(canvasId, { nodeId }, initiator)
+          const run = ctx.flows.run(canvasId, { nodeId }, initiator, {
+            input: previous.input, config: previous.config, estimate: previous.estimate, signal: exec.signal,
+          })
           const member = ctx.flows.status(run.id).nodes.find(node => node.nodeId === nodeId)
           task = member?.genTaskId ? ctx.genTasks.get(member.genTaskId) : undefined
           if (!task) throw new HarnessError('无法确认视频生成任务。', 'HUA_TASK_SUBMISSION_UNKNOWN')
@@ -303,6 +307,10 @@ export function apply(ctx: Context): void {
         exec.concludeTurn()
         return { taskId: task.id, jobId, status: task.status, summary: videoSummary(task) }
       } catch (error) {
+        if (exec.signal.aborted && error === exec.signal.reason) throw error
+        if (error instanceof FlowError && error.code === 'HUA_FLOW_INPUT_CHANGED') {
+          throw new HarnessError('节点或费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
+        }
         const code = error instanceof HarnessError ? error.code : 'HUA_TASK_SUBMISSION_UNKNOWN'
         ctx.logger(name).warn('视频生成任务提交或关联失败', { code, taskId: task?.id })
         const reason = task ? `任务 ${task.id} 已创建，但未能关联后台作业` : '无法确认任务是否已创建'

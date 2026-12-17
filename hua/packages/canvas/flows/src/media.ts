@@ -107,7 +107,7 @@ export function planNodeMediaInputs(
   ctx: Catalog & MediaServices,
   snapshot: CanvasSnapshot,
   nodeId: NodeId,
-): MediaInput[] | ((signal?: AbortSignal) => Promise<MediaInput[]>) {
+) {
   const nodes = new Map(snapshot.nodes.map(node => [node.id, node.data]))
   const target = nodes.get(nodeId)
   if (!target || !('mediaSlots' in target) || !target.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
@@ -138,7 +138,11 @@ export function planNodeMediaInputs(
   // One first frame follows the selected item, otherwise the first video of the latest success.
   const videoId = effectiveOutput(source.mediaView)?.[0]
   if (!videoId) throw new FlowError('HUA_FLOW_NO_OUTPUT')
-  return async signal => [await tailFrame(ctx, videoId, signal), ...inputs]
+  return {
+    continuation: { source: edge.source, videoId },
+    withFrame: (frame: MediaInput) => [frame, ...inputs],
+    derive: (signal?: AbortSignal) => tailFrame(ctx, videoId, signal),
+  }
 }
 
 /**
@@ -155,5 +159,5 @@ export function resolveNodeMediaInputs(
   signal?: AbortSignal,
 ): MediaInput[] | Promise<MediaInput[]> {
   const inputs = planNodeMediaInputs(ctx, snapshot, nodeId)
-  return typeof inputs === 'function' ? inputs(signal) : inputs
+  return Array.isArray(inputs) ? inputs : inputs.derive(signal).then(inputs.withFrame)
 }
