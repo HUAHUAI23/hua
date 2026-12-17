@@ -162,7 +162,8 @@ it('records director guide gates and downstream reachability in mock model round
   expect(restrictedRound.errors).toEqual([0])
   expect(restrictedRound.events.some(event => event.type === 'tool/call' && event.data.name === 'canvas_read')).toBe(false)
   expect(JSON.stringify(restrictedPlayback.requests[0]?.messages)).toContain('指南缺失、受限或加载失败时，停止该阶段并说明原因')
-  expect(JSON.stringify(restrictedPlayback.requests[1]?.messages)).toMatch(/skill|受限|不可用|SKILL/u)
+  const restrictedFailure = restrictedPlayback.requests[1]?.messages.find(message => message.role === 'tool')
+  expect(restrictedFailure?.content).toEqual([{ type: 'text', text: 'Error: unknown tool "skill"' }])
 })
 
 it('rebuilds recorded guide history without loading a replacement body', async () => {
