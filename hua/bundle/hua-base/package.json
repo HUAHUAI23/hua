@@ -42,6 +42,7 @@
     "@hua/agent-kit": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/knowledge": "workspace:~",
+    "@hua/free-chat": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
     "@hua/tool-assets": "workspace:~",
     "@hua/tool-generate": "workspace:~",
