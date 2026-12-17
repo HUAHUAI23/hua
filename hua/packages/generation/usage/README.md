@@ -4,4 +4,6 @@
 
 Host service that stores external-call usage records in the local SQLite database and exposes session and time-range summaries over Typert Remote. Usage rows are local runtime data and are not registered for cloud backup.
 
-Committed Assistant messages with provider token usage produce one token record keyed by Session event sequence. Each actual generation start, poll, and remote cancellation produces one hua/generation/call-finished record with its operation type. Unsent tasks and task settlement produce no provider-call record, and the successful result operation may carry the task's reference cost estimate once. huaUsage.summary filters by optional session id and the half-open [from, to) time range, then groups totals by currency and metric so different units are not added together.
+每次提交的 LLM 尝试通过 `assistant/message` 或 `assistant/attempt` 记录用量。同一会话事件序号只写入一次，重试产生独立的事件记录。优先采用上游报告的总 token 数。没有总量时，合计已报告的未缓存输入、缓存读写与输出。推理 token 已包含在输出中。失败尝试使用当前请求的路由归属，缺少路由或用量时不写入。没有明确失败或取消的终止原因时，结果记为 `unknown`。
+
+Each actual generation start, poll, and remote cancellation produces one hua/generation/call-finished record with its operation type. Unsent tasks and task settlement produce no provider-call record, and the successful result operation may carry the task's reference cost estimate once. huaUsage.summary filters by optional session id and the half-open [from, to) time range, then groups totals by currency and metric so different units are not added together.

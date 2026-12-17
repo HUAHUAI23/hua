@@ -26,12 +26,16 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-llm": "workspace:^",
     "@deepseek-ai/dsh-session": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/db": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/ids": "workspace:~",
     "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:^"
   },
   "files": [
     "lib/index.js",

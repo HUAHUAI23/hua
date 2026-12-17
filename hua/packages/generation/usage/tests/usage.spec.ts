@@ -1,4 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createAssistantMessage, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { openTestDatabase } from '@hua/db'
 import type { GenerationCallFinishedEvent } from '@hua/gen-tasks'
@@ -39,5 +41,54 @@ it('persists provider calls idempotently and summarizes a session over a time ra
     .toEqual({ source: 'byok', model_key: 'provider/model', currency: 'USD', operation: 'start', latency_ms: 140, outcome: 'succeeded' })
   expect(ctx.huaUsage.summary({ from: 90, to: 91 }).groups).toEqual([
     { metric: 'token', calls: 1, quantity: 4, costRef: 0, byModel: [{ modelKey: 'provider/legacy', calls: 1, quantity: 4, costRef: 0 }] },
+  ])
+})
+
+it('counts cached tokens once per settled LLM attempt and includes failed attempts before a retry', async () => {
+  const fixture = openTestDatabase()
+  const ctx = new Context()
+  onTestFinished(() => { fixture.cleanup() })
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', fixture.database)
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(plugin)
+  const session = await createUnpublishedSession(ctx, { id: SessionId('session-llm') })
+  const route = { provider: 'cloud/example', model: 'reasoner' }
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('request/context', route)
+  const usage: TokenUsage = { inputTokens: 10, outputTokens: 5, cacheReadTokens: 30, cacheWriteTokens: 4, reasoningTokens: 2 }
+  const failure = session.append('assistant/attempt', {
+    turn: 1, step: 1, stream: [
+      { type: 'chunk', time: 100, chunk: { type: 'usage', usage: { ...usage, cacheReadTokens: 1 } } },
+      { type: 'chunk', time: 110, chunk: { type: 'usage', usage } },
+      { type: 'chunk', time: 120, chunk: { type: 'finish', reason: { kind: 'error', failure: { code: 'OVERLOADED', message: 'Try again' } } } },
+    ],
+  })
+  ctx.emit('session/event', session, failure)
+  ctx.emit('session/event', session, failure)
+  expect(ctx.huaUsage.summary({ sessionId: session.id }).groups).toMatchObject([{ metric: 'token', calls: 1, quantity: 49 }])
+
+  const success = session.append('assistant/message', {
+    turn: 1, step: 1, message: createAssistantMessage({ source: route, content: [] }), usage,
+    stream: [{ type: 'chunk', time: 130, chunk: { type: 'usage', usage } }],
+  }, { surfaceOp: 'append' })
+  ctx.emit('session/event', session, success)
+  ctx.emit('session/event', session, success)
+
+  session.append('step/end', { turn: 1, step: 1 })
+  session.append('step/start', { turn: 1, step: 2 })
+  const exactUsage = session.append('assistant/message', {
+    turn: 1, step: 2, message: createAssistantMessage({ source: route, content: [] }),
+    stream: [{ type: 'chunk', time: 150, chunk: { type: 'usage', usage: { inputTokens: 1, outputTokens: 2, totalTokens: 9 } } }],
+  }, { surfaceOp: 'append' })
+  ctx.emit('session/event', session, exactUsage)
+  expect(ctx.huaUsage.summary({ sessionId: session.id }).groups).toEqual([
+    { metric: 'token', calls: 3, quantity: 107, costRef: 0, byModel: [{ modelKey: 'cloud/example/reasoner', calls: 3, quantity: 107, costRef: 0 }] },
+  ])
+  expect(fixture.database.read(db => db.all('SELECT source, outcome, quantity FROM usage_records ORDER BY outcome, quantity DESC'))).toEqual([
+    { source: 'cloud', outcome: 'failed', quantity: 49 },
+    { source: 'cloud', outcome: 'succeeded', quantity: 49 },
+    { source: 'cloud', outcome: 'succeeded', quantity: 9 },
   ])
 })

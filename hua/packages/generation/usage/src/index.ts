@@ -1,7 +1,8 @@
 /** Local usage records for generation and LLM provider calls. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm/assistant-stream'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type {} from '@hua/db'
@@ -70,25 +71,41 @@ export function apply(ctx: Context): void {
     recordUsage(ctx, event)
   })
   ctx.on('session/event', (session, event) => {
-    recordLlmUsage(ctx, session.id, event)
+    recordLlmUsage(ctx, session, event)
   })
 }
 
-function recordLlmUsage(ctx: Context, sessionId: SessionId, event: SessionEvent): void {
-  if (event.type !== 'assistant/message' || event.data.usage === undefined) return
-  const { source } = event.data.message
-  const usage = event.data.usage
-  const starts = event.data.stream.map(record => record.type === 'chunk' ? record.time : record.time0)
-  const startedAt = starts.length ? Math.min(...starts) : event.time
+function recordLlmUsage(ctx: Context, session: Session, event: SessionEvent): void {
+  if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') return
+  const { stream } = event.data
+  const lastUsage = lastAssistantStreamChunk(stream, 'usage')?.usage
+  const usage = event.type === 'assistant/message' ? event.data.usage ?? lastUsage : lastUsage
+  if (usage === undefined) return
+  const route = event.type === 'assistant/message' ? event.data.message.source : session.requestContext()
+  if (route === undefined) return
+
+  let outcome: UsageRecordInput['outcome']
+  if (event.type === 'assistant/message') {
+    outcome = event.data.interrupted === true ? 'cancelled' : 'succeeded'
+  } else {
+    const finish = lastAssistantStreamChunk(stream, 'finish')?.reason.kind
+    if (finish === 'aborted') outcome = 'cancelled'
+    else if (finish === 'error') outcome = 'failed'
+    else outcome = 'unknown'
+  }
+  const { id: sessionId } = session
+  const startedAt = stream.reduce((start, record) => Math.min(start, record.type === 'chunk' ? record.time : record.time0), event.time)
+  const quantity = usage.totalTokens
+    ?? (usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0))
   recordUsage(ctx, {
     callRef: `session:${sessionId}:event:${event.seq}`, operation: 'llm',
     sessionId,
-    source: source.provider.startsWith('cloud/') ? 'cloud' : 'byok',
-    modelKey: `${source.provider}/${source.model}`,
+    source: route.provider.startsWith('cloud/') ? 'cloud' : 'byok',
+    modelKey: `${route.provider}/${route.model}`,
     metric: 'token',
-    quantity: usage.totalTokens ?? usage.inputTokens + usage.outputTokens,
-    latencyMs: Math.max(0, event.time - startedAt),
-    outcome: event.data.interrupted === true ? 'cancelled' : 'succeeded',
+    quantity,
+    latencyMs: event.time - startedAt,
+    outcome,
     createdAt: event.time,
   })
 }
