@@ -12,6 +12,8 @@ Host 加载 `@hua/flows` 插件时，`ctx.huaDb` 执行 `flows` 模块的待应�
 
 Host 在接受时保存成员与依赖顺序，在每个成员就绪时按当前画布解析其媒体输入，并按此时所选来源创建任务。所选来源没有可用连接时该成员失败。配置项 `groupConcurrency` 是每次分组运行中等待生成结果的成员数上限，必须是正整数，默认为 4。下游在依赖的成员成功写回输出后就绪。任一上游失败、取消或结果未知时，尚未启动的下游以 `HUA_FLOW_UPSTREAM_FAILED` 跳过，其余分支继续运行。取消分组会先取消排队成员，再向任务服务请求取消活跃任务。
 
+客户端通过 `flows/selectOutput({ canvasId }, nodeId, selected)` 调用 `ctx.flows.selectOutput`，Host 根据连接填写人员身份。Agent 在 Host 调用时传入自己的会话与调用标识。
+
 ## 供 B5 和 B6 测试
 
 `createFakeFlows()` 支持直接运行单个节点。分组测试通过 `groupNodes` 提供非空且不重复的成员。通过 `mediaView` 返回节点当前的成功版本和选择，`settleNode` 只改变运行态，画布内容由测试夹具管理。测试可通过 `emit` 转发与实际服务相同的事件。

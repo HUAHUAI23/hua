@@ -1,5 +1,5 @@
 /** In-memory flow fixtures for Host consumers without a generation provider. */
-import { effectiveOutput } from './media.ts'
+import { checkSelection, effectiveOutput } from './media.ts'
 import type { NodeMediaView } from '@hua/contracts'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import {
@@ -11,7 +11,7 @@ import {
 export interface FakeFlowsOptions {
   /** Resolve group membership at the start of each invocation. */
   readonly groupNodes?: (canvasId: CanvasId, groupId: NodeId) => readonly NodeId[] | undefined
-  /** Read the current validated canvas view, including user selection changes. */
+  /** Live fixture for one node. Selection edits update its selected item in place. */
   readonly mediaView?: (canvasId: CanvasId, nodeId: NodeId) => NodeMediaView | undefined
   /** Receive a snapshot after each state change. */
   readonly emit?: (view: FlowRunView) => void
@@ -106,6 +106,14 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
 
     effectiveOutput(canvasId, nodeId) {
       return effectiveOutput(options.mediaView?.(canvasId, nodeId))
+    },
+
+    selectOutput(canvasId, nodeId, selected) {
+      const view = options.mediaView?.(canvasId, nodeId)
+      if (!view) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+      checkSelection(view, selected)
+      if (selected === null) delete view.selected
+      else view.selected = { ...selected }
     },
 
     settleNode(runId, nodeId, outcome) {

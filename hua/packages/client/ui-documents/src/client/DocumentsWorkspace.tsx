@@ -1,0 +1,574 @@
+/** Main Documents workspace panel combining document list, Plate editor shell, and conflict resolution. */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import type { DocumentAuthor, DocumentContent, DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
+import { buildDocumentConflict, type DocumentConflictState } from './conflict.ts'
+import { ConflictDialog, type TranslateFn } from './ConflictDialog.tsx'
+import { CreateDocumentModal, type CreateDocumentFormValues } from './CreateDocumentModal.tsx'
+import styles from './documents.module.css'
+import { DocumentPlateEditor, type DocumentEditorLabels } from './editor/DocumentPlateEditor.tsx'
+import type { DocumentsLocaleKey } from './locales.ts'
+import {
+  documentsKeys,
+  isDocumentVersionConflict,
+  isSameDocumentScope,
+  mapDocumentErrorKey,
+  resolveCanvasDocumentScope,
+  useCanvasScopesQuery,
+  useCreateDocumentMutation,
+  useDocumentContentQuery,
+  useDocumentsListQuery,
+  useDocumentStalenessQuery,
+  useSaveDocumentMutation,
+  type DocumentsActions,
+} from './queries.ts'
+
+/** Props injected into `DocumentsWorkspace` by the Cordis slot or test harness. */
+export interface DocumentsWorkspaceProps {
+  readonly actions: DocumentsActions
+  readonly queryClient: QueryClient
+  readonly t: TranslateFn
+}
+
+type KindFilter = 'all' | DocumentKind
+
+function kindLocaleKey(kind: DocumentKind): DocumentsLocaleKey {
+  if (kind === 'script') return 'kindScript'
+  if (kind === 'storyboard') return 'kindStoryboard'
+  return 'kindText'
+}
+
+function authorLocaleKey(author: DocumentAuthor): DocumentsLocaleKey {
+  if (author === 'agent') return 'authorAgent'
+  if (author === 'system') return 'authorSystem'
+  return 'authorPerson'
+}
+
+function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspaceProps) {
+  const canvasesQuery = useCanvasScopesQuery(actions)
+  const [selectedScope, setSelectedScope] = useState<DocumentScope | undefined>()
+  const [kindFilter, setKindFilter] = useState<KindFilter>('all')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [selectedDocumentId, setSelectedDocumentId] = useState<DocumentId | undefined>()
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createError, setCreateError] = useState<string | undefined>()
+
+  // Editor draft state tracked against the loaded version for optimistic concurrency.
+  const [draftDocId, setDraftDocId] = useState<DocumentId | undefined>()
+  const [baseVersion, setBaseVersion] = useState<number>(0)
+  const [baseContent, setBaseContent] = useState<string>('')
+  const [draftContent, setDraftContent] = useState<string>('')
+  const [saveError, setSaveError] = useState<string | undefined>()
+  const [conflict, setConflict] = useState<DocumentConflictState | undefined>()
+  const [conflictError, setConflictError] = useState<string | undefined>()
+  const [resolvingConflict, setResolvingConflict] = useState(false)
+
+  const canvases = canvasesQuery.data ?? []
+  const activeScope = useMemo<DocumentScope | undefined>(() => {
+    if (selectedScope && canvases.some(canvas => isSameDocumentScope(resolveCanvasDocumentScope(canvas), selectedScope))) {
+      return selectedScope
+    }
+    const first = canvases[0]
+    return first ? resolveCanvasDocumentScope(first) : undefined
+  }, [canvases, selectedScope])
+
+  const listQuery = useDocumentsListQuery(
+    actions,
+    activeScope,
+    kindFilter === 'all' ? undefined : kindFilter,
+  )
+
+  const filteredDocuments = useMemo(() => {
+    const items = listQuery.data ?? []
+    const needle = searchQuery.trim().toLowerCase()
+    if (!needle) return items
+    return items.filter(item => item.title.toLowerCase().includes(needle))
+  }, [listQuery.data, searchQuery])
+
+  // Clear selection if active document no longer exists in the active scope.
+  useEffect(() => {
+    if (!selectedDocumentId) return
+    const items = listQuery.data
+    if (items && items.length > 0 && !items.some(item => item.id === selectedDocumentId)) {
+      setSelectedDocumentId(undefined)
+    }
+  }, [listQuery.data, selectedDocumentId])
+
+  const contentQuery = useDocumentContentQuery(actions, selectedDocumentId)
+  const stalenessQuery = useDocumentStalenessQuery(actions, selectedDocumentId)
+  const createMutation = useCreateDocumentMutation(actions)
+  const saveMutation = useSaveDocumentMutation(actions)
+
+  const loadedDoc = contentQuery.data
+
+  // Sync loaded document into draft state when switching documents or loading initial content.
+  useEffect(() => {
+    if (!loadedDoc) return
+    if (draftDocId !== loadedDoc.documentId) {
+      setDraftDocId(loadedDoc.documentId)
+      setBaseVersion(loadedDoc.version)
+      setBaseContent(loadedDoc.content)
+      setDraftContent(loadedDoc.content)
+      setSaveError(undefined)
+      setConflict(undefined)
+      setConflictError(undefined)
+      return
+    }
+    // If clean (no unsaved local edits) and remote version advanced, adopt the newer version.
+    if (draftContent === baseContent && loadedDoc.version !== baseVersion) {
+      setBaseVersion(loadedDoc.version)
+      setBaseContent(loadedDoc.content)
+      setDraftContent(loadedDoc.content)
+    }
+  }, [baseContent, baseVersion, draftContent, draftDocId, loadedDoc])
+
+  const isDirty = Boolean(loadedDoc && draftDocId === loadedDoc.documentId && draftContent !== baseContent)
+
+  const editorLabels = useMemo<DocumentEditorLabels>(() => ({
+    formatting: t('toolbarFormatting'),
+    readOnly: t('toolbarReadOnly'),
+    bold: t('toolbarBold'),
+    italic: t('toolbarItalic'),
+    code: t('toolbarCode'),
+    subheading: t('toolbarSubheading'),
+    bulletList: t('toolbarBulletList'),
+    orderedList: t('toolbarOrderedList'),
+    quote: t('toolbarQuote'),
+    insert: t('slashInsert'),
+    recordCharacter: t('slashRecordChar'),
+    recordSequence: t('slashRecordSeq'),
+    recordEpisode: t('slashRecordEp'),
+    recordKindLabels: {
+      char: t('recordKindChar'),
+      ep: t('recordKindEp'),
+      seq: t('recordKindSeq'),
+      state: t('recordKindState'),
+      thread: t('recordKindThread'),
+    },
+  }), [t])
+
+  const openConflictFromLatest = useCallback(async (
+    docId: DocumentId,
+    expectedVersion: number,
+    localDraft: string,
+  ) => {
+    try {
+      const latest = await actions.readDocument(docId)
+      setConflict(buildDocumentConflict(expectedVersion, localDraft, latest))
+      setConflictError(undefined)
+    } catch (readError) {
+      setSaveError(t(mapDocumentErrorKey(readError)))
+    }
+  }, [actions, t])
+
+  const handleSave = useCallback(async () => {
+    if (!loadedDoc || saveMutation.isPending) return
+    setSaveError(undefined)
+    try {
+      const saved = await saveMutation.mutateAsync({
+        id: loadedDoc.documentId,
+        content: draftContent,
+        options: { expectedVersion: baseVersion, author: 'person' },
+      })
+      setBaseVersion(saved.version)
+      setBaseContent(saved.content)
+      setDraftContent(saved.content)
+      setConflict(undefined)
+    } catch (error) {
+      if (isDocumentVersionConflict(error)) {
+        await openConflictFromLatest(loadedDoc.documentId, baseVersion, draftContent)
+        return
+      }
+      setSaveError(t(mapDocumentErrorKey(error)))
+    }
+  }, [baseVersion, draftContent, loadedDoc, openConflictFromLatest, saveMutation, t])
+
+  // Keyboard shortcut Ctrl+S / Cmd+S to save the active document.
+  useEffect(() => {
+    if (!loadedDoc || conflict) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        void handleSave()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => { window.removeEventListener('keydown', handleKeyDown) }
+  }, [conflict, handleSave, loadedDoc])
+
+  const handleRefreshLatest = useCallback(() => {
+    if (!conflict) return
+    const refreshed: DocumentContent | undefined = loadedDoc
+      ? {
+          ...loadedDoc,
+          version: conflict.remoteVersion,
+          author: conflict.remoteAuthor,
+          content: conflict.remoteContent,
+          document: {
+            ...loadedDoc.document,
+            currentVersion: conflict.remoteVersion,
+            updatedAt: conflict.remoteUpdatedAt,
+          },
+        }
+      : undefined
+    setBaseVersion(conflict.remoteVersion)
+    setBaseContent(conflict.remoteContent)
+    setDraftContent(conflict.remoteContent)
+    setConflict(undefined)
+    setConflictError(undefined)
+    setSaveError(undefined)
+    if (refreshed) {
+      queryClient.setQueryData(documentsKeys.content(conflict.documentId), refreshed)
+    }
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.content(conflict.documentId) })
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
+  }, [conflict, loadedDoc, queryClient])
+
+  const handleSaveAsNewVersion = useCallback(async () => {
+    if (!conflict || resolvingConflict) return
+    setResolvingConflict(true)
+    setConflictError(undefined)
+    try {
+      const saved = await saveMutation.mutateAsync({
+        id: conflict.documentId,
+        content: conflict.localContent,
+        options: { expectedVersion: conflict.remoteVersion, author: 'person' },
+      })
+      setBaseVersion(saved.version)
+      setBaseContent(saved.content)
+      setDraftContent(saved.content)
+      setConflict(undefined)
+      setSaveError(undefined)
+    } catch (error) {
+      if (isDocumentVersionConflict(error)) {
+        await openConflictFromLatest(conflict.documentId, conflict.remoteVersion, conflict.localContent)
+      } else {
+        setConflictError(t(mapDocumentErrorKey(error)))
+      }
+    } finally {
+      setResolvingConflict(false)
+    }
+  }, [conflict, openConflictFromLatest, resolvingConflict, saveMutation, t])
+
+  const handleCreateSubmit = useCallback(async (values: CreateDocumentFormValues) => {
+    if (!activeScope) return
+    setCreateError(undefined)
+    try {
+      const created = await createMutation.mutateAsync({
+        scope: activeScope,
+        input: {
+          kind: values.kind,
+          title: values.title,
+          content: values.content,
+          author: 'person',
+        },
+      })
+      setCreateOpen(false)
+      setSelectedDocumentId(created.id)
+      if (kindFilter !== 'all' && kindFilter !== created.kind) {
+        setKindFilter('all')
+      }
+    } catch (error) {
+      setCreateError(t(mapDocumentErrorKey(error)))
+    }
+  }, [activeScope, createMutation, kindFilter, t])
+
+  const handleManualRefresh = useCallback(() => {
+    if (!selectedDocumentId) return
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.content(selectedDocumentId) })
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
+  }, [queryClient, selectedDocumentId])
+
+  const handleEditorChange = useCallback((next: string) => {
+    setDraftContent(next)
+    setSaveError(undefined)
+  }, [])
+
+  const handleCloseCreateModal = useCallback(() => {
+    setCreateOpen(false)
+  }, [])
+
+  const handleCreateSubmitSync = useCallback((values: CreateDocumentFormValues) => {
+    void handleCreateSubmit(values)
+  }, [handleCreateSubmit])
+
+  const handleSaveAsNewVersionSync = useCallback(() => {
+    void handleSaveAsNewVersion()
+  }, [handleSaveAsNewVersion])
+
+  const handleKeepEditing = useCallback(() => {
+    setConflict(undefined)
+    setConflictError(undefined)
+  }, [])
+
+  const totalCount = listQuery.data?.length ?? 0
+
+  return (
+    <div className={styles.workspace} data-testid="documents-workspace">
+      <header className={styles.header}>
+        <div className={styles.titleBlock}>
+          <div className={styles.titleRow}>
+            <h2 className={styles.title}>{t('boardTitle')}</h2>
+            <span className={styles.countChip}>{t('countSummary', { count: totalCount })}</span>
+          </div>
+          <p className={styles.subtitle}>{t('boardSubtitle')}</p>
+        </div>
+
+        <div className={styles.headerActions}>
+          <label className={styles.scopeLabel}>
+            <span>{t('scopeLabel')}</span>
+            <select
+              className={styles.scopeSelect}
+              aria-label={t('scopeLabel')}
+              disabled={canvases.length === 0}
+              value={activeScope ? `${activeScope.kind}:${activeScope.id}` : ''}
+              onChange={event => {
+                const target = canvases.find(canvas => `canvas:${canvas.id}` === event.target.value)
+                if (target) {
+                  setSelectedScope(resolveCanvasDocumentScope(target))
+                  setSelectedDocumentId(undefined)
+                }
+              }}
+            >
+              {canvases.length === 0 ? (
+                <option value="">{t('scopeEmpty')}</option>
+              ) : (
+                canvases.map(canvas => (
+                  <option key={canvas.id} value={`canvas:${canvas.id}`}>
+                    {canvas.title}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+
+          <button
+            type="button"
+            className={styles.primaryButton}
+            disabled={!activeScope}
+            onClick={() => {
+              setCreateError(undefined)
+              setCreateOpen(true)
+            }}
+          >
+            {t('newDocument')}
+          </button>
+        </div>
+      </header>
+
+      {canvasesQuery.isPending ? (
+        <div className={styles.stateBox} role="status" data-testid="documents-loading-scopes">
+          <p className={styles.stateTitle}>{t('loadingList')}</p>
+        </div>
+      ) : canvasesQuery.isError ? (
+        <div className={styles.stateBox} role="alert" data-testid="documents-error-scopes">
+          <p className={styles.stateTitle}>{t(mapDocumentErrorKey(canvasesQuery.error))}</p>
+          <button type="button" className={styles.secondaryButton} onClick={() => { void canvasesQuery.refetch() }}>
+            {t('retry')}
+          </button>
+        </div>
+      ) : !activeScope ? (
+        <div className={styles.stateBox} data-testid="documents-no-scope">
+          <p className={styles.stateTitle}>{t('noScopeTitle')}</p>
+          <p className={styles.stateDescription}>{t('noScopeDescription')}</p>
+        </div>
+      ) : (
+        <div className={styles.body}>
+          <aside className={styles.sidebar}>
+            <div className={styles.filterTabs} role="tablist" aria-label={t('createKindLabel')}>
+              {(['all', 'script', 'storyboard', 'text'] as const).map(tab => {
+                const labelKey: DocumentsLocaleKey = tab === 'all' ? 'filterAll' : kindLocaleKey(tab)
+                const active = kindFilter === tab
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`${styles.filterTab ?? ''} ${active ? (styles.filterTabActive ?? '') : ''}`.trim()}
+                    onClick={() => { setKindFilter(tab) }}
+                  >
+                    {t(labelKey)}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className={styles.searchBox}>
+              <input
+                type="search"
+                className={styles.searchInput}
+                value={searchQuery}
+                placeholder={t('searchPlaceholder')}
+                aria-label={t('searchPlaceholder')}
+                onChange={event => { setSearchQuery(event.target.value) }}
+              />
+            </div>
+
+            <div className={styles.listContainer} data-testid="documents-list">
+              {listQuery.isPending ? (
+                <div className={styles.stateBox} role="status" data-testid="documents-list-loading">
+                  <p className={styles.stateDescription}>{t('loadingList')}</p>
+                </div>
+              ) : listQuery.isError ? (
+                <div className={styles.stateBox} role="alert" data-testid="documents-list-error">
+                  <p className={styles.stateTitle}>{t(mapDocumentErrorKey(listQuery.error))}</p>
+                  <button type="button" className={styles.secondaryButton} onClick={() => { void listQuery.refetch() }}>
+                    {t('retry')}
+                  </button>
+                </div>
+              ) : filteredDocuments.length === 0 ? (
+                <div className={styles.stateBox} data-testid="documents-list-empty">
+                  <p className={styles.stateTitle}>
+                    {totalCount === 0 ? t('emptyListTitle') : t('emptyFilteredTitle')}
+                  </p>
+                  <p className={styles.stateDescription}>
+                    {totalCount === 0 ? t('emptyListDescription') : t('emptyFilteredDescription')}
+                  </p>
+                </div>
+              ) : (
+                filteredDocuments.map(doc => {
+                  const selected = doc.id === selectedDocumentId
+                  return (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      className={`${styles.docItem ?? ''} ${selected ? (styles.docItemSelected ?? '') : ''}`.trim()}
+                      aria-current={selected ? 'true' : undefined}
+                      onClick={() => { setSelectedDocumentId(doc.id) }}
+                    >
+                      <span className={styles.docItemTitle}>{doc.title}</span>
+                      <span className={styles.docItemMeta}>
+                        <span className={styles.kindBadge}>{t(kindLocaleKey(doc.kind))}</span>
+                        <span>{t('versionBadge', { version: doc.currentVersion })}</span>
+                      </span>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </aside>
+
+          <main className={styles.editorPane}>
+            {!selectedDocumentId ? (
+              <div className={styles.stateBox} data-testid="documents-empty-selection">
+                <p className={styles.stateTitle}>{t('emptySelectionTitle')}</p>
+                <p className={styles.stateDescription}>{t('emptySelectionDescription')}</p>
+              </div>
+            ) : contentQuery.isPending ? (
+              <div className={styles.stateBox} role="status" data-testid="documents-editor-loading">
+                <p className={styles.stateTitle}>{t('loadingDocument')}</p>
+              </div>
+            ) : contentQuery.isError || !loadedDoc ? (
+              <div className={styles.stateBox} role="alert" data-testid="documents-editor-error">
+                <p className={styles.stateTitle}>{t(mapDocumentErrorKey(contentQuery.error))}</p>
+                <button type="button" className={styles.secondaryButton} onClick={() => { void contentQuery.refetch() }}>
+                  {t('retry')}
+                </button>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <div className={styles.editorHeader}>
+                    <div className={styles.editorTitleGroup}>
+                      <h3 className={styles.editorTitle}>{loadedDoc.document.title}</h3>
+                      <span className={styles.kindBadge}>{t(kindLocaleKey(loadedDoc.document.kind))}</span>
+                      <span className={styles.countChip} data-testid="document-version-badge">
+                        {t('versionBadge', { version: baseVersion })}
+                      </span>
+                      <span className={styles.statusText}>{t(authorLocaleKey(loadedDoc.author))}</span>
+                    </div>
+
+                    <div className={styles.editorControls}>
+                      <span className={isDirty ? styles.statusDirty : styles.statusText} data-testid="document-save-status">
+                        {saveMutation.isPending
+                          ? t('savingStatus')
+                          : isDirty
+                            ? t('unsavedChanges')
+                            : t('savedStatus')}
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        disabled={contentQuery.isFetching || saveMutation.isPending}
+                        onClick={handleManualRefresh}
+                      >
+                        {t('refresh')}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.primaryButton}
+                        disabled={!isDirty || saveMutation.isPending}
+                        onClick={() => { void handleSave() }}
+                      >
+                        {t('saveButton')}
+                      </button>
+                    </div>
+                  </div>
+
+                  {stalenessQuery.data?.stale ? (
+                    <div className={styles.bannerWarning} role="status" data-testid="document-staleness-banner">
+                      <span>{t('stalenessWarning', { count: stalenessQuery.data.changes.length })}</span>
+                    </div>
+                  ) : null}
+
+                  {saveError ? (
+                    <div className={styles.bannerError} role="alert" data-testid="document-save-error">
+                      <span>{saveError}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <DocumentPlateEditor
+                  key={loadedDoc.documentId}
+                  ariaLabel={t('editorAriaLabel')}
+                  content={draftContent}
+                  format={loadedDoc.document.kind === 'text' ? 'free' : 'protocol'}
+                  labels={editorLabels}
+                  placeholder={t('editorPlaceholder')}
+                  onChange={handleEditorChange}
+                />
+              </>
+            )}
+          </main>
+        </div>
+      )}
+
+      {createOpen ? (
+        <CreateDocumentModal
+          defaultKind={kindFilter === 'all' ? 'script' : kindFilter}
+          isSubmitting={createMutation.isPending}
+          errorMessage={createError}
+          t={t}
+          onCancel={handleCloseCreateModal}
+          onSubmit={handleCreateSubmitSync}
+        />
+      ) : null}
+
+      {conflict ? (
+        <ConflictDialog
+          conflict={conflict}
+          isResolving={resolvingConflict}
+          errorMessage={conflictError}
+          t={t}
+          onRefreshLatest={handleRefreshLatest}
+          onSaveAsNewVersion={handleSaveAsNewVersionSync}
+          onKeepEditing={handleKeepEditing}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Documents workspace wrapped in its TanStack `QueryClientProvider`.
+ * @param props - Remote actions, query client, and bound translator.
+ * @returns Rendered Documents panel.
+ */
+export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
+  return (
+    <QueryClientProvider client={props.queryClient}>
+      <DocumentsWorkspaceInner {...props} />
+    </QueryClientProvider>
+  )
+}

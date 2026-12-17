@@ -86,6 +86,29 @@ export function singleNodeContract(setup: (view?: NodeMediaView) => NodeFixture 
     expect(flows.effectiveOutput(canvasId, nodeId)).toBeUndefined()
   })
 
+  it('switches between a pinned item and automatic output without starting a run', async () => {
+    const taskId = newGenTaskId()
+    const chosen = newMediaObjectId()
+    const latest = [newMediaObjectId(), newMediaObjectId()]
+    const { flows, canvasId, nodeId, events } = await setup({ versions: [
+      { taskId, mediaIds: [newMediaObjectId(), chosen] }, { taskId: newGenTaskId(), mediaIds: latest },
+    ] })
+    flows.selectOutput(canvasId, nodeId, { taskId, index: 1 }, origin)
+    expect(flows.effectiveOutput(canvasId, nodeId)).toEqual([chosen])
+    for (const stale of [{ taskId, index: 2 }, { taskId: newGenTaskId(), index: 0 }]) {
+      expect(() => {
+        flows.selectOutput(canvasId, nodeId, stale, origin)
+      }).toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
+      expect(flows.effectiveOutput(canvasId, nodeId)).toEqual([chosen])
+    }
+    flows.selectOutput(canvasId, nodeId, null, origin)
+    expect(flows.effectiveOutput(canvasId, nodeId)).toEqual(latest)
+    expect(() => {
+      flows.selectOutput(canvasId, newNodeId(), null, origin)
+    }).toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+    expect(events).toEqual([])
+  })
+
   it('returns only the selected item even when a newer successful version exists', async () => {
     const taskId = newGenTaskId()
     const chosen = newMediaObjectId()

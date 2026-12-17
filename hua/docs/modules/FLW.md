@@ -29,6 +29,7 @@ interface Flows {
   status(runId: FlowRunId): FlowRunView
   nodeState(canvasId: CanvasId, nodeId: NodeId): NodeRunState | undefined
   effectiveOutput(canvasId: CanvasId, nodeId: NodeId): MediaObjectId[] | undefined
+  selectOutput(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null, origin: CanvasOrigin): void
 }
 ```
 
@@ -37,6 +38,7 @@ interface Flows {
 - `status` 返回运行快照及 `nodes` 成员状态。运行状态为 `running`、`succeeded`、`failed`、`cancelled`、`unknown`。节点还可处于 `queued` 或 `skipped`。
 - `nodeState` 返回该画布中最近发起且包含该节点的运行内的状态。旧运行稍后结束不会覆盖新运行。没有记录时返回 `undefined`。
 - `effectiveOutput` 按 CNV 的 `mediaView.selected` 取指定任务和下标的单项数组，否则取最后追加的成功版本的全部媒体。无成功版本返回 `undefined`。运行失败和取消都保留先前的成功输出。
+- `selectOutput` 选定图片或视频节点成功版本中的一项媒体，传 `null` 恢复自动跟随。指定的任务或下标不存在时返回 `HUA_FLOW_NO_OUTPUT`，原有选择保持不变。客户端和 Agent 都通过 Host 的画布事务写入 `mediaView.selected`。变化随事务持久化，`describeChanges` 返回带有发起来源的 `output_selected` 记录。
 - 三个查询均只读、免费。fake 不调用生成服务，测试可提供分组成员和画布媒体视图，并手动推进成员至终态。
 
 ## 4. 数据
