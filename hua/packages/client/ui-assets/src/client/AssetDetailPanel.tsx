@@ -110,7 +110,7 @@ function VirtualizedGalleryGrid<T>({
     overscan: 2,
     initialRect: GALLERY_INITIAL_RECT,
     measureElement: (element, entry) => {
-      const boxHeight = entry?.borderBoxSize?.[0]?.blockSize
+      const boxHeight = entry?.borderBoxSize[0]?.blockSize
       if (typeof boxHeight === 'number' && boxHeight > 0) {
         return Math.ceil(boxHeight)
       }
@@ -134,7 +134,6 @@ function VirtualizedGalleryGrid<T>({
         if (roundedWidth > 0) lastWidth = roundedWidth
         cb(rect.height > 0 ? { width: rect.width, height: rect.height } : GALLERY_INITIAL_RECT)
         if (widthChanged) {
-          instance.measure()
           for (const row of element.querySelectorAll<HTMLDivElement>('[data-index]')) {
             instance.measureElement(row)
           }

@@ -707,8 +707,19 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
 
     let currentViewportWidth = 360
     let currentRowHeight = 236
-    const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
-    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+    const originalRectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    const defaultRect = {
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      width: 0,
+      height: 0,
+      right: 0,
+      bottom: 0,
+      toJSON: () => ({}),
+    }
+    originalRectSpy.mockImplementation(function (this: HTMLElement): DOMRect {
       if (this.getAttribute('data-testid') === 'hua-asset-gallery-grid') {
         return {
           x: 0, y: 0, top: 0, left: 0,
@@ -717,7 +728,7 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
           right: currentViewportWidth,
           bottom: 360,
           toJSON: () => ({}),
-        } as DOMRect
+        }
       }
       if (this.hasAttribute('data-index')) {
         return {
@@ -727,12 +738,12 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
           right: currentViewportWidth,
           bottom: currentRowHeight,
           toJSON: () => ({}),
-        } as DOMRect
+        }
       }
-      return originalGetBoundingClientRect.call(this)
-    }
+      return defaultRect
+    })
     onTestFinished(() => {
-      HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect
+      originalRectSpy.mockRestore()
     })
 
     const t = createTranslator('en')
@@ -770,17 +781,64 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
       expect(parseTranslateY(getRow(1))).toBeGreaterThanOrEqual(236)
     })
 
-    // Simulate narrow window (<=920px): detail panel expands to full width and 4:3 cards grow to 399px per row.
-    currentViewportWidth = 860
-    currentRowHeight = 399
-    for (const observer of observers) {
-      if (observer.elements.has(gallery)) {
-        observer.callback([], {} as ResizeObserver)
+    const createRowResizeEntry = (target: Element, width: number, height: number): ResizeObserverEntry => ({
+      target,
+      borderBoxSize: [{ blockSize: height, inlineSize: width }],
+      contentBoxSize: [{ blockSize: height, inlineSize: width }],
+      devicePixelContentBoxSize: [{ blockSize: height, inlineSize: width }],
+      contentRect: target.getBoundingClientRect(),
+    })
+
+    const notifyRowObservers = (width: number, height: number) => {
+      const rows = [getRow(0), getRow(1)]
+      for (const observer of observers) {
+        const rowEntries = rows
+          .filter(row => observer.elements.has(row))
+          .map(target => createRowResizeEntry(target, width, height))
+        if (rowEntries.length > 0) {
+          observer.callback(rowEntries, {} as ResizeObserver)
+        }
       }
     }
 
+    const notifyContainerObservers = () => {
+      for (const observer of observers) {
+        if (observer.elements.has(gallery)) {
+          observer.callback([], {} as ResizeObserver)
+        }
+      }
+    }
+
+    // Narrow window (<=920px): detail panel expands to full width and 4:3 cards grow to 396.25px per row.
+    // Fire row ResizeObservers BEFORE container ResizeObserver (Chromium's order) and confirm
+    // container resize does not wipe measured row heights back to the 236px estimate.
+    currentViewportWidth = 860
+    currentRowHeight = 396.25
+    notifyRowObservers(currentViewportWidth, currentRowHeight)
+    notifyContainerObservers()
+
     await waitFor(() => {
-      expect(parseTranslateY(getRow(1))).toBeGreaterThanOrEqual(399)
+      expect(parseTranslateY(getRow(1))).toBeGreaterThanOrEqual(397)
+    })
+
+    // Widen back (>920px) with container ResizeObserver firing BEFORE row ResizeObservers.
+    currentViewportWidth = 360
+    currentRowHeight = 236
+    notifyContainerObservers()
+    notifyRowObservers(currentViewportWidth, currentRowHeight)
+
+    await waitFor(() => {
+      expect(parseTranslateY(getRow(1))).toBe(236)
+    })
+
+    // Narrow again (<=920px) with row ResizeObservers first and verify row 0's 2nd image can be removed.
+    currentViewportWidth = 860
+    currentRowHeight = 396.25
+    notifyRowObservers(currentViewportWidth, currentRowHeight)
+    notifyContainerObservers()
+
+    await waitFor(() => {
+      expect(parseTranslateY(getRow(1))).toBeGreaterThanOrEqual(397)
     })
 
     // Row 0's 2nd image remove button remains unoccluded and removes the image.
