@@ -30,7 +30,8 @@
   "dependencies": {
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/connections": "workspace:~",
-    "@hua/generation": "workspace:~"
+    "@hua/generation": "workspace:~",
+    "@hua/usage": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

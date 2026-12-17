@@ -1,9 +1,10 @@
-import { createContext, memo, useCallback, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
-import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
-import type { CanvasNode, ModelKey } from '@hua/contracts'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import { Handle, Position, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
+import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
+import { countNodeSlotEffectiveItems, effectiveNodeOutputCount, resolveModelCapabilities, resolveNodeHandles } from './connection-policy.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import type {
@@ -69,7 +70,20 @@ export function CanvasNodeProvider({ value, children }: { value: CanvasNodeConte
 }
 
 const noopSubscribe = () => () => {}
+const EMPTY_IDS: readonly string[] = []
 const EMPTY_NODES: readonly CanvasNode[] = []
+const EMPTY_EDGES: readonly CanvasEdge[] = []
+
+function collectMediaSlotSourceIds(node: CanvasNode | undefined): readonly string[] {
+  if (!node || !('mediaSlots' in node.data)) return EMPTY_IDS
+  const ids = new Set<string>()
+  for (const items of Object.values(node.data.mediaSlots)) {
+    for (const item of items) {
+      if (item.source.type === 'node_output') ids.add(item.source.nodeId)
+    }
+  }
+  return ids.size ? Array.from(ids).sort() : EMPTY_IDS
+}
 
 /** Built-in memoized card for text canvas nodes. */
 export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasAttributionBadge }: CanvasNodeUiProps) {
@@ -86,22 +100,18 @@ export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasA
   )
 })
 
-const TEXT_HANDLES: HandleSpec[] = [
-  { id: 'output', type: 'source', position: Position.Right },
-]
-
 /** Built-in NodeUiDefinition for text canvas nodes. */
 export const textNodeDefinition: NodeUiDefinition = {
   type: 'text',
   render: TextNodeCard,
   defaultSize: { w: 280, h: 132 },
-  handles: () => TEXT_HANDLES,
+  handles: node => resolveNodeHandles(node),
 }
 
 const imageNodeDefinition: NodeUiDefinition = {
   type: 'image_generation',
   defaultSize: { w: 280, h: 240 },
-  handles: () => TEXT_HANDLES,
+  handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
   inspector: GenerationNodeInspector,
   render({ node, selected, runtime, t, urlFor, onOpenMedia }) {
     const data = node.data
@@ -138,6 +148,81 @@ function handleStyle(index: number, total: number): { top: string } | undefined 
   return { top: `${percent}%` }
 }
 
+function resolveHandleTitle(
+  spec: HandleSpec,
+  node: CanvasNode,
+  nodes: readonly CanvasNode[],
+  edges: readonly CanvasEdge[],
+  t: CanvasTranslate,
+): string | undefined {
+  const baseLabel = spec.label ?? (spec.labelKey ? t(spec.labelKey as Parameters<CanvasTranslate>[0]) : undefined)
+  if (!baseLabel) return undefined
+  let label = baseLabel
+  if (spec.slot && 'mediaSlots' in node.data) {
+    const count = countNodeSlotEffectiveItems(node, spec.slot, nodes, edges)
+    if (spec.maxItems !== undefined) label = `${baseLabel} (${count}/${spec.maxItems})`
+    else if (count > 0) label = `${baseLabel} (${count})`
+  }
+  if (spec.unsupported) {
+    return `${label} · ${t('slotUnsupportedBadge')}`
+  }
+  return label
+}
+
+function handleClassName(spec: HandleSpec): string {
+  if (spec.unsupported) return `${css.nodeHandle} ${css.nodeHandleUnsupported}`
+  if (spec.edgeKind === 'continuation') return `${css.nodeHandle} ${css.nodeHandleContinuation}`
+  if (spec.edgeKind === 'reference') return `${css.nodeHandle} ${css.nodeHandleReference}`
+  return `${css.nodeHandle} ${css.nodeHandleMedia}`
+}
+
+function renderNodeHandles(
+  handles: readonly HandleSpec[],
+  node: CanvasNode,
+  nodes: readonly CanvasNode[],
+  edges: readonly CanvasEdge[],
+  t: CanvasTranslate,
+) {
+  const leftHandles = handles.filter(item => item.position === Position.Left)
+  const rightHandles = handles.filter(item => item.position === Position.Right)
+  return handles.map(spec => {
+    const group = spec.position === Position.Left ? leftHandles : spec.position === Position.Right ? rightHandles : [spec]
+    const index = group.indexOf(spec)
+    const label = resolveHandleTitle(spec, node, nodes, edges, t)
+    const style = handleStyle(index, group.length)
+    return (
+      <Handle
+        key={`${spec.type}:${spec.id}`}
+        id={spec.id}
+        type={spec.type}
+        position={spec.position}
+        isConnectable={!spec.unsupported}
+        style={style}
+        className={handleClassName(spec)}
+        title={label}
+        aria-label={label ?? spec.id}
+        data-handle-id={spec.id}
+        data-handle-slot={spec.slot}
+        data-edge-kind={spec.edgeKind ?? 'media'}
+        data-media-kind={spec.mediaKind}
+        data-max-items={spec.maxItems !== undefined ? String(spec.maxItems) : undefined}
+        data-unsupported={spec.unsupported ? 'true' : undefined}
+      >
+        {label && (
+          <span
+            className={spec.position === Position.Right ? css.handleTagRight : css.handleTagLeft}
+            data-edge-kind={spec.edgeKind ?? 'media'}
+            data-unsupported={spec.unsupported ? 'true' : undefined}
+            aria-hidden="true"
+          >
+            {label}
+          </span>
+        )}
+      </Handle>
+    )
+  })
+}
+
 /**
  * React Flow node wrapper that subscribes to the Y.Doc mirror at node-ID granularity
  * and uses React.memo to prevent unrelated nodes from re-rendering.
@@ -171,8 +256,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   )
   const highlighted = useSyncExternalStore(subscribeHighlight, getHighlighted, getHighlighted)
 
+  const updateNodeInternals = useUpdateNodeInternals()
   const nodeId = node?.id
   const isGroup = Boolean(node && isGroupNodeType(node.data.nodeType))
+  const isGeneration = node?.data.nodeType === 'video_generation' || node?.data.nodeType === 'image_generation'
   const subscribeStructure = useCallback(
     (listener: () => void) => (ctx && isGroup ? ctx.mirror.subscribeStructure(listener) : noopSubscribe()),
     [ctx, isGroup],
@@ -182,6 +269,42 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [ctx, isGroup],
   )
   const allNodes = useSyncExternalStore(subscribeStructure, getAllNodes, getAllNodes)
+  const subscribeEdges = useCallback(
+    (listener: () => void) => (ctx && isGeneration ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
+    [ctx, isGeneration],
+  )
+  const getAllEdges = useCallback(
+    () => (ctx && isGeneration ? ctx.mirror.listEdges() : EMPTY_EDGES),
+    [ctx, isGeneration],
+  )
+  const allEdges = useSyncExternalStore(subscribeEdges, getAllEdges, getAllEdges)
+  const slotSourceIdsKey = useMemo(() => collectMediaSlotSourceIds(node).join('|'), [node])
+  const slotSourceIds = useMemo(
+    () => (slotSourceIdsKey ? slotSourceIdsKey.split('|') : EMPTY_IDS),
+    [slotSourceIdsKey],
+  )
+  const subscribeSlotSources = useCallback(
+    (listener: () => void) => {
+      if (!ctx || !slotSourceIds.length) return noopSubscribe()
+      const unsubs = slotSourceIds.map(sourceId => (
+        ctx.subscribeNode ? ctx.subscribeNode(sourceId, listener) : ctx.mirror.subscribeNode(sourceId, listener)
+      ))
+      return () => {
+        for (const unsub of unsubs) unsub()
+      }
+    },
+    [ctx, slotSourceIds],
+  )
+  const getSlotSourceSignature = useCallback(() => {
+    if (!ctx || !slotSourceIds.length) return ''
+    return slotSourceIds
+      .map(sourceId => {
+        const sourceNode = ctx.getNode ? ctx.getNode(sourceId) : ctx.mirror.getNode(sourceId)
+        return `${sourceId}:${effectiveNodeOutputCount(sourceNode)}`
+      })
+      .join('|')
+  }, [ctx, slotSourceIds])
+  useSyncExternalStore(subscribeSlotSources, getSlotSourceSignature, getSlotSourceSignature)
   const groupMembers = useMemo(
     () => (isGroup && nodeId ? allNodes.filter(item => item.frame.parentId === nodeId) : EMPTY_NODES),
     [allNodes, isGroup, nodeId],
@@ -196,6 +319,23 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [ctx, nodeId],
   )
   const runtime = useSyncExternalStore(subscribeRuntime, getRuntime, getRuntime)
+
+  const definition = ctx && node ? ctx.registry.get(node.data.nodeType) : undefined
+  const capabilities = node && ctx ? resolveModelCapabilities(node, ctx.models) : undefined
+  const resolvedHandles = useMemo(() => {
+    if (!node) return []
+    return definition
+      ? definition.handles(node, capabilities, allEdges)
+      : resolveNodeHandles(node, capabilities, allEdges)
+  }, [allEdges, capabilities, definition, node])
+  const handleSignature = useMemo(
+    () => resolvedHandles.map(item => `${item.type}:${item.id}:${item.unsupported ? 'u' : 's'}`).join('|'),
+    [resolvedHandles],
+  )
+  useEffect(() => {
+    if (!nodeId) return
+    updateNodeInternals(id)
+  }, [handleSignature, id, nodeId, updateNodeInternals])
 
   if (!ctx || !node) return null
 
@@ -221,7 +361,12 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     />
   ) : null
 
-  const definition = ctx.registry.get(node.data.nodeType)
+  const handleNodes = slotSourceIds.length
+    ? slotSourceIds.flatMap(sourceId => {
+      const sourceNode = ctx.getNode ? ctx.getNode(sourceId) : ctx.mirror.getNode(sourceId)
+      return sourceNode ? [sourceNode] : []
+    })
+    : EMPTY_NODES
   if (!definition) {
     return (
       <div
@@ -232,6 +377,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         data-agent-highlighted={highlighted ? 'true' : undefined}
         data-run-status={displayRunStatus}
       >
+        {renderNodeHandles(resolvedHandles, node, handleNodes, allEdges, ctx.t)}
         {badge}
         {runOverlay}
         <article className={css.card} data-node-type={node.data.nodeType} data-selected={selected ? 'true' : 'false'}>
@@ -241,9 +387,6 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     )
   }
 
-  const handles = definition.handles(node)
-  const leftHandles = handles.filter(item => item.position === Position.Left)
-  const rightHandles = handles.filter(item => item.position === Position.Right)
   const Component = definition.render
 
   return (
@@ -255,20 +398,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       data-agent-highlighted={highlighted ? 'true' : undefined}
       data-run-status={displayRunStatus}
     >
-      {handles.map(spec => {
-        const group = spec.position === Position.Left ? leftHandles : spec.position === Position.Right ? rightHandles : [spec]
-        const index = group.indexOf(spec)
-        return (
-          <Handle
-            key={`${spec.type}:${spec.id}`}
-            id={spec.id}
-            type={spec.type}
-            position={spec.position}
-            style={handleStyle(index, group.length)}
-            className={css.nodeHandle}
-          />
-        )
-      })}
+      {renderNodeHandles(resolvedHandles, node, handleNodes, allEdges, ctx.t)}
       {badge}
       {runOverlay}
       <Component

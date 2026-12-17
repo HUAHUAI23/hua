@@ -924,3 +924,197 @@
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* Usage statistics section */
+.usageControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.usageFilterRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.usageModelSelect {
+  min-width: 180px;
+  max-width: 280px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+}
+
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kpiCard {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-l2);
+  min-width: 0;
+}
+
+.kpiLabel {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.kpiValue {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpiValueSuccess {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.kpiValueError {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.kpiCostList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+
+.kpiCostItem {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--dsw-alias-brand-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpiSubtext {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-caption);
+}
+
+.usageTableWrap {
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-l2);
+}
+
+.usageTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.usageTable th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.usageTable td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.usageTable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.usageNumCell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.usageTable th.usageNumCell {
+  text-align: right;
+}
+
+.usageTable td.usageSucceededText {
+  color: var(--dsw-alias-state-success-primary);
+  font-weight: 600;
+}
+
+.usageTable td.usageFailedText {
+  color: var(--dsw-alias-state-error-primary);
+  font-weight: 600;
+}
+
+.usageTable td.usageMutedText,
+.usageMutedText {
+  color: var(--dsw-alias-label-caption);
+}
+
+.usageSubCount {
+  margin-inline-start: 4px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-caption);
+}
+
+.byokCostGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.byokCostCard {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-l2);
+  min-width: 0;
+}
+
+.byokCostCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.byokCostAmount {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dsw-alias-brand-text);
+  font-variant-numeric: tabular-nums;
+}

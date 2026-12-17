@@ -1,6 +1,6 @@
 # @hua/usage
 
-客户端可从 `@hua/usage/types` 导入 `huaUsage.summary` 的查询类型 `UsageQuery` 和返回类型 `UsageSummary`。
+客户端可从 `@hua/usage/types` 导入 `huaUsage.summary` 和 `huaUsage.breakdown` 的查询与返回类型（`UsageQuery`、`UsageSummary`、`UsageBreakdownQuery`、`UsageBreakdown` 等）。
 
 Host service that stores external-call usage records in the local SQLite database and exposes session and time-range summaries over Typert Remote. Usage rows are local runtime data and are not registered for cloud backup.
 
