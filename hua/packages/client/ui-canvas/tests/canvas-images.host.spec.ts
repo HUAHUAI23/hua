@@ -321,6 +321,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       createdAt: 0, updatedAt: 0, deadlineAt: 1, resources: [], estimate: { amount: 0, currency: 'USD', metrics: {} },
     }))
     ctx.provide('genTasks', { create, get: () => undefined })
+    ctx.provide('mediaDerive', { derive: vi.fn() })
+    ctx.provide('mediaStore', { importStream: vi.fn() })
     await ctx.plugin(flows)
     const host = new CanvasImages(ctx)
 
