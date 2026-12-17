@@ -1,5 +1,6 @@
 /** 按 mina 的 ChainModule 组织协议与执行器，目录和派发共用一份注册记录。 */
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { CostEstimate } from '@hua/generation'
 import { promptLocales, type PromptLocale, type PromptProtocols } from '@hua/prompt-packs'
 import type { ChainDefinition, ChainDescriptor } from './contract.ts'
 import { ChainError, type ChainErrorCode } from './errors.ts'
@@ -25,6 +26,8 @@ export interface ChainExecution {
   readonly runId: ChainRunId
   readonly owner?: Agent
   readonly signal: AbortSignal
+  /** 进度和截至当前已发生的累计用量，取消时保留。 */
+  readonly progress: (completed: number, usage: CostEstimate) => void
   readonly protocols: PromptProtocols
 }
 
