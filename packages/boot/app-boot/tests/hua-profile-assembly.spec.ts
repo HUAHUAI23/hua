@@ -41,6 +41,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-brand', '@hua/ui-brand'],
     ['hua-prompt-presets', '@hua/prompt-presets'],
     ['hua-agent-kit', '@hua/agent-kit'],
+    ['hua-documents', '@hua/documents'],
     ['hua-knowledge', '@hua/knowledge'],
     ['hua-tool-canvas', '@hua/tool-canvas'],
     ['hua-tool-media', '@hua/tool-media'],
@@ -75,4 +76,17 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     expect(context.modelCatalog.list(kind).map(entry => entry.key)).toEqual(expectedKeys)
   }
   expect(context.connections.list()).toEqual([])
+})
+
+it('mounts document tools inside hua-general only', () => {
+  const entries = composeEntries([loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH)])
+  expect(entries.some(entry => entry.name === '@hua/tool-documents')).toBe(false)
+  const preset = entries.find(entry => entry.id === 'preset-hua-general')
+  expect(preset).toMatchObject({
+    name: '@deepseek-ai/dsh-agent-preset',
+    config: { id: 'hua-general' },
+  })
+  expect(preset).toHaveProperty('config.plugins', expect.arrayContaining([
+    expect.objectContaining({ name: '@hua/tool-documents' }),
+  ]))
 })

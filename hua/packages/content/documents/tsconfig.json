@@ -9,6 +9,7 @@
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
+    { "path": "../../../../packages/typert/protocol" },
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" }
   ]

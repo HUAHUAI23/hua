@@ -104,6 +104,9 @@
     - id: hua-agent-kit
       name: '@hua/agent-kit'
 
+    - id: hua-documents
+      name: '@hua/documents'
+
     - id: hua-knowledge
       name: '@hua/knowledge'
 
@@ -148,3 +151,11 @@
 
     - id: hua-flows
       name: '@hua/flows'
+
+    - id: preset-hua-general
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: hua-general
+        plugins:
+          - id: hua-tool-documents
+            name: '@hua/tool-documents'

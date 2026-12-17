@@ -791,6 +791,7 @@
       "@hua/provider-callers": ["./hua/packages/provider-callers/provider-callers/src"],
       "@hua/story-assets": ["./hua/packages/content/story-assets/src"],
       "@hua/test-support": ["./hua/packages/test-support/test-support/src"],
+      "@hua/tool-documents": ["./hua/packages/agent/tool-documents/src"],
       "@hua/tool-generate": ["./hua/packages/agent/tool-generate/src"],
       "@hua/tool-media": ["./hua/packages/agent/tool-media/src"],
       "@hua/ui-account": ["./hua/packages/client/ui-account/src"],

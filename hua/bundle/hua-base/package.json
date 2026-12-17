@@ -13,6 +13,7 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-agent-preset": "workspace:*",
     "@hua/credentials-keychain": "workspace:^",
     "@hua/db": "workspace:^",
     "@hua/ffmpeg": "workspace:^",
@@ -35,10 +36,12 @@
     "@hua/ui-brand": "workspace:~",
     "@hua/prompt-presets": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/documents": "workspace:~",
     "@hua/knowledge": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
     "@hua/tool-assets": "workspace:~",
     "@hua/tool-generate": "workspace:~",
+    "@hua/tool-documents": "workspace:~",
     "@hua/tool-media": "workspace:~",
     "@hua/flows": "workspace:~",
     "@hua/gen-tasks": "workspace:~",

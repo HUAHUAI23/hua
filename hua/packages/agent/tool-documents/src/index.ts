@@ -1,0 +1,240 @@
+/** 文档工具与编辑器共用 Host 的版本、依据和写入检查。 */
+import type { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import type { InferArgs, InferValue } from '@deepseek-ai/dsh-tools'
+import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { DocumentError, type DocumentId, type DocumentScope } from '@hua/documents'
+import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
+
+export const name = 'hua-tool-documents'
+export const inject = ['huaTools', 'documents']
+
+const scope = {
+  type: 'object', required: true, additionalProperties: false,
+  description: '文档所属项目或独立画布及其 UUIDv7。',
+  properties: {
+    kind: { type: 'string', required: true, enum: ['project', 'canvas'] },
+    id: { type: 'string', required: true },
+  },
+} as const
+const kind = { type: 'string', enum: ['script', 'storyboard', 'text'] } as const
+const documentId = { type: 'string', required: true, description: 'doc_list 返回的文档 ID。' } as const
+const version = { type: 'integer', required: true } as const
+const body = {
+  content: { type: 'string', required: true, description: '新版本的完整正文。' },
+  basisRefs: {
+    type: 'array', description: '实际引用的上游文档及版本。保存时省略沿用原依据，传 [] 清空。',
+    items: { type: 'object', additionalProperties: false, properties: { documentId, version } },
+  },
+} as const
+const offset = { type: 'integer', description: '从 0 开始，续读时使用 nextOffset。' } as const
+const maxRead = 4096
+const maxList = 50
+const listParameters = { scope, kind, offset, limit: { type: 'integer', description: '每页 1–50 条，默认 50。' } } as const
+const readParameters = {
+  documentId, version: { type: 'integer', description: '省略读取最新版，续读应指定首段返回的版本。' },
+  offset, limit: { type: 'integer', description: '每页 1–4096 个 UTF-16 单元，默认 4096。' },
+  range: {
+    type: 'object', additionalProperties: false,
+    description: 'UTF-16 半开区间 [from, to)，最多 4096 个单元，与 offset、limit 互斥。',
+    properties: { from: { type: 'integer', required: true }, to: { type: 'integer', required: true } },
+  },
+} as const
+const createParameters = {
+  scope, kind: { ...kind, required: true }, title: { type: 'string', required: true }, ...body,
+} as const
+const saveParameters = {
+  documentId, expectedVersion: { ...version, description: '上次读取并据以修改的版本号。' }, ...body,
+} as const
+
+function invalid(message: string): never {
+  throw new HarnessError(message, 'HUA_DOC_INVALID_ARGS')
+}
+
+function parseScope(value: InferArgs<typeof listParameters>['scope']): DocumentScope {
+  if (!isUuidV7(value.id)) invalid('请提供项目或独立画布的小写 UUIDv7。')
+  return value.kind === 'project'
+    ? { kind: 'project', id: brandString<ProjectId>(value.id) }
+    : { kind: 'canvas', id: brandString<CanvasId>(value.id) }
+}
+
+function parseId(id: string): DocumentId {
+  if (!isUuidV7(id)) invalid('请用 doc_list 查询有效的文档 ID。')
+  return brandString<DocumentId>(id)
+}
+
+function positive(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0
+}
+
+function authorship({ basisRefs }: InferArgs<typeof body>) {
+  const author = 'agent' as const
+  if (!basisRefs) return { author }
+  return {
+    author,
+    basisRefs: basisRefs.map(ref => {
+      if (!isUuidV7(ref.documentId) || !positive(ref.version)) throw new DocumentError('HUA_DOC_INVALID_BASIS')
+      return { documentId: brandString<DocumentId>(ref.documentId), version: ref.version }
+    }),
+  }
+}
+
+function page(args: { offset?: number; limit?: number }, maximum: number) {
+  const { offset = 0, limit = maximum } = args
+  if (!Number.isSafeInteger(offset) || offset < 0 || !positive(limit) || limit > maximum) {
+    invalid(`offset 必须是非负整数，limit 必须是 1 到 ${maximum} 之间的整数。`)
+  }
+  return { offset, limit }
+}
+
+async function call<T>(parameters: object, args: object, operation: () => T): Promise<T> {
+  if (Object.keys(args).some(key => !Object.hasOwn(parameters, key))) {
+    invalid(`请只提供这些参数：${Object.keys(parameters).join('、')}。`)
+  }
+  try {
+    return await operation()
+  } catch (error) {
+    if (!(error instanceof DocumentError)) throw error
+    const advice = {
+      HUA_DOC_NOT_FOUND: '文档不存在，请用 doc_list 刷新文档 ID。',
+      HUA_DOC_VERSION_NOT_FOUND: '版本不存在，请省略 version 用 doc_read 读取最新版。',
+      HUA_DOC_VERSION_CONFLICT: `文档已更新到第 ${error.currentVersion} 版。请用 doc_read 重读最新版，合并更改后用新的 expectedVersion 保存，勿直接重试。`,
+      HUA_DOC_INVALID_RANGE: '读取区间无效，请检查 UTF-16 起止位置，或用 doc_read 分页读取。',
+      HUA_DOC_INVALID_BASIS: '依据无效，请用 doc_read 确认上游文档 ID 和版本号。',
+      HUA_DOC_STORAGE_FAILED: '无法确认文档状态，请检查本地存储并重新查询文档，勿自动重试写入。',
+    }
+    throw new HarnessError(advice[error.code], error.code)
+  }
+}
+
+const changeSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    documentId, version, action: { type: 'string', required: true, enum: ['created', 'saved'] },
+    basisRefs: { ...body.basisRefs, required: true },
+  },
+} as const
+type Change = InferValue<typeof changeSchema>
+const changeOutput = {
+  schema: changeSchema,
+  render: (_args: object, value: Change) => huaToolText(
+    `已${value.action === 'created' ? '创建' : '保存'}文档 ${value.documentId}，第 ${value.version} 版。`,
+  ),
+  presentationMeta: (_args: object, value: Change) => ({
+    schema: 'hua.document.changed.v1', version: 1, action: value.action, documentId: value.documentId,
+    documentVersion: value.version, basisRefs: value.basisRefs,
+  }),
+}
+
+/**
+ * 在调用方的 preset 作用域注册即时文档工具。
+ * @param ctx - 决定工具可见范围并提供文档服务的上下文。
+ */
+export function apply(ctx: Context): void {
+  const documents = ctx.documents
+  ctx.huaTools.register(defineHuaTool({
+    name: 'doc_list',
+    description: '查找项目或独立画布中的文档。需要作用域 ID，返回标题、ID、类型和当前版本，不含正文。只读免费。',
+    parameters: listParameters,
+    hua: { sideEffect: 'read', kind: 'instant' },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          documents: {
+            type: 'array', required: true,
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                id: { type: 'string', required: true }, title: { type: 'string', required: true },
+                kind: { ...kind, required: true }, currentVersion: version,
+              },
+            },
+          },
+          nextOffset: { type: 'integer' },
+        },
+      },
+      render: (_args, value) => huaToolText(JSON.stringify(value)),
+    },
+    execute: args => call(listParameters, args, () => {
+      const { offset, limit } = page(args, maxList)
+      const views = documents.list(parseScope(args.scope), args.kind ? { kind: args.kind } : undefined)
+      return {
+        documents: views.slice(offset, offset + limit).map(({ id, title, kind, currentVersion }) => ({ id, title, kind, currentVersion })),
+        ...(offset + limit < views.length ? { nextOffset: offset + limit } : {}),
+      }
+    }),
+  }))
+
+  ctx.huaTools.register(defineHuaTool({
+    name: 'doc_read',
+    description: '按文档 ID 分页或按范围读取当前或历史正文，返回版本和上游依据。保存前读完所需版本。只读免费。',
+    parameters: readParameters,
+    hua: { sideEffect: 'read', kind: 'instant', requires: ['document'] },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          documentId, version, currentVersion: version, content: body.content,
+          basisRefs: { ...body.basisRefs, required: true }, nextOffset: { type: 'integer' },
+        },
+      },
+      render: (_args, value) => huaToolText(JSON.stringify(value)),
+    },
+    execute: args => call(readParameters, args, () => {
+      const { range, version } = args
+      if (version !== undefined && !positive(version)) invalid('version 必须是从 1 开始的版本号。')
+      if (range && (args.offset !== undefined || args.limit !== undefined || range.to - range.from > maxRead)) {
+        invalid(`range 最多读取 ${maxRead} 个 UTF-16 单元，请勿与 offset 或 limit 同传。`)
+      }
+      const { offset, limit } = page(args, maxRead)
+      const result = documents.read(parseId(args.documentId), {
+        ...(version === undefined ? {} : { version }), ...(range ? { range } : {}),
+      })
+      const { content } = result
+      if (offset > content.length) throw new DocumentError('HUA_DOC_INVALID_RANGE')
+      let end = range ? content.length : Math.min(offset + limit, content.length)
+      if (end < content.length && /[\uD800-\uDBFF]/u.test(content.charAt(end - 1))) {
+        if (--end === offset) invalid('当前字符需要两个 UTF-16 单元，请增大 limit。')
+      }
+      return {
+        documentId: result.documentId, version: result.version, currentVersion: result.document.currentVersion,
+        basisRefs: result.basisRefs.map(ref => ({ ...ref })), content: content.slice(offset, end),
+        ...(end < content.length ? { nextOffset: end } : {}),
+      }
+    }),
+  }))
+
+  ctx.huaTools.register(defineHuaTool({
+    name: 'doc_create',
+    description: '需要新文档时，提供项目或独立画布、类型、标题和全文，创建第 1 版并返回文档 ID。免费写入草稿。',
+    parameters: createParameters,
+    hua: { sideEffect: 'draft', kind: 'instant', produces: ['document'] },
+    output: changeOutput,
+    execute: args => call(createParameters, args, (): Change => {
+      if (!args.title.trim()) invalid('请提供非空文档标题。')
+      const input = { kind: args.kind, title: args.title, content: args.content, ...authorship(args) }
+      const view = documents.create(parseScope(args.scope), input)
+      return { action: 'created', documentId: view.id, version: view.currentVersion, basisRefs: input.basisRefs ?? [] }
+    }),
+  }))
+
+  ctx.huaTools.register(defineHuaTool({
+    name: 'doc_save',
+    description: '修改已有文档时，用读到的 expectedVersion 和完整正文追加新版本。冲突时重读并合并，切勿覆盖并发修改。免费写入草稿。',
+    parameters: saveParameters,
+    hua: { sideEffect: 'draft', kind: 'instant', requires: ['document'], produces: ['document'] },
+    output: changeOutput,
+    execute: args => call(saveParameters, args, (): Change => {
+      if (!positive(args.expectedVersion)) invalid('请用 doc_read 确认 expectedVersion，版本号从 1 开始。')
+      const result = documents.save(parseId(args.documentId), args.content, {
+        expectedVersion: args.expectedVersion, ...authorship(args),
+      })
+      return {
+        action: 'saved', documentId: result.documentId, version: result.version,
+        basisRefs: result.basisRefs.map(ref => ({ ...ref })),
+      }
+    }),
+  }))
+}
