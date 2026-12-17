@@ -6,3 +6,4 @@
 5. 不做范围外的事，不进入其他槽位，不合并自己的 PR。
 不要在本机跑全仓检查（全仓 build:check、pnpm run lint、pnpm run test、test:coverage）：共享机内存有限、多个会话并发，全仓结果以 PR 的 CI 为准。CI 排队或运行器不足不算阻塞，不加 b0，推送后正常结束会话。
 为验证创建的临时目录（~/pro/hua-mina 下自建目录、/tmp/hua-* 等）在会话结束前删除，不要删除槽位和只读克隆。
+任务涉及 mina 已有的能力（画布、流程、资产、文档、生图生视频、任务、链与提示词、剧本工作台、成片合成）时，先在 reference/mina 中找对应实现（前端多在 apps/web/src/features/，后端多在 apps/api/src/modules/，共享类型在 packages/contracts/），可以直接移植代码与测试，按 hua 的包结构、事件、i18n 与 harness 约定改写；在 PR 中注明移植了哪些文件。
