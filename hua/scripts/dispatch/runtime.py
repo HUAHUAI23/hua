@@ -36,6 +36,10 @@ def slots():
     return result
 
 
+def review_clones():
+    return [s for s in ("P1", "P2", "P3", "P5") if (ROOT / s / "hua/.git").exists()]
+
+
 def idle(slot):
     directory = ROOT / slot / "hua"
     # 手动派活和残留的构建进程没有调度记录，按工作目录判断占用。

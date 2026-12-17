@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from controller import cycle, failed_checks, reconcile, stage
 from policy import new_task, retry
+from runtime import review_clones
 from worker import command
 
 
@@ -18,6 +19,7 @@ class Dispatch(unittest.TestCase):
         self.enterContext(patch("controller.HEALTH", state / "health.json"))
         self.enterContext(patch("controller.slots", return_value={
             f"E{i}": f"E{i}-test" for i in range(1, 5)}))
+        self.clones = self.enterContext(patch("controller.review_clones", return_value=[]))
         self.jobs = self.enterContext(patch("controller.jobs", return_value=[]))
         self.issues = self.enterContext(patch("controller.gh"))
         self.enterContext(patch("controller.recorded_branch", return_value=None))
@@ -33,6 +35,48 @@ class Dispatch(unittest.TestCase):
             cycle()
         self.assertEqual([call.args[0]["reviewer"] for call in self.start.call_args_list],
                          ["E1-test", "E3-test", "E4-test", "E1-test"])
+
+    def queue_reviews(self, count):
+        self.issues.return_value = []
+        for number in range(1, count + 1):
+            issue = dict(number=number, labels=[dict(name="in-review")], body="")
+            self.issues.return_value.append(issue)
+            job = new_task(dict(issue, labels=set()), "E2", "codex", "E1-test")
+            job.update(kind="review", slot="E1", pr=number + 10, pool=None, sid="old-session")
+            self.jobs.return_value.append(job)
+
+    def test_same_reviewer_runs_in_parallel_away_from_busy_slot(self):
+        self.queue_reviews(3)
+        self.idle.side_effect = lambda slot: slot in ("E3", "E4")
+        cycle()
+        self.assertEqual(self.start.call_count, 2)
+        for call, slot in zip(self.start.call_args_list, ("E3", "E4")):
+            job, name = call.args
+            self.assertEqual((name, job["slot"], job["pool"]), ("E1-test", slot, "aiproxy"))
+            self.assertIsNone(job["sid"])
+            prompt = command(dict(job, directory="checkout"))[-1]
+            self.assertIn("/approve E1-test", prompt)
+            self.assertIn(f"engineer-env.sh {slot}", prompt)
+
+    def test_readonly_review_spares_author_slot_and_resumes_only_in_place(self):
+        self.queue_reviews(2)
+        self.clones.return_value = ["P1"]
+        self.idle.side_effect = lambda slot: slot in ("P1", "E2")
+        self.jobs.return_value[0]["slot"] = "P1"
+        cycle()
+        first, second = [call.args[0] for call in self.start.call_args_list]
+        self.assertEqual((first["slot"], first["sid"]), ("P1", "old-session"))
+        prompt = command(dict(first, directory="readonly"))[-1]
+        self.assertIn("只读克隆", prompt)
+        self.assertIn("/changes E1-test", prompt)
+        self.assertNotIn("engineer-env.sh", prompt)
+        self.assertEqual((second["slot"], second["sid"]), ("E2", None))
+
+    def test_review_clones_exclude_management_and_missing_directories(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, patch("runtime.ROOT", Path(temp)):
+            for slot in ("P1", "P3", "P4", "P5"):
+                (Path(temp) / slot / "hua/.git").mkdir(parents=True)
+            self.assertEqual(review_clones(), ["P1", "P3", "P5"])
 
 
 class FailedChecks(unittest.TestCase):

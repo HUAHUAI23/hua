@@ -13,7 +13,7 @@ from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
                     next_reviewer, next_stage, priority, ready, retry)
 from rebase import behind_main, compare_main, needs_rebase
-from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
+from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, review_clones, slots, start, store
 
 HEALTH = STATE / "health.json"
 PR_FIELDS = ("number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup,"
@@ -179,7 +179,7 @@ def stage(job, issue, pr):
         set_label(issue, "in-review")
     else:
         previous = job.get("rebase_head") if job["kind"] == "fix" else None
-        next_stage(job, "review", job["reviewer"].split("-")[0], rebase_head=previous)
+        next_stage(job, "review", None, rebase_head=previous)
         set_label(issue, "in-review")
 
 
@@ -329,30 +329,45 @@ def cycle(only=None):
                 save(HEALTH, health)
             return pool
 
-    def launch(job, pool):
-        slot = job["slot"]
-        free.remove(slot)
+    readonly = [s for s in review_clones() if s not in busy and idle(s)]
+
+    def launch(job, pool, slot):
+        available = readonly if slot in readonly else free
+        available.remove(slot)
         if not idle(slot):
             print(f"{slot} 已被占用，推迟 #{job['number']}")
             return
-        job.update(pool=pool)
-        if job["kind"] != "review":
+        review = job["kind"] == "review"
+        if job["slot"] != slot:
+            job["sid"] = None
+        job.update(pool=pool, slot=slot)
+        if not review:
             job["original"] = pool
         config[pool] -= 1
-        set_label(issues[job["number"]], "in-review" if job["kind"] == "review" else "in-progress")
-        start(job, roster[slot])
+        set_label(issues[job["number"]], "in-review" if review else "in-progress")
+        start(job, job["reviewer"] if review else roster[slot])
 
-    for job in tasks:
-        if job["number"] not in issues or job["state"] != "queued" or job["slot"] not in free or job.get("after", 0) > now:
+    # 先给必须回原槽位的续做和修复分配目录，再派可移动的审查。
+    for job in sorted(tasks, key=lambda j: j["kind"] == "review"):
+        if job["number"] not in issues or job["state"] != "queued" or job.get("after", 0) > now:
             continue
         review = job["kind"] == "review"
-        if not review and job["reviewer"].startswith(job["slot"] + "-"):
+        slot = job["slot"]
+        if review:
+            candidates = readonly + sorted(free, key=lambda s: s == job["author"])
+            if not candidates:
+                continue
+            if not job.get("sid") or slot not in candidates:
+                slot = candidates[0]
+        elif slot not in free:
+            continue
+        elif job["reviewer"].startswith(slot + "-"):
             if len(roster) < 2:
                 continue
-            job["reviewer"] = next(name for s, name in roster.items() if s != job["slot"])
+            job["reviewer"] = next(name for s, name in roster.items() if s != slot)
         pool = choose(job["pool"], review, job["original"] if review else None)
         if pool:
-            launch(job, pool)
+            launch(job, pool, slot)
     known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}
     for issue in sorted(issues.values(), key=priority):
         if not free or len(roster) < 2:
@@ -374,7 +389,7 @@ def cycle(only=None):
                 job["branch"] = branch
             store(job)
             save(cursor, reviewer)
-            launch(job, pool)
+            launch(job, pool, slot)
 
 
 def maintenance(only=None):
