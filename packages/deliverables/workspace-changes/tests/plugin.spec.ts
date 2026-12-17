@@ -63,8 +63,8 @@ class FastSubprocessRuntime extends SubprocessRuntime {
       stdio: [spec.stdio.stdin === 'ignore' ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
     const chunks = { stdout: [] as Buffer[], stderr: [] as Buffer[] }
-    child.stdout?.on('data', chunk => chunks.stdout.push(Buffer.from(chunk)))
-    child.stderr?.on('data', chunk => chunks.stderr.push(Buffer.from(chunk)))
+    child.stdout?.on('data', (chunk: Buffer | string) => chunks.stdout.push(Buffer.from(chunk)))
+    child.stderr?.on('data', (chunk: Buffer | string) => chunks.stderr.push(Buffer.from(chunk)))
     if (typeof spec.stdio.stdin === 'object') child.stdin?.end(spec.stdio.stdin.data)
     const reader = (stream: 'stdout' | 'stderr'): SubprocessOutputReader => ({
       readFrom: (fromByte) => {
@@ -74,7 +74,7 @@ class FastSubprocessRuntime extends SubprocessRuntime {
     })
     const done = new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
       child.once('error', reject)
-      child.once('close', (exitCode, signal) => resolve({ exitCode, signal }))
+      child.once('close', (exitCode, signal) => { resolve({ exitCode, signal }) })
     })
     const abort = (): void => { child.kill('SIGTERM') }
     spec.signal?.addEventListener('abort', abort, { once: true })
@@ -206,9 +206,9 @@ describe('workspace-changes in a repository', () => {
     expect(await ctx.workspaceChanges.diff(brandString<SessionId>('elsewhere'), seq, 0, signal)).toBeUndefined()
     // A caller's abort fails the read while the Session lives; disposal under a running read answers undefined.
     const aborted = AbortSignal.abort()
-    await expect(ctx.workspaceChanges.diff(session.id, seq, 1, aborted)).rejects.toThrow()
+    await expect(ctx.workspaceChanges.diff(session.id, seq, 0, aborted)).rejects.toThrow()
     await expect(ctx.workspaceChanges.diff(session.id, seq, 1, aborted)).rejects.toThrow('aborted')
-    const pending = ctx.workspaceChanges.diff(session.id, seq, 0, signal)
+    const pending = ctx.workspaceChanges.diff(session.id, seq, 1, signal)
     ctx.emit('session/disposed', session)
     expect(await pending).toBeUndefined()
     expect(await diff(0)).toBeUndefined()
