@@ -11,7 +11,7 @@ import type { CanvasService } from '@hua/canvas'
 import { GenTaskIdSchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
-import type { GenTask, GenTasks } from '@hua/gen-tasks'
+import { taskApprovalDigest, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId } from '@hua/ids'
@@ -114,6 +114,7 @@ describe('generate_image', () => {
     expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ callId }), estimate)
     expect(approve).toHaveBeenCalledBefore(create)
     expect(create).toHaveBeenCalledExactlyOnceWith({
+      approvalDigest: taskApprovalDigest(draft, ctx.generation.validate(draft), estimate, 'byok'),
       draft, idempotencyKey: `${ctx.flows.nodeState(canvasId, nodeId)?.runId}:${nodeId}`, source: 'byok',
       origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'agent', sessionId, callId } },
     })
@@ -194,6 +195,18 @@ describe('generate_image', () => {
       expect(attachJob).not.toHaveBeenCalled()
     },
   )
+
+  it('blocks a source switch in the flow after the tool has already rechecked approval', async () => {
+    const { ctx, invoke, resolveSource, create, attachJob } = await setup()
+    vi.spyOn(ctx.genTasks, 'list').mockImplementationOnce(() => {
+      resolveSource.mockReturnValue('cloud')
+      return []
+    })
+    expect(await invoke()).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+    expect(ctx.flows.nodeState(canvasId, nodeId)).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+    expect(attachJob).not.toHaveBeenCalled()
+  })
 
   it('reuses the task for a repeated Agent call without another billable run', async () => {
     const { ctx, invoke, create } = await setup()

@@ -17,16 +17,11 @@ class DirectorPreset extends AgentPreset {}
 type Plugins = PresetDefinition['plugins']
 interface Options {
   locale: keyof typeof copy
-  sessionBudget: { USD: number; CNY: number }
   plugins: Plugins
 }
 
 export const Config = Schema.object({
   locale: Schema.union(['zh', 'en']).default('zh'),
-  sessionBudget: Schema.object({
-    USD: Schema.number().min(0).required(),
-    CNY: Schema.number().min(0).required(),
-  }).required(),
   plugins: Schema.array(Schema.any()).required(),
 })
 
