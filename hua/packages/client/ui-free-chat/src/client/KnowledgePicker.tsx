@@ -1,6 +1,6 @@
 /** Knowledge base picker and quick text import popover for the free-chat composer toolbar. */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { Collection, CollectionId, ImportRequest, ImportResult } from '@hua/knowledge/types'
 import {
   errorMessage,
@@ -110,10 +110,14 @@ export function KnowledgePopoverContent({
   useEffect(() => {
     if (activeCollectionId) {
       setTargetCollectionId(activeCollectionId)
-    } else if (!targetCollectionId && collections[0]) {
+    }
+  }, [activeCollectionId])
+
+  useEffect(() => {
+    if (!targetCollectionId && collections[0]) {
       setTargetCollectionId(collections[0].id)
     }
-  }, [activeCollectionId, collections, targetCollectionId])
+  }, [collections, targetCollectionId])
 
   const filtered = useMemo(() => filterCollections(collections, search), [collections, search])
 
@@ -128,7 +132,7 @@ export function KnowledgePopoverContent({
     }
   }
 
-  const handleCreate = async (event: FormEvent) => {
+  const handleCreate = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     const validationKey = validateCollectionName(newName)
     if (validationKey) {
@@ -150,7 +154,7 @@ export function KnowledgePopoverContent({
     }
   }
 
-  const handleImport = async (event: FormEvent) => {
+  const handleImport = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!targetCollectionId) {
       setActionError(t('knowledgeImportNeedCollection'))
@@ -225,7 +229,7 @@ export function KnowledgePopoverContent({
                 id={colSelectId}
                 className={styles.select}
                 value={targetCollectionId}
-                onChange={event => setTargetCollectionId(event.target.value as CollectionId)}
+                onChange={event => { setTargetCollectionId(event.target.value as CollectionId) }}
                 disabled={importing}
               >
                 {collections.map(col => (
@@ -242,7 +246,7 @@ export function KnowledgePopoverContent({
               type="button"
               className={`${styles.segmentButton} ${importKind === 'text' ? styles.segmentButtonActive : ''}`}
               aria-pressed={importKind === 'text'}
-              onClick={() => setImportKind('text')}
+              onClick={() => { setImportKind('text') }}
               disabled={importing}
             >
               {t('knowledgeImportKindText')}
@@ -251,7 +255,7 @@ export function KnowledgePopoverContent({
               type="button"
               className={`${styles.segmentButton} ${importKind === 'file' ? styles.segmentButtonActive : ''}`}
               aria-pressed={importKind === 'file'}
-              onClick={() => setImportKind('file')}
+              onClick={() => { setImportKind('file') }}
               disabled={importing}
             >
               {t('knowledgeImportKindFile')}
@@ -267,7 +271,7 @@ export function KnowledgePopoverContent({
               type="text"
               className={styles.input}
               value={importName}
-              onChange={event => setImportName(event.target.value)}
+              onChange={event => { setImportName(event.target.value) }}
               placeholder={t('knowledgeImportNamePlaceholder')}
               disabled={importing}
             />
@@ -281,7 +285,7 @@ export function KnowledgePopoverContent({
               id={bodyInputId}
               className={styles.textarea}
               value={importBody}
-              onChange={event => setImportBody(event.target.value)}
+              onChange={event => { setImportBody(event.target.value) }}
               placeholder={t('knowledgeImportBodyPlaceholder')}
               disabled={importing}
             />
@@ -352,7 +356,7 @@ export function KnowledgePopoverContent({
                 aria-label={t('knowledgeSearchPlaceholder')}
                 placeholder={t('knowledgeSearchPlaceholder')}
                 value={search}
-                onChange={event => setSearch(event.target.value)}
+                onChange={event => { setSearch(event.target.value) }}
               />
             </div>
           ) : null}
@@ -424,7 +428,7 @@ export function KnowledgePopoverContent({
               aria-label={t('knowledgeCreatePlaceholder')}
               placeholder={t('knowledgeCreatePlaceholder')}
               value={newName}
-              onChange={event => setNewName(event.target.value)}
+              onChange={event => { setNewName(event.target.value) }}
               disabled={creating}
             />
             <button type="submit" className={styles.primaryButton} disabled={creating}>
@@ -471,7 +475,7 @@ export function KnowledgePicker(props: KnowledgePickerProps) {
         aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={props.open}
-        onClick={() => onOpenChange(!props.open)}
+        onClick={() => { onOpenChange(!props.open) }}
       >
         <span className={styles.triggerIcon}><BookIcon /></span>
         <span className={styles.triggerLabel}>{active ? active.name : props.t('knowledgeButton')}</span>

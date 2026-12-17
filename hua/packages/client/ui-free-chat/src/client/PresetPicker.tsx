@@ -1,6 +1,6 @@
 /** Prompt preset quick panel and variable fill-in popover for the free-chat composer toolbar. */
 
-import { useCallback, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { PresetSelection } from '@hua/free-chat/types'
 import type { PromptPreset, PromptPresetId } from '@hua/prompt-presets/types'
 import { buildPresetVariableValues, errorMessage, groupPresetsByCategory } from './domain.ts'
@@ -117,7 +117,7 @@ export function PresetPopoverContent({
     setVariableDraft(buildPresetVariableValues(item.variables, {}))
   }
 
-  const handleSubmitVariables = (event: FormEvent) => {
+  const handleSubmitVariables = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!pendingPreset) return
     const values = buildPresetVariableValues(pendingPreset.variables, variableDraft)
@@ -157,7 +157,7 @@ export function PresetPopoverContent({
                   type="text"
                   className={styles.input}
                   value={variableDraft[varName] ?? ''}
-                  onChange={event => setVariableDraft(prev => ({ ...prev, [varName]: event.target.value }))}
+                  onChange={event => { setVariableDraft(prev => ({ ...prev, [varName]: event.target.value })) }}
                   placeholder={t('presetVariablesPlaceholder', { name: varName })}
                   disabled={applying}
                 />
@@ -211,7 +211,7 @@ export function PresetPopoverContent({
                 aria-label={t('presetSearchPlaceholder')}
                 placeholder={t('presetSearchPlaceholder')}
                 value={search}
-                onChange={event => setSearch(event.target.value)}
+                onChange={event => { setSearch(event.target.value) }}
               />
             </div>
           ) : null}
@@ -261,7 +261,7 @@ export function PresetPopoverContent({
                         aria-selected={selected}
                         className={`${styles.option} ${selected ? styles.optionSelected : ''}`}
                         disabled={busy || applying}
-                        onClick={() => handlePickPreset(item)}
+                        onClick={() => { handlePickPreset(item) }}
                       >
                         <span className={styles.optionCheck}>
                           {selected ? <CheckIcon /> : null}
@@ -329,7 +329,7 @@ export function PresetPicker(props: PresetPickerProps) {
         aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={props.open}
-        onClick={() => onOpenChange(!props.open)}
+        onClick={() => { onOpenChange(!props.open) }}
       >
         <span className={styles.triggerIcon}><SparkleIcon /></span>
         <span className={styles.triggerLabel}>{active ? active.name : props.t('presetButton')}</span>

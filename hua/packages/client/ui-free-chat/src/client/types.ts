@@ -20,23 +20,23 @@ export type FreeChatTranslator = (
 /** Async Host service bridge consumed by free-chat toolbar and modal components. */
 export interface FreeChatToolbarActions {
   /** Read the current session's knowledge base and prompt preset binding. */
-  getBinding(sessionId: SessionId): Promise<FreeChatBinding>
+  readonly getBinding: (sessionId: SessionId) => Promise<FreeChatBinding>
   /** Bind or clear the active knowledge collection for a session. */
-  setCollection(sessionId: SessionId, collectionId: CollectionId | null): Promise<FreeChatBinding>
+  readonly setCollection: (sessionId: SessionId, collectionId: CollectionId | null) => Promise<FreeChatBinding>
   /** Apply or clear a prompt preset for a session. */
-  setPreset(sessionId: SessionId, selection: PresetSelection | null): Promise<FreeChatBinding>
+  readonly setPreset: (sessionId: SessionId, selection: PresetSelection | null) => Promise<FreeChatBinding>
   /** List all active local knowledge collections. */
-  listCollections(): Promise<readonly Collection[]>
+  readonly listCollections: () => Promise<readonly Collection[]>
   /** Create (or return existing) local knowledge collection by name. */
-  createCollection(name: string): Promise<Collection>
+  readonly createCollection: (name: string) => Promise<Collection>
   /** Import one plain-text or Markdown entry into a collection. */
-  importEntry(request: ImportRequest): Promise<ImportResult>
+  readonly importEntry: (request: ImportRequest) => Promise<ImportResult>
   /** List all built-in and custom prompt presets. */
-  listPresets(): Promise<readonly PromptPreset[]>
+  readonly listPresets: () => Promise<readonly PromptPreset[]>
   /** Create a new custom prompt preset. */
-  createPreset(input: PromptPresetInput): Promise<PromptPreset>
+  readonly createPreset: (input: PromptPresetInput) => Promise<PromptPreset>
   /** Update an existing custom prompt preset. */
-  updatePreset(id: PromptPresetId, patch: PromptPresetPatch): Promise<PromptPreset>
+  readonly updatePreset: (id: PromptPresetId, patch: PromptPresetPatch) => Promise<PromptPreset>
   /** Delete an existing custom prompt preset. */
-  deletePreset(id: PromptPresetId): Promise<void>
+  readonly deletePreset: (id: PromptPresetId) => Promise<void>
 }

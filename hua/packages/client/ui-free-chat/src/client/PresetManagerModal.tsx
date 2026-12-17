@@ -1,6 +1,6 @@
 /** Portal modal for viewing built-in presets and creating, editing, or deleting custom presets. */
 
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useState, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type {
   PromptPreset,
@@ -63,7 +63,7 @@ export function PresetManagerModal({
       }
     }
     document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    return () => { document.removeEventListener('keydown', onKeyDown) }
   }, [open, onClose])
 
   const builtins = useMemo(() => presets.filter(item => item.builtin), [presets])
@@ -99,7 +99,7 @@ export function PresetManagerModal({
     })
   }
 
-  const handleSave = async (event: FormEvent) => {
+  const handleSave = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (editor.kind === 'closed') return
     const payload: PromptPresetInput = {
@@ -167,7 +167,7 @@ export function PresetManagerModal({
             <button
               type="button"
               className={styles.primaryButton}
-              onClick={() => openCreateForm()}
+              onClick={() => { openCreateForm() }}
               disabled={saving}
             >
               {t('managerNewButton')}
@@ -204,7 +204,7 @@ export function PresetManagerModal({
                     type="text"
                     className={styles.input}
                     value={editor.name}
-                    onChange={event => setEditor(prev => (prev.kind === 'closed' ? prev : { ...prev, name: event.target.value }))}
+                    onChange={event => { setEditor(prev => (prev.kind === 'closed' ? prev : { ...prev, name: event.target.value })) }}
                     placeholder={t('managerNamePlaceholder')}
                     disabled={saving}
                   />
@@ -219,7 +219,7 @@ export function PresetManagerModal({
                     type="text"
                     className={styles.input}
                     value={editor.category}
-                    onChange={event => setEditor(prev => (prev.kind === 'closed' ? prev : { ...prev, category: event.target.value }))}
+                    onChange={event => { setEditor(prev => (prev.kind === 'closed' ? prev : { ...prev, category: event.target.value })) }}
                     placeholder={t('managerCategoryPlaceholder')}
                     disabled={saving}
                   />
@@ -234,7 +234,7 @@ export function PresetManagerModal({
                   id={templateId}
                   className={styles.textarea}
                   value={editor.template}
-                  onChange={event => setEditor(prev => (prev.kind === 'closed' ? prev : { ...prev, template: event.target.value }))}
+                  onChange={event => { setEditor(prev => (prev.kind === 'closed' ? prev : { ...prev, template: event.target.value })) }}
                   placeholder={t('managerTemplatePlaceholder')}
                   disabled={saving}
                 />
@@ -308,7 +308,7 @@ export function PresetManagerModal({
                             type="button"
                             className={styles.secondaryButton}
                             disabled={saving}
-                            onClick={() => setConfirmDeleteId(null)}
+                            onClick={() => { setConfirmDeleteId(null) }}
                           >
                             {t('managerDeleteCancel')}
                           </button>
@@ -319,7 +319,7 @@ export function PresetManagerModal({
                             type="button"
                             className={styles.secondaryButton}
                             disabled={saving}
-                            onClick={() => openEditForm(item)}
+                            onClick={() => { openEditForm(item) }}
                           >
                             {t('managerEditAction')}
                           </button>
@@ -327,7 +327,7 @@ export function PresetManagerModal({
                             type="button"
                             className={styles.dangerButton}
                             disabled={saving}
-                            onClick={() => setConfirmDeleteId(item.id)}
+                            onClick={() => { setConfirmDeleteId(item.id) }}
                           >
                             {t('managerDeleteAction')}
                           </button>
@@ -356,11 +356,13 @@ export function PresetManagerModal({
                       type="button"
                       className={styles.secondaryButton}
                       disabled={saving}
-                      onClick={() => openCreateForm({
-                        name: `${item.name}${t('managerDuplicateSuffix')}`,
-                        category: item.category,
-                        template: item.template,
-                      })}
+                      onClick={() => {
+                        openCreateForm({
+                          name: `${item.name}${t('managerDuplicateSuffix')}`,
+                          category: item.category,
+                          template: item.template,
+                        })
+                      }}
                     >
                       {t('managerDuplicateAction')}
                     </button>
