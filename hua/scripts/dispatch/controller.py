@@ -13,7 +13,7 @@ from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
                     next_reviewer, next_stage, priority, ready, retry)
 from rebase import behind_main, compare_main, needs_rebase
-from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, review_clones, slots, start, store
+from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
 HEALTH = STATE / "health.json"
 PR_FIELDS = ("number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup,"
@@ -329,11 +329,8 @@ def cycle(only=None):
                 save(HEALTH, health)
             return pool
 
-    readonly = [s for s in review_clones() if s not in busy and idle(s, alert)]
-
     def launch(job, pool, slot):
-        available = readonly if slot in readonly else free
-        available.remove(slot)
+        free.remove(slot)
         if not idle(slot, alert):
             print(f"{slot} 已被占用，推迟 #{job['number']}")
             return
@@ -348,17 +345,15 @@ def cycle(only=None):
         start(job, job["reviewer"] if review else roster[slot])
 
     # 先给必须回原槽位的续做和修复分配目录，再派可移动的审查。
-    for job in sorted(tasks, key=lambda j: j["kind"] == "review"):
-        if job["number"] not in issues or job["state"] != "queued" or job.get("after", 0) > now:
-            continue
+    queued = (j for j in tasks if j["number"] in issues and j["state"] == "queued" and j.get("after", 0) <= now)
+    for job in sorted(queued, key=lambda j: j["kind"] == "review"):
         review = job["kind"] == "review"
         slot = job["slot"]
         if review:
-            candidates = readonly + sorted(free, key=lambda s: s == job["author"])
-            if not candidates:
+            if not free:
                 continue
-            if not job.get("sid") or slot not in candidates:
-                slot = candidates[0]
+            if not job.get("sid") or slot not in free:
+                slot = next((s for s in free if s != job["author"]), free[0])
         elif slot not in free:
             continue
         elif job["reviewer"].startswith(slot + "-"):

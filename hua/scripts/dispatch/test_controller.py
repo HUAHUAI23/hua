@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 from controller import cycle, failed_checks, reconcile, stage
 from policy import new_task, retry
-from runtime import review_clones
 from worker import command
 
 
@@ -19,7 +18,8 @@ class Dispatch(unittest.TestCase):
         self.enterContext(patch("controller.HEALTH", state / "health.json"))
         self.enterContext(patch("controller.slots", return_value={
             f"E{i}": f"E{i}-test" for i in range(1, 5)}))
-        self.clones = self.enterContext(patch("controller.review_clones", return_value=[]))
+        self.root = state
+        self.enterContext(patch("runtime.ROOT", state))
         self.jobs = self.enterContext(patch("controller.jobs", return_value=[]))
         self.issues = self.enterContext(patch("controller.gh"))
         self.enterContext(patch("controller.recorded_branch", return_value=None))
@@ -37,10 +37,11 @@ class Dispatch(unittest.TestCase):
                          ["E1-test", "E3-test", "E4-test", "E1-test"])
 
     def queue_reviews(self, count):
-        self.issues.return_value = []
+        issues = []
+        self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
         for number in range(1, count + 1):
             issue = dict(number=number, labels=[dict(name="in-review")], body="")
-            self.issues.return_value.append(issue)
+            issues.append(issue)
             job = new_task(dict(issue, labels=set()), "E2", "codex", "E1-test")
             job.update(kind="review", slot="E1", pr=number + 10, pool=None, sid="old-session")
             self.jobs.return_value.append(job)
@@ -58,34 +59,46 @@ class Dispatch(unittest.TestCase):
             self.assertIn("/approve E1-test", prompt)
             self.assertIn(f"engineer-env.sh {slot}", prompt)
 
-    def test_readonly_review_spares_author_slot_and_resumes_only_in_place(self):
+    def test_review_resumes_in_same_engineering_slot(self):
         self.queue_reviews(2)
-        self.clones.return_value = ["P1"]
-        self.idle.side_effect = lambda slot, alert: slot in ("P1", "E2")
-        self.jobs.return_value[0]["slot"] = "P1"
+        self.idle.side_effect = lambda slot, alert: slot in ("E2", "E4")
+        self.jobs.return_value[0]["slot"] = "E4"
         cycle()
         first, second = [call.args[0] for call in self.start.call_args_list]
-        self.assertEqual((first["slot"], first["sid"]), ("P1", "old-session"))
-        prompt = command(dict(first, directory="readonly"))[-1]
-        self.assertIn("只读克隆", prompt)
+        self.assertEqual((first["slot"], first["sid"]), ("E4", "old-session"))
+        prompt = command(dict(first, directory="checkout"))[-1]
         self.assertIn("/changes E1-test", prompt)
-        self.assertNotIn("engineer-env.sh", prompt)
+        self.assertIn("engineer-env.sh E4", prompt)
         self.assertEqual((second["slot"], second["sid"]), ("E2", None))
 
-    def test_review_clones_exclude_management_and_missing_directories(self):
-        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, patch("runtime.ROOT", Path(temp)):
-            for slot in ("P1", "P3", "P4", "P5"):
-                (Path(temp) / slot / "hua/.git").mkdir(parents=True)
-            self.assertEqual(review_clones(), ["P1", "P3", "P5"])
+    def test_review_waits_for_engineering_slot_and_drops_clone_session(self):
+        self.queue_reviews(1)
+        job = self.jobs.return_value[0]
+        job["slot"] = "P1"
+        for slot in ("P1", "P2", "P3", "P4", "P5"):
+            (self.root / slot / "hua/.git").mkdir(parents=True)
+        self.idle.side_effect = lambda slot, alert: slot.startswith("P")
+        cycle()
+        self.start.assert_not_called()
+        self.idle.side_effect = lambda slot, alert: slot == "E3"
+        cycle()
+        self.start.assert_called_once_with(job, "E1-test")
+        self.assertEqual((job["slot"], job["sid"]), ("E3", None))
+
+    def test_worker_rejects_old_clone_review_before_launch(self):
+        self.queue_reviews(1)
+        for pool in ("codex", "aiproxy", "agy"):
+            job = dict(self.jobs.return_value[0], slot="P1", pool=pool, directory="clone")
+            with self.subTest(pool=pool), self.assertRaises(PermissionError):
+                command(job)
 
     def test_running_and_manual_slots_skip_untracked_process_scan(self):
         self.queue_reviews(2)
         self.jobs.return_value[0].update(slot="E3", state="running", pool="aiproxy")
-        self.jobs.return_value[1].update(slot="P1", state="manual")
-        self.clones.return_value = ["P1", "P5"]
+        self.jobs.return_value[1].update(slot="E4", state="manual")
         with patch("controller.reconcile"):
             cycle()
-        self.assertEqual([call.args[0] for call in self.idle.call_args_list], ["E1", "E2", "E4", "P5"])
+        self.assertEqual([call.args[0] for call in self.idle.call_args_list], ["E1", "E2"])
 
 
 class FailedChecks(unittest.TestCase):
@@ -168,7 +181,7 @@ class FixSlot(unittest.TestCase):
                                  dict(createdAt="03:07", body="/changes E4-other")])
         self.finish_fix()
         self.assertEqual((self.job["state"], self.job["kind"], self.job["slot"]),
-                         ("queued", "review", "E3"))
+                         ("queued", "review", None))
 
     def test_fix_needs_commit_after_latest_return_including_b0(self):
         stage(self.job, self.issue, self.pr)

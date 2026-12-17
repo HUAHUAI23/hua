@@ -38,10 +38,6 @@ def slots():
     return result
 
 
-def review_clones():
-    return [s for s in ("P1", "P2", "P3", "P5") if (ROOT / s / "hua/.git").exists()]
-
-
 def idle(slot, alert):
     """仅检查没有运行中或人工接管任务的目录，保留所有占用进程。"""
     directory = ROOT / slot / "hua"

@@ -14,17 +14,12 @@ from common import HERE, TASKS, read, save
 def command(job):
     pool, effort, sid = job["pool"], job["effort"], job.get("sid")
     kind = "resume" if sid and job["kind"] != "review" else job["kind"]
-    if not sid and job.get("rebase_head"):
+    if kind != "resume" and job.get("rebase_head"):
         kind = "confirm" if kind == "review" else "rebase"
     template = (HERE / "prompts" / f"{kind}.txt").read_text()
-    workspace = ""
-    if kind == "review":
-        if job["slot"].startswith("P"):
-            workspace = "这是只读克隆。用 gh pr diff 和 gh api 查看差异与对应版本文件，禁止写入、检出、构建或测试。"
-        else:
-            workspace = ("确认工作树干净，必要时以 detached HEAD 检出并跑相关测试。"
-                         f"构建、测试和 dsh 命令均以 source hua/scripts/engineer-env.sh {job['slot']} >/dev/null && 开头。")
-    prompt = template.format(workspace=workspace, **job)
+    if job["kind"] == "review" and not job["slot"].startswith("E"):
+        raise PermissionError(f"禁止在 {job['slot']} 启动审查")
+    prompt = template.format(**job)
     if kind != "resume" and job.get("reason"):
         prompt += "\n" + job["reason"]
     if pool == "agy":
