@@ -44,6 +44,7 @@
     },
     { "path": "packages/canvas/flows" },
     { "path": "packages/content/documents" },
+    { "path": "packages/content/prompt-packs" },
     { "path": "packages/content/story-assets" },
     {
       "path": "packages/agent/facts/tsconfig.host.json"
