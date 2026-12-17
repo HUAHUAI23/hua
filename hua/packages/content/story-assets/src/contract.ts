@@ -154,12 +154,30 @@ export interface StoryAssets {
    */
   upsert(scope: AssetScope, input: AssetInput, origin: TaskInitiator): AssetView
   /**
+   * @param id - asset whose live rows should be removed.
+   * @returns Nothing after the asset and its children are soft-deleted.
+   * @throws AssetError with HUA_ASSET_NOT_FOUND for an absent asset.
+   */
+  delete(id: AssetId): void
+  /**
+   * @param id - non-default variant to soft-delete with its images.
+   * @returns Nothing after the variant and its media references are removed.
+   * @throws AssetError with HUA_ASSET_VARIANT_NOT_FOUND for an absent variant.
+   */
+  deleteVariant(id: VariantId): void
+  /**
    * @param variantId - target state.
    * @param mediaId - image from the media store.
    * @param opts - caption for a new image and optional primary selection.
    * @returns The new or existing binding for the same variant and media.
    */
   addImage(variantId: VariantId, mediaId: MediaObjectId, opts?: AddImageOptions): AssetImage
+  /**
+   * @param imageId - image binding to soft-delete.
+   * @returns Nothing after its media reference is removed.
+   * @throws AssetError with HUA_ASSET_NOT_FOUND for an absent image.
+   */
+  removeImage(imageId: AssetImageId): void
   /**
    * @param scope - scope visible to the model.
    * @param opts - optional category and image selection.

@@ -61,6 +61,13 @@ function summary({ variants: _variants, images: _images, ...view }: AssetDetail)
  */
 export function createFakeStoryAssets(): StoryAssets {
   const records = new Map<AssetId, AssetDetail>()
+  const reserved = new Map<string, Set<string>>()
+  function keys(scope: AssetScope): Set<string> {
+    const scopeKey = `${scope.kind}:${scope.id}`
+    let result = reserved.get(scopeKey)
+    if (!result) reserved.set(scopeKey, result = new Set())
+    return result
+  }
   function select(scope: AssetScope, filter?: AssetFilter) {
     return [...records.values()].filter(asset =>
       asset.scope.kind === scope.kind && asset.scope.id === scope.id &&
@@ -90,15 +97,32 @@ export function createFakeStoryAssets(): StoryAssets {
       }
       const view: AssetView = {
         id: prior?.id ?? newAssetId(), scope: { ...scope }, name, type: input.type, origin: { ...origin },
-        refKey: prior?.refKey ?? allocateKey(prefixes[input.type], segment(name), new Set(scoped.map(asset => asset.refKey))),
+        refKey: prior?.refKey ?? allocateKey(prefixes[input.type], segment(name), keys(scope)),
         defaultVariantId: prior?.defaultVariantId ?? newVariantId(),
         description: input.description === undefined ? prior?.description ?? null : input.description,
         voiceMediaId: input.voiceMediaId === undefined ? prior?.voiceMediaId ?? null : input.voiceMediaId,
       }
-      const taken = new Set(scoped.flatMap(asset => asset.variants.map(variant => variant.refKey)))
+      const taken = keys(scope)
       const variants = mergeVariants(view, prior?.variants ?? [], input.variants ?? [], taken)
+      for (const variant of variants) taken.add(variant.refKey)
       records.set(view.id, { ...view, variants, images: prior?.images ?? [] })
       return structuredClone(view)
+    },
+    delete(id) {
+      if (!records.delete(id)) throw new AssetError('HUA_ASSET_NOT_FOUND')
+    },
+    deleteVariant(id) {
+      const asset = [...records.values()].find(record => record.variants.some(variant => variant.id === id))
+      const variant = asset?.variants.find(item => item.id === id)
+      if (!asset || !variant) throw new AssetError('HUA_ASSET_VARIANT_NOT_FOUND')
+      if (variant.stateKey === 'base' || asset.variants.some(item => item.inheritsFromVariantId === id)) {
+        throw new AssetError('HUA_ASSET_CONFLICT')
+      }
+      records.set(asset.id, {
+        ...asset,
+        variants: asset.variants.filter(item => item.id !== id),
+        images: asset.images.filter(image => image.variantId !== id),
+      })
     },
     addImage(variantId, mediaId, opts = {}) {
       const asset = [...records.values()].find(record => record.variants.some(variant => variant.id === variantId))
@@ -110,7 +134,7 @@ export function createFakeStoryAssets(): StoryAssets {
       const isPrimary = opts.isPrimary === true || !asset.images.some(image => image.variantId === variantId)
       const image: AssetImage = existing ? { ...existing, isPrimary } : {
         id: newAssetImageId(), assetId: asset.id, variantId, mediaId, isPrimary, caption: opts.caption ?? null,
-        refKey: allocateKey('img', '', new Set(select(asset.scope).flatMap(row => row.images.map(item => item.refKey)))),
+        refKey: allocateKey('img', '', keys(asset.scope)),
       }
       const images = asset.images.map(item => {
         if (item.id === image.id) return image
@@ -119,6 +143,11 @@ export function createFakeStoryAssets(): StoryAssets {
       if (!existing) images.push(image)
       records.set(asset.id, { ...asset, images })
       return { ...image }
+    },
+    removeImage(imageId) {
+      const asset = [...records.values()].find(record => record.images.some(image => image.id === imageId))
+      if (!asset) throw new AssetError('HUA_ASSET_NOT_FOUND')
+      records.set(asset.id, { ...asset, images: asset.images.filter(image => image.id !== imageId) })
     },
     manifest(scope, opts) {
       return buildAssetManifest(select(scope, opts), opts?.includeImages)
