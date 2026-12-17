@@ -5,8 +5,9 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { expect, it, vi } from 'vitest'
+import { Playback, replay } from '../../../../evals/run.ts'
 import { definition, directorDefinition, directorId, directorPersona, directorPersonaVersion, persona, personaVersion, presetId } from '../src/index.ts'
-import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
+import { generalConfig, host, registry, registryConfig, route, standardConfig } from './host.ts'
 
 it('keeps the versioned identity static and inherits installed general tools', () => {
   expect(generalConfig).not.toHaveProperty('sessionBudget')
@@ -116,6 +117,52 @@ it('loads only versioned director guides and stops when the skill tool is restri
   await expect(ctx.skills.get('director-board', { scope: director })).resolves.toMatchObject({
     metadata: { version: 'director-board/v1' },
   })
+})
+
+it('records director guide gates and downstream reachability in mock model rounds', async () => {
+  const successHost = await host()
+  const successful = await successHost.open('director-round-success')
+  await successHost.ctx.agentPresets.select(successful, directorId)
+  const { id: canvasId } = successHost.ctx.canvas.create({ title: '分镜' })
+  successHost.ctx.canvas.bindSession(canvasId, successful.session.id)
+  const successPlayback = new Playback({
+    prompt: '制作分镜',
+    replies: [
+      { name: 'skill', args: { name: 'director-board' } },
+      { name: 'canvas_read', args: {} },
+      '分镜已核对，按要求停止。',
+    ],
+    tools: ['skill', 'canvas_read'], errors: [],
+  })
+  const stopSuccess = successHost.ctx.llm.registerAdapter([route.provider], successPlayback)
+  const success = await replay(successful, successPlayback)
+  stopSuccess()
+  expect(success.tools).toEqual(['skill', 'canvas_read'])
+  expect(success.errors).toEqual([])
+  expect(JSON.stringify(successPlayback.requests[0]?.messages)).toContain('指南缺失、受限或加载失败时，停止该阶段并说明原因')
+  expect(JSON.stringify(success.results[0]?.content)).toContain('# director-board/v1')
+  expect(success.events.some(event => event.type === 'tool/call' && event.data.name === 'canvas_read')).toBe(true)
+
+  const restrictedHost = await host()
+  const restricted = await restrictedHost.open('director-round-restricted')
+  await restrictedHost.ctx.agentPresets.select(restricted, directorId)
+  restricted.ctx.tools.restrict({ deny: ['skill'] })
+  const restrictedPlayback = new Playback({
+    prompt: '制作分镜',
+    replies: [
+      { name: 'skill', args: { name: 'director-board' } },
+      '指南加载失败，分镜阶段已停止。',
+    ],
+    tools: ['skill'], errors: [0],
+  })
+  const stopRestricted = restrictedHost.ctx.llm.registerAdapter([route.provider], restrictedPlayback)
+  const restrictedRound = await replay(restricted, restrictedPlayback)
+  stopRestricted()
+  expect(restrictedRound.tools).toEqual(['skill'])
+  expect(restrictedRound.errors).toEqual([0])
+  expect(restrictedRound.events.some(event => event.type === 'tool/call' && event.data.name === 'canvas_read')).toBe(false)
+  expect(JSON.stringify(restrictedPlayback.requests[0]?.messages)).toContain('指南缺失、受限或加载失败时，停止该阶段并说明原因')
+  expect(JSON.stringify(restrictedPlayback.requests[1]?.messages)).toMatch(/skill|受限|不可用|SKILL/u)
 })
 
 it('rebuilds recorded guide history without loading a replacement body', async () => {
