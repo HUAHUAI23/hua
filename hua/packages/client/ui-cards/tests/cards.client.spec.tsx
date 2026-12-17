@@ -175,7 +175,7 @@ it('reconstructs compact cards from paired Session calls and results without wri
   const { props, actions, canvasId, id } = fixture()
   const node = { id, title: 'Sunrise', type: 'text' }
   const records = [
-    ['canvas_add_nodes', { schema: 'hua.canvas.nodes-added.v1', nodes: [{ ...node, summary: 'private prompt' }] }],
+    ['canvas_add_nodes', { schema: 'hua.canvas.nodes-added.v1', nodes: [{ ...node, type: 'image_generation', summary: 'private prompt' }] }],
     ['canvas_update_node', { schema: 'hua.canvas.node-updated.v1', nodeId: id, fields: ['title', 'frame'] }],
     ['canvas_read', {
       schema: 'hua.canvas.read.v1', depth: 'full', offset: 0, limit: 50, totalNodes: 1,

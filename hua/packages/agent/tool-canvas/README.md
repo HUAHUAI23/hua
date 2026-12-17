@@ -2,7 +2,7 @@
 
 `canvas_read` reads a bounded summary or selected node details from the canvas bound to the executing Agent's main Session. Summary reads are paged with `offset` and `limit`; full reads require explicit node IDs. The tool reads one Host snapshot and never queries the Client mirror.
 
-`canvas_add_nodes` adds one or more fully specified text nodes to the canvas bound to the executing Agent's main Session. It calls `canvasForSession` to resolve that binding and makes one `canvas.apply` call for the batch. CNV assigns node IDs and positions. The tool does not accept frame coordinates, creator identity, Session identity, or call IDs from the model.
+`canvas_add_nodes` adds one or more fully specified text or image-generation nodes to the canvas bound to the executing Agent's main Session. It calls `canvasForSession` to resolve that binding and makes one `canvas.apply` call for the batch. CNV assigns node IDs and positions. The tool does not accept frame coordinates, creator identity, Session identity, or call IDs from the model.
 
 `canvas_update_node` updates the explicitly provided text fields and/or frame of one existing text node. It resolves the Agent Session, validates the patch with the shared contracts, and makes one `canvas.apply` transaction. The origin uses the root tool call so the Host can group the change for undo. The tool never fills omitted fields or accepts identity, runtime, or output-version fields.
 
@@ -12,13 +12,13 @@ Missing canvas bindings, unknown node IDs, invalid ranges, and rejected operatio
 
 ## Model experience
 
-The model sees three tool definitions. `canvas_read` is the read-only entry point for summaries and selected full nodes. `canvas_add_nodes` accepts a list of text nodes with concise titles and complete text. `canvas_update_node` accepts a stable node ID and only the text fields or frame that should change. Descriptions state the main-session prerequisite and that these actions have no monetary cost. The declarations add tool-header tokens and no system-prompt text, so the system-prompt KV-cache prefix is unchanged.
+The model sees three tool definitions. `canvas_read` is the read-only entry point for summaries and selected full nodes. `canvas_add_nodes` accepts titled nodes with text (default) or `nodeType: "image_generation"` and a required prompt. Optional image model and size map to `model` and `params.size`. Adding a node does not submit a generation job. `canvas_update_node` accepts a stable node ID and only the text fields or frame that should change. Descriptions state the main-session prerequisite and that these actions have no monetary cost. The declarations add tool-header tokens and no system-prompt text, so the system-prompt KV-cache prefix is unchanged.
 
 工具卡片由 `@hua/ui-cards` 注册，通过 `@hua/tool-canvas/types` 解析历史结果。撤销可用性由 Host 查询提供。
 
 ## Limits
 
-These M1 tools require a canvas already bound to the Agent Session. `canvas_read` returns a summary page or explicitly selected full nodes. Summary pages contain at most 100 nodes and expose `nextOffset` when more nodes remain. `canvas_add_nodes` adds text nodes and does not create edges or accept model-supplied frames. `canvas_update_node` currently updates text-node title/text and the frame of a text node because the available CNV operation slice accepts those fields. Image-generation and local-upload node mutations remain outside this slice. CNV remains responsible for IDs, validation, persistence, and layout.
+These M1 tools require a canvas already bound to the Agent Session. `canvas_read` returns a summary page or explicitly selected full nodes. Summary pages contain at most 100 nodes and expose `nextOffset` when more nodes remain. `canvas_add_nodes` adds text and image-generation nodes and does not create edges or accept model-supplied frames. `canvas_update_node` currently updates text-node title/text and the frame of a text node because the available CNV operation slice accepts those fields. Updates to image-generation and local-upload nodes remain outside this slice. CNV remains responsible for IDs, validation, persistence, and layout.
 
 ## Tests
 
