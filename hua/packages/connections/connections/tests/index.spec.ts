@@ -104,6 +104,32 @@ it('returns only a provider-generated mask from connection settings', async () =
   await ctx.fiber.dispose()
 })
 
+it('stores a submitted BYOK secret in the keychain and omits it from the remote result', async () => {
+  const ctx = new Context()
+  let saved: connections.ConnectionRecord | null = null
+  const set = vi.fn(async (_ref: string, _value: string) => {})
+  ctx.provide('connections', {
+    list: () => saved ? [saved] : [],
+    upsert(input: connections.ConnectionInput) { saved = input as connections.ConnectionRecord; return saved },
+    setSourceFor: vi.fn(),
+    sourceFor: () => 'byok',
+  } as never)
+  ctx.provide('credentials', {
+    set,
+    describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••cret' })),
+  } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  const result = await controller.upsert({
+    kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',
+    baseUrl: 'https://api.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'top-secret-value',
+  })
+  expect(set).toHaveBeenCalledWith(saved?.secretRef, 'top-secret-value')
+  expect(result).toMatchObject({ credentialConfigured: true, maskedSecret: '••••cret' })
+  expect(result).not.toHaveProperty('secretRef')
+  expect(JSON.stringify(result)).not.toContain('top-secret-value')
+  await ctx.fiber.dispose()
+})
+
 describe('connection health', () => {
   const errorCode = 'HUA_GEN_PROVIDER_RETRYABLE'
 
