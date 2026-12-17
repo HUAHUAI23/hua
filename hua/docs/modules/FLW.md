@@ -29,6 +29,7 @@ interface Flows {
   status(runId: FlowRunId): FlowRunView
   nodeState(canvasId: CanvasId, nodeId: NodeId): NodeRunState | undefined
   effectiveOutput(canvasId: CanvasId, nodeId: NodeId): MediaObjectId[] | undefined
+  selectOutput(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null, origin: CanvasOrigin): void
 }
 ```
 
@@ -37,18 +38,19 @@ interface Flows {
 - `status` 返回运行快照及 `nodes` 成员状态。运行状态为 `running`、`succeeded`、`failed`、`cancelled`、`unknown`。节点还可处于 `queued` 或 `skipped`。
 - `nodeState` 返回该画布中最近发起且包含该节点的运行内的状态。旧运行稍后结束不会覆盖新运行。没有记录时返回 `undefined`。
 - `effectiveOutput` 按 CNV 的 `mediaView.selected` 取指定任务和下标的单项数组，否则取最后追加的成功版本的全部媒体。无成功版本返回 `undefined`。运行失败和取消都保留先前的成功输出。
+- `selectOutput` 选定图片或视频节点成功版本中的一项媒体，传 `null` 恢复自动跟随。指定的任务或下标不存在时返回 `HUA_FLOW_NO_OUTPUT`，原有选择保持不变。客户端和 Agent 都通过 Host 的画布事务写入 `mediaView.selected`。变化随事务持久化，`describeChanges` 返回带有发起来源的 `output_selected` 记录。
 - 三个查询均只读、免费。fake 不调用生成服务，测试可提供分组成员和画布媒体视图，并手动推进成员至终态。
 
 ## 4. 数据
 
-运行态仅存于本机 `hua.db`。不写 Y.Doc、Session 或云空间备份队列。迁移模块 `flows` 的 v1 创建两张 STRICT 表，v2 为已有记录补建查询索引。ID、枚举和 JSON 用 TEXT，时间用 INTEGER 毫秒。
+运行态仅存于本机 `hua.db`。不写 Y.Doc、Session 或云空间备份队列。迁移模块 `flows` 的 v1 创建两张 STRICT 表，v2 为已有记录补建查询索引，v3 保存分组依赖，v4 保存取消请求。ID、枚举和 JSON 用 TEXT，时间用 INTEGER 毫秒。
 
 | 表 | 字段与约束 | 索引用途 |
 |---|---|---|
-| `flow_runs` | `id` 主键，`canvas_id`、`target_kind`（node/group）、`target_id`、`status`、`origin_json`、`created_at`、`updated_at`、可空 `settled_at` | 按画布查最近运行，按状态查待恢复运行 |
+| `flow_runs` | `id` 主键，`canvas_id`、`target_kind`（node/group）、`target_id`、`status`、`origin_json`、可空 `plan_json`、`cancel_requested`（0 或 1，默认 0）、`created_at`、`updated_at`、可空 `settled_at` | 按画布查最近运行，按状态查待恢复运行 |
 | `flow_node_states` | `(run_id, node_id)` 联合主键，`run_id` 引用本模块运行并级联删除，`status`、`created_at`、`updated_at`，可空 `gen_task_id`、`error_code`、`error_detail`、`started_at`、`settled_at` | 按节点查所属运行，按任务定位成员 |
 
-写入在同步事务中完成。读取时校验持久化来源和 ID，生成任务仅按 ID 通过 TSK 服务访问。错误详情只保存可展示的摘要。
+写入在同步事务中完成。读取时校验持久化来源和 ID，通过 TSK 服务按任务 ID 或幂等键访问任务。取消时在同一事务中设置 `cancel_requested`、取消排队成员，并由 TSK 按幂等键禁止活跃成员的新提交。即使 TSK 先于 FLW 恢复，也会在首次派发前取消已标记的排队任务。错误详情只保存可展示的摘要。
 
 ## 5. 事件
 

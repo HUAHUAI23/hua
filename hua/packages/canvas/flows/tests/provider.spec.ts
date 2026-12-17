@@ -1,11 +1,13 @@
 import { Context } from '@deepseek-ai/cordis'
+import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import * as canvas from '@hua/canvas-yjs'
 import { ModelKeySchema, type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
-import type { GenTask, GenTasks } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type GenTaskId, type NodeId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as flows from '../src/index.ts'
+import { FlowStore } from '../src/store.ts'
 import { singleNodeContract } from './contract.ts'
 
 const origin = { author: 'person', clientId: 'local' } as const
@@ -37,6 +39,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
   ctx.provide('generation', {
     spec: () => ({ kind, capabilities: { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true } }),
   })
+  ctx.provide('connections', { resolveSource: () => 'byok' })
   const tasks = new Map<GenTaskId, GenTask>()
   const create = vi.fn((request: Parameters<GenTasks['create']>[0]): GenTask => {
     const task: GenTask = {
@@ -54,7 +57,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
     ctx.emit('hua/task/settled', result)
   }
   const cancel = vi.fn(async (id: GenTaskId) => { settle(id, 'cancelled') })
-  ctx.provide('genTasks', { create, get: (id: GenTaskId) => tasks.get(id), cancel, list: () => [...tasks.values()] })
+  ctx.provide('genTasks', { blockSubmission: vi.fn(), create, get: (id: GenTaskId) => tasks.get(id), cancel, list: () => [...tasks.values()] })
   const events: flows.FlowRunView[] = []
   ctx.on('hua/canvas/run-state', view => {
     expect(ctx.flows.status(view.id)).toEqual(view)
@@ -69,9 +72,104 @@ describe('Host single-node service', () => {
   singleNodeContract(setup)
 })
 
+it('uses the connected person for Remote selection and the Host origin for Agent edits', async () => {
+  const taskId = newGenTaskId()
+  const mediaIds = [newMediaObjectId(), newMediaObjectId()]
+  const { ctx, canvasId, nodeId } = await setup({ versions: [{ taskId, mediaIds }] })
+  const target = { canvasId }
+  const selected = { taskId, index: 1 }
+  const before = ctx.canvas.read(canvasId).seq
+  expect(() => {
+    new flows.FlowsRemoteController(ctx).selectOutput(target, nodeId, selected)
+  }).toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+  const signal = new AbortController().signal
+  const invocation: RemoteInvocation = {
+    request: { namespace: 'flows', method: 'selectOutput', args: {} }, service: 'flowsRemote', signal,
+    peer: { id: 'peer' as PeerId, ctx, principal: { kind: 'owner' }, interactions: 'answer', signal, dispose: async () => {} },
+    uplink: () => { throw new Error('Unexpected uplink') },
+  }
+  const remote = new flows.FlowsRemoteController(ctx.isolate('flowsRemote').extend({ invocation }))
+  expect(() => {
+    remote.selectOutput(target, nodeId, { taskId, index: -1 })
+  }).toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+  expect(ctx.canvas.read(canvasId).seq).toBe(before)
+  remote.selectOutput(target, nodeId, selected)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([mediaIds[1]])
+  const agent = { author: 'agent', sessionId: 'session', callId: 'select' } as const
+  ctx.flows.selectOutput(canvasId, nodeId, { taskId, index: 0 }, agent)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([mediaIds[0]])
+  remote.selectOutput(target, nodeId, null)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual(mediaIds)
+  const person = { author: 'person', clientId: 'peer' }
+  expect(ctx.canvas.describeChanges(canvasId, before)).toMatchObject([
+    { kind: 'output_selected', origin: person }, { kind: 'output_selected', origin: agent },
+    { kind: 'output_selected', origin: person },
+  ])
+})
+
+it('records only actual selection changes with the initiating person or Agent', async () => {
+  const taskId = newGenTaskId()
+  const mediaIds = [newMediaObjectId(), newMediaObjectId()]
+  const { ctx, canvasId, nodeId, nodeType } = await setup({ versions: [{ taskId, mediaIds }] })
+  const agent = { author: 'agent', sessionId: 'session', callId: 'select' } as const
+  const before = ctx.canvas.read(canvasId).seq
+  const select = (index: number | null, author: typeof origin | typeof agent) => ctx.canvas.apply(canvasId, [{
+    op: 'update_node', nodeId, patch: { nodeType, selectedOutput: index === null ? null : { taskId, index } },
+  }], author).seq
+  const first = select(0, origin)
+  expect(select(0, origin)).toBe(first)
+  const second = select(1, agent)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([mediaIds[1]])
+  const cleared = select(null, origin)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual(mediaIds)
+  const change = { kind: 'output_selected', nodeId, field: 'mediaView' }
+  expect(ctx.canvas.describeChanges(canvasId, before)).toMatchObject([
+    { ...change, seq: first, origin }, { ...change, seq: second, origin: agent }, { ...change, seq: cleared, origin },
+  ])
+  expect(ctx.canvas.describeChanges(canvasId, before, { excludeOrigin: 'agent' }).map(item => item.seq))
+    .toEqual([first, cleared])
+})
+
+it('follows the first success and then the latest completed success', async () => {
+  const { ctx, canvasId, nodeId, settle } = await setup()
+  const start = () => {
+    const run = ctx.flows.run(canvasId, { nodeId }, origin)
+    const taskId = ctx.flows.status(run.id).nodes[0]?.genTaskId
+    if (!taskId) throw new Error('No binding')
+    return taskId
+  }
+  const first = start()
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toBeUndefined()
+  const firstMedia = newMediaObjectId()
+  settle(first, 'succeeded', [{ ordinal: 0, mediaId: firstMedia, role: 'output', slot: 'main' }])
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([firstMedia])
+
+  const earlier = start()
+  const later = start()
+  const laterMedia = newMediaObjectId()
+  settle(later, 'succeeded', [{ ordinal: 0, mediaId: laterMedia, role: 'output', slot: 'main' }])
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([laterMedia])
+  const latest = [newMediaObjectId(), newMediaObjectId()]
+  settle(earlier, 'succeeded', latest.map((mediaId, ordinal) => ({ ordinal, mediaId, role: 'output', slot: 'main' })))
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual(latest)
+})
+
+it('keeps the canvas free of output versions when every attempt fails', async () => {
+  const { ctx, canvasId, nodeId, settle } = await setup()
+  const before = ctx.canvas.read(canvasId)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const run = ctx.flows.run(canvasId, { nodeId }, origin)
+    const taskId = ctx.flows.status(run.id).nodes[0]?.genTaskId
+    if (!taskId) throw new Error('No binding')
+    settle(taskId, 'failed')
+    expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toBeUndefined()
+  }
+  expect(ctx.canvas.read(canvasId)).toEqual(before)
+})
+
 it.each(['image', 'video'] as const)('appends %s results once, preserving user selection and concurrent edits', async kind => {
-  const prior = { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }
-  const selected = { taskId: prior.taskId, index: 0 }
+  const prior = { taskId: newGenTaskId(), mediaIds: [newMediaObjectId(), newMediaObjectId()] }
+  const selected = { taskId: prior.taskId, index: 1 }
   const { ctx, canvasId, nodeId, nodeType, events, create, settle, input } = await setup({ versions: [prior] }, kind)
   const agent = { author: 'agent', sessionId: 'session', callId: 'call' } as const
   const run = ctx.flows.run(canvasId, { nodeId }, agent)
@@ -85,8 +183,9 @@ it.each(['image', 'video'] as const)('appends %s results once, preserving user s
   })
   const taskId = ctx.flows.nodeState(canvasId, nodeId)?.genTaskId
   if (!taskId) throw new Error('No binding')
+  ctx.flows.selectOutput(canvasId, nodeId, selected, origin)
   const { seq } = ctx.canvas.apply(canvasId, [{
-    op: 'update_node', nodeId, patch: { nodeType, prompt: 'edited', selectedOutput: selected },
+    op: 'update_node', nodeId, patch: { nodeType, prompt: 'edited' },
   }], origin)
   const mediaIds = [newMediaObjectId(), newMediaObjectId()]
   const outputs = mediaIds.map((mediaId, ordinal) => ({ ordinal, mediaId, role: 'output', slot: 'main' }))
@@ -96,8 +195,12 @@ it.each(['image', 'video'] as const)('appends %s results once, preserving user s
   expect(ctx.canvas.read(canvasId)).toMatchObject({
     seq: seq + 1, nodes: [{ data: { prompt: 'edited', mediaView: { selected, versions: [prior, { taskId, mediaIds }] } } }],
   })
-  expect(ctx.canvas.describeChanges(canvasId, seq)[0]?.origin).toEqual({ author: 'plan', planRunId: run.id })
-  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual(prior.mediaIds)
+  expect(ctx.canvas.describeChanges(canvasId, seq)).toMatchObject([{
+    kind: 'field_changed', nodeId, field: 'mediaView', origin: { author: 'plan', planRunId: run.id },
+  }])
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([prior.mediaIds[1]])
+  ctx.flows.selectOutput(canvasId, nodeId, null, origin)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual(mediaIds)
 })
 
 it.each(['failed', 'cancelled', 'unknown'] as const)('keeps the last success after %s', async status => {
@@ -116,6 +219,7 @@ it.each(['failed', 'cancelled', 'unknown'] as const)('keeps the last success aft
     status, ...(status === 'failed' && { errorCode: 'HUA_FLOW_TASK_FAILED' }),
   })
   expect(ctx.canvas.read(canvasId)).toEqual(before)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual(prior.mediaIds)
 })
 
 it('reconciles a missed settlement and does not duplicate an already committed version on reload', async () => {
@@ -345,4 +449,79 @@ it('cancels a task whose ID is still being bound and submits no more group membe
   expect(cancel.mock.calls).toEqual([[task('A').id]])
   expect(submitted()).toEqual(['A'])
   expect(ctx.flows.status(run.id).status).toBe('cancelled')
+})
+
+it('resumes a reservation interrupted before task creation using the original key', async () => {
+  const { ctx, plugin, database, canvasId, nodeId, create, settle } = await setup()
+  await plugin.dispose()
+  const id = new FlowStore(database).start(canvasId, origin, { nodeId })
+  await ctx.plugin(flows)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ idempotencyKey: `${id}:${nodeId}` }))
+  const taskId = ctx.flows.nodeState(canvasId, nodeId)?.genTaskId
+  if (!taskId) throw new Error('No recovered task')
+  settle(taskId, 'succeeded', [{ role: 'output', ordinal: 0, slot: 'main', mediaId: newMediaObjectId() }])
+  expect(ctx.flows.status(id).status).toBe('succeeded')
+})
+
+it('binds a committed task after a crash without creating it twice', async () => {
+  const { ctx, plugin, database, canvasId, task, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  await plugin.dispose()
+  database.transaction(db => db.run('UPDATE flow_node_states SET gen_task_id = NULL WHERE run_id = ?', [run.id]))
+  await ctx.plugin(flows)
+  expect(ctx.flows.nodeState(canvasId, task('A').origin.nodeId)?.genTaskId).toBe(task('A').id)
+  succeed('A')
+  succeed('B')
+  expect(submitted()).toEqual(['A', 'B'])
+  expect(ctx.flows.status(run.id).status).toBe('succeeded')
+})
+
+it('never replaces a missing bound task and skips its downstream nodes', async () => {
+  const { ctx, plugin, database, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  await plugin.dispose()
+  database.transaction(db => db.run("UPDATE flow_node_states SET gen_task_id = ? WHERE status = 'running'", [newGenTaskId()]))
+  await ctx.plugin(flows)
+  expect(ctx.flows.status(run.id)).toMatchObject({
+    status: 'unknown', nodes: [{ status: 'unknown' }, { status: 'skipped' }],
+  })
+  expect(submitted()).toEqual(['A'])
+})
+
+it('retries a pending cancellation on reload even when no queued member remains', async () => {
+  const { ctx, plugin, cancel, runGroup, submitted } = await setupGroup(['A'], [])
+  const run = runGroup()
+  cancel.mockRejectedValueOnce(new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED'))
+  await expect(ctx.flows.cancel(run.id)).rejects.toMatchObject({ code: 'HUA_TASK_CANCEL_UNCONFIRMED' })
+  await plugin.dispose()
+  await ctx.plugin(flows)
+  expect(cancel).toHaveBeenCalledTimes(2)
+  expect(ctx.flows.status(run.id).status).toBe('cancelled')
+  expect(submitted()).toEqual(['A'])
+})
+
+it('cancels a sent submission once it receives a remote ID', async () => {
+  const { ctx, task, cancel, runGroup, submitted, settle } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  const a = task('A')
+  settle(a.id, 'submitting')
+  cancel.mockRejectedValueOnce(new GenTaskError('HUA_TASK_STATE_CONFLICT'))
+  await Promise.all([ctx.flows.cancel(run.id), ctx.flows.cancel(run.id)])
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(ctx.flows.status(run.id).nodes[1]?.status).toBe('cancelled')
+  ctx.emit('hua/task/updated', { ...a, status: 'running', providerTaskId: 'remote' }, 'submitting')
+  expect(cancel).toHaveBeenCalledTimes(2)
+  expect(ctx.flows.status(run.id).status).toBe('cancelled')
+  expect(submitted()).toEqual(['A'])
+})
+
+it('does not submit an unbound reservation after cancellation survives a restart', async () => {
+  const { ctx, plugin, database, canvasId, nodeId, create } = await setup()
+  await plugin.dispose()
+  const store = new FlowStore(database)
+  const id = store.start(canvasId, origin, { nodeId })
+  store.requestCancellation(id, ctx.genTasks)
+  await ctx.plugin(flows)
+  expect(ctx.flows.status(id).status).toBe('cancelled')
+  expect(create).not.toHaveBeenCalled()
 })

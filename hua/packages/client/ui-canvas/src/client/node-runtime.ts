@@ -11,6 +11,12 @@ export interface SetRemoteRuntimeOptions {
   readonly syncEpoch?: number
 }
 
+/** Optional group-membership and external-runtime hooks for wrapFlows submission guards. */
+export interface WrapFlowsOptions {
+  readonly getGroupRunnableMemberIds?: (groupId: NodeId) => readonly NodeId[]
+  readonly getExternalRuntime?: (nodeId: NodeId) => CanvasNodeRuntimeState | undefined
+}
+
 /** Per-node runtime store shared by canvas cards and the selected node inspector. */
 export interface NodeRuntimeStore {
   get(nodeId: NodeId): CanvasNodeRuntimeState | undefined
@@ -25,7 +31,7 @@ export interface NodeRuntimeStore {
     nodeId: NodeId,
     external: CanvasNodeRuntimeState | undefined,
   ): CanvasNodeRuntimeState | undefined
-  wrapFlows(flows: CanvasFlowActions): CanvasFlowActions
+  wrapFlows(flows: CanvasFlowActions, options?: WrapFlowsOptions): CanvasFlowActions
 }
 
 function isSettledState(state: CanvasNodeRuntimeState | undefined): boolean {
@@ -301,63 +307,91 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       return merge(nodeId, optimistic.get(nodeId), authoritative)
     },
 
-    wrapFlows(flows) {
-      return {
-        async run(target) {
-          const { nodeId } = target
-          const existing = inFlightRuns.get(nodeId)
-          if (existing) return existing
-          const current = merge(nodeId, optimistic.get(nodeId), remote.get(nodeId))
-          if (isBusyRuntimeState(current) && current?.runId) {
-            return { id: current.runId }
-          }
-          if (current?.status === 'unknown' && !current.unknownConfirmed) {
-            throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
-          }
-          const remoteBeforeSubmit = remote.get(nodeId)
-          optimistic.set(nodeId, { submitting: true })
-          notify(nodeId)
-          const runPromise = (async () => {
-            try {
-              const handle = await flows.run(target)
-              runToNode.set(handle.id, nodeId)
-              const prevRemote = remote.get(nodeId)
-              if (isReceiptSuperseded(nodeId, handle, prevRemote, remoteBeforeSubmit)) {
-                markSuperseded(nodeId, handle.id)
-                if (optimistic.get(nodeId)?.submitting) {
-                  optimistic.delete(nodeId)
-                }
-                notify(nodeId)
-                return handle
-              }
-              if (prevRemote?.runId && prevRemote.runId !== handle.id) {
-                markSuperseded(nodeId, prevRemote.runId)
-              }
-              if (prevRemote?.runId === handle.id) {
-                optimistic.delete(nodeId)
-              } else {
-                optimistic.set(nodeId, {
-                  runId: handle.id,
-                  status: 'running',
-                  ...(handle.createdAt !== undefined ? { createdAt: handle.createdAt } : {}),
-                  ...(cancellingRuns.has(handle.id) ? { cancelling: true } : {}),
-                })
-              }
-              notify(nodeId)
-              return handle
-            } catch (error) {
-              if (optimistic.get(nodeId)?.submitting) {
-                optimistic.delete(nodeId)
-                notify(nodeId)
-              }
-              throw error
-            } finally {
-              inFlightRuns.delete(nodeId)
+    wrapFlows(flows, options) {
+      const resolveCurrent = (nodeId: NodeId): CanvasNodeRuntimeState | undefined => (
+        merge(nodeId, optimistic.get(nodeId), options?.getExternalRuntime?.(nodeId) ?? remote.get(nodeId))
+      )
+      const runTarget = async (
+        targetId: NodeId,
+        invoke: () => Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle,
+        memberIds?: readonly NodeId[],
+      ): Promise<CanvasFlowRunHandle> => {
+        const existing = inFlightRuns.get(targetId)
+        if (existing) return existing
+        const current = resolveCurrent(targetId)
+        if (isBusyRuntimeState(current) && current?.runId) {
+          return { id: current.runId }
+        }
+        if (current?.status === 'unknown' && !current.unknownConfirmed) {
+          throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+        }
+        if (memberIds) {
+          for (const memberId of memberIds) {
+            const memberState = resolveCurrent(memberId)
+            if (memberState?.status === 'unknown' && !memberState.unknownConfirmed) {
+              throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
             }
-          })()
-          inFlightRuns.set(nodeId, runPromise)
-          return runPromise
+          }
+        }
+        const remoteBeforeSubmit = remote.get(targetId)
+        optimistic.set(targetId, { submitting: true })
+        notify(targetId)
+        const runPromise = (async () => {
+          try {
+            const handle = await invoke()
+            runToNode.set(handle.id, targetId)
+            const prevRemote = remote.get(targetId)
+            if (isReceiptSuperseded(targetId, handle, prevRemote, remoteBeforeSubmit)) {
+              markSuperseded(targetId, handle.id)
+              if (optimistic.get(targetId)?.submitting) {
+                optimistic.delete(targetId)
+              }
+              notify(targetId)
+              return handle
+            }
+            if (prevRemote?.runId && prevRemote.runId !== handle.id) {
+              markSuperseded(targetId, prevRemote.runId)
+            }
+            if (prevRemote?.runId === handle.id) {
+              optimistic.delete(targetId)
+            } else {
+              optimistic.set(targetId, {
+                runId: handle.id,
+                status: 'running',
+                ...(handle.createdAt !== undefined ? { createdAt: handle.createdAt } : {}),
+                ...(cancellingRuns.has(handle.id) ? { cancelling: true } : {}),
+              })
+            }
+            notify(targetId)
+            return handle
+          } catch (error) {
+            if (optimistic.get(targetId)?.submitting) {
+              optimistic.delete(targetId)
+              notify(targetId)
+            }
+            throw error
+          } finally {
+            inFlightRuns.delete(targetId)
+          }
+        })()
+        inFlightRuns.set(targetId, runPromise)
+        return runPromise
+      }
+
+      return {
+        run(target) {
+          return runTarget(target.nodeId, () => flows.run(target))
         },
+
+        ...(flows.runGroup ? {
+          runGroup(target) {
+            const memberIds = options?.getGroupRunnableMemberIds?.(target.groupId)
+            return runTarget(target.groupId, () => {
+              if (!flows.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
+              return flows.runGroup(target)
+            }, memberIds)
+          },
+        } : {}),
 
         async cancel(runId) {
           const nodeId = runToNode.get(runId)

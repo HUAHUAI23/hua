@@ -9,10 +9,12 @@ export function Overview({ nodes, edges }: { nodes: readonly Node[]; edges: read
     const canvas = surface.current
     const ctx = canvas?.getContext('2d')
     if (!canvas || !ctx) return
-    const byId = new Map(nodes.map(node => [node.id, node]))
+    const visibleNodes = nodes.filter(node => !node.hidden)
+    const byId = new Map(visibleNodes.map(node => [node.id, node]))
     const links = new Path2D()
     let count = 0
     for (const edge of edges) {
+      if (edge.hidden) continue
       const a = byId.get(edge.source)
       const b = byId.get(edge.target)
       if (!a || !b) continue
@@ -36,10 +38,10 @@ export function Overview({ nodes, edges }: { nodes: readonly Node[]; edges: read
       ctx.lineWidth = 1 / zoom
       ctx.stroke(links)
       ctx.fillStyle = '#6686bd'
-      for (const node of nodes) {
+      for (const node of visibleNodes) {
         ctx.fillRect(node.position.x, node.position.y, node.width ?? 0, node.height ?? 0)
       }
-      canvas.dataset.nodes = String(nodes.length)
+      canvas.dataset.nodes = String(visibleNodes.length)
       canvas.dataset.edges = String(count)
     }
     draw()

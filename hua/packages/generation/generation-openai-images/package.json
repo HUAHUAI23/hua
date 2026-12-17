@@ -12,6 +12,7 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
+    "@hua/db": "workspace:~",
     "@deepseek-ai/dsh-credentials": "workspace:^",
     "@hua/connections": "workspace:~",
     "@hua/generation-route": "workspace:~",

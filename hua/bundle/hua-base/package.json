@@ -18,6 +18,7 @@
     "@hua/db": "workspace:^",
     "@hua/ffmpeg": "workspace:^",
     "@hua/media-store": "workspace:^",
+    "@hua/attachments-media": "workspace:^",
     "@hua/story-assets": "workspace:~",
     "@hua/account": "workspace:^",
     "@hua/account-platform": "workspace:^",
@@ -31,6 +32,7 @@
     "@hua/ui-cards": "workspace:^",
     "@hua/ui-media": "workspace:^",
     "@hua/ui-assets": "workspace:~",
+    "@hua/ui-documents": "workspace:~",
     "@hua/ui-layout": "workspace:^",
     "@hua/sample-notes": "workspace:~",
     "@hua/ui-brand": "workspace:~",
@@ -52,6 +54,7 @@
     "@hua/generation-volcengine-ark": "workspace:~",
     "@hua/generation-route": "workspace:~",
     "@hua/model-catalog": "workspace:~",
-    "@hua/connections": "workspace:~"
+    "@hua/connections": "workspace:~",
+    "@hua/usage": "workspace:~"
   }
 }

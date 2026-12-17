@@ -728,6 +728,9 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const room = this.getRoom(id)
     const nextDoc = cloneDocument(room.doc)
     const beforeVector = Y.encodeStateVector(nextDoc)
+    // State-vector diffs can include earlier deletions even when this transaction is a no-op.
+    const transaction = { emittedUpdate: false }
+    nextDoc.once('update', () => { transaction.emittedUpdate = true })
     try {
       nextDoc.transact(() => { applyWrites(nextDoc, writes) }, canonicalOrigin)
       readSnapshot(id, { ...room, doc: nextDoc })
@@ -737,8 +740,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       throw new CanvasError('Canvas update is invalid', 'HUA_CANVAS_OP_INVALID', { cause: error })
     }
 
-    const initialUpdate = Y.encodeStateAsUpdate(nextDoc, beforeVector)
-    if (initialUpdate.byteLength === 2) {
+    if (!transaction.emittedUpdate) {
       nextDoc.destroy()
       return room.seq
     }
@@ -962,7 +964,7 @@ function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], se
       continue
     }
     if (origin.author === 'person') continue
-    if (change.kind !== 'node_added' && change.kind !== 'field_changed') continue
+    if (change.kind !== 'node_added' && change.kind !== 'field_changed' && change.kind !== 'output_selected') continue
     const action = added.has(change.nodeId) ? 'created' : 'modified'
     if (origin.author === 'agent') {
       attributions.set(change.nodeId, {
@@ -1234,6 +1236,14 @@ function deriveChanges(doc: Y.Doc, writes: readonly CanvasWrite[], seq: number, 
         const fields = new Set([...Object.keys(prior.data), ...Object.keys(write.node.data)].sort())
         for (const field of fields) {
           if (jsonEqual(prior.data[field as keyof typeof prior.data], write.node.data[field as keyof typeof write.node.data])) continue
+          if (field === 'mediaView' && 'mediaView' in prior.data && 'mediaView' in write.node.data) {
+            const { selected, versions } = write.node.data.mediaView
+            if (!jsonEqual(prior.data.mediaView.selected, selected)) {
+              const summary = selected ? `Task ${selected.taskId}, output ${selected.index + 1}` : 'Follow latest successful output'
+              add({ kind: 'output_selected', nodeId: write.node.id, field, summary })
+              if (jsonEqual(prior.data.mediaView.versions, versions)) continue
+            }
+          }
           const summary = summarizeField(write.node, field)
           add({ kind: 'field_changed', nodeId: write.node.id, field, ...(summary === undefined ? {} : { summary }) })
         }

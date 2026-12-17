@@ -84,11 +84,34 @@ export interface CanvasFlowRunHandle {
   readonly createdAt?: number
 }
 
-/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId }) and ctx.flows.cancel(runId). */
+/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }) and ctx.flows.cancel(runId). */
 export interface CanvasFlowActions {
   run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  runGroup?(target: { readonly groupId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   cancel(runId: string): Promise<void> | void
   confirmUnknown?(target: { readonly nodeId: NodeId; readonly runId?: string }): void
+}
+
+/** Group kind supported by canvas container nodes. */
+export type CanvasGroupKind = 'flow_group' | 'node_group'
+
+/** Request payload for grouping selected canvas nodes through the Host canvas service. */
+export interface GroupCanvasNodesRequest {
+  readonly canvasId: CanvasId
+  readonly nodeIds: readonly NodeId[]
+  readonly kind: CanvasGroupKind
+}
+
+/** Request payload for ungrouping a canvas group node through the Host canvas service. */
+export interface UngroupCanvasNodeRequest {
+  readonly canvasId: CanvasId
+  readonly groupId: NodeId
+}
+
+/** Request payload for triggering a Host flow run for an entire flow_group. */
+export interface RunCanvasGroupRequest {
+  readonly canvasId: CanvasId
+  readonly groupId: NodeId
 }
 
 /** Target canvas for node run-state queries and live subscriptions. */
@@ -119,6 +142,17 @@ export interface CancelCanvasRunRequest {
   readonly runId: string
 }
 
+/** Per-run member progress snapshot projected from a group FlowRunView.nodes list. */
+export interface CanvasGroupRunProgress {
+  readonly total: number
+  readonly succeeded: number
+  readonly running: number
+  readonly queued: number
+  readonly failed: number
+  readonly cancelled: number
+  readonly unknown: number
+}
+
 /** Wire-safe runtime snapshot for a single canvas node delivered from Host flow events. */
 export interface CanvasNodeRunStateUpdate {
   readonly nodeId: NodeId
@@ -128,6 +162,7 @@ export interface CanvasNodeRunStateUpdate {
   readonly updatedAt?: number
   readonly error?: string
   readonly errorCode?: string
+  readonly groupProgress?: CanvasGroupRunProgress
 }
 
 /** Text-to-image options exposed by the M1 inspector. */

@@ -8,6 +8,7 @@
     { "path": "packages/media/ffmpeg" },
     { "path": "packages/agent/knowledge" },
     { "path": "packages/agent/agent-kit" },
+    { "path": "packages/agent/policy" },
     { "path": "packages/agent/prompt-presets" },
     { "path": "packages/agent/tool-generate" },
     { "path": "packages/agent/tool-assets" },
@@ -70,6 +71,9 @@
     },
     {
       "path": "packages/generation/generation"
+    },
+    {
+      "path": "packages/generation/usage"
     },
     {
       "path": "packages/generation/generation-google-genai"

@@ -2,9 +2,13 @@
 
 import { GenerationError, type GenerationErrorCode } from '@hua/generation'
 import type { ApiFormat } from '@hua/provider-callers'
-import type { ConnectionId } from '@hua/ids'
+import { newConnectionId, type ConnectionId } from '@hua/ids'
 import { ConnectionIdSchema } from '@hua/contracts'
 import type { Context } from '@deepseek-ai/cordis'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import type { ModuleMigration } from '@hua/db'
+import type {} from '@hua/db'
 import { z } from 'zod'
 import { LlmRoutes } from './llm.ts'
 import { testConnection, type ConnectionTestResult } from './probe.ts'
@@ -50,6 +54,11 @@ export interface ConnectionRecord {
   readonly healthScore: number
 }
 
+const ConnectionBaseUrlSchema = z.url({ protocol: /^https?$/ }).refine(value => {
+  const url = URL.parse(value)
+  return url !== null && !/[?#]/.test(value) && !url.username && !url.password
+}, 'Connection URLs cannot contain credentials, query parameters or fragments')
+
 /** Boundary schema for connection records loaded from durable storage. */
 export const ConnectionRecordSchema = z.strictObject({
   id: ConnectionIdSchema,
@@ -57,7 +66,7 @@ export const ConnectionRecordSchema = z.strictObject({
   source: z.enum(['byok', 'cloud']),
   upstream: z.string().trim().min(1).max(200),
   format: z.string().trim().min(1).max(100),
-  baseUrl: z.url({ protocol: /^https?$/ }),
+  baseUrl: ConnectionBaseUrlSchema,
   secretRef: z.string().trim().min(1).max(200).optional(),
   models: z.array(z.string().trim().min(1).max(200)).max(1_000),
   weight: z.number().int().positive().max(1_000),
@@ -67,8 +76,46 @@ export const ConnectionRecordSchema = z.strictObject({
   healthScore: z.number().min(0).max(1),
 })
 
+/** Local connection records and capability source selection. */
+export const CONNECTION_MIGRATIONS: readonly ModuleMigration[] = [{
+  version: 1,
+  up(db) {
+    db.exec(`
+      CREATE TABLE hua_connections (
+        id TEXT PRIMARY KEY NOT NULL,
+        record_json TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE hua_connection_sources (
+        kind TEXT PRIMARY KEY NOT NULL CHECK (kind IN ('llm','image','video','audio')),
+        source TEXT NOT NULL CHECK (source IN ('byok','cloud'))
+      ) STRICT;
+    `)
+  },
+}]
+
 /** New or updated connection input. */
 export type ConnectionInput = z.input<typeof ConnectionRecordSchema>
+
+/** Remote settings input; secrets are accepted only for the credential provider. */
+export const ConnectionSettingsInputSchema = z.strictObject({
+  id: ConnectionIdSchema.optional(),
+  kind: z.enum(['llm', 'image', 'video', 'audio']),
+  source: z.enum(['byok', 'cloud']),
+  upstream: z.string().trim().min(1).max(200),
+  format: z.string().trim().min(1).max(100),
+  baseUrl: ConnectionBaseUrlSchema,
+  models: z.array(z.string().trim().min(1).max(200)).min(1).max(1_000),
+  weight: z.number().int().positive().max(1_000).default(1),
+  enabled: z.boolean().default(true),
+  secret: z.string().min(1).optional(),
+})
+
+/** Public connection view with a provider-generated credential mask. */
+export interface ConnectionSettingsView extends Omit<ConnectionRecord, 'secretRef' | 'id'> {
+  readonly id: string
+  readonly credentialConfigured: boolean
+  readonly maskedSecret?: string
+}
 
 /** Route selection input. Once chosen, `source` is immutable for the task. */
 export interface SelectionRequest {
@@ -86,6 +133,16 @@ export interface ConnectionsService {
   readonly test: (id: ConnectionId) => Promise<ConnectionTestResult>
   /** Return a safe snapshot of registered connections. */
   readonly list: (kind?: ConnectionKind) => readonly ConnectionRecord[]
+  /** Create or replace one connection record. */
+  readonly upsert: (input: ConnectionInput) => ConnectionRecord
+  /** Remove a connection and unregister its LLM provider route. */
+  readonly remove: (id: ConnectionId) => void
+  /** Current source selected for one capability. */
+  readonly sourceFor: (kind: ConnectionKind) => 'byok' | 'cloud'
+  /** Resolve the selected source for one model and fail when it has no usable connection. */
+  readonly resolveSource: (kind: ConnectionKind, model: string) => 'byok' | 'cloud'
+  /** Select BYOK or cloud for one capability and update the saved LLM routes when LLM changes. */
+  readonly setSourceFor: (kind: ConnectionKind, source: 'byok' | 'cloud') => void
   /** Choose an enabled connection without crossing the requested source. */
   readonly select: (request: SelectionRequest) => ConnectionRecord
 }
@@ -107,7 +164,8 @@ export class ConnectionSelector {
 
   readonly #update: ((id: ConnectionId, record?: ConnectionRecord) => void) | undefined
 
-  constructor(config?: Config, notify?: (event: ConnectionHealthEvent) => void, update?: (id: ConnectionId, record?: ConnectionRecord) => void) {
+  constructor(config?: Config, notify?: (event: ConnectionHealthEvent) => void, update?: (id: ConnectionId, record?: ConnectionRecord) => void,
+    private readonly onClear?: () => void) {
     this.#update = update
     this.#config = Config.parse(config)
     this.#notify = notify
@@ -159,6 +217,15 @@ export class ConnectionSelector {
     this.#resetRotation(entry.record)
     Object.assign(previous, entry)
     if (changed) this.#notify?.({ connectionId: key, state: entry.record.health })
+  }
+
+  /** Remove one connection and notify provider-route consumers. */
+  remove(id: ConnectionId): void {
+    const entry = this.#connections.get(id)
+    if (!entry) return
+    this.#update?.(id)
+    this.#connections.delete(id)
+    this.#resetRotation(entry.record)
   }
 
   #eligible(request: SelectionRequest): Entry[] {
@@ -266,9 +333,9 @@ export class ConnectionSelector {
       .map(cloneConnection)
   }
 
-  /** Clear all connections on disposal. */
+  /** Clear registered connections from memory without deleting saved records. */
   clear(): void {
-    for (const id of this.#connections.keys()) this.#update?.(id)
+    this.onClear?.()
     this.#connections.clear()
     this.#rotations.clear()
   }
@@ -315,8 +382,15 @@ function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): Co
   return secretRef === undefined ? base : { ...base, secretRef }
 }
 
+function maskBaseUrl(value: string): string {
+  const url = new URL(value)
+  return `${url.protocol}//••••`
+}
+
 /** Package name used by the Host profile. */
 export const name = 'hua-connections'
+/** The connection plugin owns local persistence and requires the database. */
+export const inject = ['huaDb']
 
 declare module '@deepseek-ai/cordis' {
   interface Context { connections: ConnectionsService }
@@ -330,21 +404,148 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Install an empty connection selector for adapters and settings providers. */
+/** Typert methods used by the model and connection settings page. */
+export class ConnectionsRemoteController extends TypertRemoteService {
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'connections', 'credentials', 'modelCatalog']
+
+  constructor(ctx: Context) {
+    super(ctx, 'connectionsRemote', { namespace: 'connections' })
+  }
+
+  /** List connections without returning credential references or values. */
+  @Remote('list')
+  async list(kind?: ConnectionKind): Promise<readonly ConnectionSettingsView[]> {
+    return Promise.all(this.ctx.connections.list(kind).map(async record => {
+      const { secretRef, ...safe } = record
+      const baseUrl = maskBaseUrl(record.baseUrl)
+      if (record.source !== 'byok' || secretRef === undefined) return { ...safe, baseUrl, credentialConfigured: false }
+      const info = await this.ctx.credentials.describe(credentialRef(secretRef))
+      return {
+        ...safe,
+        baseUrl,
+        credentialConfigured: info.configured,
+        ...(info.masked === undefined ? {} : { maskedSecret: info.masked }),
+      }
+    }))
+  }
+
+  /** Create or update a connection. Moving a saved BYOK key to another origin requires a new secret. */
+  @Remote('upsert')
+  async upsert(input: z.input<typeof ConnectionSettingsInputSchema>): Promise<ConnectionSettingsView> {
+    const parsed = ConnectionSettingsInputSchema.parse(input)
+    const id = parsed.id ?? newConnectionId()
+    const existing = this.ctx.connections.list().find(record => record.id === id)
+    let secretRef: string | undefined
+    if (parsed.source === 'byok') {
+      if (parsed.secret !== undefined) {
+        secretRef = `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
+      } else if (existing?.source === 'byok' && existing.secretRef !== undefined) {
+        if (new URL(existing.baseUrl).origin !== new URL(parsed.baseUrl).origin) {
+          throw new GenerationError('Enter a new API key when changing the connection origin', 'HUA_GEN_INVALID_CONFIG')
+        }
+        secretRef = existing.secretRef
+      }
+    }
+    const candidate = {
+      id,
+      kind: parsed.kind,
+      source: parsed.source,
+      upstream: parsed.upstream,
+      format: parsed.format,
+      baseUrl: parsed.baseUrl,
+      ...(secretRef === undefined ? {} : { secretRef }),
+      models: parsed.models,
+      weight: parsed.weight,
+      enabled: parsed.enabled,
+      health: existing?.health ?? 'healthy',
+      healthScore: existing?.healthScore ?? 1,
+    }
+    LlmRoutes.validate(candidate)
+    if (parsed.secret !== undefined && parsed.source === 'byok' && secretRef !== undefined) {
+      await this.ctx.credentials.set(credentialRef(secretRef), parsed.secret)
+    }
+    let record: ConnectionRecord
+    try {
+      record = this.ctx.connections.upsert(candidate)
+    } catch (error) {
+      if (parsed.secret !== undefined && parsed.source === 'byok' && secretRef !== undefined) {
+        await this.ctx.credentials.unset(credentialRef(secretRef))
+      }
+      throw error
+    }
+    if (existing?.secretRef && (parsed.source === 'cloud' || (parsed.secret !== undefined && secretRef !== existing.secretRef))) {
+      await this.ctx.credentials.unset(credentialRef(existing.secretRef))
+    }
+    const { secretRef: _secretRef, ...safe } = record
+    const info = record.source === 'byok' && record.secretRef
+      ? await this.ctx.credentials.describe(credentialRef(record.secretRef))
+      : undefined
+    return {
+      ...safe,
+      baseUrl: maskBaseUrl(record.baseUrl),
+      credentialConfigured: info?.configured ?? false,
+      ...(info?.masked === undefined ? {} : { maskedSecret: info.masked }),
+    }
+  }
+
+  /** Remove a connection and its stored keychain value. */
+  @Remote('remove')
+  async remove(id: string): Promise<void> {
+    const connectionId = ConnectionIdSchema.parse(id)
+    const record = this.ctx.connections.list().find(item => item.id === connectionId)
+    this.ctx.connections.remove(connectionId)
+    if (record?.secretRef) await this.ctx.credentials.unset(credentialRef(record.secretRef))
+  }
+
+  /** Test a connection without including upstream response data. */
+  @Remote('test')
+  test(id: string): Promise<ConnectionTestResult> { return this.ctx.connections.test(ConnectionIdSchema.parse(id)) }
+
+  /** Return the selected source for a generation capability. */
+  @Remote('sourceFor')
+  sourceFor(kind: ConnectionKind): 'byok' | 'cloud' { return this.ctx.connections.sourceFor(z.enum(['llm', 'image', 'video', 'audio']).parse(kind)) }
+
+  /** Select BYOK or cloud for a generation capability. */
+  @Remote('setSourceFor')
+  setSourceFor(kind: ConnectionKind, source: 'byok' | 'cloud'): void {
+    this.ctx.connections.setSourceFor(z.enum(['llm', 'image', 'video', 'audio']).parse(kind), z.enum(['byok', 'cloud']).parse(source))
+  }
+}
+
+/** Install the connection selector and settings Remote API. */
 export function apply(ctx: Context, config?: Config): void {
+  ctx.effect(() => ctx.huaDb.registerMigrations('connections', CONNECTION_MIGRATIONS), 'connections migrations')
   const { testTimeoutMs } = Config.parse(config)
   const probes = new Map<ConnectionId, AbortController>()
   const routes = new LlmRoutes()
+  const sourceSelection = new Map<ConnectionKind, 'byok' | 'cloud'>()
+  const sourceFor: ConnectionsService['sourceFor'] = kind => sourceSelection.get(kind) ?? 'byok'
+  for (const row of ctx.huaDb.read(db => db.all('SELECT kind, source FROM hua_connection_sources'))) {
+    sourceSelection.set(z.enum(['llm', 'image', 'video', 'audio']).parse(row.kind), z.enum(['byok', 'cloud']).parse(row.source))
+  }
   const selector = new ConnectionSelector(
     config,
     event => { ctx.emit('hua/generation/connection-health', event) },
     (id, record) => {
-      routes.update(id, record)
+      ctx.huaDb.transaction(db => {
+        if (record) db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json', [id, JSON.stringify(record)])
+        else db.run('DELETE FROM hua_connections WHERE id = ?', [id])
+        routes.update(sourceFor('llm'), id, record)
+      })
       probes.get(id)?.abort()
     },
+    () => {
+      for (const probe of probes.values()) probe.abort()
+      probes.clear()
+      routes.clear()
+    },
   )
+  for (const row of ctx.huaDb.read(db => db.all('SELECT record_json FROM hua_connections ORDER BY id'))) {
+    const saved = ConnectionRecordSchema.parse(JSON.parse(String(row.record_json)))
+    selector.register(saved)
+  }
   ctx.inject(['piAiProviders', 'credentials'], child => {
-    child.effect(() => routes.bind(child.piAiProviders, selector.list('llm')), 'hua-connections.llm')
+    child.effect(() => routes.bind(child.piAiProviders, selector.list('llm'), sourceFor('llm')), 'hua-connections.llm')
   })
   const service: ConnectionsService = {
     selector,
@@ -360,10 +561,47 @@ export function apply(ctx: Context, config?: Config): void {
       }
     },
     list: kind => selector.list(kind),
+    upsert(input) {
+      const current = selector.list().some(record => record.id === input.id)
+      if (current) selector.replace(input)
+      else selector.register(input)
+      const saved = selector.list().find(record => record.id === input.id)
+      if (!saved) throw new GenerationError('Connection could not be registered', 'HUA_GEN_CONNECTION_MISSING')
+      return saved
+    },
+    remove(id) {
+      selector.remove(id)
+    },
+    sourceFor,
+    resolveSource(kind, model) {
+      const source = service.sourceFor(kind)
+      if (!selector.candidates({ kind, model, source }).length) {
+        throw new GenerationError(`No enabled ${source} connection supports ${kind}/${model}`, 'HUA_GEN_CONNECTION_MISSING')
+      }
+      return source
+    },
+    setSourceFor(kind, source) {
+      const restoreByok = kind === 'llm' && source === 'byok' && sourceFor('llm') === 'cloud'
+      try {
+        ctx.huaDb.transaction(db => {
+          db.run('INSERT INTO hua_connection_sources (kind, source) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET source=excluded.source', [kind, source])
+          if (restoreByok) routes.publish(selector.list('llm'), source)
+        })
+      } catch (error) {
+        if (restoreByok) routes.clear()
+        throw error
+      }
+      sourceSelection.set(kind, source)
+      if (kind === 'llm' && source === 'cloud') routes.clear()
+    },
     select: request => selector.select(request),
   }
   ctx.effect(() => {
     ctx.provide('connections', service)
-    return () => { selector.clear() }
+    return () => {
+      selector.clear()
+      sourceSelection.clear()
+    }
   }, 'hua-connections.lifecycle')
+  new ConnectionsRemoteController(ctx)
 }

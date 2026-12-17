@@ -1,11 +1,15 @@
 import { Context } from '@deepseek-ai/cordis'
 import * as connections from '@hua/connections'
+import { openTestDatabase } from '@hua/db'
 import { newConnectionId, newGenTaskId } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as routes from '../src/index.ts'
 
 it('keeps the default profile offline and revokes issued routes when the plugin unloads', async () => {
   const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(() => { cleanup() })
+  ctx.provide('huaDb', database)
   const network = vi.fn<typeof fetch>()
   vi.stubEnv('HUA_MODEL_MODE', undefined)
   vi.stubGlobal('fetch', network)

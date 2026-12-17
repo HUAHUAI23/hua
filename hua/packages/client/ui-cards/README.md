@@ -1,6 +1,6 @@
 # @hua/ui-cards
 
-Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_node`、`canvas_read` 和 `generate_image`。路由按工具名调用对应的 v1 解析器，支持直接元数据和 `presentationMeta` 封装。未完成、报错、被拒绝、缺字段、错误版本和无法识别的 JSON 均显示 Harness 通用工具行。
+Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_node`、`canvas_read`、`generate_image`、`asset_upsert`、`asset_attach_image`、`doc_create` 和 `doc_save`。路由按工具名调用对应的 v1 解析器，支持直接元数据和 `presentationMeta` 封装。未完成、报错、被拒绝、缺字段、错误版本和无法识别的 JSON 均显示 Harness 通用工具行。
 
 画布节点卡片只用记录中的数据重建内容。读取卡默认折叠，展开后按当前语言显示节点类型，包括视频生成、流程组、节点组和文档引用。新增和修改卡向 Host 查询撤销状态，在连接重置或收到 `hua/canvas/changed` 后刷新。只有用户点击可用的撤销按钮才提交画布 ID 和调用 ID。
 
@@ -8,6 +8,8 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 点击定位时先用 `hasNode` 验证目标，失败时留在当前对话并提示。成功后通过 Cordis 事件 `hua/canvas/navigate` 传递 `canvasId` 与 `nodeId`，由布局打开画布并让 React Flow 居中选中节点。
 
+故事资产变更卡（`hua.asset.changed.v1`，对应 `asset_upsert`、`asset_attach_image`）与文档变更卡（`hua.document.changed.v1`，对应 `doc_create`、`doc_save`）通过 `CardTasksRemote` 的 `getAsset` / `getDocument` 只读查询最新元信息与同源缩略图 URL。故事资产卡展示名称、类型、`@ref`、缩略图摘要及「打开资产板定位」动作，点击前先向 Host 校验资产是否存在，成功后发出 `hua/assets/navigate` 并切换至 `hua-assets` 面板；文档卡展示标题、类型、版本号变更摘要、上游依据数量及「在编辑器打开」动作，校验通过后发出 `hua/documents/navigate` 并切换至 `hua-documents` 面板。目标已删除时留在当前对话并优雅显示不可定位提示，未知版本或非法元数据回退通用工具结果。
+
 ## Session 回放测试
 
-在仓库根目录运行 `pnpm run test:snapshot hua/packages/client/ui-cards/tests/cards.snapshot.client.tsx`。用例读取 `tests/session.v4.jsonl` 和 `tests/generate-image.session.v4.jsonl`，通过 Harness 的 `parseSessionLog` 恢复事件，再由 Conversation、Chat 和 Tool 插件配对调用与结果并选择卡片。冷恢复回放仅通过 `ctx.remote` 读取撤销状态与持久任务快照，不触发画布写入、任务创建、重试或媒体派生。
+在仓库根目录运行 `pnpm run test:snapshot hua/packages/client/ui-cards/tests/cards.snapshot.client.tsx`。用例读取 `tests/session.v4.jsonl`、`tests/generate-image.session.v4.jsonl` 和 `tests/asset-document.session.v4.jsonl`，通过 Harness 的 `parseSessionLog` 恢复事件，再由 Conversation、Chat 和 Tool 插件配对调用与结果并选择卡片。冷恢复回放仅通过 `ctx.remote` 读取撤销状态、持久任务快照以及资产/文档只读摘要，不触发画布写入、资产或文档写入、任务创建、重试或媒体派生。

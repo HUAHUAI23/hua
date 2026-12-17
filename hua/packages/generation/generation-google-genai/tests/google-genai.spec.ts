@@ -1,6 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import * as connections from '@hua/connections'
 import { ConnectionIdSchema, ModelKeySchema } from '@hua/contracts'
+import { openTestDatabase } from '@hua/db'
 import * as generation from '@hua/generation'
 import * as routes from '@hua/generation-route'
 import { newGenTaskId } from '@hua/ids'
@@ -17,6 +18,9 @@ const veo = ModelKeySchema.parse('video/google/veo-3.1-generate-preview')
 
 async function boot(mode?: 'real' | 'mock') {
   const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(() => { cleanup() })
+  ctx.provide('huaDb', database)
   const http = vi.fn<typeof fetch>()
   vi.stubGlobal('fetch', http)
   vi.stubEnv('HUA_MODEL_MODE', mode)
