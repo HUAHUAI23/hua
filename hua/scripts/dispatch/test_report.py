@@ -1,10 +1,11 @@
 """工程总览与日报使用相同的计划和 GitHub 统计。"""
 
 import datetime as dt
+import subprocess
 import unittest
 from unittest.mock import patch
 
-from report import overview, report
+from report import latest_packages, overview, report
 
 
 class Overview(unittest.TestCase):
@@ -47,6 +48,99 @@ class Overview(unittest.TestCase):
         self.assertIn("/issues/42", body)
         self.assertIn("近 24 小时合并 **2** 个 PR", body)
         self.assertIn("审查中 **1** · 开发中 **1** · 排队待派 **2** · 卡住 **1**", body)
+
+    def test_spec_phase_milestone_shows_note_without_bar_or_percent(self):
+        now = dt.datetime(2026, 12, 17, 18, tzinfo=dt.UTC)
+        plan = {"overall": "约 40%", "milestones": {
+            "M1": {"name": "画一只猫（试用）", "eta": "约 12-20"},
+            "M3": {"name": "导演", "eta": "M2 中期拆分", "phase": "spec",
+                   "note": "规格 5/5 已完成，实现任务未拆分"},
+        }}
+        milestones = [
+            dict(title="M1", closed_issues=3, open_issues=7, due_on="2026-12-21T00:00:00Z"),
+            dict(title="M3", closed_issues=5, open_issues=0, due_on=None),
+        ]
+        summary, body = overview(now, plan, milestones, [], dict(codex=2, aiproxy=3, agy=2))
+        self.assertEqual(summary, "整体约 40% · M1 画一只猫 30%（预计 12-20）")
+        m3_line = next(line for line in body.splitlines() if line.startswith("| **M3** "))
+        self.assertEqual(m3_line, "| **M3** 导演 | 规格 5/5 已完成，实现任务未拆分 | — | 未设置 | M2 中期拆分 |")
+        self.assertNotIn("█", m3_line)
+        self.assertNotIn("100%", m3_line)
+
+    def test_highlights_and_risks_before_now_and_omitted_when_empty(self):
+        now = dt.datetime(2026, 12, 17, 18, tzinfo=dt.UTC)
+        base_plan = {"overall": "约 40%", "milestones": {
+            "M1": {"name": "画一只猫（试用）", "eta": "约 12-20"},
+        }}
+        milestones = [dict(title="M1", closed_issues=3, open_issues=7, due_on="2026-12-21T00:00:00Z")]
+        pools = dict(codex=2, aiproxy=3, agy=2)
+
+        plan = {**base_plan, "highlights": ["重点一", "重点二"], "risks": ["风险一"]}
+        summary, body = overview(now, plan, milestones, [], pools)
+        self.assertEqual(summary, "整体约 40% · M1 画一只猫 30%（预计 12-20）")
+        self.assertIn("### 本期重点\n- 重点一\n- 重点二", body)
+        self.assertIn("### 风险\n- 风险一", body)
+        self.assertLess(body.index("### 本期重点"), body.index("### 风险"))
+        self.assertLess(body.index("### 风险"), body.index("### 现在"))
+
+        _, empty_body = overview(now, {**base_plan, "highlights": [], "risks": []}, milestones, [], pools)
+        self.assertNotIn("### 本期重点", empty_body)
+        self.assertNotIn("### 风险", empty_body)
+
+        _, missing_body = overview(now, base_plan, milestones, [], pools)
+        self.assertNotIn("### 本期重点", missing_body)
+        self.assertNotIn("### 风险", missing_body)
+
+    def test_downloads_section_with_and_without_packages(self):
+        now = dt.datetime(2026, 12, 17, 18, tzinfo=dt.UTC)
+        plan = {
+            "overall": "约 40%",
+            "milestones": {"M1": {"name": "画一只猫（试用）", "eta": "约 12-20"}},
+            "downloads": {
+                "note": "macOS 测试包已可下载",
+                "url": "https://example.com/workflows/hua-desktop-packages.yml",
+            },
+        }
+        milestones = [dict(title="M1", closed_issues=3, open_issues=7, due_on="2026-12-21T00:00:00Z")]
+        pools = dict(codex=2, aiproxy=3, agy=2)
+
+        packages = {
+            "url": "https://example.com/runs/123",
+            "artifacts": ["hua-unsigned-mac-arm64", "hua-unsigned-mac-x64"],
+        }
+        summary, body = overview(now, plan, milestones, [], pools, packages=packages)
+        self.assertEqual(summary, "整体约 40% · M1 画一只猫 30%（预计 12-20）")
+        self.assertIn("### 测试安装包", body)
+        self.assertIn("macOS 测试包已可下载", body)
+        self.assertIn("https://example.com/workflows/hua-desktop-packages.yml", body)
+        self.assertIn("[运行记录](https://example.com/runs/123)", body)
+        self.assertIn("`hua-unsigned-mac-arm64`、`hua-unsigned-mac-x64`", body)
+
+        _, fallback_body = overview(now, plan, milestones, [], pools, packages=None)
+        self.assertIn("### 测试安装包", fallback_body)
+        self.assertIn("macOS 测试包已可下载", fallback_body)
+        self.assertIn("https://example.com/workflows/hua-desktop-packages.yml", fallback_body)
+        self.assertNotIn("最近成功构建", fallback_body)
+
+    @patch("report.gh")
+    def test_latest_packages_fetch_and_fallback(self, gh):
+        gh.side_effect = [
+            {"workflow_runs": [{"id": 99, "html_url": "https://example.com/runs/99"}]},
+            {"artifacts": [
+                {"name": "hua-unsigned-mac-arm64", "expired": False},
+                {"name": "old-artifact", "expired": True},
+            ]},
+        ]
+        self.assertEqual(
+            latest_packages(),
+            {"url": "https://example.com/runs/99", "artifacts": ["hua-unsigned-mac-arm64"]},
+        )
+
+        gh.side_effect = [{"workflow_runs": []}]
+        self.assertIsNone(latest_packages())
+
+        gh.side_effect = subprocess.CalledProcessError(1, "gh")
+        self.assertIsNone(latest_packages())
 
     @patch("report.gh")
     def test_publish_both_project_fields(self, gh):
