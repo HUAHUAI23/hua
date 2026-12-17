@@ -32,6 +32,39 @@ const caption = z.strictObject({
 const fps = 30
 const frame = (timeMs: number) => Math.round(timeMs * fps / 1000)
 
+/** EDL 中片段在成片时间线上的裁剪后位置。 */
+export interface PlacedClip {
+  readonly startMs: number
+  readonly endMs: number
+  readonly frameCount: number
+}
+
+/**
+ * 按片段裁剪时长与前一段指向本段的叠化时长放置视频片段。
+ * @param clips - 按播放顺序排列的 EDL 视频片段。
+ * @returns 每段在时间线上的起止时间和累计取整后的帧数。
+ */
+export function placeClips(clips: readonly Cut[]): PlacedClip[] {
+  const placed: PlacedClip[] = []
+  let endMs = 0
+  for (const [index, clip] of clips.entries()) {
+    const previous = clips[index - 1]
+    const startMs = previous ? endMs - previous.dissolveMs : 0
+    endMs = startMs + clip.outMs - clip.inMs
+    placed.push({ startMs, endMs, frameCount: frame(endMs) - frame(startMs) })
+  }
+  return placed
+}
+
+/**
+ * 返回末段结束位置，等于各段时长之和减去叠化总时长。
+ * @param clips - 按播放顺序排列的 EDL 视频片段。
+ * @returns 成片时长，单位为毫秒。
+ */
+export function timelineDurationMs(clips: readonly Cut[]): number {
+  return placeClips(clips).at(-1)?.endMs ?? 0
+}
+
 /** 外部请求与持久化清单共用。素材可读性和源时长由项目预检确认。 */
 export const EditListSchema = z.strictObject({
   version: z.literal(1),
@@ -44,21 +77,20 @@ export const EditListSchema = z.strictObject({
     format: z.literal('mp4'),
   }),
 }).superRefine(({ clips, captions }, ctx) => {
-  let durationMs = 0
-  let overlap = 0
+  const placed = placeClips(clips)
   for (const [index, clip] of clips.entries()) {
     const length = clip.outMs - clip.inMs
-    const end = durationMs + length
-    if (overlap + clip.dissolveMs >= length || (index === clips.length - 1 && clip.dissolveMs !== 0)) {
+    const overlap = (clips[index - 1]?.dissolveMs ?? 0) + clip.dissolveMs
+    if (overlap >= length || (index === clips.length - 1 && clip.dissolveMs !== 0)) {
       ctx.addIssue({ code: 'custom', path: ['clips', index, 'dissolveMs'], message: '首尾叠化之和须小于段长，末段不得向后叠化' })
     }
-    if (!Number.isSafeInteger(end) || frame(end) <= frame(durationMs)) {
+    const item = placed[index]
+    if (!item || !Number.isSafeInteger(item.endMs) || item.frameCount <= 0) {
       ctx.addIssue({ code: 'custom', path: ['clips', index, 'outMs'], message: '累计时间越界或片段取整后无画面' })
     }
-    overlap = clip.dissolveMs
-    durationMs = end - overlap
   }
 
+  const durationMs = timelineDurationMs(clips)
   let previousEnd = 0
   for (const [index, item] of captions.entries()) {
     if (item.startMs < previousEnd || item.endMs > durationMs) {

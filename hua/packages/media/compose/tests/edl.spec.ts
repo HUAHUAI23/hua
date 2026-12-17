@@ -1,5 +1,5 @@
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import { ComposeError, ComposeTaskIdSchema, EditListSchema, HUA_COMPOSE_ERROR_CODES, type EditList } from '@hua/compose'
+import { ComposeError, ComposeTaskIdSchema, EditListSchema, HUA_COMPOSE_ERROR_CODES, placeClips, timelineDurationMs, type EditList } from '@hua/compose'
 import { newMediaObjectId, uuidv7 } from '@hua/ids'
 import { expect, it } from 'vitest'
 
@@ -34,6 +34,22 @@ it('在累计时间点取整到帧，拒绝没有画面的片段', () => {
   })
   expect(timed(40, 11).success).toBe(true)
   expect(timed(20, 20).success).toBe(false)
+})
+
+it('按连续叠化放置片段并以累计帧边界计算时长', () => {
+  const clips = [
+    { ...clip, outMs: 5000, dissolveMs: 1000 },
+    { ...clip, outMs: 4000, dissolveMs: 500 },
+    { ...last, outMs: 2000 },
+  ]
+  expect(placeClips(clips)).toEqual([
+    { startMs: 0, endMs: 5000, frameCount: 150 },
+    { startMs: 4000, endMs: 8000, frameCount: 120 },
+    { startMs: 7500, endMs: 9500, frameCount: 60 },
+  ])
+  expect(timelineDurationMs(clips)).toBe(9500)
+  expect(timelineDurationMs([{ ...clip, outMs: 5000, dissolveMs: 1000 }, last])).toBe(8000)
+  expect(placeClips([{ ...last, outMs: 40 }, { ...last, outMs: 11 }]).map(item => item.frameCount)).toEqual([1, 1])
 })
 
 it('相邻叠化不得占满中间片段，最后一个片段只能硬切', () => {

@@ -77,6 +77,21 @@ it('预检报告越界的片段或音轨，非法清单不产生任务', async (
   expect(fake.list(projectId, 20)).toEqual([])
 })
 
+it('拒绝项目外素材、错误媒体类型和缺失的编码能力', async () => {
+  const { fake, projectId, edl, other } = setup()
+  const unavailable = { code: 'HUA_COMPOSE_MEDIA_UNAVAILABLE', stage: 'check' }
+  await expect(fake.validate(projectId, { ...edl, clips: other.edl.clips })).rejects.toMatchObject(unavailable)
+  await expect(fake.validate(projectId, { ...edl, tracks: [{ ...edl.tracks[0]!, mediaId: edl.clips[0]!.mediaId }] }))
+    .rejects.toMatchObject({ ...unavailable, itemIndex: 0 })
+
+  const unsupported = createFakeCompose({
+    media: () => ({ kind: 'video', durationMs: 6000 }),
+    estimateBytes: () => { throw new ComposeError('HUA_COMPOSE_UNSUPPORTED', { stage: 'check' }) },
+  })
+  await expect(unsupported.validate(projectId, { ...edl, tracks: [] }))
+    .rejects.toMatchObject({ code: 'HUA_COMPOSE_UNSUPPORTED', stage: 'check' })
+})
+
 it('资源预检失败不入队，释放空间后可用同键重试', async () => {
   const { projectId, edl } = project()
   let available = false

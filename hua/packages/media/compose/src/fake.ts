@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
 import { ComposeError, ComposeTaskIdSchema, type Compose, type ComposeTaskId, type ComposeView } from './contract.ts'
-import { EditListSchema, type EditList } from './edl.ts'
+import { EditListSchema, timelineDurationMs, type EditList } from './edl.ts'
 
 /** 每次预检从当前项目读取素材和资源夹具。 */
 export interface FakeComposeOptions {
@@ -60,7 +60,7 @@ function preflight(options: FakeComposeOptions, projectId: ProjectId, edl: EditL
       if (item.outMs > media.durationMs) throw new ComposeError('HUA_COMPOSE_INVALID_EDL', { stage: 'check', itemIndex })
     }
   }
-  const durationMs = edl.clips.reduce((sum, cut) => sum + (cut.outMs - cut.inMs) - cut.dissolveMs, 0)
+  const durationMs = timelineDurationMs(edl.clips)
   return { durationMs, requiredBytes: options.estimateBytes(projectId, edl, durationMs) }
 }
 
