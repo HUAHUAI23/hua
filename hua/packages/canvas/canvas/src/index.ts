@@ -49,6 +49,9 @@ export type CanvasOrigin =
   | { readonly author: 'agent'; readonly sessionId: string; readonly callId: string }
   | { readonly author: 'plan'; readonly planRunId: string }
 
+/** A connected person's gestures or one Agent call in the bound Session. */
+export type UndoScope = Extract<CanvasOrigin, { author: 'person' | 'agent' }>
+
 /** Call identity carried by a trusted Agent transaction origin. */
 export type AgentCallId = Extract<CanvasOrigin, { readonly author: 'agent' }>['callId']
 
@@ -166,6 +169,10 @@ export interface CanvasService {
    * @returns the committed sequence and IDs assigned to new entities.
    */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
+  /** Reverts one gesture or all writes from one Agent call. Empty stacks leave the sequence unchanged. */
+  undo(id: CanvasId, scope: UndoScope): void
+  /** Restores one gesture or all writes from one previously undone Agent call. */
+  redo(id: CanvasId, scope: UndoScope): void
   /** Reports whether the Host still authorizes undo for one Agent call.
    * @param canvasId - canvas containing the recorded call.
    * @param callId - ID from the trusted Agent origin.
@@ -178,6 +185,12 @@ export interface CanvasService {
    * @returns `undone` or the current state that prevents an undo.
    */
   undoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
+  /** Restores an undone call in the bound Session and returns its current undo state.
+   * @param canvasId - canvas containing the recorded call.
+   * @param callId - ID from the trusted Agent origin.
+   * @returns `available` when restored, or the current state preventing redo.
+   */
+  redoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
   /** Returns a stable fingerprint of the current canvas content. */
   fingerprint(id: CanvasId): string
   /** Returns persisted changes after a sequence, excluding an optional origin. */

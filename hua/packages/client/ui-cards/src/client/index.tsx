@@ -72,6 +72,7 @@ export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 interface Actions extends TaskCardActions, AssetCardActions, DocumentCardActions {
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
+  redo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   subscribe(canvasId: CanvasId, refresh: () => void): () => void
 }
 
@@ -171,7 +172,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
     {added ? meta.nodes.map(node => row(node.id, node.title, t(node.type === 'text' ? 'textNode' : node.type)))
       : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => t(field)).join(' · '))}
     {failure}
-    <Undo canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />
+    <CallHistory canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />
   </section>
 }
 
@@ -180,9 +181,9 @@ const reasons = {
   'already-undone': 'alreadyUndone', undone: 'alreadyUndone', failed: 'undoFailed',
 } as const
 
-function Undo({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'> & { canvasId: CanvasId }) {
+function CallHistory({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'> & { canvasId: CanvasId }) {
   const [state, setState] = useState<AgentUndoStatus | 'loading' | 'failed'>('loading')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'undo' | 'redo' | null>(null)
   const [retry, setRetry] = useState(0)
   const generation = useRef(0)
   useEffect(() => {
@@ -197,24 +198,27 @@ function Undo({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'
     refresh()
     return () => { generation.current++; unsubscribe() }
   }, [actions, callId, canvasId, retry])
-  const undo = async () => {
-    if (busy || state !== 'available') return
+  const action = state === 'undone' || state === 'already-undone' ? 'redo' : 'undo'
+  const enabled = state === 'available' || action === 'redo'
+  const submit = async () => {
+    if (busy || !enabled) return
     const current = ++generation.current
-    setBusy(true)
+    setBusy(action)
     try {
-      const result = await actions.undo(canvasId, callId)
+      const result = await actions[action](canvasId, callId)
       if (current === generation.current) setState(result.ok ? result.value : 'failed')
     } catch {
       if (current === generation.current) setState('failed')
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
-  const label = state === 'loading' ? t('checkingUndo') : t('undo')
+  const label = busy ? t(busy === 'redo' ? 'redoing' : 'undoing')
+    : state === 'loading' ? t('checkingUndo') : t(action)
   return <footer>
     {state !== 'loading' && state !== 'available' && <small role="status">{t(reasons[state])}</small>}
     {state === 'failed' ? <button type="button" onClick={() => { setRetry(value => value + 1) }}>{t('retry')}</button>
-      : <button type="button" disabled={busy || state !== 'available'} onClick={() => { void undo() }}>{busy ? t('undoing') : label}</button>}
+      : <button type="button" disabled={busy !== null || !enabled} onClick={() => { void submit() }}>{label}</button>}
   </footer>
 }
 
@@ -238,6 +242,7 @@ function registerCards(ctx: Context): void {
     tasks,
     canUndo: (canvasId, callId) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId),
     undo: (canvasId, callId) => ctx.remote.canvas.undoAgentCall({ canvasId }, callId),
+    redo: (canvasId, callId) => ctx.remote.canvas.redoAgentCall({ canvasId }, callId),
     locate: async (canvasId, nodeId) => {
       const result = await ctx.remote.canvas.hasNode({ canvasId }, nodeId)
       if (!result.ok || !result.value) return false
