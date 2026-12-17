@@ -716,30 +716,36 @@ describe('GenerateImageCard', () => {
     const media1 = newMediaObjectId()
     const media2 = newMediaObjectId()
 
-    function TestHost({ renderSlot }: PropsRenderSlots<'shell.overlay' | 'tool.call.toolview'>) {
+    const sessionId = await runtime.sessions.add({ id: 'card-global-viewer' })
+    using session = runtime.sessions.retain(sessionId)
+    await session.ready
+
+    function TestHost({ renderSlot, SessionProvider }: PropsRenderSlots<'shell.overlay' | 'tool.call.toolview'>) {
       return (
         <div>
           <div data-testid="card-host">
-            {renderSlot('tool.call.toolview', {
-              callId: 'gen-call-global-viewer',
-              toolName: 'generate_image',
-              phase: 'result',
-              block: {
-                meta: {
-                  schema: 'hua.generate-image.v1',
-                  version: 1,
-                  taskId,
-                  jobId: 'job-global-viewer',
-                  canvasId,
-                  nodeId,
-                  status: 'running',
-                  modelName: 'GPT Image 1',
-                  estimate: { amount: 0.25, currency: 'USD' },
-                  mediaIds: [],
+            <SessionProvider session={session}>
+              {renderSlot('tool.call.toolview', {
+                callId: 'gen-call-global-viewer',
+                toolName: 'generate_image',
+                phase: 'result',
+                block: {
+                  meta: {
+                    schema: 'hua.generate-image.v1',
+                    version: 1,
+                    taskId,
+                    jobId: 'job-global-viewer',
+                    canvasId,
+                    nodeId,
+                    status: 'running',
+                    modelName: 'GPT Image 1',
+                    estimate: { amount: 0.25, currency: 'USD' },
+                    mediaIds: [],
+                  },
                 },
-              },
-              fallback: <span>Generic tool result</span>,
-            } as never, { entryKey: 'generate_image' })}
+                fallback: <span>Generic tool result</span>,
+              } as never, { entryKey: 'generate_image' })}
+            </SessionProvider>
           </div>
           <div data-testid="overlay-host">{renderSlot('shell.overlay', {})}</div>
         </div>
@@ -747,7 +753,7 @@ describe('GenerateImageCard', () => {
     }
     await runtime.root.declare({
       'shell.overlay': { kind: 'list', scope: 'root' },
-      'tool.call.toolview': { kind: 'keyed', scope: 'root' },
+      'tool.call.toolview': { kind: 'keyed', scope: 'session' },
     }, TestHost)
 
     const get = vi.fn(async () => ({
@@ -820,5 +826,6 @@ describe('GenerateImageCard', () => {
     // Escape closes global viewer
     await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
     expect(within(overlayHost).queryByTestId('hua-media-viewer')).toBeNull()
+    rootView.unmount()
   })
 })

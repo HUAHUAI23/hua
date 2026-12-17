@@ -136,7 +136,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  min-height: 0;
+  min-height: min(240px, 45vh);
   border-radius: 12px;
   overflow: hidden;
   background: var(--dsw-alias-bg-base);
@@ -144,10 +144,21 @@
 }
 
 .video {
+  grid-area: 1 / 1;
   display: block;
   width: 100%;
   max-height: 70vh;
   object-fit: contain;
+}
+
+.videoFrame .statusPanel {
+  grid-area: 1 / 1;
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  z-index: 1;
+  margin: 16px;
 }
 
 .videoControls {

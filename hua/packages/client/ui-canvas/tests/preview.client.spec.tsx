@@ -215,7 +215,8 @@ it('loads thumbnails before click and opens original image/video in global @hua/
 
   // Before click: only poster image is rendered, no <video> or original URL
   expect(videoView.container.querySelector('video')).toBeNull()
-  expect(videoView.getByAltText('Harbor clip').getAttribute('src')).toBe(`/hua/media/${videoId}?v=poster`)
+  const posterImg = videoView.getByAltText('Harbor clip')
+  expect(posterImg.getAttribute('src')).toBe(`/hua/media/${videoId}?v=poster`)
 
   // Click video node poster -> opens global viewer with original video stream URL
   await act(async () => {
@@ -224,6 +225,24 @@ it('loads thumbnails before click and opens original image/video in global @hua/
   const videoViewer = overlayView.getByTestId('hua-media-viewer')
   expect(videoViewer.getAttribute('data-source')).toBe('canvas')
   expect(within(videoViewer).getByLabelText('Harbor clip').getAttribute('src')).toBe(`/hua/media/${videoId}`)
+
+  await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+  expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
+
+  // After poster 404/error: placeholder is shown, open button remains clickable and still opens original video
+  await act(async () => {
+    fireEvent.error(posterImg)
+  })
+  expect(videoView.getByTestId('video-poster-placeholder').textContent).toContain(translate('videoPosterUnavailable'))
+  const fallbackOpenButton = videoView.getByRole('button', { name: 'Harbor clip' })
+  await act(async () => {
+    fireEvent.click(fallbackOpenButton)
+  })
+  const fallbackViewer = overlayView.getByTestId('hua-media-viewer')
+  expect(fallbackViewer.getAttribute('data-source')).toBe('canvas')
+  const fallbackVideo = within(fallbackViewer).getByLabelText('Harbor clip')
+  expect(fallbackVideo.getAttribute('src')).toBe(`/hua/media/${videoId}`)
+  expect(fallbackVideo.getAttribute('poster')).toBeNull()
 
   await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
   expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
