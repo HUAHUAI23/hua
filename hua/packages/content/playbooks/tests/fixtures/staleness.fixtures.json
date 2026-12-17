@@ -1,0 +1,1313 @@
+{
+  "schemaVersion": 1,
+  "specRef": "hua/docs/modules/PLY.md §3.2, §10",
+  "portedFrom": [
+    "reference/mina/apps/api/src/modules/screenwriting/revision-basis.test.ts"
+  ],
+  "cases": [
+    {
+      "id": "three-episode-outline-amend-and-ep2-redo",
+      "title": "三集改稿示例：第 2 集大纲 v1→v2 触发第 2、3 集过期而第 1 集可交接；重做第 2 集采纳 v4 后第 3 集仍需基于 v4 重做",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/revision-basis.test.ts"
+      ],
+      "tags": ["three-episode-example", "unrelated-episode-fresh", "cross-stage-staleness", "preserve-history"],
+      "method": {
+        "id": "method-three-episode-v1",
+        "name": "短篇三集剧本法",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "outline",
+            "title": "分集大纲",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "beat",
+              "continuity": 0
+            },
+            "steps": [
+              {
+                "id": "beat",
+                "title": "大纲定稿",
+                "scope": "episode",
+                "context": [{ "kind": "source" }]
+              }
+            ]
+          },
+          {
+            "id": "screenplay",
+            "title": "分集剧本",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "final",
+              "follows": "outline",
+              "continuity": 1
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "剧本定稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "follows_delivery", "stageId": "outline" },
+                  { "kind": "continuity", "count": 1 }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": {
+          "stageId": "screenplay",
+          "stepId": "final"
+        }
+      },
+      "episodes": [
+        { "episode": 1, "title": "雨夜车站" },
+        { "episode": 2, "title": "旧钟楼" },
+        { "episode": 3, "title": "天明之前" }
+      ],
+      "phases": [
+        {
+          "id": "phase-1-ep2-outline-amended-v1-to-v2",
+          "title": "作者把第 2 集大纲从 v1 改为 v2",
+          "documents": [
+            { "documentId": "doc-source", "currentVersion": 1 },
+            { "documentId": "doc-outline-1", "currentVersion": 1 },
+            { "documentId": "doc-outline-2", "currentVersion": 2 },
+            { "documentId": "doc-outline-3", "currentVersion": 1 },
+            { "documentId": "doc-script-1", "currentVersion": 2 },
+            { "documentId": "doc-script-2", "currentVersion": 3 },
+            { "documentId": "doc-script-3", "currentVersion": 1 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-o1-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-1",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null }
+              ]
+            },
+            {
+              "id": "cp-o2-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-2",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null }
+              ]
+            },
+            {
+              "id": "cp-o2-2",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "seq": 2,
+              "parentId": "cp-o2-1",
+              "documentId": "doc-outline-2",
+              "version": 2,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null }
+              ]
+            },
+            {
+              "id": "cp-o3-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 3 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-3",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null }
+              ]
+            },
+            {
+              "id": "cp-s1-2",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 2,
+              "parentId": null,
+              "documentId": "doc-script-1",
+              "version": 2,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-1",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            },
+            {
+              "id": "cp-s2-3",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "seq": 3,
+              "parentId": null,
+              "documentId": "doc-script-2",
+              "version": 3,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-2",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                  "sourceSeq": 1
+                },
+                {
+                  "documentId": "doc-script-1",
+                  "version": 2,
+                  "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+                  "sourceSeq": 2
+                }
+              ]
+            },
+            {
+              "id": "cp-s3-1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-script-3",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-3",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 3 },
+                  "sourceSeq": 1
+                },
+                {
+                  "documentId": "doc-script-2",
+                  "version": 3,
+                  "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+                  "sourceSeq": 3
+                }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "documentId": "doc-script-1",
+              "adoptedVersion": 2,
+              "currentDocVersion": 2,
+              "stale": false,
+              "handoffAllowed": true,
+              "earliestRedoPosition": null,
+              "versionPaths": []
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "documentId": "doc-script-2",
+              "adoptedVersion": 3,
+              "currentDocVersion": 3,
+              "stale": true,
+              "handoffAllowed": false,
+              "blockedReason": "stale_input",
+              "earliestRedoPosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                    "documentId": "doc-outline-2",
+                    "expectedVersion": 1,
+                    "currentVersion": 2,
+                    "reason": "version_changed"
+                  }
+                ]
+              ]
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+              "documentId": "doc-script-3",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": true,
+              "handoffAllowed": false,
+              "blockedReason": "stale_input",
+              "earliestRedoPosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+                    "documentId": "doc-script-2",
+                    "expectedVersion": 3,
+                    "currentVersion": 3,
+                    "reason": "upstream_stale"
+                  },
+                  {
+                    "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                    "documentId": "doc-outline-2",
+                    "expectedVersion": 1,
+                    "currentVersion": 2,
+                    "reason": "version_changed"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "phase-2-ep2-redone-and-adopted-v4",
+          "title": "重做第 2 集剧本并采纳 v4 后，第 2 集恢复有效，第 3 集仍需基于 v4 重做且旧检查点依据不变",
+          "documents": [
+            { "documentId": "doc-source", "currentVersion": 1 },
+            { "documentId": "doc-outline-1", "currentVersion": 1 },
+            { "documentId": "doc-outline-2", "currentVersion": 2 },
+            { "documentId": "doc-outline-3", "currentVersion": 1 },
+            { "documentId": "doc-script-1", "currentVersion": 2 },
+            { "documentId": "doc-script-2", "currentVersion": 4 },
+            { "documentId": "doc-script-3", "currentVersion": 1 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-o1-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-1",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null }
+              ]
+            },
+            {
+              "id": "cp-o2-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-2",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null }
+              ]
+            },
+            {
+              "id": "cp-o2-2",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "seq": 2,
+              "parentId": "cp-o2-1",
+              "documentId": "doc-outline-2",
+              "version": 2,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null }
+              ]
+            },
+            {
+              "id": "cp-o3-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 3 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-3",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null }
+              ]
+            },
+            {
+              "id": "cp-s1-2",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 2,
+              "parentId": null,
+              "documentId": "doc-script-1",
+              "version": 2,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-1",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            },
+            {
+              "id": "cp-s2-3",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "seq": 3,
+              "parentId": null,
+              "documentId": "doc-script-2",
+              "version": 3,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-2",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                  "sourceSeq": 1
+                },
+                {
+                  "documentId": "doc-script-1",
+                  "version": 2,
+                  "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+                  "sourceSeq": 2
+                }
+              ]
+            },
+            {
+              "id": "cp-s2-4",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "seq": 4,
+              "parentId": "cp-s2-3",
+              "documentId": "doc-script-2",
+              "version": 4,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-2",
+                  "version": 2,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                  "sourceSeq": 2
+                },
+                {
+                  "documentId": "doc-script-1",
+                  "version": 2,
+                  "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+                  "sourceSeq": 2
+                }
+              ]
+            },
+            {
+              "id": "cp-s3-1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-script-3",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-3",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 3 },
+                  "sourceSeq": 1
+                },
+                {
+                  "documentId": "doc-script-2",
+                  "version": 3,
+                  "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+                  "sourceSeq": 3
+                }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "documentId": "doc-script-1",
+              "adoptedVersion": 2,
+              "currentDocVersion": 2,
+              "stale": false,
+              "handoffAllowed": true,
+              "earliestRedoPosition": null,
+              "versionPaths": []
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "documentId": "doc-script-2",
+              "adoptedVersion": 4,
+              "currentDocVersion": 4,
+              "stale": false,
+              "handoffAllowed": true,
+              "earliestRedoPosition": null,
+              "versionPaths": []
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+              "documentId": "doc-script-3",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": true,
+              "handoffAllowed": false,
+              "blockedReason": "stale_input",
+              "earliestRedoPosition": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+                    "documentId": "doc-script-2",
+                    "expectedVersion": 3,
+                    "currentVersion": 4,
+                    "reason": "version_changed"
+                  }
+                ]
+              ]
+            }
+          ],
+          "preservedHistoryChecks": [
+            {
+              "checkpointId": "cp-s2-3",
+              "documentId": "doc-script-2",
+              "version": 3,
+              "expectedInputVersions": {
+                "doc-outline-2": 1,
+                "doc-script-1": 2
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unrelated-episode-isolation-and-continuity-zero",
+      "title": "承接为 0 时改第 2 集大纲仅第 2 集失效，第 1 集与第 3 集均不受影响",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/revision-basis.test.ts"
+      ],
+      "tags": ["continuity-0", "unrelated-episode-fresh"],
+      "method": {
+        "id": "method-isolated-episodes-v1",
+        "name": "独立单元剧法",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "outline",
+            "title": "分集大纲",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "beat",
+              "continuity": 0
+            },
+            "steps": [
+              {
+                "id": "beat",
+                "title": "大纲",
+                "scope": "episode",
+                "context": [{ "kind": "source" }]
+              }
+            ]
+          },
+          {
+            "id": "screenplay",
+            "title": "分集剧本",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "final",
+              "follows": "outline",
+              "continuity": 0
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "定稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "follows_delivery", "stageId": "outline" },
+                  { "kind": "continuity", "count": 0 }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": {
+          "stageId": "screenplay",
+          "stepId": "final"
+        }
+      },
+      "episodes": [
+        { "episode": 1, "title": "单元 1" },
+        { "episode": 2, "title": "单元 2" },
+        { "episode": 3, "title": "单元 3" }
+      ],
+      "phases": [
+        {
+          "id": "ep2-outline-v1-to-v2-ep1-ep3-stay-fresh",
+          "title": "第 2 集大纲改为 v2 后，第 1 集和第 3 集保持有效",
+          "documents": [
+            { "documentId": "doc-source", "currentVersion": 1 },
+            { "documentId": "doc-outline-1", "currentVersion": 1 },
+            { "documentId": "doc-outline-2", "currentVersion": 2 },
+            { "documentId": "doc-outline-3", "currentVersion": 1 },
+            { "documentId": "doc-script-1", "currentVersion": 1 },
+            { "documentId": "doc-script-2", "currentVersion": 1 },
+            { "documentId": "doc-script-3", "currentVersion": 1 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-o1-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-1",
+              "version": 1,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-o2-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-2",
+              "version": 1,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-o2-2",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "seq": 2,
+              "parentId": "cp-o2-1",
+              "documentId": "doc-outline-2",
+              "version": 2,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-o3-1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 3 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline-3",
+              "version": 1,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-s1-1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-script-1",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-1",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            },
+            {
+              "id": "cp-s2-1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-script-2",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-2",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                  "sourceSeq": 1
+                }
+              ]
+            },
+            {
+              "id": "cp-s3-1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-script-3",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-outline-3",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 3 },
+                  "sourceSeq": 1
+                }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "documentId": "doc-script-1",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": false,
+              "handoffAllowed": true,
+              "earliestRedoPosition": null,
+              "versionPaths": [],
+              "directBasisDocumentIds": ["doc-outline-1"]
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "documentId": "doc-script-2",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": true,
+              "handoffAllowed": false,
+              "blockedReason": "stale_input",
+              "earliestRedoPosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                    "documentId": "doc-outline-2",
+                    "expectedVersion": 1,
+                    "currentVersion": 2,
+                    "reason": "version_changed"
+                  }
+                ]
+              ],
+              "directBasisDocumentIds": ["doc-outline-2"]
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+              "documentId": "doc-script-3",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": false,
+              "handoffAllowed": true,
+              "earliestRedoPosition": null,
+              "versionPaths": [],
+              "directBasisDocumentIds": ["doc-outline-3"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cross-stage-indirect-basis-propagation",
+      "title": "阶段终步仅读同阶段前步时仍可追至上游阶段边界并检出过期",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/revision-basis.test.ts"
+      ],
+      "tags": ["cross-stage-staleness", "indirect-basis"],
+      "method": {
+        "id": "method-cross-stage-v1",
+        "name": "两阶段间接依据法",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "concept",
+            "title": "全剧梗概",
+            "steps": [
+              { "id": "synopsis", "title": "梗概定稿", "scope": "series", "context": [{ "kind": "source" }] }
+            ]
+          },
+          {
+            "id": "structure",
+            "title": "结构拆解",
+            "steps": [
+              {
+                "id": "plan",
+                "title": "拆解规划",
+                "scope": "series",
+                "context": [{ "kind": "step", "stageId": "concept", "stepId": "synopsis" }]
+              },
+              {
+                "id": "outline",
+                "title": "结构总纲",
+                "scope": "series",
+                "context": [{ "kind": "step", "stageId": "structure", "stepId": "plan" }]
+              }
+            ]
+          }
+        ],
+        "delivery": { "stageId": "structure", "stepId": "outline" }
+      },
+      "episodes": [
+        { "episode": 1, "title": "全剧" }
+      ],
+      "phases": [
+        {
+          "id": "synopsis-v4-to-v5-reaches-outline-through-plan",
+          "title": "梗概从 v4 改为 v5，结构总纲通过拆解规划追到过期并要求从规划步重做",
+          "documents": [
+            { "documentId": "doc-source", "currentVersion": 1 },
+            { "documentId": "doc-synopsis", "currentVersion": 5 },
+            { "documentId": "doc-plan", "currentVersion": 2 },
+            { "documentId": "doc-outline", "currentVersion": 1 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-syn-4",
+              "position": { "stageId": "concept", "stepId": "synopsis", "episode": null },
+              "seq": 4,
+              "parentId": null,
+              "documentId": "doc-synopsis",
+              "version": 4,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-syn-5",
+              "position": { "stageId": "concept", "stepId": "synopsis", "episode": null },
+              "seq": 5,
+              "parentId": "cp-syn-4",
+              "documentId": "doc-synopsis",
+              "version": 5,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-plan-2",
+              "position": { "stageId": "structure", "stepId": "plan", "episode": null },
+              "seq": 2,
+              "parentId": null,
+              "documentId": "doc-plan",
+              "version": 2,
+              "inputs": [
+                {
+                  "documentId": "doc-synopsis",
+                  "version": 4,
+                  "sourcePosition": { "stageId": "concept", "stepId": "synopsis", "episode": null },
+                  "sourceSeq": 4
+                }
+              ]
+            },
+            {
+              "id": "cp-out-1",
+              "position": { "stageId": "structure", "stepId": "outline", "episode": null },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-outline",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-plan",
+                  "version": 2,
+                  "sourcePosition": { "stageId": "structure", "stepId": "plan", "episode": null },
+                  "sourceSeq": 2
+                }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "structure", "stepId": "outline", "episode": null },
+              "documentId": "doc-outline",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": true,
+              "handoffAllowed": false,
+              "blockedReason": "stale_input",
+              "earliestRedoPosition": { "stageId": "structure", "stepId": "plan", "episode": null },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "structure", "stepId": "plan", "episode": null },
+                    "documentId": "doc-plan",
+                    "expectedVersion": 2,
+                    "currentVersion": 2,
+                    "reason": "upstream_stale"
+                  },
+                  {
+                    "position": { "stageId": "concept", "stepId": "synopsis", "episode": null },
+                    "documentId": "doc-synopsis",
+                    "expectedVersion": 4,
+                    "currentVersion": 5,
+                    "reason": "version_changed"
+                  }
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "continuity-five-boundary-and-batch-neighbour-exclusion",
+      "title": "承接 5 仅记录前 5 集，同批邻集与窗外旧集不误入直接依据",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/revision-basis.test.ts"
+      ],
+      "tags": ["continuity-5", "batch-neighbour-exclusion", "unrelated-episode-fresh"],
+      "method": {
+        "id": "method-cont5-basis-v1",
+        "name": "七集承接五窗口",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "screenplay",
+            "title": "分集剧本",
+            "episodic": {
+              "batchSize": 5,
+              "resumeStep": "final",
+              "continuity": 5
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "剧本定稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "source" },
+                  { "kind": "continuity", "count": 5 }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": { "stageId": "screenplay", "stepId": "final" }
+      },
+      "episodes": [
+        { "episode": 1, "title": "第 1 集" },
+        { "episode": 2, "title": "第 2 集" },
+        { "episode": 3, "title": "第 3 集" },
+        { "episode": 4, "title": "第 4 集" },
+        { "episode": 5, "title": "第 5 集" },
+        { "episode": 6, "title": "第 6 集" },
+        { "episode": 7, "title": "第 7 集" }
+      ],
+      "phases": [
+        {
+          "id": "ep7-amended-does-not-invalidate-batch-neighbour-ep6",
+          "title": "修改第 7 集不影响同批前邻第 6 集，第 7 集直接依据仅含第 2 至 6 集与原文",
+          "documents": [
+            { "documentId": "doc-source", "currentVersion": 1 },
+            { "documentId": "doc-s1", "currentVersion": 1 },
+            { "documentId": "doc-s2", "currentVersion": 1 },
+            { "documentId": "doc-s3", "currentVersion": 1 },
+            { "documentId": "doc-s4", "currentVersion": 1 },
+            { "documentId": "doc-s5", "currentVersion": 1 },
+            { "documentId": "doc-s6", "currentVersion": 1 },
+            { "documentId": "doc-s7", "currentVersion": 2 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-s1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s1",
+              "version": 1,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-s2",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s2",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null },
+                { "documentId": "doc-s1", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 }, "sourceSeq": 1 }
+              ]
+            },
+            {
+              "id": "cp-s3",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s3",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null },
+                { "documentId": "doc-s1", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 }, "sourceSeq": 1 },
+                { "documentId": "doc-s2", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 }, "sourceSeq": 1 }
+              ]
+            },
+            {
+              "id": "cp-s4",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 4 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s4",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null },
+                { "documentId": "doc-s1", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 }, "sourceSeq": 1 },
+                { "documentId": "doc-s2", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 }, "sourceSeq": 1 },
+                { "documentId": "doc-s3", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 3 }, "sourceSeq": 1 }
+              ]
+            },
+            {
+              "id": "cp-s5",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 5 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s5",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null },
+                { "documentId": "doc-s1", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 }, "sourceSeq": 1 },
+                { "documentId": "doc-s2", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 }, "sourceSeq": 1 },
+                { "documentId": "doc-s3", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 3 }, "sourceSeq": 1 },
+                { "documentId": "doc-s4", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 4 }, "sourceSeq": 1 }
+              ]
+            },
+            {
+              "id": "cp-s6",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 6 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s6",
+              "version": 1,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null },
+                { "documentId": "doc-s1", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 }, "sourceSeq": 1 },
+                { "documentId": "doc-s2", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 }, "sourceSeq": 1 },
+                { "documentId": "doc-s3", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 3 }, "sourceSeq": 1 },
+                { "documentId": "doc-s4", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 4 }, "sourceSeq": 1 },
+                { "documentId": "doc-s5", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 5 }, "sourceSeq": 1 }
+              ]
+            },
+            {
+              "id": "cp-s7",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 7 },
+              "seq": 2,
+              "parentId": null,
+              "documentId": "doc-s7",
+              "version": 2,
+              "inputs": [
+                { "documentId": "doc-source", "version": 1, "sourcePosition": null },
+                { "documentId": "doc-s2", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 }, "sourceSeq": 1 },
+                { "documentId": "doc-s3", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 3 }, "sourceSeq": 1 },
+                { "documentId": "doc-s4", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 4 }, "sourceSeq": 1 },
+                { "documentId": "doc-s5", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 5 }, "sourceSeq": 1 },
+                { "documentId": "doc-s6", "version": 1, "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 6 }, "sourceSeq": 1 }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 6 },
+              "documentId": "doc-s6",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": false,
+              "handoffAllowed": true,
+              "earliestRedoPosition": null,
+              "versionPaths": [],
+              "directBasisDocumentIds": ["doc-s1", "doc-s2", "doc-s3", "doc-s4", "doc-s5", "doc-source"]
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 7 },
+              "documentId": "doc-s7",
+              "adoptedVersion": 2,
+              "currentDocVersion": 2,
+              "stale": false,
+              "handoffAllowed": true,
+              "earliestRedoPosition": null,
+              "versionPaths": [],
+              "directBasisDocumentIds": ["doc-s2", "doc-s3", "doc-s4", "doc-s5", "doc-s6", "doc-source"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unconfirmed-draft-missing-doc-cycle-and-diamond-dedup",
+      "title": "未确认新草稿、缺失文档、循环依据阻断交接，菱形依赖按文档与版本去重",
+      "portedFrom": [],
+      "tags": ["unconfirmed-draft", "missing-document", "cycle-detected", "diamond-dedup"],
+      "method": {
+        "id": "method-safety-v1",
+        "name": "安全追溯样例",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "outline",
+            "title": "大纲",
+            "episodic": {
+              "batchSize": 2,
+              "resumeStep": "beat",
+              "continuity": 0
+            },
+            "steps": [
+              { "id": "beat", "title": "大纲", "scope": "episode", "context": [{ "kind": "source" }] }
+            ]
+          },
+          {
+            "id": "screenplay",
+            "title": "剧本",
+            "episodic": {
+              "batchSize": 2,
+              "resumeStep": "final",
+              "follows": "outline",
+              "continuity": 1
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "剧本定稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "follows_delivery", "stageId": "outline" },
+                  { "kind": "continuity", "count": 1 }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": { "stageId": "screenplay", "stepId": "final" }
+      },
+      "episodes": [
+        { "episode": 1, "title": "第 1 集" },
+        { "episode": 2, "title": "第 2 集" }
+      ],
+      "phases": [
+        {
+          "id": "unconfirmed-doc-draft-blocks-handoff",
+          "title": "DOC 存在未确认的新草稿版本时阻止交接",
+          "documents": [
+            { "documentId": "doc-source", "currentVersion": 1 },
+            { "documentId": "doc-o1", "currentVersion": 1 },
+            { "documentId": "doc-s1", "currentVersion": 3 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-o1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-o1",
+              "version": 1,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-s1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s1",
+              "version": 2,
+              "inputs": [
+                {
+                  "documentId": "doc-o1",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "documentId": "doc-s1",
+              "adoptedVersion": 2,
+              "currentDocVersion": 3,
+              "stale": false,
+              "handoffAllowed": false,
+              "blockedReason": "unconfirmed_draft",
+              "earliestRedoPosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+                    "documentId": "doc-s1",
+                    "expectedVersion": 2,
+                    "currentVersion": 3,
+                    "reason": "unconfirmed_draft"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "missing-upstream-document-blocks-handoff",
+          "title": "上游文档缺失时阻止交接",
+          "documents": [
+            { "documentId": "doc-s1", "currentVersion": 1 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-s1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s1",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-o1-missing",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "documentId": "doc-s1",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": true,
+              "handoffAllowed": false,
+              "blockedReason": "missing_document",
+              "earliestRedoPosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                    "documentId": "doc-o1-missing",
+                    "expectedVersion": 1,
+                    "currentVersion": null,
+                    "reason": "missing_document"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "cyclic-basis-blocks-handoff",
+          "title": "检测到循环依据时终止遍历并阻止交接",
+          "documents": [
+            { "documentId": "doc-o1", "currentVersion": 1 },
+            { "documentId": "doc-s1", "currentVersion": 1 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-o1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-o1",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-s1",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            },
+            {
+              "id": "cp-s1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s1",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-o1",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "documentId": "doc-s1",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": true,
+              "handoffAllowed": false,
+              "blockedReason": "cycle_detected",
+              "earliestRedoPosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                    "documentId": "doc-o1",
+                    "expectedVersion": 1,
+                    "currentVersion": 1,
+                    "reason": "upstream_stale"
+                  },
+                  {
+                    "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+                    "documentId": "doc-s1",
+                    "expectedVersion": 1,
+                    "currentVersion": 1,
+                    "reason": "cycle_detected"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "diamond-dependency-deduplicated-by-doc-version",
+          "title": "菱形依赖共用 doc-source v1→v2 时按文档与版本去重且不重复报错",
+          "documents": [
+            { "documentId": "doc-source", "currentVersion": 2 },
+            { "documentId": "doc-o1", "currentVersion": 1 },
+            { "documentId": "doc-o2", "currentVersion": 1 },
+            { "documentId": "doc-s1", "currentVersion": 1 },
+            { "documentId": "doc-s2", "currentVersion": 1 }
+          ],
+          "checkpoints": [
+            {
+              "id": "cp-o1",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-o1",
+              "version": 1,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-o2",
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-o2",
+              "version": 1,
+              "inputs": [{ "documentId": "doc-source", "version": 1, "sourcePosition": null }]
+            },
+            {
+              "id": "cp-s1",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s1",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-o1",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            },
+            {
+              "id": "cp-s2",
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "seq": 1,
+              "parentId": null,
+              "documentId": "doc-s2",
+              "version": 1,
+              "inputs": [
+                {
+                  "documentId": "doc-o2",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                  "sourceSeq": 1
+                },
+                {
+                  "documentId": "doc-s1",
+                  "version": 1,
+                  "sourcePosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+                  "sourceSeq": 1
+                }
+              ]
+            }
+          ],
+          "expectedTargets": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+              "documentId": "doc-s2",
+              "adoptedVersion": 1,
+              "currentDocVersion": 1,
+              "stale": true,
+              "handoffAllowed": false,
+              "blockedReason": "stale_input",
+              "earliestRedoPosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "versionPaths": [
+                [
+                  {
+                    "position": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+                    "documentId": "doc-o2",
+                    "expectedVersion": 1,
+                    "currentVersion": 1,
+                    "reason": "upstream_stale"
+                  },
+                  {
+                    "position": null,
+                    "documentId": "doc-source",
+                    "expectedVersion": 1,
+                    "currentVersion": 2,
+                    "reason": "version_changed"
+                  }
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
