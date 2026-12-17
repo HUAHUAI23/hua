@@ -19,9 +19,13 @@ import {
   useDocumentContentQuery,
   useDocumentsListQuery,
   useDocumentStalenessQuery,
+  useRestoreDocumentVersionMutation,
   useSaveDocumentMutation,
   type DocumentsActions,
 } from './queries.ts'
+import { StalenessBanner } from './StalenessBanner.tsx'
+import { buildAgentSyncPrompt, resolveBasisRefsForSync } from './version-diff.ts'
+import { VersionHistoryDrawer } from './VersionHistoryDrawer.tsx'
 
 /** Props injected into `DocumentsWorkspace` by the Cordis slot or test harness. */
 export interface DocumentsWorkspaceProps {
@@ -62,6 +66,12 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const [conflict, setConflict] = useState<DocumentConflictState | undefined>()
   const [conflictError, setConflictError] = useState<string | undefined>()
   const [resolvingConflict, setResolvingConflict] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [restoreError, setRestoreError] = useState<string | undefined>()
+  const [restoreNotice, setRestoreNotice] = useState<string | undefined>()
+  const [stalenessFeedback, setStalenessFeedback] = useState<string | undefined>()
+  const [stalenessError, setStalenessError] = useState<string | undefined>()
+  const [askingAgent, setAskingAgent] = useState(false)
 
   const canvases = canvasesQuery.data ?? []
   const activeScope = useMemo<DocumentScope | undefined>(() => {
@@ -98,6 +108,15 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const stalenessQuery = useDocumentStalenessQuery(actions, selectedDocumentId)
   const createMutation = useCreateDocumentMutation(actions)
   const saveMutation = useSaveDocumentMutation(actions)
+  const restoreMutation = useRestoreDocumentVersionMutation(actions)
+
+  const upstreamTitles = useMemo<Readonly<Record<string, string>>>(() => {
+    const map: Record<string, string> = {}
+    for (const item of listQuery.data ?? []) {
+      map[item.id] = item.title
+    }
+    return map
+  }, [listQuery.data])
 
   const loadedDoc = contentQuery.data
 
@@ -112,6 +131,10 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
       setSaveError(undefined)
       setConflict(undefined)
       setConflictError(undefined)
+      setRestoreError(undefined)
+      setRestoreNotice(undefined)
+      setStalenessFeedback(undefined)
+      setStalenessError(undefined)
       return
     }
     // If clean (no unsaved local edits) and remote version advanced, adopt the newer version.
@@ -276,8 +299,117 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const handleManualRefresh = useCallback(() => {
     if (!selectedDocumentId) return
     void queryClient.invalidateQueries({ queryKey: documentsKeys.content(selectedDocumentId) })
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.history(selectedDocumentId) })
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.staleness(selectedDocumentId) })
     void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
   }, [queryClient, selectedDocumentId])
+
+  const handleRestoreVersion = useCallback(async (version: number) => {
+    if (!loadedDoc || restoreMutation.isPending) return
+    setRestoreError(undefined)
+    setRestoreNotice(undefined)
+    try {
+      const restored = await restoreMutation.mutateAsync({
+        id: loadedDoc.documentId,
+        version,
+        options: { expectedVersion: baseVersion, author: 'person' },
+      })
+      setBaseVersion(restored.version)
+      setBaseContent(restored.content)
+      setDraftContent(restored.content)
+      setConflict(undefined)
+      setSaveError(undefined)
+      setRestoreNotice(t('historyRestoredNotice', { fromVersion: version, newVersion: restored.version }))
+    } catch (error) {
+      if (isDocumentVersionConflict(error)) {
+        await openConflictFromLatest(loadedDoc.documentId, baseVersion, draftContent)
+        return
+      }
+      setRestoreError(t(mapDocumentErrorKey(error)))
+    }
+  }, [baseVersion, draftContent, loadedDoc, openConflictFromLatest, restoreMutation, t])
+
+  const handleRestoreVersionSync = useCallback((version: number) => {
+    void handleRestoreVersion(version)
+  }, [handleRestoreVersion])
+
+  const handleSyncBasis = useCallback(async () => {
+    if (!loadedDoc || !stalenessQuery.data?.stale || saveMutation.isPending) return
+    setStalenessError(undefined)
+    setStalenessFeedback(undefined)
+    const nextBasisRefs = resolveBasisRefsForSync(loadedDoc.basisRefs, stalenessQuery.data.changes)
+    try {
+      const saved = await saveMutation.mutateAsync({
+        id: loadedDoc.documentId,
+        content: draftContent,
+        options: {
+          expectedVersion: baseVersion,
+          author: 'person',
+          basisRefs: nextBasisRefs,
+        },
+      })
+      setBaseVersion(saved.version)
+      setBaseContent(saved.content)
+      setDraftContent(saved.content)
+      setStalenessFeedback(t('stalenessSyncedNotice'))
+    } catch (error) {
+      if (isDocumentVersionConflict(error)) {
+        await openConflictFromLatest(loadedDoc.documentId, baseVersion, draftContent)
+        return
+      }
+      setStalenessError(t(mapDocumentErrorKey(error)))
+    }
+  }, [baseVersion, draftContent, loadedDoc, openConflictFromLatest, saveMutation, stalenessQuery.data, t])
+
+  const handleSyncBasisSync = useCallback(() => {
+    void handleSyncBasis()
+  }, [handleSyncBasis])
+
+  const handleAskAgentSync = useCallback(async () => {
+    if (!loadedDoc || !stalenessQuery.data?.stale || askingAgent) return
+    setAskingAgent(true)
+    setStalenessError(undefined)
+    setStalenessFeedback(undefined)
+    const prompt = buildAgentSyncPrompt(
+      loadedDoc.document.title,
+      loadedDoc.documentId,
+      stalenessQuery.data.changes,
+      upstreamTitles,
+    )
+    try {
+      if (actions.requestAgentSync) {
+        const result = await actions.requestAgentSync({
+          documentId: loadedDoc.documentId,
+          documentTitle: loadedDoc.document.title,
+          changes: stalenessQuery.data.changes,
+          prompt,
+        })
+        if (result.handled) {
+          setStalenessFeedback(result.message ?? t('stalenessAgentRequested'))
+          return
+        }
+      }
+      try {
+        await navigator.clipboard?.writeText(prompt)
+      } catch (clipboardError) {
+        // Clipboard access may be unavailable in headless or non-secure contexts.
+        void clipboardError
+      }
+      setStalenessFeedback(t('stalenessAgentPromptCopied'))
+    } catch (error) {
+      setStalenessError(t(mapDocumentErrorKey(error)))
+    } finally {
+      setAskingAgent(false)
+    }
+  }, [actions, askingAgent, loadedDoc, stalenessQuery.data, t, upstreamTitles])
+
+  const handleAskAgentSyncSync = useCallback(() => {
+    void handleAskAgentSync()
+  }, [handleAskAgentSync])
+
+  const handleCloseHistory = useCallback(() => {
+    setHistoryOpen(false)
+  }, [])
 
   const handleEditorChange = useCallback((next: string) => {
     setDraftContent(next)
@@ -487,6 +619,21 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
                             ? t('unsavedChanges')
                             : t('savedStatus')}
                       </span>
+                      {actions.history ? (
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          aria-expanded={historyOpen}
+                          data-testid="document-history-button"
+                          onClick={() => {
+                            setRestoreError(undefined)
+                            setRestoreNotice(undefined)
+                            setHistoryOpen(prev => !prev)
+                          }}
+                        >
+                          {t('historyButton')}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className={styles.secondaryButton}
@@ -507,8 +654,25 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
                   </div>
 
                   {stalenessQuery.data?.stale ? (
-                    <div className={styles.bannerWarning} role="status" data-testid="document-staleness-banner">
-                      <span>{t('stalenessWarning', { count: stalenessQuery.data.changes.length })}</span>
+                    <StalenessBanner
+                      documentId={loadedDoc.documentId}
+                      documentTitle={loadedDoc.document.title}
+                      staleness={stalenessQuery.data}
+                      upstreamTitles={upstreamTitles}
+                      actions={actions}
+                      isSyncing={saveMutation.isPending}
+                      isAskingAgent={askingAgent}
+                      feedbackMessage={stalenessFeedback}
+                      errorMessage={stalenessError}
+                      t={t}
+                      onSyncBasis={handleSyncBasisSync}
+                      onAskAgent={handleAskAgentSyncSync}
+                    />
+                  ) : null}
+
+                  {stalenessFeedback && !stalenessQuery.data?.stale ? (
+                    <div className={styles.bannerInfo} role="status" data-testid="staleness-synced-notice">
+                      <span>{stalenessFeedback}</span>
                     </div>
                   ) : null}
 
@@ -519,15 +683,32 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
                   ) : null}
                 </div>
 
-                <DocumentPlateEditor
-                  key={loadedDoc.documentId}
-                  ariaLabel={t('editorAriaLabel')}
-                  content={draftContent}
-                  format={loadedDoc.document.kind === 'text' ? 'free' : 'protocol'}
-                  labels={editorLabels}
-                  placeholder={t('editorPlaceholder')}
-                  onChange={handleEditorChange}
-                />
+                <div className={historyOpen ? styles.editorWithDrawer : styles.editorOnly}>
+                  <DocumentPlateEditor
+                    key={loadedDoc.documentId}
+                    ariaLabel={t('editorAriaLabel')}
+                    content={draftContent}
+                    format={loadedDoc.document.kind === 'text' ? 'free' : 'protocol'}
+                    labels={editorLabels}
+                    placeholder={t('editorPlaceholder')}
+                    onChange={handleEditorChange}
+                  />
+
+                  {historyOpen ? (
+                    <VersionHistoryDrawer
+                      documentId={loadedDoc.documentId}
+                      documentTitle={loadedDoc.document.title}
+                      currentVersion={baseVersion}
+                      actions={actions}
+                      isRestoring={restoreMutation.isPending}
+                      restoreError={restoreError}
+                      restoreNotice={restoreNotice}
+                      t={t}
+                      onRestore={handleRestoreVersionSync}
+                      onClose={handleCloseHistory}
+                    />
+                  ) : null}
+                </div>
               </>
             )}
           </main>

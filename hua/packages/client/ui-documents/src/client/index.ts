@@ -53,19 +53,47 @@ import {
   useCanvasScopesQuery,
   useCreateDocumentMutation,
   useDocumentContentQuery,
+  useDocumentHistoryQuery,
   useDocumentsListQuery,
   useDocumentStalenessQuery,
+  useDocumentVersionQuery,
+  useRestoreDocumentVersionMutation,
   useSaveDocumentMutation,
   type CreateDocumentVariables,
+  type DocumentAgentSyncRequest,
+  type DocumentAgentSyncResult,
   type DocumentCanvasSummary,
   type DocumentsActions,
+  type RestoreDocumentVersionVariables,
   type SaveDocumentVariables,
 } from './queries.ts'
+import { StalenessBanner, type StalenessBannerProps } from './StalenessBanner.tsx'
+import {
+  buildAgentSyncPrompt,
+  buildVersionDiff,
+  contextWindowItems,
+  formatVersionTimestamp,
+  pickDefaultComparePair,
+  resolveBasisRefsForSync,
+  type DiffContextWindowItem,
+  type DiffNumberedLine,
+  type SplitDiffRow,
+  type UnifiedDiffRow,
+  type VersionComparePair,
+  type VersionDiffModel,
+  type VersionDiffSegment,
+  type VersionDiffStats,
+} from './version-diff.ts'
+import { VersionDiffView, type VersionDiffLayout, type VersionDiffViewProps } from './VersionDiffView.tsx'
+import { VersionHistoryDrawer, type VersionHistoryDrawerProps } from './VersionHistoryDrawer.tsx'
 
 export {
+  buildAgentSyncPrompt,
   buildDocumentConflict,
+  buildVersionDiff,
   computeLineDiff,
   ConflictDialog,
+  contextWindowItems,
   CreateDocumentModal,
   createDocumentsQueryClient,
   DocumentPlateEditor,
@@ -73,30 +101,43 @@ export {
   DocumentsWorkspace,
   en,
   extractDocumentErrorCode,
+  formatVersionTimestamp,
   freeMarkdownToPlate,
   fromPlateValue,
   fromScriptEditorValue,
   isDocumentVersionConflict,
   isSameDocumentScope,
   mapDocumentErrorKey,
+  pickDefaultComparePair,
   plateToScriptMarkdown,
+  resolveBasisRefsForSync,
   resolveCanvasDocumentScope,
   scriptMarkdownToPlate,
+  StalenessBanner,
   toFreeMarkdownValue,
   toPlateValue,
   toScriptEditorValue,
   useCanvasScopesQuery,
   useCreateDocumentMutation,
   useDocumentContentQuery,
+  useDocumentHistoryQuery,
   useDocumentsListQuery,
   useDocumentStalenessQuery,
+  useDocumentVersionQuery,
+  useRestoreDocumentVersionMutation,
   useSaveDocumentMutation,
+  VersionDiffView,
+  VersionHistoryDrawer,
   zh,
   type ConflictDialogProps,
   type ConflictDiffLine,
   type CreateDocumentFormValues,
   type CreateDocumentModalProps,
   type CreateDocumentVariables,
+  type DiffContextWindowItem,
+  type DiffNumberedLine,
+  type DocumentAgentSyncRequest,
+  type DocumentAgentSyncResult,
   type DocumentCanvasSummary,
   type DocumentConflictState,
   type DocumentEditorLabels,
@@ -104,10 +145,33 @@ export {
   type DocumentsActions,
   type DocumentsLocaleKey,
   type DocumentsWorkspaceProps,
+  type RestoreDocumentVersionVariables,
   type SaveDocumentVariables,
   type ScriptEditorNode,
   type ScriptRecordKind,
+  type SplitDiffRow,
+  type StalenessBannerProps,
   type TranslateFn,
+  type UnifiedDiffRow,
+  type VersionComparePair,
+  type VersionDiffLayout,
+  type VersionDiffModel,
+  type VersionDiffSegment,
+  type VersionDiffStats,
+  type VersionDiffViewProps,
+  type VersionHistoryDrawerProps,
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Request that an Agent conversation update a stale document from changed upstream basis documents.
+     * @mode bail
+     * @param request - Target document and stale upstream change summary.
+     * @returns Promise resolving to whether a conversation surface handled the sync request.
+     */
+    'hua/documents/request-agent-sync'(request: DocumentAgentSyncRequest): Promise<DocumentAgentSyncResult> | undefined
+  }
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -165,7 +229,12 @@ function registerDocuments(ctx: Context): void {
     createDocument: (scope, input) => ctx.remote.documents.create(scope, input).then(unwrap),
     saveDocument: (id, content, options) => ctx.remote.documents.save(id, content, options).then(unwrap),
     history: (id) => ctx.remote.documents.history(id).then(unwrap),
+    restoreVersion: (id, version, options) => ctx.remote.documents.restoreVersion(id, version, options).then(unwrap),
     staleness: (id) => ctx.remote.documents.staleness(id).then(unwrap),
+    requestAgentSync: async (request) => {
+      const handled = await ctx.bail('hua/documents/request-agent-sync', request)
+      return handled ?? { handled: false }
+    },
   }
 
   ctx.slots.inject('main', () => ctx.slots.register({
