@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasError, type CanvasOrigin } from '@hua/canvas'
+import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import {
   CanvasIdSchema,
@@ -11,9 +12,10 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import type { FlowRunId, FlowRunView, NodeRunState } from '@hua/flows'
-import type { GenTask } from '@hua/gen-tasks'
+import { FlowError, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
+import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import type {} from '@hua/media-store'
 import { z } from 'zod'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
@@ -34,6 +36,7 @@ import type {
   ModelParamValue,
   ModelParamsUi,
   ReconcileModelParamsRequest,
+  RetryCanvasNodeDownloadRequest,
   RunCanvasGroupRequest,
   RunCanvasNodeRequest,
   RunImage,
@@ -119,17 +122,65 @@ function toNodePatch(request: UpdateCanvasNodeRequest): NodePatch {
   })
 }
 
+interface DownloadRecoveryTarget {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly runId: FlowRunId
+}
+
+interface DownloadRecoveryError {
+  readonly code: string
+  readonly detail?: string
+  readonly updatedAt: number
+}
+
 function isActiveTaskStage(status: GenTask['status']): status is 'queued' | 'submitting' | 'running' | 'downloading' {
   return status === 'queued' || status === 'submitting' || status === 'running' || status === 'downloading'
 }
 
-function projectNodeRunState(state: NodeRunState, task?: GenTask): CanvasNodeRunStateUpdate {
-  const status: CanvasNodeRunStatus = state.status === 'running' && task && isActiveTaskStage(task.status)
-    ? task.status
-    : state.status
-  const errorCode = state.errorCode ?? task?.errorCode
-  const error = state.errorDetail ?? task?.errorDetail
-  const updatedAt = task && task.updatedAt > state.updatedAt ? task.updatedAt : state.updatedAt
+function isRecoverableFlowTaskFailure(state: NodeRunState, task: GenTask | undefined): boolean {
+  return Boolean(task && state.status === 'failed' && state.errorCode === 'HUA_FLOW_TASK_FAILED' && state.genTaskId === task.id)
+}
+
+function projectNodeRunState(
+  state: NodeRunState,
+  task?: GenTask,
+  recoveryError?: DownloadRecoveryError,
+): CanvasNodeRunStateUpdate {
+  let status: CanvasNodeRunStatus = state.status
+  let errorCode: string | undefined
+  let error: string | undefined
+  let updatedAt = task && task.updatedAt > state.updatedAt ? task.updatedAt : state.updatedAt
+
+  if (state.status === 'running' && task && isActiveTaskStage(task.status)) {
+    status = task.status
+  } else if (task && isRecoverableFlowTaskFailure(state, task)) {
+    if (task.status === 'downloading') {
+      status = 'downloading'
+    } else if (task.status === 'succeeded') {
+      if (recoveryError) {
+        status = 'failed'
+        errorCode = recoveryError.code
+        error = recoveryError.detail
+        if (recoveryError.updatedAt > updatedAt) updatedAt = recoveryError.updatedAt
+      } else {
+        status = 'succeeded'
+      }
+    } else if (task.status === 'cancelled') {
+      status = 'cancelled'
+      errorCode = task.errorCode
+      error = task.errorDetail
+    } else {
+      errorCode = task.errorCode ?? state.errorCode
+      error = task.errorDetail ?? state.errorDetail
+    }
+  } else {
+    errorCode = state.errorCode === 'HUA_FLOW_TASK_FAILED'
+      ? (task?.errorCode ?? state.errorCode)
+      : (state.errorCode ?? task?.errorCode)
+    error = state.errorDetail ?? task?.errorDetail
+  }
+
   return {
     nodeId: state.nodeId,
     runId: state.runId,
@@ -200,9 +251,15 @@ const GroupKindSchema = z.enum(['flow_group', 'node_group'])
 /** The Client cannot choose the initiator, connection source or result URLs. */
 export class CanvasImages extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'generation', 'connections', 'genTasks', 'mediaStore']
+  private readonly downloadRecoveries = new Map<GenTaskId, DownloadRecoveryTarget>()
+  private readonly recoveryErrors = new Map<GenTaskId, DownloadRecoveryError>()
+  private readonly recoverySubscribers = new Map<CanvasId, Set<(update: CanvasNodeRunStateUpdate) => void>>()
 
   constructor(ctx: Context) {
     super(ctx, 'canvasImagesRemote', { namespace: 'canvasImages' })
+    this.ctx.on('hua/task/settled', (task: GenTask) => {
+      this.handleSettledDownloadRecovery(task)
+    })
   }
 
   /** Return model-owned choices and defaults without sending executable schemas. */
@@ -335,10 +392,58 @@ export class CanvasImages extends TypertRemoteService {
     return { id: run.id, createdAt: run.createdAt }
   }
 
-  /** Request cancellation of an active flow run via ctx.flows.cancel. */
+  /** Resume downloading the persisted provider result for a download-failed node without re-submitting generation. */
+  @Remote('retryDownload')
+  retryDownload(request: RetryCanvasNodeDownloadRequest): CanvasFlowRunHandle {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    this.ctx.canvas.get(canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const flows = this.ctx.get('flows')
+    if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    const state = flows.nodeState(canvasId, nodeId)
+    if (!state || state.status !== 'failed' || !state.genTaskId) {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    if (request.runId !== undefined && state.runId !== request.runId) {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    if (state.errorCode && state.errorCode !== 'HUA_FLOW_TASK_FAILED') {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    const task = this.ctx.genTasks.get(state.genTaskId)
+    if (!task || task.origin.canvasId !== canvasId || task.origin.nodeId !== nodeId) {
+      throw new GenTaskError('HUA_TASK_NOT_FOUND')
+    }
+    if (task.errorCode === 'HUA_TASK_RESULT_EXPIRED') {
+      throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
+    }
+    if (task.status !== 'failed' || task.errorCode !== 'HUA_TASK_DOWNLOAD_FAILED') {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    if (typeof this.ctx.genTasks.retry !== 'function') {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    this.recoveryErrors.delete(task.id)
+    this.downloadRecoveries.set(task.id, { canvasId, nodeId, runId: state.runId })
+    try {
+      this.ctx.genTasks.retry(task.id)
+    } catch (error) {
+      this.downloadRecoveries.delete(task.id)
+      throw error
+    }
+    return { id: state.runId, createdAt: state.createdAt }
+  }
+
+  /** Request cancellation of an active flow run or download recovery via ctx.flows.cancel / ctx.genTasks.cancel. */
   @Remote('cancelRun')
   async cancelRun(request: CancelCanvasRunRequest): Promise<void> {
     const runId = brandString<FlowRunId>(z.string().min(1).parse(request.runId))
+    for (const [taskId, recovery] of this.downloadRecoveries) {
+      if (recovery.runId === runId) {
+        await this.ctx.genTasks.cancel(taskId)
+        return
+      }
+    }
     const flows = this.ctx.get('flows')
     if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
     await flows.cancel(runId)
@@ -355,6 +460,69 @@ export class CanvasImages extends TypertRemoteService {
     if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     flows.selectOutput(canvasId, nodeId, selected, origin)
+  }
+
+  private appendTaskOutput(canvasId: CanvasId, nodeId: NodeId, runId: FlowRunId, task: GenTask): void {
+    const node = this.ctx.canvas.read(canvasId).nodes.find(item => item.id === nodeId)
+    if (!node || !('mediaView' in node.data)) {
+      throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    }
+    const { mediaView } = node.data
+    if (mediaView.versions.some(version => version.taskId === task.id)) return
+    const mediaIds = task.resources
+      .filter(item => item.role === 'output')
+      .toSorted((a, b) => a.ordinal - b.ordinal)
+      .map(item => item.mediaId)
+    if (!mediaIds.length) {
+      throw new FlowError('HUA_FLOW_NO_OUTPUT')
+    }
+    const canvasYjs = this.ctx.get('canvasYjs')
+    if (!canvasYjs) {
+      throw new FlowError('HUA_FLOW_STORAGE_FAILED')
+    }
+    const versions = [...mediaView.versions, { taskId: task.id, mediaIds }]
+    canvasYjs.transact(canvasId, { author: 'plan', planRunId: runId }, [{
+      kind: 'write_node',
+      node: { ...node, data: { ...node.data, mediaView: { ...mediaView, versions } } },
+    }])
+  }
+
+  private emitRecoveryUpdate(canvasId: CanvasId, update: CanvasNodeRunStateUpdate): void {
+    const listeners = this.recoverySubscribers.get(canvasId)
+    if (!listeners) return
+    for (const listener of listeners) listener(update)
+  }
+
+  private handleSettledDownloadRecovery(task: GenTask): void {
+    const tracked = this.downloadRecoveries.get(task.id)
+    const flows = this.ctx.get('flows')
+    const latest = flows?.nodeState(task.origin.canvasId, task.origin.nodeId)
+    if (!tracked) {
+      if (!latest || !isRecoverableFlowTaskFailure(latest, task) || task.status !== 'succeeded') {
+        return
+      }
+    }
+    this.downloadRecoveries.delete(task.id)
+    const canvasId = tracked?.canvasId ?? task.origin.canvasId
+    const nodeId = tracked?.nodeId ?? task.origin.nodeId
+    const runId = tracked?.runId ?? latest?.runId
+    if (task.status === 'succeeded' && runId) {
+      try {
+        this.appendTaskOutput(canvasId, nodeId, runId, task)
+        this.recoveryErrors.delete(task.id)
+      } catch (error) {
+        this.recoveryErrors.set(task.id, {
+          code: error instanceof FlowError ? error.code : 'HUA_FLOW_STORAGE_FAILED',
+          ...(error instanceof Error && error.message ? { detail: error.message } : {}),
+          updatedAt: Math.max(Date.now(), task.updatedAt),
+        })
+      }
+    } else {
+      this.recoveryErrors.delete(task.id)
+    }
+    if (latest && latest.genTaskId === task.id) {
+      this.emitRecoveryUpdate(canvasId, projectNodeRunState(latest, task, this.recoveryErrors.get(task.id)))
+    }
   }
 
   private readTask(state: NodeRunState): GenTask | undefined {
@@ -377,7 +545,8 @@ export class CanvasImages extends TypertRemoteService {
     for (const node of nodes) {
       const state = flows.nodeState(canvasId, node.id)
       if (!state) continue
-      updates.push(projectNodeRunState(state, this.readTask(state)))
+      const task = this.readTask(state)
+      updates.push(projectNodeRunState(state, task, task ? this.recoveryErrors.get(task.id) : undefined))
       const parentId = node.frame.parentId
       if (parentId && flowGroupIds.has(parentId)) {
         let view: FlowRunView | undefined
@@ -428,7 +597,8 @@ export class CanvasImages extends TypertRemoteService {
       for (const member of view.nodes) {
         const latest = flows?.nodeState(canvasId, member.nodeId)
         if (latest && latest.runId !== member.runId) continue
-        queue.push(projectNodeRunState(member, this.readTask(member)))
+        const task = this.readTask(member)
+        queue.push(projectNodeRunState(member, task, task ? this.recoveryErrors.get(task.id) : undefined))
         pushed = true
       }
       if (pushed) notify()
@@ -438,10 +608,23 @@ export class CanvasImages extends TypertRemoteService {
       if (task.origin.canvasId !== canvasId) return
       const flows = this.ctx.get('flows')
       const latest = flows?.nodeState(canvasId, task.origin.nodeId)
-      if (!latest || latest.status !== 'running' || latest.genTaskId !== task.id) return
+      if (!latest || latest.genTaskId !== task.id) return
+      const activeRun = latest.status === 'running'
+      const activeDownloadRecovery = task.status === 'downloading' && isRecoverableFlowTaskFailure(latest, task)
+      if (!activeRun && !activeDownloadRecovery) return
       queue.push(projectNodeRunState(latest, task))
       notify()
     })
+    const onRecoverySettled = (update: CanvasNodeRunStateUpdate): void => {
+      queue.push(update)
+      notify()
+    }
+    let listeners = this.recoverySubscribers.get(canvasId)
+    if (!listeners) {
+      listeners = new Set()
+      this.recoverySubscribers.set(canvasId, listeners)
+    }
+    listeners.add(onRecoverySettled)
     const onAbort = (): void => { notify() }
     signal.addEventListener('abort', onAbort, { once: true })
     try {
@@ -456,6 +639,8 @@ export class CanvasImages extends TypertRemoteService {
     } finally {
       disposeFlow()
       disposeTask()
+      listeners.delete(onRecoverySettled)
+      if (!listeners.size) this.recoverySubscribers.delete(canvasId)
       signal.removeEventListener('abort', onAbort)
     }
   }

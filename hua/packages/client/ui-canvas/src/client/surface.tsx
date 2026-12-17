@@ -64,6 +64,7 @@ export interface CanvasGenerationBridge {
   ungroupNode?(canvasId: CanvasId, groupId: NodeId): Promise<number>
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId): Promise<CanvasFlowRunHandle>
+  retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
   cancelRun(runId: string): Promise<void>
   selectOutput?(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null): Promise<void>
   nodeRunStates?(canvasId: CanvasId): Promise<readonly CanvasNodeRunStateUpdate[]>
@@ -591,6 +592,24 @@ export function Surface({
           return generation.runGroup(canvasId, groupId)
         },
       } : {}),
+      retryDownload: async ({ nodeId, runId }) => {
+        if (activeCanvasRef.current !== canvasId) {
+          throw new Error('HUA_CANVAS_UNMOUNTED')
+        }
+        if (runStateSyncRef.current === 'syncing') {
+          throw new Error('HUA_FLOW_STATE_SYNC_PENDING')
+        }
+        if (runStateSyncRef.current === 'failed') {
+          throw new Error('HUA_FLOW_STATE_SYNC_FAILED')
+        }
+        if (!generation.retryNodeDownload) {
+          throw Object.assign(
+            new Error('HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE'),
+            { code: 'HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE' },
+          )
+        }
+        return generation.retryNodeDownload(canvasId, nodeId, runId)
+      },
       cancel: runId => generation.cancelRun(runId),
       ...(generation.selectOutput ? {
         selectOutput: ({ nodeId, selected }) => {

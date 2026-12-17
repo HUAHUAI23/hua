@@ -43,6 +43,13 @@ export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVi
   if (code === 'HUA_FLOW_STORAGE_FAILED') return t('flowStorageFailed')
   if (code === 'HUA_TASK_DEADLINE_EXCEEDED') return t('taskDeadlineExceeded')
   if (code === 'HUA_TASK_DOWNLOAD_FAILED') return t('taskDownloadFailed')
+  if (
+    code === 'HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE'
+    || code === 'HUA_TASK_STATE_CONFLICT'
+    || code === 'HUA_TASK_NOT_FOUND'
+  ) {
+    return t('taskDownloadRecoveryFailed')
+  }
   if (code === 'HUA_TASK_RESULT_EXPIRED') return t('taskResultExpired')
   if (code === 'HUA_TASK_CANCELLED') return t('cancelled')
   if (code === 'HUA_GEN_CONNECTION_MISSING') return t('noConnection')

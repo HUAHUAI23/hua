@@ -124,7 +124,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
     } else if (opt.submitting) {
       base = opt
     } else if (opt.runId) {
-      base = ext?.runId === opt.runId ? ext : opt
+      base = ext?.runId === opt.runId && !(opt.status === 'downloading' && ext.status === 'failed') ? ext : opt
     } else {
       base = ext ?? opt
     }
@@ -184,6 +184,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       if (prev.updatedAt !== undefined && incoming.updatedAt !== undefined) {
         if (incoming.updatedAt < prev.updatedAt) return true
         if (sameEpochLiveSeen && incoming.updatedAt <= prev.updatedAt) return true
+        if (incoming.updatedAt > prev.updatedAt) return false
       } else if (sameEpochLiveSeen && (!isSettledState(incoming) || isSettledState(prev))) {
         return true
       }
@@ -399,6 +400,61 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
               if (!flows.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
               return flows.runGroup(target)
             }, memberIds)
+          },
+        } : {}),
+
+        ...(flows.retryDownload ? {
+          async retryDownload(target) {
+            const { nodeId } = target
+            const existing = inFlightRuns.get(nodeId)
+            if (existing) return existing
+            const current = merge(nodeId, optimistic.get(nodeId), remote.get(nodeId))
+            if (isBusyRuntimeState(current) && current?.runId) {
+              return { id: current.runId }
+            }
+            const remoteBeforeRetry = remote.get(nodeId)
+            optimistic.set(nodeId, {
+              ...(current?.runId ? { runId: current.runId } : {}),
+              ...(current?.createdAt !== undefined ? { createdAt: current.createdAt } : {}),
+              status: 'downloading',
+              submitting: true,
+            })
+            notify(nodeId)
+            const retryPromise = (async () => {
+              try {
+                if (!flows.retryDownload) {
+                  throw Object.assign(
+                    new Error('HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE'),
+                    { code: 'HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE' },
+                  )
+                }
+                const handle = await flows.retryDownload(target)
+                runToNode.set(handle.id, nodeId)
+                const latestRemote = remote.get(nodeId)
+                if (latestRemote && latestRemote !== remoteBeforeRetry && latestRemote.runId === handle.id) {
+                  optimistic.delete(nodeId)
+                } else {
+                  optimistic.set(nodeId, {
+                    runId: handle.id,
+                    status: 'downloading',
+                    ...(handle.createdAt !== undefined ? { createdAt: handle.createdAt } : {}),
+                    ...(cancellingRuns.has(handle.id) ? { cancelling: true } : {}),
+                  })
+                }
+                notify(nodeId)
+                return handle
+              } catch (error) {
+                if (optimistic.get(nodeId)?.submitting) {
+                  optimistic.delete(nodeId)
+                  notify(nodeId)
+                }
+                throw error
+              } finally {
+                inFlightRuns.delete(nodeId)
+              }
+            })()
+            inFlightRuns.set(nodeId, retryPromise)
+            return retryPromise
           },
         } : {}),
 

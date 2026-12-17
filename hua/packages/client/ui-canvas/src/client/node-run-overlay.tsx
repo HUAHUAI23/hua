@@ -126,9 +126,29 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
     : undefined
 
+  const isDownloadFailure = displayStatus === 'failed' && runtime.errorCode === 'HUA_TASK_DOWNLOAD_FAILED'
+
   const triggerRetry = async (confirmUnknownFirst: boolean): Promise<void> => {
     if (!flows || retrying) return
     setRetryError(undefined)
+    if (isDownloadFailure) {
+      if (!flows.retryDownload) {
+        setRetryError(localizeGenerationError('HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE', t, isVideo))
+        return
+      }
+      setRetrying(true)
+      try {
+        await flows.retryDownload({
+          nodeId,
+          ...(runtime.runId !== undefined ? { runId: runtime.runId } : {}),
+        })
+      } catch (error) {
+        setRetryError(localizeGenerationError(error, t, isVideo))
+      } finally {
+        setRetrying(false)
+      }
+      return
+    }
     setRetrying(true)
     try {
       if (confirmUnknownFirst) {

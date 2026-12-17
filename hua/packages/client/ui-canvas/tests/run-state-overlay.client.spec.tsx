@@ -150,6 +150,81 @@ describe('NodeRunOverlay states and interactions', () => {
     })
   })
 
+  it('resumes download via flows.retryDownload for HUA_TASK_DOWNLOAD_FAILED without calling flows.run', async () => {
+    const runSpy = vi.fn()
+    const retryDownloadSpy = vi.fn().mockResolvedValue({ id: 'run-dl-1', createdAt: 1_000 })
+    const flows: CanvasFlowActions = {
+      run: runSpy,
+      retryDownload: retryDownloadSpy,
+      cancel: vi.fn(),
+    }
+
+    render(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="image_generation"
+        runtime={{
+          runId: 'run-dl-1',
+          status: 'failed',
+          errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+        }}
+        t={t}
+        flows={flows}
+      />,
+    )
+
+    expect(screen.getByTestId('node-run-error-summary').textContent).toBe('taskDownloadFailed')
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(retryDownloadSpy).toHaveBeenCalledWith({ nodeId, runId: 'run-dl-1' })
+    })
+    expect(runSpy).not.toHaveBeenCalled()
+  })
+
+  it('reports explicit error and never falls back to flows.run when download recovery fails or is unavailable', async () => {
+    const runSpy = vi.fn()
+    const retryDownloadSpy = vi.fn().mockRejectedValue(Object.assign(new Error('HUA_TASK_STATE_CONFLICT'), { code: 'HUA_TASK_STATE_CONFLICT' }))
+    const { rerender } = render(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="image_generation"
+        runtime={{
+          runId: 'run-dl-2',
+          status: 'failed',
+          errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+        }}
+        t={t}
+        flows={{ run: runSpy, retryDownload: retryDownloadSpy, cancel: vi.fn() }}
+      />,
+    )
+
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-error-summary').textContent).toBe('taskDownloadRecoveryFailed')
+    })
+    expect(runSpy).not.toHaveBeenCalled()
+
+    // Also verify missing retryDownload handler never falls back to flows.run.
+    rerender(
+      <NodeRunOverlay
+        nodeId={nodeId}
+        nodeType="image_generation"
+        runtime={{
+          runId: 'run-dl-3',
+          status: 'failed',
+          errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+        }}
+        t={t}
+        flows={{ run: runSpy, cancel: vi.fn() }}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-error-summary').textContent).toBe('taskDownloadRecoveryFailed')
+    })
+    expect(runSpy).not.toHaveBeenCalled()
+  })
+
   it('opens confirmation dialog before retrying unknown state and only runs after explicit confirm', async () => {
     const runSpy = vi.fn().mockResolvedValue({ id: 'run-after-confirm', createdAt: 3_000 })
     const confirmSpy = vi.fn()
@@ -345,5 +420,98 @@ describe('Surface event-driven run-state subscription, reconnect, and Y.Doc isol
     expect(editSpy).not.toHaveBeenCalled()
     expect(doc.getMap('nodes').toJSON()).toEqual(initialNodesJson)
     expect(Array.from(Y.encodeStateAsUpdate(doc))).toEqual(Array.from(initialSnapshot))
+  })
+
+  it('retries HUA_TASK_DOWNLOAD_FAILED through retryNodeDownload on Surface and accepts same-run recovery stream without re-running generation', async () => {
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const doc = buildTextDoc(nodeId, 'Download Shot')
+    const initialSnapshot = Y.encodeStateAsUpdate(doc)
+
+    const actions: Actions = {
+      changed: vi.fn(),
+      snapshot: vi.fn().mockResolvedValue({ ok: true, value: { seq: 1, update: initialSnapshot } }),
+      follow: vi.fn<Actions['follow']>((_id, _seq, signal) => ({
+        send: vi.fn(),
+        end: vi.fn(),
+        dispose: vi.fn(),
+        async *[Symbol.asyncIterator]() {
+          await new Promise<void>(resolve => {
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        },
+      })),
+      edit: vi.fn().mockResolvedValue({ ok: true, value: 2 }),
+      onReset: () => () => {},
+    }
+    const images: Images = {
+      models: vi.fn().mockResolvedValue([]),
+      run: vi.fn(),
+      read: vi.fn(),
+    }
+
+    const queue = new AsyncQueue<CanvasNodeRunStateUpdate>()
+    // Initial failed task represents 1 provider generation submission.
+    let generationSubmitCount = 1
+    const runNodeSpy = vi.fn(async () => {
+      generationSubmitCount += 1
+      return { id: 'run-new', createdAt: 9_000 }
+    })
+    const retryNodeDownloadSpy = vi.fn(async () => ({ id: 'run-dl-1', createdAt: 1_000 }))
+
+    const generation: CanvasGenerationBridge = {
+      models: vi.fn().mockResolvedValue([]),
+      updateNode: vi.fn().mockResolvedValue(1),
+      runNode: runNodeSpy,
+      retryNodeDownload: retryNodeDownloadSpy,
+      cancelRun: vi.fn().mockResolvedValue(undefined),
+      nodeRunStates: vi.fn().mockResolvedValue([{
+        nodeId,
+        runId: 'run-dl-1',
+        status: 'failed',
+        errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+        createdAt: 1_000,
+        updatedAt: 1_005,
+      }]),
+      followRuns: vi.fn<NonNullable<CanvasGenerationBridge['followRuns']>>((_cid, signal) => queue.iterate(signal)),
+    }
+
+    render(
+      <Surface
+        canvasId={canvasId}
+        actions={actions}
+        images={images}
+        generation={generation}
+        t={t}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('failed')
+      expect(screen.getByTestId('node-run-error-summary').textContent).toBe('taskDownloadFailed')
+    })
+
+    fireEvent.click(screen.getByTestId('node-run-retry-button'))
+    await waitFor(() => {
+      expect(retryNodeDownloadSpy).toHaveBeenCalledWith(canvasId, nodeId, 'run-dl-1')
+    })
+    expect(runNodeSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+
+    // Same-run recovery updates with strictly newer updatedAt advance failed -> downloading -> succeeded.
+    act(() => {
+      queue.push({ nodeId, runId: 'run-dl-1', status: 'downloading', createdAt: 1_000, updatedAt: 2_000 })
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('downloading')
+    })
+
+    act(() => {
+      queue.push({ nodeId, runId: 'run-dl-1', status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 })
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('node-run-badge').getAttribute('data-run-status')).toBe('succeeded')
+    })
+    expect(generationSubmitCount).toBe(1)
   })
 })

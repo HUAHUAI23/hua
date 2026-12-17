@@ -6,7 +6,7 @@ import { ConnectionSelector, type ConnectionsService } from '@hua/connections'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
 import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
-import type { GenTask, GenTasks } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 
 type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
 import { newCanvasId, newConnectionId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
@@ -559,6 +559,362 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       { nodeId: nodeA, status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED' },
       { nodeId: nodeB, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
     ])
+  })
+
+  it('preserves specific TSK error codes under HUA_FLOW_TASK_FAILED while keeping independent FLW errors in snapshots and live streams', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeDownload = newNodeId()
+    const nodeExpired = newNodeId()
+    const nodeTimeout = newNodeId()
+    const nodeStorage = newNodeId()
+    const runId = newFlowRunId()
+    const origin: CanvasOrigin = { author: 'person', clientId: 'person-1' }
+
+    const taskDownloadId = newGenTaskId()
+    const taskExpiredId = newGenTaskId()
+    const taskTimeoutId = newGenTaskId()
+    const taskStorageId = newGenTaskId()
+
+    const makeTask = (
+      id: ReturnType<typeof newGenTaskId>,
+      nodeId: ReturnType<typeof newNodeId>,
+      status: GenTask['status'],
+      errorCode: string | undefined,
+      updatedAt: number,
+    ): GenTask => ({
+      id,
+      origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
+      idempotencyKey: `${runId}:${nodeId}`,
+      model: volcengineSeedance20MiniSpec.key,
+      draft: { model: volcengineSeedance20MiniSpec.key, params: { prompt: 'A red kite' } },
+      config: { prompt: 'A red kite' },
+      source: 'byok',
+      status,
+      statusVersion: 2,
+      attempt: 1,
+      ...(errorCode !== undefined ? { errorCode } : {}),
+      deadlineAt: updatedAt + 60_000,
+      estimate: { currency: 'USD', estimatedCost: 0 },
+      createdAt: 1_000,
+      updatedAt,
+      resources: [],
+    })
+
+    const taskMap = new Map<string, GenTask>([
+      [taskDownloadId, makeTask(taskDownloadId, nodeDownload, 'failed', 'HUA_TASK_DOWNLOAD_FAILED', 1_100)],
+      [taskExpiredId, makeTask(taskExpiredId, nodeExpired, 'failed', 'HUA_TASK_RESULT_EXPIRED', 1_200)],
+      [taskTimeoutId, makeTask(taskTimeoutId, nodeTimeout, 'failed', 'HUA_TASK_DEADLINE_EXCEEDED', 1_300)],
+      [taskStorageId, makeTask(taskStorageId, nodeStorage, 'succeeded', undefined, 1_400)],
+    ])
+
+    const members: NodeRunState[] = [
+      {
+        runId,
+        nodeId: nodeDownload,
+        status: 'failed',
+        genTaskId: taskDownloadId,
+        errorCode: 'HUA_FLOW_TASK_FAILED',
+        createdAt: 1_000,
+        updatedAt: 1_150,
+      },
+      {
+        runId,
+        nodeId: nodeExpired,
+        status: 'failed',
+        genTaskId: taskExpiredId,
+        errorCode: 'HUA_FLOW_TASK_FAILED',
+        createdAt: 1_000,
+        updatedAt: 1_250,
+      },
+      {
+        runId,
+        nodeId: nodeTimeout,
+        status: 'failed',
+        genTaskId: taskTimeoutId,
+        errorCode: 'HUA_FLOW_TASK_FAILED',
+        createdAt: 1_000,
+        updatedAt: 1_350,
+      },
+      {
+        runId,
+        nodeId: nodeStorage,
+        status: 'failed',
+        genTaskId: taskStorageId,
+        errorCode: 'HUA_FLOW_STORAGE_FAILED',
+        createdAt: 1_000,
+        updatedAt: 1_450,
+      },
+    ]
+    const memberByNode = new Map(members.map(item => [item.nodeId, item]))
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('generation', { models: { list: () => [], get: () => volcengineSeedance20MiniSpec } } as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('canvas', {
+      get: () => ({ id: canvasId }),
+      read: () => ({
+        id: canvasId,
+        nodes: members.map(item => ({ id: item.nodeId })),
+        edges: [],
+      }),
+    } as never)
+    ctx.provide('genTasks', {
+      get: (id: string) => taskMap.get(id),
+    } as never)
+    ctx.provide('flows', {
+      nodeState: (_cid: unknown, nodeId: ReturnType<typeof newNodeId>) => memberByNode.get(nodeId),
+    } as never)
+
+    const host = new CanvasImages(ctx)
+
+    // Snapshot projection preserves specific TSK error codes under HUA_FLOW_TASK_FAILED
+    // while keeping independent FLW errors such as HUA_FLOW_STORAGE_FAILED.
+    expect(host.nodeRunStates({ canvasId })).toEqual([
+      { nodeId: nodeDownload, runId, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_150 },
+      { nodeId: nodeExpired, runId, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 1_250 },
+      { nodeId: nodeTimeout, runId, status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', createdAt: 1_000, updatedAt: 1_350 },
+      { nodeId: nodeStorage, runId, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED', createdAt: 1_000, updatedAt: 1_450 },
+    ])
+
+    // Live stream projection matches the snapshot for all FLW + TSK combinations.
+    const controller = new AbortController()
+    const stream = host.followRuns({ canvasId }, controller.signal)
+    const streamed: Array<{ nodeId: string; status: string; errorCode?: string }> = []
+    const reader = (async () => {
+      for await (const item of stream) {
+        streamed.push({
+          nodeId: item.nodeId,
+          status: item.status,
+          ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
+        })
+        if (streamed.length >= 4) controller.abort()
+      }
+    })()
+
+    await Promise.resolve()
+    ctx.emit('hua/canvas/run-state', {
+      id: runId,
+      canvasId,
+      target: { nodeId: nodeDownload },
+      origin,
+      status: 'failed',
+      createdAt: 1_000,
+      updatedAt: 1_450,
+      nodes: members,
+    })
+
+    await reader
+    expect(streamed).toEqual([
+      { nodeId: nodeDownload, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED' },
+      { nodeId: nodeExpired, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED' },
+      { nodeId: nodeTimeout, status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' },
+      { nodeId: nodeStorage, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED' },
+    ])
+  })
+
+  it('resumes download via genTasks.retry without re-billing generation, delivers recovered output to node, and rejects unrecoverable retries', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const runId = newFlowRunId()
+    const taskId = newGenTaskId()
+    const outputMediaId = newMediaObjectId()
+
+    let nodeData: {
+      nodeType: 'image_generation'
+      title: string
+      prompt: string
+      model: typeof volcengineSeedream55Spec.key
+      params: Record<string, unknown>
+      mediaSlots: Record<string, unknown>
+      mediaView: { versions: Array<{ taskId: ReturnType<typeof newGenTaskId>; mediaIds: Array<ReturnType<typeof newMediaObjectId>> }> }
+    } = {
+      nodeType: 'image_generation',
+      title: 'Frame 1',
+      prompt: 'A red kite',
+      model: volcengineSeedream55Spec.key,
+      params: {},
+      mediaSlots: {},
+      mediaView: { versions: [] },
+    }
+
+    let currentTask: GenTask = {
+      id: taskId,
+      origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
+      idempotencyKey: `${runId}:${nodeId}`,
+      model: volcengineSeedream55Spec.key,
+      draft: { model: volcengineSeedream55Spec.key, params: { prompt: 'A red kite' } },
+      config: { prompt: 'A red kite' },
+      source: 'byok',
+      status: 'failed',
+      statusVersion: 3,
+      attempt: 1,
+      errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+      deadlineAt: 60_000,
+      estimate: { currency: 'USD', estimatedCost: 0.04 },
+      createdAt: 1_000,
+      updatedAt: 1_200,
+      resources: [],
+    }
+
+    let memberState: NodeRunState = {
+      runId,
+      nodeId,
+      status: 'failed',
+      genTaskId: taskId,
+      errorCode: 'HUA_FLOW_TASK_FAILED',
+      createdAt: 1_000,
+      updatedAt: 1_250,
+    }
+
+    // Track generation submissions separately from download retries; initial failed task was submit #1.
+    let generationSubmitCount = 1
+    const flowRunSpy = vi.fn(() => {
+      generationSubmitCount += 1
+      return { id: newFlowRunId(), createdAt: 2_000 }
+    })
+    const retryTaskSpy = vi.fn((id: ReturnType<typeof newGenTaskId>) => {
+      if (id !== taskId) throw new GenTaskError('HUA_TASK_NOT_FOUND')
+      currentTask = {
+        ...currentTask,
+        status: 'downloading',
+        statusVersion: currentTask.statusVersion + 1,
+        errorCode: undefined,
+        updatedAt: 2_000,
+      }
+      ctx.emit('hua/task/updated', currentTask, 'failed')
+      return currentTask
+    })
+    const transactSpy = vi.fn((_cid: unknown, _origin: unknown, ops: ReadonlyArray<{ kind: string; node?: { data: typeof nodeData } }>) => {
+      for (const op of ops) {
+        if (op.kind === 'write_node' && op.node) {
+          nodeData = op.node.data
+        }
+      }
+    })
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('generation', { models: { list: () => [], get: () => volcengineSeedream55Spec } } as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('canvas', {
+      get: () => ({ id: canvasId }),
+      read: () => ({
+        id: canvasId,
+        nodes: [{ id: nodeId, data: nodeData }],
+        edges: [],
+      }),
+    } as never)
+    ctx.provide('canvasYjs', {
+      transact: transactSpy,
+    } as never)
+    ctx.provide('genTasks', {
+      get: (id: string) => (id === taskId ? currentTask : undefined),
+      retry: retryTaskSpy,
+      cancel: vi.fn(),
+    } as never)
+    ctx.provide('flows', {
+      run: flowRunSpy,
+      nodeState: (_cid: unknown, nid: unknown) => (nid === nodeId ? memberState : undefined),
+    } as never)
+
+    const host = new CanvasImages(ctx)
+
+    // Initial snapshot surfaces HUA_TASK_DOWNLOAD_FAILED instead of generic HUA_FLOW_TASK_FAILED.
+    expect(host.nodeRunStates({ canvasId })).toEqual([
+      { nodeId, runId, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_250 },
+    ])
+
+    // Reject stale runId without retrying or re-submitting.
+    expect(() => host.retryDownload({ canvasId, nodeId, runId: newFlowRunId() })).toThrow(/HUA_TASK_STATE_CONFLICT/)
+    expect(retryTaskSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+
+    const controller = new AbortController()
+    const stream = host.followRuns({ canvasId }, controller.signal)
+    const received: Array<{ status: string; errorCode?: string; updatedAt?: number }> = []
+    const reader = (async () => {
+      for await (const item of stream) {
+        received.push({
+          status: item.status,
+          ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
+          ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
+        })
+        if (received.length >= 2) controller.abort()
+      }
+    })()
+
+    await Promise.resolve()
+    const handle = host.retryDownload({ canvasId, nodeId, runId })
+    expect(handle).toEqual({ id: runId, createdAt: 1_000 })
+    expect(retryTaskSpy).toHaveBeenCalledWith(taskId)
+    expect(flowRunSpy).not.toHaveBeenCalled()
+    expect(generationSubmitCount).toBe(1)
+
+    // During download recovery, snapshot reports downloading without errorCode.
+    expect(host.nodeRunStates({ canvasId })).toEqual([
+      { nodeId, runId, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
+    ])
+
+    // Download completes and settles task -> CanvasImages appends output to node and emits succeeded.
+    currentTask = {
+      ...currentTask,
+      status: 'succeeded',
+      statusVersion: currentTask.statusVersion + 1,
+      updatedAt: 2_500,
+      resources: [{ role: 'output', slot: 'default', mediaId: outputMediaId, ordinal: 0 }],
+    }
+    ctx.emit('hua/task/settled', currentTask)
+
+    await reader
+    expect(received).toEqual([
+      { status: 'downloading', updatedAt: 2_000 },
+      { status: 'succeeded', updatedAt: 2_500 },
+    ])
+    expect(transactSpy).toHaveBeenCalledTimes(1)
+    expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
+    expect(host.nodeRunStates({ canvasId })).toEqual([
+      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+    ])
+    expect(generationSubmitCount).toBe(1)
+
+    // Unrecoverable cases: expired result and missing provider payload reject loudly without re-submitting.
+    currentTask = {
+      ...currentTask,
+      status: 'failed',
+      errorCode: 'HUA_TASK_RESULT_EXPIRED',
+      updatedAt: 3_000,
+    }
+    expect(() => host.retryDownload({ canvasId, nodeId, runId })).toThrow(/HUA_TASK_RESULT_EXPIRED/)
+    expect(generationSubmitCount).toBe(1)
+
+    currentTask = {
+      ...currentTask,
+      status: 'failed',
+      errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+      updatedAt: 3_100,
+    }
+    retryTaskSpy.mockImplementationOnce(() => {
+      throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    })
+    expect(() => host.retryDownload({ canvasId, nodeId, runId })).toThrow(/HUA_TASK_STATE_CONFLICT/)
+    expect(generationSubmitCount).toBe(1)
+
+    // Independent FLW storage error is not treated as download recovery.
+    memberState = {
+      ...memberState,
+      errorCode: 'HUA_FLOW_STORAGE_FAILED',
+    }
+    expect(() => host.retryDownload({ canvasId, nodeId, runId })).toThrow(/HUA_TASK_STATE_CONFLICT/)
+    expect(generationSubmitCount).toBe(1)
   })
 
   it('uses ConnectionSelector.candidates for byok routing without consuming probes and updates after recovery', () => {
