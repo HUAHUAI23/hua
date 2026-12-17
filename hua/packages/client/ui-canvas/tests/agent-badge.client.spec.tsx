@@ -176,6 +176,7 @@ describe('AgentBadge', () => {
   it('keeps popover open across the continuous hover bridge from badge to locate button', async () => {
     const cssText = readFileSync(resolve(process.cwd(), 'hua/packages/client/ui-canvas/src/client/surface.module.css'), 'utf8')
     expect(cssText).toMatch(/\.badgePopoverSlot\s*\{[^}]*inset-block-end:\s*100%;[^}]*padding-block-end:\s*6px;/s)
+    expect(cssText).toMatch(/\.badgePopoverSlot\[data-placement=bottom\]\s*\{[^}]*inset-block-start:\s*100%;[^}]*padding-block-start:\s*6px;/s)
 
     const locate = vi.fn(async () => ({ ok: true as const }))
     render(<AgentBadge
@@ -217,6 +218,56 @@ describe('AgentBadge', () => {
     // Leaving the anchor closes the popover
     fireEvent.mouseLeave(anchor, { relatedTarget: document.body })
     expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('flips popover downward and start-aligned when available surface space above or left is insufficient', () => {
+    const rect = (left: number, top: number, width: number, height: number): DOMRect => ({
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      x: left,
+      y: top,
+      toJSON: () => ({}),
+    })
+
+    let anchorTop = 70
+    let anchorLeft = 220
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function mockRect(this: HTMLElement) {
+      if (this.getAttribute('data-canvas-surface') === 'true') return rect(0, 0, 960, 600)
+      if (this.getAttribute('role') === 'tooltip') return rect(0, 0, 240, 134)
+      if (this.hasAttribute('data-placement')) return rect(0, 0, 240, 140)
+      if (this.className.includes('badgeAnchor')) return rect(anchorLeft, anchorTop, 64, 22)
+      return rect(0, 0, 0, 0)
+    })
+    onTestFinished(() => {
+      spy.mockRestore()
+    })
+
+    render(<div data-canvas-surface="true">
+      <AgentBadge
+        nodeId="node-top-edge"
+        attribution={{ author: 'agent', action: 'created', seq: 1, sessionId: 'sess-edge', callId: 'call-edge' }}
+        t={translate as never}
+        onLocateConversation={vi.fn(async () => ({ ok: true as const }))}
+      />
+    </div>)
+
+    const anchor = screen.getByRole('button', { name: 'Agent' }).parentElement!
+    fireEvent.mouseEnter(anchor)
+    const slotNearTop = screen.getByRole('tooltip').parentElement!
+    expect(slotNearTop.getAttribute('data-placement')).toBe('bottom')
+    expect(slotNearTop.getAttribute('data-align')).toBe('end')
+
+    fireEvent.mouseLeave(anchor)
+    anchorTop = 340
+    anchorLeft = 20
+    fireEvent.mouseEnter(anchor)
+    const slotNearLeft = screen.getByRole('tooltip').parentElement!
+    expect(slotNearLeft.getAttribute('data-placement')).toBe('top')
+    expect(slotNearLeft.getAttribute('data-align')).toBe('start')
   })
 })
 

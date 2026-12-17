@@ -46,7 +46,7 @@ const nodeTypes = {
   card: CardNode,
 }
 
-type Props = PropsRuntime<'hua.canvas.surface'> & PropsLocale<'huaFlow'> & { actions: Actions; images: Images }
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & PropsLocale<'huaFlow'> & { actions: Actions; images: Images }
 
 /** Render confirmed cards and keep gesture previews out of the mirror. */
 export function Surface({ canvasId, focus, actions, images, t }: Props) {
@@ -134,8 +134,8 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
   }, [canvasId, actions])
 
   const locateConversation = useMemo(() => {
-    if (!actions.locateConversation) return undefined
     const locate = actions.locateConversation
+    if (!locate) return undefined
     return (target: Omit<ConversationLocateTarget, 'canvasId'>) => locate({ canvasId, ...target })
   }, [actions.locateConversation, canvasId])
 
@@ -190,7 +190,7 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
   const overview = small && (graph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !graph
   return <CardSurfaceContext.Provider value={cardSurface}>
-    <div className={css.surface} ref={area}>
+    <div className={css.surface} data-canvas-surface="true" ref={area}>
       {graph && <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
         nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
         deleteKeyCode={null} nodesDraggable={!disabled} onNodesChange={changes} onInit={init} onMove={moved}

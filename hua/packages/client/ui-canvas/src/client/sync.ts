@@ -12,7 +12,7 @@ export interface Actions {
   follow(id: CanvasId, seq: number, signal: AbortSignal): RemoteStreamHandle<CanvasFrame, CanvasAck>
   edit(id: CanvasId, edit: CanvasEdit): Promise<RemoteResult<number>>
   onReset(listener: () => void): () => void
-  locateConversation?(target: ConversationLocateTarget): Promise<ConversationLocateResult>
+  readonly locateConversation?: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>
 }
 
 /** Resume a confirmed mirror after compaction, lost frames or connection reset. */

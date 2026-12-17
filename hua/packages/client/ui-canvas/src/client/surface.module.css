@@ -55,6 +55,16 @@
   padding-block-end: 6px;
   z-index: 8;
 }
+.badgePopoverSlot[data-placement=bottom] {
+  inset-block-end: auto;
+  inset-block-start: 100%;
+  padding-block-end: 0;
+  padding-block-start: 6px;
+}
+.badgePopoverSlot[data-align=start] {
+  inset-inline-end: auto;
+  inset-inline-start: 0;
+}
 .badgePopover {
   min-width: 210px;
   max-width: 280px;
