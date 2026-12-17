@@ -4,6 +4,6 @@
 
 `saveMedia()` 限制单个原件字节数，并由媒体库探测格式与时长。视频和音频超过各自配置的时长上限时返回 `HUA_MEDIA_DURATION_LIMIT`，不会建立附件引用。支持的原件类型为 MP4/WebM 视频、MP3/WAV/MP4/Ogg 音频、纯文本、Markdown 和 PDF。
 
-`toModelInput()` 按模型声明的输入模态生成有序内容块。图片只在模型声明支持图片时直传。视频在时长范围内按确定时间点抽取至多 `maxVideoFrames` 帧，并以持久化图片块及媒体 ID、时长和帧时间说明组成输入；不支持图片时只返回带媒体引用的元数据。音频始终返回名称、格式、时长和媒体 ID，不发送原始音频。纯文本与 Markdown 按 `maxDocumentTokens` 的固定字符预算截断，并附截断提示。PDF 只返回元数据和媒体引用，本包不解析 PDF。
+`toModelInput()` 按模型声明的输入模态生成有序内容块。图片只在模型声明支持图片时直传。视频在时长范围内按 `videoFrameIntervalMs` 和 `maxVideoFrames` 确定采样点，并以持久化图片块及媒体 ID、时长和帧时间说明组成输入；不支持图片时只返回带媒体引用的元数据。音频始终返回名称、格式、时长和媒体 ID，不发送原始音频。纯文本与 Markdown 按 `maxDocumentTokens` 的固定字符预算截断，并附截断提示。PDF 只返回元数据和媒体引用，本包不解析 PDF。
 
-图片限制继承 Harness provider 配置。视频、音频字节上限、时长上限、帧数和文档文本预算均通过本包的 `Config` 校验。媒体帧仍受 `mediaStore` 的抽帧时长、帧总数和总字节限制。
+图片限制继承 Harness provider 配置。视频、音频字节上限、时长上限、帧数、帧间隔和文档文本预算均通过本包的 `Config` 校验。媒体帧仍受 `mediaStore` 的抽帧时长、帧总数和总字节限制。

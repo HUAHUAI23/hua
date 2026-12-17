@@ -34,6 +34,7 @@ export const Config = Schema.object({
   maxVideoDurationMs: limit(600_000),
   maxAudioDurationMs: limit(3_600_000),
   maxVideoFrames: Schema.natural().min(1).max(8).default(6),
+  videoFrameIntervalMs: limit(5_000),
   maxDocumentTokens: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(3_000),
 })
 export type Config = ReturnType<typeof Config>
@@ -43,6 +44,7 @@ export function imageAdmission(config: Config) {
   const { normalizedImageMaxPixels, normalizedImageMaxDimension, normalizedImageMaxBytes,
     imageCompressionConcurrency, maxAttachmentBytes: _maxAttachmentBytes, maxVideoDurationMs: _maxVideoDurationMs,
     maxAudioDurationMs: _maxAudioDurationMs, maxVideoFrames: _maxVideoFrames,
+    videoFrameIntervalMs: _videoFrameIntervalMs,
     maxDocumentTokens: _maxDocumentTokens, ...source } = config
   const limits: ImageAttachmentLimits = Object.freeze({
     ...source,

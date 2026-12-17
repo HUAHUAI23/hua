@@ -48,7 +48,12 @@ export async function toModelInput(
   ctx: Context,
   ref: MediaAttachmentRef | ImageAttachmentRef,
   inputModalities: readonly ModelModality[] | undefined,
-  config: { maxVideoFrames: number; maxVideoDurationMs: number; maxDocumentTokens: number },
+  config: {
+    maxVideoFrames: number
+    maxVideoDurationMs: number
+    videoFrameIntervalMs: number
+    maxDocumentTokens: number
+  },
   signal?: AbortSignal,
 ): Promise<readonly ContentBlock[]> {
   signal?.throwIfAborted()
@@ -69,7 +74,7 @@ export async function toModelInput(
     if (!inputModalities?.includes('image')) {
       return [{ type: 'text', text: `${description} This model does not accept image input, so no video frames were sent.` }]
     }
-    const count = Math.min(config.maxVideoFrames, Math.max(1, Math.ceil(durationMs / 5_000)))
+    const count = Math.min(config.maxVideoFrames, Math.max(1, Math.ceil(durationMs / config.videoFrameIntervalMs)))
     const timesMs = Array.from({ length: count }, (_, index) => count === 1
       ? 0
       : Math.floor(index * Math.max(0, durationMs - 1) / (count - 1)))
