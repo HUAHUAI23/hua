@@ -4,6 +4,7 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/typert/protocol" },
     { "path": "../../../../packages/util/error" },
     { "path": "../../canvas/canvas" },
     { "path": "../../foundation/ids" },

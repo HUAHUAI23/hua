@@ -1,8 +1,10 @@
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { type StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import * as PiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { newConnectionId } from '@hua/ids'
-import { expect, it, onTestFinished } from 'vitest'
+import { openTestDatabase } from '@hua/db'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import * as connections from '../src/index.ts'
 
 function llm(): connections.ConnectionInput {
@@ -13,10 +15,13 @@ function llm(): connections.ConnectionInput {
   }
 }
 
-async function host() {
+async function host(credentials?: Pick<CredentialProvider, 'resolve' | 'set' | 'describe'>) {
   const ctx = new Context()
+  const database = openTestDatabase()
+  ctx.provide('huaDb', database.database)
   onTestFinished(async () => { await ctx.fiber.dispose() })
-  ctx.provide('credentials', { resolve: async () => ({ source: 'keychain', value: 'mock-key' }) })
+  onTestFinished(() => { database.cleanup() })
+  ctx.provide('credentials', credentials ?? { resolve: async () => ({ source: 'keychain', value: 'mock-key' }) })
   await ctx.plugin(LlmRuntime)
   const plugin = ctx.plugin(connections)
   await plugin
@@ -67,4 +72,71 @@ it('replays registered connections when pi-ai remounts and clears all handles', 
   await expect.poll(() => ctx.llm.listProviders()).toHaveLength(1)
   selector.clear()
   expect(ctx.llm.listProviders()).toEqual([])
+})
+
+it('blocks saved BYOK LLM streams while cloud is selected and restores the edited route on switch back', async () => {
+  const secret = 'test-llm-key'
+  const keys = new Map<string, string>()
+  const resolve = vi.fn<CredentialProvider['resolve']>(async ref => {
+    const value = keys.get(ref)
+    return value === undefined ? undefined : { source: 'keychain', value }
+  })
+  const { ctx, plugin } = await host({
+    resolve,
+    async set(ref, value) { keys.set(ref, value) },
+    async describe(ref) { return { configured: keys.has(ref), writable: true } },
+  })
+  await ctx.plugin(PiAi, { providers: {} })
+  const { kind, source, upstream, format, baseUrl, models } = llm()
+  const input = { kind, source, upstream, format, baseUrl, models }
+  const remote: unknown = ctx.get('connectionsRemote')
+  if (!(remote instanceof connections.ConnectionsRemoteController)) throw new Error('Missing connections controller')
+  const { id } = await remote.upsert({ ...input, secret })
+  const provider = `hua-${id}`
+  const updatedUrl = new URL('edited/v1', baseUrl).href
+  const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    const chunk = {
+      id: 'response', object: 'chat.completion.chunk', created: 0, model: 'first',
+      choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
+    }
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+      headers: { 'content-type': 'text/event-stream' },
+    })
+  })
+  onTestFinished(() => { network.mockRestore() })
+
+  async function finishStream(): Promise<StreamChunk | undefined> {
+    let last: StreamChunk | undefined
+    for await (const chunk of ctx.llm.stream({
+      provider, model: 'first', messages: [{ role: 'user', content: [{ type: 'text', text: 'Ping' }] }],
+    })) last = chunk
+    return last
+  }
+  async function expectBlocked() {
+    const finish = await finishStream()
+    expect(resolve).not.toHaveBeenCalled()
+    expect(network).not.toHaveBeenCalled()
+    expect(finish).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'NO_ADAPTER' } } })
+    expect(ctx.llm.listProviders()).toEqual([])
+  }
+  expect(ctx.llm.listProviders()).toEqual([{ id: provider, name: upstream }])
+  remote.setSourceFor('llm', 'cloud')
+  await expectBlocked()
+
+  await remote.upsert({ ...input, id, baseUrl: updatedUrl })
+  await expectBlocked()
+
+  await plugin.dispose()
+  await ctx.plugin(connections)
+  expect(ctx.connections.sourceFor('llm')).toBe('cloud')
+  await expectBlocked()
+
+  ctx.connections.setSourceFor('llm', 'byok')
+  const finish = await finishStream()
+  expect(finish).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  expect(resolve).toHaveBeenCalledTimes(1)
+  expect(network).toHaveBeenCalledExactlyOnceWith(
+    `${updatedUrl}/chat/completions`, expect.objectContaining({ method: 'POST' }),
+  )
+  expect(new Headers(network.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(`Bearer ${secret}`)
 })

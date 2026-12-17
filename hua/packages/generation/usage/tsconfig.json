@@ -1,0 +1,15 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../../../packages/util/brand" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/llm/llm" },
+    { "path": "../../foundation/db" },
+    { "path": "../../foundation/ids" },
+    { "path": "../gen-tasks" }
+  ]
+}

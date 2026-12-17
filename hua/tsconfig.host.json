@@ -72,6 +72,9 @@
       "path": "packages/generation/generation"
     },
     {
+      "path": "packages/generation/usage"
+    },
+    {
       "path": "packages/generation/generation-google-genai"
     },
     {
