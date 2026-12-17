@@ -1513,9 +1513,6 @@ importers:
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../packages/agent/prompt-presets
-      '@hua/sample-notes':
-        specifier: workspace:~
-        version: link:../../packages/agent/sample-notes
       '@hua/skills':
         specifier: workspace:~
         version: link:../../packages/agent/skills
