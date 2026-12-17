@@ -1,4 +1,6 @@
 /** Media inputs are resolved against a single, already validated canvas snapshot. */
+import { ReadableStream } from 'node:stream/web'
+import type { Context } from '@deepseek-ai/cordis'
 import type { CanvasSnapshot } from '@hua/canvas'
 import { MediaSlotNameSchema } from '@hua/contracts'
 import type { MediaSlotName, ModelKey, NodeData, NodeMediaView, SelectedOutput } from '@hua/contracts'
@@ -54,7 +56,7 @@ function upstream(data: NodeData | undefined, kind: MediaInput['kind']): MediaOb
   return effectiveOutput(data.mediaView)
 }
 
-function checkLimits(inputs: readonly MediaInput[], caps: ModelCapabilities): void {
+function checkLimits(inputs: readonly Pick<MediaInput, 'kind' | 'role'>[], caps: ModelCapabilities): void {
   const totals = { image: 0, video: 0, audio: 0 }
   const references = { image: 0, video: 0, audio: 0 }
   let first = 0
@@ -78,19 +80,34 @@ function checkLimits(inputs: readonly MediaInput[], caps: ModelCapabilities): vo
   }
 }
 
+type Catalog = { readonly generation: { spec(key: ModelKey): Pick<ModelSpecView, 'kind' | 'capabilities'> } }
+type MediaServices = Pick<Context, 'mediaDerive' | 'mediaStore'>
+
+async function tailFrame(ctx: MediaServices, videoId: MediaObjectId, signal?: AbortSignal): Promise<MediaInput> {
+  try {
+    // MED returns the source video's ID alongside the PNG. TSK needs an addressable image.
+    const { bytes } = await ctx.mediaDerive.derive(videoId, { kind: 'tail_frame' }, signal)
+    signal?.throwIfAborted()
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
+    const image = await ctx.mediaStore.importStream(stream, { purpose: 'derived', mimeHint: 'image/png', ...(signal && { signal }) })
+    return { ...slots.firstFrame, mediaObjectId: image.id }
+  } catch (cause) {
+    throw new FlowError('HUA_FLOW_TAIL_FRAME_FAILED', { cause })
+  }
+}
+
 /**
- * Resolves explicit media slots, skipping only unavailable optional outputs.
- * @param ctx - Host model catalog.
+ * @param ctx - Host catalog and media services.
  * @param snapshot - Validated snapshot shared with the run planner.
  * @param nodeId - Image or video generation target.
- * @returns Ordered inputs for GenerationTaskDraft.media.
+ * @returns Ordered task inputs, or a deferred derivation to start after reserving the member.
  * @throws FlowError on missing required outputs, incompatible inputs or exceeded model limits.
  */
-export function resolveNodeMediaInputs(
-  ctx: { readonly generation: { spec(key: ModelKey): Pick<ModelSpecView, 'kind' | 'capabilities'> } },
+export function planNodeMediaInputs(
+  ctx: Catalog & MediaServices,
   snapshot: CanvasSnapshot,
   nodeId: NodeId,
-): MediaInput[] {
+): MediaInput[] | ((signal?: AbortSignal) => Promise<MediaInput[]>) {
   const nodes = new Map(snapshot.nodes.map(node => [node.id, node.data]))
   const target = nodes.get(nodeId)
   if (!target || !('mediaSlots' in target) || !target.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
@@ -110,6 +127,33 @@ export function resolveNodeMediaInputs(
       for (const mediaObjectId of ids ?? []) inputs.push({ ...input, mediaObjectId })
     }
   }
-  checkLimits(inputs, capabilities)
-  return inputs
+  const edge = snapshot.edges.find(item => item.kind === 'continuation' && item.target === nodeId)
+  if (!edge) {
+    checkLimits(inputs, capabilities)
+    return inputs
+  }
+  checkLimits([slots.firstFrame, ...inputs], capabilities)
+  const source = nodes.get(edge.source)
+  if (source?.nodeType !== 'video_generation' || kind !== 'video') throw new FlowError('HUA_FLOW_TARGET_INVALID')
+  // One first frame follows the selected item, otherwise the first video of the latest success.
+  const videoId = effectiveOutput(source.mediaView)?.[0]
+  if (!videoId) throw new FlowError('HUA_FLOW_NO_OUTPUT')
+  return async signal => [await tailFrame(ctx, videoId, signal), ...inputs]
+}
+
+/**
+ * @param ctx - Host catalog and media services.
+ * @param snapshot - Validated canvas at member activation.
+ * @param nodeId - Image or video generation target.
+ * @param signal - Cancels tail-frame derivation and import.
+ * @returns Ordered task inputs, asynchronously for a continuation edge.
+ */
+export function resolveNodeMediaInputs(
+  ctx: Catalog & MediaServices,
+  snapshot: CanvasSnapshot,
+  nodeId: NodeId,
+  signal?: AbortSignal,
+): MediaInput[] | Promise<MediaInput[]> {
+  const inputs = planNodeMediaInputs(ctx, snapshot, nodeId)
+  return typeof inputs === 'function' ? inputs(signal) : inputs
 }

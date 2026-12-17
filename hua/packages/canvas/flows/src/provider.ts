@@ -7,7 +7,7 @@ import { TaskOriginSchema } from '@hua/contracts'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
-import { checkSelection, effectiveOutput, resolveNodeMediaInputs } from './media.ts'
+import { checkSelection, effectiveOutput, planNodeMediaInputs } from './media.ts'
 import { planGroup } from './graph.ts'
 import { FlowStore } from './store.ts'
 
@@ -41,18 +41,18 @@ function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
 }
 
 type TaskInput = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
+type PlannedInput = TaskInput | ((signal: AbortSignal) => Promise<TaskInput>)
 
-function taskInputFor(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId): TaskInput {
+function taskInputFor(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId): PlannedInput {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
-  return {
-    source: ctx.connections.resolveSource(kind, data.model),
-    draft: {
-      model: data.model, params: { ...data.params, prompt: data.prompt },
-      media: resolveNodeMediaInputs(ctx, snapshot, nodeId),
-    },
-  }
+  const source = ctx.connections.resolveSource(kind, data.model)
+  const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
+  const inputs = planNodeMediaInputs(ctx, snapshot, nodeId)
+  return typeof inputs === 'function'
+    ? async signal => ({ source, draft: { ...draft, media: await inputs(signal) } })
+    : { source, draft: { ...draft, media: inputs } }
 }
 
 /**
@@ -63,6 +63,12 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   const store = new FlowStore(ctx.huaDb)
   const pumping = new Set<FlowRunId>()
   const cancelling = new Map<FlowRunId, Promise<void>>()
+
+  const deriving = new Map<string, AbortController>()
+  ctx.effect(() => () => {
+    for (const controller of deriving.values()) controller.abort()
+    deriving.clear()
+  }, 'flows tail frames')
 
   function publish(id: FlowRunId): void {
     ctx.emit('hua/canvas/run-state', store.status(id))
@@ -101,8 +107,8 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     }
   }
 
-  function submit(run: FlowRunView, nodeId: NodeId, initial?: TaskInput): void {
-    let input: TaskInput
+  function submit(run: FlowRunView, nodeId: NodeId, initial?: PlannedInput): void {
+    let input: PlannedInput
     try {
       input = initial ?? taskInputFor(ctx, ctx.canvas.read(run.canvasId), nodeId)
     } catch (error) {
@@ -113,13 +119,34 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       finish(run, nodeId, 'cancelled')
       return
     }
+    if (typeof input !== 'function') {
+      createTask(run, nodeId, input, !!initial)
+      return
+    }
+    const key = `${run.id}:${nodeId}`
+    const controller = new AbortController()
+    deriving.set(key, controller)
+    void input(controller.signal).then(complete, () => { complete() }).catch((error: unknown) => {
+      ctx.logger.error('Failed to commit continuation state', run.id, nodeId, error)
+    })
+
+    function complete(ready?: TaskInput): void {
+      if (controller.signal.aborted || cancelling.has(run.id)) return
+      deriving.delete(key)
+      if (ready) createTask(run, nodeId, ready, false)
+      else finish(run, nodeId, 'failed', 'HUA_FLOW_TAIL_FRAME_FAILED')
+      pump(run.id)
+    }
+  }
+
+  function createTask(run: FlowRunView, nodeId: NodeId, input: TaskInput, immediate: boolean): void {
     let task: GenTask
     try {
       const owner = taskOrigin(run.canvasId, nodeId, run.origin)
       task = ctx.genTasks.create({ ...input, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
     } catch (cause) {
       finish(run, nodeId, 'failed', 'HUA_FLOW_TASK_FAILED')
-      if (initial) throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
+      if (immediate) throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
       return
     }
     store.bind(run.id, nodeId, task.id)
@@ -196,6 +223,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         const input = taskInputFor(ctx, snapshot, nodeId)
         const id = store.start(canvasId, origin, target)
         submit(store.status(id), nodeId, input)
+        if (typeof input === 'function') publish(id)
         return store.status(id)
       }
       const plan = planGroup(snapshot, target.groupId)
@@ -212,9 +240,18 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       const cancelled = store.requestCancellation(id, ctx.genTasks)
       // The microtask gives an in-progress synchronous submission time to bind its task ID.
       const cancellation = Promise.resolve().then(async () => {
-        const active = store.status(id).nodes.filter(node => node.status === 'running')
+        const run = store.status(id)
+        const active = run.nodes.filter(node => node.status === 'running')
         await Promise.all(active.map(async node => {
-          if (!node.genTaskId) throw new FlowError('HUA_FLOW_STORAGE_FAILED')
+          if (!node.genTaskId) {
+            const key = `${id}:${node.nodeId}`
+            const controller = deriving.get(key)
+            if (!controller) throw new FlowError('HUA_FLOW_STORAGE_FAILED')
+            deriving.delete(key)
+            controller.abort()
+            finish(run, node.nodeId, 'cancelled')
+            return
+          }
           await cancelTask(node.genTaskId)
         }))
       }).finally(() => { cancelling.delete(id) })
