@@ -170,8 +170,9 @@ export function createFakeReferenceVideo(options: FakeReferenceVideoOptions): Fa
       const { durationMs, sha256 } = source(scope, mediaId)
       for (const { reference, detached } of bindings.values()) {
         if (detached || reference.documentId !== documentId) continue
+        lookup(reference.referenceId)
         if (reference.mediaId !== mediaId) throw new ReferenceVideoError('HUA_REF_BUSY')
-        return structuredClone(lookup(reference.referenceId).reference)
+        return structuredClone(reference)
       }
       const referenceId = brandString<ReferenceId>(uuidv7())
       const reference = { referenceId, scope: structuredClone(scope), documentId, mediaId, durationMs, sha256, rev: 1 }
@@ -189,9 +190,9 @@ export function createFakeReferenceVideo(options: FakeReferenceVideoOptions): Fa
     },
 
     sample(id, range) {
-      return Promise.resolve().then(() => {
+      return new Promise(resolve => {
         const { binding, reference, media } = lookup(id)
-        return structuredClone(sampleFrames(reference, media, range, binding.samples))
+        resolve(structuredClone(sampleFrames(reference, media, range, binding.samples)))
       })
     },
 

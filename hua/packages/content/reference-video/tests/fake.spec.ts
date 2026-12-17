@@ -34,13 +34,14 @@ function setup() {
     timeMs, sha256: timeMs.toString(16).padStart(64, '0'), preview: brandString<FramePreview>('frame-' + String(timeMs)),
   }))
   const source = { durationMs: 2000, sha256: 'a'.repeat(64), hasVideo: true, frames }
+  let readable = true
   const changed: ReferenceChanged[] = []
   const progress: RefProgress[] = []
   const fake = createFakeReferenceVideo({
     current: () => ({ scope, sessionId }),
     documents,
     media: (owner, id) => {
-      if (owner.id === home.scope.id && (id === home.mediaId || id === secondMediaId)) return source
+      if (owner.id === home.scope.id && (id === secondMediaId || (readable && id === home.mediaId))) return source
       if (owner.id === other.scope.id && id === other.mediaId) return source
     },
     model: key => key === model ? { maxFrames: 3, maxOutputTokens: 4096, cost: { amount: 2, currency: 'CNY' } } : undefined,
@@ -51,6 +52,7 @@ function setup() {
   return {
     service: ctx.referenceVideo, fake, documents, home, other, secondMediaId, sessionId, model, source,
     changed, progress, select: (value: DocumentScope) => { scope = value },
+    revoke: () => { readable = false },
     start: (id: RefRunId) => { fake.start(id) },
     finish: (id: RefRunId) => { fake.settle(id, { state: 'succeeded', shots: candidates }) },
   }
@@ -58,6 +60,24 @@ function setup() {
 
 describe('ctx.referenceVideo 内存服务', () => {
   referenceVideoContract(setup)
+})
+
+it('采样在请求发起时核对调用域，不能借用随后切回的项目权限', async () => {
+  const { service, home, other, select } = setup()
+  const { referenceId } = service.attach(home.scope, home.documentId, home.mediaId)
+  select(other.scope)
+  const sample = service.sample(referenceId, { startMs: 0, endMs: 2000 })
+  select(home.scope)
+  await expect(sample).rejects.toMatchObject({ code: 'HUA_REF_NOT_FOUND' })
+})
+
+it('媒体权限收回后，列表和换源均不透露旧绑定', () => {
+  const { service, home, revoke, secondMediaId } = setup()
+  service.attach(home.scope, home.documentId, home.mediaId)
+  revoke()
+  expect(service.list(home.scope)).toEqual([])
+  expect(() => service.attach(home.scope, home.documentId, secondMediaId))
+    .toThrow(expect.objectContaining({ code: 'HUA_REF_NOT_FOUND' }))
 })
 
 async function enqueue() {
