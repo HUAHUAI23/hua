@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { matchesGlob, resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
@@ -202,5 +203,67 @@ describe('Hua CI workflows', () => {
     expect(smoke).toContain("target.url === 'dsh-app://app/'")
     expect(smoke).toContain('Electron or Desktop Host did not start')
     expect(smoke).toContain('kill -TERM -- "-$launcher"')
+  })
+})
+
+describe('Hua review gate', () => {
+  const ci = workflow('.github/workflows/hua-pr-checks.yml')
+  const step = steps(ci, 'review-gate').find(s => s.uses === 'actions/github-script@v7')
+  const script = record(step?.with, 'review-gate script').script
+  const self = '/approve self\n已对照验收项，测试通过'
+  const review = '/approve E3-test'
+
+  async function gate(labels: string[], comments: string[], file = { filename: 'hua/docs/change.md' }, user = 1) {
+    const pr = {
+      head: { sha: 'head' }, user: { id: 1 }, changed_files: 1,
+      body: 'Closes #42\r\nTask: TEST\r\nEngineer: E2-test\r\nReviewed-by: E3-test',
+    }
+    const issue = { title: '[TEST] 示例', labels: labels.map(name => ({ name })) }
+    const changes: unknown[] = []
+    const statuses: unknown[] = []
+    const rest = {
+      pulls: { get: () => ({ data: pr }), listFiles: [file] },
+      issues: {
+        get: () => ({ data: issue }),
+        listComments: comments.map((body, i) => ({ body, user: { id: user }, created_at: `2026-12-1${i + 2}T00:00:00Z` })),
+        addLabels: (args: unknown) => changes.push(args),
+        removeLabel: (args: unknown) => changes.push(args),
+      },
+      git: { getCommit: () => ({ data: { committer: { date: '2026-12-11T00:00:00Z' } } }) },
+      repos: { createCommitStatus: (args: unknown) => statuses.push(args) },
+    }
+    await runInNewContext(`(async () => {\n${script}\n})()`, {
+      context: { repo: { owner: 'test', repo: 'hua' }, payload: { issue: { number: 51 } } },
+      require: () => ({ readFileSync: (path: string) => readFileSync(resolve(root, path), 'utf8') }),
+      github: { rest, paginate: (items: unknown[]) => items },
+    })
+    expect(statuses).toHaveLength(1)
+    return { status: statuses[0], changes }
+  }
+
+  it('accepts a current author self-review only on an explicitly self-labelled issue', async () => {
+    expect((await gate(['review/self'], [self])).status).toMatchObject({ state: 'success', description: 'self PR #51 issue #42' })
+    expect((await gate(['review/self'], [self], undefined, 2)).status).toMatchObject({ state: 'failure' })
+    expect((await gate(['review/self'], [self, '/changes B0-test'])).status).toMatchObject({ state: 'failure' })
+    for (const labels of [[], ['review/cross'], ['review/self', 'review/cross']]) {
+      expect((await gate(labels, [self])).status).toMatchObject({ state: 'failure' })
+      expect((await gate(labels, [review])).status).toMatchObject({ state: 'success' })
+    }
+  })
+
+  it('escalates migrations and protected paths, retaining the additional B0 approval for protected paths', async () => {
+    const protectedFile = { filename: 'renamed.yml', previous_filename: '.github/workflows/ci.yml' }
+    for (const file of [
+      { filename: 'cloud/api/drizzle/0002_table.sql' }, { filename: 'hua/packages/x/src/migrations.ts' },
+      { filename: 'hua/packages/x/src/index.ts', patch: '+db.exec("ALTER TABLE x ADD y TEXT")' }, protectedFile,
+    ]) {
+      const result = await gate(['review/self'], [self], file)
+      expect(result.status).toMatchObject({ state: 'failure' })
+      expect(result.changes).toMatchObject([
+        { issue_number: 42, labels: ['review/cross'] }, { issue_number: 42, name: 'review/self' },
+      ])
+    }
+    expect((await gate(['review/cross'], [review], protectedFile)).status).toMatchObject({ state: 'failure' })
+    expect((await gate(['review/cross'], [review, '/approve B0-test'], protectedFile)).status).toMatchObject({ state: 'success' })
   })
 })

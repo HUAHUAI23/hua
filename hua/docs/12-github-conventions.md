@@ -85,6 +85,7 @@ GitHub 的「Approve」不能用，所以用评论代替：
 
 | 评论 | 含义 |
 |---|---|
+| `/approve self` | 仅限 [16 §2](16-task-dispatch.md#2-额度池槽位与身份) 的自审任务。作者列出检查项与实际运行的检查。 |
 | `/approve E3-wangwu` | 审查通过（评论里同时写审查意见） |
 | `/changes E3-wangwu` | 需要修改；作者修改后重新请求审查 |
 
@@ -92,7 +93,11 @@ GitHub 的「Approve」不能用，所以用评论代替：
 
 `review-gate` 检查（作为必需的状态检查）：
 
-1. 存在至少一条 `/approve`，且审查人 ≠ PR 的执行人；在最后一次 `/changes` 之后（批准后的追加推送不使批准失效）；
+自审要求 PR 正文单独一行写 `Closes #<编号>`，只关联一个任务，`Task` 与 Issue 标题中的任务 ID 一致。只有 Issue 带 `review/self` 且无 `review/cross` 时，才接受 PR 作者在最新提交和最后一次 `/changes` 之后的 `/approve self`。改到方向性路径或数据库迁移时，门禁把 Issue 改为 `review/cross`。PR 中的 `Reviewed-by` 预留给升级后的交叉审查人，自审合并时提交记录写 `Reviewed-by: self`。
+
+交叉审查（含未标等级的任务）要求如下。
+
+1. 存在至少一条 `/approve <工程师ID>`，且审查人 ≠ PR 的执行人；在最后一次 `/changes` 之后（批准后的追加推送不使批准失效）；
 2. 修改了方向性路径时（`.github/review-rules.yml` 中列出：ADR、`@hua/contracts`、`@hua/ids`、核心层基线代码、云端 API、`.github`），还必须有 `B0` 的 `/approve`；
 3. PR 正文中的 `Reviewed-by:` 与 `/approve` 的审查人一致。
 

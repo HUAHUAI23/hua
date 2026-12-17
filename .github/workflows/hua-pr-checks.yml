@@ -176,6 +176,13 @@ jobs:
         run: node hua/scripts/check-commits.mjs "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" "$HEAD_REF"
 
   review-gate:
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      statuses: write
+    concurrency:
+      group: review-gate-${{ github.event.pull_request.number || github.event.issue.number }}
     if: github.event_name == 'pull_request' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/'))
     runs-on: ubuntu-latest
     steps:
@@ -198,23 +205,50 @@ jobs:
               .split('\n').map((l) => l.replace(/#.*/, '').trim()).filter((l) => l.startsWith('- ')).map((l) => l.slice(2).trim())
             const toRe = (p) => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '.*').replace(/(?<!\.)\*/g, '[^/]*'))
             const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number })
-            const needB0 = files.some((f) => rules.some((r) => toRe(r).test(f.filename)))
+            const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
+            const needB0 = paths.some(path => rules.some(r => toRe(r).test(path)))
+            // 本地迁移也可内联在插件中，云端使用 Drizzle。
+            const migration = paths.some(path => /(?:^|\/)(?:migrations?\/|drizzle\/|(?:migrate|migrations?|schema)\.[cm]?[jt]s$)|\.sql$/i.test(path))
+              || files.some(f => /\/src\//.test(f.filename) && /^[+-].*\b(?:ModuleMigration|registerMigrations|(?:CREATE|DROP|ALTER)\s+(?:TABLE|INDEX))\b/im.test(f.patch ?? ''))
+            const problems = []
+            if (files.length !== pr.changed_files) problems.push('PR 变更文件列表不完整')
+            const links = [...body.matchAll(/^Closes[ \t]+#(\d+)[ \t]*$/gim)]
+            let self = false
+            if (links.length === 1 && field('Task')) {
+              const ref = { owner, repo, issue_number: Number(links[0][1]) }
+              const { data: issue } = await github.rest.issues.get(ref)
+              const labels = issue.labels.map(l => l.name)
+              if (!issue.pull_request && issue.title.startsWith(`[${field('Task')}]`) && labels.includes('review/self')) {
+                if (needB0 || migration || labels.includes('review/cross')) {
+                  // 先加后删，任何中间状态都按交叉审查处理。
+                  await github.rest.issues.addLabels({ ...ref, labels: ['review/cross'] })
+                  await github.rest.issues.removeLabel({ ...ref, name: 'review/self' })
+                } else {
+                  self = true
+                }
+              }
+            }
 
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number })
             const verdicts = comments
-              .map((c) => ({ at: new Date(c.created_at), m: /^\/(approve|changes)\s+(\S+)/.exec(c.body.trim()) }))
-              .filter((x) => x.m).map((x) => ({ at: x.at, kind: x.m[1], who: x.m[2] }))
+              .map((c) => ({ at: new Date(c.created_at), user: c.user.id, m: /^\/(approve|changes)\s+(\S+)/.exec(c.body) }))
+              .filter((x) => x.m).map((x) => ({ at: x.at, user: x.user, kind: x.m[1], who: x.m[2] }))
             const lastChanges = Math.max(0, ...verdicts.filter((v) => v.kind === 'changes').map((v) => +v.at))
-            const approvals = verdicts.filter((v) => v.kind === 'approve' && +v.at > lastChanges && v.who !== author)
+            const approvals = verdicts.filter((v) => v.kind === 'approve' && +v.at > lastChanges && v.who !== author && v.who !== 'self')
 
-            const problems = []
             if (!author) problems.push('PR 正文缺少 Engineer:')
-            if (!approvals.length) problems.push('缺少最后一次 /changes 之后、来自非作者的 /approve')
+            if (self) {
+              const { data: head } = await github.rest.git.getCommit({ owner, repo, commit_sha: pr.head.sha })
+              const since = Math.max(lastChanges, Date.parse(head.committer.date))
+              if (!verdicts.some(v => v.kind === 'approve' && v.who === 'self' && v.user === pr.user.id && +v.at > since)) {
+                problems.push('缺少最新提交和最后一次 /changes 之后作者的 /approve self')
+              }
+            } else if (!approvals.length) problems.push('缺少最后一次 /changes 之后、来自非作者的 /approve')
             if (needB0 && !approvals.some((a) => a.who.startsWith('B0-'))) problems.push('修改了敏感路径，需要 B0 的 /approve')
-            if (approvals.length && declaredReviewer && !approvals.some((a) => a.who === declaredReviewer)) problems.push(`Reviewed-by（${declaredReviewer}）与 /approve 的审查人不一致`)
+            if (!self && approvals.length && declaredReviewer && !approvals.some((a) => a.who === declaredReviewer)) problems.push(`Reviewed-by（${declaredReviewer}）与 /approve 的审查人不一致`)
 
             await github.rest.repos.createCommitStatus({
               owner, repo, sha: pr.head.sha, context: 'review-gate',
               state: problems.length ? 'failure' : 'success',
-              description: (problems[0] ?? `通过：${approvals.map((a) => a.who).join(', ')}`).slice(0, 140),
+              description: (problems[0] ?? (self ? `self PR #${number} issue #${links[0][1]}` : `通过：${approvals.map(a => a.who).join(', ')}`)).slice(0, 140),
             })
