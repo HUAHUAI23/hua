@@ -35,10 +35,7 @@ export function VideoPlayer({ item, t }: VideoPlayerProps) {
     const video = videoRef.current
     if (!video || status === 'error') return
     if (video.paused) {
-      const result = video.play()
-      if (result && typeof result.catch === 'function') {
-        void result.catch(() => { /* Playback rejection is surfaced via pause state or error event. */ })
-      }
+      void Promise.resolve(video.play()).catch(() => { /* Playback rejection is surfaced via pause state or error event. */ })
       setPlaying(true)
     } else {
       video.pause()

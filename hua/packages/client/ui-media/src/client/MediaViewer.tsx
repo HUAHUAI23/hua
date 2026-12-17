@@ -40,6 +40,13 @@ export function MediaViewerOverlay({ store, t }: MediaViewerOverlayProps) {
     return store.subscribe(setState)
   }, [store])
 
+  const handleIndexChange = useCallback((index: number) => {
+    store.setIndex(index)
+  }, [store])
+  const handleClose = useCallback(() => {
+    store.close()
+  }, [store])
+
   if (!state) return null
   return (
     <MediaViewer
@@ -47,8 +54,8 @@ export function MediaViewerOverlay({ store, t }: MediaViewerOverlayProps) {
       index={state.index}
       {...(state.source !== undefined && { source: state.source })}
       t={t}
-      onIndexChange={store.setIndex}
-      onClose={store.close}
+      onIndexChange={handleIndexChange}
+      onClose={handleClose}
     />
   )
 }

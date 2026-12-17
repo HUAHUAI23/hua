@@ -82,7 +82,9 @@ export function ImageViewer({ item, t }: ImageViewerProps) {
       originY: pan.y,
     }
     setDragging(true)
-    event.currentTarget.setPointerCapture?.(event.pointerId)
+    if (typeof event.currentTarget.setPointerCapture === 'function') {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }
   }, [pan.x, pan.y, status])
 
   const handlePointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
@@ -99,7 +101,9 @@ export function ImageViewer({ item, t }: ImageViewerProps) {
     if (!drag || drag.pointerId !== event.pointerId) return
     dragRef.current = null
     setDragging(false)
-    event.currentTarget.releasePointerCapture?.(event.pointerId)
+    if (typeof event.currentTarget.releasePointerCapture === 'function') {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
   }, [])
 
   const width = natural?.width ?? item.width
