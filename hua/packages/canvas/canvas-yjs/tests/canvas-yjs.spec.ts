@@ -1,4 +1,4 @@
-import type { CanvasOp } from '@hua/canvas'
+import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newCanvasId, newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
 import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
-const config: Config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576, ackTimeoutMs: 30_000 }
+const config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576, ackTimeoutMs: 30_000 } satisfies Config
 const origin = { author: 'person', clientId: 'client-1' } as const
 
 describe('@hua/canvas-yjs', () => {
@@ -287,15 +287,15 @@ describe('@hua/canvas-yjs', () => {
     service.bindSession(id, SessionId('main'))
     expect(remote.undoAgentCall(target, 'call')).toBe('unknown-call')
     expect(remote.redoAgentCall(target, 'call')).toBe('unknown-call')
-    expect(() => remote.undo(target)).toThrow()
-    expect(() => remote.redo(target)).toThrow()
+    expect(() => { remote.undo(target) }).toThrow()
+    expect(() => { remote.redo(target) }).toThrow()
     for (const extra of [{ clientId: 'other' }, { author: 'agent' }, { sessionId: 'other' }, { scope: 'all' }]) {
       const forged = { ...target, ...extra }
       expect(() => remote.canUndoAgentCall(forged, 'call')).toThrow()
       expect(() => remote.undoAgentCall(forged, 'call')).toThrow()
       expect(() => remote.redoAgentCall(forged, 'call')).toThrow()
-      expect(() => remote.undo(forged)).toThrow(/Unexpected canvas/)
-      expect(() => remote.redo(forged)).toThrow(/Unexpected canvas/)
+      expect(() => { remote.undo(forged) }).toThrow(/Unexpected canvas/)
+      expect(() => { remote.redo(forged) }).toThrow(/Unexpected canvas/)
     }
     service.apply(id, [add], { author: 'agent', sessionId: 'main', callId: 'call' })
     expect(remote.undoAgentCall(target, 'call')).toBe('undone')
@@ -376,7 +376,9 @@ describe('@hua/canvas-yjs', () => {
     expect(service.redoAgentCall(id, first.callId)).toBe('available')
     expect(service.read(id)).toEqual({ ...original, seq: snapshot.seq + 1 })
     provider.dispose()
-    expect(createProvider(database, providers).read(id)).toEqual({ ...original, seq: snapshot.seq + 1 })
+    // A Y.Map may replay in a different iteration order.
+    const byId = (state: CanvasSnapshot) => ({ ...state, nodes: state.nodes.toSorted((a, b) => a.id.localeCompare(b.id)) })
+    expect(byId(createProvider(database, providers).read(id))).toEqual({ ...byId(original), seq: snapshot.seq + 1 })
   })
 
   it('reads pre-M2 data after upgrade and rejects an older reader before opening rooms', () => {
@@ -431,7 +433,7 @@ describe('@hua/canvas-yjs', () => {
     database.database.transaction(session => {
       session.exec('CREATE TRIGGER reject_undo BEFORE INSERT ON canvas_updates BEGIN SELECT RAISE(ABORT, "disk full"); END')
     })
-    expect(() => provider[action](id, call)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
+    expect(() => { provider[action](id, call) }).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_STORAGE_FAILED' }))
     expect(provider.read(id)).toEqual(before)
     expect(provider.canUndoAgentCall(id, call.callId)).toBe('history-cleared')
   })
