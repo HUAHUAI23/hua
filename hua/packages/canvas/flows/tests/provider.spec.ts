@@ -1,9 +1,11 @@
 import type { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import * as canvas from '@hua/canvas-yjs'
 import { ModelKeySchema, type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
+import { Config as factsConfig, HuaFactsService } from '@hua/facts'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type GenTaskId, type NodeId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -729,15 +731,17 @@ it('compares continuation videos captured before derivation and reports the pers
   const videos = [newMediaObjectId(), newMediaObjectId()]
   settle(taskId, 'succeeded', videos.map((mediaId, ordinal) => ({ ordinal, mediaId, role: 'output', slot: 'main' })))
   const select = (index: number) => ctx.flows.selectOutput(canvasId, id('B'), { taskId, index }, origin)
+  const sessionId = ctx.canvas.bindSession(canvasId, SessionId('second-shot'))
+  const facts = new HuaFactsService(ctx, factsConfig({}))
   const before = ctx.canvas.read(canvasId).seq
   select(1)
   await vi.waitFor(() => { expect(task('C')).toBeDefined() })
   succeed('C')
   expect(ctx.flows.status(run.id).nodes[2]).toMatchObject({ status: 'succeeded', stale: true })
-  expect(ctx.canvas.describeChanges(canvasId, before, { excludeOrigin: 'agent' })).toContainEqual({
+  expect((await facts.changes(sessionId, before)).changes).toEqual([{
     seq: before + 1, nodeId: id('B'), origin, kind: 'output_selected', field: 'mediaView',
     summary: `Task ${taskId}, output 2`,
-  })
+  }])
   events.length = 0
   select(0)
   select(1)
