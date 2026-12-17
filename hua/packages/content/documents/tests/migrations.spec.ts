@@ -1,6 +1,6 @@
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { Config, HuaDatabase, openTestDatabase, type HuaDb, type SyncableRow } from '@hua/db'
+import { Config, HuaDatabase, openTestDatabase, type HuaDb, type SqliteSession, type SyncableRow } from '@hua/db'
 import * as documents from '@hua/documents'
 import { newDocumentId, newDocumentVersionId } from '@hua/documents'
 import { newProjectId } from '@hua/ids'
@@ -180,5 +180,35 @@ it('returns committed results when document update listeners throw', async () =>
   expect(() => service.save(created.id, '冲突', { expectedVersion: 2, author: 'agent' }))
     .toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 }))
   expect(notifications).toBe(3)
+  await plugin.dispose()
+})
+
+it('reads document history metadata without selecting version content', async () => {
+  const { database, plugin, ctx } = await fixture()
+  const created = ctx.documents.create(
+    { kind: 'project', id: newProjectId() },
+    { kind: 'script', title: '草稿', content: '正文第一版', author: 'person' },
+  )
+  ctx.documents.save(created.id, '正文第二版', { expectedVersion: 1, author: 'agent' })
+  ctx.documents.save(created.id, '正文第三版', { expectedVersion: 2, author: 'agent' })
+  let historyQuery = ''
+  let selectedRows: Record<string, unknown>[] = []
+  const originalRead = database.read.bind(database)
+  database.read = <T>(callback: (session: SqliteSession) => T): T => originalRead(session => callback({
+    ...session,
+    all(sql, parameters) {
+      const rows = session.all(sql, parameters)
+      if (sql.includes('FROM document_versions')) {
+        historyQuery = sql
+        selectedRows = rows
+      }
+      return rows
+    },
+  }))
+  expect(ctx.documents.history(created.id)).toHaveLength(3)
+  expect(historyQuery).toContain('SELECT id, document_id, version, author, basis_refs_json, created_at')
+  expect(historyQuery).not.toMatch(/SELECT\s+\*/i)
+  expect(selectedRows).toHaveLength(3)
+  expect(selectedRows.every(row => !Object.hasOwn(row, 'content'))).toBe(true)
   await plugin.dispose()
 })

@@ -65,14 +65,21 @@ function view(row: SqliteRow): DocumentView {
   }
 }
 
-function version(row: SqliteRow): DocumentVersion {
-  const author = text(row.author)
-  if (author !== 'person' && author !== 'agent' && author !== 'system') throw new DocumentError('HUA_DOC_STORAGE_FAILED')
+function author(value: unknown): DocumentAuthor {
+  const result = text(value)
+  if (result !== 'person' && result !== 'agent' && result !== 'system') throw new DocumentError('HUA_DOC_STORAGE_FAILED')
+  return result
+}
+
+function versionMeta(row: SqliteRow): DocumentVersionMeta {
   return {
     id: id<DocumentVersionId>(row.id), documentId: id<DocumentId>(row.document_id), version: integer(row.version),
-    author: author as DocumentAuthor, basisRefs: basis(row.basis_refs_json), createdAt: integer(row.created_at),
-    content: text(row.content),
+    author: author(row.author), basisRefs: basis(row.basis_refs_json), createdAt: integer(row.created_at),
   }
+}
+
+function version(row: SqliteRow): DocumentVersion {
+  return { ...versionMeta(row), content: text(row.content) }
 }
 
 function readRange(content: string, range: ReadDocumentOptions['range']): string {
@@ -150,10 +157,10 @@ class DocumentsService implements Documents {
   history(documentId: DocumentId): readonly DocumentVersionMeta[] {
     return this.#read(db => {
       rowOrThrow(db.get('SELECT id FROM documents WHERE id=? AND deleted_at IS NULL', [documentId]), 'HUA_DOC_NOT_FOUND')
-      return db.all('SELECT * FROM document_versions WHERE document_id=? AND deleted_at IS NULL ORDER BY version DESC', [documentId]).map(row => {
-      const { content: _content, ...meta } = version(row)
-      return meta
-      })
+      return db.all(
+        'SELECT id, document_id, version, author, basis_refs_json, created_at FROM document_versions WHERE document_id=? AND deleted_at IS NULL ORDER BY version DESC',
+        [documentId],
+      ).map(versionMeta)
     })
   }
 
