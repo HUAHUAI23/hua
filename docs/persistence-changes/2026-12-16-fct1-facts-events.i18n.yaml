@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-16-fct1-facts-events.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-16-fct1-facts-events.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-16-fct1-facts-events:
+  en: fe7366c74aa42462
+  zh: a7f6b9f701bcd791
+/2026-12-16-fct1-facts-events/summary:
+  en: f0e5bd3db4d8e35b
+  zh: bdb42d858e87da37
+/2026-12-16-fct1-facts-events/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-16-fct1-facts-events/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-16-fct1-facts-events/compatibility:
+  en: ff7f6f38441d9622
+  zh: 02972754100b8308
+/2026-12-16-fct1-facts-events/verification:
+  en: 40976b1001858ef3
+  zh: ca381d0e5a959708
+/2026-12-16-fct1-facts-events/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

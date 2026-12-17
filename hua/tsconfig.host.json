@@ -41,6 +41,9 @@
     { "path": "packages/content/documents" },
     { "path": "packages/content/story-assets" },
     {
+      "path": "packages/agent/facts/tsconfig.host.json"
+    },
+    {
       "path": "packages/foundation/hello"
     },
     {

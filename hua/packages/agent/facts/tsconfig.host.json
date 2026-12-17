@@ -1,0 +1,19 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "files": ["src/index.ts", "src/types.ts"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/core/agent" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/llm/llm" },
+    { "path": "../../../../packages/llm/token-meter" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../foundation/ids" }
+  ]
+}

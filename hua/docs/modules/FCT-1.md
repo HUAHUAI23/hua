@@ -18,8 +18,7 @@ M1 仅读取画布概况与 CNV-2 的变化记录。M2 可在相同协议中扩�
 
 | 包 | 角色 | ctx 键 |
 |---|---|---|
-| `@hua/facts` | Service Definition、Host provider、Agent Loop 消费者 | `ctx.huaFacts` |
-| `@hua/agent-kit` | `hua/facts-injected` 事件与 Message source 类型声明 | Session 类型扩展 |
+| `@hua/facts` | Service Definition、Host provider、Agent Loop 消费者；facts Session event 与 Message source 类型声明 | `ctx.huaFacts`；Session 与 LLM 类型扩展 |
 | `@hua/canvas` | Service Definition | `ctx.canvas` |
 | harness token meter | 事实消息 token 估算 | `ctx.tokenMeter` |
 
@@ -81,7 +80,7 @@ FCT 不注册工具。画布细节由 `canvas_read` 返回，工具卡片由 TOO
 
 | 消息 | 内容 | token 上限 |
 |---|---|---:|
-| 首次概况 | 画布标题、节点总量与类型计数、运行中/失败状态摘要、当前焦点节点 | 300 |
+| 首次概况 | 画布标题、节点总量与类型计数 | 300 |
 | 后续变化 | 自上次已记录 seq 后的用户/外部变化，含节点稳定 ID、字段与新状态摘要 | 200 |
 
 预算由 `ctx.tokenMeter.estimateMessage()` 的固定估算器统一计量，计入 Message 结构开销。`@hua/facts` 的 Config 可调低两个上限，不能超过 300 / 200。若当前 composition 没有 token meter，插件加载失败，不以字符数猜测并继续运行。估算是上下文预算指标，不承诺等于厂商计费 tokenizer。
@@ -123,6 +122,7 @@ FCT 不注册工具。画布细节由 `canvas_read` 返回，工具卡片由 TOO
 - Agent Loop 集成：waterfall 必调 `next()`；facts 出现在当前 Step request；不调用 `agent.inject()` 导致延后一 Step；reject、空请求及 AbortSignal 不追加消息。
 - Session 恢复：首次概况只一次；后续 delta 从已记录 seq 继续并比较 fingerprint；Agent 自己刚写入的节点不重复；事件/消息交错故障路径恢复不漏事实或错推进水位；失效 seq 时重新发送概况；已折叠事实可经 canvas_read 读取当前状态。
 - 重启 Host 后用相同 Session 与 mock LLM 校验消息和 watermark 可从 Session 日志复原。
+- 兼容回放：未知 Message source kind 的旧 `user/message` 正文仍能从 Session 日志投影并回放。
 - 录制回放用例：用户手动改节点标题后，下一次模型请求中出现新标题；纯 Agent 改动不增加 facts tokens；超预算时摘要包含折叠数量与读取指引。
 - 评测记录每次请求的估算 token、变化命中率、折叠数量、重复事实率与事实后正确选取工具的比例。
 
@@ -135,8 +135,10 @@ FCT 不注册工具。画布细节由 `canvas_read` 返回，工具卡片由 TOO
 | Agent Loop hook、预算渲染与 Session 恢复集成测试 | 0.75 人日 | F3、token-meter |
 | 录制评测场景与指标 | 0.25 人日 | TOOL-CNV、FCT provider |
 
-## 12. 未决问题
+## 12. 已确认约束与后续扩展
 
-- B4 需确认 CNV seq 对同一画布单调递增，fingerprint 与 seq 分别表示状态指纹和水位，且 `describeChanges` 能从持久化 `canvas_updates` 重建；若历史已压缩，FCT 重新发送概况并建立新水位。
-- B0 需评审 facts Message source 与 `hua/facts-injected` 的持久化兼容方式，以及 source 水位与 event 投影的恢复优先级。
-- M2 加入 genTasks/资产/文档事实时，各领域分别提供持久水位和确定性 probe；不能把 Harness `ctx.jobs` 内存事件当作可恢复事实。
+- M1 概况不包含运行中或失败计数；TSK/FLW 提供持久状态查询后再扩展该内容，不能用零代表尚未实现的状态来源。
+- `seq` 是唯一变化水位，`fingerprint` 只表示状态指纹。CNV 变化历史因压缩或迁移前缺少逐变更记录而不可用时，`describeChanges` 返回稳定错误码，FCT 使用当前快照重发一次概况并建立新水位。
+- `hua/facts-injected`、`hua/facts-watermark` 与 `hua/facts-read-failed` envelope 标记 `ignorable: true`，不升 Session 格式版本。facts 消息 source 是模型可见事实水位的权威记录；watermark 只能推进到自身记录的 seq，若存在更晚的 facts message source，以消息水位为准；审计事件不参与恢复。
+- 迁移前的 `canvas_updates` 不回填变化记录。旧 cursor 若早于最早可描述的 seq，按历史不可用处理并重发概况。
+- M2 增加 genTasks、资产或文档事实时，由对应领域提供持久水位和确定性 probe；不以 Harness `ctx.jobs` 内存事件作为可恢复事实。

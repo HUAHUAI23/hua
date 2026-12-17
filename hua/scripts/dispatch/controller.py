@@ -12,13 +12,13 @@ import traceback
 
 from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
-                    next_reviewer, next_stage, priority, ready, retry)
+                    next_reviewer, next_stage, priority, ready, retry, self_review)
 from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
 from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
 HEALTH = STATE / "health.json"
-PR_FIELDS = ("number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup,"
+PR_FIELDS = ("number,body,author,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup,"
              "baseRefName,mergeStateStatus")
 
 
@@ -121,7 +121,7 @@ def pull(job):
 
 
 def work_missing(job, pr):
-    if not re.search(rf"(?m)^Reviewed-by:[ \t]*{re.escape(job['reviewer'])}[ \t]*$", pr["body"]):
+    if not re.search(rf"(?m)^Reviewed-by:[ \t]*{re.escape(job['reviewer'])}[ \t]*\r?$", pr["body"]):
         return f"请将 PR #{pr['number']} 的 Reviewed-by 改为 {job['reviewer']}"
     comments = gh("issue", "view", str(job["number"]), "--json", "comments")["comments"]
     if not any(re.search(rf"(?:#|/pull/){pr['number']}\b", c["body"]) for c in comments):
@@ -155,11 +155,11 @@ def checks_need_fix(pr, vote):
     return not behind_main(pr, comparison) or waiting_for_checks(pr, comparison)
 
 
-def fix_pushed(job, pr):
+def fix_pushed(job, pr, reviewer):
     """重试记录可能已经指向修复提交。旧任务没有记录派修原因。"""
     cause = job.get("fix_for")
     if cause == "changes" or (not cause and not needs_rebase(pr) and not failed_checks(pr)):
-        vote, date = latest_vote(pr, job["reviewer"])
+        vote, date = latest_vote(pr, reviewer, changes_only=reviewer == "self")
         if vote == "changes":
             return pr["commits"][-1]["committedDate"] > date
     return job["head"] != pr["headRefOid"]
@@ -199,7 +199,7 @@ def stage(job, issue, pr):
         job.update(reason="PR 未合并就关闭")
         block(job, issue)
         return
-    vote = decision(pr, job["reviewer"])
+    vote = decision(pr, "self" if self_review(issue) else job["reviewer"])
     job["head"] = pr["headRefOid"]
     # 失败记录只由已获批准的自动更新写入，原批准可能沿用自上一次自动同步。
     rebase = vote != "changes" and needs_rebase(pr)
@@ -217,6 +217,14 @@ def stage(job, issue, pr):
     elif vote == "approve":
         job.update(state="waiting", rebase_head=None)
         set_label(issue, "in-review")
+    elif self_review(issue):
+        # 等待期间发生追加推送或撤回结论，交还作者补审。
+        slot = branch_slot(issue, pr["headRefName"], job)
+        if not slot:
+            return
+        next_stage(job, "work", slot)
+        job["reason"] = f"请在已有 PR #{pr['number']} 补上最新提交的 /approve self 自审结论"
+        set_label(issue, "in-progress")
     else:
         previous = job.get("rebase_head") if job["kind"] == "fix" else None
         next_stage(job, "review", None, rebase_head=previous)
@@ -262,9 +270,10 @@ def reconcile(job, issue, health, now):
         return
     else:
         pr = pull(job)
+        reviewer = "self" if self_review(issue) else job["reviewer"]
         if state in ("waiting", "manual"):
             if pr and not pr["isDraft"] and (state != "manual" or job["kind"] == "work"
-                    or decision(pr, job["reviewer"]) or pr["headRefOid"] != job.get("head")):
+                    or decision(pr, reviewer) or pr["headRefOid"] != job.get("head")):
                 stage(job, issue, pr)
                 close_later(job, now)
             store(job)
@@ -279,8 +288,11 @@ def reconcile(job, issue, health, now):
             reason = reason or missing
         elif job["kind"] == "review" and not decision(pr, job["reviewer"]):
             reason = reason or "缺少审查结论"
-        elif job["kind"] == "fix" and not rebase_head and not fix_pushed(job, pr):
+        elif job["kind"] == "fix" and not rebase_head and not fix_pushed(job, pr, reviewer):
             reason = reason or "修复尚未推送"
+        elif (reviewer == "self" and not rebase_head and not decision(pr, reviewer)
+              and not failed_checks(pr)):
+            reason = reason or f"请在 PR #{pr['number']} 补上最新提交的 /approve self 自审结论"
         elif ((result["code"] == 0 and not reason and error not in ("host", "failed"))
               or (rebase_head and pr["headRefOid"] != rebase_head)):
             stage(job, issue, pr)
@@ -320,7 +332,7 @@ def cycle(only=None):
             issue = issues.get(job["number"])
             reconcile(job, issue, health, now)
             if issue and job["state"] == "queued" and job["kind"] != "review":
-                if job["kind"] == "fix":
+                if job["kind"] == "fix" or job.get("pr"):
                     branch = job.get("branch") or pull(job)["headRefName"]
                 else:
                     branch = recorded_branch(issue) or job.get("branch")
@@ -380,6 +392,7 @@ def cycle(only=None):
         job.update(pool=pool, slot=slot)
         if not review:
             job["original"] = pool
+            job["self_review"] = self_review(issues[job["number"]])
         config[pool] -= 1
         set_label(issues[job["number"]], "in-review" if review else "in-progress")
         start(job, job["reviewer"] if review else roster[slot])

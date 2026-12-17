@@ -6,7 +6,7 @@ import { fixtureLive, fixturePrepared, fixtureSession } from './fixtures.ts'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { type SessionId, SessionSeq, type SessionEventInput } from '@deepseek-ai/dsh-session'
+import { type SessionId, SessionSeq, type SessionAppendOptions, type SessionEventInput } from '@deepseek-ai/dsh-session'
 import SessionStore, { Session } from '@deepseek-ai/dsh-session-store'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -15,6 +15,16 @@ function message(text: string) {
 }
 
 describe('multiple Session appends', () => {
+  it('does not allow required events to be marked ignorable in single or batch options', () => {
+    // @ts-expect-error -- model-visible messages are required for Session replay.
+    const single: SessionAppendOptions<'user/message'> = { surfaceOp: 'append', ignorable: true }
+    // @ts-expect-error -- lifecycle events are required for Session replay.
+    const batch: SessionEventInput = ['turn/start', { turn: 1 }, { ignorable: true }]
+
+    expect(single.surfaceOp).toBe('append')
+    expect(batch[0]).toBe('turn/start')
+  })
+
   it('rejects sparse arrays before changing the log or surface', async () => {
     const ctx = await memoryContext()
     const session = (await fixtureSession(ctx, brandString<SessionId>('sparse-append')))
@@ -31,7 +41,7 @@ describe('multiple Session appends', () => {
     const session = (await fixtureSession(ctx, brandString<SessionId>('options-append')))
     const old = session.append('user/message', message('old'), { surfaceOp: 'append' })
     const next = message('new')
-    const events = session.append([['user/message', next, old]])
+    const events = session.append([['user/message', next, { surfaceOp: old.surfaceOp }]])
     expect(events[0]?.data).toEqual(next)
     expect(session.deriveMessages()).toEqual([old.data, next])
   })
