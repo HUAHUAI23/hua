@@ -7,6 +7,8 @@
     { "path": "../../../../vendor/loader" },
     { "path": "../../../../vendor/schemastery" },
     { "path": "../../../../packages/core/scope" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/session/session-projection" },
     { "path": "../../../../packages/interaction/user-approval" },
     { "path": "../../../../packages/preset/agent-preset" },
     { "path": "../../../../packages/preset/agent-preset-registry" },

@@ -25,12 +25,12 @@ it('keeps the versioned identity static and inherits installed general tools', (
 
 it('rejects a disabled spend gate and duplicate scope entries', () => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
-  expect(() => definition({ locale: 'zh', plugins: plugins.slice(1) }, [])).toThrow('/spend')
+  expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('/spend')
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
 })
 
 it.each(['approval', 'storyAssets'] as const)('fails binding when %s is absent', async missing => {
-  const { ctx, open } = await host(missing)
+  const { ctx, open } = await host({ missing })
   expect((await ctx.agentPresets.resolve()).broken).toContain(missing)
   await expect(open('broken')).rejects.toThrow(missing)
 })

@@ -64,7 +64,10 @@ export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host(missing?: 'approval' | 'storyAssets') {
+export async function host({ missing, sessionBudget = generalConfig.sessionBudget }: {
+  missing?: 'approval' | 'storyAssets'
+  sessionBudget?: typeof generalConfig.sessionBudget
+} = {}) {
   const home = await mkdtemp(join(tmpdir(), 'hua-pre-'))
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', home)
@@ -110,7 +113,10 @@ export async function host(missing?: 'approval' | 'storyAssets') {
   await ctx.plugin(Registry, registryConfig)
   // Use one real general tool without pulling in shell, networking or the Web UI.
   const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'persona')
-  await ctx.loader.root.update(structuredClone([{ ...standard, config: { id: 'standard', plugins } }, general]))
+  await ctx.loader.root.update(structuredClone([
+    { ...standard, config: { id: 'standard', plugins } },
+    { ...general, config: { ...generalConfig, sessionBudget } },
+  ]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()
   const open = async (id: string, presetId?: string) => (await ctx.agents.create({

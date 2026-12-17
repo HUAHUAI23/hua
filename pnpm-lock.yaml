@@ -1803,6 +1803,12 @@ importers:
       '@deepseek-ai/dsh-scope':
         specifier: workspace:~
         version: link:../../../../packages/core/scope
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-session-projection':
+        specifier: workspace:~
+        version: link:../../../../packages/session/session-projection
       '@deepseek-ai/dsh-user-approval':
         specifier: workspace:~
         version: link:../../../../packages/interaction/user-approval
@@ -1812,6 +1818,9 @@ importers:
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -1840,9 +1849,6 @@ importers:
       '@deepseek-ai/dsh-persona':
         specifier: workspace:~
         version: link:../../../../packages/preset/persona
-      '@deepseek-ai/dsh-session':
-        specifier: workspace:~
-        version: link:../../../../packages/core/session
       '@deepseek-ai/dsh-token-meter':
         specifier: workspace:~
         version: link:../../../../packages/llm/token-meter

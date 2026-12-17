@@ -1,5 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { assert, expect, it } from 'vitest'
@@ -10,7 +12,7 @@ import { host, route } from './host.ts'
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
 it('replays the M1 corpus against scoped tools with no approval bypass', async () => {
-  const { ctx, home, open, create, attachJob } = await host()
+  const { ctx, home, open, create, attachJob } = await host({ sessionBudget: { USD: 0.167, CNY: 0 } })
   const path = join(home, 'pixel.png')
   await writeFile(path, Buffer.from(png, 'base64'))
   const { id: mediaId } = await ctx.mediaStore.importFile(path, { purpose: 'upload' })
@@ -27,7 +29,7 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     const { created } = ctx.canvas.apply(id, [
       { op: 'add_node', tempId: 'image', node: {
         nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: openAIImageSpec.key,
-        params: { quality: 'high', size: '1536x1024' },
+        params: { quality: 'high', size: name === 'overBudget' ? '1536x1024' : '1024x1024' },
       } },
       { op: 'add_node', tempId: 'note', node: { nodeType: 'text', title: '便签', text: '猫' } },
     ], { author: 'person', clientId: 'eval' })
@@ -37,13 +39,9 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     const adapter = new Playback(recording)
     const dispose = ctx.llm.registerAdapter([route.provider], adapter)
     const approved = recording.spend === 'approve'
-    agent.ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>(approved ? 'allowed-once' : 'rejected'))
-    if (recording.spend === 'budget') {
-      agent.ctx.on('tools/pre-execute', async (_exec, next) => {
-        await next()
-        return { kind: 'deny' as const, reason: 'Budget exceeded', info: { name: 'PolicyError', code: 'HUA_POLICY_BUDGET_EXCEEDED' } }
-      })
-    }
+    agent.ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>(
+      recording.spend === 'reject' ? 'rejected' : 'allowed-once',
+    ))
     create.mockClear()
     attachJob.mockClear()
     const result = await replay(agent, adapter)
@@ -61,12 +59,15 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     const asks = events.filter(event => event.type === 'approval/asked')
     expect(asks).toHaveLength(approved || recording.spend === 'reject' ? 1 : 0)
     if (asks.length) {
-      expect(asks[0]?.data.reason).toContain('USD 0.25')
+      expect(asks[0]?.data.reason).toContain('USD 0.167')
       expect(events.find(event => event.type === 'approval/decided')?.data.outcome).toBe(approved ? 'allowed-once' : 'rejected')
     }
     if (recording.spend === 'budget') {
       expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_POLICY_BUDGET_EXCEEDED')
     }
+    const charges = events.filter(event => event.type === 'hua/spend-authorized')
+    expect(charges).toHaveLength(Number(approved))
+    if (approved) expect(charges[0]?.data).toMatchObject({ currency: 'USD', micros: 167_000 })
     expect(create).toHaveBeenCalledTimes(Number(approved))
     expect(attachJob).toHaveBeenCalledTimes(Number(approved))
     const submission = create.mock.results[0]
@@ -99,3 +100,41 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     general: { key: [...keys][0], metrics },
   }).toMatchSnapshot()
 }, 20_000)
+
+it.each(['restore', 'pending'] as const)('counts prior authorizations at %s before dispatch', async timing => {
+  const { ctx, open, create, attachJob } = await host({ sessionBudget: { USD: 0.3, CNY: 1 } })
+  const first = await open('first')
+  const previous = { callId: ToolCallId('other'), currency: 'USD', micros: 100_000 } as const
+  let agent = first
+  if (timing === 'restore') {
+    first.session.append('hua/spend-authorized', previous, { ignorable: true })
+    const seed = structuredClone(await first.session.readEvents())
+    const data = await ctx.sessionData.create(SessionId('restored'), {}, { seed })
+    agent = (await ctx.agents.createFromData(data, {
+      mode: 'restore', agentOptions: route,
+      setup: async scoped => { await ctx.agentPresets.mount(scoped) },
+    })).agent
+  }
+  const { id } = ctx.canvas.create({ title: '生图预算' })
+  ctx.canvas.bindSession(id, agent.session.id)
+  const { created } = ctx.canvas.apply(id, [
+    { op: 'add_node', tempId: 'image', node: {
+      nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: openAIImageSpec.key,
+      params: { quality: 'high', size: '1536x1024' },
+    } },
+  ], { author: 'person', clientId: 'eval' })
+  assert.isDefined(created.image)
+  agent.ctx.on('approval/request', () => {
+    if (timing === 'pending') agent.session.append('hua/spend-authorized', previous, { ignorable: true })
+    return Promise.resolve<ApprovalOutcome>('allowed-once')
+  })
+  const adapter = new Playback(recordings(created.image, '', '').overBudget)
+  const dispose = ctx.llm.registerAdapter([route.provider], adapter)
+  const { events } = await replay(agent, adapter)
+  dispose()
+  expect(events.filter(event => event.type === 'approval/asked')).toHaveLength(Number(timing === 'pending'))
+  expect(events.filter(event => event.type === 'hua/spend-authorized')).toHaveLength(1)
+  expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_POLICY_BUDGET_EXCEEDED')
+  expect(create).not.toHaveBeenCalled()
+  expect(attachJob).not.toHaveBeenCalled()
+})

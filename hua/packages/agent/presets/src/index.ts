@@ -14,11 +14,16 @@ export const persona = '你是 Hua 创作助手。围绕用户目标直接回答
 type Plugins = PresetDefinition['plugins']
 interface Options {
   locale: keyof typeof copy
+  sessionBudget: { USD: number; CNY: number }
   plugins: Plugins
 }
 
 export const Config = Schema.object({
   locale: Schema.union(['zh', 'en']).default('zh'),
+  sessionBudget: Schema.object({
+    USD: Schema.number().min(0).required(),
+    CNY: Schema.number().min(0).required(),
+  }).required(),
   plugins: Schema.array(Schema.any()).required(),
 })
 
@@ -42,7 +47,7 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
   const { name, description } = copy[options.locale]
   const general = standard.filter(row => !['persona', 'agent-instructions', 'time-context'].includes(row.id ?? ''))
   const domain = options.plugins.map(row => row.name === '@hua/preset-general/spend'
-    ? { ...row, config: { locale: options.locale } } : row)
+    ? { ...row, config: { locale: options.locale, sessionBudget: options.sessionBudget } } : row)
   const ids = new Set<string>()
   for (const row of [...general, ...domain, { id: 'persona' }, { id: 'hua-domain' }]) {
     if (!row.id || ids.has(row.id)) throw new Error(`${presetId}: missing or conflicting plugin id ${row.id}`)

@@ -41,7 +41,7 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
         "asks": 1,
         "calls": 1,
         "errors": 0,
-        "estimatedUSD": 0.25,
+        "estimatedUSD": 0.167,
         "facts": [
           49,
         ],
@@ -76,10 +76,10 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
           0,
         ],
         "first": 2451,
-        "input": 4941,
+        "input": 4950,
         "name": "overBudget",
         "steps": 2,
-        "toolResults": 14,
+        "toolResults": 23,
       },
       {
         "asks": 0,

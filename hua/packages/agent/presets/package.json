@@ -27,7 +27,6 @@
     "@deepseek-ai/dsh-jobs": "workspace:~",
     "@deepseek-ai/dsh-llm": "workspace:~",
     "@deepseek-ai/dsh-persona": "workspace:~",
-    "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-token-meter": "workspace:~",
     "@deepseek-ai/dsh-tool-todo": "workspace:~",
     "@hua/agent-wake": "workspace:~",
@@ -52,8 +51,11 @@
     "@deepseek-ai/dsh-agent-preset": "workspace:~",
     "@deepseek-ai/dsh-agent-preset-registry": "workspace:~",
     "@deepseek-ai/dsh-scope": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
+    "@deepseek-ai/dsh-session-projection": "workspace:~",
     "@deepseek-ai/dsh-user-approval": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@hua/agent-kit": "workspace:~"
+    "@hua/agent-kit": "workspace:~",
+    "zod": "4.6.6"
   }
 }

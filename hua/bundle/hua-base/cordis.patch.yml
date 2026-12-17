@@ -147,6 +147,7 @@
       name: '@hua/preset-general'
       config:
         locale: zh
+        sessionBudget: { USD: 1, CNY: 10 }
         plugins:
           - id: hua-spend
             name: '@hua/preset-general/spend'
