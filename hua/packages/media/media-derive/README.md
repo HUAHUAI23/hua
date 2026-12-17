@@ -10,6 +10,8 @@
 
 Host 通过 @hua/ffmpeg 执行解码。调用方提供已核对的媒体目录，同一键同时只允许一个写入者。临时目录中的 PNG 须可解码、尺寸与原视频一致，整组字节数不超过 maxFrameBytes，全部通过后重命名目录发布。缓存命中前重新校验摘要。
 
-成片片段使用 `normalizeRecipe` 和 `NormalizedVideoFiles` 生成规范化派生。配方键覆盖源 SHA-256、时间裁剪、原声选项、目标尺寸和 `NORMALIZE_REV`。视频按方向等比缩放并补黑边，统一为 30 fps、`yuv420p`、48 kHz 双声道；没有原声或选择静音时补等长静音。输入、输出和缓存目录必须是本机绝对路径。Windows 要求带盘符，拒绝 UNC 共享和 URL。FFmpeg 使用 `file` 协议白名单，输出先写入私有临时目录，探测校验通过后在重命名前检查取消，再原子替换目标文件。发布前取消或替换失败会保留旧文件并清理临时目录，损坏缓存会被视为未命中并重新生成。
+成片片段使用 `normalizeRecipe` 和 `NormalizedVideoFiles` 生成规范化派生。配方键覆盖源 SHA-256、时间裁剪、原声选项、目标尺寸和 `NORMALIZE_REV`。视频按方向等比缩放并补黑边，统一为 30 fps、`yuv420p`、48 kHz 双声道；没有原声或选择静音时补等长静音。输入、输出和缓存目录必须是本机绝对路径。Windows 要求带盘符，拒绝 UNC 共享和 URL。FFmpeg 使用 `file` 协议白名单，输出先写入私有临时目录，探测校验通过后在重命名前检查取消，再原子替换目标文件。发布前取消或替换失败会保留旧文件并清理临时目录。
+
+调用方将 `generate` 返回的 `sha256` 记为 `media_derivations.output_sha256`。读取时向 `cached(ffmpeg, outputSha256, signal)` 传入已发布的摘要。只有文件摘要和探测元数据均匹配才命中，否则由调用方重新生成。
 
 这段规范化逻辑移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `normalizeArguments` 与对应测试，已按 hua 的 Host `@hua/ffmpeg` 服务、受控参数数组和本地派生缓存改写。

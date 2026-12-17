@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { z } from 'zod'
 import { assertLocalPath } from './local-path.ts'
@@ -158,12 +158,14 @@ export class NormalizedVideoFiles {
     this.destination = join(directory, `normalized-${recipe.paramsHash}-v${recipe.generatorVersion}.mp4`)
   }
 
-  /** Return a validated cache hit, or undefined for a missing or stale file. */
-  async cached(ffmpeg: Pick<Ffmpeg, 'probe'>, signal: AbortSignal): Promise<NormalizedVideoOutput | undefined> {
+  /** Recheck the clip against the stored media_derivations.output_sha256 and recipe. */
+  async cached(ffmpeg: Pick<Ffmpeg, 'probe'>, outputSha256: string, signal: AbortSignal): Promise<NormalizedVideoOutput | undefined> {
     try {
-      const info = await stat(this.destination)
+      const info = await lstat(this.destination)
       if (!info.isFile()) return
-      return await inspect(ffmpeg, this.destination, this.recipe, signal)
+      const result = await inspect(ffmpeg, this.destination, this.recipe, signal)
+      signal.throwIfAborted()
+      if (result.sha256 === outputSha256) return result
     } catch (error) {
       signal.throwIfAborted()
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return

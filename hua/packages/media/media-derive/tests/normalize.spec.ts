@@ -122,7 +122,7 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(generated).toMatchObject({
       width: 1920, height: 1080, frameRate: 30, pixelFormat: 'yuv420p', audioRate: 48000, audioChannels: 2,
     })
-    expect(await files.cached(ffmpeg, signal)).toEqual(generated)
+    expect(await files.cached(ffmpeg, generated.sha256, signal)).toEqual(generated)
   })
 })
 
@@ -145,11 +145,26 @@ it('publishes a validated normalized output and reuses the cache', async () => {
   const generated = await files.generate(ffmpeg, inputPath, source, new AbortController().signal)
   expect(generated.path).toContain(`normalized-${recipe.paramsHash}-v1.mp4`)
   expect(existsSync(generated.path)).toBe(true)
-  expect(await files.cached(ffmpeg, new AbortController().signal)).toEqual(generated)
+  expect(await files.cached(ffmpeg, generated.sha256, new AbortController().signal)).toEqual(generated)
   expect(run).toHaveBeenCalledOnce()
 
   probe.mockResolvedValueOnce({ ...outputProbe, streams: [{ ...outputProbe.streams[0], width: 1280 }, outputProbe.streams[1]] })
-  expect(await files.cached(ffmpeg, new AbortController().signal)).toBeUndefined()
+  expect(await files.cached(ffmpeg, generated.sha256, new AbortController().signal)).toBeUndefined()
+})
+
+it('invalidates changed bytes despite identical metadata and reuses the regenerated clip', async () => {
+  const directory = await temporaryDirectory()
+  const input = join(directory, 'source.mp4')
+  const recipe = normalizeRecipe(source, request)
+  const ffmpeg = { run: writeNormalized, probe: async () => outputProbe }
+  const signal = new AbortController().signal
+  const files = new NormalizedVideoFiles(directory, recipe)
+  const generated = await files.generate(ffmpeg, input, source, signal)
+  await writeFile(generated.path, 'NORMALIZED')
+  const reopened = new NormalizedVideoFiles(directory, recipe)
+  expect(await reopened.cached(ffmpeg, generated.sha256, signal)).toBeUndefined()
+  const replacement = await reopened.generate(ffmpeg, input, source, signal)
+  expect(await reopened.cached(ffmpeg, replacement.sha256, signal)).toEqual(replacement)
 })
 
 it.each(['cancel', 'rename failure'])('keeps the previous clip on %s during publication', async mode => {
