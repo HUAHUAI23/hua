@@ -95,6 +95,9 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
   if (missing !== 'storyAssets') await ctx.plugin(assets)
   await ctx.plugin(generation)
   ctx.generation.models.register(openAIImageSpec)
+  ctx.provide('connections', {
+    resolveSource: () => 'byok',
+  } satisfies Pick<Context['connections'], 'resolveSource'>)
   const create = vi.fn<GenTasks['create']>(input => {
     const task = ctx.generation.validate(input.draft)
     return {

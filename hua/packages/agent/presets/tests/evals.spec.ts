@@ -74,6 +74,7 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     const task = submission?.type === 'return' ? submission.value : undefined
     if (approved) {
       assert.isDefined(task)
+      expect(task.source).toBe('byok')
       expect(task.origin).toMatchObject({ canvasId: id, nodeId: created.image, initiator: { sessionId: agent.session.id } })
       expect(events.find(event => event.type === 'tool/result')?.data.meta).toMatchObject({ taskId: task.id, status: 'queued' })
     }
