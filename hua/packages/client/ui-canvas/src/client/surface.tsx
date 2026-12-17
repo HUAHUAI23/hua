@@ -21,6 +21,7 @@ import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import { CanvasEdgeProvider, canvasEdgeTypes } from './canvas-edges.tsx'
 import {
+  isCanvasEdgeIncompatible,
   validateConnectionAttempt,
   type CanvasFlowEdge,
   type ConnectionRejectionReason,
@@ -533,10 +534,26 @@ export function Surface({
     })
   }, [addition, graph, mirror])
 
-  const projectedGraph = useMemo(
-    () => (graph ? projectGroupedGraph(graph.nodes, graph.edges, collapsedGroupIds, groupLayoutMetrics) : undefined),
-    [collapsedGroupIds, graph, groupLayoutMetrics],
-  )
+  const projectedGraph = useMemo(() => {
+    if (!graph) return undefined
+    const grouped = projectGroupedGraph(graph.nodes, graph.edges, collapsedGroupIds, groupLayoutMetrics)
+    if (!mirror) return grouped
+    const currentNodes = mirror.listNodes().map(node => pendingEdits.mergeNode(node) ?? node)
+    const activeModels = models ?? (generation ? loadedModels : undefined)
+    return {
+      ...grouped,
+      edges: grouped.edges.map(flowEdge => {
+        const rawEdge = flowEdge.data?.edge
+        if (!rawEdge) return flowEdge
+        const incompatible = isCanvasEdgeIncompatible(rawEdge, currentNodes, activeModels)
+        if (!incompatible && !flowEdge.data?.incompatible) return flowEdge
+        return {
+          ...flowEdge,
+          data: { ...flowEdge.data, edge: rawEdge, incompatible },
+        }
+      }),
+    }
+  }, [collapsedGroupIds, generation, graph, groupLayoutMetrics, loadedModels, mirror, models, pendingEdits])
   const projectedNodesRef = useRef<readonly Card[]>([])
   projectedNodesRef.current = projectedGraph?.nodes ?? []
 

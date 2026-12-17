@@ -17,7 +17,7 @@ import {
   type CanvasNode,
   type MediaSlotName,
 } from '@hua/contracts'
-import { newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import {
   CanvasEdgeProvider,
   ContinuationCanvasEdge,
@@ -29,6 +29,9 @@ import {
   OUTPUT_HANDLE_ID,
   REFERENCE_HANDLE_ID,
   collectCanvasGraphViolations,
+  countNodeSlotEffectiveItems,
+  effectiveNodeOutputCount,
+  isCanvasEdgeIncompatible,
   mediaSlotFromHandleId,
   mediaSlotHandleId,
   mediaSlotsForNodeType,
@@ -94,6 +97,7 @@ function makeImageNode(options: {
   title?: string
   model?: string
   mediaSlots?: Extract<CanvasNode['data'], { nodeType: 'image_generation' }>['mediaSlots']
+  mediaView?: Extract<CanvasNode['data'], { nodeType: 'image_generation' }>['mediaView']
 } = {}): CanvasNode {
   return {
     id: options.id ?? newNodeId(),
@@ -106,7 +110,7 @@ function makeImageNode(options: {
       ...(options.model ? { model: ModelKeySchema.parse(options.model) } : {}),
       params: {},
       mediaSlots: options.mediaSlots ?? {},
-      mediaView: { versions: [] },
+      mediaView: options.mediaView ?? { versions: [] },
     },
   }
 }
@@ -638,5 +642,271 @@ describe('custom edge components (media / continuation / reference)', () => {
     expect(onDisconnect).toHaveBeenCalledWith(mediaEdge.id)
     fireEvent.click(disconnectRefBtn!)
     expect(onDisconnect).toHaveBeenCalledWith(refEdge.id)
+  })
+
+  it('shows persistent disconnect control and incompatible marker for incompatible edges', () => {
+    const onDisconnect = vi.fn()
+    const mediaEdge: CanvasEdge = {
+      id: newEdgeId(),
+      kind: 'media',
+      source: newNodeId(),
+      target: newNodeId(),
+      targetSlot: 'referenceImages',
+      targetSlotItemId: newSlotItemId(),
+    }
+
+    const { container } = render(
+      <ReactFlowProvider>
+        <CanvasEdgeProvider value={{ t: translate, onDisconnect }}>
+          <svg>
+            <MediaCanvasEdge
+              {...baseEdgeProps(mediaEdge, false)}
+              data={{ edge: mediaEdge, incompatible: true }}
+            />
+          </svg>
+        </CanvasEdgeProvider>
+      </ReactFlowProvider>,
+    )
+
+    expect(container.querySelector(`[data-edge-id="${mediaEdge.id}"]`)?.getAttribute('data-incompatible')).toBe('true')
+    const label = container.querySelector(`[data-edge-label-id="${mediaEdge.id}"]`)
+    expect(label?.getAttribute('data-incompatible')).toBe('true')
+    expect(label?.textContent).toContain('slotUnsupportedBadge')
+
+    const disconnectBtn = container.querySelector(`[data-action="disconnect-edge"][data-edge-id="${mediaEdge.id}"]`) as HTMLButtonElement | null
+    expect(disconnectBtn).not.toBeNull()
+    fireEvent.click(disconnectBtn!)
+    expect(onDisconnect).toHaveBeenCalledWith(mediaEdge.id)
+  })
+})
+
+describe('effective multi-output capacity validation and incompatible edge retention', () => {
+  it('checks effective output count for incoming and existing inputs across single-slot and total model limits', () => {
+    const taskId = newGenTaskId()
+    const multiImage = makeImageNode({
+      title: 'Two-up image',
+      mediaView: {
+        versions: [
+          { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] },
+          { taskId, mediaIds: [newMediaObjectId(), newMediaObjectId()] },
+        ],
+      },
+    })
+    const singleImage = makeImageNode({
+      title: 'Single image',
+      mediaView: {
+        versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }],
+      },
+    })
+    const fullModel = makeModelOption('video/multi-cap', 'video', {
+      outputKind: 'video',
+      supportsFirstFrame: true,
+      supportsLastFrame: true,
+      supportsReferenceImages: true,
+      maxReferenceImages: 3,
+      maxInputImages: 3,
+      supportsLastFrameOutput: true,
+    })
+
+    expect(effectiveNodeOutputCount(multiImage)).toBe(2)
+    expect(effectiveNodeOutputCount(singleImage)).toBe(1)
+
+    const emptyVideo = makeVideoNode({ model: 'video/multi-cap' })
+
+    // 1. Unselected 2-image source -> empty firstFrame (max 1) must be rejected before Remote
+    const rejectedFirstFrame = validateConnectionAttempt({
+      sourceId: multiImage.id,
+      targetId: emptyVideo.id,
+      sourceHandle: OUTPUT_HANDLE_ID,
+      targetHandle: 'firstFrame',
+      nodes: [multiImage, emptyVideo],
+      edges: [],
+      models: [fullModel],
+    })
+    expect(rejectedFirstFrame).toEqual({
+      valid: false,
+      reason: 'slot_limit_exceeded',
+      slot: 'firstFrame',
+      limit: 1,
+      current: 0,
+    })
+
+    // 2. Selecting one image on the same source allows connecting to firstFrame
+    const selectedMultiImage = makeImageNode({
+      id: multiImage.id,
+      title: 'Two-up image',
+      mediaView: {
+        versions: multiImage.data.nodeType === 'image_generation' ? multiImage.data.mediaView.versions : [],
+        selected: { taskId, index: 1 },
+      },
+    })
+    expect(effectiveNodeOutputCount(selectedMultiImage)).toBe(1)
+    const allowedAfterSelect = validateConnectionAttempt({
+      sourceId: selectedMultiImage.id,
+      targetId: emptyVideo.id,
+      sourceHandle: OUTPUT_HANDLE_ID,
+      targetHandle: 'firstFrame',
+      nodes: [selectedMultiImage, emptyVideo],
+      edges: [],
+      models: [fullModel],
+    })
+    expect(allowedAfterSelect).toMatchObject({
+      valid: true,
+      edge: { kind: 'media', source: selectedMultiImage.id, target: emptyVideo.id, targetSlot: 'firstFrame' },
+    })
+
+    // 3. Existing 2-image source in referenceImages + another 2-image source exceeds single-slot limit 3
+    const videoWithTwoRef = makeVideoNode({
+      model: 'video/multi-cap',
+      mediaSlots: {
+        referenceImages: [
+          { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: multiImage.id } },
+        ],
+      },
+    })
+    const rejectedRefSlot = validateConnectionAttempt({
+      sourceId: multiImage.id,
+      targetId: videoWithTwoRef.id,
+      sourceHandle: OUTPUT_HANDLE_ID,
+      targetHandle: 'referenceImages',
+      nodes: [multiImage, videoWithTwoRef],
+      edges: [],
+      models: [fullModel],
+    })
+    expect(rejectedRefSlot).toEqual({
+      valid: false,
+      reason: 'slot_limit_exceeded',
+      slot: 'referenceImages',
+      limit: 3,
+      current: 2,
+    })
+
+    // 4. Existing 2-image source in referenceImages + 1 firstFrame = 3 total images (at maxInputImages=3);
+    // connecting another 1-image source to empty lastFrame must be rejected by total model limit.
+    const videoAtTotalLimit = makeVideoNode({
+      model: 'video/multi-cap',
+      mediaSlots: {
+        firstFrame: [
+          { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: singleImage.id } },
+        ],
+        referenceImages: [
+          { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: multiImage.id } },
+        ],
+      },
+    })
+    const rejectedTotal = validateConnectionAttempt({
+      sourceId: singleImage.id,
+      targetId: videoAtTotalLimit.id,
+      sourceHandle: OUTPUT_HANDLE_ID,
+      targetHandle: 'lastFrame',
+      nodes: [multiImage, singleImage, videoAtTotalLimit],
+      edges: [],
+      models: [fullModel],
+    })
+    expect(rejectedTotal).toEqual({
+      valid: false,
+      reason: 'slot_limit_exceeded',
+      slot: 'lastFrame',
+      limit: 3,
+      current: 3,
+    })
+
+    // 5. Continuation also respects existing expanded image counts against maxInputImages
+    const videoWithThreeRefs = makeVideoNode({
+      model: 'video/multi-cap',
+      mediaSlots: {
+        referenceImages: [
+          { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: multiImage.id } },
+          { id: newSlotItemId(), order: 1, required: true, source: { type: 'node_output', nodeId: singleImage.id } },
+        ],
+      },
+    })
+    const upstreamVideo = makeVideoNode({ model: 'video/multi-cap' })
+    const rejectedContTotal = validateConnectionAttempt({
+      sourceId: upstreamVideo.id,
+      targetId: videoWithThreeRefs.id,
+      sourceHandle: CONTINUATION_HANDLE_ID,
+      targetHandle: 'firstFrame',
+      nodes: [multiImage, singleImage, upstreamVideo, videoWithThreeRefs],
+      edges: [],
+      models: [fullModel],
+    })
+    expect(rejectedContTotal).toEqual({
+      valid: false,
+      reason: 'slot_limit_exceeded',
+      slot: 'firstFrame',
+      limit: 3,
+      current: 3,
+    })
+  })
+
+  it('retains unsupported handles for existing incompatible edges while blocking new connections, and includes continuation in firstFrame count', () => {
+    const upload = makeUploadNode('image')
+    const slotItemId = newSlotItemId()
+    const video = makeVideoNode({
+      model: 'video/frames-only',
+      mediaSlots: {
+        referenceImages: [
+          { id: slotItemId, order: 0, required: true, source: { type: 'node_output', nodeId: upload.id } },
+        ],
+      },
+    })
+    const framesOnlyModel = makeModelOption('video/frames-only', 'video', {
+      outputKind: 'video',
+      supportsFirstFrame: true,
+      supportsLastFrame: true,
+      supportsReferenceImages: false,
+      maxInputImages: 2,
+      supportsLastFrameOutput: true,
+    })
+    const edge: CanvasEdge = {
+      id: newEdgeId(),
+      kind: 'media',
+      source: upload.id,
+      target: video.id,
+      targetSlot: 'referenceImages',
+      targetSlotItemId: slotItemId,
+    }
+
+    // Incompatible edge is detected
+    expect(isCanvasEdgeIncompatible(edge, [upload, video], [framesOnlyModel])).toBe(true)
+
+    // resolveNodeHandles keeps referenceImages handle marked unsupported so the existing edge stays mounted
+    const handles = resolveNodeHandles(video, framesOnlyModel.capabilities, [edge])
+    const refHandle = handles.find(item => item.id === 'referenceImages')
+    expect(refHandle).toMatchObject({ id: 'referenceImages', slot: 'referenceImages', unsupported: true })
+
+    // New connections to the unsupported handle are still rejected
+    const attempt = validateConnectionAttempt({
+      sourceId: upload.id,
+      targetId: video.id,
+      sourceHandle: OUTPUT_HANDLE_ID,
+      targetHandle: 'referenceImages',
+      nodes: [upload, video],
+      edges: [edge],
+      models: [framesOnlyModel],
+    })
+    expect(attempt).toEqual({
+      valid: false,
+      reason: 'slot_unsupported',
+      slot: 'referenceImages',
+    })
+
+    // Once disconnected and slot cleared, the unsupported handle disappears
+    const cleanedVideo = makeVideoNode({ id: video.id, model: 'video/frames-only', mediaSlots: {} })
+    const cleanedHandles = resolveNodeHandles(cleanedVideo, framesOnlyModel.capabilities, [])
+    expect(cleanedHandles.some(item => item.id === 'referenceImages')).toBe(false)
+
+    // Continuation occupancy is reflected in effective slot count for firstFrame
+    const shot1 = makeVideoNode({ model: 'video/frames-only' })
+    const shot2 = makeVideoNode({ model: 'video/frames-only' })
+    const contEdge: CanvasEdge = {
+      id: newEdgeId(),
+      kind: 'continuation',
+      source: shot1.id,
+      target: shot2.id,
+    }
+    expect(countNodeSlotEffectiveItems(shot2, 'firstFrame', [shot1, shot2], [contEdge])).toBe(1)
+    expect(countNodeSlotEffectiveItems(shot2, 'firstFrame', [shot1, shot2], [])).toBe(0)
   })
 })

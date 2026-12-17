@@ -34,6 +34,7 @@ export interface HandleSpec {
   edgeKind?: CanvasEdge['kind']
   mediaKind?: 'image' | 'video' | 'audio'
   maxItems?: number
+  unsupported?: boolean
   labelKey?: string
   label?: string
 }
@@ -114,7 +115,7 @@ export interface NodeUiDefinition {
   render: ComponentType<CanvasNodeUiProps>
   inspector?: ComponentType<CanvasInspectorProps>
   defaultSize: { w: number; h: number }
-  handles(node: CanvasNode, capabilities?: ModelMediaCapabilities): HandleSpec[]
+  handles(node: CanvasNode, capabilities?: ModelMediaCapabilities, edges?: readonly CanvasEdge[]): HandleSpec[]
 }
 
 const THUMB_REV = '1'

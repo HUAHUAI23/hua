@@ -92,9 +92,11 @@ export class Mirror {
   readonly #snapshots = new Map<string, CanvasNode>()
   readonly #nodeListeners = new Map<string, Set<() => void>>()
   readonly #structureListeners = new Set<() => void>()
+  readonly #edgeListeners = new Set<() => void>()
   readonly #resolveDefaultSize: DefaultNodeSizeResolver | undefined
   #allNodesCache: readonly CanvasNode[] = []
   #allEdgesCache: readonly CanvasEdge[] = []
+  #edgesDirty = false
   #attributionMapSeen = false
   #seq = -1
 
@@ -109,6 +111,9 @@ export class Mirror {
     }
     this.#nodes.observeDeep(collect)
     this.#frames.observeDeep(collect)
+    this.#edges.observeDeep(() => {
+      this.#edgesDirty = true
+    })
     this.#attributionsMap.observeDeep(events => {
       this.#attributionMapSeen = true
       for (const event of events) {
@@ -144,6 +149,14 @@ export class Mirror {
     this.#structureListeners.add(listener)
     return () => {
       this.#structureListeners.delete(listener)
+    }
+  }
+
+  /** Subscribe to edge additions, removals, or updates. */
+  subscribeEdges(listener: () => void): () => void {
+    this.#edgeListeners.add(listener)
+    return () => {
+      this.#edgeListeners.delete(listener)
     }
   }
 
@@ -229,6 +242,8 @@ export class Mirror {
         data: cardData,
       })
     }
+    const edgesChanged = this.#edgesDirty || snapshot
+    this.#edgesDirty = false
     const rawEdges = Array.from(this.#edges.values(), value => CanvasEdgeSchema.parse(value.toJSON()))
     this.#allEdgesCache = rawEdges
     const edges = rawEdges.map(projectCanvasEdgeToFlowEdge)
@@ -244,6 +259,9 @@ export class Mirror {
     }
     if (structureChanged) {
       for (const listener of this.#structureListeners) listener()
+    }
+    if (edgesChanged) {
+      for (const listener of this.#edgeListeners) listener()
     }
     return {
       nodes: Array.from(this.#cards.values()),

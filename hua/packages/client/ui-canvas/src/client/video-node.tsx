@@ -506,5 +506,5 @@ export const videoNodeDefinition: NodeUiDefinition = {
   render: VideoGenerationCard,
   inspector: GenerationNodeInspector,
   defaultSize: { w: 300, h: 268 },
-  handles: (node, capabilities) => resolveNodeHandles(node, capabilities),
+  handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
 }

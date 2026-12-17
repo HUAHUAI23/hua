@@ -8,6 +8,7 @@ import type {
   CanvasEdge,
   CanvasNode,
   EdgeInit,
+  MediaSlotItem,
   MediaSlotName,
   NodeMediaSlots,
   NodeType,
@@ -30,6 +31,7 @@ export type CanvasEdgeKind = CanvasEdge['kind']
 /** React Flow edge payload carrying the confirmed Host CanvasEdge record. */
 export interface CanvasFlowEdgeData extends Record<string, unknown> {
   readonly edge: CanvasEdge
+  readonly incompatible?: boolean
 }
 
 /** React Flow edge projected from a confirmed CanvasEdge. */
@@ -213,23 +215,62 @@ export function resolveModelCapabilities(
   return models.find(item => item.kind === expectedKind && item.key === modelKey)?.capabilities
 }
 
-/** Resolve all input and output handles for a canvas node according to its type and ModelSpec.capabilities. */
+function hasOccupiedMediaSlot(
+  node: CanvasNode,
+  slot: MediaSlotName,
+  edges?: readonly CanvasEdge[],
+): boolean {
+  if ('mediaSlots' in node.data && (node.data.mediaSlots[slot]?.length ?? 0) > 0) {
+    return true
+  }
+  if (!edges?.length) return false
+  if (edges.some(edge => edge.kind === 'media' && edge.target === node.id && edge.targetSlot === slot)) {
+    return true
+  }
+  if (slot === 'firstFrame' && edges.some(edge => edge.kind === 'continuation' && edge.target === node.id)) {
+    return true
+  }
+  return false
+}
+
+/** Resolve all input and output handles for a canvas node according to its type, ModelSpec.capabilities, and existing edges. */
 export function resolveNodeHandles(
   node: CanvasNode,
   capabilities?: ModelMediaCapabilities,
+  edges?: readonly CanvasEdge[],
 ): HandleSpec[] {
   switch (node.data.nodeType) {
     case 'video_generation': {
-      const slotHandles: HandleSpec[] = mediaSlotsForNodeType('video_generation', capabilities).map(descriptor => ({
-        id: mediaSlotHandleId(descriptor.slot),
-        type: 'target',
-        position: Position.Left,
-        slot: descriptor.slot,
-        edgeKind: 'media',
-        mediaKind: descriptor.kind,
-        labelKey: descriptor.labelKey,
-        ...(descriptor.maxItems !== undefined ? { maxItems: descriptor.maxItems } : {}),
-      }))
+      const allowedBySlot = new Map(
+        mediaSlotsForNodeType('video_generation', capabilities).map(descriptor => [descriptor.slot, descriptor]),
+      )
+      const slotHandles: HandleSpec[] = []
+      for (const baseDescriptor of VIDEO_SLOT_POLICY) {
+        const supported = allowedBySlot.get(baseDescriptor.slot)
+        if (supported) {
+          slotHandles.push({
+            id: mediaSlotHandleId(supported.slot),
+            type: 'target',
+            position: Position.Left,
+            slot: supported.slot,
+            edgeKind: 'media',
+            mediaKind: supported.kind,
+            labelKey: supported.labelKey,
+            ...(supported.maxItems !== undefined ? { maxItems: supported.maxItems } : {}),
+          })
+        } else if (hasOccupiedMediaSlot(node, baseDescriptor.slot, edges)) {
+          slotHandles.push({
+            id: mediaSlotHandleId(baseDescriptor.slot),
+            type: 'target',
+            position: Position.Left,
+            slot: baseDescriptor.slot,
+            edgeKind: 'media',
+            mediaKind: baseDescriptor.kind,
+            labelKey: baseDescriptor.labelKey,
+            unsupported: true,
+          })
+        }
+      }
       const outputs: HandleSpec[] = [
         {
           id: OUTPUT_HANDLE_ID,
@@ -240,7 +281,11 @@ export function resolveNodeHandles(
           labelKey: 'slotVideoOutput',
         },
       ]
-      if (!capabilities || capabilities.supportsLastFrameOutput !== false) {
+      const supportsContinuation = !capabilities || capabilities.supportsLastFrameOutput !== false
+      const hasExistingContinuationOut = edges?.some(
+        edge => edge.kind === 'continuation' && edge.source === node.id,
+      ) ?? false
+      if (supportsContinuation || hasExistingContinuationOut) {
         outputs.push({
           id: CONTINUATION_HANDLE_ID,
           type: 'source',
@@ -248,6 +293,7 @@ export function resolveNodeHandles(
           edgeKind: 'continuation',
           mediaKind: 'video',
           labelKey: 'slotContinuationOutput',
+          ...(!supportsContinuation ? { unsupported: true } : {}),
         })
       }
       return [
@@ -263,16 +309,36 @@ export function resolveNodeHandles(
       ]
     }
     case 'image_generation': {
-      const slotHandles: HandleSpec[] = mediaSlotsForNodeType('image_generation', capabilities).map(descriptor => ({
-        id: mediaSlotHandleId(descriptor.slot),
-        type: 'target',
-        position: Position.Left,
-        slot: descriptor.slot,
-        edgeKind: 'media',
-        mediaKind: descriptor.kind,
-        labelKey: descriptor.labelKey,
-        ...(descriptor.maxItems !== undefined ? { maxItems: descriptor.maxItems } : {}),
-      }))
+      const allowedBySlot = new Map(
+        mediaSlotsForNodeType('image_generation', capabilities).map(descriptor => [descriptor.slot, descriptor]),
+      )
+      const slotHandles: HandleSpec[] = []
+      for (const baseDescriptor of IMAGE_SLOT_POLICY) {
+        const supported = allowedBySlot.get(baseDescriptor.slot)
+        if (supported) {
+          slotHandles.push({
+            id: mediaSlotHandleId(supported.slot),
+            type: 'target',
+            position: Position.Left,
+            slot: supported.slot,
+            edgeKind: 'media',
+            mediaKind: supported.kind,
+            labelKey: supported.labelKey,
+            ...(supported.maxItems !== undefined ? { maxItems: supported.maxItems } : {}),
+          })
+        } else if (hasOccupiedMediaSlot(node, baseDescriptor.slot, edges)) {
+          slotHandles.push({
+            id: mediaSlotHandleId(baseDescriptor.slot),
+            type: 'target',
+            position: Position.Left,
+            slot: baseDescriptor.slot,
+            edgeKind: 'media',
+            mediaKind: baseDescriptor.kind,
+            labelKey: baseDescriptor.labelKey,
+            unsupported: true,
+          })
+        }
+      }
       return [
         ...slotHandles,
         {
@@ -344,26 +410,91 @@ export function sourceMediaKindOf(node: CanvasNode): SlotMediaKind | undefined {
   return undefined
 }
 
+/** Return the effective media output count produced by a source node, matching flow media expansion. */
+export function effectiveNodeOutputCount(node: CanvasNode | undefined): number {
+  if (!node) return 1
+  if (node.data.nodeType !== 'image_generation' && node.data.nodeType !== 'video_generation') return 1
+  const view = node.data.mediaView
+  if (view.selected) return 1
+  const latestCount = view.versions.at(-1)?.mediaIds.length ?? 0
+  return Math.max(1, latestCount)
+}
+
+function countSlotMediaItems(
+  items: readonly MediaSlotItem[] | undefined,
+  nodeMap: ReadonlyMap<string, CanvasNode>,
+): number {
+  if (!items?.length) return 0
+  let count = 0
+  for (const item of items) {
+    if (item.source.type === 'media_object') {
+      count += 1
+    } else {
+      count += effectiveNodeOutputCount(nodeMap.get(item.source.nodeId))
+    }
+  }
+  return count
+}
+
 function hasContinuationTarget(edges: readonly CanvasEdge[], targetId: string): boolean {
   return edges.some(edge => edge.kind === 'continuation' && edge.target === targetId)
+}
+
+/** Count effective media items currently occupying a node slot, including continuation occupancy on firstFrame. */
+export function countNodeSlotEffectiveItems(
+  node: CanvasNode,
+  slot: MediaSlotName,
+  nodes: readonly CanvasNode[],
+  edges: readonly CanvasEdge[],
+): number {
+  if (!('mediaSlots' in node.data)) return 0
+  const nodeMap = new Map(nodes.map(item => [item.id, item]))
+  const slotCount = countSlotMediaItems(node.data.mediaSlots[slot], nodeMap)
+  const continuationCount = slot === 'firstFrame' && hasContinuationTarget(edges, node.id) ? 1 : 0
+  return slotCount + continuationCount
+}
+
+/** Determine whether an existing canvas edge is incompatible with its endpoint nodes' current model capabilities. */
+export function isCanvasEdgeIncompatible(
+  edge: CanvasEdge,
+  nodes: readonly CanvasNode[],
+  models?: readonly GenerationModelOption[],
+): boolean {
+  if (edge.kind === 'reference') return false
+  const target = nodes.find(node => node.id === edge.target)
+  if (edge.kind === 'media') {
+    if (!target || (target.data.nodeType !== 'image_generation' && target.data.nodeType !== 'video_generation')) {
+      return true
+    }
+    const targetCaps = resolveModelCapabilities(target, models)
+    if (!targetCaps) return false
+    return !mediaSlotsForNodeType(target.data.nodeType, targetCaps).some(descriptor => descriptor.slot === edge.targetSlot)
+  }
+  const source = nodes.find(node => node.id === edge.source)
+  const sourceCaps = source ? resolveModelCapabilities(source, models) : undefined
+  const targetCaps = target ? resolveModelCapabilities(target, models) : undefined
+  if (sourceCaps?.supportsLastFrameOutput === false) return true
+  if (targetCaps && targetCaps.supportsFirstFrame !== true) return true
+  return false
 }
 
 function countItemsByMediaKind(
   slots: NodeMediaSlots,
   kind: SlotMediaKind,
   includeContinuationFirstFrame: boolean,
+  nodeMap: ReadonlyMap<string, CanvasNode>,
 ): number {
   let count = 0
   if (kind === 'image') {
-    count += (slots.inputImages?.length ?? 0)
-      + (slots.firstFrame?.length ?? 0)
-      + (slots.lastFrame?.length ?? 0)
-      + (slots.referenceImages?.length ?? 0)
+    count += countSlotMediaItems(slots.inputImages, nodeMap)
+      + countSlotMediaItems(slots.firstFrame, nodeMap)
+      + countSlotMediaItems(slots.lastFrame, nodeMap)
+      + countSlotMediaItems(slots.referenceImages, nodeMap)
     if (includeContinuationFirstFrame) count += 1
   } else if (kind === 'video') {
-    count += slots.referenceVideos?.length ?? 0
+    count += countSlotMediaItems(slots.referenceVideos, nodeMap)
   } else {
-    count += slots.referenceAudios?.length ?? 0
+    count += countSlotMediaItems(slots.referenceAudios, nodeMap)
   }
   return count
 }
@@ -390,8 +521,9 @@ export function validateConnectionAttempt(input: ConnectionAttemptInput): Connec
   if (sourceId === targetId) {
     return { valid: false, reason: 'self_loop' }
   }
-  const source = nodes.find(node => node.id === sourceId)
-  const target = nodes.find(node => node.id === targetId)
+  const nodeMap = new Map<string, CanvasNode>(nodes.map(node => [node.id, node]))
+  const source = nodeMap.get(sourceId)
+  const target = nodeMap.get(targetId)
   if (!source || !target) {
     return { valid: false, reason: 'missing_node' }
   }
@@ -418,13 +550,13 @@ export function validateConnectionAttempt(input: ConnectionAttemptInput): Connec
     if (hasContinuationTarget(edges, target.id)) {
       return { valid: false, reason: 'continuation_already_connected', slot: 'firstFrame', limit: 1, current: 1 }
     }
-    const existingFirstFrames = target.data.mediaSlots.firstFrame?.length ?? 0
+    const existingFirstFrames = countSlotMediaItems(target.data.mediaSlots.firstFrame, nodeMap)
     if (existingFirstFrames >= 1) {
       return { valid: false, reason: 'slot_limit_exceeded', slot: 'firstFrame', limit: 1, current: existingFirstFrames }
     }
     const maxImages = targetCaps?.maxInputImages
-    const currentImages = countItemsByMediaKind(target.data.mediaSlots, 'image', false)
-    if (maxImages !== undefined && currentImages >= maxImages) {
+    const currentImages = countItemsByMediaKind(target.data.mediaSlots, 'image', false, nodeMap)
+    if (maxImages !== undefined && currentImages + 1 > maxImages) {
       return { valid: false, reason: 'slot_limit_exceeded', slot: 'firstFrame', limit: maxImages, current: currentImages }
     }
     return {
@@ -511,10 +643,11 @@ export function validateConnectionAttempt(input: ConnectionAttemptInput): Connec
     }
   }
 
+  const incomingCount = effectiveNodeOutputCount(source)
   const hasContinuation = hasContinuationTarget(edges, target.id)
-  const slotItemsCount = (target.data.mediaSlots[descriptor.slot]?.length ?? 0)
+  const slotItemsCount = countSlotMediaItems(target.data.mediaSlots[descriptor.slot], nodeMap)
     + (descriptor.slot === 'firstFrame' && hasContinuation ? 1 : 0)
-  if (descriptor.maxItems !== undefined && slotItemsCount >= descriptor.maxItems) {
+  if (descriptor.maxItems !== undefined && slotItemsCount + incomingCount > descriptor.maxItems) {
     return {
       valid: false,
       reason: 'slot_limit_exceeded',
@@ -525,8 +658,8 @@ export function validateConnectionAttempt(input: ConnectionAttemptInput): Connec
   }
 
   const totalLimit = totalInputLimitForKind(targetCaps, descriptor.kind)
-  const totalCount = countItemsByMediaKind(target.data.mediaSlots, descriptor.kind, hasContinuation)
-  if (totalLimit !== undefined && totalCount >= totalLimit) {
+  const totalCount = countItemsByMediaKind(target.data.mediaSlots, descriptor.kind, hasContinuation, nodeMap)
+  if (totalLimit !== undefined && totalCount + incomingCount > totalLimit) {
     return {
       valid: false,
       reason: 'slot_limit_exceeded',
@@ -590,7 +723,7 @@ export function collectCanvasGraphViolations(
   edges: readonly CanvasEdge[],
 ): string[] {
   const violations: string[] = []
-  const nodeMap = new Map(nodes.map(node => [node.id, node]))
+  const nodeMap = new Map<string, CanvasNode>(nodes.map(node => [node.id, node]))
 
   for (const edge of edges) {
     if (edge.source === edge.target) {
@@ -626,7 +759,7 @@ export function collectCanvasGraphViolations(
   for (const node of nodes) {
     if (!('mediaSlots' in node.data)) continue
     for (const [slot, items] of Object.entries(node.data.mediaSlots)) {
-      for (const item of items ?? []) {
+      for (const item of items) {
         if (item.source.type !== 'node_output') continue
         const sourceId = item.source.nodeId
         if (!nodeMap.has(sourceId)) {

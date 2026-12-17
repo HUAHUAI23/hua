@@ -66,13 +66,13 @@ function fixturePlugin(repoRoot: string): Plugin {
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import * as Y from 'yjs'
-import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { Surface } from ${JSON.stringify(surfacePath)}
 
 const h = React.createElement
 
 const dict = {
-  preview: '节点预览', add: '添加文本', title: '文本', fit: '适应视图',
+  newNode: '新建节点', preview: '节点预览', add: '添加文本', title: '文本', fit: '适应视图',
   loading: '正在打开画布…', empty: '添加文本节点以开始创作。',
   offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
   input: '新节点文本', zoomIn: '放大', zoomOut: '缩小', close: '关闭',
@@ -86,6 +86,7 @@ const dict = {
   slotReferenceImages: '参考图', slotReferenceVideos: '参考视频', slotReferenceAudios: '参考音频',
   slotReference: '引用', slotVideoOutput: '视频输出', slotImageOutput: '图片输出',
   slotMediaOutput: '媒体输出', slotReferenceOutput: '引用输出', slotContinuationOutput: '接续输出',
+  slotUnsupportedBadge: '不兼容',
   edgeMedia: '媒体', edgeContinuation: '接续', edgeReference: '引用',
   disconnectEdge: '断开连线',
   connectionSelfLoop: '不能将节点连接到自身。',
@@ -255,7 +256,77 @@ const models = [
     },
     hasConnection: true,
   },
+  {
+    key: 'video/frames-only',
+    kind: 'video',
+    displayName: 'Frames Only',
+    ui: { defaults: {}, fields: [] },
+    capabilities: {
+      outputKind: 'video',
+      supportsFirstFrame: true,
+      supportsLastFrame: true,
+      supportsReferenceImages: false,
+      maxInputImages: 2,
+      supportsLastFrameOutput: true,
+    },
+    hasConnection: true,
+  },
 ]
+
+function switchNodeModel(nodeId, modelKey) {
+  const before = Y.encodeStateVector(doc)
+  doc.transact(() => {
+    const node = doc.getMap('nodes').get(nodeId)
+    if (!node) return
+    node.get('data').set('model', modelKey)
+  })
+  broadcastDelta(Y.encodeStateAsUpdate(doc, before))
+}
+
+function addMultiImageNode(x, y) {
+  const before = Y.encodeStateVector(doc)
+  const id = newNodeId()
+  const taskId = newGenTaskId()
+  doc.transact(() => {
+    const node = new Y.Map()
+    doc.getMap('nodes').set(id, node)
+    node.set('id', id)
+    node.set('createdBy', 'person')
+    const data = new Y.Map()
+    node.set('data', data)
+    data.set('nodeType', 'image_generation')
+    data.set('title', '多图节点')
+    data.set('prompt', new Y.Text('两张分镜草图'))
+    data.set('params', {})
+    data.set('mediaSlots', {})
+    data.set('mediaView', {
+      versions: [{ taskId, mediaIds: [newMediaObjectId(), newMediaObjectId()] }],
+    })
+    const frame = new Y.Map()
+    doc.getMap('nodeFrames').set(id, frame)
+    frame.set('position', { x, y })
+    frame.set('size', { width: 220, height: 140 })
+  })
+  broadcastDelta(Y.encodeStateAsUpdate(doc, before))
+  return { id, taskId }
+}
+
+function selectNodeOutput(nodeId, selected) {
+  const before = Y.encodeStateVector(doc)
+  doc.transact(() => {
+    const node = doc.getMap('nodes').get(nodeId)
+    if (!node) return
+    const data = node.get('data')
+    const prev = data.get('mediaView') ?? { versions: [] }
+    data.set('mediaView', selected ? { ...prev, selected } : { versions: prev.versions })
+  })
+  broadcastDelta(Y.encodeStateAsUpdate(doc, before))
+}
+
+function getNodeMediaSlots(nodeId) {
+  const node = doc.getMap('nodes').get(nodeId)
+  return node ? (node.get('data').get('mediaSlots') ?? {}) : {}
+}
 
 const actions = {
   changed: () => {},
@@ -311,6 +382,10 @@ window.__huaConnectionFixture = {
   ids: { uploadId, textId, shot1Id, shot2Id },
   connectCalls,
   disconnectCalls,
+  switchNodeModel,
+  addMultiImageNode,
+  selectNodeOutput,
+  getNodeMediaSlots,
 }
 
 const canvasId = newCanvasId()
@@ -467,6 +542,13 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       )
       await page.waitForSelector('[data-edge-kind="continuation"]', { timeout: 5_000 })
 
+      // Verify shot2's firstFrame handle reflects continuation occupancy (1/1)
+      const shot2FirstFrameLabel = await page.evaluate((shot2Id: string) => {
+        const handle = document.querySelector(`[data-node-id="${shot2Id}"] [data-handle-id="firstFrame"]`)
+        return handle?.getAttribute('aria-label') ?? handle?.textContent ?? ''
+      }, ids.shot2Id)
+      expect(shot2FirstFrameLabel).toContain('(1/1)')
+
       // Save screenshot showing all three distinct edge kinds + capability-filtered handles
       const screenshotPath = resolve(
         repoRoot,
@@ -520,6 +602,127 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         __huaConnectionFixture: { disconnectCalls: string[] }
       }).__huaConnectionFixture.disconnectCalls.length)
       expect(disconnectCount).toBe(1)
+
+      // 6. Multi-image unselected source -> shot2[firstFrame] must be blocked before Remote; selecting 1 image allows it
+      const multi = await page.evaluate(() => (window as unknown as {
+        __huaConnectionFixture: { addMultiImageNode(x: number, y: number): { id: string; taskId: string } }
+      }).__huaConnectionFixture.addMultiImageNode(410, 380))
+      await page.waitForSelector(`[data-node-id="${multi.id}"] [data-handle-id="output"]`, { timeout: 5_000 })
+
+      await dragHandleToHandle(
+        page,
+        `[data-node-id="${multi.id}"] [data-handle-id="output"]`,
+        `[data-node-id="${ids.shot2Id}"] [data-handle-id="firstFrame"]`,
+      )
+      await page.waitForSelector('[data-canvas-connection-hint="true"][data-rejection-reason="slot_limit_exceeded"]', { timeout: 5_000 })
+      const connectCountAfterMultiBlocked = await page.evaluate(() => (window as unknown as {
+        __huaConnectionFixture: { connectCalls: unknown[] }
+      }).__huaConnectionFixture.connectCalls.length)
+      expect(connectCountAfterMultiBlocked).toBe(3)
+
+      await page.evaluate(({ nodeId, taskId }: { nodeId: string; taskId: string }) => {
+        (window as unknown as {
+          __huaConnectionFixture: { selectNodeOutput(id: string, sel: { taskId: string; index: number }): void }
+        }).__huaConnectionFixture.selectNodeOutput(nodeId, { taskId, index: 0 })
+      }, { nodeId: multi.id, taskId: multi.taskId })
+
+      await dragHandleToHandle(
+        page,
+        `[data-node-id="${multi.id}"] [data-handle-id="output"]`,
+        `[data-node-id="${ids.shot2Id}"] [data-handle-id="firstFrame"]`,
+      )
+      await page.evaluate((expected: number) => new Promise<void>(resolveCheck => {
+        const start = Date.now()
+        const poll = () => {
+          const count = (window as unknown as {
+            __huaConnectionFixture: { connectCalls: unknown[] }
+          }).__huaConnectionFixture.connectCalls.length
+          if (count >= expected || Date.now() - start > 3_000) {
+            resolveCheck()
+            return
+          }
+          setTimeout(poll, 40)
+        }
+        poll()
+      }), 4)
+      const connectCountAfterSelected = await page.evaluate(() => (window as unknown as {
+        __huaConnectionFixture: { connectCalls: unknown[] }
+      }).__huaConnectionFixture.connectCalls.length)
+      expect(connectCountAfterSelected).toBe(4)
+
+      // 7. Connect upload -> shot1[referenceImages], then switch shot1 model to frames-only:
+      // edge must stay visible and disconnectable, new connection to referenceImages must be blocked,
+      // and clicking disconnect must clear mediaSlots.referenceImages and remove the unsupported handle.
+      await dragHandleToHandle(
+        page,
+        `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
+        `[data-node-id="${ids.shot1Id}"] [data-handle-id="referenceImages"]`,
+      )
+      await page.waitForSelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]', { timeout: 5_000 })
+
+      await page.evaluate((shot1Id: string) => {
+        (window as unknown as {
+          __huaConnectionFixture: { switchNodeModel(id: string, key: string): void }
+        }).__huaConnectionFixture.switchNodeModel(shot1Id, 'video/frames-only')
+      }, ids.shot1Id)
+
+      await page.waitForSelector('[data-edge-kind="media"][data-edge-slot="referenceImages"][data-incompatible="true"]', { timeout: 5_000 })
+      const unsupportedHandlePresent = await page.evaluate((shot1Id: string) => {
+        const handle = document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)
+        return handle?.getAttribute('data-unsupported') === 'true'
+      }, ids.shot1Id)
+      expect(unsupportedHandlePresent).toBe(true)
+
+      // Attempt to add another edge into the unsupported referenceImages handle -> must NOT call connectEdge
+      const connectBeforeUnsupportedDrag = await page.evaluate(() => (window as unknown as {
+        __huaConnectionFixture: { connectCalls: unknown[] }
+      }).__huaConnectionFixture.connectCalls.length)
+      await dragHandleToHandle(
+        page,
+        `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
+        `[data-node-id="${ids.shot1Id}"] [data-handle-id="referenceImages"]`,
+      )
+      const connectAfterUnsupportedDrag = await page.evaluate(() => (window as unknown as {
+        __huaConnectionFixture: { connectCalls: unknown[] }
+      }).__huaConnectionFixture.connectCalls.length)
+      expect(connectAfterUnsupportedDrag).toBe(connectBeforeUnsupportedDrag)
+
+      // Disconnect the incompatible edge directly from its visible label button
+      await page.waitForSelector('[data-edge-label-id][data-incompatible="true"] [data-action="disconnect-edge"]', { timeout: 5_000 })
+      await page.click('[data-edge-label-id][data-incompatible="true"] [data-action="disconnect-edge"]')
+
+      await page.evaluate((shot1Id: string) => new Promise<void>(resolveCheck => {
+        const start = Date.now()
+        const poll = () => {
+          const edgeGone = !document.querySelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]')
+          const handleGone = !document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)
+          if ((edgeGone && handleGone) || Date.now() - start > 3_000) {
+            resolveCheck()
+            return
+          }
+          setTimeout(poll, 40)
+        }
+        poll()
+      }), ids.shot1Id)
+
+      const afterIncompatibleDisconnect = await page.evaluate((shot1Id: string) => {
+        const fixture = (window as unknown as {
+          __huaConnectionFixture: {
+            disconnectCalls: string[]
+            getNodeMediaSlots(id: string): Record<string, unknown[]>
+          }
+        }).__huaConnectionFixture
+        return {
+          disconnectCount: fixture.disconnectCalls.length,
+          refSlot: fixture.getNodeMediaSlots(shot1Id).referenceImages,
+          edgeExists: Boolean(document.querySelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]')),
+          handleExists: Boolean(document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)),
+        }
+      }, ids.shot1Id)
+      expect(afterIncompatibleDisconnect.disconnectCount).toBe(2)
+      expect(afterIncompatibleDisconnect.refSlot).toBeUndefined()
+      expect(afterIncompatibleDisconnect.edgeExists).toBe(false)
+      expect(afterIncompatibleDisconnect.handleExists).toBe(false)
     } finally {
       await browser?.close()
       await server.close()

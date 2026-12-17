@@ -1219,6 +1219,11 @@
   border-color: var(--dsw-alias-label-caption, #64748b);
   border-style: dashed;
 }
+.nodeHandleUnsupported {
+  border-color: var(--dsw-alias-state-error-primary, #dc2626);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 14%, var(--dsw-alias-bg-base));
+}
 .surface .nodeHandle:hover, .nodeHandle:hover {
   transform: scale(1.2);
 }
@@ -1256,6 +1261,12 @@
   border-style: dashed;
   color: var(--dsw-alias-label-caption, #64748b);
 }
+.handleTagLeft[data-unsupported=true], .handleTagRight[data-unsupported=true] {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 60%, var(--dsw-alias-border-l3));
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-error-primary, #b91c1c);
+}
 
 /* Canvas edges: media (solid primary), continuation (dashed amber), reference (dotted muted) */
 .edgeGroup {
@@ -1291,6 +1302,15 @@
   stroke: var(--dsw-alias-label-secondary, #475569);
   stroke-width: 2.5px;
 }
+.edgePathIncompatible {
+  stroke: var(--dsw-alias-state-error-primary, #dc2626);
+  stroke-width: 2px;
+  stroke-dasharray: 5 4;
+  transition: stroke-width 140ms ease, stroke 140ms ease;
+}
+.edgeGroup[data-active=true] .edgePathIncompatible {
+  stroke-width: 3px;
+}
 .edgeLabel {
   position: absolute;
   pointer-events: all;
@@ -1319,6 +1339,12 @@
 .edgeBadgeReference {
   border-style: dashed;
   color: var(--dsw-alias-label-secondary, #475569);
+}
+.edgeBadgeIncompatible {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 65%, var(--dsw-alias-border-l3));
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-error-primary, #b91c1c);
 }
 .edgeLabelText {
   white-space: nowrap;

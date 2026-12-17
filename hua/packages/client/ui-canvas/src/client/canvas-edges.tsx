@@ -65,15 +65,20 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
   })
 
   const edge = data?.edge
-  const active = Boolean(selected || hovered)
-  const showLabel = kind === 'continuation' || active
+  const incompatible = data?.incompatible === true
+  const active = (selected ?? false) || hovered
+  const showLabel = kind === 'continuation' || incompatible || active
 
   const labelText = (() => {
     if (!ctx) return kind
-    if (kind === 'continuation') return ctx.t('edgeContinuation')
-    if (kind === 'reference') return ctx.t('edgeReference')
-    if (edge?.kind === 'media') return ctx.t(slotLabelKey(edge.targetSlot))
-    return ctx.t('edgeMedia')
+    const base = kind === 'continuation'
+      ? ctx.t('edgeContinuation')
+      : kind === 'reference'
+        ? ctx.t('edgeReference')
+        : edge?.kind === 'media'
+          ? ctx.t(slotLabelKey(edge.targetSlot))
+          : ctx.t('edgeMedia')
+    return incompatible ? `${base} · ${ctx.t('slotUnsupportedBadge')}` : base
   })()
 
   const handleDisconnect = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -84,17 +89,21 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
     if (edgeId) ctx.onDisconnect(edgeId)
   }, [ctx, edge?.id])
 
-  const pathClass = kind === 'continuation'
-    ? css.edgePathContinuation
-    : kind === 'reference'
-      ? css.edgePathReference
-      : css.edgePathMedia
+  const pathClass = incompatible
+    ? css.edgePathIncompatible
+    : kind === 'continuation'
+      ? css.edgePathContinuation
+      : kind === 'reference'
+        ? css.edgePathReference
+        : css.edgePathMedia
 
-  const badgeClass = kind === 'continuation'
-    ? css.edgeBadgeContinuation
-    : kind === 'reference'
-      ? css.edgeBadgeReference
-      : css.edgeBadgeMedia
+  const badgeClass = incompatible
+    ? css.edgeBadgeIncompatible
+    : kind === 'continuation'
+      ? css.edgeBadgeContinuation
+      : kind === 'reference'
+        ? css.edgeBadgeReference
+        : css.edgeBadgeMedia
 
   return (
     <>
@@ -103,6 +112,7 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
         data-edge-id={id}
         data-edge-kind={kind}
         data-edge-slot={edge?.kind === 'media' ? edge.targetSlot : undefined}
+        data-incompatible={incompatible ? 'true' : undefined}
         data-active={active ? 'true' : 'false'}
         onMouseEnter={() => { setHovered(true) }}
         onMouseLeave={() => { setHovered(false) }}
@@ -128,6 +138,7 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
             className={`${css.edgeLabel} ${badgeClass} nodrag nopan`}
             data-edge-label-id={id}
             data-edge-kind={kind}
+            data-incompatible={incompatible ? 'true' : undefined}
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
@@ -135,7 +146,7 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
             onMouseLeave={() => { setHovered(false) }}
           >
             <span className={css.edgeLabelText}>{labelText}</span>
-            {active && ctx?.onDisconnect && !ctx.disabled && (
+            {(active || incompatible) && ctx?.onDisconnect && !ctx.disabled && (
               <button
                 type="button"
                 className={css.edgeDisconnectButton}
