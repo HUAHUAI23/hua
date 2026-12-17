@@ -30,14 +30,11 @@ it('rejects a disabled domain plugin and duplicate scope entries', () => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
   expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('@hua/facts')
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
-  expect(() => definition(generalConfig, [{
-    id: 'nested', name: 'cordis:group', group: true,
-    config: [{ id: 'guides', name: '@hua/skills' }],
-  }])).toThrow('director skills')
-  expect(() => definition({ ...generalConfig, plugins: [{
-    id: 'nested', name: 'cordis:group', group: true,
-    config: [{ id: 'guides', name: '@hua/skills' }],
-  }, ...generalConfig.plugins] }, [])).toThrow('director skills')
+  for (const name of ['cordis:group', '@deepseek-ai/cordis-plugin-group']) {
+    const nested = { id: 'nested', name, config: [{ id: 'guides', name: '@hua/skills' }] }
+    expect(() => definition(generalConfig, [nested])).toThrow('director skills')
+    expect(() => definition({ ...generalConfig, plugins: [nested, ...generalConfig.plugins] }, [])).toThrow('director skills')
+  }
 })
 
 it('declares a separate director identity and rejects missing domain plugins', () => {

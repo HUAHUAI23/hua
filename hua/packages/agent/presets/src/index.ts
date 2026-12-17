@@ -36,7 +36,11 @@ const required = [
 function hasPlugin(rows: Plugins, name: string): boolean {
   for (const row of rows) {
     if (row.name === name) return true
-    if (row.group !== true || !Array.isArray(row.config)) continue
+    if (!(
+      row.group === true
+      || row.name === 'cordis:group'
+      || row.name === '@deepseek-ai/cordis-plugin-group'
+    ) || !Array.isArray(row.config)) continue
     if (hasPlugin(row.config as PluginRow[], name)) return true
   }
   return false
