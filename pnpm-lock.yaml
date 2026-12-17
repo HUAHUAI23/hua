@@ -3053,6 +3053,46 @@ importers:
         specifier: workspace:~
         version: link:../../../../packages/llm/llm-pi-ai
 
+  hua/packages/content/chains:
+    dependencies:
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:~
+        version: link:../../../../packages/core/agent
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:~
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../documents
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/prompt-packs':
+        specifier: workspace:~
+        version: link:../prompt-packs
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../story-assets
+      '@hua/style-profiles':
+        specifier: workspace:~
+        version: link:../style-profiles
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+
   hua/packages/content/compiler:
     dependencies:
       '@hua/contracts':

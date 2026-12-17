@@ -1,0 +1,818 @@
+{
+  "schemaVersion": 1,
+  "specRef": "hua/docs/modules/PLY.md §3.1, §10",
+  "portedFrom": [
+    "reference/mina/apps/api/src/modules/screenwriting/engine/stage-machine.test.ts"
+  ],
+  "cases": [
+    {
+      "id": "first-batch-series-prep-and-episodic",
+      "title": "首批全剧准备只执行一次，后续批次从 resumeStep 继续，拒绝候选不推进",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/engine/stage-machine.test.ts"
+      ],
+      "tags": ["first-batch", "resume-step", "reject-no-advance", "series-prep"],
+      "method": {
+        "id": "method-batch-prep-v1",
+        "name": "短剧分批写作",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "screenplay",
+            "title": "分集剧本",
+            "episodic": {
+              "batchSize": 2,
+              "resumeStep": "draft",
+              "continuity": 1
+            },
+            "steps": [
+              {
+                "id": "bible-notes",
+                "title": "全剧准备笔记",
+                "scope": "series",
+                "context": [{ "kind": "source" }]
+              },
+              {
+                "id": "draft",
+                "title": "分集初稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "source" },
+                  { "kind": "step", "stageId": "screenplay", "stepId": "bible-notes" },
+                  { "kind": "continuity", "count": 1 }
+                ]
+              },
+              {
+                "id": "polish",
+                "title": "分集润色",
+                "scope": "episode",
+                "context": [
+                  { "kind": "step", "stageId": "screenplay", "stepId": "draft" }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": {
+          "stageId": "screenplay",
+          "stepId": "polish"
+        }
+      },
+      "episodes": [
+        { "episode": 1, "title": "雨夜车站" },
+        { "episode": 2, "title": "旧钟楼" },
+        { "episode": 3, "title": "失约的电报" },
+        { "episode": 4, "title": "渡口重逢" },
+        { "episode": 5, "title": "天明之前" }
+      ],
+      "expectedBatches": [
+        { "index": 1, "from": 1, "to": 2 },
+        { "index": 2, "from": 3, "to": 4 },
+        { "index": 3, "from": 5, "to": 5 }
+      ],
+      "observations": [
+        {
+          "label": "initial-first-batch-starts-at-series-prep",
+          "adopted": [],
+          "expectedBatch": { "index": 1, "from": 1, "to": 2 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "bible-notes", "episode": null },
+          "expectedStageCompleted": false
+        },
+        {
+          "label": "after-prep-adopted-moves-to-episode-1-draft",
+          "adopted": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "bible-notes", "episode": null },
+              "seq": 1,
+              "documentId": "doc-bible-notes",
+              "version": 1
+            }
+          ],
+          "expectedBatch": { "index": 1, "from": 1, "to": 2 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+          "expectedContinuityEpisodes": [],
+          "expectedStageCompleted": false
+        },
+        {
+          "label": "rejected-candidate-does-not-advance",
+          "adopted": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "bible-notes", "episode": null },
+              "seq": 1,
+              "documentId": "doc-bible-notes",
+              "version": 1
+            }
+          ],
+          "pending": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+              "runId": "run-ep1-draft-rejected",
+              "decision": "rejected"
+            }
+          ],
+          "expectedBatch": { "index": 1, "from": 1, "to": 2 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+          "expectedStageCompleted": false
+        },
+        {
+          "label": "episode-1-draft-adopted-advances-to-polish",
+          "adopted": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "bible-notes", "episode": null },
+              "seq": 1,
+              "documentId": "doc-bible-notes",
+              "version": 1
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+              "seq": 1,
+              "documentId": "doc-draft-1",
+              "version": 1
+            }
+          ],
+          "expectedBatch": { "index": 1, "from": 1, "to": 2 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "polish", "episode": 1 },
+          "expectedStageCompleted": false
+        },
+        {
+          "label": "batch-2-resumes-at-resumeStep-skipping-series-prep",
+          "adopted": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "bible-notes", "episode": null },
+              "seq": 1,
+              "documentId": "doc-bible-notes",
+              "version": 1
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+              "seq": 1,
+              "documentId": "doc-draft-1",
+              "version": 1
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "polish", "episode": 1 },
+              "seq": 1,
+              "documentId": "doc-polish-1",
+              "version": 1
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "draft", "episode": 2 },
+              "seq": 1,
+              "documentId": "doc-draft-2",
+              "version": 1
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "polish", "episode": 2 },
+              "seq": 1,
+              "documentId": "doc-polish-2",
+              "version": 1
+            }
+          ],
+          "expectedBatch": { "index": 2, "from": 3, "to": 4 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "draft", "episode": 3 },
+          "expectedContinuityEpisodes": [2],
+          "expectedStageCompleted": false
+        }
+      ]
+    },
+    {
+      "id": "tail-batch-truncated",
+      "title": "末批不足 batchSize 时截断到总集数并在末集终步采纳后完成阶段",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/engine/stage-machine.test.ts"
+      ],
+      "tags": ["tail-batch", "stage-complete"],
+      "method": {
+        "id": "method-tail-batch-v1",
+        "name": "五集一批大纲法",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "outline",
+            "title": "分集大纲",
+            "episodic": {
+              "batchSize": 5,
+              "resumeStep": "beat",
+              "continuity": 0
+            },
+            "steps": [
+              {
+                "id": "beat",
+                "title": "节拍表",
+                "scope": "episode",
+                "context": [{ "kind": "source" }]
+              },
+              {
+                "id": "review",
+                "title": "定稿校验",
+                "scope": "episode",
+                "context": [
+                  { "kind": "step", "stageId": "outline", "stepId": "beat" }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": {
+          "stageId": "outline",
+          "stepId": "review"
+        }
+      },
+      "episodes": [
+        { "episode": 1, "title": "第 1 集" },
+        { "episode": 2, "title": "第 2 集" },
+        { "episode": 3, "title": "第 3 集" },
+        { "episode": 4, "title": "第 4 集" },
+        { "episode": 5, "title": "第 5 集" },
+        { "episode": 6, "title": "第 6 集" },
+        { "episode": 7, "title": "第 7 集" }
+      ],
+      "expectedBatches": [
+        { "index": 1, "from": 1, "to": 5 },
+        { "index": 2, "from": 6, "to": 7 }
+      ],
+      "observations": [
+        {
+          "label": "entering-truncated-tail-batch-6-to-7",
+          "adopted": [
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 1 }, "seq": 1, "documentId": "doc-b1", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 1 }, "seq": 1, "documentId": "doc-r1", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 2 }, "seq": 1, "documentId": "doc-b2", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 2 }, "seq": 1, "documentId": "doc-r2", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 3 }, "seq": 1, "documentId": "doc-b3", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 3 }, "seq": 1, "documentId": "doc-r3", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 4 }, "seq": 1, "documentId": "doc-b4", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 4 }, "seq": 1, "documentId": "doc-r4", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 5 }, "seq": 1, "documentId": "doc-b5", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 5 }, "seq": 1, "documentId": "doc-r5", "version": 1 }
+          ],
+          "expectedBatch": { "index": 2, "from": 6, "to": 7 },
+          "expectedNextPosition": { "stageId": "outline", "stepId": "beat", "episode": 6 },
+          "expectedStageCompleted": false
+        },
+        {
+          "label": "final-episode-review-adopted-completes-stage",
+          "adopted": [
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 1 }, "seq": 1, "documentId": "doc-b1", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 1 }, "seq": 1, "documentId": "doc-r1", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 2 }, "seq": 1, "documentId": "doc-b2", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 2 }, "seq": 1, "documentId": "doc-r2", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 3 }, "seq": 1, "documentId": "doc-b3", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 3 }, "seq": 1, "documentId": "doc-r3", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 4 }, "seq": 1, "documentId": "doc-b4", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 4 }, "seq": 1, "documentId": "doc-r4", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 5 }, "seq": 1, "documentId": "doc-b5", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 5 }, "seq": 1, "documentId": "doc-r5", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 6 }, "seq": 1, "documentId": "doc-b6", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 6 }, "seq": 1, "documentId": "doc-r6", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 7 }, "seq": 1, "documentId": "doc-b7", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "review", "episode": 7 }, "seq": 1, "documentId": "doc-r7", "version": 1 }
+          ],
+          "expectedBatch": null,
+          "expectedNextPosition": null,
+          "expectedStageCompleted": true
+        }
+      ]
+    },
+    {
+      "id": "same-episode-follows-wait-and-ready",
+      "title": "配置 follows 时按同集就绪开放，上游同集未交付则显示等待项",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/engine/stage-machine.test.ts"
+      ],
+      "tags": ["same-episode-wait", "follows"],
+      "method": {
+        "id": "method-follows-v1",
+        "name": "大纲跟写剧本",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "outline",
+            "title": "分集大纲",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "beat",
+              "continuity": 0
+            },
+            "steps": [
+              {
+                "id": "beat",
+                "title": "大纲定稿",
+                "scope": "episode",
+                "context": [{ "kind": "source" }]
+              }
+            ]
+          },
+          {
+            "id": "screenplay",
+            "title": "分集剧本",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "draft",
+              "follows": "outline",
+              "continuity": 1
+            },
+            "steps": [
+              {
+                "id": "draft",
+                "title": "剧本初稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "follows_delivery", "stageId": "outline" },
+                  { "kind": "continuity", "count": 1 }
+                ]
+              },
+              {
+                "id": "final",
+                "title": "剧本定稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "step", "stageId": "screenplay", "stepId": "draft" }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": {
+          "stageId": "screenplay",
+          "stepId": "final"
+        }
+      },
+      "episodes": [
+        { "episode": 1, "title": "第 1 集" },
+        { "episode": 2, "title": "第 2 集" },
+        { "episode": 3, "title": "第 3 集" }
+      ],
+      "observations": [
+        {
+          "label": "screenplay-ep1-waits-when-outline-ep1-not-adopted",
+          "adopted": [],
+          "focusPosition": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+          "expectedNextPosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+          "expectedWaiting": [
+            {
+              "kind": "follows_episode",
+              "requiredPosition": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "detail": "等待上游阶段 outline 第 1 集交付稿"
+            }
+          ]
+        },
+        {
+          "label": "screenplay-ep1-opens-immediately-after-outline-ep1-without-waiting-for-ep2",
+          "adopted": [
+            {
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "seq": 1,
+              "documentId": "doc-outline-1",
+              "version": 1
+            }
+          ],
+          "focusPosition": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+          "expectedWaiting": []
+        },
+        {
+          "label": "screenplay-ep2-waits-even-when-outline-ep3-is-ready",
+          "adopted": [
+            {
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 1 },
+              "seq": 1,
+              "documentId": "doc-outline-1",
+              "version": 1
+            },
+            {
+              "position": { "stageId": "outline", "stepId": "beat", "episode": 3 },
+              "seq": 1,
+              "documentId": "doc-outline-3",
+              "version": 1
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "draft", "episode": 1 },
+              "seq": 1,
+              "documentId": "doc-script-draft-1",
+              "version": 1
+            },
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 1,
+              "documentId": "doc-script-final-1",
+              "version": 1
+            }
+          ],
+          "focusPosition": { "stageId": "screenplay", "stepId": "draft", "episode": 2 },
+          "expectedNextPosition": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+          "expectedWaiting": [
+            {
+              "kind": "follows_episode",
+              "requiredPosition": { "stageId": "outline", "stepId": "beat", "episode": 2 },
+              "detail": "等待上游阶段 outline 第 2 集交付稿，不得跳过第 2 集"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "continuity-zero-no-predecessor-required",
+      "title": "承接为 0 时每集独立不要求前集已采纳稿",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/revision-basis.test.ts"
+      ],
+      "tags": ["continuity-0"],
+      "method": {
+        "id": "method-continuity-0-v1",
+        "name": "单元剧无承接",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "outline",
+            "title": "分集大纲",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "beat",
+              "continuity": 0
+            },
+            "steps": [
+              {
+                "id": "beat",
+                "title": "大纲",
+                "scope": "episode",
+                "context": [{ "kind": "source" }]
+              }
+            ]
+          },
+          {
+            "id": "screenplay",
+            "title": "单元剧本",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "final",
+              "follows": "outline",
+              "continuity": 0
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "剧本定稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "follows_delivery", "stageId": "outline" },
+                  { "kind": "continuity", "count": 0 }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": {
+          "stageId": "screenplay",
+          "stepId": "final"
+        }
+      },
+      "episodes": [
+        { "episode": 1, "title": "单元一" },
+        { "episode": 2, "title": "单元二" },
+        { "episode": 3, "title": "单元三" }
+      ],
+      "observations": [
+        {
+          "label": "episode-3-ready-with-empty-continuity-window",
+          "adopted": [
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 1 }, "seq": 1, "documentId": "doc-o1", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 2 }, "seq": 1, "documentId": "doc-o2", "version": 1 },
+            { "position": { "stageId": "outline", "stepId": "beat", "episode": 3 }, "seq": 1, "documentId": "doc-o3", "version": 1 }
+          ],
+          "focusPosition": { "stageId": "screenplay", "stepId": "final", "episode": 3 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+          "expectedContinuityEpisodes": [],
+          "expectedWaiting": []
+        }
+      ]
+    },
+    {
+      "id": "continuity-five-window-and-gap-block",
+      "title": "承接为 5 时首集为空、窗口最多取前 5 集，缺口或未审稿阻断",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/revision-basis.test.ts"
+      ],
+      "tags": ["continuity-5", "continuity-gap"],
+      "method": {
+        "id": "method-continuity-5-v1",
+        "name": "长篇连续承接",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "screenplay",
+            "title": "连续剧本",
+            "episodic": {
+              "batchSize": 5,
+              "resumeStep": "final",
+              "continuity": 5
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "分集定稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "source" },
+                  { "kind": "continuity", "count": 5 }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": {
+          "stageId": "screenplay",
+          "stepId": "final"
+        }
+      },
+      "episodes": [
+        { "episode": 1, "title": "第 1 集" },
+        { "episode": 2, "title": "第 2 集" },
+        { "episode": 3, "title": "第 3 集" },
+        { "episode": 4, "title": "第 4 集" },
+        { "episode": 5, "title": "第 5 集" },
+        { "episode": 6, "title": "第 6 集" },
+        { "episode": 7, "title": "第 7 集" }
+      ],
+      "observations": [
+        {
+          "label": "ep1-continuity-window-is-empty",
+          "adopted": [],
+          "focusPosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+          "expectedContinuityEpisodes": [],
+          "expectedWaiting": []
+        },
+        {
+          "label": "ep4-continuity-clamped-to-episodes-1-to-3",
+          "adopted": [
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 }, "seq": 1, "documentId": "doc-s1", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 }, "seq": 1, "documentId": "doc-s2", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 }, "seq": 1, "documentId": "doc-s3", "version": 1 }
+          ],
+          "focusPosition": { "stageId": "screenplay", "stepId": "final", "episode": 4 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "final", "episode": 4 },
+          "expectedContinuityEpisodes": [1, 2, 3],
+          "expectedWaiting": []
+        },
+        {
+          "label": "ep7-continuity-window-is-exact-episodes-2-to-6",
+          "adopted": [
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 }, "seq": 1, "documentId": "doc-s1", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 }, "seq": 1, "documentId": "doc-s2", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 }, "seq": 1, "documentId": "doc-s3", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 4 }, "seq": 1, "documentId": "doc-s4", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 5 }, "seq": 1, "documentId": "doc-s5", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 6 }, "seq": 1, "documentId": "doc-s6", "version": 1 }
+          ],
+          "focusPosition": { "stageId": "screenplay", "stepId": "final", "episode": 7 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "final", "episode": 7 },
+          "expectedContinuityEpisodes": [2, 3, 4, 5, 6],
+          "expectedWaiting": []
+        },
+        {
+          "label": "ep7-blocked-when-ep5-only-has-unapproved-pending-candidate",
+          "adopted": [
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 }, "seq": 1, "documentId": "doc-s1", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 2 }, "seq": 1, "documentId": "doc-s2", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 3 }, "seq": 1, "documentId": "doc-s3", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 4 }, "seq": 1, "documentId": "doc-s4", "version": 1 },
+            { "position": { "stageId": "screenplay", "stepId": "final", "episode": 6 }, "seq": 1, "documentId": "doc-s6", "version": 1 }
+          ],
+          "pending": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 5 },
+              "runId": "run-ep5-pending",
+              "decision": "pending"
+            }
+          ],
+          "focusPosition": { "stageId": "screenplay", "stepId": "final", "episode": 7 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "final", "episode": 5 },
+          "expectedWaiting": [
+            {
+              "kind": "continuity_gap",
+              "requiredPosition": { "stageId": "screenplay", "stepId": "final", "episode": 5 },
+              "detail": "承接窗口缺少第 5 集已采纳稿，禁止跳过空缺或使用未审稿补齐"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rewrite-completed-position-preserves-adopted",
+      "title": "显式重写已完成位置时保留原稿，拒绝重写候选不回退也不推进",
+      "portedFrom": [
+        "reference/mina/apps/api/src/modules/screenwriting/engine/stage-machine.test.ts"
+      ],
+      "tags": ["rewrite", "reject-no-advance"],
+      "method": {
+        "id": "method-rewrite-v1",
+        "name": "重写保持原稿",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "screenplay",
+            "title": "分集剧本",
+            "episodic": {
+              "batchSize": 2,
+              "resumeStep": "final",
+              "continuity": 1
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "分集定稿",
+                "scope": "episode",
+                "context": [
+                  { "kind": "source" },
+                  { "kind": "continuity", "count": 1 }
+                ]
+              }
+            ]
+          }
+        ],
+        "delivery": {
+          "stageId": "screenplay",
+          "stepId": "final"
+        }
+      },
+      "episodes": [
+        { "episode": 1, "title": "第 1 集" },
+        { "episode": 2, "title": "第 2 集" }
+      ],
+      "observations": [
+        {
+          "label": "rewrite-rejected-preserves-v2-and-keeps-next-at-ep2",
+          "adopted": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "seq": 2,
+              "documentId": "doc-script-1",
+              "version": 2
+            }
+          ],
+          "pending": [
+            {
+              "position": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+              "runId": "run-ep1-rewrite-rejected",
+              "decision": "rejected"
+            }
+          ],
+          "focusPosition": { "stageId": "screenplay", "stepId": "final", "episode": 1 },
+          "expectedNextPosition": { "stageId": "screenplay", "stepId": "final", "episode": 2 },
+          "expectedPreservedAdoptedVersion": 2
+        }
+      ]
+    }
+  ],
+  "methodValidationCases": [
+    {
+      "id": "valid-renamed-and-reordered-stable-ids",
+      "title": "改名与合法重排保持稳定 ID 校验通过",
+      "portedFrom": [],
+      "tags": ["method-validation", "rename", "reorder"],
+      "method": {
+        "id": "method-reordered-v1",
+        "name": "调整标题与顺序的方法",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "world",
+            "title": "世界观速写（改名后）",
+            "steps": [
+              { "id": "notes", "title": "设定笔记", "scope": "series", "context": [{ "kind": "source" }] }
+            ]
+          },
+          {
+            "id": "characters",
+            "title": "人物小传（重排后）",
+            "steps": [
+              {
+                "id": "bio",
+                "title": "角色卡",
+                "scope": "series",
+                "context": [{ "kind": "step", "stageId": "world", "stepId": "notes" }]
+              }
+            ]
+          }
+        ],
+        "delivery": { "stageId": "characters", "stepId": "bio" }
+      },
+      "expectedValid": true
+    },
+    {
+      "id": "invalid-deleted-followed-stage",
+      "title": "删掉被 follows 引用的阶段在发布时被拒绝",
+      "portedFrom": [],
+      "tags": ["method-validation", "dangling-follows"],
+      "method": {
+        "id": "method-dangling-follows-v1",
+        "name": "悬空 follows 引用",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "screenplay",
+            "title": "分集剧本",
+            "episodic": {
+              "batchSize": 2,
+              "resumeStep": "final",
+              "follows": "outline-deleted",
+              "continuity": 1
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "剧本定稿",
+                "scope": "episode",
+                "context": [{ "kind": "follows_delivery", "stageId": "outline-deleted" }]
+              }
+            ]
+          }
+        ],
+        "delivery": { "stageId": "screenplay", "stepId": "final" }
+      },
+      "expectedValid": false,
+      "expectedErrorCode": "HUA_PLY_INVALID_METHOD",
+      "expectedInvalidRef": "outline-deleted"
+    },
+    {
+      "id": "invalid-forward-step-dependency",
+      "title": "指向后续步骤的依赖在发布时被拒绝",
+      "portedFrom": [],
+      "tags": ["method-validation", "forward-dependency"],
+      "method": {
+        "id": "method-forward-dep-v1",
+        "name": "反向依赖",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "concept",
+            "title": "构思",
+            "steps": [
+              {
+                "id": "step-1",
+                "title": "第一步",
+                "scope": "series",
+                "context": [{ "kind": "step", "stageId": "concept", "stepId": "step-2" }]
+              },
+              {
+                "id": "step-2",
+                "title": "第二步",
+                "scope": "series",
+                "context": [{ "kind": "source" }]
+              }
+            ]
+          }
+        ],
+        "delivery": { "stageId": "concept", "stepId": "step-2" }
+      },
+      "expectedValid": false,
+      "expectedErrorCode": "HUA_PLY_INVALID_METHOD",
+      "expectedInvalidRef": "concept/step-2"
+    },
+    {
+      "id": "invalid-continuity-out-of-range",
+      "title": "承接窗口超出 0-5 范围在发布时被拒绝",
+      "portedFrom": [],
+      "tags": ["method-validation", "continuity-bounds"],
+      "method": {
+        "id": "method-bad-continuity-v1",
+        "name": "超限承接",
+        "language": "zh-CN",
+        "formatVersion": 1,
+        "stages": [
+          {
+            "id": "screenplay",
+            "title": "剧本",
+            "episodic": {
+              "batchSize": 3,
+              "resumeStep": "final",
+              "continuity": 6
+            },
+            "steps": [
+              {
+                "id": "final",
+                "title": "定稿",
+                "scope": "episode",
+                "context": [{ "kind": "continuity", "count": 6 }]
+              }
+            ]
+          }
+        ],
+        "delivery": { "stageId": "screenplay", "stepId": "final" }
+      },
+      "expectedValid": false,
+      "expectedErrorCode": "HUA_PLY_INVALID_METHOD",
+      "expectedInvalidRef": "continuity=6"
+    }
+  ]
+}

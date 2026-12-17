@@ -5,43 +5,22 @@
  */
 
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { CanvasId, EdgeId, NodeId, ProjectId } from '@hua/ids'
 import type {
   CanvasEdge,
   CanvasNode,
   EdgeInit,
+  InsertPlanResult,
   NodeFrame,
   NodeInit,
   NodePatch,
+  PlanGraph,
 } from '@hua/contracts'
 
-/** Stable failures returned by the Host Canvas Service. */
-export const HUA_CANVAS_ERROR_CODES = [
-  'HUA_CANVAS_NOT_FOUND',
-  'HUA_CANVAS_NODE_NOT_FOUND',
-  'HUA_CANVAS_OP_INVALID',
-  'HUA_CANVAS_GRAPH_INVALID',
-  'HUA_CANVAS_STORAGE_FAILED',
-  'HUA_CANVAS_TEXT_CONFLICT',
-  'HUA_CANVAS_SYNC_INVALID',
-  'HUA_CANVAS_CHANGE_CURSOR_EXPIRED',
-  'HUA_CANVAS_CHANGE_HISTORY_UNAVAILABLE',
-] as const
+export type { InsertPlanResult } from '@hua/contracts'
 
-/** Stable Canvas Service failure code. */
-export type CanvasErrorCode = typeof HUA_CANVAS_ERROR_CODES[number]
-
-/** A Canvas Service failure safe to return over the Client Remote. */
-export class CanvasError extends HarnessError {
-  override readonly code: CanvasErrorCode
-
-  constructor(message: string, code: CanvasErrorCode, options?: ErrorOptions) {
-    super(message, code, options)
-    this.name = 'CanvasError'
-    this.code = code
-  }
-}
+export * from './error.ts'
+export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
 
 /** Origin assigned by the authenticated Host caller. */
 export type CanvasOrigin =
@@ -51,6 +30,20 @@ export type CanvasOrigin =
 
 /** A connected person's gestures or one Agent call in the bound Session. */
 export type UndoScope = Extract<CanvasOrigin, { author: 'person' | 'agent' }>
+
+/** Host 为已确认的编译结果指定的事务来源。 */
+export type PlanOrigin = Extract<CanvasOrigin, { author: 'plan' }>
+
+/** CHN 在审阅时固定的目标和输入。应用前由 Host 复核文档版本和媒体绑定。 */
+export interface InsertPlanInput {
+  /** 项目画布按项目归属，独立画布只属于自身。 */
+  readonly scope: { readonly kind: 'project'; readonly id: ProjectId } | { readonly kind: 'canvas'; readonly id: CanvasId }
+  /** 即使同属一个项目，也不能将已确认的计划转投另一画布。 */
+  readonly canvasId: CanvasId
+  /** 审阅时的 CanvasService.fingerprint，与逐镜 inputFingerprint 无关。 */
+  readonly expectedFingerprint: string
+  readonly graph: PlanGraph
+}
 
 /** Call identity carried by a trusted Agent transaction origin. */
 export type AgentCallId = Extract<CanvasOrigin, { readonly author: 'agent' }>['callId']
@@ -169,6 +162,14 @@ export interface CanvasService {
    * @returns the committed sequence and IDs assigned to new entities.
    */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
+  /**
+   * 原子插入整图，按文档、镜号和节点键重用映射。保留布局、成功输出及手改提示词，不启动流程或生成。
+   * @param id - Host 从会话或已认证的 UI 上下文确认的目标画布。
+   * @param input - 已审阅计划。归属或目标不符、画布指纹过期、图无效或含阻塞项时拒绝整图，零写入。
+   * @param origin - Host 指定的计划运行来源。
+   * @returns 提交后的序号、逐镜映射、跳过与过期标记，以及保留的孤儿节点。无变更时沿用当前序号。
+   */
+  insertPlan?(id: CanvasId, input: InsertPlanInput, origin: PlanOrigin): InsertPlanResult
   /** Reverts one gesture or all writes from one Agent call. Empty stacks leave the sequence unchanged. */
   undo(id: CanvasId, scope: UndoScope): void
   /** Restores one gesture or all writes from one previously undone Agent call. */
@@ -196,6 +197,9 @@ export interface CanvasService {
   /** Returns persisted changes after a sequence, excluding an optional origin. */
   describeChanges(id: CanvasId, sinceSeq: number, options?: ChangeOptions): readonly CanvasChange[]
 }
+
+/** CHN 所需的画布能力。尚未实现计划插入的 Host 不能用作计划应用目标。 */
+export type PlanCanvasService = Required<Pick<CanvasService, 'insertPlan' | 'read' | 'fingerprint'>>
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
