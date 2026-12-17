@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type * as FFmpeg from '@hua/ffmpeg'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { managed } from '../../ffmpeg/tests/managed.ts'
@@ -16,6 +16,7 @@ import {
   normalizeRecipe,
   type NormalizeSource,
 } from '../src/index.ts'
+import { assertLocalPath } from '../src/local-path.ts'
 
 const source: NormalizeSource = {
   sha256: 'a'.repeat(64), width: 1280, height: 720, durationMs: 5000, hasAudio: true,
@@ -42,7 +43,9 @@ it('rejects invalid crop and dimensions before constructing a recipe', () => {
 
 it('fits heterogeneous video and supplies silence for mute or missing audio', () => {
   const recipe = normalizeRecipe(source, request)
-  const args = normalizeArguments('/media/source.mp4', source, recipe, '/tmp/normalized.mp4')
+  const input = resolve('source.mp4')
+  const output = resolve('normalized.mp4')
+  const args = normalizeArguments(input, source, recipe, output)
   const graph = args[args.indexOf('-filter_complex') + 1]
   expect(graph).toContain('scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080')
   expect(graph).toContain(`fps=${NORMALIZE_FPS},format=${NORMALIZE_PIXEL_FORMAT}`)
@@ -55,11 +58,29 @@ it('fits heterogeneous video and supplies silence for mute or missing audio', ()
   ]))
 
   const quiet = { ...source, hasAudio: false }
-  const quietArgs = normalizeArguments('/media/source.mp4', quiet, normalizeRecipe(quiet, request), '/tmp/normalized.mp4')
+  const quietArgs = normalizeArguments(input, quiet, normalizeRecipe(quiet, request), output)
   expect(quietArgs[quietArgs.indexOf('-filter_complex') + 1]).toContain('anullsrc=r=48000:cl=stereo')
-  expect(() => normalizeArguments('https://example.com/input.mp4', source, recipe, '/tmp/normalized.mp4')).toThrow()
-  expect(() => normalizeArguments('/media/source.mp4', source, recipe, 'https://example.com/output.mp4')).toThrow()
 })
+
+it('accepts Windows drive roots and rejects drive-relative paths and shares', () => {
+  for (const path of ['C:\\media\\clip.mp4', 'd:/cache']) {
+    expect(() => { assertLocalPath(path, 'Path', 'win32') }).not.toThrow()
+    expect(() => { assertLocalPath(path, 'Path', 'linux') }).toThrow()
+  }
+  for (const path of ['C:relative', '\\media', '/media', '\\\\?\\UNC\\host\\share']) {
+    expect(() => { assertLocalPath(path, 'Path', 'win32') }).toThrow()
+  }
+})
+
+it.each(['\\\\host\\share\\clip.mp4', '//host/share', 'https://host/clip', 'file://host/file', 'relative', '/bad\0path'])(
+  'rejects non-local or invalid input, output and cache paths %#', path => {
+    const recipe = normalizeRecipe(source, request)
+    expect(() => { assertLocalPath(path, 'Path', 'win32') }).toThrow()
+    expect(() => normalizeArguments(path, source, recipe, resolve('output.mp4'))).toThrow()
+    expect(() => normalizeArguments(resolve('input.mp4'), source, recipe, path)).toThrow()
+    expect(() => new NormalizedVideoFiles(path, recipe)).toThrow()
+  },
+)
 
 const outputProbe = {
   format: { duration: '2' },

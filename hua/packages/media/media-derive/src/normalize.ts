@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { z } from 'zod'
+import { assertLocalPath } from './local-path.ts'
 
 /** The version of the normalized-video recipe and its FFmpeg graph. */
 export const NORMALIZE_REV = '1'
@@ -57,12 +58,6 @@ const requestSchema = z.strictObject({
   audio: z.enum(['keep', 'mute']),
   size: z.strictObject({ width: positiveInteger, height: positiveInteger }),
 })
-
-function assertLocalPath(path: string, label: string): void {
-  if (!isAbsolute(path) || path.includes('\0') || /^[a-z][a-z\d+.-]*:/i.test(path)) {
-    throw new RangeError(`${label} must be an absolute local path`)
-  }
-}
 
 function evenSize(size: NormalizeRequest['size']): NormalizeRequest['size'] {
   if (size.width % 2 !== 0 || size.height % 2 !== 0) throw new RangeError('Normalized dimensions must be even')
