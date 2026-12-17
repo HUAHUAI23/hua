@@ -1,8 +1,8 @@
 /** The plugin records each top-level turn's file changes from real git snapshots and whole-file captures, and serves their comparisons. */
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { type SessionId, type Session } from '@deepseek-ai/dsh-session'
@@ -15,6 +15,21 @@ import { changes, endTurn, git, mutate, scratchDir, settle, startTurn, toolCall 
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 const cleanups: Array<() => Promise<unknown>> = []
+let repositoryTemplate: string
+let repositoryParent: string
+beforeAll(async () => {
+  repositoryParent = await mkdtemp(join(tmpdir(), 'dsh-workspace-changes-template-'))
+  repositoryTemplate = join(repositoryParent, 'repo')
+  await mkdir(repositoryTemplate)
+  git(repositoryTemplate, 'init', '-q', '-b', 'main')
+  await writeFile(join(repositoryTemplate, 'a.txt'), 'l1\nl2\nl3\n')
+  await writeFile(join(repositoryTemplate, 'b.txt'), 'x\n')
+  await writeFile(join(repositoryTemplate, 'same.txt'), 'same\n')
+  await writeFile(join(repositoryTemplate, '.gitignore'), '.env*\n')
+  git(repositoryTemplate, 'add', '-A')
+  git(repositoryTemplate, 'commit', '-q', '-m', 'init')
+})
+afterAll(async () => rm(repositoryParent, { recursive: true, force: true }))
 afterEach(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup()
   cleanups.length = 0
@@ -40,14 +55,9 @@ function looseObjects(cwd: string): number {
 }
 
 async function repository(): Promise<string> {
-  const cwd = await scratchDir('dsh-workspace-changes-repo-', cleanups)
-  git(cwd, 'init', '-q', '-b', 'main')
-  await writeFile(join(cwd, 'a.txt'), 'l1\nl2\nl3\n')
-  await writeFile(join(cwd, 'b.txt'), 'x\n')
-  await writeFile(join(cwd, 'same.txt'), 'same\n')
-  await writeFile(join(cwd, '.gitignore'), '.env*\n')
-  git(cwd, 'add', '-A')
-  git(cwd, 'commit', '-q', '-m', 'init')
+  const cwd = await mkdtemp(join(tmpdir(), 'dsh-workspace-changes-repo-'))
+  cleanups.push(() => rm(cwd, { recursive: true, force: true }))
+  await cp(repositoryTemplate, cwd, { recursive: true })
   return cwd
 }
 
@@ -140,23 +150,26 @@ describe('workspace-changes in a repository', () => {
     const [recorded] = changes(ctx, session)
     expect(recorded!.files.map(file => file.display)).toEqual(['.env', 'a.txt', 'b.txt', 'bin.dat', 'long.txt', 'moved.txt', 'new.txt'])
     const diff = (index: number) => ctx.workspaceChanges.diff(session.id, seq, index, signal)
-    expect(await diff(0)).toEqual({
+    const [env, a, b, binary, oversized, moved, added, missing] = await Promise.all([
+      diff(0), diff(1), diff(2), diff(3), diff(4), diff(5), diff(6), diff(7),
+    ])
+    expect(env).toEqual({
       kind: 'text', path: '.env', display: '.env', before: false, after: true, coarse: false,
       hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 2, lines: ['+A=1', '+B=2'] }],
     })
-    expect(await diff(1)).toEqual({
+    expect(a).toEqual({
       kind: 'text', path: 'a.txt', display: 'a.txt', before: true, after: true, coarse: false,
       hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' l1', '-l2', '+l2 model', ' l3'] }],
     })
-    expect(await diff(2)).toMatchObject({ kind: 'text', path: 'b.txt', before: true, after: false, hunks: [{ lines: ['-x'] }] })
-    expect(await diff(3)).toEqual({ kind: 'binary', path: 'bin.dat', display: 'bin.dat' })
+    expect(b).toMatchObject({ kind: 'text', path: 'b.txt', before: true, after: false, hunks: [{ lines: ['-x'] }] })
+    expect(binary).toEqual({ kind: 'binary', path: 'bin.dat', display: 'bin.dat' })
     // A snapshot blob beyond the byte cap keeps its git counts but serves no lines.
     expect(recorded!.files[4]).toMatchObject({ path: 'long.txt', added: 1, deleted: 0 })
-    expect(await diff(4)).toEqual({ kind: 'oversized', path: 'long.txt', display: 'long.txt' })
+    expect(oversized).toEqual({ kind: 'oversized', path: 'long.txt', display: 'long.txt' })
     // A rename compares the old path's turn-start content with the new path's turn-end content.
-    expect(await diff(5)).toEqual({ kind: 'text', path: 'moved.txt', display: 'moved.txt', before: true, after: true, coarse: false, hunks: [] })
-    expect(await diff(6)).toMatchObject({ kind: 'text', path: 'new.txt', before: false, after: true, hunks: [{ lines: ['+n1'] }] })
-    expect(await diff(7)).toBeUndefined()
+    expect(moved).toEqual({ kind: 'text', path: 'moved.txt', display: 'moved.txt', before: true, after: true, coarse: false, hunks: [] })
+    expect(added).toMatchObject({ kind: 'text', path: 'new.txt', before: false, after: true, hunks: [{ lines: ['+n1'] }] })
+    expect(missing).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(session.id, seq + 1, 0, signal)).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(brandString<SessionId>('elsewhere'), seq, 0, signal)).toBeUndefined()
     // A caller's abort fails the read while the Session lives; disposal under a running read answers undefined.
@@ -229,7 +242,7 @@ describe('workspace-changes in a repository', () => {
     expect(await ctx.workspaceChanges.diff(session.id, announcedSeq(session), 2, signal)).toMatchObject({ kind: 'text', before: false, after: true, hunks: [{ lines: ['+one', '+two', '+three'] }] })
   })
 
-  it('records inside the turn when the agent stops, and again after turn/end only when tools settled later', async () => {
+  it('records the turn when the agent stops before turn/end', async () => {
     const cwd = await repository()
     const { ctx } = await boot()
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('stopping'), meta: { cwd } })
@@ -248,25 +261,35 @@ describe('workspace-changes in a repository', () => {
     expect(changes(ctx, session)).toHaveLength(1)
     expect(session.snapshotEvents().find(event => event.type === 'turn/end')!.seq).toBeGreaterThan(inTurn!.seq)
 
-    startTurn(session, 2)
+  })
+
+  it('records again after turn/end when a tool settles after the stop record', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('late-tool'), meta: { cwd } })
+    startTurn(session, 1)
     await settle(ctx, session)
     await writeFile(join(cwd, 'two.txt'), '2\n')
-    toolCall(session, 2, 'bash', { command: 'x' })
-    await ctx.serial('agent/turn-stopping', { agent, turn: 2, signal })
+    toolCall(session, 1, 'bash', { command: 'x' })
+    await ctx.serial('agent/turn-stopping', { agent: { session } as never, turn: 1, signal })
     await rm(join(cwd, 'two.txt'))
-    toolCall(session, 2, 'bash', { command: 'steered' })
-    endTurn(session, 2)
+    toolCall(session, 1, 'bash', { command: 'steered' })
+    endTurn(session, 1)
     await settle(ctx, session)
-    const second = changes(ctx, session).filter(data => data.turn === 2)
-    expect(second.map(data => data.files.map(file => file.path))).toEqual([['two.txt'], []])
-    expect(second[1]).toMatchObject({ total: 0 })
+    expect(changes(ctx, session).map(data => data.files.map(file => file.path))).toEqual([['two.txt'], []])
+    expect(changes(ctx, session)[1]).toMatchObject({ total: 0 })
+  })
 
-    startTurn(session, 3)
+  it('does not record a read-only turn', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('read-only'), meta: { cwd } })
+    startTurn(session, 1)
     await settle(ctx, session)
-    toolCall(session, 3, 'read', { file_path: 'a.txt' })
-    endTurn(session, 3)
+    toolCall(session, 1, 'read', { file_path: 'a.txt' })
+    endTurn(session, 1)
     await settle(ctx, session)
-    expect(changes(ctx, session).filter(data => data.turn === 3)).toEqual([])
+    expect(changes(ctx, session)).toEqual([])
   })
 
   it('keeps an interrupted turn’s record when the next turn starts before it settles', async () => {
