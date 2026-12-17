@@ -21,7 +21,11 @@ const target = ctx.storyAssets.resolveRef(scope, image.refKey)
 
 `manifest(scope, { type, includeImages, maxTokens })` 按创建顺序列出资产、状态和图片，格式说明由 `ASSET_MANIFEST_FORMAT` 提供。按 UTF-8 字节数保守估算 token，默认预算 4096，计入换行和缩进。放不下的说明省略，放不下完整引用行的键和后续条目不进入正文和索引。`resolveRef` 仍可查找作用域内未列出的有效键。
 
-Host 提交写事务后发布 `hua/story-assets/changed`。订阅方按 `scope`、`assetId` 重读资产（`upsert`，含变体和图片编辑）或移除资产（`delete`）。回滚与重复绑定同一图片且主图不变时不通知。预留的 `hua/project/canvas-moved` 监听接收 `{ canvasId, from, to }`，对新旧作用域各发一次 `scope` 刷新通知。项目资产的归属和冲突策略另行交付，当前不搬迁数据行。
+## 资产变更事件
+
+Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `StoryAssetsChange` 的 `kind` 和 `scope` 处理变更。`upsert` 表示按 `assetId` 重读资产（含变体和图片编辑），`delete` 表示按 `assetId` 移除资产，`scope` 表示画布 `canvasId` 的作用域发生变化，需刷新该作用域的资产列表。回滚与重复绑定同一图片且主图不变时不通知。
+
+`hua/project/canvas-moved` 的监听器接收 `CanvasScopeMove`，其中 `canvasId` 标识画布，`from` 和 `to` 分别是移动前后的资产作用域。仅当作用域不同时，监听器才对新旧作用域各发一次 `scope` 刷新通知。当前不搬迁数据行。
 
 ## Desktop Remote
 
