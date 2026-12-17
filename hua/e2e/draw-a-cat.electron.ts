@@ -2,10 +2,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test, type Locator } from 'playwright/test'
-import { catServer, draw, orange, redraw } from './cat-script.ts'
+import { catServer, draw, orange, place, redraw } from './cat-script.ts'
 import { withApp } from './fixtures.ts'
 
-test.describe('「画一只猫」演示脚本（第 1–6 步）', () => {
+test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
   test('第 1–2 步：配置 mock BYOK 后新建画布，主区画布与右侧对话并排展示', async () => {
     await withApp(async ({ openCanvas, home, page }) => {
       const profilePatch = await readFile(join(home, 'providers.yml'), 'utf8')
@@ -90,6 +90,95 @@ test.describe('「画一只猫」演示脚本（第 1–6 步）', () => {
       expect(requests).toMatchObject([{ prompt: '画一只猫' }])
       await page.screenshot({ path: test.info().outputPath('manual.png') })
     })
+  })
+
+  test('第 7 步：生成任务进行中关闭应用并重启，任务对账完成、图片回写节点且唤醒 Agent 会话', async () => {
+    const polling = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    await withApp(async ({ openCanvas, reopenCanvas, chat, restart, page, home, requests }) => {
+      try {
+        await openCanvas()
+        const node = page.locator('.react-flow__node-image_generation')
+        const approve = page.getByRole('button', { name: /Allow once|允许一次/ })
+        await chat(draw)
+        await expect(node.locator('[data-author="agent"]')).toBeVisible()
+        await approve.click()
+        await polling.promise
+        await expect(node.locator('[data-run-status="running"]').first()).toBeVisible()
+        await expect(page.getByText('橘猫已生成', { exact: true })).toHaveCount(0)
+
+        const beforeDb = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+        try {
+          const pending = beforeDb.prepare('SELECT status FROM gen_tasks').all()
+          expect(pending).toEqual([{ status: 'running' }])
+        } finally {
+          beforeDb.close()
+        }
+
+        const page2 = await restart()
+        gate.resolve()
+        await reopenCanvas()
+
+        const recoveredNode = page2.locator('.react-flow__node-image_generation')
+        await completed(recoveredNode, home, 'agent', 1)
+        await expect(page2.getByText('橘猫已生成', { exact: true })).toBeVisible()
+        expect(requests).toMatchObject([{ prompt: orange }])
+
+        const afterDb = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+        try {
+          const deliveries = afterDb.prepare('SELECT state FROM gen_task_deliveries').all()
+          expect(deliveries).toEqual([{ state: 'delivered' }])
+        } finally {
+          afterDb.close()
+        }
+
+        await page2.screenshot({ path: test.info().outputPath('restart-recovered.png') })
+      } finally {
+        polling.resolve()
+        gate.resolve()
+      }
+    }, {
+      llm: catServer,
+      asyncImage: true,
+      beforePoll: async () => {
+        polling.resolve()
+        await gate.promise
+      },
+    })
+  })
+
+  test('第 8 步（撤销部分）：人与 Agent 撤销互不干扰，撤销 Agent 添加的节点后节点消失', async () => {
+    await withApp(async ({ openCanvas, chat, page }) => {
+      await openCanvas()
+      const nodes = page.locator('.react-flow__node-image_generation')
+      await chat(place)
+      await expect(nodes).toHaveCount(1)
+      await expect(nodes.locator('[data-author="agent"]')).toBeVisible()
+      await expect(page.getByText('已添加生图节点', { exact: true })).toBeVisible()
+
+      // 人手新建一个生图节点并撤销：只移除人手节点，不影响 Agent 节点。
+      await page.getByRole('button', { name: /New node|新建节点/ }).click()
+      await page.getByRole('menuitem', { name: /Generate image|生成图片/ }).click()
+      await expect(nodes).toHaveCount(2)
+      await page.getByRole('button', { name: /Undo creation|撤销新建/ }).click()
+      await expect(nodes).toHaveCount(1)
+      await expect(nodes.locator('[data-author="agent"]')).toBeVisible()
+
+      // 展开工具过程并撤销 Agent 添加的节点。
+      const turnToggle = page.locator('button[data-turn-process][aria-expanded="false"]').first()
+      if (await turnToggle.count()) await turnToggle.click()
+      const agentCard = page.locator('section[data-call-id]').first()
+      const stepActivity = page.locator('[data-step-process]').filter({ has: agentCard }).locator('button[data-process-activity]')
+      if (await stepActivity.count()) await stepActivity.click()
+      const undoButton = agentCard.getByRole('button', { name: /^(Undo|撤销)$/ })
+      await expect(undoButton).toBeEnabled()
+      await undoButton.click()
+
+      await expect(nodes).toHaveCount(0)
+      await expect(agentCard.getByRole('status')).toContainText(/Already undone|已撤销/)
+      await expect(undoButton).toBeDisabled()
+      await page.screenshot({ path: test.info().outputPath('agent-undo.png') })
+    }, { llm: catServer })
   })
 })
 
