@@ -31,7 +31,7 @@ class BranchAffinity(unittest.TestCase):
         controller.jobs.return_value = self.tasks
         controller.slots.return_value = {"E5": "E5-test", "E6": "E6-test"}
         controller.gh.side_effect = github
-        controller.idle.side_effect = lambda slot: slot != "E6" or not self.busy
+        controller.idle.side_effect = lambda slot, alert: slot != "E6" or not self.busy
         controller.paused.return_value = False
 
     def test_ready_after_unblock_waits_for_branch_owner(self):

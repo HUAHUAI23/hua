@@ -19,6 +19,9 @@
       "path": "../ui-layout"
     },
     {
+      "path": "../ui-media"
+    },
+    {
       "path": "../../canvas/canvas-yjs"
     },
     {
@@ -29,6 +32,12 @@
     },
     {
       "path": "../../../../packages/client/ui-slots"
+    },
+    {
+      "path": "../../../../packages/client/ui-conversation/tsconfig.client.json"
+    },
+    {
+      "path": "../../../../packages/client/ui-input-trigger"
     },
     {
       "path": "../../../../packages/client/locale/tsconfig.client.json"

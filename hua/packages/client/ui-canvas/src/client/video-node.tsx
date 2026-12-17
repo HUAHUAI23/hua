@@ -63,6 +63,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   t,
   runtime,
   hasAttributionBadge,
+  onOpenMedia,
 }: CanvasNodeUiProps) {
   const [posterFailed, setPosterFailed] = useState(false)
   const data = node.data.nodeType === 'video_generation' ? node.data : null
@@ -85,6 +86,28 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const isAgent = node.createdBy === 'agent'
   const versionCount = data.mediaView.versions.length
 
+  const posterContent = posterUrl && !posterFailed ? (
+    <img
+      className={css.videoPoster}
+      src={posterUrl}
+      alt={data.title}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={() => { setPosterFailed(true) }}
+    />
+  ) : (
+    <div className={css.videoPlaceholder} data-testid="video-poster-placeholder">
+      <span>
+        {posterFailed
+          ? t('videoPosterUnavailable')
+          : isError
+            ? t('videoFailed')
+            : t('videoEmpty')}
+      </span>
+    </div>
+  )
+
   return (
     <article
       className={`${css.card} ${css.videoCard}`}
@@ -103,27 +126,30 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
       </header>
 
       <div className={css.videoPosterFrame}>
-        {posterUrl && !posterFailed ? (
-          <img
-            className={css.videoPoster}
-            src={posterUrl}
-            alt={data.title}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={() => { setPosterFailed(true) }}
-          />
-        ) : (
-          <div className={css.videoPlaceholder} data-testid="video-poster-placeholder">
-            <span>
-              {posterFailed
-                ? t('videoPosterUnavailable')
-                : isError
-                  ? t('videoFailed')
-                  : t('videoEmpty')}
-            </span>
-          </div>
-        )}
+        {onOpenMedia && mediaId ? (
+          <button
+            type="button"
+            className={css.thumbButton}
+            aria-haspopup="dialog"
+            aria-label={data.title}
+            onClick={event => {
+              event.stopPropagation()
+              onOpenMedia({
+                items: [{
+                  mediaId,
+                  kind: 'video',
+                  title: data.title,
+                  ...(posterUrl && !posterFailed ? { posterSrc: posterUrl } : {}),
+                  ...(runtime?.durationMs !== undefined ? { durationMs: runtime.durationMs } : {}),
+                }],
+                index: 0,
+                source: 'canvas',
+              })
+            }}
+          >
+            {posterContent}
+          </button>
+        ) : posterContent}
         {durationLabel && (
           <span className={css.durationBadge} data-testid="video-duration-badge">
             {durationLabel}

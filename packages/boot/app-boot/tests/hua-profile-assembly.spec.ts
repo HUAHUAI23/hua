@@ -23,6 +23,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-db', '@hua/db'],
     ['hua-ffmpeg', '@hua/ffmpeg'],
     ['hua-media-store', '@hua/media-store'],
+    ['hua-story-assets', '@hua/story-assets'],
     ['hua-hello', '@hua/hello'],
     ['hua-account-typert', '@hua/account/typert'],
     ['hua-account-platform', '@hua/account-platform'],
@@ -34,6 +35,8 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-layout', '@hua/ui-layout'],
     ['hua-ui-canvas', '@hua/ui-canvas'],
     ['hua-ui-cards', '@hua/ui-cards'],
+    ['hua-ui-media', '@hua/ui-media'],
+    ['hua-ui-assets', '@hua/ui-assets'],
     ['hua-ui-brand', '@hua/ui-brand'],
     ['hua-prompt-presets', '@hua/prompt-presets'],
     ['hua-agent-kit', '@hua/agent-kit'],
@@ -50,6 +53,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-gen-tasks', '@hua/gen-tasks'],
     ['hua-agent-wake', '@hua/agent-wake'],
     ['hua-tool-generate', '@hua/tool-generate'],
+    ['hua-tool-assets', '@hua/tool-assets'],
   ])
 
   const context = new Context()

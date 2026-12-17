@@ -1,8 +1,16 @@
 /** 独立的内存文档服务，供 Host 消费方和契约测试使用。 */
+import type { Logger } from '@deepseek-ai/cordis'
+import { notify } from './notify.ts'
 import {
   DocumentError, newDocumentId, newDocumentVersionId, type BasisRef, type DocumentAuthor, type DocumentId,
   type Documents, type DocumentVersion, type DocumentView, type ReadDocumentOptions,
 } from './contract.ts'
+
+/** Optional callback invoked after each fake document version is committed. */
+export interface FakeDocumentsOptions {
+  readonly logger?: Logger
+  readonly emit?: (version: DocumentVersion) => void
+}
 
 interface Entry {
   view: DocumentView
@@ -40,7 +48,7 @@ function readRange(content: string, range: ReadDocumentOptions['range']): string
 }
 
 /** @returns 可用 ctx.provide('documents', ...) 注入的空服务，每次调用独立保存历史。 */
-export function createFakeDocuments(): Documents {
+export function createFakeDocuments(options: FakeDocumentsOptions = {}): Documents {
   const entries = new Map<DocumentId, Entry>()
 
   function lookup(id: DocumentId): Entry {
@@ -65,6 +73,7 @@ export function createFakeDocuments(): Documents {
         id, scope: structuredClone(scope), kind, title, currentVersion: 1, createdAt: first.createdAt, updatedAt: first.createdAt,
       }
       entries.set(id, { view, versions: [first] })
+      notify(first, options.emit, options.logger)
       return structuredClone(view)
     },
     list(scope, filter) {
@@ -79,10 +88,12 @@ export function createFakeDocuments(): Documents {
       const source = versionAt(entry, version)
       return structuredClone({ ...source, document: entry.view, content: readRange(source.content, range) })
     },
-    save(id, content, options) {
-      const entry = forWrite(id, options.expectedVersion)
-      const { author, basisRefs = versionAt(entry).basisRefs } = options
-      return append(entry, author, content, basisRefs)
+    save(id, content, writeOptions) {
+      const entry = forWrite(id, writeOptions.expectedVersion)
+      const { author, basisRefs = versionAt(entry).basisRefs } = writeOptions
+      const result = append(entry, author, content, basisRefs)
+      notify(result, options.emit, options.logger)
+      return result
     },
     history(id) {
       const versions = lookup(id).versions
@@ -91,7 +102,9 @@ export function createFakeDocuments(): Documents {
     restoreVersion(id, version, { expectedVersion, author }) {
       const entry = forWrite(id, expectedVersion)
       const source = versionAt(entry, version)
-      return append(entry, author, source.content, source.basisRefs)
+      const result = append(entry, author, source.content, source.basisRefs)
+      notify(result, options.emit, options.logger)
+      return result
     },
     staleness(id) {
       const changes = versionAt(lookup(id)).basisRefs.flatMap(ref => {

@@ -1,0 +1,137 @@
+import { openTestDatabase, type SqliteSession } from '@hua/db'
+import { newCanvasId, newMediaObjectId, newProjectId, type MediaObjectId } from '@hua/ids'
+import { MediaError, type MediaOwnerRef, type MediaStore } from '@hua/media-store'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { createStoryAssets } from '../src/store.ts'
+import { STORY_ASSET_MIGRATIONS } from '../src/migrations.ts'
+import type { AssetScope } from '../src/contract.ts'
+import { storyAssetsContract } from './contract.ts'
+
+interface Fixture {
+  readonly assets: ReturnType<typeof createStoryAssets>
+  readonly canvas: Extract<AssetScope, { kind: 'canvas' }>
+  readonly project: Extract<AssetScope, { kind: 'project' }>
+  readonly images: readonly [MediaObjectId, MediaObjectId, MediaObjectId]
+  readonly voice: MediaObjectId
+  readonly database: ReturnType<typeof openTestDatabase>['database']
+  failNextRef(): void
+}
+
+const fixture = (): Fixture => {
+  const opened = openTestDatabase()
+  onTestFinished(opened.cleanup)
+  const { database } = opened
+  database.registerMigrations('story_assets', STORY_ASSET_MIGRATIONS)
+  for (const [table, entityType] of [
+    ['story_assets', 'story_asset'], ['story_asset_variants', 'story_asset_variant'],
+    ['story_asset_images', 'story_asset_image'],
+  ] as const) database.registerBackupTable({ table, entityType })
+  database.transaction(session => {
+    session.exec(`
+      CREATE TABLE test_media_refs(media_id TEXT NOT NULL, owner_kind TEXT NOT NULL, owner_id TEXT NOT NULL,
+        role TEXT NOT NULL, PRIMARY KEY(media_id, owner_kind, owner_id, role)) STRICT;
+    `)
+  })
+  let rejectRef = false
+  const media = {
+    registerOwnerKind: () => () => undefined,
+    ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession) {
+      if (!session) throw new Error('Expected the story asset transaction')
+      session.run('INSERT INTO test_media_refs VALUES(?,?,?,?)', [id, owner.kind, owner.id, owner.role])
+      if (rejectRef) {
+        rejectRef = false
+        throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
+      }
+    },
+    unref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession) {
+      if (!session) throw new Error('Expected the story asset transaction')
+      session.run('DELETE FROM test_media_refs WHERE media_id=? AND owner_kind=? AND owner_id=? AND role=?',
+        [id, owner.kind, owner.id, owner.role])
+    },
+  } as Pick<MediaStore, 'registerOwnerKind' | 'ref' | 'unref'> as MediaStore
+  return {
+    assets: createStoryAssets(database, media),
+    canvas: { kind: 'canvas', id: newCanvasId() },
+    project: { kind: 'project', id: newProjectId() },
+    images: [newMediaObjectId(), newMediaObjectId(), newMediaObjectId()],
+    voice: newMediaObjectId(),
+    database,
+    failNextRef: () => { rejectRef = true },
+  }
+}
+
+describe('persistent storyAssets service', () => { storyAssetsContract(fixture) })
+
+it('soft-deletes an asset and its children while preserving the allocated keys', () => {
+  const { assets, canvas, images: [media], database } = fixture()
+  const asset = assets.upsert(canvas, { type: 'character', name: 'Li', variants: [{ stateKey: 'wet', title: '淋湿' }] }, { author: 'person' })
+  const wet = assets.get(asset.id).variants.find(item => item.stateKey === 'wet')
+  if (!wet) throw new Error('Missing wet variant')
+  const image = assets.addImage(wet.id, media)
+  assets.delete(asset.id)
+  expect(assets.list(canvas)).toEqual([])
+  expect(assets.resolveRef(canvas, asset.refKey)).toBeUndefined()
+  expect(assets.resolveRef(canvas, image.refKey)).toBeUndefined()
+  expect(database.read(session => session.get('SELECT deleted_at FROM story_assets WHERE id=?', [asset.id])?.deleted_at)).toBeTypeOf('number')
+  expect(database.read(session => session.all('SELECT * FROM test_media_refs'))).toEqual([])
+  const replacement = assets.upsert(canvas, { type: 'character', name: 'Li' }, { author: 'person' })
+  expect(replacement.refKey).not.toBe(asset.refKey)
+})
+
+it('soft-deletes variant images and blocks deletion while another state inherits them', () => {
+  const { assets, canvas, images: [media], database } = fixture()
+  const asset = assets.upsert(canvas, {
+    type: 'character', name: 'Li', variants: [{ stateKey: 'wet', title: '雨天' }],
+  }, { author: 'person' })
+  const wet = assets.get(asset.id).variants.find(item => item.stateKey === 'wet')
+  if (!wet) throw new Error('Missing wet variant')
+  assets.upsert(canvas, {
+    type: 'character', name: 'Li', variants: [{ stateKey: 'heavy-rain', title: '暴雨', inheritsFromVariantId: wet.id }],
+  }, { author: 'person' })
+  const image = assets.addImage(wet.id, media)
+  expect(() => { assets.deleteVariant(wet.id) }).toThrow(expect.objectContaining({ code: 'HUA_ASSET_CONFLICT' }))
+  const child = assets.get(asset.id).variants.find(item => item.stateKey === 'heavy-rain')
+  if (!child) throw new Error('Missing child variant')
+  assets.deleteVariant(child.id)
+  assets.deleteVariant(wet.id)
+  expect(assets.resolveRef(canvas, image.refKey)).toBeUndefined()
+  expect(database.read(session => session.get('SELECT deleted_at FROM story_asset_images WHERE id=?', [image.id])?.deleted_at)).toBeTypeOf('number')
+  expect(database.read(session => session.all('SELECT * FROM test_media_refs'))).toEqual([])
+})
+
+it('rolls back media references and image rows when media reference creation fails', () => {
+  const setup = fixture()
+  const { assets, canvas, images: [media], database } = setup
+  const asset = assets.upsert(canvas, { type: 'character', name: 'Li' }, { author: 'person' })
+  setup.failNextRef()
+  expect(() => assets.addImage(asset.defaultVariantId, media)).toThrow(
+    expect.objectContaining({ code: 'HUA_ASSET_MEDIA_INVALID' }),
+  )
+  expect(database.read(session => session.all('SELECT id FROM story_asset_images'))).toEqual([])
+  expect(database.read(session => session.all('SELECT * FROM test_media_refs'))).toEqual([])
+})
+
+it('keeps voice media references atomic across replacement, clearing, deletion and failure', () => {
+  const setup = fixture()
+  const { assets, canvas, voice, images: [replacement], database } = setup
+  const asset = assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' })
+  const refs = () => database.read(session => session.all(
+    'SELECT media_id, owner_kind, owner_id, role FROM test_media_refs ORDER BY media_id',
+  ))
+  expect(refs()).toEqual([{ media_id: voice, owner_kind: 'story_asset_voice', owner_id: asset.id, role: 'voice' }])
+
+  assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: replacement }, { author: 'person' })
+  expect(refs()).toEqual([{ media_id: replacement, owner_kind: 'story_asset_voice', owner_id: asset.id, role: 'voice' }])
+
+  setup.failNextRef()
+  expect(() => assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' }))
+    .toThrow(expect.objectContaining({ code: 'HUA_ASSET_MEDIA_INVALID' }))
+  expect(assets.get(asset.id).voiceMediaId).toBe(replacement)
+  expect(refs()).toEqual([{ media_id: replacement, owner_kind: 'story_asset_voice', owner_id: asset.id, role: 'voice' }])
+
+  assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: null }, { author: 'person' })
+  expect(refs()).toEqual([])
+  assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' })
+  assets.delete(asset.id)
+  expect(refs()).toEqual([])
+})

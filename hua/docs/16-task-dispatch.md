@@ -23,13 +23,26 @@
 
 `--yolo` 与 `--dangerously-skip-permissions` 让工程师不经确认执行命令；隔离靠槽位目录与 15 §2 的规则。
 
-**槽位**：一个槽位是一个工作目录 `~/pro/hua-mina/E<n>/hua`，带自己的签名密钥、git 身份、`engineer-env.sh E<n>` 环境与数据库权限（例如 E1 不拿管理员连接串）。**工程师 ID 跟着槽位走**（E1…E7 沿用 `.github/engineers.yml` 与 `allowed_signers`），提交与 PR 另写 `Agent: <池>`。一个槽位同时只跑一个任务；接手前确认旧进程已退出、工作树干净。
+**槽位**：一个槽位是一个工作目录 `~/pro/hua-mina/E<n>/hua`，带自己的签名密钥、git 身份、`engineer-env.sh E<n>` 环境与数据库权限（例如 E1 不拿管理员连接串）。**实现和修复的工程师 ID 跟着槽位走**（E1…E7 沿用 `.github/engineers.yml` 与 `allowed_signers`），提交与 PR 另写 `Agent: <池>`。一个槽位同时只跑一个任务；接手前确认旧进程已退出、工作树干净。
 
 **并发**：每个池同时运行的任务数，配置在 `~/pro/hua-mina/.hua-dispatch/pools.conf`（不进仓库），派活脚本每轮重新读取，改完即生效。产品负责人随时可以让 B0 调整。当前：codex 2、aiproxy 3、agy 2（共 7，需要槽位 E1–E7）。槽位不够时脚本按 15 §1 新建槽位。
 
 **分支归属**：PR 的后续提交（修复审查意见、rebase）一律在拥有该分支的槽位中进行（分支前缀 `e1/` → 槽位 E1），不论派给哪个池；commit-check 要求作者、Engineer trailer、签名人与分支角色一致。续做（含 B0 解除阻塞后重新就绪）按 Issue 最新评论中与任务 ID 匹配的分支派发，评论无记录时查正文。所属槽位忙时，续做和修复任务排队等待。无法识别分支前缀时，调度器暂停任务并通知 B0。
 
-**交叉审查**：审查人必须来自另一个池和另一个槽位；review-gate 只要求「非作者」，跨池由派活脚本保证。
+**交叉审查**：派活脚本为新任务按已登记的 E 槽位顺序轮转审查人 ID，跳过作者。上次分配的 ID 保存在 `~/pro/hua-mina/.hua-dispatch/last-reviewer.json`，跨轮次和重启继续轮转。审查使用与作者不同的池。PR 的 `Reviewed-by` 决定审查评论署名，同一 ID 可以并行审查多个 PR。
+
+**审查目录**：先为续做和修复保留所属槽位。审查只使用空闲的 E 槽位，优先选择作者以外的槽位。没有空闲 E 槽位时排队等待。P1–P3、P5 尚无强制写保护，暂停用于审查。P4 供调度器使用。重试时优先在原槽位续接，换槽位时开新会话。
+
+**分级审查**（2026-12-17 产品负责人决定）：B0 拆任务时按风险打 `review/self` 或 `review/cross` 标签，没有标签按 `review/cross` 处理。
+
+| 等级 | 适用 | 流程 |
+|---|---|---|
+| `review/self` | 只改文档或测试、小的界面改动、强度 low 或 medium，且不碰共享契约、核心层、数据库或存储、`.github`，不跨模块 | 作者会话在开 PR 前自审并在 PR 写自审结论，CI 通过后自动合并，不派审查会话 |
+| `review/cross` | 共享契约、核心层、数据库或存储、跨模块、强度 high 或 xhigh、main 修复，以及需要 B0 批准方向的改动 | 照常派另一个池的审查会话 |
+
+自审的 PR 实际改到高风险路径时（review-gate 判定需要 B0 的路径或数据库迁移），自动升级为交叉审查。B0 巡检时抽查已合并的自审 PR，发现问题开修复任务并把同类任务改为 `review/cross`。
+
+**临时目录**：工程师会话为验证创建的临时目录（`~/pro/hua-mina/` 下自建的目录、`/tmp/hua-*` 等）在验证结束、会话退出前删除；槽位 E1–E7 与只读克隆 P1–P5 不属于临时目录。B0 巡检时清理超过 6 小时且无进程占用的遗留临时目录。
 
 ## 3. 任务 Issue
 
@@ -63,12 +76,12 @@ agy 2
 
 
 1. 读 `pools.conf`；对每个有空位、未暂停的池，取优先级最高的就绪 Issue（按里程碑、关键路径、`pool/` 标签），分配空闲槽位，在 `hua-dispatch` 中新开窗口 `#<N>-<池>` 启动任务提示词（[14 §8](14-onboarding-prompts.md#8-派活模式的提示词)），输出同时写入 `~/pro/hua-mina/.hua-logs/tasks/`。
-2. PR 开出后，派另一个池开审查会话；审查要求修改，派原池开修复会话。合并沿用 `hua/scripts/auto-merge.sh`。检测到 `ci-build` 后，等待本轮分片测试结束且 `ci` 汇总成功再合并。
+2. PR 开出后，派另一个池开审查会话；审查要求修改，派原池开修复会话。重试时以最近一次有效退回后是否有新提交判断修复是否已推送。`hua/scripts/auto-merge.sh` 每轮最多合并一个 PR，签名与审查门禁通过后，落后于当前 main 的分支即使旧 CI 失败也先自动变基，遇到冲突或自动更新失败时，同一提交只给分支所属槽位派一次低强度变基，推送后由原审查人低强度确认变基结果。变基超时后先重查远端提交，确认未更新才提醒作者，结果未知时暂停合并并在下一轮重查。只有文件树与已审查版本合入 main 的结果一致才保留批准，新提交仍须通过签名检查、审查门禁和本轮分片测试的 `ci` 汇总。
 3. 记录每个任务的开始与结束时间、尝试次数、token 用量（codex `--json` 与 agy `stream-json` 输出中都有），写入日志。
 4. 运行 `hua/scripts/b0-pending.sh`，B0 待办照旧追加到 `b0-alerts.log`。
-5. 按 UTC 每天更新一次置顶的[进度总表](https://github.com/HUAHUAI23/hua/issues/116)并执行 `hua/scripts/sync-plan.py`。同步保留手工排期，首次用里程碑起止日期填充。手动预览总表用 `hua/scripts/progress-report.sh --preview`。
+5. 每小时更新计划表简介和 README，运行 `hua/scripts/progress-report.sh --project --preview` 可预览。总览与日报共用 GitHub 统计、各池并发配置和 B0 维护的 [整体进度、里程碑名称及预计完成时间](plan-overview.json)。北京时间每天 09:00 起首次维护时发布项目状态，失败后下轮重试，当天已有更新则跳过。B0 在同一配置中维护 `status`（`ON_TRACK`、`AT_RISK` 或 `OFF_TRACK`）。风险列出带 `blocked` 的打开 Issue，预览用 `hua/scripts/progress-report.sh --status --preview`。按 UTC 每天更新一次置顶的[进度总表](https://github.com/HUAHUAI23/hua/issues/116)并执行 `hua/scripts/sync-plan.py`。同步保留手工排期，首次用里程碑起止日期填充。手动预览总表用 `hua/scripts/progress-report.sh --preview`。
 
-优先级按 M0–M5、关键路径（`critical-path`、`critical` 或 `关键路径`）、指定池优先于 any、Issue 编号升序排列。`Depends on #N` 可指 PR 或由合并 PR 关闭的 Issue，多个编号用逗号分隔。实现和修复由同一槽位处理，审查用另一个槽位和池，优先 agy。仅接管脚本已派发的任务。任务从 `ready` 转为 `in-progress`，有可审查 PR 且在 Issue 回报了 PR 编号或链接后转为 `in-review`，退回改为 `in-progress`。合并后移除状态标签。处理完阻塞后 B0 移除 `blocked` 与 `b0` 并重新加 `ready`。
+优先级按 M0–M5、关键路径（`critical-path`、`critical` 或 `关键路径`）、指定池优先于 any、Issue 编号升序排列。`Depends on #N` 可指 PR 或由合并 PR 关闭的 Issue，多个编号用逗号分隔。实现和修复由同一槽位处理，审查按 §2 分配空闲目录，优先使用 agy 池。仅接管脚本已派发的任务。任务从 `ready` 转为 `in-progress`，有可审查 PR 且在 Issue 回报了 PR 编号或链接后转为 `in-review`，退回改为 `in-progress`。合并后移除状态标签。处理完阻塞后 B0 移除 `blocked` 与 `b0` 并重新加 `ready`。
 
 **会话停下时**：
 
@@ -94,13 +107,18 @@ agy 2
 - **计划表**：[GitHub Projects 时间线](https://github.com/users/HUAHUAI23/projects/1/views/4)，按里程碑分组，卡片显示状态、池、估时与计划日期。
 - **里程碑**：GitHub Milestones M1–M5，带截止日期与完成百分比。
 - **进度总表**：置顶 Issue，中文，每天更新：各里程碑完成率与预计完成日、当天合并、卡住与待拍板事项、各池 token 消耗与最费的任务。
-- **看工作过程**：`tmux attach -t hua-dispatch`，`Ctrl-b w` 选窗口，`Ctrl-b d` 离开。要插手：在该窗口 `Ctrl-c`（脚本记为人工停止，不自动重试），再在槽位目录用 `codex resume <会话 ID>` / `cxp aiproxy resume <会话 ID>` / `agy --conversation <ID>` 进入交互会话（会话 ID 写在任务日志开头）；说完后让它继续，PR 开出后脚本照常接管。
+- **查槽位占用**：调度器跳过运行中和人工接管的槽位。其余目录（含子目录）有进程占用时暂停分配，进程运行超过 6 小时后向 `~/pro/hua-mina/.hua-logs/b0-alerts.log` 写入槽位、PID 和运行时长。同一槽位、PID 和启动时间只提醒一次。请 B0 核实进程用途，调度器不会终止该进程。
+- **看工作过程**：`tmux attach -t hua-dispatch`，`Ctrl-b w` 选窗口，`Ctrl-b d` 离开。要插手：在该窗口 `Ctrl-c`（脚本记为人工停止，不自动重试），再在 `hua/scripts/dispatch.sh status` 所示的实际运行目录（审查时按 PR 署名查找目录可能有误）用 `codex resume <会话 ID>` / `cxp aiproxy resume <会话 ID>` / `agy --conversation <ID>` 进入交互会话（会话 ID 写在任务日志开头）；说完后让它继续，PR 开出后脚本照常接管。
 
 ## 6. B0 的工作方式
 
 B0 保持每 30 分钟一次巡检（[13 §1.3](13-team-and-handover.md#13-b0-如何工作)）：方向性 PR、`b0` 与 `blocked` Issue、补足就绪队列、按产品负责人要求改 `pools.conf`、更新 STATUS。B0 不写实现代码、不合并 PR。
 
 常用命令：`hua/scripts/dispatch.sh status`（各池并发、运行中任务、暂停的池、卡住的任务），`dispatch.sh pause|resume [池]`，启动：`tmux new-session -d -s hua-dispatch 'hua/scripts/dispatch.sh run 2>&1 | tee -a ~/pro/hua-mina/.hua-logs/dispatch.log'`。
+
+首次部署自更新功能时，B0 需在 P4 管理克隆（`~/pro/hua-mina/P4/hua`）快进到最新 main 并手动重启一次控制器。此后每轮派发前，控制器执行 `git fetch origin main`。如果新增提交涉及 `hua/scripts/dispatch/`（含 `report.py` 和 `prompts/`）、`hua/scripts/auto-merge.sh` 或 `hua/scripts/b0-pending.sh`，且 P4 在 main 上、工作树干净，就用 `git merge --ff-only` 快进到本轮获取的版本，再用 `os.execv` 保留原启动参数重启自身。运行中的 worker 继续执行，控制器从文件恢复任务状态。仅有其他文件变更时不更新检出。
+
+P4 不在 main、存在本地改动（含未跟踪文件）或更新失败时，控制器在 `~{{CONNSTR_offyvfnt}}.log` 提醒 B0，继续本轮调度并在下一轮复查。B0 可查看 `dispatch.log` 和 P4 的 `git status`，处理本地改动、分支分叉或网络故障。
 
 全局暂停与单池暂停独立生效。运行 `resume <池>` 同时清除该池的启动失败或冷却记录。运行 `pause` 只停止新派发，仍监视进程、处理合并和 B0 待办。日志目录应预先用 `mkdir -p ~/pro/hua-mina/.hua-logs` 创建。
 

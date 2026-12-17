@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, validateDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
+import { loadDesktopPackageEnvironment, localUnsignedPackageEnvironment, validateDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
 import { resolveWindowsPackageSettings } from '../scripts/windows-package-settings.mjs'
 
 const WINDOWS = { platform: 'win32', arch: 'x64' } as const
@@ -111,7 +111,7 @@ describe('Desktop local packaging configuration', () => {
       DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'Release identity', CSC_LINK: 'missing.p12',
       APPLE_API_KEY: 'missing.p8', DOWNLOAD_PROD_COS_SECRET_KEY: 'unused-secret',
     }
-    const local = localMacOSPackageEnvironment(parent)
+    const local = localUnsignedPackageEnvironment(parent)
     expect(local).toEqual({
       PATH: parent.PATH, HTTPS_PROXY: parent.HTTPS_PROXY, DSH_DESKTOP_NPM_REGISTRY: parent.DSH_DESKTOP_NPM_REGISTRY,
       DSH_DESKTOP_APP_ID: 'com.deepseek.harness', DSH_DESKTOP_UNSIGNED: '1',
@@ -256,8 +256,23 @@ describe('Desktop local packaging configuration', () => {
     }).not.toThrow()
   })
 
+  it('packages unsigned Windows CI without a release file, policy or inherited signing credentials', async () => {
+    await withDirectory(async (directory) => {
+      const parent = { HUA_ROLE: 'CI', DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'unused', ...RELEASE }
+      const local = loadDesktopPackageEnvironment('win32', parent, directory, { unsigned: true })
+      expect(local).toMatchObject({ HUA_ROLE: 'CI', DSH_DESKTOP_UNSIGNED: '1' })
+      expect(local).not.toHaveProperty('DSH_DESKTOP_WINDOWS_TOKEN_PIN')
+      expect(local).not.toHaveProperty('DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN')
+      expect(() => { validateDesktopPackageEnvironment(local, WINDOWS, { unsigned: true }) }).not.toThrow()
+      expect(() => loadDesktopPackageEnvironment('win32', parent, directory)).toThrow('.env.windows')
+      expect(() => loadDesktopPackageEnvironment('win32', {}, directory, { unsigned: true })).toThrow('.env.windows')
+      expect(() => loadDesktopPackageEnvironment('win32', { ...parent, DSH_PACKAGING_PRESET: 'test' }, directory, { unsigned: true }))
+        .toThrow('DSH_PACKAGING_CONFIG_DIR')
+    })
+  })
+
   it('accepts unsigned macOS configuration without Apple or update policy settings while keeping release validation', () => {
-    const local = localMacOSPackageEnvironment({})
+    const local = localUnsignedPackageEnvironment({})
     expect(() => { validateDesktopPackageEnvironment(local, MACOS, { unsigned: true }) }).not.toThrow()
     expect(() => { validateDesktopPackageEnvironment(local, MACOS) })
       .toThrow('DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN')

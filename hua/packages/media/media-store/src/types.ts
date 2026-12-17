@@ -19,6 +19,9 @@ export const Config = Schema.object({
   maxFrameDurationMs: Schema.natural().min(1).max(2147483647).default(600_000),
   maxFrameBytes: Schema.natural().min(1).max(2147483647).default(64 * 1024 ** 2),
   tempFileRetentionMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(86400000),
+  unreferencedRetentionMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(7 * 86400000),
+  trashRetentionMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30 * 86400000),
+  gcIdleMs: Schema.natural().min(1).max(2147483647).default(60_000),
   gcBatchSize: Schema.natural().min(1).max(10000).default(100),
 })
 export type Config = ReturnType<typeof Config>
@@ -65,6 +68,7 @@ export interface MediaStore {
   open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia>
   ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
   unref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
+  /** Restore retained bytes and add the owner in one transaction. Purging and expired objects reject the request. */
   restore(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): MediaObject
   urlFor(id: MediaObjectId, variant?: MediaVariant): string
   registerOwnerKind(kind: string, persistence: 'backup' | 'local'): () => void

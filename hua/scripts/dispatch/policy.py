@@ -3,6 +3,7 @@
 import re
 
 from common import POOLS, estimate
+from rebase import review_since
 
 LABELS = ("ready", "in-progress", "in-review", "blocked")
 EFFORTS = ("low", "medium", "high", "xhigh")
@@ -41,6 +42,13 @@ def ready(issue, merged):
             and all(merged(n) for n in dependencies(issue["body"])))
 
 
+def next_reviewer(roster, author, previous):
+    """按登记顺序从上次署名的下一位开始，跳过作者。"""
+    names = list(roster.values())
+    offset = names.index(previous) + 1 if previous in names else 0
+    return next(name for name in names[offset:] + names[:offset] if name != roster[author])
+
+
 def new_task(issue, slot, pool, reviewer):
     effort = label(issue, "effort/", "high")
     if effort not in EFFORTS:
@@ -50,20 +58,27 @@ def new_task(issue, slot, pool, reviewer):
                 windows=[], kind="work", state="queued", pool=pool, slot=slot, effort=effort)
 
 
-def next_stage(job, kind, slot):
+def next_stage(job, kind, slot, *, rebase_head=None):
     review = kind == "review"
+    effort = "high" if review else job["level"]
     job.update(kind=kind, state="queued", sid=None, reason="", after=0, slot=slot,
-               pool=None if review else job["original"], effort="high" if review else job["level"])
+               pool=None if review else job["original"], rebase_head=rebase_head,
+               effort="low" if rebase_head else effort)
+
+
+def latest_vote(pr, reviewer):
+    """只认指定审查人的结论和 B0 的退回。"""
+    for comment in reversed(pr["comments"]):
+        vote = re.match(r"^/(approve|changes)\s+(\S+)", comment["body"])
+        if vote and (vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-"))):
+            return vote[1], comment["createdAt"]
+    return None, None
 
 
 def decision(pr, reviewer):
-    """批准与退回要比当前提交新。B0 的退回也需要处理。"""
-    for comment in reversed(pr["comments"]):
-        if comment["createdAt"] <= pr["commits"][-1]["committedDate"]:
-            break
-        vote = re.match(r"^/(approve|changes)\s+(\S+)", comment["body"])
-        if vote and (vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-"))):
-            return vote[1]
+    vote, date = latest_vote(pr, reviewer)
+    if vote and date > review_since(pr, reviewer):
+        return vote
 
 
 def timeout_reason(job, now, last_log, last_commit):

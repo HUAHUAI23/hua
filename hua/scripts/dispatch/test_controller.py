@@ -1,14 +1,110 @@
 """控制器处理 PR 检查与审查结论。"""
 
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from controller import failed_checks, stage
+from controller import cycle, failed_checks, reconcile, stage
 from policy import new_task, retry
 from worker import command
 
 
+class Dispatch(unittest.TestCase):
+    def setUp(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
+        (state / "pools.conf").write_text("codex 2\naiproxy 2\n")
+        self.enterContext(patch("controller.STATE", state))
+        self.enterContext(patch("controller.HEALTH", state / "health.json"))
+        self.enterContext(patch("controller.slots", return_value={
+            f"E{i}": f"E{i}-test" for i in range(1, 5)}))
+        self.root = state
+        self.enterContext(patch("runtime.ROOT", state))
+        self.jobs = self.enterContext(patch("controller.jobs", return_value=[]))
+        self.issues = self.enterContext(patch("controller.gh"))
+        self.enterContext(patch("controller.recorded_branch", return_value=None))
+        self.idle = self.enterContext(patch("controller.idle", return_value=True))
+        self.start = self.enterContext(patch("controller.start"))
+        self.enterContext(patch("controller.store"))
+        self.enterContext(patch("controller.run"))
+
+    def test_reviewers_rotate_across_cycles_with_only_author_free(self):
+        self.idle.side_effect = lambda slot, alert: slot == "E2"
+        for number in range(4):
+            self.issues.return_value = [dict(number=number, labels=[dict(name="ready")], body="")]
+            cycle()
+        self.assertEqual([call.args[0]["reviewer"] for call in self.start.call_args_list],
+                         ["E1-test", "E3-test", "E4-test", "E1-test"])
+
+    def queue_reviews(self, count):
+        issues = []
+        self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
+        for number in range(1, count + 1):
+            issue = dict(number=number, labels=[dict(name="in-review")], body="")
+            issues.append(issue)
+            job = new_task(dict(issue, labels=set()), "E2", "codex", "E1-test")
+            job.update(kind="review", slot="E1", pr=number + 10, pool=None, sid="old-session")
+            self.jobs.return_value.append(job)
+
+    def test_same_reviewer_runs_in_parallel_away_from_busy_slot(self):
+        self.queue_reviews(3)
+        self.idle.side_effect = lambda slot, alert: slot in ("E3", "E4")
+        cycle()
+        self.assertEqual(self.start.call_count, 2)
+        for call, slot in zip(self.start.call_args_list, ("E3", "E4")):
+            job, name = call.args
+            self.assertEqual((name, job["slot"], job["pool"]), ("E1-test", slot, "aiproxy"))
+            self.assertIsNone(job["sid"])
+            prompt = command(dict(job, directory="checkout"))[-1]
+            self.assertIn("/approve E1-test", prompt)
+            self.assertIn(f"engineer-env.sh {slot}", prompt)
+
+    def test_review_resumes_in_same_engineering_slot(self):
+        self.queue_reviews(2)
+        self.idle.side_effect = lambda slot, alert: slot in ("E2", "E4")
+        self.jobs.return_value[0]["slot"] = "E4"
+        cycle()
+        first, second = [call.args[0] for call in self.start.call_args_list]
+        self.assertEqual((first["slot"], first["sid"]), ("E4", "old-session"))
+        prompt = command(dict(first, directory="checkout"))[-1]
+        self.assertIn("/changes E1-test", prompt)
+        self.assertIn("engineer-env.sh E4", prompt)
+        self.assertEqual((second["slot"], second["sid"]), ("E2", None))
+
+    def test_review_waits_for_engineering_slot_and_drops_clone_session(self):
+        self.queue_reviews(1)
+        job = self.jobs.return_value[0]
+        job["slot"] = "P1"
+        for slot in ("P1", "P2", "P3", "P4", "P5"):
+            (self.root / slot / "hua/.git").mkdir(parents=True)
+        self.idle.side_effect = lambda slot, alert: slot.startswith("P")
+        cycle()
+        self.start.assert_not_called()
+        self.idle.side_effect = lambda slot, alert: slot == "E3"
+        cycle()
+        self.start.assert_called_once_with(job, "E1-test")
+        self.assertEqual((job["slot"], job["sid"]), ("E3", None))
+
+    def test_worker_rejects_old_clone_review_before_launch(self):
+        self.queue_reviews(1)
+        for pool in ("codex", "aiproxy", "agy"):
+            job = dict(self.jobs.return_value[0], slot="P1", pool=pool, directory="clone")
+            with self.subTest(pool=pool), self.assertRaises(PermissionError):
+                command(job)
+
+    def test_running_and_manual_slots_skip_untracked_process_scan(self):
+        self.queue_reviews(2)
+        self.jobs.return_value[0].update(slot="E3", state="running", pool="aiproxy")
+        self.jobs.return_value[1].update(slot="E4", state="manual")
+        with patch("controller.reconcile"):
+            cycle()
+        self.assertEqual([call.args[0] for call in self.idle.call_args_list], ["E1", "E2"])
+
+
 class FailedChecks(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("rebase.read", return_value={}))
+
     def test_newer_success_supersedes_old_failure_and_cancellation(self):
         pr = {"statusCheckRollup": [
             {"name": "ci", "startedAt": "2026-12-16T16:13:08Z",
@@ -61,12 +157,46 @@ class FailedChecks(unittest.TestCase):
 
 class FixSlot(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("rebase.read", return_value={}))
         self.issue = dict(number=110, labels={"in-progress"}, body="")
         self.job = new_task(self.issue, "E5", "aiproxy", "E3-codex")
         self.job.update(pr=155, kind="review", slot="E3", pool="agy", sid="review-session")
         self.pr = dict(number=155, state="OPEN", headRefName="e1/DISPATCH-0-runner",
                        headRefOid="current", commits=[dict(committedDate="1")],
                        comments=[dict(createdAt="2", body="/changes E3-codex")], statusCheckRollup=[])
+
+    def finish_fix(self):
+        self.job.update(state="running", directory="checkout")
+        self.pr["isDraft"] = False
+        with (patch("controller.monitor", return_value=dict(code=0)),
+              patch("controller.record"), patch("controller.store"),
+              patch("controller.pull", return_value=self.pr),
+              patch("controller.run", return_value="")):
+            reconcile(self.job, self.issue, {self.job["pool"]: {}}, 10)
+
+    def test_retry_already_at_pushed_head_returns_to_reviewer(self):
+        self.job.update(kind="fix", head="ee13e29a", retries=2)
+        self.pr.update(headRefOid="ee13e29a", commits=[dict(committedDate="03:06")],
+                       comments=[dict(createdAt="02:26", body="/changes E3-codex"),
+                                 dict(createdAt="03:07", body="/changes E4-other")])
+        self.finish_fix()
+        self.assertEqual((self.job["state"], self.job["kind"], self.job["slot"]),
+                         ("queued", "review", None))
+
+    def test_fix_needs_commit_after_latest_return_including_b0(self):
+        stage(self.job, self.issue, self.pr)
+        self.pr.update(headRefOid="new", commits=[dict(committedDate="3")])
+        self.pr["comments"].append(dict(createdAt="4", body="/changes B0-claude"))
+        self.finish_fix()
+        self.assertEqual((self.job["kind"], self.job["retries"], self.job["reason"]),
+                         ("fix", 1, "修复尚未推送"))
+
+    def test_ci_fix_still_needs_new_head_after_previous_review_fix(self):
+        self.pr.update(commits=[dict(committedDate="3")],
+                       statusCheckRollup=[dict(name="ci", conclusion="FAILURE")])
+        stage(self.job, self.issue, self.pr)
+        self.finish_fix()
+        self.assertEqual((self.job["kind"], self.job["retries"]), ("fix", 1))
 
     def test_changes_follow_branch_even_after_pool_switch(self):
         stage(self.job, self.issue, self.pr)
@@ -90,6 +220,79 @@ class FixSlot(unittest.TestCase):
             stage(self.job, self.issue, self.pr)
             block.assert_called_once_with(self.job, self.issue)
         self.assertIn("e10/TEST-1", self.job["reason"])
+
+
+class OverviewSchedule(unittest.TestCase):
+    @patch("controller.traceback.print_exc")
+    @patch("controller.run")
+    @patch("controller.dt")
+    def test_retry_project_independently_of_daily_report(self, clock, run, log):
+        import datetime as dt
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from controller import maintenance
+
+        calls = []
+
+        def execute(path, *args, **kwargs):
+            calls.append((path.name, *args))
+            if args == ("--project",) and calls.count((path.name, *args)) == 1:
+                raise OSError("project unavailable")
+            return ""
+
+        run.side_effect = execute
+        now = dt.datetime(2026, 12, 17, 10, tzinfo=dt.UTC)
+        clock.datetime.now.return_value = now
+        with TemporaryDirectory() as directory, patch("controller.STATE", Path(directory)):
+            maintenance()
+            log.assert_called_once()
+            self.assertFalse((Path(directory) / "overview-hour").exists())
+            self.assertTrue((Path(directory) / "reported").exists())
+            maintenance()
+            maintenance()
+            self.assertEqual(calls.count(("progress-report.sh", "--project")), 2)
+            clock.datetime.now.return_value = now + dt.timedelta(hours=1)
+            maintenance()
+        self.assertEqual(calls.count(("progress-report.sh", "--project")), 3)
+        self.assertEqual(calls.count(("progress-report.sh",)), 1)
+        self.assertEqual(calls.count(("sync-plan.py",)), 1)
+
+    @patch("controller.traceback.print_exc")
+    @patch("controller.run")
+    @patch("controller.dt")
+    def test_status_after_nine_beijing_retries_until_success(self, clock, run, log):
+        import datetime as dt
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from controller import maintenance
+
+        attempts = []
+
+        def execute(path, *args, **kwargs):
+            if args == ("--status",):
+                attempts.append(path.name)
+                if len(attempts) == 1:
+                    raise OSError("status unavailable")
+            return ""
+
+        run.side_effect = execute
+        nine = dt.datetime(2026, 12, 17, 1, tzinfo=dt.UTC)
+        with TemporaryDirectory() as directory, patch("controller.STATE", Path(directory)):
+            clock.datetime.now.return_value = nine - dt.timedelta(seconds=1)
+            maintenance()
+            self.assertFalse(attempts)
+            clock.datetime.now.return_value = nine
+            maintenance()
+            log.assert_called_once()
+            self.assertEqual(len(attempts), 1)
+            maintenance()
+            maintenance()
+            self.assertEqual(attempts, ["progress-report.sh"] * 2)
+            clock.datetime.now.return_value = nine + dt.timedelta(days=1)
+            maintenance()
+            self.assertEqual(len(attempts), 3)
 
 
 if __name__ == "__main__":

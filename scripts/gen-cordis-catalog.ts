@@ -339,6 +339,9 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'hua/canvas/changed': 'client-face canvas update refresh signal — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/locate-conversation': 'client-face canvas-to-conversation message focus request — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/navigate': 'client-face canvas navigation signal — hua/packages/client/ui-layout/README.md owns the API',
+  'hua/canvas/reference-nodes': 'client-face canvas-to-conversation node reference insertion request — hua/packages/client/ui-layout/README.md owns the API',
+  'hua/media/close': 'client-face media viewer close signal — hua/packages/client/ui-media/README.md owns the API',
+  'hua/media/open': 'client-face media viewer open request — hua/packages/client/ui-media/README.md owns the API',
   'locale/change': 'client-face locale switch signal — packages/client/locale/README.md owns the API',
   'slash/input-begin-command': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
   'slash/input-consume-token': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
@@ -1245,6 +1248,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   Availability: 'hua/packages/media/media-store/README.md',
+  CanvasScopeMove: 'hua/packages/content/story-assets/README.md',
   ConnectionHealthEvent: 'hua/packages/connections/connections/README.md',
   DerivedEvent: 'hua/packages/media/media-store/README.md',
   FlowRunView: 'hua/packages/canvas/flows/README.md',
@@ -1253,6 +1257,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   GenTaskStatus: 'hua/packages/foundation/contracts/README.md',
   MediaObject: 'hua/packages/media/media-store/README.md',
   MediaObjectId: 'hua/packages/foundation/ids/README.md',
+  StoryAssetsChange: 'hua/packages/content/story-assets/README.md',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',
   AnyConnectorAccountView: 'generic connector account view is owned by packages/client/ui-connector-account/README.md',
   ConnectorAccountRegistration: 'Plugins page account registration is owned by packages/client/ui-connector-account/README.md',

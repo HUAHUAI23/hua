@@ -6,9 +6,14 @@ import type { ConnectionId } from '@hua/ids'
 import { ConnectionIdSchema } from '@hua/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
+import { LlmRoutes } from './llm.ts'
+import { testConnection, type ConnectionTestResult } from './probe.ts'
 
-/** Consecutive failures before opening a circuit and delay before its next probe. */
+export type { ConnectionTestResult } from './probe.ts'
+
+/** Circuit breaker settings and deadline for a manual connection test. */
 export const Config = z.strictObject({
+  testTimeoutMs: z.number().int().positive().max(2_147_483_647).default(10_000),
   failureThreshold: z.number().int().positive().default(3),
   cooldownMs: z.number().int().positive().max(2_147_483_647).default(30_000),
 }).prefault({})
@@ -70,11 +75,15 @@ export interface SelectionRequest {
   readonly kind: ConnectionKind
   readonly model: string
   readonly source: 'byok' | 'cloud'
+  /** Connections already attempted for this task submission. */
+  readonly excludedConnectionIds?: readonly ConnectionId[]
 }
 
 /** Host-facing connection service. */
 export interface ConnectionsService {
   readonly selector: ConnectionSelector
+  /** Test a single saved connection without selecting a route or creating a task. */
+  readonly test: (id: ConnectionId) => Promise<ConnectionTestResult>
   /** Return a safe snapshot of registered connections. */
   readonly list: (kind?: ConnectionKind) => readonly ConnectionRecord[]
   /** Choose an enabled connection without crossing the requested source. */
@@ -96,7 +105,10 @@ export class ConnectionSelector {
   readonly #config: z.output<typeof Config>
   readonly #notify: ((event: ConnectionHealthEvent) => void) | undefined
 
-  constructor(config?: Config, notify?: (event: ConnectionHealthEvent) => void) {
+  readonly #update: ((id: ConnectionId, record?: ConnectionRecord) => void) | undefined
+
+  constructor(config?: Config, notify?: (event: ConnectionHealthEvent) => void, update?: (id: ConnectionId, record?: ConnectionRecord) => void) {
+    this.#update = update
     this.#config = Config.parse(config)
     this.#notify = notify
   }
@@ -124,10 +136,12 @@ export class ConnectionSelector {
     const entry = this.#entry(input)
     const key = entry.record.id
     if (this.#connections.has(key)) throw new GenerationError(`Connection is already registered: ${key}`, 'HUA_GEN_DUPLICATE_CONNECTION')
+    this.#update?.(key, entry.record)
     this.#connections.set(key, entry)
     this.#resetRotation(entry.record)
     return () => {
       if (this.#connections.get(key) !== entry) return
+      this.#update?.(key)
       this.#connections.delete(key)
       this.#resetRotation(entry.record)
     }
@@ -139,6 +153,7 @@ export class ConnectionSelector {
     const key = entry.record.id
     const previous = this.#connections.get(key)
     if (!previous) throw new GenerationError(`Connection is not registered: ${key}`, 'HUA_GEN_CONNECTION_MISSING')
+    this.#update?.(key, entry.record)
     const changed = previous.record.health !== entry.record.health
     this.#resetRotation(previous.record)
     this.#resetRotation(entry.record)
@@ -148,9 +163,11 @@ export class ConnectionSelector {
 
   #eligible(request: SelectionRequest): Entry[] {
     const now = Date.now()
+    const excluded = new Set(request.excludedConnectionIds ?? [])
     return [...this.#connections.values()]
       .filter(({ record, retryAt }) => record.enabled && record.source === request.source
         && record.kind === request.kind && record.models.includes(request.model)
+        && !excluded.has(record.id)
         && record.health !== 'half_open' && (record.health !== 'open' || now >= retryAt))
       .sort((left, right) => compareConnections(left.record, right.record))
   }
@@ -224,6 +241,15 @@ export class ConnectionSelector {
     }
   }
 
+  /** Release a selection when no request was sent, preserving its failure streak. */
+  release(selection: ConnectionRecord): void {
+    const entry = this.#connections.get(selection.id)
+    if (!entry?.pending.delete(selection)) return
+    if (entry.record.health !== 'half_open') return
+    entry.retryAt = Date.now()
+    this.#transition(entry, 'open')
+  }
+
   #transition(entry: Entry, state: ConnectionHealth, errorCode?: GenerationErrorCode): void {
     if (entry.record.health === state) return
     entry.record = { ...entry.record, health: state }
@@ -242,6 +268,7 @@ export class ConnectionSelector {
 
   /** Clear all connections on disposal. */
   clear(): void {
+    for (const id of this.#connections.keys()) this.#update?.(id)
     this.#connections.clear()
     this.#rotations.clear()
   }
@@ -305,9 +332,33 @@ declare module '@deepseek-ai/cordis' {
 
 /** Install an empty connection selector for adapters and settings providers. */
 export function apply(ctx: Context, config?: Config): void {
-  const selector = new ConnectionSelector(config, event => { ctx.emit('hua/generation/connection-health', event) })
+  const { testTimeoutMs } = Config.parse(config)
+  const probes = new Map<ConnectionId, AbortController>()
+  const routes = new LlmRoutes()
+  const selector = new ConnectionSelector(
+    config,
+    event => { ctx.emit('hua/generation/connection-health', event) },
+    (id, record) => {
+      routes.update(id, record)
+      probes.get(id)?.abort()
+    },
+  )
+  ctx.inject(['piAiProviders', 'credentials'], child => {
+    child.effect(() => routes.bind(child.piAiProviders, selector.list('llm')), 'hua-connections.llm')
+  })
   const service: ConnectionsService = {
     selector,
+    async test(id) {
+      probes.get(id)?.abort()
+      const controller = new AbortController()
+      probes.set(id, controller)
+      try {
+        const record = selector.list().find(item => item.id === id)
+        return await testConnection(record, ctx.get('credentials'), controller, testTimeoutMs)
+      } finally {
+        if (probes.get(id) === controller) probes.delete(id)
+      }
+    },
     list: kind => selector.list(kind),
     select: request => selector.select(request),
   }

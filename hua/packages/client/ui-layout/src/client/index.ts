@@ -12,10 +12,26 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { CanvasId } from '@hua/ids'
-import { CanvasHome, type CanvasPanelInjected, type CanvasFocus, type ConversationLocateTarget, type ConversationLocateResult } from './panel.tsx'
+import {
+  CanvasHome,
+  type CanvasFocus,
+  type CanvasNodeReferenceItem,
+  type CanvasNodeReferenceRequest,
+  type CanvasNodeReferenceResult,
+  type CanvasPanelInjected,
+  type ConversationLocateResult,
+  type ConversationLocateTarget,
+} from './panel.tsx'
 import { en, zh } from './locales.ts'
 
-export type { CanvasFocus, ConversationLocateTarget, ConversationLocateResult }
+export type {
+  CanvasFocus,
+  CanvasNodeReferenceItem,
+  CanvasNodeReferenceRequest,
+  CanvasNodeReferenceResult,
+  ConversationLocateResult,
+  ConversationLocateTarget,
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -38,6 +54,14 @@ declare module '@deepseek-ai/cordis' {
      * @returns promise resolving to whether the source message was located.
      */
     'hua/canvas/locate-conversation'(target: ConversationLocateTarget): Promise<ConversationLocateResult> | undefined
+    /**
+     * Insert stable canvas node references into the canvas's main conversation composer,
+     * expanding the sidebar and focusing the input when collapsed.
+     * @mode bail
+     * @param request - target canvas and ordered node references.
+     * @returns promise resolving to whether the references were inserted.
+     */
+    'hua/canvas/reference-nodes'(request: CanvasNodeReferenceRequest): Promise<CanvasNodeReferenceResult> | undefined
   }
 }
 
@@ -86,6 +110,7 @@ function registerCanvas(ctx: Context): void {
   let queued: CanvasFocus | undefined
   let navigate: ((target: CanvasFocus) => void) | undefined
   let locateConversation: ((target: ConversationLocateTarget) => Promise<ConversationLocateResult>) | undefined
+  let referenceNodes: ((request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) | undefined
   ctx.on('hua/canvas/navigate', target => {
     if (navigate) navigate(target)
     else queued = target
@@ -94,6 +119,10 @@ function registerCanvas(ctx: Context): void {
   ctx.on('hua/canvas/locate-conversation', target => {
     if (!locateConversation) return undefined
     return locateConversation(target)
+  })
+  ctx.on('hua/canvas/reference-nodes', request => {
+    if (!referenceNodes) return undefined
+    return referenceNodes(request)
   })
   let pending = Promise.resolve()
   const actions: CanvasPanelInjected = {
@@ -106,6 +135,28 @@ function registerCanvas(ctx: Context): void {
     onLocateConversation: listener => {
       locateConversation = listener
       return () => { if (locateConversation === listener) locateConversation = undefined }
+    },
+    onReferenceNodes: listener => {
+      referenceNodes = listener
+      return () => { if (referenceNodes === listener) referenceNodes = undefined }
+    },
+    insertReferences: (sessionId, references) => {
+      const conversation = ctx.get('conversation')
+      const binding = ctx.sessions.binding(sessionId)
+      if (!conversation || !binding) return false
+      const input = conversation.input.for(binding.ctx)
+      if (ctx.sessions.binding(sessionId) !== binding || !input.canInsertReferences()) return false
+      if (!input.addReferences(references)) return false
+      input.focus()
+      queueMicrotask(() => {
+        if (ctx.sessions.binding(sessionId) === binding) input.focus()
+      })
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          if (ctx.sessions.binding(sessionId) === binding) input.focus()
+        })
+      }
+      return true
     },
     onReset: refresh => {
       listeners.add(refresh)

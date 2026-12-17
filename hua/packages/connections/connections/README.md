@@ -1,35 +1,54 @@
 # @hua/connections
 
-连接选择器管理 BYOK 与 cloud 连接的公开记录，并按来源、能力、模型、健康状态和权重选择候选。记录只保存钥匙串引用，不保存密钥。连接基地址只允许 HTTP 或 HTTPS。
+连接选择器管理 BYOK 与 cloud 连接的公开记录，并按来源、能力、模型、健康状态和权重选择候选。提交重试可通过 `excludedConnectionIds` 跳过本任务已确认未受理的连接。记录只保存钥匙串引用，不保存密钥。连接基地址只允许 HTTP 或 HTTPS。
 
-BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，失败时不会静默切换到另一来源。TSK 应在首次提交后保存连接 ID，并在后续轮询和取消中复用它。
+BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，失败时不会静默切换到另一来源。TSK 只对确认未受理的提交尝试排除失败连接并选择同来源候选。上游已收到请求但结果未知时不得切换。TSK 在每次尝试前原子保存连接 ID，受理或结果未知后绑定不可变，后续轮询和取消复用该连接。
 
 ## 选择与回报
 
 选择器按来源、能力和模型分别维护轮询进度。除到期探测外，优先选择 `healthy` 连接，其次是 `degraded` 连接。在同一健康状态下，只对 `healthScore` 最高的连接按 `weight` 平滑加权轮询。
 
-每次调用 `ctx.connections.select(request)` 后，调用方都要保留返回的原始快照 `selection`，并在请求结束时向同一个选择器回报一次。成功时调用 `ctx.connections.selector.reportSuccess(selection)`，失败时调用 `ctx.connections.selector.reportFailure(selection, errorCode)`。
+每次调用 `ctx.connections.select(request)` 后，调用方都要保留返回的原始快照 `selection`，并在请求结束时向同一个选择器回报一次。成功时调用 `ctx.connections.selector.reportSuccess(selection)`，请求失败时调用 `ctx.connections.selector.reportFailure(selection, errorCode)`。确认没有发送请求时调用 `ctx.connections.selector.release(selection)`，释放选择而不更改失败计数。释放半开探测会让连接立即重新可探测。
 
 选择器按对象身份识别快照。副本、`list()` 或 `candidates()` 的结果都不能用于回报。选择器会忽略重复回报，以及连接熔断或替换前发出的请求的迟到回报。
 
 ## 熔断与探测
 
-插件和独立的 `ConnectionSelector` 使用同一份 `Config` 校验配置。两个字段均为可选的正整数。
+插件和独立的 `ConnectionSelector` 使用同一份 `Config` 校验配置。各字段均为可选的正整数。
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `failureThreshold` | `3` | 触发熔断的连续失败次数 |
 | `cooldownMs` | `30000` | 熔断后的冷却毫秒数，最大为 `2147483647` |
+| `testTimeoutMs` | `10000` | 手动测试的总超时毫秒数，最大为 `2147483647` |
 
 同一连接支持的所有模型共享健康状态和连续失败次数。
 
 - 失败次数未达阈值时，连接降为 `degraded`。成功会清零计数并恢复 `healthy`。
 - 连续失败达到阈值时，连接进入 `open`，冷却期间跳过该连接。
 - 冷却到期后，下一次匹配的 `select()` 优先选出该连接，进入 `half_open`。只有这一次请求可探测该连接。`candidates()` 仅预览候选，不占用探测机会。
-- 探测成功后恢复 `healthy` 并清零计数，失败则立即回到 `open` 并重新冷却。若调用方漏报探测结果，连接会停留在 `half_open`，后续请求无法选中它。
+- 探测成功后恢复 `healthy` 并清零计数，失败则立即回到 `open` 并重新冷却。未发送请求而释放探测时回到可立即重试的 `open`。若调用方漏报探测结果，连接会停留在 `half_open`，后续请求无法选中它。
 
 仅当健康状态改变时，插件才发出 `hua/generation/connection-health` 事件。载荷只含连接 ID `connectionId`、新状态 `state` 和失败时的错误码 `errorCode`。
 
 ## 边界
 
-选择器在内存中记录冷却截止时间，在选择时检查是否到期。网络请求由调用方执行。本包不读取钥匙串，也不拥有连接数据库。持久化 provider 和设置页在后续任务中接入。
+选择器在内存中记录冷却截止时间，在选择时检查是否到期。推理请求由调用方执行。本包不拥有连接数据库。持久化 provider 和设置页在后续任务中接入。
+
+## LLM 连接
+
+Host 同时提供 `piAiProviders` 和 `credentials` 时，选择器将启用的 BYOK LLM 连接按 `hua-<连接 ID>` 注册到 `ctx.llm`。同一上游的多个账号各自保留独立路由。模型列表填写上游模型 ID，至少一项。密钥只传 `secretRef`，由 pi-ai 在每次请求时通过凭据服务解析。支持 HTTPS 和本机回环 HTTP，地址不能包含凭据、查询串或片段。
+
+| 协议 | `format` | 基地址示例 |
+| --- | --- | --- |
+| OpenAI 兼容 | `openai-completions`、`openai-compatible`、`openai`、`openai-responses` | `https://gateway.example/v1` |
+| Anthropic | `anthropic-messages`、`anthropic` | `https://api.anthropic.com` |
+| Google | `google-generative-ai`、`google-genai`、`google` | `https://generativelanguage.googleapis.com/v1beta` |
+
+通过 `ctx.connections.selector.register(input)` 新增并保留返回的注销函数，调用 `replace(input)` 热更新。禁用、切换到其他能力或来源、注销及卸载都会撤销路由。重新启用或重新挂载适配器后会按当前记录注册。
+
+## 手动测试
+
+`await ctx.connections.test(id)` 返回 `{ ok, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。测试只检查指定 BYOK 连接能否列出模型，支持上表协议和 `openai-images`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。
+
+只有 `HUA_MODEL_MODE=real` 才会读取钥匙串并发出 GET 请求。请求禁止重定向，模型列表最多读取 4 MiB。测试时限包括钥匙串读取和响应体读取。重复测试同一连接、修改或删除连接以及卸载插件都会取消之前的测试。诊断不回传密钥、地址、响应体或底层异常。

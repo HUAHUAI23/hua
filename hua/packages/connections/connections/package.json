@@ -5,7 +5,12 @@
   "type": "module",
   "exports": { ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" }, "./package.json": "./package.json" },
   "peerDependencies": { "@deepseek-ai/cordis": "workspace:~" },
+  "devDependencies": {
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-llm-pi-ai": "workspace:~"
+  },
   "dependencies": {
+    "@deepseek-ai/dsh-credentials": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",

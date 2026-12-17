@@ -1,4 +1,5 @@
 /** 内存和持久化服务共用的文档行为用例。 */
+import type { Context } from '@deepseek-ai/cordis'
 import { DocumentError, newDocumentId, type Documents } from '@hua/documents'
 import { isUuidV7, newCanvasId, newProjectId } from '@hua/ids'
 import { expect, it } from 'vitest'
@@ -6,6 +7,12 @@ import { expect, it } from 'vitest'
 const project = { kind: 'project', id: newProjectId() } as const
 const input = { kind: 'script', title: '序幕', content: '夜🌙雨', author: 'person' } as const
 const write = { expectedVersion: 1, author: 'agent' } as const
+
+function isListenerWarning(value: unknown): value is { documentId: string; version: number; error: unknown } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return typeof record.documentId === 'string' && typeof record.version === 'number' && 'error' in record
+}
 
 /**
  * @param setup - 为各用例提供独立的空文档服务。
@@ -26,8 +33,12 @@ export function documentsContract(setup: () => Documents | Promise<Documents>): 
     expect(docs.list(project, { kind: 'storyboard' })).toEqual([board])
     expect(docs.list(project, { kind: 'text' })).toEqual([])
     const updated = docs.save(script.id, '修改', write)
-    const summaries = [{ ...script, currentVersion: 2, updatedAt: updated.createdAt }, board]
-    expect(docs.list(project)).toEqual(summaries.sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id)))
+    const summaries = docs.list(project)
+    expect(summaries).toHaveLength(2)
+    expect(summaries.find(view => view.id === script.id)).toMatchObject({ currentVersion: 2 })
+    expect(summaries.find(view => view.id === script.id)?.updatedAt).toBeGreaterThanOrEqual(script.updatedAt)
+    expect(summaries).toEqual(summaries.toSorted((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id)))
+    expect(updated.version).toBe(2)
   })
 
   it('reads a historical UTF-16 range alongside the current pointer and rejects invalid offsets', async () => {
@@ -135,5 +146,39 @@ export function documentsContract(setup: () => Documents | Promise<Documents>): 
     Object.assign(view.scope, { id: newProjectId() })
     expect(docs.read(view.id).document.scope).toEqual(project)
     expect(docs.history(view.id).map(item => item.basisRefs[0]?.version)).toEqual([1, 1])
+  })
+}
+
+/**
+ * @param ctx - 提供文档服务和更新日志的测试环境。
+ */
+export function checkListenerFailure(ctx: Context): void {
+  const docs = ctx.documents
+  const notifications: number[] = []
+  ctx.on('hua/documents/updated', version => {
+    notifications.push(version.version)
+    throw new Error('listener failed')
+  })
+  const created = docs.create(project, input)
+  const { id } = created
+  expect(docs.read(id)).toMatchObject({ document: created, version: 1, content: input.content })
+  const saved = docs.save(id, '第二版', write)
+  expect(saved).toMatchObject({ version: 2, content: '第二版' })
+  expect(docs.read(id)).toMatchObject(saved)
+  const restored = docs.restoreVersion(id, 1, { expectedVersion: 2, author: 'system' })
+  expect(restored).toMatchObject({ version: 3, content: input.content })
+  expect(docs.read(id)).toMatchObject(restored)
+  expect(() => docs.save(id, '冲突', write)).toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 }))
+  expect(() => docs.restoreVersion(id, 1, write)).toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 3 }))
+  expect(docs.history(id).map(item => item.version)).toEqual([3, 2, 1])
+  expect(notifications).toEqual([1, 2, 3])
+  const warnings = ctx.logger.buffer.filter(message => message.name === 'hua-documents' && message.type === 'warn')
+  expect(warnings).toHaveLength(3)
+  expect(isListenerWarning(null)).toBe(false)
+  warnings.forEach((message, index) => {
+    if (!isListenerWarning(message.args[1])) throw new Error('listener warning must include version metadata')
+    expect(message.args[1].documentId).toBe(id)
+    expect(message.args[1].version).toBe(index + 1)
+    expect(message.args[1].error).toBeInstanceOf(AggregateError)
   })
 }

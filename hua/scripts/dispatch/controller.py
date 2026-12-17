@@ -6,16 +6,20 @@ import fcntl
 import os
 import re
 import subprocess
+import sys
 import time
 import traceback
 
-from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
-from policy import (LABELS, agy_available, decision, label, limits, new_task,
-                    next_stage, priority, ready, retry)
+from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save
+from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
+                    next_reviewer, next_stage, priority, ready, retry)
+from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
+from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
 
 HEALTH = STATE / "health.json"
-PR_FIELDS = "number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup"
+PR_FIELDS = ("number,body,headRefName,headRefOid,commits,comments,state,isDraft,statusCheckRollup,"
+             "baseRefName,mergeStateStatus")
 
 
 def alert(key, text):
@@ -26,6 +30,43 @@ def alert(key, text):
         print(dt.datetime.now().strftime("%F %T"), "B0 待办：" + text, file=log)
     with seen.open("a") as f:
         print(key, file=f)
+
+
+def self_update(loaded):
+    """仅更新运行控制器的 P4 管理克隆。保留启动版本，以便 exec 失败后重试。"""
+    repo = HERE.parents[2]
+    if repo != ROOT / "P4" / "hua":
+        return loaded
+
+    def git(*args):
+        return run("git", "-C", repo, *args)
+
+    step = "读取启动版本"
+    target = ""
+    try:
+        loaded = loaded or git("rev-parse", "HEAD")
+        step = "获取 origin/main"
+        git("fetch", "origin", "main")
+        target = git("rev-parse", "origin/main")
+        if loaded == target or not git("log", "-1", "--format=%H", f"{loaded}..{target}", "--",
+                                       "hua/scripts/dispatch/", "hua/scripts/auto-merge.sh",
+                                       "hua/scripts/b0-pending.sh"):
+            return loaded
+        step = "检查管理克隆"
+        if git("branch", "--show-current") != "main":
+            alert("dispatch-branch-" + target, "P4 未检出 main，未自动更新派活脚本")
+            return loaded
+        if git("status", "--porcelain", "--untracked-files=normal"):
+            alert("dispatch-dirty-" + target, "P4 工作树不干净，请处理本地改动后等待派活脚本自动更新")
+            return loaded
+        step = "快进 main"
+        git("merge", "--ff-only", target)
+        step = "重启控制器"
+        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+    except (OSError, subprocess.SubprocessError):
+        traceback.print_exc()
+        alert(f"dispatch-update-{step}-{target}", f"P4 派活脚本自动更新失败（{step}），请检查 dispatch.log")
+    return loaded
 
 
 def merged(number):
@@ -103,6 +144,27 @@ def failed_checks(pr):
             if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
 
 
+def checks_need_fix(pr, vote):
+    failures = failed_checks(pr)
+    if not failures:
+        return False
+    # 签名失败会阻止自动同步，仍需作者处理。已批准的旧基线先交给 auto-merge。
+    if "commit-check" in failures or vote != "approve" or pr["baseRefName"] != "main":
+        return True
+    comparison = compare_main(pr)
+    return not behind_main(pr, comparison) or waiting_for_checks(pr, comparison)
+
+
+def fix_pushed(job, pr):
+    """重试记录可能已经指向修复提交。旧任务没有记录派修原因。"""
+    cause = job.get("fix_for")
+    if cause == "changes" or (not cause and not needs_rebase(pr) and not failed_checks(pr)):
+        vote, date = latest_vote(pr, job["reviewer"])
+        if vote == "changes":
+            return pr["commits"][-1]["committedDate"] > date
+    return job["head"] != pr["headRefOid"]
+
+
 def recorded_branch(issue):
     """只认当前任务的分支，避免把正文或评论引用的其他任务当作续做目标。"""
     task = re.match(r"\[([^\]]+)\]", issue["title"])
@@ -139,17 +201,25 @@ def stage(job, issue, pr):
         return
     vote = decision(pr, job["reviewer"])
     job["head"] = pr["headRefOid"]
-    if vote == "changes" or failed_checks(pr):
+    # 失败记录只由已获批准的自动更新写入，原批准可能沿用自上一次自动同步。
+    rebase = vote != "changes" and needs_rebase(pr)
+    if rebase and job.get("rebase_head") == job["head"]:
+        if job["state"] == "running":
+            job.update(state="waiting", reason="等待变基推送")
+        return
+    if vote == "changes" or rebase or checks_need_fix(pr, vote):
         slot = branch_slot(issue, pr["headRefName"], job)
         if not slot:
             return
-        next_stage(job, "fix", slot)
+        next_stage(job, "fix", slot, rebase_head=job["head"] if rebase else None)
+        job["fix_for"] = "changes" if vote == "changes" else "rebase" if rebase else "checks"
         set_label(issue, "in-progress")
     elif vote == "approve":
-        job.update(state="waiting")
+        job.update(state="waiting", rebase_head=None)
         set_label(issue, "in-review")
     else:
-        next_stage(job, "review", job["reviewer"].split("-")[0])
+        previous = job.get("rebase_head") if job["kind"] == "fix" else None
+        next_stage(job, "review", None, rebase_head=previous)
         set_label(issue, "in-review")
 
 
@@ -202,15 +272,17 @@ def reconcile(job, issue, health, now):
         reason = job.pop("timeout", "")
         if reason:
             error = "hang" if reason.startswith("日志") else "idle"
+        rebase_head = job.get("rebase_head") if job["kind"] == "fix" else None
         if not pr or pr["isDraft"]:
             reason = reason or "尚无可审查的 PR，请核实验收、推送并回报 Issue"
         elif job["kind"] == "work" and (missing := work_missing(job, pr)):
             reason = reason or missing
         elif job["kind"] == "review" and not decision(pr, job["reviewer"]):
             reason = reason or "缺少审查结论"
-        elif job["kind"] == "fix" and job["head"] == pr["headRefOid"]:
+        elif job["kind"] == "fix" and not rebase_head and not fix_pushed(job, pr):
             reason = reason or "修复尚未推送"
-        elif result["code"] == 0 and not reason and error not in ("host", "failed"):
+        elif ((result["code"] == 0 and not reason and error not in ("host", "failed"))
+              or (rebase_head and pr["headRefOid"] != rebase_head)):
             stage(job, issue, pr)
             close_later(job, now)
             store(job)
@@ -268,7 +340,7 @@ def cycle(only=None):
     for j in tasks:
         if j["state"] == "running" and j["pool"]:
             config[j["pool"]] -= 1
-    free = [s for s in roster if s not in busy and idle(s)]
+    free = [s for s in roster if s not in busy and idle(s, alert)]
     if only and not tasks and len(free) < 2:
         print(f"#{only} 等待两个空闲槽位，当前空闲 {free}")
         return
@@ -297,30 +369,40 @@ def cycle(only=None):
                 save(HEALTH, health)
             return pool
 
-    def launch(job, pool):
-        slot = job["slot"]
+    def launch(job, pool, slot):
         free.remove(slot)
-        if not idle(slot):
+        if not idle(slot, alert):
             print(f"{slot} 已被占用，推迟 #{job['number']}")
             return
-        job.update(pool=pool)
-        if job["kind"] != "review":
+        review = job["kind"] == "review"
+        if job["slot"] != slot:
+            job["sid"] = None
+        job.update(pool=pool, slot=slot)
+        if not review:
             job["original"] = pool
         config[pool] -= 1
-        set_label(issues[job["number"]], "in-review" if job["kind"] == "review" else "in-progress")
-        start(job, roster[slot])
+        set_label(issues[job["number"]], "in-review" if review else "in-progress")
+        start(job, job["reviewer"] if review else roster[slot])
 
-    for job in tasks:
-        if job["number"] not in issues or job["state"] != "queued" or job["slot"] not in free or job.get("after", 0) > now:
-            continue
+    # 先给必须回原槽位的续做和修复分配目录，再派可移动的审查。
+    queued = (j for j in tasks if j["number"] in issues and j["state"] == "queued" and j.get("after", 0) <= now)
+    for job in sorted(queued, key=lambda j: j["kind"] == "review"):
         review = job["kind"] == "review"
-        if not review and job["reviewer"].startswith(job["slot"] + "-"):
+        slot = job["slot"]
+        if review:
+            if not free:
+                continue
+            if not job.get("sid") or slot not in free:
+                slot = next((s for s in free if s != job["author"]), free[0])
+        elif slot not in free:
+            continue
+        elif job["reviewer"].startswith(slot + "-"):
             if len(roster) < 2:
                 continue
-            job["reviewer"] = next(name for s, name in roster.items() if s != job["slot"])
+            job["reviewer"] = next(name for s, name in roster.items() if s != slot)
         pool = choose(job["pool"], review, job["original"] if review else None)
         if pool:
-            launch(job, pool)
+            launch(job, pool, slot)
     known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}
     for issue in sorted(issues.values(), key=priority):
         if not free or len(roster) < 2:
@@ -335,12 +417,14 @@ def cycle(only=None):
             continue
         pool = choose(label(issue, "pool/", "any"), "block:B5" in issue["labels"])
         if pool:
-            reviewer = next(roster[s] for s in [*free, *roster] if s != slot)
+            cursor = STATE / "last-reviewer.json"
+            reviewer = next_reviewer(roster, slot, read(cursor))
             job = new_task(issue, slot, pool, reviewer)
             if branch:
                 job["branch"] = branch
             store(job)
-            launch(job, pool)
+            save(cursor, reviewer)
+            launch(job, pool, slot)
 
 
 def maintenance(only=None):
@@ -356,7 +440,20 @@ def maintenance(only=None):
     for line in run(HERE.parent / "b0-pending.sh").splitlines():
         key, _, text = line.partition(" ")
         alert(key, text)
-    today = dt.datetime.now(dt.UTC).date().isoformat()
+    now = dt.datetime.now(dt.UTC)
+    beijing = now.astimezone(BEIJING)
+    updates = [("overview-hour", now.isoformat(timespec="hours"), "--project")]
+    if beijing.hour >= 9:
+        updates.append(("status-date", beijing.date().isoformat(), "--status"))
+    for marker, period, option in updates:
+        if read(STATE / marker, "") == period:
+            continue
+        try:
+            print(run(HERE.parent / "progress-report.sh", option, timeout=240))
+            save(STATE / marker, period)
+        except (OSError, subprocess.SubprocessError):
+            traceback.print_exc()
+    today = now.date().isoformat()
     if read(STATE / "reported", "") != today:
         print(run(HERE.parent / "progress-report.sh", timeout=240))
         print(run(HERE.parent / "sync-plan.py", timeout=300))
@@ -413,7 +510,9 @@ def main():
         if args.only and any(j["number"] != args.only and j["state"] not in ("done", "blocked")
                              for j in jobs()):
             parser.error("已有其他活动任务，不切到单任务模式")
+        loaded = None
         while True:
+            loaded = self_update(loaded)
             for step in (cycle, maintenance):
                 try:
                     step(args.only)

@@ -279,6 +279,25 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     }])
   })
 
+  it('follows a forward-slash Hua aggregate reference before matching native config paths', () => {
+    const root = copyFixture('hua-config-path-')
+    mkdirSync(join(root, 'hua'))
+    writeFileSync(join(root, 'hua/tsconfig.host.json'), JSON.stringify({
+      files: [], references: [{ path: '../packages/host/tsconfig.json' }],
+    }))
+    const caches = new WorkspaceCaches()
+    // Keep a dot segment in the parsed reference so POSIX also needs normalization.
+    vi.spyOn(caches, 'aggregate').mockReturnValueOnce({
+      path: join(root, 'tsconfig.host.json'),
+      options: {},
+      projectReferences: [{ path: `${normalizedPath(root)}/hua/./tsconfig.host.json` }],
+    })
+
+    expect(new WorkspaceAnalyzer({ root, caches, faces: ['host'] }).discoverPackages()).toEqual([
+      { package: '@fixture/host', root: 'packages/host', faces: ['host'] },
+    ])
+  })
+
   it('prefers an explicitly keyed implementation over its protocol Context merge', () => {
     const root = copyFixture('explicit-service-protocol-')
     addExplicitServicePackage(root, 'service detached', true)

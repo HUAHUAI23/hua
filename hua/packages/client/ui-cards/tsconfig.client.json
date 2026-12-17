@@ -16,6 +16,7 @@
     { "path": "../../canvas/canvas" },
     { "path": "../../agent/tool-canvas/tsconfig.client.json" },
     { "path": "../ui-layout" },
+    { "path": "../ui-media" },
     { "path": "../../../../packages/client/ui-renderer" },
     { "path": "../../foundation/ids" },
     { "path": "../../foundation/contracts" },

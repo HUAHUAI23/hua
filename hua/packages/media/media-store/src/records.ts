@@ -22,6 +22,7 @@ export function ready(db: SqliteSession, id: MediaObjectId): MediaObject {
 }
 
 export class References {
+  protected lastActivity = Date.now()
   readonly #kinds = new Map<string, 'backup' | 'local'>()
   readonly #active = new Set<string>()
   constructor(readonly database: HuaDb) {}
@@ -53,6 +54,7 @@ export class References {
       this.database.transaction(db => { this.write(id, owner, add, db) })
       return
     }
+    this.lastActivity = Date.now()
     if (!this.#active.has(owner.kind) || !owner.id.trim() || !owner.role.trim()) throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
     ready(session, id)
     const key = [id, owner.kind, owner.id, owner.role]

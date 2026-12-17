@@ -1,6 +1,7 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
+import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
@@ -19,6 +20,7 @@ export interface TaskCardActions {
     onError: () => void,
   ): () => void
   onReset(refresh: () => void): () => void
+  openMedia?(request: MediaViewerOpenRequest): boolean
   tasks: TaskProjectionStore
 }
 
@@ -312,7 +314,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
     {task.status === 'succeeded' && (task.media.length > 0 || task.mediaIds.length > 0) && (
       <div className={css.mediaRow}>
         {task.media.length > 0
-          ? task.media.map(item => {
+          ? task.media.map((item, index) => {
             const attempt = thumbAttempts[item.id] ?? 0
             const failed = failedThumbs.has(item.id)
             if (failed) {
@@ -329,6 +331,18 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
               aria-haspopup="dialog"
               aria-label={t('openViewer')}
               onClick={event => {
+                const opened = actions.openMedia?.({
+                  items: task.media.map(entry => ({
+                    mediaId: entry.id,
+                    src: entry.fullUrl,
+                    thumbSrc: entry.thumbUrl,
+                    kind: 'image' as const,
+                    title: task.modelName,
+                  })),
+                  index,
+                  source: 'card',
+                })
+                if (opened) return
                 openerRef.current = event.currentTarget
                 setViewer(item)
               }}

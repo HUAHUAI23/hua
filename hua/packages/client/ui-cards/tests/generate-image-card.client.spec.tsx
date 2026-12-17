@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Suspense, type ComponentProps } from 'react'
 import type { GenTaskStatus } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import * as uiMedia from '@hua/ui-media/client'
 import type { CardTaskSnapshot } from '../src/types.ts'
 import { Card, apply as applyCards } from '../src/client/index.tsx'
 import { en, zh } from '../src/client/locales.ts'
@@ -696,5 +699,133 @@ describe('GenerateImageCard', () => {
     const pendingView = render(<Card {...pending as ComponentProps<typeof Card>} />)
     expect(pendingView.getByText('Generic tool result')).toBeTruthy()
     expect(actions.getTask).not.toHaveBeenCalled()
+  })
+
+  it('loads only thumbnails before click and opens originals in global @hua/ui-media viewer from mounted card plugin', async () => {
+    const runtime = await SlotTestRuntime.create()
+    onTestFinished(() => runtime.dispose())
+    const { ctx } = runtime
+    const locale = new LocaleRuntime(ctx)
+    locale.setLocale('en')
+    ctx.provide('locale', locale)
+    runtime.slots.installLocale(locale)
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const taskId = newGenTaskId()
+    const media1 = newMediaObjectId()
+    const media2 = newMediaObjectId()
+
+    const sessionId = await runtime.sessions.add({ id: 'card-global-viewer' })
+    using session = runtime.sessions.retain(sessionId)
+    await session.ready
+
+    function TestHost({ renderSlot, SessionProvider }: PropsRenderSlots<'shell.overlay' | 'tool.call.toolview'>) {
+      return (
+        <div>
+          <div data-testid="card-host">
+            <SessionProvider session={session}>
+              {renderSlot('tool.call.toolview', {
+                callId: 'gen-call-global-viewer',
+                toolName: 'generate_image',
+                phase: 'result',
+                block: {
+                  meta: {
+                    schema: 'hua.generate-image.v1',
+                    version: 1,
+                    taskId,
+                    jobId: 'job-global-viewer',
+                    canvasId,
+                    nodeId,
+                    status: 'running',
+                    modelName: 'GPT Image 1',
+                    estimate: { amount: 0.25, currency: 'USD' },
+                    mediaIds: [],
+                  },
+                },
+                fallback: <span>Generic tool result</span>,
+              } as never, { entryKey: 'generate_image' })}
+            </SessionProvider>
+          </div>
+          <div data-testid="overlay-host">{renderSlot('shell.overlay', {})}</div>
+        </div>
+      )
+    }
+    await runtime.root.declare({
+      'shell.overlay': { kind: 'list', scope: 'root' },
+      'tool.call.toolview': { kind: 'keyed', scope: 'session' },
+    }, TestHost)
+
+    const get = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        taskId,
+        status: 'succeeded' as const,
+        statusVersion: 4,
+        source: 'cloud' as const,
+        media: [
+          { id: media1, thumbUrl: `/hua/media/${media1}?v=thumb&rev=1`, fullUrl: `/hua/media/${media1}` },
+          { id: media2, thumbUrl: `/hua/media/${media2}?v=thumb&rev=1`, fullUrl: `/hua/media/${media2}` },
+        ],
+      } satisfies CardTaskSnapshot,
+    }))
+    const watch = vi.fn((_target: unknown, signal?: AbortSignal) => ({
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => new Promise<IteratorResult<CardTaskSnapshot>>(resolve => {
+            if (signal?.aborted) {
+              resolve({ value: undefined, done: true })
+              return
+            }
+            signal?.addEventListener('abort', () => { resolve({ value: undefined, done: true }) }, { once: true })
+          }),
+        }
+      },
+    }))
+
+    Object.assign(ctx.remote, {
+      cardTasks: { get, retry: vi.fn(), watch },
+      canvas: {
+        canUndoAgentCall: vi.fn(),
+        undoAgentCall: vi.fn(),
+        hasNode: vi.fn(),
+      },
+    })
+
+    await runtime.mount(uiMedia)
+    await applyCards(ctx)
+
+    const rootView = runtime.renderRoot()
+    const cardHost = rootView.getByTestId('card-host')
+    const overlayHost = rootView.getByTestId('overlay-host')
+    expect(within(overlayHost).queryByTestId('hua-media-viewer')).toBeNull()
+
+    const thumbButtons = await within(cardHost).findAllByRole('button', { name: en.openViewer })
+    expect(thumbButtons).toHaveLength(2)
+    // Before click: card loads ONLY thumbnail URLs, no original URLs
+    const cardImgs = Array.from(cardHost.querySelectorAll('img')).map(img => img.getAttribute('src'))
+    expect(cardImgs).toEqual([
+      `/hua/media/${media1}?v=thumb&rev=1`,
+      `/hua/media/${media2}?v=thumb&rev=1`,
+    ])
+    expect(within(overlayHost).queryByTestId('hua-media-viewer')).toBeNull()
+
+    // Click first card thumbnail -> opens global viewer with original image, no local dialog
+    await act(async () => { fireEvent.click(thumbButtons[0]!) })
+    expect(cardHost.querySelector('dialog')).toBeNull()
+    const viewer = within(overlayHost).getByTestId('hua-media-viewer')
+    expect(viewer.getAttribute('data-source')).toBe('card')
+    expect(within(viewer).getByTestId('hua-media-counter').textContent).toBe('1 / 2')
+    expect(within(viewer).getByAltText('GPT Image 1').getAttribute('src')).toBe(`/hua/media/${media1}`)
+
+    // ArrowRight navigates to the second generated image original
+    await act(async () => { fireEvent.keyDown(window, { key: 'ArrowRight' }) })
+    expect(within(viewer).getByTestId('hua-media-counter').textContent).toBe('2 / 2')
+    expect(within(viewer).getByAltText('GPT Image 1').getAttribute('src')).toBe(`/hua/media/${media2}`)
+
+    // Escape closes global viewer
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    expect(within(overlayHost).queryByTestId('hua-media-viewer')).toBeNull()
+    rootView.unmount()
   })
 })

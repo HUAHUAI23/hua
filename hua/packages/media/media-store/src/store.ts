@@ -18,10 +18,21 @@ function failure(error: unknown, remote = false): never {
 
 /** Each caller commits its own owner even when a concurrent import publishes the same digest. */
 export class Store extends References implements MediaStoreHost {
+  #imports = 0
   readonly #pending = new Map<string, Promise<void>>()
   constructor(database: HuaDb, readonly home: string, readonly config: Config,
-    public ffmpeg?: FfmpegProbe, private readonly imported?: (object: MediaObject) => void) {
+    public ffmpeg?: FfmpegProbe, private imported?: (object: MediaObject) => void,
+    private restored?: (id: MediaObjectId) => void) {
     super(database)
+  }
+
+  stopNotifications() {
+    this.imported = undefined
+    this.restored = undefined
+  }
+
+  idle() {
+    return this.#imports === 0 && Date.now() - this.lastActivity >= this.config.gcIdleMs
   }
 
   async importFile(path: string, options: ImportOptions & { move?: boolean }): Promise<MediaObject> {
@@ -49,19 +60,28 @@ export class Store extends References implements MediaStoreHost {
     const timeout = AbortSignal.timeout(this.config.remoteFetchTimeoutMs)
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
     try {
-      const result = await transfer(this.home, url, options.headers, this.config, signal,
-        (path, sha256, bytes, hint) => this.commit(path, sha256, bytes, options, 'url', signal, hint))
-      this.imported?.(result)
-      return result
+      return await this.runImport(() => transfer(this.home, url, options.headers, this.config, signal,
+        (path, sha256, bytes, hint) => this.commit(path, sha256, bytes, options, 'url', signal, hint)))
     } catch (error) { return failure(error, true) }
   }
 
   private async ingest(stream: ReadableStream<Uint8Array>, options: ImportOptions, source: 'file' | 'stream', hint?: string) {
     const signal = options.signal ?? new AbortController().signal
-    const result = await stage(this.home, stream, this.config.maxImportBytes, signal,
-      (path, sha256, bytes) => this.commit(path, sha256, bytes, options, source, signal, hint))
-    this.imported?.(result)
-    return result
+    return this.runImport(() => stage(this.home, stream, this.config.maxImportBytes, signal,
+      (path, sha256, bytes) => this.commit(path, sha256, bytes, options, source, signal, hint)))
+  }
+
+  private async runImport(load: () => Promise<{ object: MediaObject, restored: boolean }>) {
+    this.#imports++
+    try {
+      const { object, restored } = await load()
+      if (restored) this.restored?.(object.id)
+      this.imported?.(object)
+      return object
+    } finally {
+      this.#imports--
+      this.lastActivity = Date.now()
+    }
   }
 
   private async commit(path: string, sha256: string, bytes: number, options: ImportOptions,
@@ -88,6 +108,8 @@ export class Store extends References implements MediaStoreHost {
     await pending
     signal.throwIfAborted()
     return this.database.transaction(db => {
+      // Publication can race another process finishing a purge before this write lock.
+      this.check(identity)
       const prior = byHash(db, sha256)
       const id = prior?.id ?? newMediaObjectId()
       if (!prior) {
@@ -104,13 +126,14 @@ export class Store extends References implements MediaStoreHost {
       const now = Date.now()
       db.run(`INSERT INTO media_local_state(media_id,availability,last_verified_at,unreferenced_since,created_at,updated_at)
         VALUES(?,'available',?,?,?,?) ON CONFLICT(media_id) DO UPDATE SET availability='available',
+        unreferenced_since=CASE WHEN unreferenced_since IS NOT NULL THEN excluded.unreferenced_since END,
         last_verified_at=excluded.last_verified_at, updated_at=excluded.updated_at`, [id,now,now,now,now])
       if (options.owner) this.ref(id, options.owner, db)
-      return ready(db, id)
+      return { object: ready(db, id), restored: prior?.status === 'trashed' }
     })
   }
 
-  private check(object: MediaObject) {
+  private check(object: Pick<MediaObject, 'sha256' | 'mime' | 'bytes'>) {
     try {
       const path = original(this.home, object)
       checkLocation(this.home, path)
@@ -122,6 +145,7 @@ export class Store extends References implements MediaStoreHost {
   }
 
   get(id: MediaObjectId) {
+    this.lastActivity = Date.now()
     const object = this.database.read(db => lookup(db, id))
     if (object?.status !== 'ready') return
     const availability = this.database.read(db => db.get('SELECT availability FROM media_local_state WHERE media_id=?', [id]))?.availability
@@ -137,15 +161,53 @@ export class Store extends References implements MediaStoreHost {
   }
 
   restore(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): MediaObject {
-    if (!session) return this.database.transaction(db => this.restore(id, owner, db))
+    if (!session) {
+      const result = this.database.transaction(db => this.restoreIn(db, id, owner))
+      if (result.restored) this.restored?.(id)
+      return result.object
+    }
+    const result = this.restoreIn(session, id, owner)
+    if (result.restored && this.restored) {
+      // The caller owns COMMIT. Only this transaction's unique outbox entry can confirm it.
+      const entry = session.get(`SELECT o.id FROM cloud_outbox o JOIN media_objects m
+        ON o.entity_id=m.id AND o.rev=m.rev WHERE o.entity_type='media_object' AND m.id=?`, [id])
+      const key = entry?.id
+      if (typeof key === 'string') queueMicrotask(() => {
+        if (!this.restored) return
+        let committed
+        try {
+          committed = this.database.read(db => db.get('SELECT 1 FROM cloud_outbox WHERE id=?', [key]))
+        } catch (error) {
+          // The database owner can close SQLite between COMMIT and this microtask.
+          if (errno(error, 'ERR_INVALID_STATE')) return
+          throw error
+        }
+        if (committed) this.restored(id)
+      })
+    }
+    return result.object
+  }
+
+  private restoreIn(session: SqliteSession, id: MediaObjectId, owner: MediaOwnerRef) {
     const object = lookup(session, id)
     if (!object || (object.status !== 'ready' && object.status !== 'trashed')) throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
-    const availability = this.database.read(db => db.get('SELECT availability FROM media_local_state WHERE media_id=?', [id]))?.availability
+    const restored = object.status === 'trashed'
+    if (restored && !session.get('SELECT 1 FROM media_objects WHERE id=? AND deleted_at>?', [id, Date.now() - this.config.trashRetentionMs])) {
+      throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
+    }
+    const availability = session.get('SELECT availability FROM media_local_state WHERE media_id=?', [id])?.availability
     if (availability === 'corrupt' || availability === 'quarantined') throw new MediaError('HUA_MEDIA_UNAVAILABLE')
     this.check(object)
-    if (object.status === 'trashed') session.writeSyncable('media_objects', { id, status: 'ready' })
-    this.ref(id, owner, session)
-    return ready(session, id)
+    session.exec('SAVEPOINT media_restore')
+    try {
+      if (restored) session.writeSyncable('media_objects', { id, status: 'ready' })
+      this.ref(id, owner, session)
+      session.exec('RELEASE media_restore')
+    } catch (error) {
+      session.exec('ROLLBACK TO media_restore; RELEASE media_restore')
+      throw error
+    }
+    return { object: ready(session, id), restored }
   }
 
   async open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia> {

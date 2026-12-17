@@ -1,6 +1,7 @@
 import { createContext, memo, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { MediaObjectId, NodeId } from '@hua/ids'
+import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
 import type { Card, Mirror } from './mirror.ts'
 import type { ConversationLocateResult, ConversationLocateTarget } from './sync.ts'
@@ -27,6 +28,7 @@ export interface CanvasNodeContextValue {
   isHighlighted?: ((id: string) => boolean) | undefined
   subscribeHighlight?: ((id: string, listener: () => void) => () => void) | undefined
   onLocateConversation?: ((target: Omit<ConversationLocateTarget, 'canvasId'>) => Promise<ConversationLocateResult> | ConversationLocateResult) | undefined
+  onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -182,6 +184,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         t={ctx.t}
         runtime={runtime}
         hasAttributionBadge={Boolean(attribution)}
+        {...(ctx.onOpenMedia ? { onOpenMedia: ctx.onOpenMedia } : {})}
       />
     </div>
   )

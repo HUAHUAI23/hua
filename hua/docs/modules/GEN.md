@@ -55,7 +55,7 @@ interface ModelCaller {
 }
 ```
 
-`ModelSpec` 只描述模型语义，不发 HTTP 请求。`ModelCaller` 只实现一种 API 格式与模型的请求、响应映射和厂商错误归一。`ConnectionSelector` 按任务创建时记录的来源筛选连接，再按权重和健康状态排序。任务一旦提交成功，TSK 保存连接绑定，后续 poll 和 cancel 只使用该连接。
+`ModelSpec` 只描述模型语义，不发 HTTP 请求。`ModelCaller` 只实现一种 API 格式与模型的请求、响应映射和厂商错误归一。`ConnectionSelector` 按任务创建时记录的来源筛选连接，再按健康状态和权重排序。提交阶段只在确定请求未被上游接收时排除失败连接并选择同来源候选。TSK 在每次尝试前事务性记录连接绑定。上游受理或结果未知后绑定不可变，后续 poll 和 cancel 只使用该连接。
 
 `validate` 在调用前完成模型 key、参数 schema、媒体槽位和能力上限校验。`estimate` 使用同一份 `ModelSpec.getPricingInput`，避免目录价格和运行时计费字段分叉。默认值在 `validate` 的显式解析步骤确定。
 
@@ -93,8 +93,9 @@ GEN 提供模型目录和连接视图给 B5 的设置页。连接列表返回掩
 | 参数或媒体能力不符合 | `HUA_GEN_INVALID_CONFIG` | 返回字段错误，不发请求 |
 | 选择来源没有可用连接 | `HUA_GEN_CONNECTION_MISSING` | 直接失败，不跨来源回退 |
 | caller 不支持参数 | `HUA_GEN_UNSUPPORTED` | 换同来源的其他 caller 或失败 |
-| 厂商返回可重试错误 | `HUA_GEN_PROVIDER_RETRYABLE` | 由 TSK 按任务策略重试 |
+| 厂商明确拒绝受理且可重试 | `RetryableSubmissionRejection`（`HUA_GEN_PROVIDER_RETRYABLE`） | TSK 仅在同来源尝试其他连接 |
 | 厂商返回永久错误 | `HUA_GEN_PROVIDER_FAILED` | 由 TSK 结束任务并记录摘要 |
+| 请求已发送但结果未知 | `HUA_TASK_SUBMISSION_UNKNOWN` | 不切换连接，要求显式确认后重试 |
 
 GEN provider 卸载时注销 caller 和连接健康监听，不保留 HTTP 客户端或密钥引用。网络请求的未知结果由 TSK 的 submissionToken 状态处理。
 
@@ -107,7 +108,7 @@ GEN provider 卸载时注销 caller 和连接健康监听，不保留 HTTP 客�
 ## 10. 测试计划
 
 - ModelSpec 单元测试覆盖 schema、默认值、媒体槽位、能力上限、任务模式和计费输入。
-- ConnectionSelector 契约测试覆盖 BYOK 来源锁定、同来源故障切换、健康排序和任务连接绑定。
+- ConnectionSelector 与 TSK 契约测试覆盖同来源排除与切换、发送后结果未知不切换、跨来源禁止回退，以及受理后 poll/cancel 使用不可变连接绑定。
 - OpenAI Images adapter 使用录制回放 fixture 覆盖请求 JSON、认证头、同步结果、错误映射和未知响应。
 - provider-callers 在 Node 与 Bun 的共享包测试中只使用注入的 HTTP transport，不依赖运行时专有 API。
 - 目录测试覆盖版本合并、重复 key 拒绝、缺失 caller 和公开视图不泄露密钥。

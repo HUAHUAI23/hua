@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { newCanvasId } from '@hua/ids'
+import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import * as uiMedia from '@hua/ui-media/client'
+import type { MediaOverlayStore } from '@hua/ui-media/client'
+import { defaultMediaUrlFor } from '../src/client/node-registry.ts'
+import { VideoGenerationCard } from '../src/client/video-node.tsx'
 import { imageService } from './images.client.ts'
 import { Preview } from '../src/client/preview.tsx'
 
@@ -107,4 +113,137 @@ it('retains drafts and generated versions when the locale function changes', asy
   expect(screen.getByLabelText('next-body').value).toBe('Keep this note and generated version')
   expect(screen.getByText('next-succeeded')).toBeTruthy()
   expect(screen.getByText((_, element) => element?.textContent === 'GPT image 1 · next-versions 1')).toBeTruthy()
+})
+
+it('loads thumbnails before click and opens original image/video in global @hua/ui-media viewer from real canvas nodes', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  locale.setLocale('en')
+  ctx.provide('locale', locale)
+  let overlayStore: MediaOverlayStore | undefined
+  ctx.provide('slots', {
+    inject: (_name: string, register: () => unknown) => register(),
+    register: (options: { inject?: () => { store?: MediaOverlayStore } }) => {
+      overlayStore = options.inject?.().store
+      return () => {}
+    },
+  })
+  uiMedia.apply(ctx)
+  expect(overlayStore).toBeTruthy()
+
+  const overlayView = render(
+    <uiMedia.MediaViewerOverlay
+      slot="shell.overlay"
+      store={overlayStore!}
+      t={locale.bind('huaMedia')}
+    />,
+  )
+  expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
+
+  const openMedia = (request: uiMedia.MediaViewerOpenRequest) => {
+    const media = ctx.get('huaMedia')
+    if (media) {
+      media.open(request)
+      return true
+    }
+    return false
+  }
+
+  // 1. Real canvas image_generation node in Preview
+  const imageId = newMediaObjectId()
+  const taskId = newGenTaskId()
+  const images = imageService()
+  images.run.mockResolvedValueOnce({ id: taskId, status: 'succeeded', mediaIds: [imageId] })
+  const translate = (key: string) => key
+  const previewView = render(
+    <Preview images={images} canvasId={newCanvasId()} close={vi.fn()} t={translate} onOpenMedia={openMedia} />,
+  )
+  await screen.findByText('temporary')
+  const inspector = previewView.container.querySelector('aside')!
+  fireEvent.change(within(inspector).getByRole('textbox', { name: 'prompt' }), { target: { value: 'Sunrise valley' } })
+  fireEvent.click(within(inspector).getByRole('button', { name: 'run' }))
+  await screen.findByText('succeeded')
+
+  // Before click: only thumbnail URL is rendered, original is NOT loaded and viewer stays closed
+  const previewImgs = Array.from(previewView.container.querySelectorAll('img'))
+  expect(previewImgs.length).toBeGreaterThanOrEqual(2)
+  for (const img of previewImgs) {
+    expect(img.getAttribute('src')).toBe(`/hua/media/${imageId}?v=thumb&rev=1`)
+  }
+  expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
+
+  // Click canvas preview node thumbnail -> opens global viewer with original URL, no local dialog
+  const nodeThumbBtn = previewView.container.querySelector('article button[aria-haspopup="dialog"]') as HTMLButtonElement
+  expect(nodeThumbBtn).toBeTruthy()
+  await act(async () => { fireEvent.click(nodeThumbBtn) })
+  expect(previewView.container.querySelector('dialog')).toBeNull()
+  const imageViewer = overlayView.getByTestId('hua-media-viewer')
+  expect(imageViewer.getAttribute('data-source')).toBe('canvas')
+  expect(within(imageViewer).getByAltText('image').getAttribute('src')).toBe(`/hua/media/${imageId}`)
+
+  await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+  expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
+  previewView.unmount()
+
+  // 2. Real canvas video_generation node (VideoGenerationCard)
+  const videoId = newMediaObjectId()
+  const videoNodeId = newNodeId()
+  const videoView = render(
+    <VideoGenerationCard
+      id={videoNodeId}
+      node={{
+        id: videoNodeId,
+        createdBy: 'person',
+        frame: { position: { x: 0, y: 0 }, size: { width: 300, height: 268 } },
+        data: {
+          nodeType: 'video_generation',
+          title: 'Harbor clip',
+          prompt: 'Boats in morning mist',
+          params: { duration: 6 },
+          mediaSlots: {},
+          mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [videoId] }] },
+        },
+      }}
+      selected={false}
+      urlFor={defaultMediaUrlFor}
+      t={translate}
+      onOpenMedia={openMedia}
+    />,
+  )
+
+  // Before click: only poster image is rendered, no <video> or original URL
+  expect(videoView.container.querySelector('video')).toBeNull()
+  const posterImg = videoView.getByAltText('Harbor clip')
+  expect(posterImg.getAttribute('src')).toBe(`/hua/media/${videoId}?v=poster`)
+
+  // Click video node poster -> opens global viewer with original video stream URL
+  await act(async () => {
+    fireEvent.click(videoView.getByRole('button', { name: 'Harbor clip' }))
+  })
+  const videoViewer = overlayView.getByTestId('hua-media-viewer')
+  expect(videoViewer.getAttribute('data-source')).toBe('canvas')
+  expect(within(videoViewer).getByLabelText('Harbor clip').getAttribute('src')).toBe(`/hua/media/${videoId}`)
+
+  await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+  expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
+
+  // After poster 404/error: placeholder is shown, open button remains clickable and still opens original video
+  await act(async () => {
+    fireEvent.error(posterImg)
+  })
+  expect(videoView.getByTestId('video-poster-placeholder').textContent).toContain(translate('videoPosterUnavailable'))
+  const fallbackOpenButton = videoView.getByRole('button', { name: 'Harbor clip' })
+  await act(async () => {
+    fireEvent.click(fallbackOpenButton)
+  })
+  const fallbackViewer = overlayView.getByTestId('hua-media-viewer')
+  expect(fallbackViewer.getAttribute('data-source')).toBe('canvas')
+  const fallbackVideo = within(fallbackViewer).getByLabelText('Harbor clip')
+  expect(fallbackVideo.getAttribute('src')).toBe(`/hua/media/${videoId}`)
+  expect(fallbackVideo.getAttribute('poster')).toBeNull()
+
+  await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+  expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
 })

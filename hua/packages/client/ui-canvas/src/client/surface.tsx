@@ -1,6 +1,6 @@
 import type { Images } from './preview-host.ts'
 import { Preview } from './preview.tsx'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react'
 import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type ReactFlowInstance, type NodeChange } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -8,6 +8,7 @@ import type { CanvasEdit } from '@hua/canvas-yjs/types'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
+import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
 import {
   defaultMediaUrlFor,
   type CanvasMediaVariant,
@@ -121,10 +122,14 @@ export function Surface({
   const [initial, setInitial] = useState({ x: 24, y: 80, zoom: 1 })
   const [small, setSmall] = useState(false)
   const [zoom, setZoom] = useState(1)
+  const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
+  const [referencing, setReferencing] = useState(false)
+  const [referenceFailed, setReferenceFailed] = useState(false)
   const flow = useRef<ReactFlowInstance<Card> | null>(null)
   const [ready, setReady] = useState(false)
   const handled = useRef<Props['focus']>(undefined)
   const area = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const confirmed = useRef<Graph | null>(null)
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnect = useRef<() => void>(() => {})
@@ -248,20 +253,174 @@ export function Surface({
       isHighlighted: highlightStore.isHighlighted,
       subscribeHighlight: highlightStore.subscribe,
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
+      ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
     } : null),
-    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime, highlightStore, locateConversation],
+    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime, highlightStore, locateConversation, actions.openMedia],
   )
+  const selectedNodes = useMemo(
+    () => (graph?.nodes ?? []).filter(node => node.selected),
+    [graph],
+  )
+
+  useEffect(() => {
+    setReferenceFailed(false)
+  }, [selectedNodes])
+
+  useEffect(() => {
+    if (!contextMenu) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setContextMenu(null)
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) return
+      setContextMenu(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [contextMenu])
+
+  const sendNodesToAgent = useCallback(async (cards: readonly Card[]) => {
+    const referenceNodes = actions.referenceNodes
+    if (!referenceNodes || cards.length === 0 || referencing) return
+    setContextMenu(null)
+    setReferenceFailed(false)
+    setReferencing(true)
+    try {
+      const result = await referenceNodes({
+        canvasId,
+        nodes: cards.map(card => ({
+          nodeId: card.data.nodeId,
+          title: card.data.title,
+          nodeType: card.data.nodeType,
+          reference: toCanvasNodeReferenceInsert({ nodeId: card.data.nodeId, title: card.data.title }),
+        })),
+      })
+      if (!result.ok) setReferenceFailed(true)
+    } catch {
+      setReferenceFailed(true)
+    } finally {
+      setReferencing(false)
+    }
+  }, [actions.referenceNodes, canvasId, referencing])
+
+  const openNodeContextMenu = useCallback((event: ReactMouseEvent, node: Card) => {
+    if (!actions.referenceNodes) return
+    event.preventDefault()
+    const rect = area.current?.getBoundingClientRect()
+    const rawX = rect ? event.clientX - rect.left : event.clientX
+    const rawY = rect ? event.clientY - rect.top : event.clientY
+    const maxX = rect ? Math.max(8, rect.width - 236) : rawX
+    const maxY = rect ? Math.max(8, rect.height - 120) : rawY
+    setContextMenu({
+      node,
+      x: Math.max(8, Math.min(rawX, maxX)),
+      y: Math.max(8, Math.min(rawY, maxY)),
+    })
+  }, [actions.referenceNodes])
+
+  const closeContextMenu = useCallback(() => { setContextMenu(null) }, [])
+
+  const contextIncludesSelection = Boolean(
+    contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
+  )
+
   const overview = small && (graph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !graph
   return <div className={css.surface} data-canvas-surface="true" ref={area}>
     {graph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
         nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
-        deleteKeyCode={null} nodesDraggable={!disabled} onNodesChange={changes} onInit={init} onMove={moved}
-        onMoveEnd={stopped}>
+        deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} nodesDraggable={!disabled}
+        onNodesChange={changes} onInit={init} onMove={moved} onMoveEnd={stopped}
+        onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
         {overview && <Overview nodes={graph.nodes} edges={graph.edges} />}
       </ReactFlow>
     </CanvasNodeProvider>}
+    {actions.referenceNodes && selectedNodes.length > 0 && (
+      <div
+        className={css.selectionBar}
+        role="toolbar"
+        aria-label={t('selectionActions')}
+        data-canvas-selection-bar="true"
+        data-selected-count={selectedNodes.length}
+      >
+        <span className={css.selectionSummary}>
+          {selectedNodes.length === 1
+            ? selectedNodes[0]?.data.title
+            : `${selectedNodes.length} ${t('selectedCount')}`}
+        </span>
+        <button
+          type="button"
+          className={css.selectionAction}
+          data-action="reference-agent"
+          disabled={referencing}
+          onClick={() => { void sendNodesToAgent(selectedNodes) }}
+        >
+          <span className={css.referenceAt} aria-hidden="true">@</span>
+          <span>{t('sendToAgent')}</span>
+        </button>
+      </div>
+    )}
+    {actions.referenceNodes && contextMenu && (
+      <div
+        ref={menuRef}
+        className={css.contextMenu}
+        role="menu"
+        aria-label={t('nodeContextMenu')}
+        data-canvas-node-menu="true"
+        data-target-node-id={contextMenu.node.data.nodeId}
+        style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+      >
+        <div className={css.contextMenuHeader}>{contextMenu.node.data.title}</div>
+        {contextIncludesSelection ? (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              className={css.contextMenuItem}
+              data-action="reference-selected"
+              disabled={referencing}
+              onClick={() => { void sendNodesToAgent(selectedNodes) }}
+            >
+              <span className={css.referenceAt} aria-hidden="true">@</span>
+              <span>{`${t('sendToAgent')} (${selectedNodes.length})`}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={css.contextMenuItem}
+              data-action="reference-single"
+              disabled={referencing}
+              onClick={() => { void sendNodesToAgent([contextMenu.node]) }}
+            >
+              <span>{t('mentionThisOnly')}</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            role="menuitem"
+            className={css.contextMenuItem}
+            data-action="reference-single"
+            disabled={referencing}
+            onClick={() => { void sendNodesToAgent([contextMenu.node]) }}
+          >
+            <span className={css.referenceAt} aria-hidden="true">@</span>
+            <span>{t('sendToAgent')}</span>
+          </button>
+        )}
+      </div>
+    )}
+    {referenceFailed && (
+      <div className={css.referenceAlert} role="alert" data-canvas-reference-error="true">
+        <span>{t('referenceFailed')}</span>
+        <button type="button" onClick={() => { setReferenceFailed(false) }}>{t('close')}</button>
+      </div>
+    )}
     <div className={css.controls}>
       <button aria-label={t('zoomOut')} onClick={() => { void flow.current?.zoomOut() }}>−</button>
       <output>{Math.round(zoom * 100)}%</output>
@@ -276,7 +435,7 @@ export function Surface({
       <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
       <button disabled={disabled || !draft.trim()}>{t('add')}</button>
     </form>
-    {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} />}
+    {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} onOpenMedia={actions.openMedia} />}
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
       : !graph || !graph.nodes.length ? <div className={css.notice} role="status">{t(graph ? 'empty' : 'loading')}</div> : null}

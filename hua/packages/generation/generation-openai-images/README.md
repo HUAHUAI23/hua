@@ -6,4 +6,4 @@
 
 在 `@hua/generation` 之后挂载此插件。默认和 `HUA_MODEL_MODE=mock` 均返回固定 PNG，不读密钥、不使用外部 transport。只有显式选择 `real` 才通过注入的 transport 调用选定的 BYOK 连接。连接的 HTTPS 基址可为站点根（补 `/v1`）或带版本的 API 根。提交方用 `ctx.generationRouteResolver.resolve` 解析连接快照。adapter 使用路由的 `baseUrl` 和已绑定鉴权的 transport，不再接触密钥。
 
-[Images 接口](https://developers.openai.com/api/reference/resources/images/methods/generate)的 `b64_json` 作为 PNG data URL 返回给 TSK。消费方应将解码后的流交给 MED 的 `importStream`，避免在日志或 Session 中保存图片正文。HTTP 408、429、5xx 和传输超时交给 TSK 判断重试，取消抛出 `AbortError`，其余 HTTP 错误与未知响应按永久失败处理。
+[Images 接口](https://developers.openai.com/api/reference/resources/images/methods/generate)的 `b64_json` 作为 PNG data URL 返回给 TSK。消费方应将解码后的流交给 MED 的 `importStream`，避免在日志或 Session 中保存图片正文。只有 HTTP 429 限流明确拒收，可切换同来源连接。HTTP 408、5xx、传输故障和无法读取或解析的成功响应都保留为未知结果，需要确认后重试。取消抛出 `AbortError`，其余 HTTP 错误按永久失败处理。

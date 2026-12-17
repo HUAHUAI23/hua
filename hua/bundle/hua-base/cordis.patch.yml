@@ -45,6 +45,9 @@
     - id: hua-media-store
       name: '@hua/media-store'
 
+    - id: hua-story-assets
+      name: '@hua/story-assets'
+
     - id: hua-hello
       name: '@hua/hello'
 
@@ -79,6 +82,12 @@
 
     - id: hua-ui-cards
       name: '@hua/ui-cards'
+
+    - id: hua-ui-media
+      name: '@hua/ui-media'
+
+    - id: hua-ui-assets
+      name: '@hua/ui-assets'
 
     - id: sample-notes
       name: '@hua/sample-notes'
@@ -130,3 +139,6 @@
 
     - id: hua-tool-generate
       name: '@hua/tool-generate'
+
+    - id: hua-tool-assets
+      name: '@hua/tool-assets'

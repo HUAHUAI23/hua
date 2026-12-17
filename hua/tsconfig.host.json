@@ -10,6 +10,7 @@
     { "path": "packages/agent/agent-kit" },
     { "path": "packages/agent/prompt-presets" },
     { "path": "packages/agent/tool-generate" },
+    { "path": "packages/agent/tool-assets" },
     { "path": "packages/agent/agent-wake" },
     { "path": "packages/agent/tool-media" },
     { "path": "packages/media/media-derive" },
@@ -37,6 +38,7 @@
     },
     { "path": "packages/canvas/flows" },
     { "path": "packages/content/documents" },
+    { "path": "packages/content/story-assets" },
     {
       "path": "packages/foundation/hello"
     },

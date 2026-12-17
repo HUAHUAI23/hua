@@ -59,7 +59,10 @@ it('reopens a crashed Host, reconciles the HTTP receipt and imports all four res
       ctx.provide('huaDb', db)
       ctx.provide('mediaStore', store)
       ctx.provide('jobs', {})
-      ctx.provide('connections', { select, list: () => [binding] })
+      ctx.provide('connections', {
+        select, list: () => [binding],
+        selector: { reportSuccess: () => {}, reportFailure: () => {} },
+      })
       ctx.provide('generationRouteResolver', routeResolver)
       ctx.provide('generation', { validate, submit, callers: { resolve: () => ({ queryByToken, poll }) } })
       await ctx.plugin(tasks)
