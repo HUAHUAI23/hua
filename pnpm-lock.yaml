@@ -2078,18 +2078,33 @@ importers:
 
   hua/packages/client/ui-assets:
     dependencies:
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets
+      '@hua/ui-layout':
+        specifier: workspace:~
+        version: link:../ui-layout
+      '@hua/ui-media':
+        specifier: workspace:~
+        version: link:../ui-media
       '@tanstack/react-query':
         specifier: ^5.108.7
         version: 5.108.7(@types/react@19.3.2)(react@19.3.1)
@@ -2097,6 +2112,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../../../packages/client/connection
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:^
         version: link:../../../../packages/client/locale
@@ -2115,15 +2133,12 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots
-      '@deepseek-ai/dsh-typert-protocol':
-        specifier: workspace:^
-        version: link:../../../../packages/typert/protocol
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
-      '@hua/media-store':
-        specifier: workspace:~
-        version: link:../../media/media-store
+      '@tanstack/react-virtual':
+        specifier: 3.14.10
+        version: 3.14.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
