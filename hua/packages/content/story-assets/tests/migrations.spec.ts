@@ -154,7 +154,9 @@ it('publishes one owner invalidation after commit, suppressing duplicate binding
   if (!variant) throw new Error('Missing wet variant')
   const image = ctx.storyAssets.addImage(variant.id, newMediaObjectId())
   ctx.storyAssets.addImage(variant.id, image.mediaId)
-  expect(() => ctx.storyAssets.deleteVariant(asset.defaultVariantId)).toThrow(assets.AssetError)
+  expect(() => {
+    ctx.storyAssets.deleteVariant(asset.defaultVariantId)
+  }).toThrow(assets.AssetError)
   ctx.storyAssets.updateImage(image.id, { caption: '伞面' })
   ctx.storyAssets.removeImage(image.id)
   ctx.storyAssets.deleteVariant(variant.id)

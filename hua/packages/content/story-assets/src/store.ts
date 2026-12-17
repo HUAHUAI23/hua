@@ -307,7 +307,7 @@ export function createStoryAssets(
       })
     },
     delete(id) {
-      return write('delete', session => {
+      write('delete', session => {
         const asset = readAsset(session, liveAsset(session, id))
         for (const image of assetImages(session, id)) removeImageIn(session, image)
         for (const variant of rows<Row>(session,
@@ -320,7 +320,7 @@ export function createStoryAssets(
       })
     },
     deleteVariant(id) {
-      return write('deleteVariant', session => {
+      write('deleteVariant', session => {
         const variantRow = liveVariant(session, id)
         if (variantRow.state_key === 'base') throw new AssetError('HUA_ASSET_CONFLICT')
         const children = row(session,
@@ -390,7 +390,7 @@ export function createStoryAssets(
       })
     },
     removeImage(imageId) {
-      return write('removeImage', session => {
+      write('removeImage', session => {
         const image = row(session,
           'SELECT * FROM story_asset_images WHERE id=? AND deleted_at IS NULL', [imageId])
         if (!image) throw new AssetError('HUA_ASSET_NOT_FOUND')
