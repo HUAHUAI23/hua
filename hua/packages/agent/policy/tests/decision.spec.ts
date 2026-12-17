@@ -80,6 +80,6 @@ describe('spend policy', () => {
     { sessionBudget: -1 },
     { sessionBudget: '10' },
   ])('rejects invalid settings %o', settings => {
-    expect(() => Schema.resolve(settings, Config)).toThrow()
+    expect(() => Schema.resolve(settings, Config, {})).toThrow()
   })
 })

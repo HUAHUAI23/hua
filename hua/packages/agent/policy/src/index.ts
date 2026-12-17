@@ -1,6 +1,8 @@
 /** Host 花费策略。每次按当前设置、已入账费用和本次估价重新决策。 */
 
+import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import type { Session } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
 import type { CostEstimate } from '@hua/generation'
 import type { UsageSummary } from '@hua/usage'
@@ -67,4 +69,62 @@ export function decideSpend(config: Config, estimate: CostEstimate, usage: Usage
     return { kind: 'allow' }
   }
   return { kind: 'require_approval' }
+}
+
+/** 仅由 Host 审批流程调用。单次批准不写入同类授权。 */
+export interface HuaPolicy {
+  /**
+   * @param session - 发起调用的会话。
+   * @param tool - 本次调用的工具名。
+   * @param estimate - agent-kit 已校验参数后取得的本次估价。
+   * @returns 结合当前设置、会话授权与最新已入账用量的决策。
+   * @throws PolicyError 估价或用量不可用时，调用方必须停止派发。
+   */
+  evaluate(session: Session, tool: string, estimate: CostEstimate): SpendDecision
+  /**
+   * @param session - 用户明确同意同类操作的会话实例。
+   * @param tool - 此后在本会话内免于重复询问的工具名。
+   */
+  grant(session: Session, tool: string): void
+  /**
+   * @param session - 撤销同类授权的会话实例。
+   * @param tool - 恢复按自主度询问的工具名。
+   */
+  revoke(session: Session, tool: string): void
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context { huaPolicy: HuaPolicy }
+}
+
+/** Host 策略服务插件。 */
+export const name = 'hua-policy'
+/** 用量服务不可用时不提供决策。 */
+export const inject = ['huaUsage']
+
+/**
+ * @param ctx - 提供会话用量的 Host 上下文。
+ * @param config - Cordis 绑定的实时设置。
+ */
+export function apply(ctx: Context, config: Config): void {
+  const grants = new WeakMap<Session, Set<string>>()
+  ctx.provide('huaPolicy', {
+    evaluate(session, tool, estimate) {
+      let usage: UsageSummary
+      try {
+        usage = ctx.huaUsage.summary({ sessionId: session.id })
+      } catch (cause) {
+        throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE', { cause })
+      }
+      return decideSpend(config, estimate, usage, grants.get(session)?.has(tool) === true)
+    },
+    grant(session, tool) {
+      const tools = grants.get(session) ?? new Set<string>()
+      tools.add(tool)
+      grants.set(session, tools)
+    },
+    revoke(session, tool) {
+      grants.get(session)?.delete(tool)
+    },
+  })
 }
