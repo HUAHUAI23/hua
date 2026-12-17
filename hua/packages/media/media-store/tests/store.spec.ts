@@ -35,13 +35,14 @@ async function fixture() {
   database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
   database.registerBackupTable({ table: 'media_refs', entityType: 'media_ref' })
   const imported = vi.fn()
-  const store = new Store(database, home, Config({}), undefined, imported)
+  const restored = vi.fn()
+  const store = new Store(database, home, Config({}), undefined, imported, restored)
   store.registerOwnerKind('canvas', 'backup')
   store.registerOwnerKind('task', 'local')
   const bytes = await sharp({ create: { width: 23, height: 17, channels: 3, background: 'red' } }).png().toBuffer()
   const file = join(home, 'wrong.jpg')
   await writeFile(file, bytes)
-  return { home, database, store, file, bytes, imported }
+  return { home, database, store, file, bytes, imported, restored }
 }
 
 it('publishes one immutable original across concurrent sources, reads inclusive ranges and moves only after commit', async () => {
@@ -195,11 +196,32 @@ it('never overwrites a conflicting original with the same byte length', async ()
 })
 
 it('restores a trashed object but never reuses a purged identity', async () => {
-  const { store, database, file } = await fixture()
+  const { store, database, file, restored } = await fixture()
   const { id } = await store.importFile(file, upload)
   const status = (value: string) => database.transaction(db => db.run('UPDATE media_objects SET status=? WHERE id=?',[value,id]))
-  status('trashed')
-  expect(store.restore(id,owner)).toMatchObject({ id,status: 'ready' })
+  database.transaction(db => {
+    db.run("UPDATE media_objects SET status='trashed' WHERE id=?", [id])
+    db.writeSyncable('media_objects', { id, deleted: true })
+  })
+  const deletedAt = database.read(db => db.get('SELECT deleted_at FROM media_objects WHERE id=?', [id]))?.deleted_at
+  expect(deletedAt).toBeTypeOf('number')
+  database.transaction(db => {
+    expect(() => store.restore(id, { ...owner, kind: 'invalid' }, db)).toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
+  })
+  expect(() => database.transaction(db => {
+    store.restore(id, owner, db)
+    throw new Error('rollback')
+  })).toThrow('rollback')
+  expect(database.read(db => db.get('SELECT status,deleted_at FROM media_objects'))).toMatchObject({
+    status: 'trashed', deleted_at: deletedAt,
+  })
+  database.transaction(db => {
+    expect(store.restore(id, owner, db)).toMatchObject({ id, status: 'ready' })
+    expect(restored).not.toHaveBeenCalled()
+  })
+  await Promise.resolve()
+  expect(restored).toHaveBeenCalledExactlyOnceWith(id)
+  expect(database.read(db => db.get('SELECT deleted_at FROM media_objects'))?.deleted_at).toBeNull()
   store.unref(id,owner)
   status('purging')
   await expect(store.importFile(file,upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_REFERENCE_CONFLICT' })
@@ -421,6 +443,35 @@ async function savedOffset(folder: string, offset: number) {
   })
 }
 
+it('keeps GC idle time suspended through a URL download and reports a restored original once', async () => {
+  const { store, home, database, file, bytes, restored } = await fixture()
+  const { id } = await store.importFile(file, upload)
+  database.transaction(db => {
+    db.run("UPDATE media_objects SET status='trashed' WHERE id=?", [id])
+    db.writeSyncable('media_objects', { id, deleted: true })
+  })
+  const { response } = reply(200, { etag, 'content-length': String(bytes.length) }, bytes.subarray(0, 23), true)
+  const download = store.importUrl(remoteUrl, upload)
+  await savedOffset(join(home, 'tmp', 'media-imports'), 23)
+  let now = Date.now() + store.config.gcIdleMs
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  onTestFinished(() => { clock.mockRestore() })
+  expect(store.idle()).toBe(false)
+  expect(restored).not.toHaveBeenCalled()
+  response.push(bytes.subarray(23))
+  response.push(null)
+  await expect(download).resolves.toMatchObject({ id, status: 'ready' })
+  expect(restored).toHaveBeenCalledExactlyOnceWith(id)
+  expect(store.idle()).toBe(false)
+  now += store.config.gcIdleMs
+  expect(store.idle()).toBe(true)
+  await expect(store.importUrl('http://127.0.0.1', upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_REMOTE_URL_BLOCKED' })
+  expect(store.idle()).toBe(false)
+  now += store.config.gcIdleMs
+  expect(store.idle()).toBe(true)
+  expect(restored).toHaveBeenCalledOnce()
+})
+
 it.each([etag, modified])('resumes a disconnected stream after restart with If-Range %s and verifies the whole file', async validator => {
   const { home, store, database, bytes, imported } = await fixture()
   const folder = join(home, 'tmp', 'media-imports')
@@ -546,4 +597,25 @@ it('rejects a staged file changed after the streamed digest was computed', async
   await request
   expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
   expect(await readdir(folder)).toEqual([])
+})
+
+it('keeps fresh publications and isolates expired orphans for one more retention window', async () => {
+  const { store, database, home, file, bytes } = await fixture()
+  const orphaned = vi.fn()
+  const temp = join(home, 'tmp', 'media-imports')
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const path = join(home, 'media', hash.slice(0, 2), hash.slice(2, 4), hash + '.png')
+  await expect(store.importFile(file, { ...upload, owner: { ...owner, kind: 'unknown' } })).rejects.toThrow('HUA_MEDIA_REFERENCE_CONFLICT')
+  const scan = () => recover(database, home, 86400000, vi.fn(), orphaned)
+  await scan()
+  expect(await readFile(path)).toEqual(bytes)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 86400000)
+  onTestFinished(() => { clock.mockRestore() })
+  await scan()
+  expect(orphaned).toHaveBeenCalledExactlyOnceWith(hash)
+  expect(await readdir(temp)).toEqual([expect.stringMatching(/^orphan-/)])
+  await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+  await scan()
+  expect(await readdir(temp)).toEqual([])
+  expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
 })

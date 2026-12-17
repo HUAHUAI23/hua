@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { MediaObjectId } from '@hua/ids'
 import { Derivatives, type DerivedEvent, type MediaDerive } from './derive.ts'
+import { MediaGc } from './gc.ts'
 import { Store } from './store.ts'
 import { mediaRoute } from './route.ts'
 import { MEDIA_MIGRATIONS } from './schema.ts'
@@ -21,6 +22,26 @@ declare module '@deepseek-ai/cordis' {
     mediaDerive: MediaDerive
   }
   interface Events {
+    /**
+     * An unreferenced original entered the trash.
+     * @mode emit
+     * @param id Trashed media object.
+     * @param deletedAt Tombstone timestamp in milliseconds.
+     */
+    'hua/media/trashed'(id: MediaObjectId, deletedAt: number): void
+    /**
+     * The original was removed and its digest is available for reuse.
+     * @mode emit
+     * @param id Purged media object.
+     * @param sha256 Original content digest.
+     */
+    'hua/media/purged'(id: MediaObjectId, sha256: string): void
+    /**
+     * An original left the trash after a restore or verified reimport.
+     * @mode emit
+     * @param id Restored media object.
+     */
+    'hua/media/restored'(id: MediaObjectId): void
     /**
      * A media derivation attempt finished and committed.
      * @mode emit
@@ -50,12 +71,20 @@ export async function apply(ctx: Context, config: Config) {
   for (const [table, entityType] of [['media_objects','media_object'],['media_refs','media_ref']] as const) {
     ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
   }
-  await recover(ctx.huaDb, home, config.tempFileRetentionMs, (id, state) => {
-    ctx.emit('hua/media/availability-changed', id, state)
-  })
   const store = new Store(ctx.huaDb, home, config, undefined, ({ id, sha256, bytes, mime, purpose }) => {
     ctx.emit('hua/media/imported', { id, sha256, bytes, mime, purpose })
+  }, id => { ctx.emit('hua/media/restored', id) })
+  ctx.effect(() => () => { store.stopNotifications() }, 'media store notifications')
+  const logger = ctx.logger(name)
+  const gc = new MediaGc(store, {
+    trashed(id, time) { ctx.emit('hua/media/trashed', id, time) },
+    purged(id, hash) { ctx.emit('hua/media/purged', id, hash) },
+    failed(id) { logger.warn('Media cleanup failed, will retry when idle', { id }) },
   })
+  await gc.recover()
+  await recover(ctx.huaDb, home, config.tempFileRetentionMs, (id, state) => {
+    ctx.emit('hua/media/availability-changed', id, state)
+  }, sha256 => { logger.warn('Isolated orphaned media original', { sha256 }) })
   ctx.inject(['ffmpeg'], scope => {
     scope.effect(() => {
       store.ffmpeg = scope.ffmpeg
@@ -65,6 +94,7 @@ export async function apply(ctx: Context, config: Config) {
   const derivatives = new Derivatives(store, event => { ctx.emit('hua/media/derived', event) })
   ctx.effect(() => () => derivatives.dispose(), 'media derivatives')
   await derivatives.recover()
+  ctx.effect(() => gc.start(), 'media garbage collection')
   ctx.provide('mediaStore', store)
   ctx.provide('mediaDerive', derivatives)
   ctx.inject(['webServer'], scope => {
