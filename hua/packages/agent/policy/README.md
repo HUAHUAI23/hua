@@ -1,10 +1,14 @@
 # @hua/policy
 
-Host 加载 `@hua/policy` 时需要 `huaUsage`。审批流程调用 `ctx.huaPolicy.evaluate(session, tool, estimate)`，服务按 `session.id` 查询最新用量，并在每次调用时读取 Host 设置中的三个实时字段。用量只包括已入账的费用，决策本身不预占或扣减额度。
+Host 加载 `@hua/policy` 时需要 `huaUsage`、`huaTools`、`approval` 和 `tools`。插件注册 `tools/pre-execute` waterfall，在调用工具前读取元数据。`read` 和 `draft` 直接委托给后续 listener；`spend` 先按经过 schema 校验的参数估价，再按实时设置和已入账用量决定放行、拒绝或通过 `ctx.approval.request()` 请求用户确认。所有 spend 调用还有一个同步执行 guard，审批未完成或拒绝时不能派发。
+
+审批请求的说明包括动作、目标、模型、估算金额和额度来源，供 interaction answerer 展示。每次策略请求和结果都会写入 `hua/approval` Session 事件，包含相同的调用 ID、估价和额度来源，以及预算决策与可用的用户结论。该事件用于恢复后的审计，不包含工具参数或凭据。
+
+`ctx.huaPolicy.evaluate(session, tool, estimate)` 按 `session.id` 查询最新用量，并读取 Host 设置中的三个实时字段。用量只包括已入账的费用，决策本身不预占或扣减额度。
 
 用户选择「本会话内同意同类操作」后，Host 调用 `ctx.huaPolicy.grant(session, tool)`，以当前会话实例和工具名为范围。调用 `revoke(session, tool)` 撤销。恢复或派生的会话不继承授权。单次批准只对当次已估价的调用有效，不能写入同类授权。每次调用仍需重新估价。
 
-本包提供决策服务。接入 `@hua/agent-kit` 的审批方负责校验调用、发起交互和记录审批事件。估价回调抛错时，agent-kit 会在进入策略前停止派发。
+`@hua/agent-kit` 的 spend 元数据必须提供 `estimate(args, exec)` 和 `approvalDetails(args, exec)`。详情回调根据估价使用的输入返回审批卡所需的目标、模型和额度来源。估价或详情读取失败时策略停止派发。
 
 `decideSpend(config, estimate, usage, granted)` 评估单次 spend 调用。传入经 `Config` 校验的用户设置、本次估价、当前会话的 `@hua/usage` 汇总和同类授权状态。只有 `allow` 可以执行，`require_approval` 需要用户确认。
 

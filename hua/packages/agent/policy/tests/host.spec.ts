@@ -4,6 +4,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import * as kit from '@hua/agent-kit'
 import { openTestDatabase } from '@hua/db'
 import * as usage from '@hua/usage'
@@ -21,6 +22,8 @@ async function setup() {
   ctx.provide('huaDb', db.database)
   await ctx.plugin(usage)
   await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(kit)
+  await ctx.plugin(ApprovalService)
   const harness = await mountAgentLoopTestHarness(ctx)
   const agent = await harness.create(SessionId('policy'))
   return { ctx, harness, agent, session: agent.session }
@@ -101,30 +104,134 @@ it('stops when usage is unavailable and keeps the database error out of user gui
 
 it('does not dispatch on a thrown or invalid tool estimate in full auto', async () => {
   const { ctx, agent } = await setup()
-  await ctx.plugin(kit)
   await ctx.plugin(policy, { autonomy: 'full_auto' })
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   const estimate = vi.fn(async () => quote)
     .mockRejectedValueOnce(new Error('private details'))
     .mockResolvedValueOnce({ ...quote, amount: NaN })
   const execute = vi.fn(async () => 'done')
   ctx.huaTools.register(kit.defineHuaTool({
     name: image, description: 'Test image', parameters: {},
-    hua: { kind: 'job', sideEffect: 'spend', estimate },
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
     output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
     execute,
   }))
-  ctx.provide('huaSpendPolicy', {
-    async approve(exec, cost) {
-      return !!exec.agent && ctx.huaPolicy.evaluate(exec.agent.session, exec.name, cost).kind === 'allow'
-    },
-  })
   const invoke = (id: string) => executeModelToolFixture(ctx, {
     agent, name: image, callId: ToolCallId(id), arguments: {}, signal: new AbortController().signal,
   })
-  for (const id of ['thrown', 'invalid']) {
-    expect(await invoke(id)).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  for (const [id, code] of [['thrown', 'HUA_SPEND_NOT_APPROVED'], ['invalid', 'HUA_POLICY_ESTIMATE_UNAVAILABLE']] as const) {
+    expect(await invoke(id)).toMatchObject({ isError: true, error: { info: { code } } })
   }
   expect(execute).not.toHaveBeenCalled()
   expect((await invoke('valid')).isError).toBe(false)
+  expect(request).not.toHaveBeenCalled()
   expect(execute).toHaveBeenCalledOnce()
+})
+
+it('requests approval for spend and records the decision with its quote details', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy)
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'cloud' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: ToolCallId('approval-call'), arguments: {}, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(false)
+  expect(request).toHaveBeenCalledOnce()
+  expect(request.mock.calls[0]![0]).toMatchObject({ toolName: image, callId: ToolCallId('approval-call') })
+  expect(request.mock.calls[0]![0].agent).toBe(agent)
+  expect(execute).toHaveBeenCalledOnce()
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
+    {
+      callId: ToolCallId('approval-call'), stage: 'request', action: image, target: 'node-1', model: 'image-model',
+      estimate: quote, quotaSource: 'cloud', budgetDecision: 'require_approval',
+    },
+    {
+      callId: ToolCallId('approval-call'), stage: 'result', action: image, target: 'node-1', model: 'image-model',
+      estimate: quote, quotaSource: 'cloud', budgetDecision: 'require_approval', userConclusion: 'allowed-once',
+    },
+  ])
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').every(event => event.ignorable === true)).toBe(true)
+})
+
+it.each(['read', 'draft'] as const)('passes %s tools through without requesting spend approval', async sideEffect => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy)
+  const request = vi.spyOn(ctx.approval, 'request')
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: `hua_${sideEffect}`, description: 'Test non-spend tool', parameters: {},
+    hua: { kind: 'instant', sideEffect },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: `hua_${sideEffect}`, callId: ToolCallId(`non-spend-${sideEffect}`),
+    arguments: {}, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(false)
+  expect(execute).toHaveBeenCalledOnce()
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('records an automatic budget approval and refuses a request above the session budget', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy, { autonomy: 'full_auto', sessionBudget: 0.49 })
+  const request = vi.spyOn(ctx.approval, 'request')
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+      approvalDetails: async () => ({ target: 'node-1', model: 'image-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: ToolCallId('budget-denied'), arguments: {}, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(true)
+  expect(request).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
+    {
+      callId: ToolCallId('budget-denied'), stage: 'request', action: image, target: 'node-1', model: 'image-model',
+      estimate: quote, quotaSource: 'byok', budgetDecision: 'deny_budget',
+    },
+    {
+      callId: ToolCallId('budget-denied'), stage: 'result', action: image, target: 'node-1', model: 'image-model',
+      estimate: quote, quotaSource: 'byok', budgetDecision: 'deny_budget',
+    },
+  ])
+})
+
+it.each(['rejected', 'unavailable', 'cancelled'] as const)('fails closed on approval outcome %s', async outcome => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy)
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue(outcome)
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+      approvalDetails: async () => ({ quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) }, execute,
+  }))
+  const result = await executeModelToolFixture(ctx, {
+    agent, name: image, callId: ToolCallId(`approval-${outcome}`), arguments: {}, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(true)
+  expect(execute).not.toHaveBeenCalled()
 })

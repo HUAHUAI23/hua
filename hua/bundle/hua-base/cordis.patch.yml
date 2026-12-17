@@ -110,6 +110,12 @@
     - id: hua-prompt-presets
       name: '@hua/prompt-presets'
 
+    - id: hua-agent-kit
+      name: '@hua/agent-kit'
+
+    - id: hua-policy
+      name: '@hua/policy'
+
     - id: hua-documents
       name: '@hua/documents'
 
