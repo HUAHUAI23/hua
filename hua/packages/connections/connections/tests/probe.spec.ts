@@ -56,7 +56,8 @@ it('returns safe diagnostics for denial, malformed listings, network and keychai
     .mockResolvedValueOnce(Response.json({ error: secret }))
     .mockRejectedValueOnce(new Error(secret))
   const denied = await service.test(record.id)
-  expect(denied).toMatchObject({ ok: false, status: 401, message: expect.stringContaining('401') })
+  expect(denied).toMatchObject({ ok: false, status: 401 })
+  expect(denied.message).toContain('401')
   const invalid = await service.test(record.id)
   expect(invalid).toMatchObject({ ok: false, status: 200 })
   const offline = await service.test(record.id)
@@ -80,7 +81,9 @@ it('bounds the entire test and aborts a pending HTTP request on timeout', async 
   }))
   const pending = service.test(record.id)
   await vi.advanceTimersByTimeAsync(500)
-  expect(await pending).toMatchObject({ ok: false, latencyMs: 500, message: expect.stringContaining('超时') })
+  const timedOut = await pending
+  expect(timedOut).toMatchObject({ ok: false, latencyMs: 500 })
+  expect(timedOut.message).toContain('超时')
   expect(network.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
 })
 
@@ -123,7 +126,7 @@ it('probes the configured image gateway without enabling an LLM route', async ()
 it('refuses unsafe addresses before reading the credential or contacting an endpoint', async () => {
   const { service, record, network, resolve } = await host()
   for (const baseUrl of ['http://remote.example.test', 'https://user:pass@remote.example.test', 'https://remote.example.test/?key=unsafe']) {
-    expect(() => service.selector.replace({ ...record, baseUrl })).toThrow()
+    expect(() => { service.selector.replace({ ...record, baseUrl }) }).toThrow()
     service.selector.replace({ ...record, baseUrl, enabled: false })
     expect((await service.test(record.id)).ok).toBe(false)
   }

@@ -40,8 +40,8 @@ it('updates the live pi-ai route per BYOK account and removes it on disable, dis
   const edited = { ...record, format: 'anthropic', models: ['second'], secretRef: 'NEXT_KEY' }
   selector.replace(edited)
   expect((await ctx.llm.listModels(provider)).map(model => model.id)).toEqual(['second'])
-  expect(() => selector.replace({ ...edited, format: 'unknown' })).toThrow()
-  expect(() => selector.replace({ ...edited, secretRef: 'bad/ref' })).toThrow()
+  expect(() => { selector.replace({ ...edited, format: 'unknown' }) }).toThrow()
+  expect(() => { selector.replace({ ...edited, secretRef: 'bad/ref' }) }).toThrow()
   expect(selector.list().find(item => item.id === record.id)).toEqual(edited)
   expect((await ctx.llm.listModels(provider)).map(model => model.id)).toEqual(['second'])
   selector.replace({ ...edited, enabled: false })
