@@ -242,7 +242,15 @@ export class CanvasNodeUiService extends Service {
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
 function unwrap<T>(result: RemoteResult<T>): T {
-  if (!result.ok) throw new Error(result.error.message)
+  if (!result.ok) {
+    const raw: { readonly message: string; readonly code?: string } = result.error
+    if (raw instanceof Error) throw raw
+    const err = new Error(raw.message)
+    if (typeof raw.code === 'string') {
+      Object.assign(err, { code: raw.code })
+    }
+    throw err
+  }
   return result.value
 }
 
@@ -380,6 +388,14 @@ function register(ctx: Context) {
   })
   const generation: CanvasGenerationBridge = {
     models: () => ctx.remote.canvasImages.generationModels().then(unwrap),
+    reconcileParams: (model, params) => ctx.remote.canvasImages.reconcileParams({
+      model,
+      params: cloneJsonParams(params),
+    }).then(unwrap),
+    validateParams: (model, params) => ctx.remote.canvasImages.validateParams({
+      model,
+      params: cloneJsonParams(params),
+    }).then(unwrap),
     updateNode: (canvasId, nodeId, data, previousData) => {
       if (data.nodeType !== 'video_generation' && data.nodeType !== 'image_generation') {
         return Promise.reject(new Error(`Unsupported node edit type: ${data.nodeType}`))

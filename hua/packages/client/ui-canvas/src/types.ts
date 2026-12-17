@@ -48,6 +48,25 @@ export interface ModelParamsUi {
   readonly frame?: ModelFrameSelector
 }
 
+/** Validation summary for dynamic ModelSpec parameter values. */
+export interface ModelParamValidationResult {
+  readonly valid: boolean
+  readonly missingKeys: readonly string[]
+  readonly invalidKeys: readonly string[]
+}
+
+/** Request payload for reconciling persisted node parameters against a target ModelSpec schema. */
+export interface ReconcileModelParamsRequest {
+  readonly model: ModelKey
+  readonly params: Readonly<Record<string, ModelParamJsonValue>>
+}
+
+/** Request payload for validating node parameters against a target ModelSpec schema. */
+export interface ValidateModelParamsRequest {
+  readonly model: ModelKey
+  readonly params: Readonly<Record<string, ModelParamJsonValue>>
+}
+
 /** Public generation model descriptor consumed by dynamic canvas parameter inspectors. */
 export interface GenerationModelOption {
   readonly key: ModelKey

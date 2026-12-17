@@ -9,6 +9,7 @@ import { newCanvasId, newConnectionId, newGenTaskId, newMediaObjectId, newNodeId
 import {
   GOOGLE_GENAI_MODEL_SPECS,
   volcengineSeedance20MiniSpec,
+  volcengineSeedance20Spec,
   volcengineSeedance25FlashSpec,
   volcengineSeedance25Spec,
   volcengineSeedream55Spec,
@@ -24,6 +25,7 @@ import {
 } from '../src/model-params.ts'
 
 const veo31Spec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-generate-preview')
+const veo31FastSpec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-fast-generate-preview')
 
 describe('ModelSpec parameter validation & reconciliation against real catalog specs', () => {
   it('validates defaults and converts numeric select options for Seedance 2.0 mini, 2.5 and 2.5 Flash', () => {
@@ -499,5 +501,150 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       nested: { seed: 7, active: true, empty: null },
       nullable: null,
     })
+  })
+
+  it('reconciles and validates cross-field constraints when switching from Seedance 2.0 to Veo 3.1 and Veo 3.1 Fast', () => {
+    expect(veo31Spec).toBeDefined()
+    expect(veo31FastSpec).toBeDefined()
+    const targetSpecs = [veo31Spec!, veo31FastSpec!]
+    const specByKey = new Map([
+      [volcengineSeedance20Spec.key, volcengineSeedance20Spec],
+      ...targetSpecs.map(spec => [spec.key, spec] as const),
+    ])
+
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    let currentNodeModel = volcengineSeedance20Spec.key
+    let currentNodeParams: Record<string, unknown> = { resolution: '1080p', durationSeconds: 6 }
+    const fakeFlows = createFakeFlows()
+    const runSpy = vi.spyOn(fakeFlows, 'run')
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('genTasks', {} as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('flows', fakeFlows)
+    ctx.provide('canvas', {
+      get: (id: typeof canvasId) => ({ id, title: 'Main', createdAt: 0, updatedAt: 0 }),
+      read: (id: typeof canvasId) => ({
+        id,
+        seq: 1,
+        nodes: [{
+          id: nodeId,
+          position: { x: 0, y: 0 },
+          createdBy: 'person',
+          data: {
+            nodeType: 'video_generation',
+            title: 'Shot',
+            prompt: 'A red kite over the bay',
+            model: currentNodeModel,
+            params: currentNodeParams,
+            mediaView: { versions: [] },
+          },
+        }],
+        edges: [],
+      }),
+      apply: () => ({ seq: 2, created: {} }),
+    } as never)
+    ctx.provide('generation', {
+      models: {
+        list: (kind?: string) => (kind === 'video' ? [volcengineSeedance20Spec, ...targetSpecs] : []),
+        get: (key: string) => {
+          const spec = specByKey.get(key as typeof volcengineSeedance20Spec.key)
+          if (!spec) throw new Error(`Unknown model ${key}`)
+          return spec
+        },
+      },
+    } as never)
+
+    const host = new CanvasImages(ctx)
+
+    // Seedance 2.0 accepts 1080p + 6s.
+    expect(
+      volcengineSeedance20Spec.paramsSchema.safeParse({
+        prompt: 'A red kite over the bay',
+        resolution: '1080p',
+        durationSeconds: 6,
+      }).success,
+    ).toBe(true)
+
+    for (const target of targetSpecs) {
+      // Failing combination: 1080p + 6s is rejected by Veo 3.1 / Veo 3.1 Fast.
+      expect(
+        target.paramsSchema.safeParse({
+          prompt: 'A red kite over the bay',
+          resolution: '1080p',
+          durationSeconds: 6,
+        }).success,
+      ).toBe(false)
+
+      const invalidCheck = host.validateParams({
+        model: target.key,
+        params: { resolution: '1080p', durationSeconds: 6 },
+      })
+      expect(invalidCheck.valid).toBe(false)
+      expect(invalidCheck.invalidKeys).toContain('durationSeconds')
+
+      // Reconcile keeps 1080p and resets incompatible durationSeconds to default 8.
+      const reconciled = host.reconcileParams({
+        model: target.key,
+        params: { resolution: '1080p', durationSeconds: 6, ratio: '16:9', generateAudio: true },
+      })
+      expect(reconciled.resolution).toBe('1080p')
+      expect(reconciled.durationSeconds).toBe(8)
+      expect(target.paramsSchema.safeParse({ prompt: 'A red kite over the bay', ...reconciled }).success).toBe(true)
+      expect(host.validateParams({ model: target.key, params: reconciled })).toEqual({
+        valid: true,
+        missingKeys: [],
+        invalidKeys: [],
+      })
+
+      // Control group 1: 720p + 6s is preserved and valid.
+      const control720p = host.reconcileParams({
+        model: target.key,
+        params: { resolution: '720p', durationSeconds: 6 },
+      })
+      expect(control720p.resolution).toBe('720p')
+      expect(control720p.durationSeconds).toBe(6)
+      expect(target.paramsSchema.safeParse({ prompt: 'A red kite over the bay', ...control720p }).success).toBe(true)
+      expect(host.validateParams({ model: target.key, params: control720p })).toEqual({
+        valid: true,
+        missingKeys: [],
+        invalidKeys: [],
+      })
+
+      // Control group 2: 1080p + 8s is preserved and valid.
+      const control1080p = host.reconcileParams({
+        model: target.key,
+        params: { resolution: '1080p', durationSeconds: 8 },
+      })
+      expect(control1080p.resolution).toBe('1080p')
+      expect(control1080p.durationSeconds).toBe(8)
+      expect(target.paramsSchema.safeParse({ prompt: 'A red kite over the bay', ...control1080p }).success).toBe(true)
+      expect(host.validateParams({ model: target.key, params: control1080p })).toEqual({
+        valid: true,
+        missingKeys: [],
+        invalidKeys: [],
+      })
+
+      // Host runNode rejects invalid 1080p + 6s before invoking ctx.flows.run.
+      currentNodeModel = target.key
+      currentNodeParams = { resolution: '1080p', durationSeconds: 6 }
+      expect(() => host.runNode({ canvasId, nodeId })).toThrow(/HUA_GEN_INVALID_CONFIG/)
+      expect(runSpy).not.toHaveBeenCalled()
+
+      // Host runNode accepts control groups and invokes ctx.flows.run.
+      currentNodeParams = { resolution: '720p', durationSeconds: 6 }
+      const run720 = host.runNode({ canvasId, nodeId })
+      expect(run720.id).toBeTruthy()
+      currentNodeParams = { resolution: '1080p', durationSeconds: 8 }
+      const run1080 = host.runNode({ canvasId, nodeId })
+      expect(run1080.id).toBeTruthy()
+      runSpy.mockClear()
+    }
   })
 })

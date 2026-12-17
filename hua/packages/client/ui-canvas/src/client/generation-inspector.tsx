@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isSettledGenTaskStatus, ModelKeySchema, type CanvasNode } from '@hua/contracts'
 import type { CanvasInspectorProps, CanvasTranslate } from './node-registry.ts'
 import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
-import { evaluateGenerationRunReadiness, reconcileModelParams } from './model-params.ts'
+import { evaluateGenerationRunReadiness, reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
 import css from './surface.module.css'
 
 type GenerationNodeData = Extract<CanvasNode['data'], { nodeType: 'video_generation' | 'image_generation' }>
@@ -56,19 +56,27 @@ export function GenerationNodeInspector({
   runStateSync = 'ready',
   onRetryRunStateSync,
   onRefreshModels,
+  reconcileParams,
+  validateParams,
   flows,
   onChangeNode,
 }: CanvasInspectorProps) {
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
+  const [reconcilingModel, setReconcilingModel] = useState(false)
   const [localRunId, setLocalRunId] = useState<string | undefined>(undefined)
   const [localCancellingRunId, setLocalCancellingRunId] = useState<string | undefined>(undefined)
   const [confirmedUnknownKey, setConfirmedUnknownKey] = useState<string | undefined>(undefined)
   const [actionError, setActionError] = useState<string | undefined>(undefined)
+  const [schemaValidation, setSchemaValidation] = useState<{
+    readonly key: string
+    readonly result: ModelParamValidationResult
+  } | undefined>(undefined)
   const activeNodeIdRef = useRef<typeof id | undefined>(id)
   activeNodeIdRef.current = id
   const runtimeRef = useRef(runtime)
   runtimeRef.current = runtime
+  const reconcileSeqRef = useRef(0)
 
   useEffect(() => () => {
     activeNodeIdRef.current = undefined
@@ -77,8 +85,42 @@ export function GenerationNodeInspector({
   const data: GenerationNodeData | null = node.data.nodeType === 'video_generation' || node.data.nodeType === 'image_generation'
     ? node.data
     : null
+  const dataRef = useRef(data)
+  dataRef.current = data
   const isVideo = data?.nodeType === 'video_generation'
   const expectedKind = isVideo ? 'video' : 'image'
+  const paramsSignature = useMemo(() => JSON.stringify(data?.params ?? {}), [data?.params])
+  const selectedModelOption = useMemo(
+    () => (data?.model ? models.find(item => item.kind === expectedKind && item.key === data.model) : undefined),
+    [data?.model, expectedKind, models],
+  )
+  const schemaValidationKey = selectedModelOption && data ? `${selectedModelOption.key}:${paramsSignature}` : undefined
+
+  useEffect(() => {
+    if (!validateParams || !selectedModelOption || !data || !schemaValidationKey) {
+      setSchemaValidation(undefined)
+      return
+    }
+    let cancelled = false
+    void Promise.resolve(validateParams(selectedModelOption.key, data.params))
+      .then(result => {
+        if (!cancelled) {
+          setSchemaValidation({ key: schemaValidationKey, result })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSchemaValidation(undefined)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [validateParams, selectedModelOption, data, schemaValidationKey])
+
+  const activeSchemaValidation = schemaValidation && schemaValidation.key === schemaValidationKey
+    ? schemaValidation.result
+    : null
 
   const readiness = useMemo(
     () => (data
@@ -88,20 +130,24 @@ export function GenerationNodeInspector({
         prompt: data.prompt,
         params: data.params,
         models,
+        schemaValidation: activeSchemaValidation,
       })
       : null),
-    [data, expectedKind, models],
+    [activeSchemaValidation, data, expectedKind, models],
   )
   const availableModels = readiness?.availableModels ?? []
   const selectedModel = readiness?.selectedModel
 
   useEffect(() => {
+    reconcileSeqRef.current += 1
     setActionError(undefined)
     setLocalRunId(undefined)
     setLocalCancellingRunId(undefined)
     setConfirmedUnknownKey(undefined)
     setSubmitting(false)
     setCancelling(false)
+    setReconcilingModel(false)
+    setSchemaValidation(undefined)
   }, [id])
 
   useEffect(() => {
@@ -172,7 +218,7 @@ export function GenerationNodeInspector({
   const isUnknownUnconfirmed = Boolean(
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const canRun = !busy && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
+  const canRun = !busy && !reconcilingModel && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
     ? (runtime.errorCode
@@ -184,12 +230,39 @@ export function GenerationNodeInspector({
     setActionError(undefined)
     const nextModel = availableModels.find(item => item.key === nextModelKey)
     if (!nextModel) return
-    const reconciled = reconcileModelParams(data.params, nextModel.ui)
-    onChangeNode?.({
-      ...data,
-      model: ModelKeySchema.parse(nextModel.key),
-      params: reconciled,
-    })
+    const parsedModelKey = ModelKeySchema.parse(nextModel.key)
+    if (!reconcileParams) {
+      const reconciled = reconcileModelParams(data.params, nextModel.ui)
+      onChangeNode?.({
+        ...data,
+        model: parsedModelKey,
+        params: reconciled,
+      })
+      return
+    }
+    const targetId = id
+    const requestSeq = ++reconcileSeqRef.current
+    setReconcilingModel(true)
+    void Promise.resolve(reconcileParams(parsedModelKey, data.params))
+      .then(reconciled => {
+        if (activeNodeIdRef.current !== targetId || reconcileSeqRef.current !== requestSeq) return
+        const latestData = dataRef.current
+        if (!latestData) return
+        onChangeNode?.({
+          ...latestData,
+          model: parsedModelKey,
+          params: reconciled,
+        })
+      })
+      .catch((error: unknown) => {
+        if (activeNodeIdRef.current !== targetId || reconcileSeqRef.current !== requestSeq) return
+        setActionError(localizeGenerationError(error, t, isVideo))
+      })
+      .finally(() => {
+        if (activeNodeIdRef.current === targetId && reconcileSeqRef.current === requestSeq) {
+          setReconcilingModel(false)
+        }
+      })
   }
 
   const handleConfirmUnknown = () => {
@@ -209,6 +282,18 @@ export function GenerationNodeInspector({
     setActionError(undefined)
     setSubmitting(true)
     try {
+      if (validateParams && selectedModel) {
+        const checked = activeSchemaValidation ?? await validateParams(selectedModel.key, data.params)
+        if (!checked.valid) {
+          if (activeNodeIdRef.current === targetId) {
+            if (schemaValidationKey) {
+              setSchemaValidation({ key: schemaValidationKey, result: checked })
+            }
+            setActionError(t('invalidParams'))
+          }
+          return
+        }
+      }
       const runHandle = await flows.run({ nodeId: targetId })
       if (activeNodeIdRef.current === targetId) {
         const latest = runtimeRef.current

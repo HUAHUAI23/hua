@@ -1,10 +1,16 @@
 import type { ComponentType } from 'react'
 import type { Position } from '@xyflow/react'
-import type { CanvasNode, GenTaskStatus, MediaSlotName } from '@hua/contracts'
+import type { CanvasNode, GenTaskStatus, MediaSlotName, ModelKey } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
-import type { CanvasFlowActions, GenerationModelOption } from '../types.ts'
+import type {
+  CanvasFlowActions,
+  GenerationModelOption,
+  ModelParamJsonValue,
+  ModelParamValidationResult,
+  ModelParamValue,
+} from '../types.ts'
 
 /** Supported media variants exposed by the Host media HTTP route. */
 export type CanvasMediaVariant = 'original' | 'thumb' | 'poster' | 'tail_frame'
@@ -50,6 +56,10 @@ export interface CanvasNodeUiProps {
   runStateSync?: RunStateSyncStatus | undefined
   onRetryRunStateSync?: (() => void) | undefined
   onRefreshModels?: (() => void) | undefined
+  validateParams?: ((
+    model: ModelKey,
+    params: Readonly<Record<string, ModelParamJsonValue>>,
+  ) => Promise<ModelParamValidationResult> | ModelParamValidationResult) | undefined
   hasAttributionBadge?: boolean | undefined
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
   flows?: CanvasFlowActions | undefined
@@ -66,6 +76,14 @@ export interface CanvasInspectorProps {
   runStateSync?: RunStateSyncStatus | undefined
   onRetryRunStateSync?: (() => void) | undefined
   onRefreshModels?: (() => void) | undefined
+  reconcileParams?: ((
+    model: ModelKey,
+    params: Readonly<Record<string, ModelParamJsonValue>>,
+  ) => Promise<Record<string, ModelParamValue>> | Record<string, ModelParamValue>) | undefined
+  validateParams?: ((
+    model: ModelKey,
+    params: Readonly<Record<string, ModelParamJsonValue>>,
+  ) => Promise<ModelParamValidationResult> | ModelParamValidationResult) | undefined
   flows?: CanvasFlowActions | undefined
   onChangeNode?: ((nextData: CanvasNode['data']) => void) | undefined
 }

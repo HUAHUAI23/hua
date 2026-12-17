@@ -1,10 +1,15 @@
 import { createContext, memo, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
-import type { CanvasNode } from '@hua/contracts'
+import type { CanvasNode, ModelKey } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { AgentBadge } from './agent-badge.tsx'
-import type { CanvasFlowActions, GenerationModelOption } from '../types.ts'
+import type {
+  CanvasFlowActions,
+  GenerationModelOption,
+  ModelParamJsonValue,
+  ModelParamValidationResult,
+} from '../types.ts'
 import type { Card, Mirror } from './mirror.ts'
 import type { ConversationLocateResult, ConversationLocateTarget } from './sync.ts'
 import {
@@ -39,6 +44,10 @@ export interface CanvasNodeContextValue {
   runStateSync?: RunStateSyncStatus | undefined
   onRetryRunStateSync?: (() => void) | undefined
   onRefreshModels?: (() => void) | undefined
+  validateParams?: ((
+    model: ModelKey,
+    params: Readonly<Record<string, ModelParamJsonValue>>,
+  ) => Promise<ModelParamValidationResult> | ModelParamValidationResult) | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -204,6 +213,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         runStateSync={ctx.runStateSync}
         onRetryRunStateSync={ctx.onRetryRunStateSync}
         onRefreshModels={ctx.onRefreshModels}
+        validateParams={ctx.validateParams}
         hasAttributionBadge={Boolean(attribution)}
         {...(ctx.onOpenMedia ? { onOpenMedia: ctx.onOpenMedia } : {})}
         flows={ctx.flows}

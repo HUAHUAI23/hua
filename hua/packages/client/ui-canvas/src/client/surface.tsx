@@ -5,7 +5,7 @@ import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasEdit } from '@hua/canvas-yjs/types'
-import type { CanvasNode } from '@hua/contracts'
+import type { CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import type {
@@ -13,6 +13,9 @@ import type {
   CanvasFlowRunHandle,
   CanvasNodeRunStateUpdate,
   GenerationModelOption,
+  ModelParamJsonValue,
+  ModelParamValidationResult,
+  ModelParamValue,
 } from '../types.ts'
 import { Mirror, type Card, type Graph } from './mirror.ts'
 import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
@@ -33,6 +36,14 @@ import css from './surface.module.css'
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
 export interface CanvasGenerationBridge {
   models(): Promise<readonly GenerationModelOption[]>
+  reconcileParams?(
+    model: ModelKey,
+    params: Readonly<Record<string, ModelParamJsonValue>>,
+  ): Promise<Record<string, ModelParamValue>>
+  validateParams?(
+    model: ModelKey,
+    params: Readonly<Record<string, ModelParamJsonValue>>,
+  ): Promise<ModelParamValidationResult>
   updateNode(
     canvasId: CanvasId,
     nodeId: NodeId,
@@ -424,11 +435,23 @@ export function Surface({
         if (latestRemote?.status === 'unknown' && !latestRemote.unknownConfirmed) {
           throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
         }
+        const latestNode = mirror ? pendingEdits.mergeNode(mirror.getNode(nodeId)) : undefined
+        if (
+          generation.validateParams
+          && latestNode
+          && (latestNode.data.nodeType === 'video_generation' || latestNode.data.nodeType === 'image_generation')
+          && latestNode.data.model
+        ) {
+          const validation = await generation.validateParams(latestNode.data.model, latestNode.data.params)
+          if (!validation.valid) {
+            throw Object.assign(new Error('HUA_GEN_INVALID_CONFIG'), { code: 'HUA_GEN_INVALID_CONFIG' })
+          }
+        }
         return generation.runNode(canvasId, nodeId)
       },
       cancel: runId => generation.cancelRun(runId),
     } : undefined),
-    [canvasId, generation, pendingEdits, runtimeStore],
+    [canvasId, generation, mirror, pendingEdits, runtimeStore],
   )
   const resolvedFlows = flows ?? bridgeFlows
   const effectiveFlows = useMemo(
@@ -483,6 +506,20 @@ export function Surface({
     },
     [runtimeStore, subscribeRuntime],
   )
+  const bridgeReconcileParams = useMemo(() => {
+    if (!generation?.reconcileParams) return undefined
+    return (model: ModelKey, params: Readonly<Record<string, ModelParamJsonValue>>) => {
+      if (!generation.reconcileParams) return Promise.reject(new Error('reconcileParams unavailable'))
+      return generation.reconcileParams(model, params)
+    }
+  }, [generation])
+  const bridgeValidateParams = useMemo(() => {
+    if (!generation?.validateParams) return undefined
+    return (model: ModelKey, params: Readonly<Record<string, ModelParamJsonValue>>) => {
+      if (!generation.validateParams) return Promise.reject(new Error('validateParams unavailable'))
+      return generation.validateParams(model, params)
+    }
+  }, [generation])
   const nodeContext = useMemo(
     () => (mirror ? {
       mirror,
@@ -498,12 +535,13 @@ export function Surface({
       runStateSync,
       onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
       onRefreshModels: generation && !models ? handleRefreshModels : undefined,
+      validateParams: bridgeValidateParams,
       isHighlighted: highlightStore.isHighlighted,
       subscribeHighlight: highlightStore.subscribe,
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, highlightStore, locateConversation, actions.openMedia],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, locateConversation, actions.openMedia],
   )
   const selectedCards = graph ? graph.nodes.filter(item => item.selected) : []
   const selectedId = selectedCards.length === 1 ? selectedCards[0]?.data.nodeId : undefined
@@ -709,6 +747,8 @@ export function Surface({
         runStateSync={runStateSync}
         onRetryRunStateSync={generation?.nodeRunStates ? handleRetryRunStateSync : undefined}
         onRefreshModels={generation && !models ? handleRefreshModels : undefined}
+        reconcileParams={bridgeReconcileParams}
+        validateParams={bridgeValidateParams}
         flows={effectiveFlows}
         onChangeNode={resolvedOnChangeNode ? handleInspectorNodeChange : undefined}
       />

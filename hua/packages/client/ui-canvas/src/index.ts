@@ -13,9 +13,10 @@ import {
 } from '@hua/contracts'
 import type { FlowRunId, FlowRunView, NodeRunState } from '@hua/flows'
 import type { GenTask } from '@hua/gen-tasks'
-import type {} from '@hua/generation'
+import { GenerationError } from '@hua/generation'
 import type {} from '@hua/media-store'
 import { z } from 'zod'
+import { reconcileModelParams, validateModelParams } from './model-params.ts'
 import type {
   CancelCanvasRunRequest,
   CanvasFlowRunHandle,
@@ -27,11 +28,14 @@ import type {
   ImageTarget,
   ImageTask,
   ModelParamField,
+  ModelParamValidationResult,
   ModelParamValue,
   ModelParamsUi,
+  ReconcileModelParamsRequest,
   RunCanvasNodeRequest,
   RunImage,
   UpdateCanvasNodeRequest,
+  ValidateModelParamsRequest,
 } from './types.ts'
 
 function deriveParamsUiFromJsonSchema(properties: Record<string, unknown> | undefined): ModelParamsUi {
@@ -151,6 +155,12 @@ export class CanvasImages extends TypertRemoteService {
     })
   }
 
+  private resolveSpecUi(spec: ReturnType<Context['generation']['models']['get']>): ModelParamsUi {
+    if (spec.ui) return spec.ui
+    const { properties } = z.toJSONSchema(spec.paramsSchema, { io: 'input' })
+    return deriveParamsUiFromJsonSchema(properties)
+  }
+
   /** Return all image and video generation models with ModelSpec UI metadata and connection status. */
   @Remote('generationModels')
   generationModels(): GenerationModelOption[] {
@@ -160,8 +170,7 @@ export class CanvasImages extends TypertRemoteService {
       ...this.ctx.generation.models.list('video').map(spec => ({ spec, kind: 'video' as const })),
     ]
     return specs.map(({ spec, kind }) => {
-      const { properties } = z.toJSONSchema(spec.paramsSchema, { io: 'input' })
-      const resolvedUi = spec.ui ?? deriveParamsUiFromJsonSchema(properties)
+      const resolvedUi = this.resolveSpecUi(spec)
       const hasConnection = connections
         ? connections.selector.candidates({ kind, model: spec.key, source: 'byok' }).length > 0
         : true
@@ -174,6 +183,22 @@ export class CanvasImages extends TypertRemoteService {
         hasConnection,
       }
     })
+  }
+
+  /** Reconcile persisted node parameters against the target ModelSpec's full paramsSchema. */
+  @Remote('reconcileParams')
+  reconcileParams(request: ReconcileModelParamsRequest): Record<string, ModelParamValue> {
+    const model = ModelKeySchema.parse(request.model)
+    const spec = this.ctx.generation.models.get(model)
+    return reconcileModelParams(request.params, this.resolveSpecUi(spec), spec.paramsSchema)
+  }
+
+  /** Validate node parameters against the target ModelSpec's full paramsSchema. */
+  @Remote('validateParams')
+  validateParams(request: ValidateModelParamsRequest): ModelParamValidationResult {
+    const model = ModelKeySchema.parse(request.model)
+    const spec = this.ctx.generation.models.get(model)
+    return validateModelParams(request.params, this.resolveSpecUi(spec), spec.paramsSchema)
   }
 
   /** Persist person edits to a canvas node through the validated Host canvas service. */
@@ -192,6 +217,20 @@ export class CanvasImages extends TypertRemoteService {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
     this.ctx.canvas.get(canvasId)
     const nodeId = NodeIdSchema.parse(request.nodeId)
+    const node = this.ctx.canvas.read(canvasId).nodes.find(item => item.id === nodeId)
+    if (node && (node.data.nodeType === 'video_generation' || node.data.nodeType === 'image_generation')) {
+      if (!node.data.model) {
+        throw new GenerationError('HUA_GEN_MODEL_NOT_FOUND: Select a model before running', 'HUA_GEN_MODEL_NOT_FOUND')
+      }
+      const spec = this.ctx.generation.models.get(node.data.model)
+      const parsed = spec.paramsSchema.safeParse({ ...node.data.params, prompt: node.data.prompt })
+      if (!parsed.success) {
+        throw new GenerationError(
+          `HUA_GEN_INVALID_CONFIG: ${parsed.error.issues[0]?.message ?? 'Invalid model parameters'}`,
+          'HUA_GEN_INVALID_CONFIG',
+        )
+      }
+    }
     const flows = this.ctx.get('flows')
     if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }

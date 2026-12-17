@@ -3,7 +3,7 @@ import { Position } from '@xyflow/react'
 import { isSettledGenTaskStatus, type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
-import { evaluateGenerationRunReadiness } from './model-params.ts'
+import { evaluateGenerationRunReadiness, type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
 import css from './surface.module.css'
 
@@ -69,6 +69,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   runStateSync = 'ready',
   onRetryRunStateSync,
   onRefreshModels,
+  validateParams,
   hasAttributionBadge,
   onOpenMedia,
   flows,
@@ -80,6 +81,10 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const [localCancellingRunId, setLocalCancellingRunId] = useState<string | undefined>(undefined)
   const [confirmedUnknownKey, setConfirmedUnknownKey] = useState<string | undefined>(undefined)
   const [actionError, setActionError] = useState<string | undefined>(undefined)
+  const [schemaValidation, setSchemaValidation] = useState<{
+    readonly key: string
+    readonly result: ModelParamValidationResult
+  } | undefined>(undefined)
   const activeNodeIdRef = useRef<typeof id | undefined>(id)
   activeNodeIdRef.current = id
   const runtimeRef = useRef(runtime)
@@ -98,7 +103,41 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
 
   useEffect(() => {
     setConfirmedUnknownKey(undefined)
+    setSchemaValidation(undefined)
   }, [id])
+
+  const paramsSignature = useMemo(() => JSON.stringify(data?.params ?? {}), [data?.params])
+  const selectedModelOption = useMemo(
+    () => (data?.model ? models.find(item => item.kind === 'video' && item.key === data.model) : undefined),
+    [data?.model, models],
+  )
+  const schemaValidationKey = selectedModelOption && data ? `${selectedModelOption.key}:${paramsSignature}` : undefined
+
+  useEffect(() => {
+    if (!validateParams || !selectedModelOption || !data || !schemaValidationKey) {
+      setSchemaValidation(undefined)
+      return
+    }
+    let cancelled = false
+    void Promise.resolve(validateParams(selectedModelOption.key, data.params))
+      .then(result => {
+        if (!cancelled) {
+          setSchemaValidation({ key: schemaValidationKey, result })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSchemaValidation(undefined)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [validateParams, selectedModelOption, data, schemaValidationKey])
+
+  const activeSchemaValidation = schemaValidation && schemaValidation.key === schemaValidationKey
+    ? schemaValidation.result
+    : null
 
   useEffect(() => {
     if (localRunId) {
@@ -125,9 +164,10 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
         prompt: data.prompt,
         params: data.params,
         models,
+        schemaValidation: activeSchemaValidation,
       })
       : null),
-    [data, models],
+    [activeSchemaValidation, data, models],
   )
 
   if (!data || !readiness) return null
@@ -198,6 +238,18 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     setActionError(undefined)
     setSubmitting(true)
     try {
+      if (validateParams && readiness.selectedModel) {
+        const checked = activeSchemaValidation ?? await validateParams(readiness.selectedModel.key, data.params)
+        if (!checked.valid) {
+          if (activeNodeIdRef.current === targetId) {
+            if (schemaValidationKey) {
+              setSchemaValidation({ key: schemaValidationKey, result: checked })
+            }
+            setActionError(t('invalidParams'))
+          }
+          return
+        }
+      }
       const handle = await flows.run({ nodeId: targetId })
       if (activeNodeIdRef.current === targetId) {
         const latest = runtimeRef.current

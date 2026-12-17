@@ -5,16 +5,21 @@ import type {
   ImageModel,
   ModelParamField,
   ModelParamOption,
+  ModelParamValidationResult,
   ModelParamValue,
   ModelParamsUi,
 } from './types.ts'
 
-/** Validation summary for dynamic ModelSpec parameter values. */
-export interface ModelParamValidationResult {
-  readonly valid: boolean
-  readonly missingKeys: readonly string[]
-  readonly invalidKeys: readonly string[]
+export type { ModelParamValidationResult }
+
+/** Minimal safeParse-compatible schema surface (satisfied by Zod schemas on Host or in tests). */
+export interface ModelParamsSchemaLike {
+  safeParse(input: unknown):
+    | { readonly success: true; readonly data?: unknown }
+    | { readonly success: false; readonly error: { readonly issues: readonly { readonly path: readonly PropertyKey[]; readonly message?: string }[] } }
 }
+
+const SCHEMA_VALIDATION_PROMPT = 'validation'
 
 /** Shared readiness evaluation for running a generation node from either its card or inspector. */
 export interface GenerationRunReadiness {
@@ -208,23 +213,57 @@ export function resolveEffectiveParamFields(ui: ModelParamsUi): readonly ModelPa
   return frameFields.length > 0 ? [...frameFields, ...ui.fields] : ui.fields
 }
 
+function resolveDefaultForKey(
+  key: string,
+  fieldsByKey: ReadonlyMap<string, ModelParamField>,
+  defaults: Readonly<Record<string, ModelParamValue>>,
+): ModelParamValue | undefined {
+  const field = fieldsByKey.get(key)
+  if (field?.defaultValue !== undefined) return field.defaultValue
+  if (Object.hasOwn(defaults, key)) return defaults[key]
+  return undefined
+}
+
+function buildDefaultParams(
+  ui: ModelParamsUi,
+  effectiveFields: readonly ModelParamField[],
+): Record<string, ModelParamValue> {
+  const defaults: Record<string, ModelParamValue> = {}
+  const fieldKeys = new Set(effectiveFields.map(field => field.key))
+  for (const [key, value] of Object.entries(ui.defaults)) {
+    if (!fieldKeys.has(key)) defaults[key] = value
+  }
+  for (const field of effectiveFields) {
+    if (field.defaultValue !== undefined) {
+      defaults[field.key] = field.defaultValue
+    } else if (Object.hasOwn(ui.defaults, field.key)) {
+      const fallback = ui.defaults[field.key]
+      if (fallback !== undefined) defaults[field.key] = fallback
+    }
+  }
+  return defaults
+}
+
 /**
  * Reconcile persisted node parameters when switching to a different model:
  * preserve values compatible with the target ModelSpec, reset incompatible fields to defaults,
- * and drop fields not declared by the target model.
+ * drop fields not declared by the target model, and—when the target paramsSchema is provided—
+ * reset cross-field incompatible parameters reported by the schema while preserving compatible ones.
  * @param previousParams - Current parameter map before the model switch.
  * @param nextUi - Target model's ModelParamsUi metadata.
+ * @param schema - Optional target ModelSpec paramsSchema for cross-field compatibility checks.
  * @returns Reconciled parameter map ready to persist on the node.
  */
 export function reconcileModelParams(
   previousParams: Readonly<Record<string, unknown>>,
   nextUi: ModelParamsUi,
+  schema?: ModelParamsSchemaLike,
 ): Record<string, ModelParamValue> {
   const next: Record<string, ModelParamValue> = {}
   const effectiveFields = resolveEffectiveParamFields(nextUi)
-  const fieldKeys = new Set(effectiveFields.map(field => field.key))
+  const fieldsByKey = new Map(effectiveFields.map(field => [field.key, field]))
   for (const [key, value] of Object.entries(nextUi.defaults)) {
-    if (!fieldKeys.has(key)) next[key] = value
+    if (!fieldsByKey.has(key)) next[key] = value
   }
   for (const field of effectiveFields) {
     if (Object.hasOwn(previousParams, field.key)) {
@@ -241,18 +280,47 @@ export function reconcileModelParams(
       if (fallback !== undefined) next[field.key] = fallback
     }
   }
-  return next
+  if (!schema) return next
+
+  const nextMap = new Map<string, ModelParamValue>(Object.entries(next))
+  const maxAttempts = effectiveFields.length + Object.keys(nextUi.defaults).length + 1
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const candidate = Object.fromEntries(nextMap)
+    const parsed = schema.safeParse({ ...candidate, prompt: SCHEMA_VALIDATION_PROMPT })
+    if (parsed.success) return candidate
+    let changed = false
+    for (const issue of parsed.error.issues) {
+      const key = issue.path[0]
+      if (typeof key !== 'string' || key === 'prompt') continue
+      const fallback = resolveDefaultForKey(key, fieldsByKey, nextUi.defaults)
+      if (fallback !== undefined) {
+        if (nextMap.get(key) !== fallback) {
+          nextMap.set(key, fallback)
+          changed = true
+        }
+      } else if (nextMap.delete(key)) {
+        changed = true
+      }
+    }
+    if (!changed) {
+      return buildDefaultParams(nextUi, effectiveFields)
+    }
+  }
+  return buildDefaultParams(nextUi, effectiveFields)
 }
 
 /**
- * Validate node parameter values against a ModelSpec's parameter UI definition.
+ * Validate node parameter values against a ModelSpec's parameter UI definition
+ * and optional full paramsSchema for cross-field constraints.
  * @param values - Current parameter map on the node.
  * @param ui - ModelSpec parameter UI metadata.
+ * @param schema - Optional target ModelSpec paramsSchema for cross-field validation.
  * @returns Validation result listing missing and invalid field keys.
  */
 export function validateModelParams(
   values: Readonly<Record<string, unknown>>,
   ui: ModelParamsUi,
+  schema?: ModelParamsSchemaLike,
 ): ModelParamValidationResult {
   const missingKeys: string[] = []
   const invalidKeys: string[] = []
@@ -269,8 +337,21 @@ export function validateModelParams(
       invalidKeys.push(field.key)
     }
   }
+  let schemaValid = true
+  if (schema) {
+    const parsed = schema.safeParse({ ...values, prompt: SCHEMA_VALIDATION_PROMPT })
+    if (!parsed.success) {
+      schemaValid = false
+      for (const issue of parsed.error.issues) {
+        const key = issue.path[0]
+        if (typeof key === 'string' && key !== 'prompt' && !invalidKeys.includes(key)) {
+          invalidKeys.push(key)
+        }
+      }
+    }
+  }
   return {
-    valid: missingKeys.length === 0 && invalidKeys.length === 0,
+    valid: missingKeys.length === 0 && invalidKeys.length === 0 && schemaValid,
     missingKeys,
     invalidKeys,
   }
@@ -309,12 +390,21 @@ export function evaluateGenerationRunReadiness(input: {
   readonly prompt: string
   readonly params: Readonly<Record<string, unknown>>
   readonly models: readonly GenerationModelOption[]
+  readonly schemaValidation?: ModelParamValidationResult | null | undefined
 }): GenerationRunReadiness {
   const availableModels = input.models.filter(item => item.kind === input.kind)
   const selectedModel = input.model
     ? availableModels.find(item => item.key === input.model)
     : undefined
-  const validation = selectedModel ? validateModelParams(input.params, selectedModel.ui) : null
+  const localValidation = selectedModel ? validateModelParams(input.params, selectedModel.ui) : null
+  const schemaValidation = selectedModel ? input.schemaValidation ?? null : null
+  const validation = localValidation && schemaValidation
+    ? {
+      valid: localValidation.valid && schemaValidation.valid,
+      missingKeys: Array.from(new Set([...localValidation.missingKeys, ...schemaValidation.missingKeys])),
+      invalidKeys: Array.from(new Set([...localValidation.invalidKeys, ...schemaValidation.invalidKeys])),
+    }
+    : localValidation
   const hasPrompt = Boolean(input.prompt.trim())
   const hasConnection = selectedModel?.hasConnection !== false
   const paramsValid = validation?.valid ?? false

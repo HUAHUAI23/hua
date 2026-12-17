@@ -12,4 +12,5 @@ export {
   validateModelParams,
   type GenerationRunReadiness,
   type ModelParamValidationResult,
+  type ModelParamsSchemaLike,
 } from '../model-params.ts'
