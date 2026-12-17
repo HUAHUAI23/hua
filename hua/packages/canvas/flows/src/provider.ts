@@ -4,8 +4,8 @@ import type { CanvasOrigin, CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
-import type { GenTask, GenTasks } from '@hua/gen-tasks'
-import type { CanvasId, NodeId } from '@hua/ids'
+import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
+import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
 import { checkSelection, effectiveOutput, resolveNodeMediaInputs } from './media.ts'
 import { planGroup } from './graph.ts'
@@ -18,6 +18,11 @@ function taskOrigin(canvasId: CanvasId, nodeId: NodeId, origin: CanvasOrigin) {
     kind: 'canvas_node', canvasId, nodeId,
     initiator: origin.author === 'person' ? { author: 'person' } : origin,
   })
+}
+
+function matches(run: FlowRunView, nodeId: NodeId, task: GenTask): boolean {
+  return run.canvasId === task.origin.canvasId && nodeId === task.origin.nodeId &&
+    task.idempotencyKey === `${run.id}:${nodeId}`
 }
 
 function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
@@ -70,8 +75,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   function settle(run: FlowRunView, member: NodeRunState, task: GenTask): void {
     const { nodeId } = member
     if (member.status !== 'running' || member.genTaskId !== task.id ||
-        run.canvasId !== task.origin.canvasId || nodeId !== task.origin.nodeId ||
-        task.idempotencyKey !== `${run.id}:${nodeId}`) return
+        !matches(run, nodeId, task)) return
     switch (task.status) {
       case 'queued':
       case 'submitting':
@@ -97,13 +101,25 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     }
   }
 
-  function submit(run: FlowRunView, nodeId: NodeId, input: TaskInput, owner: ReturnType<typeof taskOrigin>): void {
+  function submit(run: FlowRunView, nodeId: NodeId, initial?: TaskInput): void {
+    let input: TaskInput
+    try {
+      input = initial ?? taskInputFor(ctx, ctx.canvas.read(run.canvasId), nodeId)
+    } catch (error) {
+      finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
+      return
+    }
+    if (cancelling.has(run.id)) {
+      finish(run, nodeId, 'cancelled')
+      return
+    }
     let task: GenTask
     try {
+      const owner = taskOrigin(run.canvasId, nodeId, run.origin)
       task = ctx.genTasks.create({ ...input, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
     } catch (cause) {
       finish(run, nodeId, 'failed', 'HUA_FLOW_TASK_FAILED')
-      if ('nodeId' in run.target) throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
+      if (initial) throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
       return
     }
     store.bind(run.id, nodeId, task.id)
@@ -131,38 +147,58 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         if (!next) return
         const { nodeId } = next
         if (!store.activate(id, nodeId)) return
-        let input: TaskInput
-        try {
-          // Successful predecessors have already committed their versions to the canvas.
-          input = taskInputFor(ctx, ctx.canvas.read(run.canvasId), nodeId)
-        } catch (error) {
-          finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
-          continue
-        }
-        if (cancelling.has(id)) {
-          finish(run, nodeId, 'cancelled')
-          return
-        }
-        submit(run, nodeId, input, taskOrigin(run.canvasId, nodeId, run.origin))
+        submit(run, nodeId)
       }
     } finally {
       pumping.delete(id)
     }
   }
 
+  // Once a submission has been sent, TSK needs its receipt before it can cancel.
+  const awaitingReceipt = new Set<GenTaskId>()
+
+  async function cancelTask(id: GenTaskId): Promise<void> {
+    const before = ctx.genTasks.get(id)
+    try {
+      await ctx.genTasks.cancel(id)
+    } catch (error) {
+      if (!(error instanceof GenTaskError && error.code === 'HUA_TASK_STATE_CONFLICT')) throw error
+      const current = ctx.genTasks.get(id)
+      if (!current) throw error
+      if (current.status === 'submitting') {
+        awaitingReceipt.add(id)
+        return
+      }
+      if (current.status === 'running' || current.status === 'downloading' || current.status === 'queued') {
+        if (current.status === before?.status) throw error
+        await ctx.genTasks.cancel(id)
+      }
+    }
+  }
+
+  function reportCancellationFailure(id: GenTaskId | FlowRunId): void {
+    ctx.logger('hua-flows').warn('流程取消未确认，请检查任务状态并重试', { id })
+  }
+
+  ctx.on('hua/task/updated', task => {
+    if (task.status === 'submitting' || !awaitingReceipt.delete(task.id)) return
+    if (task.status === 'running' || task.status === 'downloading') {
+      void cancelTask(task.id).catch(() => { reportCancellationFailure(task.id) })
+    }
+  })
+
   const flows: Flows = {
     run(canvasId, target, origin) {
       const snapshot = ctx.canvas.read(canvasId)
+      if (origin.author === 'plan') throw new FlowError('HUA_FLOW_TARGET_INVALID')
       if ('nodeId' in target) {
         const { nodeId } = target
         const input = taskInputFor(ctx, snapshot, nodeId)
-        const owner = taskOrigin(canvasId, nodeId, origin)
         const id = store.start(canvasId, origin, target)
-        submit(store.status(id), nodeId, input, owner)
+        submit(store.status(id), nodeId, input)
         return store.status(id)
       }
       const plan = planGroup(snapshot, target.groupId)
-      if (origin.author === 'plan') throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const id = store.start(canvasId, origin, { ...target, plan })
       publish(id)
       pump(id)
@@ -173,13 +209,13 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       if (store.status(id).status !== 'running') return
       const pending = cancelling.get(id)
       if (pending) return pending
-      const cancelled = store.cancelQueued(id)
+      const cancelled = store.requestCancellation(id, ctx.genTasks)
       // The microtask gives an in-progress synchronous submission time to bind its task ID.
       const cancellation = Promise.resolve().then(async () => {
         const active = store.status(id).nodes.filter(node => node.status === 'running')
         await Promise.all(active.map(async node => {
           if (!node.genTaskId) throw new FlowError('HUA_FLOW_STORAGE_FAILED')
-          await ctx.genTasks.cancel(node.genTaskId)
+          await cancelTask(node.genTaskId)
         }))
       }).finally(() => { cancelling.delete(id) })
       cancelling.set(id, cancellation)
@@ -216,17 +252,33 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     for (const member of run.nodes) {
       if (member.status !== 'running') continue
       const { nodeId, genTaskId } = member
-      // Recover an interrupted create/bind without resubmitting that member.
+      // A crash can leave a reservation on either side of the genTasks.create commit.
       const task = genTaskId ? ctx.genTasks.get(genTaskId) : ctx.genTasks.list({
         origin: taskOrigin(run.canvasId, nodeId, run.origin),
       }).find(item => item.idempotencyKey === `${run.id}:${nodeId}`)
-      if (!task) {
+      if (!genTaskId && !task) {
+        if (store.cancellationRequested(run.id)) {
+          finish(run, nodeId, 'cancelled')
+          continue
+        }
+        // The same key also protects against an existing task outside the list window.
+        submit(run, nodeId)
+        continue
+      }
+      if (!task || !matches(run, nodeId, task)) {
         finish(run, nodeId, 'unknown', 'HUA_FLOW_TASK_FAILED')
         continue
       }
-      if (!genTaskId) store.bind(run.id, nodeId, task.id)
+      if (!genTaskId) {
+        store.bind(run.id, nodeId, task.id)
+        publish(run.id)
+      }
       settle(run, { ...member, genTaskId: task.id }, task)
     }
-    pump(run.id)
+    if (store.cancellationRequested(run.id)) {
+      void flows.cancel(run.id).catch(() => { reportCancellationFailure(run.id) })
+    } else {
+      pump(run.id)
+    }
   }
 }
