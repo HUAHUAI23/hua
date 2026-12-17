@@ -356,7 +356,7 @@ describe('VersionGallery browser verification', () => {
       await page.goto(`${baseUrl}/light`, { waitUntil: 'networkidle' })
       await page.waitForSelector('[data-testid="node-version-gallery"]', { timeout: 15000 })
 
-      const ids = await page.evaluate(() => (window as unknown as { __TEST_IDS__: Record<string, string> }).__TEST_IDS__)
+      const ids = await page.evaluate(() => Reflect.get(globalThis, '__TEST_IDS__') as Record<string, string>)
       expect(ids.t2).toBeTruthy()
 
       // Switch to manual selection on v2.

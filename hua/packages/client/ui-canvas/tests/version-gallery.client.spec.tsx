@@ -49,7 +49,7 @@ const dict: Record<string, string> = {
   imageOutput: 'Image',
 }
 
-const t = ((key: string) => dict[key] ?? key) as unknown as CanvasTranslate
+const t: CanvasTranslate = key => dict[key] ?? key
 
 function makeGenerationNode(
   nodeType: 'image_generation' | 'video_generation',
