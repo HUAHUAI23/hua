@@ -25,6 +25,9 @@ import {
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
+import { Receipts, type DeliveryReceipts } from './receipts.ts'
+
+export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
 
 /** Stable errors exposed by the generation-task service. */
 export const HUA_TASK_ERROR_CODES = [
@@ -112,6 +115,8 @@ export interface GenTaskDependencies {
 
 /** Persistent generation task operations implemented by the Host. */
 export interface GenTasks {
+  /** 按指定的毫秒租期操作生成任务的通知收据。 */
+  deliveryReceipts(leaseMs: number): DeliveryReceipts
   create(input: { readonly draft: GenerationTaskDraft; readonly origin: TaskOrigin; readonly source: ConnectionSource; readonly idempotencyKey: string }): GenTask
   get(id: GenTaskId): GenTask | undefined
   list(filter?: GenTaskFilter): readonly GenTask[]
@@ -228,6 +233,10 @@ export class GenTasksService implements GenTasks {
         void this.#recover(id, version, row.submission_token).catch((error: unknown) => { this.#backgroundFailure(id, error) })
       })
     }
+  }
+
+  deliveryReceipts(leaseMs: number): DeliveryReceipts {
+    return new Receipts(this.dependencies.database, leaseMs)
   }
 
   create(input: Parameters<GenTasks['create']>[0]): GenTask {

@@ -47,6 +47,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-generation-volcengine-ark', '@hua/generation-volcengine-ark'],
     ['hua-generation-route', '@hua/generation-route'],
     ['hua-gen-tasks', '@hua/gen-tasks'],
+    ['hua-agent-wake', '@hua/agent-wake'],
     ['hua-tool-generate', '@hua/tool-generate'],
   ])
 

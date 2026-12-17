@@ -758,6 +758,7 @@
       "@hua/account": ["./hua/packages/account/account/src"],
       "@hua/account-platform": ["./hua/packages/account/account-platform/src"],
       "@hua/agent-kit": ["./hua/packages/agent/agent-kit/src"],
+      "@hua/agent-wake": ["./hua/packages/agent/agent-wake/src"],
       "@hua/attachments-media": ["./hua/packages/media/attachments-media/src"],
       "@hua/canvas": ["./hua/packages/canvas/canvas/src"],
       "@hua/canvas-yjs": ["./hua/packages/canvas/canvas-yjs/src"],

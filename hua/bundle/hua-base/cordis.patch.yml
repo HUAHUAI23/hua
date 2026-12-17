@@ -122,5 +122,8 @@
     - id: hua-gen-tasks
       name: '@hua/gen-tasks'
 
+    - id: hua-agent-wake
+      name: '@hua/agent-wake'
+
     - id: hua-tool-generate
       name: '@hua/tool-generate'
