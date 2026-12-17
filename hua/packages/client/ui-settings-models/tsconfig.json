@@ -15,6 +15,7 @@
     { "path": "../../../../packages/client/ui-slots" },
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../connections/connections" },
-    { "path": "../../generation/generation" }
+    { "path": "../../generation/generation" },
+    { "path": "../../generation/usage" }
   ]
 }

@@ -1931,12 +1931,12 @@ importers:
       '@hua/facts':
         specifier: workspace:~
         version: link:../facts
-      '@hua/gen-tasks':
-        specifier: workspace:~
-        version: link:../../generation/gen-tasks
       '@hua/flows':
         specifier: workspace:~
         version: link:../../canvas/flows
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
@@ -2911,6 +2911,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

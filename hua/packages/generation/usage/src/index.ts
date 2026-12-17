@@ -48,10 +48,60 @@ export interface UsageQuery {
   readonly to?: number
 }
 
+/** Provider billing source recorded on a usage entry. */
+export type UsageSource = 'byok' | 'cloud'
+
+/** Outcome call counts aggregated across matching usage records. */
+export interface UsageOutcomeCounts {
+  readonly calls: number
+  readonly succeeded: number
+  readonly failed: number
+  readonly cancelled: number
+  readonly unknown: number
+}
+
+/** Reference cost total for a single currency. */
+export interface UsageCostTotal {
+  readonly currency: string
+  readonly costRef: number
+}
+
+/** Aggregated usage row grouped by model, source, metric, and optional currency. */
+export interface UsageBreakdownRow extends UsageOutcomeCounts {
+  readonly modelKey: string
+  readonly source: UsageSource
+  readonly metric: string
+  readonly currency?: string
+  readonly quantity: number
+  readonly costRef: number
+}
+
+/** Detailed usage breakdown for the settings usage dashboard. */
+export interface UsageBreakdown {
+  readonly totals: UsageOutcomeCounts
+  readonly bySource: readonly (UsageOutcomeCounts & { readonly source: UsageSource })[]
+  readonly byokCostRef: readonly UsageCostTotal[]
+  readonly rows: readonly UsageBreakdownRow[]
+}
+
+/** Remote query filter for {@link UsageController.breakdown}. Time bounds are inclusive start and exclusive end. */
+export interface UsageBreakdownQuery extends UsageQuery {
+  readonly source?: UsageSource
+  readonly modelKey?: string
+}
+
 const UsageQuerySchema = z.strictObject({
   sessionId: z.string().min(1).optional(),
   from: z.number().int().nonnegative().optional(),
   to: z.number().int().nonnegative().optional(),
+}).refine(query => query.from === undefined || query.to === undefined || query.from <= query.to)
+
+const UsageBreakdownQuerySchema = z.strictObject({
+  sessionId: z.string().min(1).optional(),
+  from: z.number().int().nonnegative().optional(),
+  to: z.number().int().nonnegative().optional(),
+  source: z.enum(['byok', 'cloud']).optional(),
+  modelKey: z.string().min(1).optional(),
 }).refine(query => query.from === undefined || query.to === undefined || query.from <= query.to)
 
 declare module '@deepseek-ai/cordis' {
@@ -158,6 +208,74 @@ export class UsageController extends TypertRemoteService {
             byModel: byModel.map(row => ({ modelKey: String(row.modelKey), calls: Number(row.calls), quantity: Number(row.quantity), costRef: Number(row.costRef) })),
           }
         }),
+      }
+    })
+  }
+
+  /** Return call counts, outcome splits, BYOK reference cost totals, and per-model/source breakdown rows. */
+  @Remote
+  breakdown(query: UsageBreakdownQuery): UsageBreakdown {
+    const parsed = UsageBreakdownQuerySchema.parse(query)
+    const where: string[] = []
+    const values: (string | number)[] = []
+    if (parsed.sessionId !== undefined) { where.push('session_id = ?'); values.push(parsed.sessionId) }
+    if (parsed.from !== undefined) { where.push('created_at >= ?'); values.push(parsed.from) }
+    if (parsed.to !== undefined) { where.push('created_at < ?'); values.push(parsed.to) }
+    if (parsed.source !== undefined) { where.push('source = ?'); values.push(parsed.source) }
+    if (parsed.modelKey !== undefined) { where.push('model_key = ?'); values.push(parsed.modelKey) }
+    const predicate = where.length ? `WHERE ${where.join(' AND ')}` : ''
+    const outcomeCols = `COUNT(*) AS calls,
+      COALESCE(SUM(CASE WHEN outcome = 'succeeded' THEN 1 ELSE 0 END), 0) AS succeeded,
+      COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+      COALESCE(SUM(CASE WHEN outcome = 'cancelled' THEN 1 ELSE 0 END), 0) AS cancelled,
+      COALESCE(SUM(CASE WHEN outcome = 'unknown' THEN 1 ELSE 0 END), 0) AS unknown`
+    const toCounts = (row: Record<string, unknown> | undefined): UsageOutcomeCounts => ({
+      calls: Number(row?.calls ?? 0),
+      succeeded: Number(row?.succeeded ?? 0),
+      failed: Number(row?.failed ?? 0),
+      cancelled: Number(row?.cancelled ?? 0),
+      unknown: Number(row?.unknown ?? 0),
+    })
+
+    return this.ctx.huaDb.read(db => {
+      const totalsRow = db.get(`SELECT ${outcomeCols} FROM usage_records ${predicate}`, values)
+      const sourceRows = db.all(
+        `SELECT source, ${outcomeCols} FROM usage_records ${predicate} GROUP BY source ORDER BY source`,
+        values,
+      )
+      const byokWhere = [...where, "source = 'byok'", 'currency IS NOT NULL', 'cost_ref IS NOT NULL']
+      const byokCostRows = db.all(
+        `SELECT currency, COALESCE(SUM(cost_ref), 0) AS costRef FROM usage_records
+         WHERE ${byokWhere.join(' AND ')} GROUP BY currency ORDER BY currency`,
+        values,
+      )
+      const detailRows = db.all(
+        `SELECT model_key AS modelKey, source, metric, currency, ${outcomeCols},
+         COALESCE(SUM(quantity), 0) AS quantity, COALESCE(SUM(cost_ref), 0) AS costRef
+         FROM usage_records ${predicate}
+         GROUP BY model_key, source, metric, currency
+         ORDER BY calls DESC, model_key ASC, source ASC, metric ASC, currency ASC`,
+        values,
+      )
+      return {
+        totals: toCounts(totalsRow),
+        bySource: sourceRows.map(row => ({
+          source: String(row.source) as UsageSource,
+          ...toCounts(row),
+        })),
+        byokCostRef: byokCostRows.map(row => ({
+          currency: String(row.currency),
+          costRef: Number(row.costRef),
+        })),
+        rows: detailRows.map(row => ({
+          modelKey: String(row.modelKey),
+          source: String(row.source) as UsageSource,
+          metric: String(row.metric),
+          ...(row.currency === null ? {} : { currency: String(row.currency) }),
+          ...toCounts(row),
+          quantity: Number(row.quantity),
+          costRef: Number(row.costRef),
+        })),
       }
     })
   }

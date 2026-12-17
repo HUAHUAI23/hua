@@ -12,7 +12,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   HUA_MODELS_SETTINGS_SECTION_ID,
+  HUA_USAGE_SETTINGS_SECTION_ID,
   ModelsSettingsSection,
+  UsageSettingsSection,
   apply,
   en,
   zh,
@@ -490,7 +492,7 @@ describe('ModelsSettingsSection', () => {
 })
 
 describe('plugin apply', () => {
-  it('mounts connections and generation remotes and registers the hua-models settings section', async () => {
+  it('mounts connections, generation, and usage remotes and registers both settings sections', async () => {
     const ctx = new Context()
     const mount = vi.fn(async () => vi.fn(async () => {}))
     const registerLocale = vi.fn(() => () => {})
@@ -510,9 +512,21 @@ describe('plugin apply', () => {
       generation: {
         models: vi.fn(async () => ({ ok: true, value: sampleModels })),
       },
+      huaUsage: {
+        breakdown: vi.fn(async () => ({
+          ok: true,
+          value: {
+            totals: { calls: 0, succeeded: 0, failed: 0, cancelled: 0, unknown: 0 },
+            bySource: [],
+            byokCostRef: [],
+            rows: [],
+          },
+        })),
+      },
     } as never)
     ctx.provide('remote.connections', {} as never)
     ctx.provide('remote.generation', {} as never)
+    ctx.provide('remote.huaUsage', {} as never)
     ctx.provide('locale', {
       register: registerLocale,
       bind: () => (key: ModelsSettingsLocaleKey) => en[key],
@@ -523,14 +537,23 @@ describe('plugin apply', () => {
     } as never)
 
     const dispose = await apply(ctx)
-    expect(mount).toHaveBeenCalledTimes(2)
+    expect(mount).toHaveBeenCalledTimes(3)
     expect(registerLocale).toHaveBeenCalledWith('settings.huaModels', { en, zh })
     expect(registerSlot).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'settings.section',
         id: HUA_MODELS_SETTINGS_SECTION_ID,
+        order: 15,
       }),
       ModelsSettingsSection,
+    )
+    expect(registerSlot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'settings.section',
+        id: HUA_USAGE_SETTINGS_SECTION_ID,
+        order: 16,
+      }),
+      UsageSettingsSection,
     )
 
     await dispose()
