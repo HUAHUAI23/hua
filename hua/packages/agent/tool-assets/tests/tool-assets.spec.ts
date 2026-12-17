@@ -28,7 +28,9 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) 
       id: canvasId, title: 'Test canvas', ...(projectId ? { projectId } : {}),
       sessionId, createdAt: 1, updatedAt: 1,
     })),
-  } as CanvasService
+    create: vi.fn(), list: vi.fn(), read: vi.fn(), bindSession: vi.fn(), apply: vi.fn(),
+    canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), fingerprint: vi.fn(), describeChanges: vi.fn(),
+  } satisfies CanvasService
   const storyAssets = createFakeStoryAssets()
   ctx.provide('canvas', canvas)
   ctx.provide('storyAssets', storyAssets)
