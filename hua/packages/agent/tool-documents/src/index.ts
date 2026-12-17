@@ -93,7 +93,7 @@ async function call<T>(parameters: object, args: object, operation: () => T): Pr
     invalid(`请只提供这些参数：${Object.keys(parameters).join('、')}。`)
   }
   try {
-    return operation()
+    return await operation()
   } catch (error) {
     if (!(error instanceof DocumentError)) throw error
     const advice = {
