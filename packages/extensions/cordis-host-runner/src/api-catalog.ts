@@ -6519,6 +6519,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'view', description: 'committed snapshot including member states.' }],
   },
   {
+    name: 'hua/documents/updated',
+    mode: 'emit',
+    signature: '\'hua/documents/updated\'(version: import(\'./contract.ts\').DocumentVersion): void',
+    summary: 'A document version was committed, including the initial version.',
+    description: 'A document version was committed, including the initial version.',
+    parameters: [{ name: 'version', description: 'The committed immutable version.' }],
+  },
+  {
     name: 'hua/generation/connection-health',
     mode: 'emit',
     signature: '\'hua/generation/connection-health\'(event: ConnectionHealthEvent): void',

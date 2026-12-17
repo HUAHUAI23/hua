@@ -2,10 +2,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Documents } from './contract.ts'
 import { DOCUMENT_MIGRATIONS } from './migrations.ts'
+import { createDocumentsService } from './service.ts'
 
 export * from './contract.ts'
 export { createFakeDocuments } from './fake.ts'
 export { DOCUMENT_MIGRATIONS }
+export { createDocumentsService } from './service.ts'
 
 /** 文档迁移插件名。 */
 export const name = 'hua-documents'
@@ -21,11 +23,19 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('documents', DOCUMENT_MIGRATIONS), 'documents migrations')
   ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'documents', entityType: 'document' }), 'documents')
   ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'document_versions', entityType: 'document_version' }), 'document_versions')
+  ctx.provide('documents', createDocumentsService(ctx))
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** 文档及其版本历史。 */
     documents: Documents
+  }
+  interface Events {
+    /** A document version was committed, including the initial version.
+     * @mode emit
+     * @param version - The committed immutable version.
+     */
+    'hua/documents/updated'(version: import('./contract.ts').DocumentVersion): void
   }
 }
