@@ -9,7 +9,6 @@ import {
   NodeIdSchema,
   NodePatchSchema,
   SelectedOutputSchema,
-  type GenTaskStatus,
   type NodePatch,
 } from '@hua/contracts'
 import type { FlowRunId, FlowRunView, NodeRunState } from '@hua/flows'
@@ -22,6 +21,7 @@ import type {
   CancelCanvasRunRequest,
   CanvasFlowRunHandle,
   CanvasNodeRunStateUpdate,
+  CanvasNodeRunStatus,
   CanvasRunTarget,
   GenerationModelOption,
   GroupCanvasNodesRequest,
@@ -119,20 +119,25 @@ function toNodePatch(request: UpdateCanvasNodeRequest): NodePatch {
   })
 }
 
-function mapRunStatus(status: NodeRunState['status']): GenTaskStatus {
-  if (status === 'skipped') return 'cancelled'
-  return status
+function isActiveTaskStage(status: GenTask['status']): status is 'queued' | 'submitting' | 'running' | 'downloading' {
+  return status === 'queued' || status === 'submitting' || status === 'running' || status === 'downloading'
 }
 
-function projectNodeRunState(state: NodeRunState): CanvasNodeRunStateUpdate {
+function projectNodeRunState(state: NodeRunState, task?: GenTask): CanvasNodeRunStateUpdate {
+  const status: CanvasNodeRunStatus = state.status === 'running' && task && isActiveTaskStage(task.status)
+    ? task.status
+    : state.status
+  const errorCode = state.errorCode ?? task?.errorCode
+  const error = state.errorDetail ?? task?.errorDetail
+  const updatedAt = task && task.updatedAt > state.updatedAt ? task.updatedAt : state.updatedAt
   return {
     nodeId: state.nodeId,
     runId: state.runId,
-    status: mapRunStatus(state.status),
+    status,
     createdAt: state.createdAt,
-    updatedAt: state.updatedAt,
-    ...(state.errorDetail !== undefined ? { error: state.errorDetail } : {}),
-    ...(state.errorCode !== undefined ? { errorCode: state.errorCode } : {}),
+    updatedAt,
+    ...(error !== undefined ? { error } : {}),
+    ...(errorCode !== undefined ? { errorCode } : {}),
   }
 }
 
@@ -352,6 +357,13 @@ export class CanvasImages extends TypertRemoteService {
     flows.selectOutput(canvasId, nodeId, selected, origin)
   }
 
+  private readTask(state: NodeRunState): GenTask | undefined {
+    if (!state.genTaskId) return undefined
+    const genTasks = this.ctx.get('genTasks')
+    if (!genTasks || typeof genTasks.get !== 'function') return undefined
+    return genTasks.get(state.genTaskId)
+  }
+
   /** Return the latest flow run state for each node and flow_group currently in the canvas. */
   @Remote('nodeRunStates')
   nodeRunStates(target: CanvasRunTarget): CanvasNodeRunStateUpdate[] {
@@ -365,7 +377,7 @@ export class CanvasImages extends TypertRemoteService {
     for (const node of nodes) {
       const state = flows.nodeState(canvasId, node.id)
       if (!state) continue
-      updates.push(projectNodeRunState(state))
+      updates.push(projectNodeRunState(state, this.readTask(state)))
       const parentId = node.frame.parentId
       if (parentId && flowGroupIds.has(parentId)) {
         let view: FlowRunView | undefined
@@ -404,7 +416,7 @@ export class CanvasImages extends TypertRemoteService {
       wake = undefined
       resolve?.()
     }
-    const dispose = this.ctx.on('hua/canvas/run-state', (view: FlowRunView) => {
+    const disposeFlow = this.ctx.on('hua/canvas/run-state', (view: FlowRunView) => {
       if (view.canvasId !== canvasId) return
       const flows = this.ctx.get('flows')
       let pushed = false
@@ -416,10 +428,19 @@ export class CanvasImages extends TypertRemoteService {
       for (const member of view.nodes) {
         const latest = flows?.nodeState(canvasId, member.nodeId)
         if (latest && latest.runId !== member.runId) continue
-        queue.push(projectNodeRunState(member))
+        queue.push(projectNodeRunState(member, this.readTask(member)))
         pushed = true
       }
       if (pushed) notify()
+    })
+    const disposeTask = this.ctx.on('hua/task/updated', (task: GenTask) => {
+      if (!isActiveTaskStage(task.status)) return
+      if (task.origin.kind !== 'canvas_node' || task.origin.canvasId !== canvasId) return
+      const flows = this.ctx.get('flows')
+      const latest = flows?.nodeState(canvasId, task.origin.nodeId)
+      if (!latest || latest.status !== 'running' || latest.genTaskId !== task.id) return
+      queue.push(projectNodeRunState(latest, task))
+      notify()
     })
     const onAbort = (): void => { notify() }
     signal.addEventListener('abort', onAbort, { once: true })
@@ -433,7 +454,8 @@ export class CanvasImages extends TypertRemoteService {
         await new Promise<void>(resolve => { wake = resolve })
       }
     } finally {
-      dispose()
+      disposeFlow()
+      disposeTask()
       signal.removeEventListener('abort', onAbort)
     }
   }

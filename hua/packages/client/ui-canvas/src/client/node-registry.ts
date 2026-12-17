@@ -1,12 +1,13 @@
 import type { ComponentType } from 'react'
 import type { Position } from '@xyflow/react'
-import type { CanvasNode, GenTaskStatus, MediaSlotName, ModelKey } from '@hua/contracts'
+import type { CanvasNode, MediaSlotName, ModelKey } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import type {
   CanvasFlowActions,
   CanvasGroupRunProgress,
+  CanvasNodeRunStatus,
   GenerationModelOption,
   ModelParamJsonValue,
   ModelParamValidationResult,
@@ -34,7 +35,7 @@ export interface HandleSpec {
 /** Transient runtime state attached to a canvas node outside the Y.Doc mirror. */
 export interface CanvasNodeRuntimeState {
   runId?: string
-  status?: GenTaskStatus
+  status?: CanvasNodeRunStatus
   createdAt?: number
   updatedAt?: number
   submitting?: boolean
@@ -44,6 +45,7 @@ export interface CanvasNodeRuntimeState {
   errorCode?: string
   durationMs?: number
   groupProgress?: CanvasGroupRunProgress
+  progress?: number
 }
 
 /** Props passed to a registered canvas node card renderer. */

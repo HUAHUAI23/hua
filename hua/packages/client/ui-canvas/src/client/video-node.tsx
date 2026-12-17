@@ -1,10 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Position } from '@xyflow/react'
-import { isSettledGenTaskStatus, type CanvasNode, type NodeMediaView } from '@hua/contracts'
+import { type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
 import { evaluateGenerationRunReadiness, type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
+import { isSettledNodeRunStatus } from './node-runtime.ts'
 import css from './surface.module.css'
 
 type VideoParams = Extract<CanvasNode['data'], { nodeType: 'video_generation' }>['params']
@@ -141,16 +142,16 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
 
   useEffect(() => {
     if (localRunId) {
-      if (runtime?.runId === localRunId && runtime.status !== undefined && isSettledGenTaskStatus(runtime.status)) {
+      if (runtime?.runId === localRunId && runtime.status !== undefined && isSettledNodeRunStatus(runtime.status)) {
         setLocalRunId(undefined)
-      } else if (runtime?.runId && runtime.runId !== localRunId && runtime.status !== undefined && !isSettledGenTaskStatus(runtime.status)) {
+      } else if (runtime?.runId && runtime.runId !== localRunId && runtime.status !== undefined && !isSettledNodeRunStatus(runtime.status)) {
         setLocalRunId(undefined)
       }
     }
     if (localCancellingRunId) {
-      if (runtime?.runId === localCancellingRunId && runtime.status !== undefined && isSettledGenTaskStatus(runtime.status)) {
+      if (runtime?.runId === localCancellingRunId && runtime.status !== undefined && isSettledNodeRunStatus(runtime.status)) {
         setLocalCancellingRunId(undefined)
-      } else if (runtime?.runId && runtime.runId !== localCancellingRunId && runtime.status !== undefined && !isSettledGenTaskStatus(runtime.status)) {
+      } else if (runtime?.runId && runtime.runId !== localCancellingRunId && runtime.status !== undefined && !isSettledNodeRunStatus(runtime.status)) {
         setLocalCancellingRunId(undefined)
       }
     }
@@ -175,7 +176,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const durationLabel = formatVideoDuration(data.params, runtime?.durationMs)
   const promptSummary = summarizePrompt(data.prompt)
   const isError = Boolean(actionError) || runtime?.status === 'failed' || Boolean(runtime?.error) || Boolean(runtime?.errorCode)
-  const runtimeSettled = runtime?.status !== undefined && isSettledGenTaskStatus(runtime.status)
+  const runtimeSettled = runtime?.status !== undefined && isSettledNodeRunStatus(runtime.status)
   const runtimeSupersededLocal = Boolean(
     localRunId !== undefined
     && runtime?.runId
@@ -200,7 +201,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     ? 'cancelling'
     : submitting || runtime?.submitting
       ? 'submitting'
-      : runtime?.status !== undefined && !isSettledGenTaskStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId)
+      : runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId)
         ? runtime.status
         : localRunActive
           ? 'running'
@@ -258,13 +259,13 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
           && latest.runId !== handle.id
           && (
             latest.runId !== runtimeBeforeSubmit?.runId
-            || (latest.status !== undefined && !isSettledGenTaskStatus(latest.status))
+            || (latest.status !== undefined && !isSettledNodeRunStatus(latest.status))
             || (handle.createdAt !== undefined && latest.createdAt !== undefined && handle.createdAt <= latest.createdAt)
           ),
         )
         const alreadySettled = latest?.runId === handle.id
           && latest.status !== undefined
-          && isSettledGenTaskStatus(latest.status)
+          && isSettledNodeRunStatus(latest.status)
         if (!supersededByLatest && !alreadySettled) {
           setLocalRunId(handle.id)
         }

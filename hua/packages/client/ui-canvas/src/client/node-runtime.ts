@@ -2,7 +2,7 @@
 
 import { isSettledGenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import type { CanvasFlowActions, CanvasFlowRunHandle } from '../types.ts'
+import type { CanvasFlowActions, CanvasFlowRunHandle, CanvasNodeRunStatus } from '../types.ts'
 import type { CanvasNodeRuntimeState } from './node-registry.ts'
 
 /** Delivery metadata used to merge parallel snapshots and live run-state events without regressing. */
@@ -34,20 +34,29 @@ export interface NodeRuntimeStore {
   wrapFlows(flows: CanvasFlowActions, options?: WrapFlowsOptions): CanvasFlowActions
 }
 
+/**
+ * Check whether a canvas node run status is terminal or settled (not actively executing).
+ * @param status - Canvas node run status to inspect.
+ * @returns True for succeeded, failed, cancelled, unknown, or skipped.
+ */
+export function isSettledNodeRunStatus(status: CanvasNodeRunStatus): boolean {
+  return status === 'skipped' || isSettledGenTaskStatus(status)
+}
+
 function isSettledState(state: CanvasNodeRuntimeState | undefined): boolean {
-  return state?.status !== undefined && isSettledGenTaskStatus(state.status)
+  return state?.status !== undefined && isSettledNodeRunStatus(state.status)
 }
 
 /**
  * Check whether a node runtime state represents an active or in-flight execution.
  * @param state - Node runtime state to inspect.
- * @returns True when submitting, cancelling an unsettled run, or running/queued.
+ * @returns True when submitting, cancelling an unsettled run, or running/queued/downloading.
  */
 export function isBusyRuntimeState(state: CanvasNodeRuntimeState | undefined): boolean {
   if (!state) return false
   if (state.submitting) return true
   if (state.cancelling && !isSettledState(state)) return true
-  return state.status !== undefined && !isSettledGenTaskStatus(state.status)
+  return state.status !== undefined && !isSettledNodeRunStatus(state.status)
 }
 
 function unknownConfirmationKey(nodeId: NodeId, runId: string | undefined): string {

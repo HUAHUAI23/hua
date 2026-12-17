@@ -161,11 +161,14 @@ export interface CanvasGroupRunProgress {
   readonly unknown: number
 }
 
+/** Runtime status projected onto canvas nodes from Host flow and task events. */
+export type CanvasNodeRunStatus = GenTaskStatus | 'skipped'
+
 /** Wire-safe runtime snapshot for a single canvas node delivered from Host flow events. */
 export interface CanvasNodeRunStateUpdate {
   readonly nodeId: NodeId
   readonly runId: string
-  readonly status: GenTaskStatus
+  readonly status: CanvasNodeRunStatus
   readonly createdAt?: number
   readonly updatedAt?: number
   readonly error?: string
