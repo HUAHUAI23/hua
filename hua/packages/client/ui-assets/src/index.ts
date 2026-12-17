@@ -296,12 +296,37 @@ export class AssetActionsRemote extends TypertRemoteService {
   /**
    * Create or update a single variant while reading and preserving the asset's authoritative Host metadata
    * (such as its current name) so stale client detail snapshots never revert concurrent renames.
-   * @param request - Target asset ID and variant input.
+   * For `mode: 'edit'`, verifies that `variantId` still exists with the same state key so stale forms
+   * cannot recreate a deleted variant or overwrite a replaced one.
+   * @param request - Target asset ID, create/edit mode, optional original variant ID, and variant input.
    * @returns Updated asset view.
    */
   @Remote('saveVariant')
   saveVariant(request: SaveAssetVariantRequest): AssetView {
     const current = this.ctx.storyAssets.get(request.assetId)
+    if (request.mode === 'edit') {
+      if (!request.variantId) {
+        throw new AssetError('HUA_ASSET_INVALID_INPUT')
+      }
+      const target = current.variants.find(item => item.id === request.variantId)
+      if (!target || target.stateKey !== request.variant.stateKey) {
+        throw new AssetError('HUA_ASSET_CONFLICT')
+      }
+      return this.ctx.storyAssets.upsert(current.scope, {
+        id: current.id,
+        type: current.type,
+        name: current.name,
+        variants: [{
+          stateKey: target.stateKey,
+          title: request.variant.title,
+        }],
+      }, { author: 'person' })
+    }
+
+    const normalizedStateKey = request.variant.stateKey.normalize('NFKC').trim()
+    if (current.variants.some(item => item.stateKey === normalizedStateKey)) {
+      throw new AssetError('HUA_ASSET_CONFLICT')
+    }
     return this.ctx.storyAssets.upsert(current.scope, {
       id: current.id,
       type: current.type,

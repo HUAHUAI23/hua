@@ -7,8 +7,10 @@ import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasMeta } from '@hua/canvas/types'
+import { TaskInitiatorSchema } from '@hua/contracts'
 import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
 import {
+  AssetError,
   createFakeStoryAssets,
   type AddImageRequest,
   type AssetFilter,
@@ -72,6 +74,23 @@ function createFullFakeActions(canvases: readonly CanvasMeta[]) {
     upsertAsset: vi.fn(async (scope: AssetScope, input: AssetInput) => store.upsert(scope, input, { author: 'person' })),
     saveVariant: vi.fn(async (request: SaveAssetVariantRequest) => {
       const current = store.get(request.assetId)
+      if (request.mode === 'edit') {
+        const target = request.variantId
+          ? current.variants.find(item => item.id === request.variantId)
+          : undefined
+        if (!target || target.stateKey !== request.variant.stateKey) {
+          throw new AssetError('HUA_ASSET_CONFLICT')
+        }
+        return store.upsert(current.scope, {
+          id: current.id,
+          type: current.type,
+          name: current.name,
+          variants: [{ stateKey: target.stateKey, title: request.variant.title }],
+        }, { author: 'person' })
+      }
+      if (current.variants.some(item => item.stateKey === request.variant.stateKey.normalize('NFKC').trim())) {
+        throw new AssetError('HUA_ASSET_CONFLICT')
+      }
       return store.upsert(current.scope, {
         id: current.id,
         type: current.type,
@@ -462,6 +481,14 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
       assetActions: {
         saveVariant: vi.fn(async (request: SaveAssetVariantRequest) => {
           const current = store.get(request.assetId)
+          if (request.mode === 'edit') {
+            const target = request.variantId
+              ? current.variants.find(item => item.id === request.variantId)
+              : undefined
+            if (!target || target.stateKey !== request.variant.stateKey) {
+              return { ok: false as const, error: { code: 'HUA_ASSET_CONFLICT', message: 'HUA_ASSET_CONFLICT' } }
+            }
+          }
           return {
             ok: true as const,
             value: store.upsert(current.scope, {
@@ -483,7 +510,7 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
       return (
         <div>
           {renderSlot('main', {}, { entryKey: ASSETS_PANEL_ID })}
-          {renderSlot('shell.overlay')}
+          {renderSlot('shell.overlay', {})}
         </div>
       )
     }
@@ -550,7 +577,8 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     const form = within(detailPanel).getByTestId('hua-variant-form')
 
     // Another window / Agent renames the asset on Host before the variant form is submitted.
-    store.upsert(scope, { id: alice.id, type: 'character', name: 'Alice Renamed' }, { author: 'agent' })
+    const agentOrigin = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'sess-1', callId: 'call-1' })
+    store.upsert(scope, { id: alice.id, type: 'character', name: 'Alice Renamed' }, agentOrigin)
 
     fireEvent.change(within(form).getByLabelText(en.variantStateKey), { target: { value: 'ep03' } })
     fireEvent.change(within(form).getByLabelText(en.variantTitle), { target: { value: 'Episode 3 Suit' } })
@@ -601,5 +629,165 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     expect(openedMedia).toHaveLength(1)
     expect(openedMedia[0]?.items).toHaveLength(totalImages)
     expect(openedMedia[0]?.items[0]?.mediaId).toBe(boundImages[0]?.mediaId)
+  })
+
+  it('shows conflict error and does not recreate a deleted variant when submitting a stale edit form', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const canvases: CanvasMeta[] = [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }]
+    const { store, actions } = createFullFakeActions(canvases)
+    const alice = store.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
+    store.upsert(scope, {
+      id: alice.id,
+      type: 'character',
+      name: 'Alice',
+      variants: [{ stateKey: 'ep', title: 'Episode 1', inheritsFromVariantId: alice.defaultVariantId }],
+    }, { author: 'person' })
+
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    const view = render(
+      <StoryAssetsBoard
+        actions={actions}
+        initialSelectedAssetId={alice.id}
+        queryClient={queryClient}
+        t={t}
+      />,
+    )
+
+    const detailPanel = await waitFor(() => view.getByTestId('hua-asset-detail-panel'))
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId('hua-variant-edit-ep')).toBeTruthy()
+    })
+
+    // Open edit form for the inheriting "ep" variant.
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-edit-ep'))
+    const form = within(detailPanel).getByTestId('hua-variant-form')
+
+    // Delete "ep" from the list while the edit form stays open.
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-delete-ep'))
+    await waitFor(() => {
+      expect(within(detailPanel).queryByTestId('hua-variant-item-ep')).toBeNull()
+    })
+
+    // Submit the stale edit form -> must surface conflict and must not recreate "ep".
+    fireEvent.change(within(form).getByLabelText(en.variantTitle), { target: { value: 'Stale Rename' } })
+    fireEvent.click(within(form).getByRole('button', { name: en.variantSave }))
+
+    await waitFor(() => {
+      expect(within(form).getByTestId('hua-variant-form-error').textContent).toBe(en.variantEditConflict)
+    })
+    expect(store.get(alice.id).variants.some(item => item.stateKey === 'ep')).toBe(false)
+  })
+
+  it('re-measures virtual gallery rows after narrow-viewport resize so rows do not overlap and remove buttons remain clickable', async () => {
+    const observers: Array<{
+      readonly callback: ResizeObserverCallback
+      readonly elements: Set<Element>
+    }> = []
+
+    class MockResizeObserver {
+      readonly elements = new Set<Element>()
+      readonly record: { readonly callback: ResizeObserverCallback; readonly elements: Set<Element> }
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, elements: this.elements }
+        observers.push(this.record)
+      }
+      observe(target: Element) { this.elements.add(target) }
+      unobserve(target: Element) { this.elements.delete(target) }
+      disconnect() { this.elements.clear() }
+    }
+
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+
+    let currentViewportWidth = 360
+    let currentRowHeight = 236
+    const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+      if (this.getAttribute('data-testid') === 'hua-asset-gallery-grid') {
+        return {
+          x: 0, y: 0, top: 0, left: 0,
+          width: currentViewportWidth,
+          height: 360,
+          right: currentViewportWidth,
+          bottom: 360,
+          toJSON: () => ({}),
+        } as DOMRect
+      }
+      if (this.hasAttribute('data-index')) {
+        return {
+          x: 0, y: 0, top: 0, left: 0,
+          width: currentViewportWidth,
+          height: currentRowHeight,
+          right: currentViewportWidth,
+          bottom: currentRowHeight,
+          toJSON: () => ({}),
+        } as DOMRect
+      }
+      return originalGetBoundingClientRect.call(this)
+    }
+    onTestFinished(() => {
+      HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect
+    })
+
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const canvases: CanvasMeta[] = [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }]
+    const { store, actions } = createFullFakeActions(canvases)
+    const alice = store.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
+    const images = Array.from({ length: 4 }, (_, idx) =>
+      store.addImage(alice.defaultVariantId, newMediaObjectId(), { isPrimary: idx === 0 }),
+    )
+
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    const view = render(
+      <StoryAssetsBoard
+        actions={actions}
+        initialSelectedAssetId={alice.id}
+        queryClient={queryClient}
+        t={t}
+      />,
+    )
+
+    const gallery = await waitFor(() => view.getByTestId('hua-asset-gallery-grid'))
+    const getRow = (index: number) => gallery.querySelector<HTMLDivElement>(`[data-index="${index}"]`)!
+    const parseTranslateY = (el: HTMLElement) => {
+      const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(el.style.transform)
+      return match ? Number(match[1]) : Number.NaN
+    }
+
+    await waitFor(() => {
+      expect(getRow(0)).toBeTruthy()
+      expect(getRow(1)).toBeTruthy()
+      expect(parseTranslateY(getRow(1))).toBeGreaterThanOrEqual(236)
+    })
+
+    // Simulate narrow window (<=920px): detail panel expands to full width and 4:3 cards grow to 399px per row.
+    currentViewportWidth = 860
+    currentRowHeight = 399
+    for (const observer of observers) {
+      if (observer.elements.has(gallery)) {
+        observer.callback([], {} as ResizeObserver)
+      }
+    }
+
+    await waitFor(() => {
+      expect(parseTranslateY(getRow(1))).toBeGreaterThanOrEqual(399)
+    })
+
+    // Row 0's 2nd image remove button remains unoccluded and removes the image.
+    const secondImage = images[1]!
+    fireEvent.click(within(gallery).getByTestId(`hua-gallery-remove-${secondImage.refKey}`))
+    await waitFor(() => {
+      expect(store.get(alice.id).images.some(item => item.id === secondImage.id)).toBe(false)
+    })
   })
 })

@@ -103,21 +103,42 @@ function VirtualizedGalleryGrid<T>({
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const rowCount = Math.ceil(items.length / GALLERY_COLUMNS)
 
-  const rowVirtualizer = useVirtualizer({
+  const rowVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => estimatedRowHeight,
     overscan: 2,
     initialRect: GALLERY_INITIAL_RECT,
+    measureElement: (element, entry) => {
+      const boxHeight = entry?.borderBoxSize?.[0]?.blockSize
+      if (typeof boxHeight === 'number' && boxHeight > 0) {
+        return Math.ceil(boxHeight)
+      }
+      const rectHeight = element.getBoundingClientRect().height
+      if (rectHeight > 0) {
+        return Math.ceil(rectHeight)
+      }
+      return element.offsetHeight > 0 ? Math.ceil(element.offsetHeight) : estimatedRowHeight
+    },
     observeElementRect: (instance, cb) => {
       const element = instance.scrollElement
       if (!element) {
         cb(GALLERY_INITIAL_RECT)
         return
       }
+      let lastWidth: number | null = null
       const emit = () => {
         const rect = element.getBoundingClientRect()
+        const roundedWidth = Math.round(rect.width)
+        const widthChanged = lastWidth !== null && roundedWidth > 0 && roundedWidth !== lastWidth
+        if (roundedWidth > 0) lastWidth = roundedWidth
         cb(rect.height > 0 ? { width: rect.width, height: rect.height } : GALLERY_INITIAL_RECT)
+        if (widthChanged) {
+          instance.measure()
+          for (const row of element.querySelectorAll<HTMLDivElement>('[data-index]')) {
+            instance.measureElement(row)
+          }
+        }
       }
       emit()
       if (typeof ResizeObserver === 'undefined') return
@@ -142,6 +163,7 @@ function VirtualizedGalleryGrid<T>({
               className={css.galleryVirtualRow}
               data-index={virtualRow.index}
               key={virtualRow.key}
+              ref={rowVirtualizer.measureElement}
               style={{ transform: `translateY(${virtualRow.start}px)` }}
             >
               {rowItems.map((item, offset) => renderItem(item, startIndex + offset))}
@@ -341,6 +363,8 @@ export function AssetDetailPanel({
         }
     saveVariantMutation.mutate({
       assetId: detail.id,
+      mode: variantForm.kind,
+      ...(variantForm.kind === 'edit' ? { variantId: variantForm.variant.id } : {}),
       variant: variantInput,
     }, {
       onSuccess: () => {
@@ -790,8 +814,12 @@ export function AssetDetailPanel({
                   </div>
 
                   {saveVariantMutation.error ? (
-                    <p className={css.errorText} role="alert">
-                      {t(mapAssetErrorKey(saveVariantMutation.error))}
+                    <p className={css.errorText} data-testid="hua-variant-form-error" role="alert">
+                      {t(
+                        mapAssetErrorKey(saveVariantMutation.error) === 'errorConflict'
+                          ? (variantForm.kind === 'edit' ? 'variantEditConflict' : 'variantCreateConflict')
+                          : mapAssetErrorKey(saveVariantMutation.error),
+                      )}
                     </p>
                   ) : null}
 
@@ -973,6 +1001,7 @@ export function AssetDetailPanel({
                   <VirtualizedGalleryGrid
                     estimatedRowHeight={OWN_GALLERY_ROW_HEIGHT}
                     items={imageResolution.own}
+                    key={`own-${activeVariant.id}`}
                     renderItem={renderOwnGalleryItem}
                     testId="hua-asset-gallery-grid"
                   />
@@ -990,6 +1019,7 @@ export function AssetDetailPanel({
                     <VirtualizedGalleryGrid
                       estimatedRowHeight={INHERITED_GALLERY_ROW_HEIGHT}
                       items={imageResolution.inherited}
+                      key={`inherited-${activeVariant.id}`}
                       renderItem={renderInheritedGalleryItem}
                     />
                   </div>

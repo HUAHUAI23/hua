@@ -2,7 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasOp, CanvasService, CanvasSnapshot } from '@hua/canvas'
-import type { CanvasNode } from '@hua/contracts'
+import { TaskInitiatorSchema, type CanvasNode } from '@hua/contracts'
 import { newCanvasId, newMediaObjectId, newNodeId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { ImportOptions, MediaObject, MediaStoreHost } from '@hua/media-store'
 import { createFakeStoryAssets, newVariantId, type AssetScope } from '@hua/story-assets'
@@ -72,7 +72,7 @@ function createHostFixture() {
           if (op.node.nodeType === 'image_generation') {
             nodes.push({
               id: nodeId,
-              createdBy: { author: 'person' },
+              createdBy: 'person',
               data: {
                 nodeType: 'image_generation',
                 title: op.node.title,
@@ -237,14 +237,16 @@ describe('AssetActionsRemote (Host)', () => {
     }, { author: 'person' })
 
     // Another window or Agent renames the asset after the client loaded its detail snapshot.
+    const agentOrigin = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'sess-1', callId: 'call-1' })
     storyAssets.upsert(scope, {
       id: alice.id,
       type: 'character',
       name: 'Alice Prime',
-    }, { author: 'agent' })
+    }, agentOrigin)
 
     const saved = service.saveVariant({
       assetId: alice.id,
+      mode: 'create',
       variant: {
         stateKey: 'ep02',
         title: 'Episode 2 Rain Coat',
@@ -257,6 +259,65 @@ describe('AssetActionsRemote (Host)', () => {
     expect(detail.name).toBe('Alice Prime')
     expect(detail.description).toBe('Red coat detective')
     expect(detail.variants.some(item => item.stateKey === 'ep02' && item.title === 'Episode 2 Rain Coat')).toBe(true)
+  })
+
+  it('rejects editing a deleted or replaced variant with HUA_ASSET_CONFLICT instead of recreating it', () => {
+    const { service, storyAssets, canvasId } = createHostFixture()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const alice = storyAssets.upsert(scope, {
+      type: 'character',
+      name: 'Alice',
+      variants: [{ stateKey: 'ep', title: 'Episode 1' }],
+    }, { author: 'person' })
+
+    const beforeDelete = storyAssets.get(alice.id)
+    const originalEp = beforeDelete.variants.find(item => item.stateKey === 'ep')!
+
+    // Valid edit succeeds and keeps the same variant ID and refKey.
+    service.saveVariant({
+      assetId: alice.id,
+      mode: 'edit',
+      variantId: originalEp.id,
+      variant: { stateKey: 'ep', title: 'Episode 1 Revised' },
+    })
+    const afterValidEdit = storyAssets.get(alice.id).variants.find(item => item.id === originalEp.id)
+    expect(afterValidEdit?.title).toBe('Episode 1 Revised')
+    expect(afterValidEdit?.refKey).toBe(originalEp.refKey)
+
+    // Delete the variant, then attempt to save from a stale edit form -> must conflict and NOT recreate.
+    storyAssets.deleteVariant(originalEp.id)
+    expect(() => service.saveVariant({
+      assetId: alice.id,
+      mode: 'edit',
+      variantId: originalEp.id,
+      variant: { stateKey: 'ep', title: 'Stale Title' },
+    })).toThrow(/HUA_ASSET_CONFLICT/)
+
+    expect(storyAssets.get(alice.id).variants.some(item => item.stateKey === 'ep')).toBe(false)
+
+    // Recreate a new variant with the same stateKey -> stale edit targeting originalEp.id still conflicts.
+    service.saveVariant({
+      assetId: alice.id,
+      mode: 'create',
+      variant: { stateKey: 'ep', title: 'Replacement Ep' },
+    })
+    const replacement = storyAssets.get(alice.id).variants.find(item => item.stateKey === 'ep')!
+    expect(replacement.id).not.toBe(originalEp.id)
+
+    expect(() => service.saveVariant({
+      assetId: alice.id,
+      mode: 'edit',
+      variantId: originalEp.id,
+      variant: { stateKey: 'ep', title: 'Overwrite Attempt' },
+    })).toThrow(/HUA_ASSET_CONFLICT/)
+    expect(storyAssets.get(alice.id).variants.find(item => item.id === replacement.id)?.title).toBe('Replacement Ep')
+
+    // Duplicate create with an already-live stateKey also conflicts.
+    expect(() => service.saveVariant({
+      assetId: alice.id,
+      mode: 'create',
+      variant: { stateKey: 'ep', title: 'Duplicate Ep' },
+    })).toThrow(/HUA_ASSET_CONFLICT/)
   })
 
   it('creates a new variant node instead of jumping to an existing default-state node when a non-default variant is selected', () => {
@@ -275,7 +336,7 @@ describe('AssetActionsRemote (Host)', () => {
     const defaultNodeId = newNodeId()
     nodes.push({
       id: defaultNodeId,
-      createdBy: { author: 'person' },
+      createdBy: 'person',
       data: {
         nodeType: 'image_generation',
         title: 'Alice',
@@ -318,7 +379,7 @@ describe('AssetActionsRemote (Host)', () => {
     const existingId = newNodeId()
     nodes.push({
       id: existingId,
-      createdBy: { author: 'person' },
+      createdBy: 'person',
       data: {
         nodeType: 'image_generation',
         title: 'Custom shot',

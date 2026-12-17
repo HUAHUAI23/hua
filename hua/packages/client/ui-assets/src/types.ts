@@ -26,6 +26,10 @@ export interface UploadAssetImageRequest {
 export interface SaveAssetVariantRequest {
   /** Owning story asset ID. */
   readonly assetId: AssetId
+  /** Explicit operation kind so Host never recreates a deleted variant during an edit. */
+  readonly mode: 'create' | 'edit'
+  /** Required when `mode === 'edit'`: original variant ID being edited for conflict detection. */
+  readonly variantId?: VariantId
   /** Variant create or display-title update payload. */
   readonly variant: VariantInput
 }
