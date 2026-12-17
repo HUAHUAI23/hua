@@ -1,0 +1,19 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../packages/util/brand" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../../../packages/core/agent" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/session/session-projection" },
+    { "path": "../../../../packages/llm/llm" },
+    { "path": "../../../../packages/llm/token-meter" },
+    { "path": "../knowledge" },
+    { "path": "../prompt-presets" }
+  ]
+}
