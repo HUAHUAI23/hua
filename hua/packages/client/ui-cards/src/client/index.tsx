@@ -171,26 +171,13 @@ function registerCards(ctx: Context): void {
       resetListeners.add(refresh)
       return () => { resetListeners.delete(refresh) }
     },
-    getTask: async (target: CardTaskTarget) => {
-      const service = ctx.remote.cardTasks
-      if (!service) throw new Error('Task service unavailable')
-      return unwrap(await service.get(target))
-    },
-    retryTask: async (target: CardTaskRetryTarget) => {
-      const service = ctx.remote.cardTasks
-      if (!service) throw new Error('Task service unavailable')
-      return unwrap(await service.retry(target))
-    },
+    getTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.get(target)),
+    retryTask: async (target: CardTaskRetryTarget) => unwrap(await ctx.remote.cardTasks.retry(target)),
     watchTask: (target, onSnapshot, onError) => {
-      const service = ctx.remote.cardTasks
-      if (!service || typeof service.watch !== 'function') {
-        onError()
-        return () => {}
-      }
       const controller = new AbortController()
       let handle: AsyncIterable<CardTaskSnapshot>
       try {
-        handle = service.watch(target, controller.signal)
+        handle = ctx.remote.cardTasks.watch(target, controller.signal)
       } catch {
         if (!controller.signal.aborted) onError()
         return () => {
@@ -228,11 +215,12 @@ function registerCards(ctx: Context): void {
  * @returns Optional async disposer when this plugin mounts the cardTasks remote client.
  */
 export function apply(ctx: Context): Promise<() => Promise<void>> | void {
-  if (ctx.remote.cardTasks || typeof ctx.remote.$mount !== 'function') {
+  const remote: Partial<Context['remote']> = ctx.remote
+  if (remote.cardTasks || typeof remote.$mount !== 'function') {
     registerCards(ctx)
     return
   }
-  return ctx.remote.$mount(cardTasksRemote).then(dispose => {
+  return remote.$mount(cardTasksRemote).then(dispose => {
     ctx.inject(['remote.cardTasks'], registerCards)
     return dispose
   })

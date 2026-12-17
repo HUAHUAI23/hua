@@ -160,19 +160,19 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
 
     const startWatch = () => {
       stopWatch()
-      let active = true
+      const sub = { active: true }
       const cleanup = actions.watchTask(
         target,
         snapshot => {
-          if (!active || disposed) return
+          if (!sub.active || disposed) return
           watchFailures = 0
           setSyncError(false)
           const merged = actions.tasks.apply(snapshot)
           if (merged) setTask(merged)
         },
         () => {
-          if (!active || disposed) return
-          active = false
+          if (!sub.active || disposed) return
+          sub.active = false
           stopWatch()
           watchFailures += 1
           if (watchFailures > MAX_WATCH_RECOVERY_ATTEMPTS) {
@@ -182,10 +182,10 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
           void fetchLatest({ resubscribe: true })
         },
       )
-      if (active && !disposed) {
+      if (sub.active && !disposed) {
         watchingRef.current = true
         unwatch = () => {
-          active = false
+          sub.active = false
           cleanup()
         }
       } else {

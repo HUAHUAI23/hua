@@ -482,7 +482,7 @@ describe('GenerateImageCard', () => {
       undoAgentCall: vi.fn(),
       hasNode: vi.fn(),
     })
-    applyCards(ctx)
+    await applyCards(ctx)
     expect(injectedActions).toBeTruthy()
 
     const cardProps = {
