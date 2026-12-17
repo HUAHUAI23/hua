@@ -9,6 +9,7 @@ import { definition, directorDefinition, directorId, directorPersona, directorPe
 import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
 
 it('keeps the versioned identity static and inherits installed general tools', () => {
+  expect(generalConfig).not.toHaveProperty('sessionBudget')
   expect(registry.disabled).toBe(false)
   expect(registryConfig.default).toBe('hua-general')
   const zh = definition(generalConfig, standardConfig.plugins)
