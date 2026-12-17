@@ -100,6 +100,11 @@ export function packShotSlots(references: ShotReferences, model: ShotCapabilitie
   }
   const mode = resolveVideoMode(references.video, model, settings, report)
   const video = pack(references.video, mode, model, report)
+  if (model.referenceAudioRequiresVisualInput
+    && video.mediaSlots.some(({ kind }) => kind === 'audio')
+    && !video.mediaSlots.some(({ kind }) => kind === 'image' || kind === 'video')) {
+    report.issues.push({ code: 'reference_audio_requires_visual_input', severity: 'error' })
+  }
   const keyframe = references.keyframe && pack(references.keyframe, 'keyframe', model, report)
   return { video, ...(keyframe && { keyframe }), report }
 }

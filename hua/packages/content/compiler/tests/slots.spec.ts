@@ -6,7 +6,7 @@ import { loadCompilerFixtureDataset } from './fixtures/loader.ts'
 import { fixtureShot, snapshot } from './fixtures/snapshot.ts'
 import type { FixtureModelProfile } from './fixtures/types.ts'
 
-function capabilities({ capabilities: caps, defaultDurationSeconds }: FixtureModelProfile): ShotCapabilities {
+function capabilities({ capabilities: caps, defaultDurationSeconds, modelKey }: FixtureModelProfile): ShotCapabilities {
   const seconds = Array.from({ length: caps.maxDurationSeconds - caps.minDurationSeconds + 1 }, (_, i) => i + caps.minDurationSeconds)
   return {
     defaultDurationSeconds,
@@ -14,6 +14,7 @@ function capabilities({ capabilities: caps, defaultDurationSeconds }: FixtureMod
     maxReferenceAudio: caps.supportsReferenceAudio ? caps.maxReferenceAudios : 0,
     maxReferenceVideos: caps.supportsReferenceVideos ? caps.maxReferenceVideos : 0,
     maxKeyframeInputs: 2,
+    referenceAudioRequiresVisualInput: modelKey === 'volcengine:video:doubao-seedance-2-0-mini-260615',
     durations: {
       text_to_video: seconds,
       ...(caps.supportsReferenceImages && { reference_images: seconds }),
@@ -60,6 +61,7 @@ for (const file of ['slots-and-capabilities.fixtures.json', 'references.fixtures
 
 const model: ShotCapabilities = {
   maxReferenceImages: 3, maxReferenceVideos: 1, maxReferenceAudio: 1, maxKeyframeInputs: 1,
+  referenceAudioRequiresVisualInput: false,
   defaultDurationSeconds: 8,
   durations: { text_to_video: [8, 6, 4], reference_images: [8], first_frame: [4, 6, 8], first_last_frame: [8] },
 }
@@ -110,19 +112,58 @@ it('blocks missing modes, missing frame inputs and conflicting text-only request
     .toMatchObject([{ slot: 'firstFrame', order: 0 }, { slot: 'lastFrame', order: 0 }])
 })
 
-it('blocks excess videos, still inputs and lost upstream frames without inventing manifest keys', () => {
-  const previous = ShotIdSchema.parse('sh_prev')
+it('blocks excess references and reports unsupported media without inventing manifest keys', () => {
   const refs = resolveShotReferences({
-    ...context, body: '@upload_one @upload_two', keyframe: { prompt: '@upload_one' },
-    continuesFromShotId: previous, precedingShotIds: new Set([previous]),
+    ...context, body: '@upload_one @upload_two',
   }, { ...manifest, uploads: manifest.uploads.map(item => ({ ...item, kind: 'video' })) })
   const packed = packShotSlots(refs, { ...model, maxReferenceImages: 1 }, {})
   const report = CompileReportSchema.parse(packed.report)
   expect(report.blockedRefs).toEqual([
     { refKey: 'upload_two', expectedKind: 'video', reason: 'reference_video_cap_exceeded' },
-    { refKey: 'upload_one', expectedKind: 'video', reason: 'reference_video_unsupported' },
   ])
-  expect(report.issues).toContainEqual({ code: 'reference_image_cap_exceeded', severity: 'error', message: 'keyframe' })
+})
+
+it('requires a continuation frame mode and blocks images that cannot coexist with its first-frame slot', () => {
+  const previous = ShotIdSchema.parse('sh_prev')
+  const refs = resolveShotReferences({
+    ...context, body: '@prev moves', continuesFromShotId: previous, precedingShotIds: new Set([previous]),
+  }, manifest)
+  const unsupported = packShotSlots(refs, {
+    ...model, durations: { text_to_video: [5], reference_images: [5] },
+  }, {})
+  expect(unsupported.report.mode).toBe('first_frame')
+  expect(unsupported.report.issues).toContainEqual({ code: 'no_supported_video_mode', severity: 'error' })
+  expect(isPlanItemBlocked(unsupported)).toBe(true)
+
+  const withUpload = resolveShotReferences({
+    ...context, body: '@prev @upload_one moves', continuesFromShotId: previous, precedingShotIds: new Set([previous]),
+  }, manifest)
+  const blocked = packShotSlots(withUpload, { ...model, durations: { ...model.durations, first_frame: [5] } }, {
+    duration: { kind: 'seconds', seconds: 5 },
+  })
+  expect(blocked.video.mediaSlots).toMatchObject([{ source: { type: 'shot_output' }, slot: 'firstFrame' }])
+  expect(blocked.report.durationSeconds).toBe(5)
+  expect(blocked.report.blockedRefs).toContainEqual({
+    refKey: 'upload_one', expectedKind: 'image', reason: 'reference_image_cap_exceeded',
+  })
+  expect(isPlanItemBlocked(blocked)).toBe(true)
+})
+
+it('applies audio pairing after deduplication only for models that require visual inputs', () => {
+  const voice = resolveShotReferences({ ...context, body: '@voice_a @voice_b' }, {
+    assets: [], uploads: [],
+    voices: ['voice_a', 'voice_b'].map(refKey => ({ refKey, authorized: true, mediaId })),
+  })
+  const mini = packShotSlots(voice, { ...model, maxReferenceAudio: 3, referenceAudioRequiresVisualInput: true }, {})
+  expect(mini.video.mediaSlots).toHaveLength(1)
+  expect(mini.report.issues).toContainEqual({ code: 'reference_audio_requires_visual_input', severity: 'error' })
+  expect(isPlanItemBlocked(mini)).toBe(true)
+  expect(isPlanItemBlocked(packShotSlots(voice, { ...model, maxReferenceAudio: 3 }, {}))).toBe(false)
+
+  const paired = resolveShotReferences({ ...context, body: '@voice_a @upload_one' }, {
+    assets: [], voices: [{ refKey: 'voice_a', authorized: true, mediaId }], uploads: manifest.uploads,
+  })
+  expect(isPlanItemBlocked(packShotSlots(paired, { ...model, maxReferenceAudio: 3, referenceAudioRequiresVisualInput: true }, {}))).toBe(false)
 })
 
 it('renders aliases and normalized occurrences without matching prefixes or rewriting literal text', () => {
@@ -152,16 +193,15 @@ it('numbers audio and video aliases independently and never assigns overflow a t
 it('describes implicit frames separately and keeps generated sources out of manifest bindings', () => {
   const previous = ShotIdSchema.parse('sh_prev')
   const refs = resolveShotReferences({
-    ...context, body: 'Run @upload_two', keyframe: { prompt: 'Still @upload_one' },
+    ...context, body: 'Run', keyframe: { prompt: 'Still @upload_one' },
     continuesFromShotId: previous, precedingShotIds: new Set([previous]),
   }, manifest)
   const result = renderShotPrompts(refs, model, {}, 'en')
   expect(result.video.prompt.split('\n')).toEqual([
     '(image1) is the last frame of the previous shot. This video starts from that frame.',
-    "(image2) is this shot's opening composition. The action continues from that frame.",
-    'Run (image3)',
+    'Run',
   ])
-  expect(result.video.bindings).toMatchObject([{ order: 2, refKeys: ['upload_two'] }])
+  expect(result.video.bindings).toEqual([])
   expect(result.keyframe?.prompt).toBe('Still (image1)')
-  expect(renderShotPrompts(refs, model, {}, 'zh-Hans').video.prompt).toContain('(图2)是本镜的起幅构图')
+  expect(renderShotPrompts(refs, model, {}, 'zh-Hans').video.prompt).toContain('(图1)是上一镜的最后一帧')
 })

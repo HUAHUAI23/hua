@@ -11,6 +11,8 @@ export interface ShotCapabilities {
   readonly maxReferenceVideos: number
   readonly maxReferenceAudio: number
   readonly maxKeyframeInputs: number
+  /** Whether a reference audio input must be paired with an image or video input. */
+  readonly referenceAudioRequiresVisualInput: boolean
   readonly defaultDurationSeconds: number
   /** Positive seconds offered per mode. An absent or empty list disables the mode. */
   readonly durations: Readonly<Partial<Record<Mode, readonly number[]>>>
@@ -33,8 +35,11 @@ export interface ShotSettings {
 export function resolveVideoMode(video: ResolvedPrompt, model: ShotCapabilities, settings: ShotSettings, report: CompileReport): Mode {
   const hasImage = video.bindings.some(binding => binding.kind === 'image')
   const preferred = settings.plan ?? (video.bindings.length ? 'reference_images' : 'text_to_video')
-  let mode = preferred
-  if (preferred === 'reference_images' && hasImage && (!model.maxReferenceImages || !model.durations.reference_images?.length)
+  const hasContinuation = video.bindings.some(binding => binding.source.type === 'shot_output')
+  let mode = hasContinuation ? 'first_frame' : preferred
+  if (hasContinuation && preferred !== mode) {
+    report.adjustments.push({ code: 'mode_fallback', before: preferred, after: mode })
+  } else if (preferred === 'reference_images' && hasImage && (!model.maxReferenceImages || !model.durations.reference_images?.length)
     && model.durations.first_frame?.length) {
     mode = 'first_frame'
     report.adjustments.push({ code: 'mode_fallback', before: preferred, after: mode })
