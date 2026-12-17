@@ -1262,6 +1262,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   GenerationCallFinishedEvent: 'hua/packages/generation/gen-tasks/README.md',
   MediaObject: 'hua/packages/media/media-store/README.md',
   MediaObjectId: 'hua/packages/foundation/ids/README.md',
+  ReferenceChanged: 'hua/packages/content/reference-video/README.md',
+  RefProgress: 'hua/packages/content/reference-video/README.md',
   StoryAssetsChange: 'hua/packages/content/story-assets/README.md',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',
   AnyConnectorAccountView: 'generic connector account view is owned by packages/client/ui-connector-account/README.md',

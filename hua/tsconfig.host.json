@@ -49,6 +49,7 @@
     { "path": "packages/content/compiler" },
     { "path": "packages/content/documents" },
     { "path": "packages/content/prompt-packs" },
+    { "path": "packages/content/reference-video" },
     { "path": "packages/content/story-assets" },
     { "path": "packages/content/style-profiles" },
     {
