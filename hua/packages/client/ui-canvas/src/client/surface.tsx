@@ -454,17 +454,18 @@ export function Surface({
   const handleBridgeNodeChange = useCallback(
     (id: NodeId, nextData: CanvasNode['data']) => {
       if (!generation) return
-      const previousData = effectiveGetNode(id)?.data
       setFailed(false)
       void pendingEdits.submit(
         id,
         nextData,
-        data => generation.updateNode(canvasId, id, data, previousData),
+        (data, confirmedData) => generation.updateNode(canvasId, id, data, confirmedData),
+        () => mirror?.getNode(id)?.data,
         () => mirror?.seq ?? -1,
         () => { setFailed(true) },
+        () => { setFailed(false) },
       )
     },
-    [canvasId, effectiveGetNode, generation, mirror, pendingEdits],
+    [canvasId, generation, mirror, pendingEdits],
   )
   const resolvedOnChangeNode = onChangeNode ?? (generation ? handleBridgeNodeChange : undefined)
   const effectiveGetRuntime = useCallback(

@@ -1768,7 +1768,13 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         expect(latestByNode.get(nodeId)).toBe(runB.id)
 
         // Now deliver A's late receipt.
-        resolveRunA?.({ ok: true, value: { id: runAId!, createdAt: runACreatedAt } })
+        resolveRunA?.({
+          ok: true,
+          value: {
+            id: runAId!,
+            ...(runACreatedAt !== undefined ? { createdAt: runACreatedAt } : {}),
+          },
+        })
 
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-cancel-button').disabled).toBe(false)
@@ -1884,6 +1890,129 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       rendered.unmount()
     } finally {
       await harness.dispose()
+    }
+  })
+
+  it('recomputes patch against confirmed node data when an earlier prompt save fails, blocking run across inspector and card until saved', async () => {
+    for (const entry of ['inspector', 'card'] as const) {
+      const canvasId = newCanvasId()
+      const nodeId = newNodeId()
+      const doc = createYVideoDoc(nodeId, {
+        title: `Sequential edit save failure (${entry})`,
+        prompt: 'original',
+        model: seedance20MiniModel.key,
+        params: { durationSeconds: 5, ratio: '16:9', resolution: '720p' },
+      })
+
+      let failPromptWrites = true
+      let releaseFirstPromptWrite: (() => void) | undefined
+      let promptAtRunTime: string | undefined
+      let durationAtRunTime: unknown
+
+      const harness = await mountRegisteredSlot({
+        doc,
+        onUpdateNode: (req, defaultApply) => {
+          if (failPromptWrites && req.prompt !== undefined) {
+            if (!releaseFirstPromptWrite) {
+              return new Promise(resolve => {
+                releaseFirstPromptWrite = () => {
+                  resolve({ ok: false, error: { message: 'HUA_CANVAS_SAVE_FAILED: prompt write failed' } })
+                }
+              })
+            }
+            return Promise.resolve({
+              ok: false,
+              error: { message: 'HUA_CANVAS_SAVE_FAILED: prompt write failed' },
+            })
+          }
+          return defaultApply()
+        },
+        onRunNode: (_req, defaultRun) => {
+          const rawNode = doc.getMap('nodes').get(nodeId) as Y.Map<unknown> | undefined
+          const rawData = rawNode?.get('data') as Y.Map<unknown> | undefined
+          const promptText = rawData?.get('prompt')
+          promptAtRunTime = promptText instanceof Y.Text
+            ? promptText.toJSON()
+            : typeof promptText === 'string'
+              ? promptText
+              : ''
+          const params = rawData?.get('params') as Record<string, unknown> | undefined
+          durationAtRunTime = params?.durationSeconds
+          return defaultRun()
+        },
+      })
+
+      try {
+        const rendered = render(
+          <harness.SlotComponent
+            {...harness.injectedProps}
+            canvasId={canvasId}
+            focus={{ nodeId }}
+            t={translate}
+          />,
+        )
+
+        const inspector = await screen.findByTestId('generation-node-inspector')
+        await waitFor(() => {
+          expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
+          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
+        })
+
+        // 1. Edit prompt from 'original' to 'replacement' and hold the first write in flight.
+        const promptInput = within(inspector).getByLabelText<HTMLTextAreaElement>('prompt')
+        fireEvent.change(promptInput, { target: { value: 'replacement' } })
+        await waitFor(() => {
+          expect(releaseFirstPromptWrite).toBeDefined()
+        })
+
+        // 2. Change duration from 5s to 6s while the prompt write is still pending, then click Run.
+        const durationSelect = inspector.querySelector<HTMLSelectElement>('[data-param-key="durationSeconds"] select')
+        expect(durationSelect).toBeTruthy()
+        fireEvent.change(durationSelect!, { target: { value: '6' } })
+        fireEvent.click(
+          entry === 'inspector'
+            ? within(inspector).getByTestId('node-run-button')
+            : screen.getByTestId('video-card-run-button'),
+        )
+
+        // 3. Fail the first prompt write; the queued second write must recompute against confirmed data
+        // and include prompt: 'replacement' alongside durationSeconds: 6, so it also fails instead of
+        // letting runNode proceed with stale 'original'.
+        releaseFirstPromptWrite?.()
+
+        await waitFor(() => {
+          expect(harness.updateNodeCalls.length).toBe(2)
+          expect(
+            entry === 'inspector'
+              ? within(inspector).getByTestId('inspector-error').textContent
+              : screen.getByRole('alert').textContent,
+          ).toContain('failed')
+        })
+        expect(harness.updateNodeCalls[1]?.prompt).toBe('replacement')
+        expect(harness.updateNodeCalls[1]?.params?.durationSeconds).toBe(6)
+        expect(harness.runNodeSpy).toHaveBeenCalledTimes(0)
+
+        // 4. Once prompt writes succeed again, re-save prompt and duration, then run:
+        // runNode must read both 'replacement' and 6s.
+        failPromptWrites = false
+        fireEvent.change(promptInput, { target: { value: 'replacement' } })
+        fireEvent.change(durationSelect!, { target: { value: '6' } })
+        fireEvent.click(
+          entry === 'inspector'
+            ? within(inspector).getByTestId('node-run-button')
+            : screen.getByTestId('video-card-run-button'),
+        )
+
+        await waitFor(() => {
+          expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
+        })
+        expect(promptAtRunTime).toBe('replacement')
+        expect(durationAtRunTime).toBe(6)
+
+        rendered.unmount()
+      } finally {
+        await harness.dispose()
+      }
     }
   })
 })

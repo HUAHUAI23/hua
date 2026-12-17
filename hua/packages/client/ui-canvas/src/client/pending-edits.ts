@@ -5,6 +5,8 @@ import type { NodeId } from '@hua/ids'
 
 interface PendingEntry {
   data: CanvasNode['data']
+  lastConfirmedData: CanvasNode['data'] | undefined
+  lastConfirmedSeq: number | undefined
   revision: number
   inFlight: number
   confirmedSeq: number | undefined
@@ -36,9 +38,11 @@ export interface PendingNodeEditStore {
   submit(
     nodeId: NodeId,
     nextData: CanvasNode['data'],
-    persist: (data: CanvasNode['data']) => Promise<number>,
+    persist: (data: CanvasNode['data'], confirmedData: CanvasNode['data'] | undefined) => Promise<number>,
+    getConfirmedData: () => CanvasNode['data'] | undefined,
     getMirrorSeq: () => number,
     onError: () => void,
+    onSuccess?: () => void,
   ): Promise<void>
   reconcileSeq(mirrorSeq: number): void
   flush(nodeId: NodeId): Promise<void>
@@ -93,11 +97,13 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
       }
     },
 
-    submit(nodeId, nextData, persist, getMirrorSeq, onError) {
+    submit(nodeId, nextData, persist, getConfirmedData, getMirrorSeq, onError, onSuccess) {
       const existing = entries.get(nodeId)
       const revision = (existing?.revision ?? 0) + 1
       const entry: PendingEntry = existing ?? {
         data: nextData,
+        lastConfirmedData: undefined,
+        lastConfirmedSeq: undefined,
         revision,
         inFlight: 0,
         confirmedSeq: undefined,
@@ -113,8 +119,16 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
       notify(nodeId)
 
       const runWrite = entry.queue.then(async () => {
+        const baselineData =
+          entry.lastConfirmedData !== undefined
+          && entry.lastConfirmedSeq !== undefined
+          && getMirrorSeq() < entry.lastConfirmedSeq
+            ? entry.lastConfirmedData
+            : getConfirmedData()
         try {
-          const confirmedSeq = await persist(nextData)
+          const confirmedSeq = await persist(nextData, baselineData)
+          entry.lastConfirmedData = nextData
+          entry.lastConfirmedSeq = confirmedSeq
           if (entry.revision === revision) {
             entry.lastWriteOutcome = { revision, ok: true }
           }
@@ -122,6 +136,7 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
           if (current !== entry) return
           entry.inFlight = Math.max(0, entry.inFlight - 1)
           if (entry.revision !== revision) return
+          onSuccess?.()
           if (getMirrorSeq() >= confirmedSeq) {
             entries.delete(nodeId)
             notify(nodeId)
@@ -136,8 +151,18 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
           if (current !== entry) return
           entry.inFlight = Math.max(0, entry.inFlight - 1)
           if (entry.revision === revision) {
-            entries.delete(nodeId)
-            notify(nodeId)
+            if (
+              entry.lastConfirmedData !== undefined
+              && entry.lastConfirmedSeq !== undefined
+              && getMirrorSeq() < entry.lastConfirmedSeq
+            ) {
+              entry.data = entry.lastConfirmedData
+              entry.confirmedSeq = entry.lastConfirmedSeq
+              notify(nodeId)
+            } else {
+              entries.delete(nodeId)
+              notify(nodeId)
+            }
           }
           onError()
         }
