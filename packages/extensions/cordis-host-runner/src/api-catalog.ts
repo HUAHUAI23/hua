@@ -6538,8 +6538,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'hua/media/derived',
     mode: 'emit',
     signature: '\'hua/media/derived\'(event: DerivedEvent): void',
-    summary: 'A thumbnail generation attempt finished and committed.',
-    description: 'A thumbnail generation attempt finished and committed.',
+    summary: 'A media derivation attempt finished and committed.',
+    description: 'A media derivation attempt finished and committed.',
     parameters: [{ name: 'event', description: 'Media and derivative IDs with the committed result.' }],
   },
   {

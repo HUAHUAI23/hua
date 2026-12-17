@@ -2434,6 +2434,28 @@ importers:
         specifier: workspace:^
         version: link:../../../../packages/subprocess/subprocess-local
 
+  hua/packages/media/media-derive:
+    dependencies:
+      '@hua/ffmpeg':
+        specifier: workspace:~
+        version: link:../ffmpeg
+      sharp:
+        specifier: 0.35.5
+        version: 0.35.5(@types/node@22.20.1)
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-subprocess-local':
+        specifier: workspace:^
+        version: link:../../../../packages/subprocess/subprocess-local
+      '@hua/test-support':
+        specifier: workspace:~
+        version: link:../../test-support/test-support
+
   hua/packages/media/media-store:
     dependencies:
       '@deepseek-ai/cordis':
@@ -2460,6 +2482,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-derive':
+        specifier: workspace:~
+        version: link:../media-derive
       ipaddr.js:
         specifier: 2.5.0
         version: 2.5.0
