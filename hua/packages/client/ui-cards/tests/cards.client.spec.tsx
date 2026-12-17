@@ -143,7 +143,7 @@ it('only opens the recorded destination after the host confirms both canvas and 
     remote: { canvas: { hasNode, canUndoAgentCall, undoAgentCall } },
     effect: vi.fn(), slots: { inject: (_name: string, run: () => void) => { run() }, register },
   }
-  apply(Object.assign(new Context(), ctx))
+  await apply(Object.assign(new Context(), ctx))
   const slot = register.mock.calls.find(([entry]) => entry.key === props.toolName)![0]
   const view = render(<Card {...props as ComponentProps<typeof Card>} {...slot.inject()} />)
   const button = view.getByRole('button', { name: en.locate })

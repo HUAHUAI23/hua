@@ -1,0 +1,700 @@
+// @vitest-environment jsdom
+import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { Suspense, type ComponentProps } from 'react'
+import type { GenTaskStatus } from '@hua/contracts'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import type { CardTaskSnapshot } from '../src/types.ts'
+import { Card, apply as applyCards } from '../src/client/index.tsx'
+import { en, zh } from '../src/client/locales.ts'
+import { TaskProjectionStore } from '../src/client/task-projection.ts'
+
+afterEach(cleanup)
+
+function fixture(language: 'en' | 'zh' = 'en', overrides: Record<string, unknown> = {}) {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaCards', { en, zh }), 'test: generate image card dictionaries')
+  locale.setLocale(language)
+  const canvasId = newCanvasId()
+  const nodeId = newNodeId()
+  const taskId = newGenTaskId()
+  const tasks = new TaskProjectionStore()
+  let emitSnapshot: ((snapshot: CardTaskSnapshot) => void) | undefined
+  let emitError: (() => void) | undefined
+  let emitReset: (() => void) | undefined
+  const meta = {
+    schema: 'hua.generate-image.v1',
+    version: 1,
+    taskId,
+    jobId: 'job-1',
+    canvasId,
+    nodeId,
+    status: 'queued' as GenTaskStatus,
+    modelName: 'GPT Image 1',
+    estimate: { amount: 0.25, currency: 'USD' },
+    mediaIds: [],
+    ...overrides,
+  }
+  const actions = {
+    tasks,
+    canUndo: vi.fn(async () => ({ ok: true, value: 'available' })),
+    undo: vi.fn(async () => ({ ok: true, value: 'undone' })),
+    locate: vi.fn(async () => true),
+    subscribe: vi.fn(() => vi.fn()),
+    onReset: vi.fn((refresh: () => void) => {
+      emitReset = refresh
+      return () => { emitReset = undefined }
+    }),
+    getTask: vi.fn<() => Promise<CardTaskSnapshot | null>>(async () => null),
+    retryTask: vi.fn<() => Promise<CardTaskSnapshot>>(async () => ({
+      taskId,
+      status: 'queued',
+      statusVersion: 10,
+      source: 'byok',
+      media: [],
+    })),
+    watchTask: vi.fn((_target: unknown, onSnapshot: (s: CardTaskSnapshot) => void, onError: () => void) => {
+      emitSnapshot = onSnapshot
+      emitError = onError
+      return () => {
+        emitSnapshot = undefined
+        emitError = undefined
+      }
+    }),
+  }
+  const props = {
+    actions,
+    callId: 'gen-call-1',
+    toolName: 'generate_image',
+    phase: 'result',
+    block: { meta },
+    fallback: <span>Generic tool result</span>,
+    t: locale.bind('huaCards'),
+  }
+  return {
+    actions,
+    canvasId,
+    nodeId,
+    taskId,
+    meta,
+    props,
+    emitSnapshot: (snapshot: CardTaskSnapshot) => { emitSnapshot?.(snapshot) },
+    emitError: () => { emitError?.() },
+    emitReset: () => { emitReset?.() },
+  }
+}
+
+describe('GenerateImageCard', () => {
+  it.each([
+    ['queued', en.statusQueued, zh.statusQueued],
+    ['submitting', en.statusSubmitting, zh.statusSubmitting],
+    ['running', en.statusRunning, zh.statusRunning],
+    ['downloading', en.statusDownloading, zh.statusDownloading],
+    ['succeeded', en.statusSucceeded, zh.statusSucceeded],
+    ['failed', en.statusFailed, zh.statusFailed],
+    ['cancelled', en.statusCancelled, zh.statusCancelled],
+    ['unknown', en.statusUnknown, zh.statusUnknown],
+  ] as const)('renders persisted status %s without a canvas undo button', async (status, enLabel, zhLabel) => {
+    for (const [lang, label] of [['en', enLabel], ['zh', zhLabel]] as const) {
+      const { props, actions } = fixture(lang, { status })
+      const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+      await act(async () => {})
+      expect(view.container.textContent).toContain(label)
+      expect(view.queryByRole('button', { name: lang === 'en' ? en.undo : zh.undo })).toBeNull()
+      expect(actions.canUndo).not.toHaveBeenCalled()
+      expect(actions.undo).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
+  it('renders only one card per taskId and merges out-of-order and duplicate statusVersion events', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, taskId, emitSnapshot } = fixture('en')
+    const duplicateProps = { ...props, callId: 'gen-call-duplicate' }
+    const view = render(<>
+      <Card {...props as ComponentProps<typeof Card>} />
+      <Card {...duplicateProps as ComponentProps<typeof Card>} />
+    </>)
+    await act(async () => {})
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+
+    act(() => {
+      emitSnapshot({ taskId, status: 'running', statusVersion: 3, source: 'byok', media: [] })
+      emitSnapshot({ taskId, status: 'queued', statusVersion: 1, source: 'byok', media: [] })
+      emitSnapshot({ taskId, status: 'submitting', statusVersion: 2, source: 'byok', media: [] })
+      emitSnapshot({ taskId, status: 'downloading', statusVersion: 3, source: 'byok', media: [] })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+    expect(view.container.textContent).toContain(en.statusRunning)
+    expect(view.container.textContent).not.toContain(en.statusDownloading)
+
+    act(() => {
+      emitSnapshot({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 4,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+    })
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(view.container.textContent).toContain(en.statusSucceeded)
+    expect(view.container.textContent).toContain(en.sourceCloud)
+    const img = view.container.querySelector('img')
+    expect(img?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
+  it('hands off rendering and subscription to a remaining mounted card when the first unmounts', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, actions, taskId, emitSnapshot } = fixture('en')
+    const secondProps = { ...props, callId: 'gen-call-2' }
+    const view = render(<>
+      <Card key="first" {...props as ComponentProps<typeof Card>} />
+      <Card key="second" {...secondProps as ComponentProps<typeof Card>} />
+    </>)
+    await act(async () => {})
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(actions.watchTask).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      emitSnapshot({ taskId, status: 'running', statusVersion: 2, source: 'byok', media: [] })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+
+    // Unmount only the first card; the second mounted instance takes over display and watch subscription
+    view.rerender(<Card key="second" {...secondProps as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+    expect(actions.watchTask).toHaveBeenCalledTimes(2)
+
+    act(() => {
+      emitSnapshot({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+    })
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
+  it('does not leak task ownership when a render is abandoned by Suspense before commit', async () => {
+    const { props, actions, taskId, emitSnapshot } = fixture('en')
+    const secondProps = { ...props, callId: 'gen-call-after-suspense' }
+    const pending = new Promise<never>(() => {})
+    function SuspendedSibling(): never {
+      throw pending
+    }
+
+    const view = render(
+      <Suspense fallback={<span>Loading fallback</span>}>
+        <Card key="abandoned" {...props as ComponentProps<typeof Card>} />
+        <SuspendedSibling />
+      </Suspense>,
+    )
+    await act(async () => {})
+    expect(view.getByText('Loading fallback')).toBeTruthy()
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(0)
+    expect(actions.watchTask).not.toHaveBeenCalled()
+
+    // Replace the suspended subtree with a standalone card for the same taskId
+    view.rerender(<Card key="committed" {...secondProps as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(actions.watchTask).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      emitSnapshot({ taskId, status: 'running', statusVersion: 2, source: 'byok', media: [] })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+  })
+
+  it('loads same-origin thumb, opens media viewer, recovers from thumb error, and locates canvas node', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, actions, canvasId, nodeId, taskId } = fixture('en')
+    actions.getTask.mockResolvedValueOnce({
+      taskId,
+      status: 'succeeded',
+      statusVersion: 4,
+      source: 'byok',
+      media: [{
+        id: mediaId,
+        thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+        fullUrl: `/hua/media/${mediaId}`,
+      }],
+    })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    const openBtn = await view.findByRole('button', { name: en.openViewer })
+    const thumb = openBtn.querySelector('img')!
+    expect(thumb.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+
+    // Open and close media viewer dialog
+    fireEvent.click(openBtn)
+    const dialog = view.container.querySelector('dialog')!
+    expect(dialog).toBeTruthy()
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}`)
+    fireEvent.click(view.getByRole('button', { name: en.closeViewer }))
+    expect(view.container.querySelector('dialog')).toBeNull()
+
+    // Thumbnail load failure preserves status + mediaId and supports retry
+    fireEvent.error(thumb)
+    expect(view.getByText(en.thumbUnavailable)).toBeTruthy()
+    expect(view.getByText(mediaId)).toBeTruthy()
+    expect(view.container.textContent).toContain(en.statusSucceeded)
+    fireEvent.click(view.getByRole('button', { name: en.retryThumb }))
+    expect(view.getByRole('button', { name: en.openViewer }).querySelector('img')?.getAttribute('src'))
+      .toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+
+    // Locate canvas node
+    actions.locate.mockResolvedValueOnce(false)
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.locate })) })
+    expect(actions.locate).toHaveBeenCalledWith(canvasId, nodeId)
+    expect(view.getByText(en.unavailable)).toBeTruthy()
+  })
+
+  it('shows stable i18n error summary on failed state and submits retry on click', async () => {
+    const { props, actions, canvasId, nodeId, taskId } = fixture('zh')
+    actions.getTask.mockResolvedValueOnce({
+      taskId,
+      status: 'failed',
+      statusVersion: 5,
+      errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+      source: 'byok',
+      media: [],
+    })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await view.findByText(zh.errorDownloadFailed)
+    const retryBtn = view.getByRole('button', { name: zh.retry })
+    await act(async () => { fireEvent.click(retryBtn) })
+    expect(actions.retryTask).toHaveBeenCalledExactlyOnceWith({ canvasId, nodeId, taskId })
+    expect(view.container.textContent).toContain(zh.statusQueued)
+  })
+
+  it('requires explicit user confirmation before retrying an unknown task', async () => {
+    const { props, actions, canvasId, nodeId, taskId } = fixture('zh')
+    actions.getTask.mockResolvedValueOnce({
+      taskId,
+      status: 'unknown',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await view.findByText(zh.unknownHint)
+    const confirmBtn = view.getByRole('button', { name: zh.confirmRetry })
+    expect(confirmBtn.hasAttribute('disabled')).toBe(true)
+    expect(actions.retryTask).not.toHaveBeenCalled()
+
+    fireEvent.click(view.getByRole('checkbox'))
+    expect(confirmBtn.hasAttribute('disabled')).toBe(false)
+    await act(async () => { fireEvent.click(confirmBtn) })
+    expect(actions.retryTask).toHaveBeenCalledExactlyOnceWith({
+      canvasId,
+      nodeId,
+      taskId,
+      confirmUnknown: true,
+    })
+    expect(view.container.textContent).toContain(zh.statusQueued)
+  })
+
+  it('preserves last recorded state when events and remote queries fail, then recovers on refresh', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, actions, taskId, emitError } = fixture('en', {
+      status: 'running',
+      statusVersion: 2,
+    })
+    actions.getTask.mockRejectedValueOnce(new Error('offline'))
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await view.findByText(en.taskSyncFailed)
+    expect(view.container.textContent).toContain(en.statusRunning)
+    expect(view.container.textContent).toContain('GPT Image 1')
+
+    // Stream error falls back to getTask; if still failing, keeps recorded state
+    actions.getTask.mockRejectedValueOnce(new Error('still offline'))
+    await act(async () => { emitError() })
+    expect(view.getByText(en.taskSyncFailed)).toBeTruthy()
+    expect(view.container.textContent).toContain(en.statusRunning)
+
+    // Manual refresh recovers latest persisted state
+    actions.getTask.mockResolvedValueOnce({
+      taskId,
+      status: 'succeeded',
+      statusVersion: 4,
+      source: 'byok',
+      media: [{
+        id: mediaId,
+        thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+        fullUrl: `/hua/media/${mediaId}`,
+      }],
+    })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.refreshTask })) })
+    expect(view.queryByText(en.taskSyncFailed)).toBeNull()
+    expect(view.container.textContent).toContain(en.statusSucceeded)
+  })
+
+  it('re-subscribes watch after stream error and connection/reset when getTask still reports running, then receives succeeded', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, actions, taskId, emitSnapshot, emitError, emitReset } = fixture('en')
+    actions.getTask.mockResolvedValue({
+      taskId,
+      status: 'running',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    expect(actions.getTask).toHaveBeenCalledTimes(1)
+    expect(actions.watchTask).toHaveBeenCalledTimes(1)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+
+    // Stream errors while task is still running: reconciles via getTask and re-subscribes watchTask
+    await act(async () => { emitError() })
+    expect(actions.getTask).toHaveBeenCalledTimes(2)
+    expect(actions.watchTask).toHaveBeenCalledTimes(2)
+    expect(view.queryByText(en.taskSyncFailed)).toBeNull()
+
+    // connection/reset also reconciles and re-establishes watchTask
+    await act(async () => { emitReset() })
+    expect(actions.getTask).toHaveBeenCalledTimes(3)
+    expect(actions.watchTask).toHaveBeenCalledTimes(3)
+
+    // Subsequent completion snapshot arrives on the re-established watch subscription
+    act(() => {
+      emitSnapshot({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
+  it('keeps last state and manual refresh button when watch subscription stays unavailable while running', async () => {
+    const mediaId = newMediaObjectId()
+    const { props, actions, taskId } = fixture('en')
+    actions.getTask.mockResolvedValue({
+      taskId,
+      status: 'running',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    })
+    let failWatch = true
+    let activeEmit: ((snapshot: CardTaskSnapshot) => void) | undefined
+    actions.watchTask.mockImplementation((_target, onSnapshot, onError) => {
+      if (failWatch) {
+        onError()
+        return () => {}
+      }
+      activeEmit = onSnapshot
+      return () => { activeEmit = undefined }
+    })
+
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await view.findByText(en.taskSyncFailed)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+    expect(view.getByRole('button', { name: en.refreshTask })).toBeTruthy()
+    // Bounded recovery attempts without infinite polling
+    expect(actions.watchTask).toHaveBeenCalledTimes(2)
+    expect(actions.getTask).toHaveBeenCalledTimes(1)
+
+    // Once subscription recovers, clicking manual refresh re-subscribes and receives completion
+    failWatch = false
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.refreshTask })) })
+    expect(view.queryByText(en.taskSyncFailed)).toBeNull()
+    expect(actions.watchTask).toHaveBeenCalledTimes(3)
+    act(() => {
+      activeEmit?.({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'byok',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+  })
+
+  it('recovers through plugin watchTask when the remote stream ends unexpectedly without abort', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const locale = new LocaleRuntime(ctx)
+    locale.setLocale('en')
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const taskId = newGenTaskId()
+    const mediaId = newMediaObjectId()
+
+    let injectedActions: ComponentProps<typeof Card>['actions'] | undefined
+    ctx.provide('locale', locale)
+    ctx.provide('slots', {
+      inject: (_name: string, factory: () => () => void) => factory(),
+      register: (meta: { key: string; inject: () => { actions: ComponentProps<typeof Card>['actions'] } }) => {
+        if (meta.key === 'generate_image') injectedActions = meta.inject().actions
+        return () => {}
+      },
+    })
+    let watchCalls = 0
+    let pushSecond: ((snapshot: CardTaskSnapshot) => void) | undefined
+    const get = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        taskId,
+        status: 'running' as const,
+        statusVersion: 2,
+        source: 'byok' as const,
+        media: [],
+      },
+    }))
+    const watch = vi.fn((_target: unknown, signal: AbortSignal) => {
+      watchCalls += 1
+      if (watchCalls === 1) {
+        // Ends cleanly without abort (unexpected EOF)
+        return (async function* () {
+          yield {
+            taskId,
+            status: 'running' as const,
+            statusVersion: 2,
+            source: 'byok' as const,
+            media: [],
+          }
+        })()
+      }
+      return (async function* () {
+        const queue: CardTaskSnapshot[] = []
+        let wake: (() => void) | undefined
+        pushSecond = snapshot => {
+          queue.push(snapshot)
+          wake?.()
+          wake = undefined
+        }
+        signal.addEventListener('abort', () => { wake?.(); wake = undefined }, { once: true })
+        while (!signal.aborted) {
+          const next = queue.shift()
+          if (next) {
+            yield next
+            continue
+          }
+          await new Promise<void>(resolve => { wake = resolve })
+        }
+      })()
+    })
+    ctx.provide('remote', { cardTasks: { get, retry: vi.fn(), watch } })
+    ctx.provide('remote.canvas', {
+      canUndoAgentCall: vi.fn(),
+      undoAgentCall: vi.fn(),
+      hasNode: vi.fn(),
+    })
+    await applyCards(ctx)
+    expect(injectedActions).toBeTruthy()
+
+    const cardProps = {
+      actions: injectedActions!,
+      callId: 'gen-call-eof',
+      toolName: 'generate_image',
+      phase: 'result',
+      block: {
+        meta: {
+          schema: 'hua.generate-image.v1',
+          version: 1,
+          taskId,
+          jobId: 'job-eof',
+          canvasId,
+          nodeId,
+          status: 'queued',
+          modelName: 'GPT Image 1',
+          estimate: { amount: 0.25, currency: 'USD' },
+          mediaIds: [],
+        },
+      },
+      fallback: <span>Generic tool result</span>,
+      t: locale.bind('huaCards'),
+    }
+    const view = render(<Card {...cardProps as ComponentProps<typeof Card>} />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { await Promise.resolve() })
+    expect(watch).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      pushSecond?.({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+      await Promise.resolve()
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
+  it('caps watch recovery when repeated streams only yield the same initial snapshot before EOF, then recovers on manual refresh', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const locale = new LocaleRuntime(ctx)
+    locale.setLocale('en')
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const taskId = newGenTaskId()
+    const mediaId = newMediaObjectId()
+
+    let injectedActions: ComponentProps<typeof Card>['actions'] | undefined
+    ctx.provide('locale', locale)
+    ctx.provide('slots', {
+      inject: (_name: string, factory: () => () => void) => factory(),
+      register: (meta: { key: string; inject: () => { actions: ComponentProps<typeof Card>['actions'] } }) => {
+        if (meta.key === 'generate_image') injectedActions = meta.inject().actions
+        return () => {}
+      },
+    })
+    let stayOpen = false
+    let pushRecovered: ((snapshot: CardTaskSnapshot) => void) | undefined
+    const runningSnapshot: CardTaskSnapshot = {
+      taskId,
+      status: 'running',
+      statusVersion: 2,
+      source: 'byok',
+      media: [],
+    }
+    const get = vi.fn(async () => ({ ok: true as const, value: runningSnapshot }))
+    const watch = vi.fn((_target: unknown, signal: AbortSignal) => {
+      if (!stayOpen) {
+        return (async function* () {
+          yield runningSnapshot
+        })()
+      }
+      return (async function* () {
+        yield runningSnapshot
+        const queue: CardTaskSnapshot[] = []
+        let wake: (() => void) | undefined
+        pushRecovered = snapshot => {
+          queue.push(snapshot)
+          wake?.()
+          wake = undefined
+        }
+        signal.addEventListener('abort', () => { wake?.(); wake = undefined }, { once: true })
+        while (!signal.aborted) {
+          const next = queue.shift()
+          if (next) {
+            yield next
+            continue
+          }
+          await new Promise<void>(resolve => { wake = resolve })
+        }
+      })()
+    })
+    ctx.provide('remote', { cardTasks: { get, retry: vi.fn(), watch } })
+    ctx.provide('remote.canvas', {
+      canUndoAgentCall: vi.fn(),
+      undoAgentCall: vi.fn(),
+      hasNode: vi.fn(),
+    })
+    await applyCards(ctx)
+    expect(injectedActions).toBeTruthy()
+
+    const cardProps = {
+      actions: injectedActions!,
+      callId: 'gen-call-repeated-eof',
+      toolName: 'generate_image',
+      phase: 'result',
+      block: {
+        meta: {
+          schema: 'hua.generate-image.v1',
+          version: 1,
+          taskId,
+          jobId: 'job-repeated-eof',
+          canvasId,
+          nodeId,
+          status: 'queued',
+          modelName: 'GPT Image 1',
+          estimate: { amount: 0.25, currency: 'USD' },
+          mediaIds: [],
+        },
+      },
+      fallback: <span>Generic tool result</span>,
+      t: locale.bind('huaCards'),
+    }
+    const view = render(<Card {...cardProps as ComponentProps<typeof Card>} />)
+    for (let i = 0; i < 6; i++) {
+      await act(async () => { await Promise.resolve() })
+    }
+    expect(watch).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
+    expect(view.getByText(en.taskSyncFailed)).toBeTruthy()
+
+    // Manual refresh re-subscribes and receives completion once stream stays open
+    stayOpen = true
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.refreshTask })) })
+    await act(async () => { await Promise.resolve() })
+    expect(view.queryByText(en.taskSyncFailed)).toBeNull()
+    expect(watch).toHaveBeenCalledTimes(3)
+
+    await act(async () => {
+      pushRecovered?.({
+        taskId,
+        status: 'succeeded',
+        statusVersion: 3,
+        source: 'cloud',
+        media: [{
+          id: mediaId,
+          thumbUrl: `/hua/media/${mediaId}?v=thumb&rev=1`,
+          fullUrl: `/hua/media/${mediaId}`,
+        }],
+      })
+      await Promise.resolve()
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
+  it('falls back to generic tool result for rejected or pending generate_image calls', () => {
+    const { props, actions } = fixture('en')
+    const errored = { ...props, block: { ...props.block, isError: true } }
+    const view = render(<Card {...errored as ComponentProps<typeof Card>} />)
+    expect(view.getByText('Generic tool result')).toBeTruthy()
+    expect(actions.getTask).not.toHaveBeenCalled()
+    expect(actions.watchTask).not.toHaveBeenCalled()
+    expect(actions.retryTask).not.toHaveBeenCalled()
+    view.unmount()
+
+    const pending = { ...props, phase: 'running' }
+    const pendingView = render(<Card {...pending as ComponentProps<typeof Card>} />)
+    expect(pendingView.getByText('Generic tool result')).toBeTruthy()
+    expect(actions.getTask).not.toHaveBeenCalled()
+  })
+})

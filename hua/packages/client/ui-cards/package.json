@@ -12,6 +12,18 @@
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"
     },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
     "./package.json": "./package.json"
   },
   "dsh": {
@@ -27,9 +39,13 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/canvas": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
+    "@hua/contracts": "workspace:~",
+    "@hua/gen-tasks": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
     "@hua/ui-layout": "workspace:~"
   },
@@ -37,7 +53,6 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@deepseek-ai/dsh-client-ui-tool": "workspace:^",
-    "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@deepseek-ai/dsh-client-locale": "workspace:^",
     "react": "^19.3.1",
     "@deepseek-ai/dsh-client-ui-renderer": "workspace:^",
@@ -55,6 +70,13 @@
     "lib/index.js",
     "lib/client.js",
     "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/types/**/*.js",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
     "src"
   ]
 }

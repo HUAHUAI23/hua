@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { routeCanvasCard } from '../src/client/router.ts'
 
 const canvasId = newCanvasId()
 const nodeId = newNodeId()
+const taskId = newGenTaskId()
+const mediaId = newMediaObjectId()
 const node = { id: nodeId, type: 'text', title: 'Draft' }
 const common = { canvasId, seq: 2, version: 1 }
 
@@ -26,6 +28,52 @@ describe('routeCanvasCard', () => {
     expect(routeCanvasCard(tool === 'canvas_read' ? 'canvas_add_nodes' : 'canvas_read', meta)).toBeNull()
     for (const invalid of ['{"schema":', null, [], true, 1, { presentationMeta: '{' }]) {
       expect(routeCanvasCard(tool, invalid)).toBeNull()
+    }
+  })
+
+  it('validates hua.generate-image.v1 schema, version, fields and optional metadata', () => {
+    const meta = {
+      schema: 'hua.generate-image.v1' as const,
+      version: 1 as const,
+      taskId,
+      jobId: 'job-1',
+      canvasId,
+      nodeId,
+      status: 'queued' as const,
+      modelName: 'GPT Image 1',
+      estimate: { amount: 0.25, currency: 'USD' },
+      mediaIds: [mediaId],
+    }
+    expect(routeCanvasCard('generate_image', meta)).toEqual(meta)
+    expect(routeCanvasCard('generate_image', { presentationMeta: meta })).toEqual(meta)
+    expect(routeCanvasCard('generate_image', {
+      ...meta,
+      status: 'failed',
+      statusVersion: 3,
+      source: 'cloud',
+      errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+    })).toEqual({
+      ...meta,
+      status: 'failed',
+      statusVersion: 3,
+      source: 'cloud',
+      errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
+    })
+    expect(routeCanvasCard('generate_image', { ...meta, version: 2 })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, schema: 'hua.generate-image.v2' })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, status: 'bogus' })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, taskId: 'not-a-uuid' })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, jobId: '   ' })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, modelName: '' })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, estimate: { amount: -1, currency: 'USD' } })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, estimate: { amount: 0.1, currency: '' } })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, mediaIds: ['not-a-uuid'] })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, statusVersion: -1 })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, source: 'other' })).toBeNull()
+    expect(routeCanvasCard('generate_image', { ...meta, errorCode: '' })).toBeNull()
+    expect(routeCanvasCard('canvas_add_nodes', meta)).toBeNull()
+    for (const invalid of ['{"schema":', null, [], true, 1, { presentationMeta: '{' }]) {
+      expect(routeCanvasCard('generate_image', invalid)).toBeNull()
     }
   })
 })
