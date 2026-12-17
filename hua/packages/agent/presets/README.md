@@ -1,6 +1,8 @@
 # @hua/preset-general
 
-Hua profile 默认绑定 `hua-general`。Host 通过 `locale` 选择中英文名称、描述和估价文案。静态 Persona 由 `personaVersion` 标记，画布变化由 facts 在当前 Step 注入。
+Hua profile 默认绑定 `hua-general`。并列的 `hua-director` 使用固定 `directorPersonaVersion`，其 persona、facts 和 wake 插件在独立组合中注册，不继承 standard 或通用助手的工具。选择仍由 Agent preset registry 记录，首轮开始后不可更改；恢复时按 Session 记录的 ID 绑定当前定义，缺少定义或依赖时拒绝恢复。
+
+Host 通过 `locale` 选择通用助手的中英文名称、描述和估价文案。通用助手的静态 Persona 由 `personaVersion` 标记，画布变化由 facts 在当前 Step 注入。
 
 声明沿用同一 profile 的 standard 工具及其条件和分组，排除原身份、代码仓库指令和时间上下文。Hua 的工具、facts、wake 与审批适配器在同一个 preset 版本内挂载。画布、资产和文档工具在 preset 上注册，因此 Agent 的限制和空会话切换对它们生效。会话选择及恢复由 Harness 的 preset registry 负责。
 
