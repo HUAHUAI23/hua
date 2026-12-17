@@ -69,6 +69,29 @@ describe('Host single-node service', () => {
   singleNodeContract(setup)
 })
 
+it('records only actual selection changes with the initiating person or Agent', async () => {
+  const taskId = newGenTaskId()
+  const mediaIds = [newMediaObjectId(), newMediaObjectId()]
+  const { ctx, canvasId, nodeId, nodeType } = await setup({ versions: [{ taskId, mediaIds }] })
+  const agent = { author: 'agent', sessionId: 'session', callId: 'select' } as const
+  const before = ctx.canvas.read(canvasId).seq
+  const select = (index: number | null, author: typeof origin | typeof agent) => ctx.canvas.apply(canvasId, [{
+    op: 'update_node', nodeId, patch: { nodeType, selectedOutput: index === null ? null : { taskId, index } },
+  }], author).seq
+  const first = select(0, origin)
+  expect(select(0, origin)).toBe(first)
+  const second = select(1, agent)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([mediaIds[1]])
+  const cleared = select(null, origin)
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual(mediaIds)
+  const change = { kind: 'output_selected', nodeId, field: 'mediaView' }
+  expect(ctx.canvas.describeChanges(canvasId, before)).toMatchObject([
+    { ...change, seq: first, origin }, { ...change, seq: second, origin: agent }, { ...change, seq: cleared, origin },
+  ])
+  expect(ctx.canvas.describeChanges(canvasId, before, { excludeOrigin: 'agent' }).map(item => item.seq))
+    .toEqual([first, cleared])
+})
+
 it.each(['image', 'video'] as const)('appends %s results once, preserving user selection and concurrent edits', async kind => {
   const prior = { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }
   const selected = { taskId: prior.taskId, index: 0 }
@@ -96,7 +119,9 @@ it.each(['image', 'video'] as const)('appends %s results once, preserving user s
   expect(ctx.canvas.read(canvasId)).toMatchObject({
     seq: seq + 1, nodes: [{ data: { prompt: 'edited', mediaView: { selected, versions: [prior, { taskId, mediaIds }] } } }],
   })
-  expect(ctx.canvas.describeChanges(canvasId, seq)[0]?.origin).toEqual({ author: 'plan', planRunId: run.id })
+  expect(ctx.canvas.describeChanges(canvasId, seq)).toMatchObject([{
+    kind: 'field_changed', nodeId, field: 'mediaView', origin: { author: 'plan', planRunId: run.id },
+  }])
   expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual(prior.mediaIds)
 })
 
