@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent, type PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { brandString } from '@deepseek-ai/dsh-brand'
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import {
   createUserMessage,
   LlmAdapter,
@@ -17,7 +17,7 @@ import { SessionSeq, type Session, type SessionEvent, type SessionId } from '@de
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { CanvasError, type CanvasChange, type CanvasMeta, type CanvasSnapshot } from '@hua/canvas'
 import type { CanvasNode } from '@hua/contracts'
-import { newCanvasId, newNodeId, type CanvasId } from '@hua/ids'
+import { newCanvasId, newNodeId, uuidv7, type CanvasId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { apply, type FactsCanvas } from '../src/index.ts'
 
@@ -296,6 +296,43 @@ describe('@hua/facts', () => {
     const injected = eventsOf(agent.session, 'hua/facts-injected')
     expect(injected).toHaveLength(1)
     expect(injected[0]).toMatchObject({ ignorable: true, data: { seq: 1, factKind: 'overview', includedCount: 1, collapsedCount: 0 } })
+  })
+
+  it('counts every canvas node type in the snapshot and first overview', async () => {
+    const { ctx, agent, canvas } = await setup()
+    const generation = { title: 'Scene', prompt: '', params: {}, mediaView: { versions: [] }, mediaSlots: {} }
+    const data: CanvasNode['data'][] = [
+      { nodeType: 'image_generation', ...generation },
+      { nodeType: 'text', title: 'Note', text: 'Setup' },
+      { nodeType: 'local_upload', title: 'Reference' },
+      { nodeType: 'video_generation', ...generation },
+      { nodeType: 'video_generation', ...generation },
+      { nodeType: 'flow_group', title: 'Flow' },
+      { nodeType: 'node_group', title: 'Group' },
+      { nodeType: 'document_ref', title: 'Script', documentId: brandString<Branded<'HuaDocumentId'>>(uuidv7()) },
+    ]
+    canvas.state.nodes = data.map(item => ({ ...textNode(''), data: item }))
+    const typeCounts = {
+      image_generation: 1, text: 1, local_upload: 1, video_generation: 2, flow_group: 1, node_group: 1, document_ref: 1,
+    }
+    const snapshot = await ctx.huaFacts.snapshot(SESSION_ID)
+    expect(snapshot?.overview).toEqual({ title: 'Storyboard', totalNodes: 8, typeCounts })
+
+    const decision = await step(ctx, agent, [user('first')])
+    const body = text(factsMessage(messagesOf(decision))!)
+    expect(body).toContain('has 8 nodes')
+    for (const [kind, count] of Object.entries(typeCounts)) expect(body).toContain(`${kind} ${count}`)
+  })
+
+  it('groups unrecognized node types under other in the snapshot and first overview', async () => {
+    const { ctx, agent, canvas } = await setup()
+    const future = textNode('')
+    Object.assign(future.data, { nodeType: 'future_kind' })
+    canvas.state.nodes = [future, textNode('note')]
+    const snapshot = await ctx.huaFacts.snapshot(SESSION_ID)
+    expect(snapshot?.overview.typeCounts).toMatchObject({ text: 1, other: 1 })
+    const decision = await step(ctx, agent, [user('first')])
+    expect(text(factsMessage(messagesOf(decision))!)).toContain('has 2 nodes (text 1, other 1)')
   })
 
   it('injects only external changes and advances a watermark for Agent and plan changes', async () => {

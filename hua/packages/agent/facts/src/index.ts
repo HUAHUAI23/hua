@@ -214,7 +214,7 @@ export class HuaFactsService extends Service implements HuaFacts {
     } catch (error) {
       return this.errorMessage(canvasId, toReadError(error))
     }
-    const text = renderOverview(title, snapshot.nodes)
+    const text = renderOverview(overview(title, snapshot.nodes))
     const message = this.budgetMessage({
       canvasId, seq: snapshot.seq, fingerprint, factKind: 'overview', entries: [text], limit: this.config.overviewTokenLimit,
     })
@@ -275,14 +275,19 @@ class FactsReadError extends HarnessError {
   }
 }
 
-function overview(title: string, nodes: readonly { data: { nodeType: 'image_generation' | 'text' | 'local_upload' } }[]): CanvasFactsOverview {
-  const typeCounts = { image_generation: 0, text: 0, local_upload: 0 }
-  for (const node of nodes) typeCounts[node.data.nodeType] += 1
-  return { title, totalNodes: nodes.length, typeCounts }
+function overview(title: string, nodes: CanvasSnapshot['nodes']): CanvasFactsOverview {
+  const counts = {
+    image_generation: 0, text: 0, local_upload: 0, video_generation: 0, flow_group: 0, node_group: 0, document_ref: 0,
+  } satisfies CanvasFactsOverview['typeCounts']
+  let other = 0
+  for (const { data } of nodes) {
+    if (Object.hasOwn(counts, data.nodeType)) counts[data.nodeType] += 1
+    else other += 1
+  }
+  return { title, totalNodes: nodes.length, typeCounts: other === 0 ? counts : { ...counts, other } }
 }
 
-function renderOverview(title: string, nodes: readonly { data: { nodeType: 'image_generation' | 'text' | 'local_upload' } }[]): string {
-  const value = overview(title, nodes)
+function renderOverview(value: CanvasFactsOverview): string {
   const counts = Object.entries(value.typeCounts).filter(([, count]) => count > 0).map(([kind, count]) => `${kind} ${count}`).join(', ')
   return `Current canvas "${value.title}" has ${value.totalNodes} node${value.totalNodes === 1 ? '' : 's'}${counts === '' ? '' : ` (${counts})`}. Use canvas_read to inspect node details.`
 }

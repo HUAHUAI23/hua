@@ -1,13 +1,16 @@
-import type { CanvasChange, CanvasService } from '@hua/canvas'
+import type { CanvasChange, CanvasService, CanvasSnapshot } from '@hua/canvas'
 import type { CanvasId } from '@hua/ids'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+
+type NodeType = CanvasSnapshot['nodes'][number]['data']['nodeType']
 
 /** A current, model-independent description of one bound canvas. */
 export interface CanvasFactsOverview {
   readonly title: string
   readonly totalNodes: number
-  readonly typeCounts: Readonly<Record<'image_generation' | 'text' | 'local_upload', number>>
+  /** Includes zeroes for known types and an extra count for unrecognized types when present. */
+  readonly typeCounts: Readonly<Record<NodeType, number> & { other?: number }>
 }
 
 /** The first facts value read for a Session. */
