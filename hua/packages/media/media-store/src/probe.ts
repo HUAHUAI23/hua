@@ -4,6 +4,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import sharp from 'sharp'
 import { z } from 'zod'
+import { byteStream } from './files.ts'
 import { MediaError, type MediaMetadata } from './types.ts'
 
 /** B1 owns binary selection, protocol restrictions and subprocess termination. */
@@ -37,10 +38,33 @@ async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegPro
     await file.close()
   }
   const tag = header.toString('latin1')
-  if (tag.startsWith('%PDF-')) {
+  const pdf = tag.startsWith('%PDF-')
+  const raster = tag.startsWith('\x89PNG') || tag.startsWith('\xff\xd8\xff') || tag.startsWith('GIF8') || tag.slice(8, 12) === 'WEBP'
+  const mp4 = tag.slice(4, 8) === 'ftyp'
+  const webm = tag.startsWith('\x1a\x45\xdf\xa3')
+  const wav = tag.startsWith('RIFF') && tag.slice(8, 12) === 'WAVE'
+  const mp3 = tag.startsWith('ID3') || (header[0] === 255 && ((header[1] ?? 0) & 224) === 224)
+  const ogg = tag.startsWith('OggS')
+  const audiovisual = mp4 || webm || wav || mp3 || ogg
+  if (hint === 'text/plain' || hint === 'text/markdown') {
+    if (pdf || raster || audiovisual) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    try {
+      for await (const chunk of byteStream(createReadStream(path, { signal }))) {
+        if (chunk.includes(0)) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+        decoder.decode(chunk, { stream: true })
+      }
+      decoder.decode()
+    } catch (error) {
+      if (error instanceof TypeError) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+      throw error
+    }
+    return { mime: hint, width: null, height: null, durationMs: null, fps: null, hasAudio: false }
+  }
+  if (pdf) {
     return { mime: 'application/pdf', width: null, height: null, durationMs: null, fps: null, hasAudio: false }
   }
-  if (tag.startsWith('\x89PNG') || tag.startsWith('\xff\xd8\xff') || tag.startsWith('GIF8') || tag.slice(8, 12) === 'WEBP') {
+  if (raster) {
     const image = await sharp(path).metadata()
     const format = image.format
     if (format === 'png' || format === 'jpeg' || format === 'webp' || format === 'gif') {
@@ -48,32 +72,7 @@ async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegPro
         durationMs: image.delay?.reduce((sum, n) => sum + n, 0) ?? null, fps: null, hasAudio: false }
     }
   }
-  const mp4 = tag.slice(4, 8) === 'ftyp'
-  const webm = tag.startsWith('\x1a\x45\xdf\xa3')
-  const wav = tag.startsWith('RIFF') && tag.slice(8, 12) === 'WAVE'
-  const mp3 = tag.startsWith('ID3') || (header[0] === 255 && ((header[1] ?? 0) & 224) === 224)
-  const ogg = tag.startsWith('OggS')
-  if (hint === 'text/plain' || hint === 'text/markdown') {
-    if (mp4 || webm || wav || mp3 || ogg || tag.startsWith('%PDF-') || tag.startsWith('\x89PNG')
-      || tag.startsWith('\xff\xd8\xff') || tag.startsWith('GIF8') || tag.slice(8, 12) === 'WEBP') {
-      throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
-    }
-    const decoder = new TextDecoder('utf-8', { fatal: true })
-    try {
-      for await (const chunk of createReadStream(path)) {
-        signal.throwIfAborted()
-        const text = decoder.decode(chunk, { stream: true })
-        if (text.includes('\0')) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
-      }
-      if (decoder.decode().includes('\0')) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
-    } catch (error) {
-      signal.throwIfAborted()
-      if (error instanceof MediaError) throw error
-      throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
-    }
-    return { mime: hint, width: null, height: null, durationMs: null, fps: null, hasAudio: false }
-  }
-  if (!(mp4 || webm || wav || mp3 || ogg)) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+  if (!audiovisual) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
   if (!ffmpeg) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
   const result = details.parse(await ffmpeg.probe(path, signal))
   const video = result.streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic)

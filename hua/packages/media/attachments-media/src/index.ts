@@ -17,14 +17,7 @@ export type { MediaAttachmentRef, SaveMediaAttachment }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    mediaAttachments: {
-      saveMedia(input: SaveMediaAttachment): Promise<MediaAttachmentRef>
-      toModelInput(
-        ref: MediaAttachmentRef | ImageAttachmentRef,
-        inputModalities: readonly ModelModality[] | undefined,
-        signal?: AbortSignal,
-      ): Promise<readonly ContentBlock[]>
-    }
+    mediaAttachments: Pick<MediaAttachmentStore, 'saveMedia' | 'toModelInput'>
   }
 }
 
@@ -40,10 +33,10 @@ export class MediaAttachmentStore extends AttachmentStore {
   constructor(ctx: Context, config: Config) {
     super(ctx)
     this.config = config
-    ctx.effect(() => ctx.provide('mediaAttachments', this), 'media attachment operations')
     registerImages(ctx)
     this.admission = imageAdmission(config)
     this.imageLimits = this.admission.limits
+    ctx.provide('mediaAttachments', this)
   }
 
   async validateImage(input: SaveImageAttachment): Promise<void> {

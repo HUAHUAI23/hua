@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -13,7 +13,6 @@ import { MediaObjectIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import * as Database from '@hua/db'
 import * as Media from '@hua/media-store'
-import type { DerivationId } from '@hua/media-store'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import MediaAttachmentStore, { type Config } from '../src/index.ts'
@@ -92,7 +91,7 @@ it('stores video, audio, text, Markdown, and PDF under stable media IDs and proj
 
   const digest = createHash('sha256').update(input.data).digest('hex')
   const derive = vi.spyOn(ctx.mediaDerive, 'derive').mockResolvedValue({
-    kind: 'frames', id: uuidv7() as DerivationId, mediaId: video.mediaId, width: 24, height: 16, durationMs: 10_000,
+    kind: 'frames', id: uuidv7() as Media.DerivationId, mediaId: video.mediaId, width: 24, height: 16, durationMs: 10_000,
     frames: [0, 9_999].map(timeMs => ({ bytes: input.data, sha256: digest, timeMs })),
     sha256: 'a'.repeat(64),
   })
@@ -101,6 +100,12 @@ it('stores video, audio, text, Markdown, and PDF under stable media IDs and proj
   expect(videoBlocks.map(block => block.type)).toEqual(['text', 'image', 'image'])
   expect(videoBlocks[0]).toMatchObject({ type: 'text', text: expect.stringContaining('10000 ms') })
   expect(videoBlocks[0]).toMatchObject({ type: 'text', text: expect.stringContaining('0, 9999 ms') })
+  const controller = new AbortController()
+  const saving = vi.spyOn(ctx.attachments, 'saveImages')
+  const pending = ctx.mediaAttachments.toModelInput(video, ['image'], controller.signal)
+  controller.abort()
+  await expect(pending).rejects.toBe(controller.signal.reason)
+  expect(saving).not.toHaveBeenCalled()
   const unsupportedVideo = await ctx.mediaAttachments.toModelInput(video, ['text'])
   expect(unsupportedVideo).toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('no video frames were sent') })])
   expect(await ctx.mediaAttachments.toModelInput(audio, ['text']))
@@ -117,49 +122,41 @@ it('stores video, audio, text, Markdown, and PDF under stable media IDs and proj
     .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('image input is not supported') })])
 })
 
-it('returns stable errors for attachment byte and media duration limits', async () => {
-  const small = await fixture({ maxAttachmentBytes: 2 })
-  await expect(small.ctx.mediaAttachments.saveMedia({ data: Buffer.from('large'), mediaType: 'text/plain' }))
+it('rejects oversized attachments and overlong audio and video before publication', async () => {
+  const { ctx, home } = await fixture({ maxAttachmentBytes: 32, maxVideoDurationMs: 1_000, maxAudioDurationMs: 1_000 })
+  const imported = vi.fn()
+  ctx.on('hua/media/imported', imported)
+  await expect(ctx.mediaAttachments.saveMedia({ data: Buffer.alloc(33), mediaType: 'text/plain' }))
     .rejects.toMatchObject({ code: 'HUA_MEDIA_TOO_LARGE' })
-
-  const shortAudio = await fixture({ maxAudioDurationMs: 1_000 })
-  await expect(shortAudio.ctx.mediaAttachments.saveMedia({
-    data: Buffer.from('RIFF0000WAVEaudio'), mediaType: 'audio/wav', name: 'long.wav',
-  })).rejects.toMatchObject({ code: 'HUA_MEDIA_DURATION_LIMIT' })
-
-  const short = await fixture({ maxVideoDurationMs: 1_000 })
-  await expect(short.ctx.mediaAttachments.saveMedia({
-    data: Buffer.from('0000ftypmp42video'), mediaType: 'video/mp4', name: 'long.mp4',
-  })).rejects.toMatchObject({ code: 'HUA_MEDIA_DURATION_LIMIT' })
+  await expect(ctx.mediaAttachments.saveMedia({ data: Buffer.from('RIFF0000WAVEaudio'), mediaType: 'audio/wav' }))
+    .rejects.toMatchObject({ code: 'HUA_MEDIA_DURATION_LIMIT' })
+  await expect(ctx.mediaAttachments.saveMedia({ data: Buffer.from('0000ftypmp42video'), mediaType: 'video/mp4' }))
+    .rejects.toMatchObject({ code: 'HUA_MEDIA_DURATION_LIMIT' })
+  expect(await readdir(join(home, 'media'))).toEqual([])
+  expect(await readdir(join(home, 'tmp', 'media-imports'))).toEqual([])
+  expect(ctx.huaDb.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+  expect(ctx.huaDb.read(db => db.all('SELECT id FROM media_refs'))).toEqual([])
+  expect(ctx.huaDb.read(db => db.all('SELECT * FROM cloud_outbox'))).toEqual([])
+  expect(imported).not.toHaveBeenCalled()
 })
 
-it('rejects invalid text before importing and supports empty documents', async () => {
+it.each(['text/plain', 'text/markdown'] as const)('validates %s before import and accepts empty documents', async mediaType => {
   const { ctx } = await fixture()
   const imported = vi.fn()
   ctx.on('hua/media/imported', imported)
-  for (const data of [Buffer.from([0xff, 0xfe]), Buffer.from([0x00, 0x41]), Buffer.from('0000ftypmp42')]) {
-    await expect(ctx.mediaAttachments.saveMedia({ data, mediaType: 'text/plain' }))
-      .rejects.toMatchObject({ code: 'HUA_MEDIA_UNSUPPORTED_TYPE' })
+  for (const data of [
+    Buffer.from([0xff, 0xfe]), Buffer.from([0x41, 0]), Buffer.from([0xe4, 0xb8]),
+    Buffer.from('0000ftypmp42'), Buffer.from('RIFF0000WAVE'), Buffer.from('GIF89a'), Buffer.from('%PDF-1.4'),
+  ]) {
+    await expect(ctx.mediaAttachments.saveMedia({ data, mediaType })).rejects.toMatchObject({ code: 'HUA_MEDIA_UNSUPPORTED_TYPE' })
   }
-  expect(ctx.huaDb.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
-  expect(imported).not.toHaveBeenCalled()
-
-  const empty = await ctx.mediaAttachments.saveMedia({ data: Buffer.alloc(0), mediaType: 'text/markdown' })
-  expect(await ctx.mediaAttachments.toModelInput(empty, ['text'])).toEqual([
-    expect.objectContaining({ type: 'text', text: expect.stringMatching(/\n$/) }),
-  ])
-})
-
-it('rejects overlong media before publishing, recording, or notifying import', async () => {
-  const { ctx } = await fixture({ maxVideoDurationMs: 1_000 })
-  const imported = vi.fn()
-  ctx.on('hua/media/imported', imported)
-  await expect(ctx.mediaAttachments.saveMedia({
-    data: Buffer.from('0000ftypmp42video'), mediaType: 'video/mp4', name: 'long.mp4',
-  })).rejects.toMatchObject({ code: 'HUA_MEDIA_DURATION_LIMIT' })
   expect(ctx.huaDb.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
   expect(ctx.huaDb.read(db => db.all('SELECT id FROM media_refs'))).toEqual([])
   expect(imported).not.toHaveBeenCalled()
+  const empty = await ctx.mediaAttachments.saveMedia({ data: Buffer.alloc(0), mediaType })
+  expect(await ctx.mediaAttachments.toModelInput(empty, ['text'])).toEqual([
+    { type: 'text', text: `Document ${empty.name} (media ${empty.mediaId})\n` },
+  ])
 })
 
 it('upgrades v1 image owners once and preserves unrelated runtime owners', async () => {

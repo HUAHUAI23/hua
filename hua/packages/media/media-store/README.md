@@ -1,6 +1,6 @@
 # @hua/media-store
 
-Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 HTTP(S) 输出。TSK 使用 `purpose: 'generation_output'`。返回对象的 `id` 为 MediaObjectId，画布只保存此 ID。相同字节复用首次提交的对象、用途与来源。原始 URL、请求头和文件路径不入库。
+Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 HTTP(S) 输出。TSK 使用 `purpose: 'generation_output'`。返回对象的 `id` 为 MediaObjectId，画布只保存此 ID。相同字节复用首次提交的对象、用途与来源。每个摘要只对应一种 MIME 类型。相同正文以纯文本和 Markdown 先后导入时，第二次导入返回 `HUA_MEDIA_UNAVAILABLE`，保留首次导入的类型。原始 URL、请求头和文件路径不入库。
 
 调用方用 `registerOwnerKind(kind, 'local' | 'backup')` 注册引用类型，在插件释放时调用返回的 disposer。任务运行时使用 local，需备份的实体使用 backup。引用包含 kind、id 和 role。将当前 SqliteSession 传给 ref、unref 或 restore 可与领域操作同事务提交。文件导入默认复制，move 仅在提交成功后删除源文件。提交后删除失败时，可保留源文件重试，重复导入不会重复创建对象。
 

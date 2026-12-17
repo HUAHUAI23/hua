@@ -79,6 +79,7 @@ export async function toModelInput(
       ? 0
       : Math.floor(index * Math.max(0, durationMs - 1) / (count - 1)))
     const frames = await ctx.mediaDerive.derive(ref.mediaId, { kind: 'frames', timesMs }, signal)
+    signal?.throwIfAborted()
     const images = await ctx.attachments.saveImages(frames.frames.map((frame, index) => ({
       data: frame.bytes,
       mediaType: 'image/png',
