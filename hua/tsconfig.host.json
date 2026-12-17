@@ -22,6 +22,7 @@
     { "path": "packages/client/ui-canvas/tsconfig.host.json" },
     { "path": "packages/client/ui-cards/tsconfig.host.json" },
     { "path": "packages/client/ui-assets/tsconfig.host.json" },
+    { "path": "packages/client/ui-tasks/tsconfig.host.json" },
     { "path": "packages/client/ui-layout-host" },
     {
       "path": "packages/media/media-store"

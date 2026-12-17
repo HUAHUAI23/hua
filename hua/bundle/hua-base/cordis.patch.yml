@@ -104,6 +104,9 @@
     - id: hua-ui-free-chat
       name: '@hua/ui-free-chat'
 
+    - id: hua-ui-tasks
+      name: '@hua/ui-tasks'
+
     - id: sample-notes
       name: '@hua/sample-notes'
 

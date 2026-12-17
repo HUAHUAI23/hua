@@ -38,6 +38,19 @@ export {
   type ConnectionUpsertPayload,
   type FormatPreset,
 } from './connection-form-domain.ts'
+export {
+  DEFAULT_CAPABILITY_SOURCES,
+  applyHealthUpdate,
+  countEnabledByokConnections,
+  formatHealthScore,
+  formatLatencyMs,
+  healthLocaleKey,
+  toConnectionTestErrorState,
+  toConnectionTestState,
+  type CapabilitySource,
+  type CapabilitySourceMap,
+  type ConnectionTestState,
+} from './connection-health-domain.ts'
 export { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -92,6 +105,15 @@ function register(ctx: Context): void {
     listConnections: () => ctx.remote.connections.list().then(unwrap),
     upsertConnection: input => ctx.remote.connections.upsert(input).then(unwrap),
     removeConnection: id => ctx.remote.connections.remove(id).then(unwrap),
+    testConnection: id => ctx.remote.connections.test(id).then(unwrap),
+    getCapabilitySource: kind => ctx.remote.connections.sourceFor(kind).then(unwrap),
+    setCapabilitySource: (kind, source) => ctx.remote.connections.setSourceFor(kind, source).then(unwrap),
+    followHealth: async function* (signal) {
+      const stream = ctx.remote.connections.followHealth(signal)
+      for await (const update of stream) {
+        yield update
+      }
+    },
   }
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({

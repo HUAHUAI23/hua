@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
 import { ModelKeySchema } from '@hua/contracts'
-import type { ConnectionSettingsView } from '@hua/connections/types'
+import type {
+  ConnectionHealthUpdate,
+  ConnectionKind,
+  ConnectionSettingsView,
+  ConnectionTestResult,
+} from '@hua/connections/types'
 import type { ModelInfo } from '@hua/generation/types'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   HUA_MODELS_SETTINGS_SECTION_ID,
@@ -74,7 +79,47 @@ const sampleConnections: readonly ConnectionSettingsView[] = [
 const translateEn = (key: ModelsSettingsLocaleKey): string => en[key]
 const translateZh = (key: ModelsSettingsLocaleKey): string => zh[key]
 
+function createHealthChannel() {
+  const queue: ConnectionHealthUpdate[] = []
+  let ready = Promise.withResolvers<undefined>()
+  let aborted = false
+  const followHealth: ModelsSettingsActions['followHealth'] = async function* (signal) {
+    const onAbort = () => {
+      aborted = true
+      ready.resolve(undefined)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      while (!signal.aborted) {
+        const next = queue.shift()
+        if (next) yield next
+        else {
+          await ready.promise
+          ready = Promise.withResolvers<undefined>()
+        }
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+  return {
+    isAborted: () => aborted,
+    emit(update: ConnectionHealthUpdate) {
+      queue.push(update)
+      ready.resolve(undefined)
+    },
+    followHealth,
+  }
+}
+
 function createActions(overrides: Partial<ModelsSettingsActions> = {}): ModelsSettingsActions {
+  const sourceState: Record<ConnectionKind, 'byok' | 'cloud'> = {
+    llm: 'byok',
+    image: 'byok',
+    video: 'byok',
+    audio: 'byok',
+  }
+  const healthChannel = createHealthChannel()
   return {
     listModels: vi.fn(async () => sampleModels),
     listConnections: vi.fn(async () => sampleConnections),
@@ -94,6 +139,17 @@ function createActions(overrides: Partial<ModelsSettingsActions> = {}): ModelsSe
       maskedSecret: '••••newk',
     })),
     removeConnection: vi.fn(async () => {}),
+    testConnection: vi.fn<ModelsSettingsActions['testConnection']>(async () => ({
+      ok: true,
+      latencyMs: 92,
+      status: 200,
+      message: '连接成功，已获取模型列表',
+    })),
+    getCapabilitySource: vi.fn<ModelsSettingsActions['getCapabilitySource']>(async kind => sourceState[kind]),
+    setCapabilitySource: vi.fn<ModelsSettingsActions['setCapabilitySource']>(async (kind, source) => {
+      sourceState[kind] = source
+    }),
+    followHealth: healthChannel.followHealth,
     ...overrides,
   }
 }
@@ -281,11 +337,153 @@ describe('ModelsSettingsSection', () => {
     expect(document.body.textContent).not.toContain('sk-rotated-key')
   })
 
+  it('tests a connection through testing, success, and actionable failure states', async () => {
+    let resolveFirst!: (value: ConnectionTestResult) => void
+    const testConnection = vi.fn<ModelsSettingsActions['testConnection']>()
+      .mockImplementationOnce(() => new Promise<ConnectionTestResult>(resolve => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({
+        ok: false,
+        latencyMs: 245,
+        status: 401,
+        message: 'HTTP 401，认证失败，请检查 API 密钥及权限',
+      })
+      .mockRejectedValueOnce(new Error(''))
+    const actions = createActions({ testConnection })
+
+    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    await screen.findByText('OpenAI Gateway')
+
+    const cards = screen.getAllByRole('listitem').filter(el => el.getAttribute('data-health') !== null)
+    const firstCard = cards[0]!
+    const secondCard = cards[1]!
+
+    // Start testing first connection -> disabled button + testing status banner.
+    const firstTestBtn = within(firstCard).getByRole('button', { name: en.actionTest })
+    fireEvent.click(firstTestBtn)
+    expect(within(firstCard).getByRole('button', { name: en.actionTesting }).hasAttribute('disabled')).toBe(true)
+    expect(within(firstCard).getByRole('status').textContent).toContain(en.actionTesting)
+    expect(testConnection).toHaveBeenCalledWith(sampleConnections[0]!.id)
+
+    // Resolve with success + latency.
+    resolveFirst({
+      ok: true,
+      latencyMs: 128,
+      status: 200,
+      message: '连接成功，已获取模型列表',
+    })
+    await waitFor(() => {
+      expect(within(firstCard).getByRole('status').textContent).toContain(en.testSuccessLabel)
+    })
+    expect(within(firstCard).getByRole('status').textContent).toContain('128 ms')
+    expect(within(firstCard).getByRole('status').textContent).toContain('连接成功，已获取模型列表')
+
+    // Test second connection -> actionable HTTP error with latency.
+    fireEvent.click(within(secondCard).getByRole('button', { name: en.actionTest }))
+    await waitFor(() => {
+      expect(within(secondCard).getByRole('alert').textContent).toContain(en.testErrorLabel)
+    })
+    expect(within(secondCard).getByRole('alert').textContent).toContain('HTTP 401，认证失败，请检查 API 密钥及权限')
+    expect(within(secondCard).getByRole('alert').textContent).toContain('245 ms')
+
+    // Unexpected RPC rejection falls back to localized generic test error.
+    fireEvent.click(within(secondCard).getByRole('button', { name: en.actionTest }))
+    await waitFor(() => {
+      expect(within(secondCard).getByRole('alert').textContent).toContain(en.errorTestGeneric)
+    })
+  })
+
+  it('switches mutually exclusive capability sources and rolls back on failure', async () => {
+    const setCapabilitySource = vi.fn<ModelsSettingsActions['setCapabilitySource']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('host write failed'))
+    const actions = createActions({ setCapabilitySource })
+
+    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    await screen.findByText(en.sectionSourcesTitle)
+    expect(screen.getByText(en.sourceNoFallbackNotice)).toBeTruthy()
+
+    const imageGroup = screen.getByRole('radiogroup', { name: `${en.kindImage} ${en.sectionSourcesTitle}` })
+    const imageRadios = within(imageGroup).getAllByRole('radio')
+    expect(imageRadios).toHaveLength(2)
+    expect(within(imageGroup).getByRole('radio', { name: en.sourceByok }).getAttribute('aria-checked')).toBe('true')
+    expect(within(imageGroup).getByRole('radio', { name: en.sourceCloud }).getAttribute('aria-checked')).toBe('false')
+
+    // Switch Image from BYOK to Cloud.
+    fireEvent.click(within(imageGroup).getByRole('radio', { name: en.sourceCloud }))
+    await waitFor(() => {
+      expect(setCapabilitySource).toHaveBeenCalledWith('image', 'cloud')
+    })
+    await waitFor(() => {
+      expect(within(imageGroup).getByRole('radio', { name: en.sourceCloud }).getAttribute('aria-checked')).toBe('true')
+      expect(within(imageGroup).getByRole('radio', { name: en.sourceByok }).getAttribute('aria-checked')).toBe('false')
+    })
+
+    // Attempt to switch Video to Cloud -> Host rejects, keeps BYOK selected and shows error banner.
+    const videoGroup = screen.getByRole('radiogroup', { name: `${en.kindVideo} ${en.sectionSourcesTitle}` })
+    fireEvent.click(within(videoGroup).getByRole('radio', { name: en.sourceCloud }))
+    expect(await screen.findByText(en.errorSourceUpdateGeneric)).toBeTruthy()
+    expect(within(videoGroup).getByRole('radio', { name: en.sourceByok }).getAttribute('aria-checked')).toBe('true')
+    expect(within(videoGroup).getByRole('radio', { name: en.sourceCloud }).getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('subscribes to live connection health events and updates badges and error codes', async () => {
+    const channel = createHealthChannel()
+    const actions = createActions({ followHealth: channel.followHealth })
+
+    const { unmount } = render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    await screen.findByText('OpenAI Gateway')
+
+    const cards = screen.getAllByRole('listitem').filter(el => el.getAttribute('data-health') !== null)
+    const firstCard = cards[0]!
+    expect(firstCard.getAttribute('data-health')).toBe('healthy')
+    expect(within(firstCard).getByText(en.healthHealthy)).toBeTruthy()
+    expect(within(firstCard).getByText('2')).toBeTruthy()
+
+    await act(async () => {
+      channel.emit({
+        connectionId: sampleConnections[0]!.id,
+        state: 'open',
+        errorCode: 'HUA_GEN_PROVIDER_RETRYABLE',
+      })
+    })
+    await waitFor(() => {
+      expect(firstCard.getAttribute('data-health')).toBe('open')
+    })
+    expect(within(firstCard).getByText(en.healthOpen)).toBeTruthy()
+    expect(within(firstCard).getByText('HUA_GEN_PROVIDER_RETRYABLE')).toBeTruthy()
+
+    await act(async () => {
+      channel.emit({
+        connectionId: sampleConnections[0]!.id,
+        state: 'half_open',
+      })
+    })
+    await waitFor(() => {
+      expect(firstCard.getAttribute('data-health')).toBe('half_open')
+    })
+    expect(within(firstCard).getByText(en.healthHalfOpen)).toBeTruthy()
+
+    await act(async () => {
+      channel.emit({
+        connectionId: sampleConnections[0]!.id,
+        state: 'healthy',
+      })
+    })
+    await waitFor(() => {
+      expect(firstCard.getAttribute('data-health')).toBe('healthy')
+    })
+    expect(within(firstCard).queryByText('HUA_GEN_PROVIDER_RETRYABLE')).toBeNull()
+
+    unmount()
+    expect(channel.isAborted()).toBe(true)
+  })
+
   it('provides complete zh/en locale dictionaries and renders Chinese copy', async () => {
     expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort())
     const actions = createActions()
     render(<ModelsSettingsSection actions={actions} t={translateZh} />)
     expect(await screen.findByText(zh.title)).toBeTruthy()
+    expect(screen.getByText(zh.sectionSourcesTitle)).toBeTruthy()
     expect(screen.getByText(zh.sectionConnectionsTitle)).toBeTruthy()
     expect(screen.getByText(zh.sectionCatalogTitle)).toBeTruthy()
   })
@@ -304,6 +502,10 @@ describe('plugin apply', () => {
         list: vi.fn(async () => ({ ok: true, value: sampleConnections })),
         upsert: vi.fn(),
         remove: vi.fn(),
+        test: vi.fn(async () => ({ ok: true, value: { ok: true, latencyMs: 50, message: 'ok' } })),
+        sourceFor: vi.fn(async () => ({ ok: true, value: 'byok' as const })),
+        setSourceFor: vi.fn(async () => ({ ok: true, value: undefined })),
+        followHealth: vi.fn(async function* () {}),
       },
       generation: {
         models: vi.fn(async () => ({ ok: true, value: sampleModels })),

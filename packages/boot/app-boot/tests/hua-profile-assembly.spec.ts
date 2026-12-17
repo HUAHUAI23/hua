@@ -38,6 +38,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-assets', '@hua/ui-assets'],
     ['hua-ui-documents', '@hua/ui-documents'],
     ['hua-ui-free-chat', '@hua/ui-free-chat'],
+    ['hua-ui-tasks', '@hua/ui-tasks'],
     ['hua-ui-brand', '@hua/ui-brand'],
     ['hua-prompt-presets', '@hua/prompt-presets'],
     ['hua-documents', '@hua/documents'],
