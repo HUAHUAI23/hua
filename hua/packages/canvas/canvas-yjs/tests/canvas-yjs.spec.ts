@@ -341,6 +341,57 @@ describe('@hua/canvas-yjs', () => {
     expect(service.read(id).nodes).toMatchObject([{ data: { text: 'ab' } }])
   })
 
+  it('does not replay a person text replacement over a later Agent write', () => {
+    const { service, id, call, provider, database } = historyCanvas()
+    const node = { nodeType: 'text', title: 'Note', text: 'initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], { ...call, callId: 'create' }).created.a!
+    const replace = (text: string) => ({ op: 'update_node', nodeId, patch: { nodeType: 'text', text } } as const)
+    service.apply(id, [replace('user')], origin)
+    service.undo(id, origin)
+    service.apply(id, [replace('agent')], call)
+    const before = service.read(id)
+    service.redo(id, origin)
+    expect(service.read(id)).toEqual(before)
+    expect(service.undoAgentCall(id, call.callId)).toBe('undone')
+    expect(service.read(id).nodes).toMatchObject([{ data: node }])
+    provider.dispose()
+    expect(createProvider(database, providers).read(id)).toMatchObject({ seq: 5, nodes: [{ data: node }] })
+  })
+
+  it('supersedes an undone Agent edit when its target creation is undone', () => {
+    const { service, id, call } = historyCanvas()
+    const node = { nodeType: 'text', title: 'Initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node }], origin).created.a!
+    service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', title: 'Agent' } }], call)
+    expect(service.undoAgentCall(id, call.callId)).toBe('undone')
+    service.undo(id, origin)
+    expect(service.read(id)).toMatchObject({ nodes: [], seq: 4 })
+    expect(service.redoAgentCall(id, call.callId)).toBe('superseded')
+    expect(service.read(id)).toMatchObject({ nodes: [], seq: 4 })
+    service.redo(id, origin)
+    expect(service.read(id)).toMatchObject({ nodes: [{ id: nodeId, data: node }], seq: 5 })
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('superseded')
+  })
+
+  it('keeps every history when another connection still references a node being undone', () => {
+    const { service, id, call } = historyCanvas()
+    const other = { ...origin, clientId: 'other' }
+    const add = { op: 'add_node', tempId: 'a', node: { nodeType: 'image_generation', title: 'Image' } } as const
+    const source = service.apply(id, [add], origin).created.a!
+    const target = service.apply(id, [add], call).created.a!
+    service.apply(id, [{ op: 'connect', edge: { kind: 'reference', source, target } }], other)
+    const before = service.read(id)
+    expect(() => { service.undo(id, origin) }).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_GRAPH_INVALID' }))
+    expect(service.read(id)).toEqual(before)
+    expect(service.canUndoAgentCall(id, call.callId)).toBe('available')
+    service.undo(id, other)
+    expect(service.read(id).edges).toEqual([])
+    service.undo(id, origin)
+    expect(service.read(id).nodes).toMatchObject([{ id: target }])
+    expect(service.undoAgentCall(id, call.callId)).toBe('undone')
+    expect(service.read(id)).toMatchObject({ nodes: [], seq: 6 })
+  })
+
   it('isolates person gestures and Agent calls across undo, redo, compaction and restart', async () => {
     const database = createDatabase(databases)
     const provider = new CanvasYjsProviderService(database.database, { ...config, captureTimeout: 0 })

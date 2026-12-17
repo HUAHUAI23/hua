@@ -23,6 +23,7 @@ import { newCanvasId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow } from '@hua/db'
 import * as Y from 'yjs'
 import { invalidOperation, stageOperations } from './operations.ts'
+import { canReplay, captureStep, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
 
 /** Provider settings for update-log compaction. */
@@ -560,6 +561,7 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
 export class CanvasYjsProviderService implements CanvasYjsProvider {
   readonly #database: HuaDb
   readonly #config: Config
+  readonly #steps = new WeakMap<Y.UndoManager['undoStack'][number], HistoryStep>()
   readonly #rooms = new Map<CanvasId, CanvasRoom>()
   readonly #warn: (error: unknown) => void
 
@@ -735,14 +737,21 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   }
 
   private commitHistory(id: CanvasId, room: CanvasRoom, origin: UndoScope, manager: Y.UndoManager, action: 'undo' | 'redo'): boolean {
+    const stack = action === 'undo' ? manager.undoStack : manager.redoStack
+    const inverse = action === 'undo' ? manager.redoStack : manager.undoStack
+    const items = origin.author === 'agent' ? stack.toReversed() : stack.slice(-1)
+    if (!items.length) return false
+    const steps = items.map(item => this.#steps.get(item)).filter(step => step !== undefined)
+    if (steps.length !== items.length || !canReplay(readDocument(room.doc), steps, action)) return false
     const beforeVector = Y.encodeStateVector(room.doc)
     const seq = room.seq + 1
     const timestamp = Date.now()
     try {
-      if (!manager[action]()) return false
-      // A call may span multiple transactions interleaved with other origins.
-      if (origin.author === 'agent') {
-        while (action === 'undo' ? manager.canUndo() : manager.canRedo()) manager[action]()
+      for (const step of steps) {
+        const popped = manager[action]()
+        const opposite = inverse.at(-1)
+        if (!popped || !opposite || this.#steps.get(popped) !== step) throw invalidOperation('Canvas history no longer matches the recorded edit')
+        this.#steps.set(opposite, step)
       }
       validateDocument(room.doc)
       const update = Y.encodeStateAsUpdate(room.doc, beforeVector)
@@ -755,6 +764,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       room.doc.destroy()
       throw storageError(`Canvas ${action} could not be persisted`, error)
     }
+    supersedeOverlappingCalls(room, origin, steps.flatMap(step => step.changes))
     this.publishUpdate(id, room, seq, timestamp)
     return true
   }
@@ -829,10 +839,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const beforeVector = Y.encodeStateVector(nextDoc)
     // State-vector diffs can include earlier deletions even when this transaction is a no-op.
     const transaction = { emittedUpdate: false }
+    let after: CanvasSnapshot
     nextDoc.once('update', () => { transaction.emittedUpdate = true })
     try {
       nextDoc.transact(() => { applyWrites(nextDoc, writes) }, canonicalOrigin)
-      readSnapshot(id, { ...room, doc: nextDoc })
+      after = readSnapshot(id, { ...room, doc: nextDoc })
     } catch (error) {
       nextDoc.destroy()
       if (error instanceof CanvasError) throw error
@@ -844,7 +855,8 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       return room.seq
     }
     const seq = room.seq + 1
-    const changes = deriveChanges(room.doc, writes, seq, canonicalOrigin)
+    const before = readSnapshot(id, room)
+    const changes = deriveChanges(before, writes, seq, canonicalOrigin)
     nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin) }, canonicalOrigin)
     const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
     const timestamp = Date.now()
@@ -856,25 +868,24 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     }
 
     const agent = canonicalOrigin.author === 'agent' ? canonicalOrigin : null
-    for (const history of room.calls.values()) {
-      if (!history.manager || (history.origin.callId === agent?.callId && history.origin.sessionId === agent.sessionId)) continue
-      if (changes.some(next => history.changes.some(prior => overlaps(prior, next)))) supersede(history)
-    }
+    supersedeOverlappingCalls(room, canonicalOrigin, changes)
+    let manager: Y.UndoManager | undefined
     let token: CanvasOrigin = canonicalOrigin
     if (agent) {
       const key = JSON.stringify([agent.sessionId, agent.callId])
       const existing = room.calls.get(key)
       if (!existing) {
-        const manager = new Y.UndoManager(room.doc, { trackedOrigins: new Set([agent]), captureTimeout: 0 })
+        manager = new Y.UndoManager(room.doc, { trackedOrigins: new Set([agent]), captureTimeout: 0 })
         room.calls.set(key, { origin: agent, changes: [...changes], manager, status: 'available' })
       } else if (existing.manager) {
+        manager = existing.manager
         existing.status = 'available'
         token = existing.origin
         existing.changes.push(...changes)
       }
     } else if (canonicalOrigin.author === 'person') {
       const { clientId } = canonicalOrigin
-      let manager = room.clients.get(clientId)
+      manager = room.clients.get(clientId)
       if (!manager) {
         const { captureTimeout } = this.#config
         manager = new Y.UndoManager(room.doc, {
@@ -893,6 +904,8 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       }
     }
     Y.applyUpdate(room.doc, update, canonicalOrigin.author === 'person' ? canonicalOrigin.clientId : token)
+    const item = manager?.undoStack.at(-1)
+    if (item) this.#steps.set(item, captureStep(changes, before, after, this.#steps.get(item)))
     nextDoc.destroy()
     this.publishUpdate(id, room, seq, timestamp)
     return seq
@@ -1034,6 +1047,14 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const room = createRoom(doc, seq, Date.now())
     this.#rooms.set(id, room)
     return room
+  }
+}
+
+function supersedeOverlappingCalls(room: CanvasRoom, origin: CanvasOrigin, changes: readonly CanvasChange[]): void {
+  const agent = origin.author === 'agent' ? origin : null
+  for (const history of room.calls.values()) {
+    if (!history.manager || (history.origin.callId === agent?.callId && history.origin.sessionId === agent.sessionId)) continue
+    if (changes.some(next => history.changes.some(prior => overlaps(prior, next)))) supersede(history)
   }
 }
 
@@ -1334,8 +1355,7 @@ function isCanvasChangeKind(value: unknown): value is CanvasChange['kind'] {
     value === 'edge_changed' || value === 'output_selected'
 }
 
-function deriveChanges(doc: Y.Doc, writes: readonly CanvasWrite[], seq: number, origin: CanvasOrigin): readonly CanvasChange[] {
-  const before = readDocument(doc)
+function deriveChanges(before: CanvasSnapshot, writes: readonly CanvasWrite[], seq: number, origin: CanvasOrigin): readonly CanvasChange[] {
   const nodes = new Map(before.nodes.map(node => [node.id, node]))
   const edges = new Map(before.edges.map(edge => [edge.id, edge]))
   const changes: CanvasChange[] = []
