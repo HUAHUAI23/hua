@@ -1,0 +1,28 @@
+{
+  "name": "@hua/generation-google-genai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@hua/contracts": "workspace:~",
+    "@hua/generation": "workspace:~",
+    "@hua/model-catalog": "workspace:~",
+    "@hua/provider-callers": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-credentials": "workspace:^",
+    "@hua/connections": "workspace:~",
+    "@hua/generation-route": "workspace:~",
+    "@hua/ids": "workspace:~"
+  }
+}

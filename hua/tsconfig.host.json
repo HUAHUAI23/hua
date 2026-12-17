@@ -64,6 +64,9 @@
       "path": "packages/generation/generation"
     },
     {
+      "path": "packages/generation/generation-google-genai"
+    },
+    {
       "path": "packages/generation/generation-openai-images"
     },
     {

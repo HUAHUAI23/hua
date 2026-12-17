@@ -43,6 +43,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-generation', '@hua/generation'],
     ['hua-model-catalog', '@hua/model-catalog'],
     ['hua-connections', '@hua/connections'],
+    ['hua-generation-google-genai', '@hua/generation-google-genai'],
     ['hua-generation-openai-images', '@hua/generation-openai-images'],
     ['hua-generation-volcengine-ark', '@hua/generation-volcengine-ark'],
     ['hua-generation-route', '@hua/generation-route'],

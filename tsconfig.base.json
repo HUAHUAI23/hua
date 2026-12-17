@@ -771,6 +771,7 @@
       "@hua/flows": ["./hua/packages/canvas/flows/src"],
       "@hua/gen-tasks": ["./hua/packages/generation/gen-tasks/src"],
       "@hua/generation": ["./hua/packages/generation/generation/src"],
+      "@hua/generation-google-genai": ["./hua/packages/generation/generation-google-genai/src"],
       "@hua/generation-openai-images": ["./hua/packages/generation/generation-openai-images/src"],
       "@hua/generation-route": ["./hua/packages/generation/generation-route/src"],
       "@hua/generation-volcengine-ark": ["./hua/packages/generation/generation-volcengine-ark/src"],

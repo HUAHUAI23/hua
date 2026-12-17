@@ -1459,6 +1459,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../packages/generation/generation
+      '@hua/generation-google-genai':
+        specifier: workspace:~
+        version: link:../../packages/generation/generation-google-genai
       '@hua/generation-openai-images':
         specifier: workspace:~
         version: link:../../packages/generation/generation-openai-images
@@ -2426,6 +2429,37 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+
+  hua/packages/generation/generation-google-genai:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../generation
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
+    devDependencies:
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../../../packages/credentials/credentials
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/generation-route':
+        specifier: workspace:~
+        version: link:../generation-route
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
 
   hua/packages/generation/generation-openai-images:
     dependencies:
