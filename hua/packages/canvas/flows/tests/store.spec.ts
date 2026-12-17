@@ -1,5 +1,5 @@
 import { openTestDatabase } from '@hua/db'
-import { newCanvasId, newGenTaskId, newNodeId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { expect, it, onTestFinished } from 'vitest'
 import { FLOW_MIGRATIONS } from '../src/migrations.ts'
 import { FlowStore } from '../src/store.ts'
@@ -38,4 +38,27 @@ it('rolls back a partial settlement and rejects corrupt durable origins', () => 
   expect(store.status(id).status).toBe('running')
   database.transaction(db => db.run("UPDATE flow_runs SET origin_json = '{}'"))
   expect(() => store.status(id)).toThrow(expect.objectContaining({ code: 'HUA_FLOW_STORAGE_FAILED' }))
+})
+
+it('promotes inputs in completion order and retains the last success across failed attempts', () => {
+  const { database, store, canvas, node, start } = setup()
+  const source = newNodeId()
+  const inputs = () => [{ kind: 'media' as const, source, mediaIds: [newMediaObjectId()] }]
+  const first = start()
+  const second = start()
+  const a = inputs()
+  const b = inputs()
+  store.recordInputs(first, node, a)
+  store.recordInputs(second, node, b)
+  expect(store.baselines(canvas).size).toBe(0)
+  store.finish(store.status(second), node, 'succeeded')
+  expect(store.baselines(canvas).get(node)).toEqual(b)
+  store.finish(store.status(first), node, 'succeeded')
+  const retry = start()
+  store.recordInputs(retry, node, inputs())
+  store.finish(store.status(retry), node, 'failed')
+  expect(new FlowStore(database).baselines(canvas).get(node)).toEqual(a)
+  expect(store.baselines(newCanvasId()).size).toBe(0)
+  database.transaction(db => db.run("UPDATE flow_node_states SET inputs_json = '[{}]' WHERE run_id = ?", [first]))
+  expect(() => store.baselines(canvas)).toThrow(expect.objectContaining({ code: 'HUA_FLOW_STORAGE_FAILED' }))
 })

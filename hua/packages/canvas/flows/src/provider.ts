@@ -5,9 +5,11 @@ import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
+import type { MediaInput } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from './contract.ts'
 import { checkSelection, effectiveOutput, planNodeMediaInputs } from './media.ts'
+import { dependencyLookup, type Dependencies } from './dependencies.ts'
 import { planGroup } from './graph.ts'
 import { FlowStore } from './store.ts'
 
@@ -40,7 +42,10 @@ function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
   }])
 }
 
-type TaskInput = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
+interface TaskInput {
+  request: Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
+  dependencies: Dependencies
+}
 type PlannedInput = TaskInput | ((signal: AbortSignal) => Promise<TaskInput>)
 
 /**
@@ -56,9 +61,11 @@ export function resolveNodeTaskInput(ctx: Context, snapshot: CanvasSnapshot, nod
   const source = ctx.connections.resolveSource(kind, data.model)
   const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
   const inputs = planNodeMediaInputs(ctx, snapshot, nodeId)
-  return typeof inputs === 'function'
-    ? async signal => ({ source, draft: { ...draft, media: await inputs(signal) } })
-    : { source, draft: { ...draft, media: inputs } }
+  const dependencies = dependencyLookup(snapshot)(nodeId)
+  const ready = (media: MediaInput[]): TaskInput => ({
+    request: { source, draft: { ...draft, media } }, dependencies,
+  })
+  return typeof inputs === 'function' ? async signal => ready(await inputs(signal)) : ready(inputs)
 }
 
 /**
@@ -146,10 +153,11 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   }
 
   function createTask(run: FlowRunView, nodeId: NodeId, input: TaskInput, immediate: boolean): void {
+    store.recordInputs(run.id, nodeId, input.dependencies)
     let task: GenTask
     try {
       const owner = taskOrigin(run.canvasId, nodeId, run.origin)
-      task = ctx.genTasks.create({ ...input, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
+      task = ctx.genTasks.create({ ...input.request, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
     } catch (cause) {
       finish(run, nodeId, 'failed', 'HUA_FLOW_TASK_FAILED')
       if (immediate) throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
