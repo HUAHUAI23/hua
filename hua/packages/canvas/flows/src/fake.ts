@@ -71,6 +71,7 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
   }
 
   return {
+    observe() {},
     run(canvasId, target, origin) {
       const members = 'nodeId' in target ? [target.nodeId] : options.groupNodes?.(canvasId, target.groupId)
       if (!members?.length || new Set(members).size !== members.length) throw new FlowError('HUA_FLOW_TARGET_INVALID')
@@ -81,7 +82,7 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
         status: 'running', createdAt: now, updatedAt: now,
       }
       const nodes = members.map((nodeId): NodeRunState => ({
-        runId: id, nodeId, status: 'running', createdAt: now, updatedAt: now, startedAt: now,
+        runId: id, nodeId, status: 'running', stale: false, createdAt: now, updatedAt: now, startedAt: now,
       }))
       for (const nodeId of members) latest.set(`${canvasId}:${nodeId}`, id)
       publish({ ...run, nodes })
