@@ -1504,6 +1504,9 @@ importers:
       '@hua/preset-general':
         specifier: workspace:~
         version: link:../../packages/agent/presets
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../../packages/agent/policy
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../packages/agent/prompt-presets
@@ -1812,9 +1815,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/user-approval
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
@@ -1840,9 +1852,6 @@ importers:
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
-      '@hua/agent-kit':
-        specifier: workspace:~
-        version: link:../agent-kit
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db

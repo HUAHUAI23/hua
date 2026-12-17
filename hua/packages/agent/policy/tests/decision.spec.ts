@@ -40,6 +40,17 @@ describe('spend policy', () => {
     expect(decideSpend(config, quote(0.200001), usage(0.1), false)).toEqual(denied)
   })
 
+  it('uses the matching session budget and stops when the currency has no limit', () => {
+    const config = Config({ sessionBudget: { USD: 1, CNY: 10 } })
+    expect(decideSpend(config, quote(2, 'USD'), usage(), true)).toEqual(denied)
+    expect(decideSpend(config, quote(2, 'CNY'), usage(), true)).toEqual({ kind: 'allow' })
+    expect(() => decideSpend(config, quote(2, 'EUR'), usage(), true))
+      .toThrow(expect.objectContaining({ code: 'HUA_POLICY_USAGE_UNAVAILABLE' }))
+    const partial = Config({ sessionBudget: { USD: 1 } })
+    expect(() => decideSpend(partial, quote(2, 'CNY'), usage(), true))
+      .toThrow(expect.objectContaining({ code: 'HUA_POLICY_USAGE_UNAVAILABLE' }))
+  })
+
   it.each(['ask_every_time', 'auto_within_budget', 'full_auto'] as const)(
     'enforces the session ceiling before autonomy or grants in %s', autonomy => {
       const config = Config({ autonomy, sessionBudget: 3 })

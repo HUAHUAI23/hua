@@ -1,11 +1,11 @@
-/** Hua tool declarations, scoped metadata and spend approval on the Host. */
+/** Hua tool declarations and scoped metadata on the Host. */
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { defineTool, ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type {
-  DefineToolOptions, InferArgs, ParameterSchemaSpec, PreToolDecision,
-  ToolDefinition, ToolExecution, ValueSchemaSpec,
+  DefineToolOptions, InferArgs, ParameterSchemaSpec,
+  PreToolDecision, ToolDefinition, ToolExecution, ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
 import type { CostEstimate } from '@hua/generation'
 
@@ -16,7 +16,18 @@ export type HuaToolMetadata<Args = unknown> = {
   readonly produces?: readonly string[]
 } & (
   | { readonly sideEffect: 'read' | 'draft' }
-  | { readonly sideEffect: 'spend'; readonly estimate: (args: Args, exec: ToolExecution) => Promise<CostEstimate> }
+  | {
+    readonly sideEffect: 'spend'
+    readonly estimate: (args: Args, exec: ToolExecution) => Promise<CostEstimate>
+    /** Resolve details from the same validated inputs used by `estimate`. */
+    readonly approvalDetails: (args: Args, exec: ToolExecution) => Promise<{
+      readonly target?: string
+      readonly model?: string
+      readonly quotaSource: 'byok' | 'cloud'
+      /** Complete input identity used to bind approval to the estimate. */
+      readonly snapshot?: unknown
+    }>
+  }
 )
 
 /** The metadata travels with the exact definition selected for dispatch. */
@@ -43,6 +54,11 @@ export function defineHuaTool<const S extends ParameterSchemaSpec, const O exten
         const violations = validateJsonSchemaValue(tool.parameters, args, '')
         if (violations.length) throw new ToolArgsError(violations)
         return hua.estimate(args as InferArgs<S>, exec)
+      },
+      async approvalDetails(args, exec) {
+        const violations = validateJsonSchemaValue(tool.parameters, args, '')
+        if (violations.length) throw new ToolArgsError(violations)
+        return hua.approvalDetails(args as InferArgs<S>, exec)
       },
     },
   }
@@ -114,7 +130,7 @@ export class HuaToolRegistry extends Service {
   }
 }
 
-/** Scoped Host policy for one call. */
+/** Scoped Host policy for one spend invocation. */
 export interface HuaSpendPolicy {
   /**
    * @param exec - Current invocation, including caller and cancellation.
@@ -134,22 +150,24 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'hua-agent-kit'
 export const inject = ['tools']
 
-const denied = {
-  kind: 'deny',
-  reason: 'Spend approval is missing or was declined. Do not retry automatically.',
-  info: { name: 'HuaSpendError', code: 'HUA_SPEND_NOT_APPROVED' },
-} as const
+const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
 
 /**
- * Install the Host registry and require explicit approval before spend dispatch.
- * @param ctx - Plugin context owning the registry, listener and guard.
+ * Install the Host registry used by policy and preset assembly.
+ * @param ctx - Plugin context owning the registry.
  */
 export function apply(ctx: Context): void {
   new HuaToolRegistry(ctx)
-  const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
+  const denied = {
+    kind: 'deny',
+    reason: 'Spend approval is missing or was declined. Do not retry automatically.',
+    info: { name: 'HuaSpendError', code: 'HUA_SPEND_NOT_APPROVED' },
+  } as const
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const decision = await next()
     if (decision.kind === 'deny' || decision.kind === 'cancel') return decision
+    const priorPolicy = approved.get(exec)
+    if (priorPolicy && priorPolicy === ctx.get('huaSpendPolicy')) return decision
     const tool = findHuaTool(exec.definition)
     if (tool?.hua.sideEffect !== 'spend') return decision
     const policy = ctx.get('huaSpendPolicy')
@@ -178,7 +196,6 @@ export function apply(ctx: Context): void {
     return decision
   }, { prepend: true })
 
-  // A separate waterfall listener can short-circuit or replace the decision.
   ctx.tools.guard(exec => {
     const tool = findHuaTool(exec.definition)
     if (tool?.hua.sideEffect !== 'spend') return undefined

@@ -27,10 +27,8 @@ export const Config = Schema.object({
   plugins: Schema.array(Schema.any()).required(),
 })
 
-const spend = '@hua/preset-general/spend'
-const agentKit = '@hua/agent-kit'
 const required = [
-  spend, agentKit, '@hua/facts', '@hua/agent-wake',
+  '@hua/facts', '@hua/agent-wake',
   '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-documents', '@hua/tool-media', '@hua/tool-generate',
 ]
 
@@ -38,7 +36,7 @@ const required = [
  * @param options - Hua domain plugins and roster language.
  * @param standard - Effective standard preset plugin list from the same profile.
  * @returns A declaration owned by the Harness preset registry.
- * @throws If the spend provider or agent-kit overrides the group's huaSpendPolicy scope.
+ * @throws If a required Hua domain plugin is missing or duplicated.
  */
 export function definition(options: Options, standard: Plugins): PresetDefinition {
   const problem = entryListProblem(standard) ?? entryListProblem(options.plugins)
@@ -46,14 +44,10 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
   for (const module of required) {
     const rows = options.plugins.filter(row => row.name === module)
     if (rows.length !== 1 || rows[0]?.disabled) throw new Error(`${presetId} requires one enabled ${module}`)
-    if ((module === spend || module === agentKit) && rows[0]?.isolate?.huaSpendPolicy !== undefined) {
-      throw new Error(`${presetId}: ${module} must inherit huaSpendPolicy from hua-domain`)
-    }
   }
   const { name, description } = copy[options.locale]
   const general = standard.filter(row => !['persona', 'agent-instructions', 'time-context'].includes(row.id ?? ''))
-  const domain = options.plugins.map(row => row.name === spend
-    ? { ...row, config: { locale: options.locale, sessionBudget: options.sessionBudget } } : row)
+  const domain = options.plugins
   const ids = new Set<string>()
   for (const row of [...general, ...domain, { id: 'persona' }, { id: 'hua-domain' }]) {
     if (!row.id || ids.has(row.id)) throw new Error(`${presetId}: missing or conflicting plugin id ${row.id}`)
@@ -66,7 +60,7 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
       ...general,
       {
         id: 'hua-domain', name: 'cordis:group', group: true,
-        isolate: { huaTools: true, huaFacts: true, huaSpendPolicy: true },
+        isolate: { huaFacts: true },
         config: domain,
       },
     ],
