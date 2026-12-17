@@ -77,14 +77,12 @@ export function VideoPlayer({ item, t }: VideoPlayerProps) {
     setStatus('loading')
     setPlaying(false)
     setAttempt(count => count + 1)
-    videoRef.current?.load()
   }, [url])
 
   const width = videoSize?.width ?? item.width
   const height = videoSize?.height ?? item.height
   const sizeLabel = formatBytes(item.bytes)
   const label = item.title?.trim() || t('untitled')
-  const videoSrc = url && attempt > 0 ? `${url}${url.includes('?') ? '&' : '?'}retry=${attempt}` : url
 
   return <>
     <div className={css.videoShell}>
@@ -94,7 +92,7 @@ export function VideoPlayer({ item, t }: VideoPlayerProps) {
             key={attempt}
             ref={videoRef}
             className={css.video}
-            src={videoSrc}
+            src={url}
             poster={item.posterSrc}
             preload="metadata"
             playsInline

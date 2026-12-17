@@ -53,9 +53,6 @@ export function MediaThumbnail({
   }, [index, item, items, onOpen, source])
 
   const alt = item.title?.trim() || t('untitled')
-  const imgSrc = thumbUrl && attempt > 0
-    ? `${thumbUrl}${thumbUrl.includes('?') ? '&' : '?'}retry=${attempt}`
-    : thumbUrl
 
   return (
     <button
@@ -65,11 +62,11 @@ export function MediaThumbnail({
       data-source={source}
       onClick={handleOpen}
     >
-      {!failed && imgSrc ? (
+      {!failed && thumbUrl ? (
         <img
           key={attempt}
           className={css.thumbnailImage}
-          src={imgSrc}
+          src={thumbUrl}
           alt={alt}
           loading="lazy"
           onError={() => { setFailed(true) }}

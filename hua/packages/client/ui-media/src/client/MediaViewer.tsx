@@ -75,6 +75,14 @@ const SOURCE_LABELS = {
   gallery: 'sourceGallery',
 } as const
 
+function isArrowKeyOwnedByControl(node: EventTarget | null): boolean {
+  if (!(node instanceof HTMLElement)) return false
+  if (node.isContentEditable) return true
+  const tag = node.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return node.getAttribute('role') === 'slider' || node.closest('[role="slider"]') !== null
+}
+
 /**
  * Modal media viewer supporting original-resolution images, Range-streamed videos, keyboard navigation, and empty states.
  * @param props - Active items, index, source, locale helper, and navigation callbacks.
@@ -106,7 +114,12 @@ export function MediaViewer({
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()
-      } else if (event.key === 'ArrowLeft') {
+        return
+      }
+      if (isArrowKeyOwnedByControl(event.target) || isArrowKeyOwnedByControl(document.activeElement)) {
+        return
+      }
+      if (event.key === 'ArrowLeft') {
         if (canPrev) {
           event.preventDefault()
           onIndexChange(safeIndex - 1)

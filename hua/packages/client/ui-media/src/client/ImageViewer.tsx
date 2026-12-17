@@ -106,7 +106,6 @@ export function ImageViewer({ item, t }: ImageViewerProps) {
   const height = natural?.height ?? item.height
   const sizeLabel = formatBytes(item.bytes)
   const alt = item.title?.trim() || t('untitled')
-  const imageSrc = url && attempt > 0 ? `${url}${url.includes('?') ? '&' : '?'}retry=${attempt}` : url
 
   return <>
     <div
@@ -123,7 +122,7 @@ export function ImageViewer({ item, t }: ImageViewerProps) {
         <img
           key={attempt}
           className={css.image}
-          src={imageSrc}
+          src={url}
           alt={alt}
           data-hidden={status !== 'ready'}
           style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` }}

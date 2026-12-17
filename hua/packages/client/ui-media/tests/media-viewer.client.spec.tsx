@@ -115,17 +115,23 @@ describe('ImageViewer', () => {
     expect(resetButton.hasAttribute('disabled')).toBe(true)
   })
 
-  it('shows error state on image failure and retries cleanly', () => {
+  it('shows error state on image failure and retries with the same route-valid original URL', () => {
     const t = createTranslator('en')
     const id = newMediaObjectId()
     const view = render(<ImageViewer item={{ mediaId: id, kind: 'image', title: 'Shot 1' }} t={t} />)
 
-    fireEvent.error(view.getByAltText('Shot 1'))
+    const initial = view.getByAltText('Shot 1')
+    expect(initial.getAttribute('src')).toBe(`/hua/media/${id}`)
+
+    fireEvent.error(initial)
     expect(view.getByRole('alert').textContent).toContain(en.loadError)
 
     fireEvent.click(view.getByRole('button', { name: en.retry }))
     const retried = view.getByAltText('Shot 1')
-    expect(retried.getAttribute('src')).toBe(`/hua/media/${id}?retry=1`)
+    expect(retried).not.toBe(initial)
+    const retriedSrc = retried.getAttribute('src')!
+    expect(retriedSrc).toBe(`/hua/media/${id}`)
+    expect(new URL(retriedSrc, 'http://127.0.0.1').searchParams.size).toBe(0)
 
     fireEvent.load(retried)
     expect(view.queryByRole('alert')).toBeNull()
@@ -219,9 +225,13 @@ describe('VideoPlayer', () => {
 
     fireEvent.click(view.getByRole('button', { name: en.retry }))
     const retriedVideo = view.getByLabelText('Scene 2 clip') as HTMLVideoElement
-    expect(retriedVideo.getAttribute('src')).toBe(`/hua/media/${id}?retry=1`)
+    expect(retriedVideo).not.toBe(video)
+    const retriedVideoSrc = retriedVideo.getAttribute('src')!
+    expect(retriedVideoSrc).toBe(`/hua/media/${id}`)
+    expect(new URL(retriedVideoSrc, 'http://127.0.0.1').searchParams.size).toBe(0)
     fireEvent.loadedMetadata(retriedVideo)
     expect(view.queryByRole('alert')).toBeNull()
+    expect(view.queryByText(en.loadingVideo)).toBeNull()
   })
 })
 
@@ -331,11 +341,21 @@ describe('MediaViewer, MediaThumbnail, and shell.overlay plugin', () => {
       />,
     )
 
-    fireEvent.error(thumb.getByAltText('分镜图'))
+    const initialThumb = thumb.getByAltText('分镜图')
+    fireEvent.error(initialThumb)
     expect(thumb.getByText(zh.thumbError)).toBeTruthy()
     fireEvent.click(thumb.getByRole('button', { name: zh.retry }))
     expect(onOpen).not.toHaveBeenCalled()
-    expect(thumb.getByAltText('分镜图').getAttribute('src')).toBe(`/hua/media/${id}?v=thumb&rev=1&retry=1`)
+    const retriedThumb = thumb.getByAltText('分镜图')
+    expect(retriedThumb).not.toBe(initialThumb)
+    const retriedThumbSrc = retriedThumb.getAttribute('src')!
+    expect(retriedThumbSrc).toBe(`/hua/media/${id}?v=thumb&rev=1`)
+    const thumbParams = new URL(retriedThumbSrc, 'http://127.0.0.1').searchParams
+    expect(thumbParams.get('v')).toBe('thumb')
+    expect(thumbParams.get('rev')).toBe('1')
+    expect(thumbParams.size).toBe(2)
+    fireEvent.load(retriedThumb)
+    expect(thumb.queryByText(zh.thumbError)).toBeNull()
 
     const onClose = vi.fn()
     const emptyViewer = render(
@@ -349,6 +369,72 @@ describe('MediaViewer, MediaThumbnail, and shell.overlay plugin', () => {
     )
     expect(emptyViewer.getByRole('status').textContent).toBe(zh.empty)
     fireEvent.click(emptyViewer.getByRole('button', { name: zh.close }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps ArrowLeft/ArrowRight on focused video sliders while allowing navigation from other viewer areas', () => {
+    const t = createTranslator('en')
+    const imageId = newMediaObjectId()
+    const videoId = newMediaObjectId()
+    const onIndexChange = vi.fn()
+    const onClose = vi.fn()
+    const items: MediaViewerItem[] = [
+      { mediaId: imageId, kind: 'image', title: 'Frame 1' },
+      { mediaId: videoId, kind: 'video', title: 'Clip 2', durationMs: 60_000 },
+      { mediaId: newMediaObjectId(), kind: 'image', title: 'Frame 3' },
+    ]
+    const view = render(
+      <MediaViewer
+        items={items}
+        index={1}
+        source="canvas"
+        t={t}
+        onIndexChange={onIndexChange}
+        onClose={onClose}
+      />,
+    )
+
+    const video = view.getByLabelText('Clip 2') as HTMLVideoElement
+    Object.defineProperty(video, 'duration', { configurable: true, value: 60 })
+    fireEvent.loadedMetadata(video)
+
+    const seek = view.getByRole('slider', { name: en.seek }) as HTMLInputElement
+    seek.focus()
+    const seekLeft = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+    seek.dispatchEvent(seekLeft)
+    expect(seekLeft.defaultPrevented).toBe(false)
+    expect(onIndexChange).not.toHaveBeenCalled()
+
+    const seekRight = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+    seek.dispatchEvent(seekRight)
+    expect(seekRight.defaultPrevented).toBe(false)
+    expect(onIndexChange).not.toHaveBeenCalled()
+
+    const volume = view.getByRole('slider', { name: en.volume }) as HTMLInputElement
+    volume.focus()
+    const volumeLeft = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+    volume.dispatchEvent(volumeLeft)
+    expect(volumeLeft.defaultPrevented).toBe(false)
+    expect(onIndexChange).not.toHaveBeenCalled()
+
+    // Focus moved to non-slider viewer control: ArrowLeft/ArrowRight switch media
+    const closeButton = view.getByRole('button', { name: en.close })
+    closeButton.focus()
+    const viewerLeft = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+    closeButton.dispatchEvent(viewerLeft)
+    expect(viewerLeft.defaultPrevented).toBe(true)
+    expect(onIndexChange).toHaveBeenCalledWith(0)
+
+    const viewerRight = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+    closeButton.dispatchEvent(viewerRight)
+    expect(viewerRight.defaultPrevented).toBe(true)
+    expect(onIndexChange).toHaveBeenCalledWith(2)
+
+    // Escape still closes even when a slider has focus
+    seek.focus()
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    seek.dispatchEvent(esc)
+    expect(esc.defaultPrevented).toBe(true)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
