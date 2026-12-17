@@ -7,4 +7,5 @@
 
 export * from './canvas.ts'
 export * from './ids.ts'
+export * from './reference.ts'
 export * from './tasks.ts'
