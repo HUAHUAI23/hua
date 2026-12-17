@@ -55,7 +55,7 @@ import {
   type NodeUiRegistry,
   type RunStateSyncStatus,
 } from './node-registry.ts'
-import { buildNodeTypes, CanvasNodeProvider, createDefaultNodeUiRegistry } from './node-renderer.tsx'
+import { buildNodeTypes, CanvasNodeProvider, createDefaultNodeUiRegistry, RegisteredNodeView } from './node-renderer.tsx'
 import { createNodeRuntimeStore, isBusyRuntimeState } from './node-runtime.ts'
 import { createPendingNodeEditStore } from './pending-edits.ts'
 import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
@@ -243,7 +243,11 @@ export function Surface({
   )
   const nodeTypes = useMemo(() => {
     void registryVersion
-    return buildNodeTypes(registry)
+    return {
+      image_generation: RegisteredNodeView,
+      local_upload: RegisteredNodeView,
+      ...buildNodeTypes(registry),
+    }
   }, [registry, registryVersion])
 
   const [preview, setPreview] = useState(false)

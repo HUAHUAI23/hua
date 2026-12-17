@@ -1200,7 +1200,7 @@
 .selectionBar[data-image-selected=true] .selectionSummary { display: none; }
 
 /* Connection slot handles */
-.nodeHandle {
+.surface .nodeHandle, .nodeHandle {
   width: 10px;
   height: 10px;
   border-radius: 999px;
@@ -1208,18 +1208,18 @@
   border: 2px solid var(--dsw-alias-border-l3);
   transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
 }
-.nodeHandleMedia {
+.surface .nodeHandleMedia, .nodeHandleMedia {
   border-color: var(--dsw-alias-brand-primary, #3b82f6);
 }
-.nodeHandleContinuation {
+.surface .nodeHandleContinuation, .nodeHandleContinuation {
   border-color: var(--dsw-alias-state-warning-primary, #d97706);
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 16%, var(--dsw-alias-bg-base));
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 18%, var(--dsw-alias-bg-base));
 }
-.nodeHandleReference {
+.surface .nodeHandleReference, .nodeHandleReference {
   border-color: var(--dsw-alias-label-caption, #64748b);
   border-style: dashed;
 }
-.nodeHandle:hover {
+.surface .nodeHandle:hover, .nodeHandle:hover {
   transform: scale(1.2);
 }
 .handleTagLeft, .handleTagRight {
@@ -1264,30 +1264,30 @@
 .edgeHitArea {
   pointer-events: stroke;
 }
-.edgePathMedia {
+.surface .edgeGroup .edgePathMedia, .edgePathMedia {
   stroke: var(--dsw-alias-brand-primary, #3b82f6);
-  stroke-width: 2px;
+  stroke-width: 2.25px;
   transition: stroke-width 140ms ease, stroke 140ms ease;
 }
-.edgeGroup[data-active=true] .edgePathMedia {
-  stroke-width: 3px;
+.surface .edgeGroup[data-active=true] .edgePathMedia, .edgeGroup[data-active=true] .edgePathMedia {
+  stroke-width: 3.25px;
 }
-.edgePathContinuation {
+.surface .edgeGroup .edgePathContinuation, .edgePathContinuation {
   stroke: var(--dsw-alias-state-warning-primary, #d97706);
   stroke-width: 2.5px;
   stroke-dasharray: 8 4;
   transition: stroke-width 140ms ease, stroke 140ms ease;
 }
-.edgeGroup[data-active=true] .edgePathContinuation {
+.surface .edgeGroup[data-active=true] .edgePathContinuation, .edgeGroup[data-active=true] .edgePathContinuation {
   stroke-width: 3.5px;
 }
-.edgePathReference {
+.surface .edgeGroup .edgePathReference, .edgePathReference {
   stroke: var(--dsw-alias-label-caption, #64748b);
   stroke-width: 1.75px;
   stroke-dasharray: 3 4;
   transition: stroke-width 140ms ease, stroke 140ms ease;
 }
-.edgeGroup[data-active=true] .edgePathReference {
+.surface .edgeGroup[data-active=true] .edgePathReference, .edgeGroup[data-active=true] .edgePathReference {
   stroke: var(--dsw-alias-label-secondary, #475569);
   stroke-width: 2.5px;
 }
