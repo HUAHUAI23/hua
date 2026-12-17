@@ -34,6 +34,7 @@
     "@hua/ui-media": "workspace:^",
     "@hua/ui-assets": "workspace:~",
     "@hua/ui-documents": "workspace:~",
+    "@hua/ui-tasks": "workspace:~",
     "@hua/ui-layout": "workspace:^",
     "@hua/sample-notes": "workspace:~",
     "@hua/ui-brand": "workspace:~",
