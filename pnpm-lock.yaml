@@ -3069,6 +3069,9 @@ importers:
       '@deepseek-ai/dsh-attachment-local':
         specifier: workspace:^
         version: link:../../../../packages/attachment/attachment-local
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:^
+        version: link:../../../../packages/util/home-paths
       '@deepseek-ai/dsh-llm':
         specifier: workspace:^
         version: link:../../../../packages/llm/llm
@@ -3100,6 +3103,9 @@ importers:
       '@deepseek-ai/dsh-app-boot':
         specifier: workspace:~
         version: link:../../../../packages/boot/app-boot
+      '@deepseek-ai/dsh-llm-pi-ai':
+        specifier: workspace:^
+        version: link:../../../../packages/llm/llm-pi-ai
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session

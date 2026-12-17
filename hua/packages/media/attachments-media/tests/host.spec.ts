@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import { createUserMessage, LlmAdapter, ToolCallId, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { toPiContext } from '@deepseek-ai/dsh-llm-pi-ai/src/context.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as sqlite from '@deepseek-ai/dsh-session-persistence-sqlite'
 import * as tool from '@hua/tool-media'
@@ -52,14 +54,15 @@ it('selects only the media attachment provider in the Hua profile', () => {
   expect(providers.filter(entry => !entry.disabled).map(entry => entry.name)).toEqual(['@hua/attachments-media'])
 })
 
-async function host(home: string) {
+async function host(home: string, provider: 'local' | 'media' = 'media') {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(sqlite, { root: join(home, 'sessions'), compression: 'none' })
   await ctx.plugin(db)
   await ctx.plugin(media)
-  await ctx.plugin(MediaAttachmentStore, {})
+  if (provider === 'local') await ctx.plugin(LocalAttachmentStore, {})
+  else await ctx.plugin(MediaAttachmentStore, {})
   const adapter = new ViewAdapter()
   ctx.llm.registerAdapter([route.provider], adapter)
   await mountAgentLoopTestHarness(ctx)
@@ -113,6 +116,64 @@ it('restores user and media_view images from one stored object after a Host rest
     expect(image.attachment.attachmentId).toBe(ref.attachmentId)
     expect(Buffer.from((await cold.attachments.readImage(image.attachment)).data)).toEqual(data)
   }
+  const { messages } = await toPiContext({ ...route, messages: [user.data, result.data.message] }, {
+    attachments: cold.attachments,
+    resolveImageAccess: () => undefined,
+  })
+  const image = { type: 'image', mimeType: 'image/png', data: data.toString('base64') }
+  expect(messages.map(message => message.role)).toEqual(['user', 'toolResult'])
+  for (const message of messages) {
+    assert(message.role === 'user' || message.role === 'toolResult')
+    expect(message.content).toContainEqual(image)
+  }
   expect(publish).not.toHaveBeenCalled()
   expect(derive).not.toHaveBeenCalled()
+})
+
+it('reads and projects old local images after switching the Host attachment provider', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hua-attachment-legacy-'))
+  vi.stubEnv('HUA_HOME', home)
+  vi.stubEnv('DSH_HOME', join(home, 'dsh'))
+  onTestFinished(async () => {
+    vi.unstubAllEnvs()
+    await rm(home, { recursive: true, force: true })
+  })
+  const { ctx } = await host(home, 'local')
+  const data = await sharp({ create: { width: 23, height: 17, channels: 3, background: 'red' } }).png().toBuffer()
+  const ref = await ctx.attachments.saveImage({ data, mediaType: 'image/png', name: 'legacy.png' })
+  const { agent } = await ctx.agents.create({ sessionId, agentOptions: route })
+  const idle = new Promise<void>(resolve => {
+    const dispose = ctx.on('agent/status', event => {
+      if (event.agent === agent && event.status === 'idle') { dispose(); resolve() }
+    })
+  })
+  agent.followup(createUserMessage({ content: [{ type: 'image', attachment: ref }], source: { kind: 'user' } }))
+  await idle
+  await ctx.fiber.dispose()
+
+  const { ctx: cold } = await host(home)
+  const get = vi.spyOn(cold.mediaStore, 'get')
+  const open = vi.spyOn(cold.mediaStore, 'open')
+  const publish = vi.spyOn(cold.mediaStore, 'importStream')
+  const derive = vi.spyOn(cold.mediaDerive, 'derive')
+  const resumed = await cold.agents.resume({ resumeSessionId: sessionId })
+  const user = (await resumed.agent.session.readEvents()).find(event => event.type === 'user/message')
+  const image = user?.data.content.find(block => block.type === 'image')
+  assert.isDefined(user)
+  assert.isDefined(image)
+  expect(image.attachment).toEqual(ref)
+  expect(Buffer.from((await cold.attachments.readImage(image.attachment)).data)).toEqual(data)
+  const { messages } = await toPiContext({ ...route, messages: [user.data] }, {
+    attachments: cold.attachments,
+    resolveImageAccess: () => undefined,
+  })
+  expect(messages).toHaveLength(1)
+  const projected = messages[0]
+  assert(projected?.role === 'user')
+  expect(projected.content).toContainEqual({ type: 'image', mimeType: 'image/png', data: data.toString('base64') })
+  expect(get).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  expect(publish).not.toHaveBeenCalled()
+  expect(derive).not.toHaveBeenCalled()
+  expect(cold.huaDb.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
 })
