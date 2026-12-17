@@ -1,5 +1,5 @@
 import * as Y from 'yjs'
-import type { Edge, Node } from '@xyflow/react'
+import { Position, type Edge, type Node } from '@xyflow/react'
 import type { CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasDelta } from '@hua/canvas-yjs/types'
 import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasNode } from '@hua/contracts'
@@ -203,12 +203,21 @@ export class Mirror {
         createdBy: parsed.createdBy,
         ...(attribution ? { attribution } : {}),
       }
+      const width = frame.size?.width ?? fallback.w
+      const height = frame.size?.height ?? fallback.h
+      const isGroup = data.nodeType === 'flow_group' || data.nodeType === 'node_group'
       this.#cards.set(id, {
         id,
         type: data.nodeType,
         position: frame.position,
-        width: frame.size?.width ?? fallback.w,
-        height: frame.size?.height ?? fallback.h,
+        width,
+        height,
+        handles: isGroup
+          ? []
+          : [
+              { type: 'target', position: Position.Left, x: 0, y: Math.round(height / 2) },
+              { type: 'source', position: Position.Right, x: width, y: Math.round(height / 2) },
+            ],
         data: cardData,
       })
     }
