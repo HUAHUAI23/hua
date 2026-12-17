@@ -1,0 +1,205 @@
+# 模块规格：PLY 剧本工作台
+
+- 负责人：E1-codex-6.2-sol（[SPEC-PLY #288](https://github.com/HUAHUAI23/hua/issues/288) 规格），B7 负责引擎，B5 负责界面，B6 负责工具
+- 评审人：E7-slot、B0（方向审批）
+- 状态：评审中
+- 里程碑：M3 专业能力
+- 相关：[总体计划 §2–4](../00-master-plan.md)、[架构 §3–6、§8](../01-architecture.md)、[模块清单 PLY](../02-module-breakdown.md)、[M3 预览](../07-backlog.md)、[B7 §5.3](../engineering/B7-domain-chains.md)、[DOC](DOC.md)
+
+## 1. 职责与边界
+
+作者选一份原文和一种写作方法，逐步生成、比较、修改并采纳各集稿件。编剧 Agent 可以代为操作。每次打开工作台都能回答三个问题：当前写到哪一步，这一稿用了哪些版本，哪些后续稿件受改动影响。
+
+| 模块 | 拥有的数据和动作 |
+|---|---|
+| PLY | 方法快照、作品与分集、阶段和步骤顺序、承接窗口、待审状态、采纳检查点、跨阶段依据追溯 |
+| DOC | 原文、剧本、分镜的正文和版本历史，编辑、恢复、并发保存和直接依据检查。工作台只持有版本引用 |
+| CHN | 单次链的估价、模型请求、解析与修复、取消、候选和应用回执。Host 经 `ctx.llm` 执行生成，无 Agent Loop 嵌套 |
+| 导演与下游服务 | 取已采纳的剧本版本做风格、资产、分镜、审阅、镜头编译。交接不自动插入画布、出图、出视频或合成 |
+
+移植依据为 mina 的 [screenwriting 类型入口](../../../reference/mina/packages/contracts/src/modules/screenwriting/index.ts) 中的方法、分集、运行和检查点类型，以及[工作台入口](../../../reference/mina/apps/web/src/routes/script.$scriptId.tsx)。沿用按能力编排、按集承接与人工检查点。M3 使用本地方法和项目或独立画布作用域，无账号前置条件。方法市场、云端分发和多人协作不在本期范围。
+
+## 2. 包与角色
+
+| 包（相对 hua/packages） | 角色 | ctx 键 |
+|---|---|---|
+| `content/playbooks`（`@hua/playbooks`） | L2 定义、fake、Host provider、PlaybooksController。provider 消费 DOC、CHN 的定义及数据库服务 | `ctx.playbooks` |
+| `agent/tool-playbooks`（`@hua/tool-playbooks`） | L3 编剧工具、结果摘要与卡片元数据 | `ctx.tools` 调用 `ctx.playbooks` |
+| `client/ui-playbooks`（`@hua/ui-playbooks`） | L3 工作台主面板、方法编辑与检查点操作 | `ctx.layout`、`ctx.remote` |
+
+工具和 UI 只依赖服务定义。Controller 适配查询、命令和事件订阅。Host 从会话绑定或窗口上下文取得作用域、发起人和审批记录，对每次访问的作品、方法、文档与运行校验归属。客户端不能指定作者或声称已审批。
+
+## 3. 服务接口
+
+以下为拟议的 Host 接口。ID 使用各自的品牌类型。沿用 DOC 的 `DocumentScope`、`BasisRef = { documentId, version }`，版本从 1 起。列表按更新时间和 ID 降序分页。作品的 `revision` 是编排状态的并发版本。
+
+```ts
+type Position = { stageId: StageId, stepId: StepId, episode: number | null }
+type Edit = { scriptId: ScriptId, expectedRevision: number }
+type Step = Edit & Position
+interface Playbooks {
+  methods(scope: DocumentScope, page?: Page): PageOf<MethodSummary>
+  method(id: MethodId): MethodSnapshot
+  publish(scope: DocumentScope, definition: MethodDefinition): MethodSnapshot
+  create(scope: DocumentScope, input: { title: string, methodId: MethodId,
+    source: BasisRef, episodes: readonly EpisodeSpec[] }): ScriptView
+  list(scope: DocumentScope, page?: Page): PageOf<ScriptSummary>
+  read(id: ScriptId, focus?: Position): ScriptView
+  estimate(step: Step): Quote
+  run(step: Step, quoteId: QuoteId, requestId: RequestId): RunView
+  cancel(runId: RunId): RunView
+  reconcile(runId: RunId): RunView
+  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): ScriptView
+  amend(step: Step, draft: BasisRef): ScriptView
+  handoff(id: ScriptId, episode: number | null): BasisRef
+}
+```
+
+| 方法 | 前置条件与返回 | 重复与费用 |
+|---|---|---|
+| `methods / method`、`list / read` | 可访问的作用域或 ID。摘要含标题、ID 和进度。详情含方法快照或作品修订、阶段、分集、所选步骤的检查点历史、当前运行、依据差异和可执行操作 | 只读、免费 |
+| `publish` | 校验方法结构及引用后发布不可变快照。编辑内置或已有方法产生新 ID，旧作品继续使用原快照 | 每次新建、免费 |
+| `create` | 同域方法、当前原文版本（text 或 script）、非空标题和从 1 连续编号的集目录。单集也建第 1 集。返回修订 1 的作品 | 每次新建、免费，响应丢失先查列表 |
+| `estimate` | 步骤就绪。解析实际输入和目标版本，返回报价 ID、请求摘要、费用上限和待发送的材料 | 相同输入同估算，不调用模型 |
+| `run` | 复核报价、审批、版本和位置，登记后启动单步，返回 PLY 运行 ID、状态和可用的 CHN 运行与 job ID | 同作品同请求 ID 同参先返回原记录，异参冲突。只有新运行可能计费 |
+| `cancel` | 转交 CHN 停止请求，返回当前状态。终态保留 | 幂等，无新增调用，已有用量仍计入 |
+| `reconcile` | 从 CHN 持久记录核对本作品运行与应用结果，返回已确认的状态或仍未确定的原因 | 幂等、免费，不派发任务 |
+| `decide` | 仅处理本作品当前待审候选。采纳后返回含新检查点的视图，拒绝保留先前采纳记录 | 同运行同决定返回已处理状态，反向决定冲突。免费 |
+| `amend` | 将该位置已绑定稿件的当前 DOC 版本确认为修订稿，核对依据仍有效，追加检查点 | 同一有效检查点不重复追加，免费 |
+| `handoff` | 取方法声明的最终交付步骤在指定集或全剧的有效采纳版本。缺稿或过期时列出阻塞位置 | 只读、免费，后续链另行审批 |
+
+### 3.1 方法与推进
+
+方法保存名称、语言、格式版本、有序阶段和交付位置。阶段含稳定 ID、标题、步骤序列和可选的 `episodic`。步骤含稳定 ID、标题、写作指令、输入选择 `context` 和产物范围（全剧或逐集）。M3 每次写作产出一份 `script`，提交人工检查点。标题和预设名称只用于展示。作者可增删、调序；发布时拒绝空序列、重复 ID、悬空引用、指向后续步骤的依赖和不存在的交付位置。
+
+- 全剧步骤的集号为 `null`。分集阶段用 `batchSize`（1–20）划出连续区间，末批截到总集数。首批从第 1 步开始，后续从 `resumeStep` 开始。此前的全剧准备步骤只执行一次，其后逐集写作。按集号、步骤顺序定位下一处尚未采纳的稿件。批次是进度单位，每次启动只授权一个位置。
+- `follows` 指向较早的分集阶段。该阶段第 N 集交付后，本阶段第 N 集即可开始。输入可选原文、前序全剧稿、同集前序稿和同阶段前 `continuity` 集的已采纳交付稿（0–5 集，首集为空）。按实际存在的集号取连续窗口，缺少必需采纳稿时显示等待项，禁止跳过空缺或用未审稿补齐。
+- 步骤按序开放，前一步采纳后才可继续。阶段默认等待前一阶段完成，配置 `follows` 时按同集就绪条件开放。阶段完成要求所有应执行位置都有有效检查点。每个位置首次采纳时绑定独立 DOC 文档，重写沿用该文档。允许显式重写已完成位置。重写期间保留原稿，拒绝候选不会推动进度。
+
+### 3.2 生成、采纳与追溯
+
+1. Host 从 DOC 读取指定版本，将方法指令、实际读取的版本列表、目标（新建标题或文档 ID 与 `expectedVersion`）、语言及作用域映射到 CHN 的 `screenplay` 请求。创建时的原文版本留作起点，每次估价显示并锁定所选原文的当前版本。已有稿存在未确认编辑时先处理编辑。调用 `chains.estimate`，审批只覆盖该快照和费用上限。
+2. 同作品至多一个活动运行。核对 `expectedRevision` 后持久化请求 ID、输入摘要和目标，使用稳定的幂等键调用 `chains.run`。由 `get / outcome` 对账。流式文本只作预览，只有成功且可应用的完整候选进入待审。PLY 不复制提示词包，也不另起模型重试。
+3. 采纳时再次核对输入、目标和活动运行。通过 `chains.apply` 一次性应用候选，由 CHN 调 DOC 的 `create / save` 写入正文和实际读取的上游 `basisRefs`。PLY 根据回执记录版本和父检查点，释放活动运行。拒绝不写 DOC。手改或恢复历史稿经 DOC 的 `save / restoreVersion` 追加版本，再用 `amend` 采纳，旧版本和旧依据保留。
+4. 读取时比较采纳版本与 DOC 当前版本。对每个检查点按记录的输入位置和版本追至阶段边界，再逐层检查上游。DOC 的 `staleness` 只判断当前版的直接依据，历史稿用 `read(id, { version })` 的元数据。按文档与版本去重，发现循环或缺失即阻止交接。新草稿、上游变版或采纳替换均标出受影响路径。重做从最早失效处开始，禁止静默改写旧稿依据。
+
+例如第 2 集剧本 v3 使用第 2 集大纲 v1 和第 1 集剧本 v2。作者把大纲改为 v2 后，第 2 集显示“大纲 v1 → v2”。若第 3 集承接了第 2 集，也显示过期；第 1 集仍能交接。重做第 2 集并采纳 v4 后，第 3 集仍需基于 v4 重做。
+
+## 4. 数据
+
+按[数据归属 §5.1 剧本工作台](../09-data-placement.md)存入 `$HUA_HOME/hua.db`。模块 `playbooks` 从迁移 1 起建 STRICT 表。公共字段为小写 UUIDv7 文本主键 `id` 和毫秒整数 `created_at, updated_at`。下表 ID、枚举、JSON、摘要和名称均为 TEXT，序号、版本、修订均为 INTEGER。JSON 校验格式版本、结构及引用。除标注可空项外均必填。
+
+| 表 | 业务字段与约束 | 云空间备份 |
+|---|---|---|
+| `script_methods` | `scope_kind, scope_id, name, definition_json, fingerprint`，按作用域、更新时间和 ID 索引。内置方法在选用时固化快照 | 是 |
+| `scripts` | `scope_kind, scope_id, title, method_id, source_document_id, source_version, episodes_json, revision`。方法外键，集目录保存集号与标题。按作用域、更新时间和 ID 索引 | 是 |
+| `script_checkpoints` | `script_id, stage_id, step_id, episode_no, seq, parent_id?, document_id, version, inputs_json, author`。作品和同位置父记录外键。全剧集号落库为 0。位置四元组加正序号唯一，最大序号为当前采纳稿。按文档 ID、版本索引 | 是 |
+| `script_runs` | `script_id, request_id, request_hash, position_json, inputs_json, target_json, state, chain_run_id?, checkpoint_id?, error_code?`。作品外键，作品与请求 ID 唯一，链运行 ID 非空时唯一。按作品建活动状态部分唯一索引 | 否 |
+
+检查点的 `inputs_json` 保存直接依据、来源位置及采纳序号，原文只记版本引用。备份表均加 `deleted_at`（可空毫秒）、`rev`（整数）、`origin_device_id`（文本），用 `huaDb.transaction` 内的 `writeSyncable` 同步写 `cloud_outbox`。业务修订与备份修订独立。活动运行的变化仅写本机表，作品修订随采纳事务递增。检查点、作品修订与运行回执同事务提交。备份恢复从方法、作品、检查点和 DOC 版本重建进度，不依赖本机运行 ID。
+
+DOC 独占稿件正文及全部版本，CHN 持有候选和用量，Session 保存工具调用、结果和模型可见材料。无新增媒体、独立稿件文件、钥匙串条目或云端业务表。Session 和外部模型调用都不纳入数据库事务。
+
+## 5. 事件
+
+| 事件 | 时机 | 载荷 | 消费者 |
+|---|---|---|---|
+| `hua/playbooks/changed` | 发布方法、创建作品、采纳或修订事务提交后 | `scope, methodId, scriptId?, revision?, position?` | 方法库、作品列表、工作台、事实摘要 |
+| `hua/playbooks/run` | 运行登记、状态转换落库后 | `scriptId, runId, position, state, chainRunId?, errorCode?` | 当前阶段、进度卡片 |
+| `hua/playbooks/checkpoint` | 新检查点提交后，每个成功决定一次 | `scriptId, revision, position, seq, documentId, version` | 依据提示、导演交接入口 |
+
+Host 监听 CHN 终态通知后按运行 ID 回查，重复通知不得重复推进。Controller 按作用域转发失效通知，不推正文。UI 先订阅再查询，重连、回到前台和 DOC 保存后重新读取。运行事件以回查为准，旧响应不能覆盖新选择。DOC 无需为 PLY 新增事件。事实只在有变化时经 `huaFacts` 记录并注入，领域通知不能直接拼入模型请求。
+
+## 6. 给模型的工具
+
+| 工具 | kind | sideEffect | 参数 | 返回 | 卡片 |
+|---|---|---|---|---|---|
+| `playbook_read` | instant | read | 方法或作品列表、ID、可选位置及分页 | 摘要、修订、可执行位置、阻塞依据 | 打开方法或定位到集 |
+| `playbook_publish` | instant | draft | 方法定义 | 新方法 ID、阶段摘要 | 方法预览 |
+| `playbook_create` | instant | draft | 标题、方法、原文版本、集目录 | 作品 ID、修订 | 打开工作台 |
+| `playbook_run` | job | spend | 作品、预期修订、位置、请求 ID | 运行与 job ID、状态 | 估价、审批、进度、取消 |
+| `playbook_cancel` | instant | draft | 运行 ID | 当前状态 | 停止结果 |
+| `playbook_reconcile` | instant | draft | 运行 ID | 核对结果和剩余疑点 | 查看回执 |
+| `playbook_decide` | instant | draft | 作品、预期修订、运行 ID、采纳或拒绝 | 决定、修订、采纳版本（如有） | 差异与检查点 |
+| `playbook_amend` | instant | draft | 位置、作品、预期修订、稿件版本 | 检查点与修订 | 查看改稿 |
+| `playbook_handoff` | instant | read | 作品、集号或全剧 | 确切的 DOC 版本或失效路径 | 打开交付稿 |
+
+B6 工具和面板调用同一服务。工具估价调用 `estimate`，经 `tools/pre-execute` 与 `huaPolicy` 绑定授权。面板展示同一报价并由用户确认。采纳、拒绝、确认改稿都需要作者明确指示，付费许可不代表采纳。Agent 经 DOC 工具读写正文，经 CHN 查询候选；工作台候选的应用统一从 PLY 发起，避免绕过检查点。
+
+模型默认只看当前步骤、集号、版本、短诊断和下一步动作，单次摘要目标 200 tokens 以内。按需分页读取长材料，固定描述不附动态作品列表。卡片从持久化的 `tool/result` 与 `presentationMeta` 还原当时状态。CHN 在调用前将实际指令、输入原文、承接稿与修复消息记录进绑定的 Session，记录失败即停止。回放不查询最新稿替换历史输入。
+
+## 7. 给人的 UI
+
+由[创作 UI](../engineering/B5-creation-ui.md) 的主面板切换入口打开作品列表、方法库或指定作品。工作台与画布可往返，右栏保留当前会话。
+
+```text
+剧本工作台  /  雨夜    方法：短篇分集    第 2 集 ▾    版本历史    交给导演
+┌─ 阶段与步骤 ──┬─ 稿件与候选对比 ───────────────┬─ 依据与审阅 ──────┐
+│ ✓ 全剧构思    │ 已采纳 v3     本次候选          │ 原文 v1           │
+│ ✓ 分集大纲    │ 场 1 车站     场 1 车站         │ 第 2 集大纲 v2    │
+│ ▸ 剧本 2/4 集 │ ……            ……                │ 承接第 1 集 v2    │
+│   1 初稿 ✓    │ 编辑稿件       查看差异          │ 查看用量          │
+│   2 润色 待审 │                                 │ 拒绝    采纳      │
+└───────────────┴─────────────────────────────────┴───────────────────┘
+```
+
+- 空列表引导选择内置方法、原文与集数。缺原文时进入 DOC 创建。方法编辑器可复制、增删或拖动阶段，设置步骤输入、交付位置、批次与承接范围，保存前定位无效引用。新快照用于新作品。
+- 左侧按阶段和集切换，标出等待、待审、过期与完成。中间通过 DOC 编辑入口保存和比较版本，未保存切换前提示保存或放弃。右侧逐项展示待发送材料、费用、审批和依据跳转。窄窗口把阶段与依据收进可键盘开关的抽屉，保留正文和主操作。
+- 加载时保留标题与骨架，禁止对旧位置提交。运行中显示批次、当前步骤和取消入口。待审时可比较后采纳或拒绝。冲突时并排显示本地编辑与最新版本，错误栏提供重新读取或定位上游入口。交给导演只传已采纳版本，过期时禁用并显示原因。
+
+## 8. 失败与恢复
+
+运行状态从 `queued → running → awaiting_checkpoint` 进入 `applying → adopted` 或 `rejected`。上述前三态及 `applying` 占用活动名额。确定失败、取消或中断分别记为 `failed / cancelled / interrupted`。结果不明记为 `unknown` 并继续占用名额，核对后才能解除。版次过期是读取时推导的状态，不抹去成功历史。
+
+`PlaybookError` 继承 `HarnessError`，下表代码统一加 `HUA_PLY_`。保留底层安全错误码与定位 ID，界面和工具不暴露路径、提示词、密钥或堆栈。
+
+| 错误码 | 处理与恢复 |
+|---|---|
+| `NOT_FOUND / INVALID_METHOD / INVALID_POSITION` | 越域与不存在统一返回未找到。定位无效阶段、步骤或集号，修订后重试 |
+| `MISSING_INPUT / STALE_INPUT` | 缺稿、上游更新或备份尚未恢复时，显示预期与当前版本。保留候选供查看和拒绝，重新估价后才能重做 |
+| `BUSY / REVISION_CONFLICT / REQUEST_CONFLICT` | 并发操作只允许一方提交。返回活动运行或最新修订，重读后决定。DOC 版本冲突保留编辑稿，不强制覆盖 |
+| `APPROVAL_REQUIRED / CHAIN_FAILED` | 缺价、拒批、预算不足不得派发。生成失败显示 CHN 原因和已用额度，人工重试使用新请求 ID 与新授权 |
+| `STORAGE_FAILED / OUTCOME_UNKNOWN` | 本地事务失败整体回滚。若外部请求或 DOC 写入可能成功，冻结该运行并提供核对入口，不重复派发或新建稿件 |
+
+关闭窗口不取消 Host job。取消与成功竞争以 CHN 首个持久终态为准，已成功候选可采纳或拒绝。应用前先原子占用 `applying`，此时拒绝取消或改稿。重启和“核对结果”共用 `reconcile`。按链运行 ID 查询结果，缺 ID 时以作用域和幂等键查持久记录。已完成的候选恢复待审，已应用的按唯一回执补记检查点。仅能确认未派发或 CHN 明确中断时记中断。无法证实执行或写入结果时保持未知，提供链记录、费用与 DOC 历史供核对。禁止通过再次调用付费方法探测状态。
+
+## 9. 性能预算
+
+验收目标为本地预热数据库、100 集、每集 5 步、每步 5 个历史检查点，连续测 100 次。首屏作品列表（20 条）和单集阶段摘要的 Host 读取 p95 分别不超过 50 ms、100 ms，采纳回执后的本地事务 p95 不超过 50 ms。列表不读正文，依据按位置批量查询并缓存本次遍历结果。模型耗时和 DOC 全文对比单独计时。
+
+## 10. 测试计划
+
+| 层次 | 验收场景 |
+|---|---|
+| 单元 | 迁移 mina 引擎用例，覆盖改名与重排、删掉被引用阶段、首批准备、末批不足、承接 0 和 5、同集等待、跨阶段过期传播与无关集不失效 |
+| 契约 | fake 和真实 provider 共跑 §3。覆盖作用域隔离、旧修订、同键并发、异参冲突、重复决定、无审批零调用、拒绝后不推进 |
+| 集成 | 临时库重放迁移，验证活动唯一性、事务回滚、墓碑及 outbox 范围。DOC 人工改稿与 CHN 同时应用只接受预期版本。恢复历史后追加采纳，旧检查点可查 |
+| 重启与取消 | 分别在派发前后、候选落库、DOC 提交后、检查点提交后终止 Host。检查付费次数、稿件数量、回执去重、未知结果冻结、断线重订和仅恢复备份后的交接 |
+| 快照 | 无密钥回放工具审批、候选、过期与错误卡片。改动数据库当前稿后仍能重建原模型输入。验证摘要预算、无敏感信息 |
+| 端到端与性能 | mock 模型从一句话建三集，UI 采纳首集、Agent 续写，按 §3 示例改第 2 集并重做，交接确切版本给分镜链。覆盖窄窗、键盘、取消、重开和 §9 数据规模 |
+
+## 11. 拆分与估时
+
+先合接口 PR，再接真实服务。每项包含对应测试和文档，估时单位为人日。
+
+| 子任务 | 交付与验收 | 估时 | 依赖 |
+|---|---|---|---|
+| PLY-1a | 定义、错误、事件、fake 与共用契约用例 | 1 | DOC 定义、CHN 单链定义 |
+| PLY-1b | 迁移 1、备份登记、作用域索引和唯一性测试 | 0.5 | PLY-1a、DB |
+| PLY-2a | 方法发布、快照校验、作品创建与查询 | 1 | PLY-1b、DOC provider |
+| PLY-2b | 移植阶段、步骤、批次、承接及引擎用例 | 1 | PLY-2a |
+| PLY-2c | 检查点读写、依据追溯、改稿与交接 | 1 | PLY-2b |
+| PLY-3a | 输入冻结、报价与审批、运行去重 | 1 | PLY-2c、CHN screenplay、B6 审批 |
+| PLY-3b | 候选确认、DOC 应用回执与冲突处理 | 1 | PLY-3a、CHN apply |
+| PLY-3c | 取消、重启对账及崩溃注入测试 | 1 | PLY-3b |
+| PLY-4a | Controller、订阅、重连与隔离验证 | 0.5 | PLY-1a、Remote |
+| PLY-4b | 读写工具、付费 job、卡片元数据和回放 | 1 | PLY-3c、B6 工具基础 |
+| PLY-5a | 主面板、作品列表、方法库与创建流程 | 0.5 | PLY-4a、UI-LAYOUT |
+| PLY-5b | 方法编辑、调序、引用校验与发布 | 1 | PLY-5a、PLY-2a |
+| PLY-5c | 分集导航、版本对比、编辑与过期路径 | 1 | PLY-5a、PLY-2c、DOC 编辑器 |
+| PLY-5d | 审批、进度、采纳、取消和交接入口 | 1 | PLY-5c、PLY-3c、CHN 候选查询 |
+| PLY-6 | 三集端到端、备份恢复和性能验收 | 1 | PLY-4b、PLY-5b、PLY-5d、CHN storyboard |
+
+## 12. 未决问题
+
+本规格提请 B0 审批 M3 的单步授权、逐稿确认和交接范围。CHN 的接口名按同期草案列出，尚未作为主线可用接口。PLY-1a 与 CHN 共同固定工作台候选的应用权限和回执，并补齐按作用域和幂等键只读查询运行的约定。PLY-3a 前用契约用例验证同一请求不会重复派发。方法市场和自动连续付费写作留待后续规划。
