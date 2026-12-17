@@ -109,7 +109,13 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
   })
   const attachJob = vi.fn(() => JobId('cat'))
   ctx.provide('genTasks', {
-    create, attachJob, list: () => [], get: (id: string) => create.mock.results.find(row => row.type === 'return' && row.value.id === id)?.value,
+    create, attachJob, list: () => [],
+    get(id: string) {
+      for (const row of create.mock.results) {
+        if (row.type === 'return' && row.value.id === id) return row.value
+      }
+      return undefined
+    },
     deliveryReceipts: () => ({ scan: () => ({ sessions: [], next: Infinity }) }),
   })
   await ctx.plugin(flows)
