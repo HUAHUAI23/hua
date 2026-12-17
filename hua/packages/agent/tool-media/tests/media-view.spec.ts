@@ -322,7 +322,7 @@ it.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
 it('returns no partial batch if decoding the second frame fails', async () => {
   const { ctx, home, invoke, save } = await setup()
   const { id: mediaId } = await importVideo(ctx, home)
-  const run = ctx.ffmpeg.run
+  const run = ctx.ffmpeg.run.bind(ctx.ffmpeg)
   vi.spyOn(ctx.ffmpeg, 'run').mockImplementationOnce(run).mockRejectedValueOnce(new Error('private decoder detail'))
   const result = await invoke({ mediaId, frameTimesMs: [0, 1000] })
   expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_DERIVE_FAILED' } } })
