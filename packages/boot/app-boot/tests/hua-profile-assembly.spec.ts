@@ -54,6 +54,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-agent-wake', '@hua/agent-wake'],
     ['hua-tool-generate', '@hua/tool-generate'],
     ['hua-tool-assets', '@hua/tool-assets'],
+    ['hua-flows', '@hua/flows'],
   ])
 
   const context = new Context()
