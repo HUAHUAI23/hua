@@ -334,11 +334,11 @@ Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media
 
 #### `hua/media/derived` — emit
 
-A thumbnail generation attempt finished and committed.
+A media derivation attempt finished and committed.
 
 ```ts cordis-catalog
 /**
- * A thumbnail generation attempt finished and committed.
+ * A media derivation attempt finished and committed.
  * @mode emit
  * @param event Media and derivative IDs with the committed result.
  */

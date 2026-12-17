@@ -31,6 +31,9 @@ const dict: Record<string, string> = {
   locatingConversation: 'Locating…',
   locateNotFound: 'Could not find the source message in the conversation.',
   locateSessionFailed: 'Could not open the source conversation.',
+  noModelSelected: 'No model selected', videoEmpty: 'No video output yet',
+  videoPromptEmpty: 'No prompt yet', videoFailed: 'Video generation failed',
+  videoPosterUnavailable: 'Poster preview unavailable',
 }
 const translate = (key: string): string => dict[key] ?? key
 
@@ -64,6 +67,32 @@ function addTextNode(doc: Y.Doc, id: string, createdBy: 'person' | 'agent' | 'pl
   const frame = new Y.Map<unknown>()
   doc.getMap('nodeFrames').set(id, frame)
   frame.set('position', { x, y: 0 })
+}
+
+function addVideoNode(
+  doc: Y.Doc,
+  id: string,
+  createdBy: 'person' | 'agent' | 'plan',
+  title: string,
+  prompt: string,
+  x: number,
+) {
+  const node = new Y.Map<unknown>()
+  doc.getMap('nodes').set(id, node)
+  node.set('id', id)
+  node.set('createdBy', createdBy)
+  const data = new Y.Map<unknown>()
+  node.set('data', data)
+  data.set('nodeType', 'video_generation')
+  data.set('title', title)
+  data.set('prompt', new Y.Text(prompt))
+  data.set('params', { duration: 5 })
+  data.set('mediaSlots', {})
+  data.set('mediaView', { versions: [] })
+  const frame = new Y.Map<unknown>()
+  doc.getMap('nodeFrames').set(id, frame)
+  frame.set('position', { x, y: 0 })
+  return data
 }
 
 function createFrameQueue() {
@@ -298,7 +327,7 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
 
     // Snapshot-loaded Agent node shows badge, but does NOT trigger transient highlight
-    const snapshotCard = view.container.querySelector('article[data-agent-origin="agent"]')
+    const snapshotCard = view.container.querySelector('[data-agent-origin="agent"]')
     expect(snapshotCard).not.toBeNull()
     expect(snapshotCard?.getAttribute('data-agent-highlighted')).toBeNull()
 
@@ -313,8 +342,8 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
       await Promise.resolve()
     })
 
-    const articlesAfterPerson = Array.from(view.container.querySelectorAll('article'))
-    const humanCard = articlesAfterPerson.find(el => el.textContent?.includes('Human Note'))
+    const nodesAfterPerson = Array.from(view.container.querySelectorAll('[data-node-id]'))
+    const humanCard = nodesAfterPerson.find(el => el.textContent?.includes('Human Note'))
     expect(humanCard).toBeDefined()
     expect(humanCard?.getAttribute('data-agent-origin')).toBeNull()
     expect(humanCard?.getAttribute('data-agent-highlighted')).toBeNull()
@@ -330,7 +359,7 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
       await Promise.resolve()
     })
 
-    const agentCard = Array.from(view.container.querySelectorAll('article')).find(el => el.textContent?.includes('Agent Scene'))
+    const agentCard = Array.from(view.container.querySelectorAll('[data-node-id]')).find(el => el.textContent?.includes('Agent Scene'))
     expect(agentCard).toBeDefined()
     expect(agentCard?.getAttribute('data-agent-origin')).toBe('agent')
     expect(agentCard?.getAttribute('data-agent-highlighted')).toBe('true')
@@ -370,7 +399,7 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    const plannedCard = Array.from(view.container.querySelectorAll('article')).find(el => el.textContent?.includes('Human Note (Planned)'))
+    const plannedCard = Array.from(view.container.querySelectorAll('[data-node-id]')).find(el => el.textContent?.includes('Human Note (Planned)'))
     expect(plannedCard?.getAttribute('data-agent-origin')).toBe('plan')
     expect(plannedCard?.getAttribute('data-agent-highlighted')).toBe('true')
 
@@ -382,7 +411,7 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    const editedCard = Array.from(view.container.querySelectorAll('article')).find(el => el.textContent?.includes('Human Note (Edited)'))
+    const editedCard = Array.from(view.container.querySelectorAll('[data-node-id]')).find(el => el.textContent?.includes('Human Note (Edited)'))
     expect(editedCard?.getAttribute('data-agent-highlighted')).toBeNull()
     expect(editedCard?.getAttribute('data-agent-origin')).toBe('plan')
   })
@@ -417,7 +446,7 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
 
-    const card = view.container.querySelector('article[data-agent-origin="agent"]')
+    const card = view.container.querySelector('[data-agent-origin="agent"]')
     expect(card).not.toBeNull()
     expect(card?.getAttribute('data-agent-highlighted')).toBeNull()
 
@@ -439,5 +468,100 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
       sessionId: 'sess-persisted',
       callId: 'call-persisted-5',
     })
+  })
+
+  it('shows attribution, highlight, and locate on a video_generation node modified by Agent alongside a text node without duplicate static badges', async () => {
+    stubFlowViewport()
+    vi.useFakeTimers()
+
+    const host = new Y.Doc()
+    const frames = createFrameQueue()
+    onTestFinished(() => { frames.close(); host.destroy() })
+
+    const canvasId = newCanvasId()
+    const textId = newNodeId()
+    const videoId = newNodeId()
+    addTextNode(host, textId, 'person', 'Script Beat', 'Opening dialogue', 0)
+    const videoData = addVideoNode(host, videoId, 'person', 'Harbor Shot', 'Wide dawn shot', 320)
+
+    const locateConversation = vi.fn(async () => ({ ok: true as const }))
+    const actions: Actions = {
+      changed: vi.fn(),
+      snapshot: async () => ({ ok: true as const, value: { seq: 1, update: Y.encodeStateAsUpdate(host) } }),
+      follow: frames.stream(),
+      edit: vi.fn(async () => ({ ok: true as const, value: 2 })),
+      onReset: () => () => {},
+      locateConversation,
+    }
+
+    const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+    const textShell = view.container.querySelector(`[data-node-id="${textId}"]`)
+    const videoShell = view.container.querySelector(`[data-node-id="${videoId}"]`)
+    expect(textShell?.getAttribute('data-node-type')).toBe('text')
+    expect(videoShell?.getAttribute('data-node-type')).toBe('video_generation')
+    expect(textShell?.getAttribute('data-agent-origin')).toBeNull()
+    expect(videoShell?.getAttribute('data-agent-origin')).toBeNull()
+
+    // Agent modifies the video_generation node
+    const v1 = Y.encodeStateVector(host)
+    const promptText = videoData.get('prompt') as Y.Text
+    promptText.delete(0, promptText.length)
+    promptText.insert(0, 'Slow crane shot over misty harbor at sunrise')
+    videoData.set('title', 'Harbor Shot (Agent Cut)')
+    host.getMap<unknown>('nodeAttributions').set(videoId, {
+      author: 'agent',
+      action: 'modified',
+      seq: 2,
+      sessionId: 'sess-video-1',
+      callId: 'call-video-7',
+    })
+    const agentUpdate = Buffer.from(Y.encodeStateAsUpdate(host, v1)).toString('base64')
+    await act(async () => {
+      frames.push({
+        seq: 2,
+        update: agentUpdate,
+        origin: { author: 'agent', sessionId: 'sess-video-1', callId: 'call-video-7' },
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const updatedVideoShell = view.container.querySelector(`[data-node-id="${videoId}"]`)
+    const updatedTextShell = view.container.querySelector(`[data-node-id="${textId}"]`)
+    expect(updatedVideoShell?.getAttribute('data-agent-origin')).toBe('agent')
+    expect(updatedVideoShell?.getAttribute('data-agent-highlighted')).toBe('true')
+    expect(updatedVideoShell?.textContent).toContain('Harbor Shot (Agent Cut)')
+    expect(updatedVideoShell?.textContent).toContain('Slow crane shot over misty harbor at sunrise')
+    expect(updatedTextShell?.getAttribute('data-agent-origin')).toBeNull()
+    expect(updatedTextShell?.getAttribute('data-agent-highlighted')).toBeNull()
+    // Ensure RegisteredNodeView's interactive badge does not duplicate VideoGenerationCard's static badge
+    expect(updatedVideoShell?.querySelector('[data-testid="video-agent-badge"]')).toBeNull()
+
+    const badgeButton = updatedVideoShell!.querySelector('button')!
+    fireEvent.mouseEnter(badgeButton.parentElement!)
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip.textContent).toContain('Modified by Agent')
+    expect(tooltip.textContent).toContain('sess-video-1')
+    expect(tooltip.textContent).toContain('call-video-7')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+      await Promise.resolve()
+    })
+    expect(locateConversation).toHaveBeenCalledExactlyOnceWith({
+      canvasId,
+      nodeId: videoId,
+      author: 'agent',
+      sessionId: 'sess-video-1',
+      callId: 'call-video-7',
+    })
+
+    await act(async () => {
+      vi.advanceTimersByTime(AGENT_HIGHLIGHT_DURATION_MS)
+    })
+    expect(updatedVideoShell?.getAttribute('data-agent-highlighted')).toBeNull()
+    expect(updatedVideoShell?.getAttribute('data-agent-origin')).toBe('agent')
   })
 })

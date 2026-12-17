@@ -1,3 +1,4 @@
+import type { CanvasOp } from '@hua/canvas'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newCanvasId, newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
@@ -276,6 +277,24 @@ describe('@hua/canvas-yjs', () => {
     expect(createProvider(database, providers).read(id)).toEqual(snapshot)
   })
 
+  it('reads pre-M2 data after upgrade and rejects an older reader before opening rooms', () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const old = CANVAS_MIGRATIONS.slice(0, 4)
+    const release = database.database.registerMigrations('canvas', old)
+    const provider = createProvider(database, providers)
+    const { id } = provider.create({ title: 'M1' })
+    const node = createTextNodeProjection()
+    provider.transact(id, origin, [{ kind: 'write_node', node }])
+    provider.compact(id)
+    provider.dispose()
+    release()
+    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)()
+    expect(createProvider(database, providers).read(id).nodes).toEqual([node])
+    expect(() => database.database.registerMigrations('canvas', old))
+      .toThrow(expect.objectContaining({ code: 'HUA_DB_MODULE_TOO_NEW' }))
+  })
+
   it('indexes existing v3 Agent origins once and retains their status after compaction', () => {
     const database = openTestDatabase()
     databases.push(database)
@@ -365,6 +384,99 @@ describe('@hua/canvas-yjs', () => {
       { op: 'add_node', node, tempId: 'same' },
     ], origin)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_OP_INVALID' }))
     expect(service.read(id).seq).toBe(2)
+  })
+
+  function mediaCanvas() {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    const { id } = provider.create({ title: 'Shots' })
+    const run = (...ops: CanvasOp[]) => context.canvas.apply(id, ops, origin)
+    const { created } = run(
+      { op: 'add_node', tempId: 'image', node: { nodeType: 'image_generation', title: 'Image' } },
+      { op: 'add_node', tempId: 'a', node: { nodeType: 'video_generation', title: 'A' } },
+      { op: 'add_node', tempId: 'b', node: { nodeType: 'video_generation', title: 'B' } },
+    )
+    if (!created.a || !created.b || !created.image) throw new Error('Missing media nodes')
+    return { id, provider, database, run, read: () => context.canvas.read(id), a: created.a, b: created.b, image: created.image }
+  }
+
+  it('persists a flow inside a visual group and restores membership on ungroup', () => {
+    const { run, read, a, b, image, provider, database, id } = mediaCanvas()
+    const frame = read().nodes.find(node => node.id === a)!.frame
+    run({ op: 'group', kind: 'node_group', nodeIds: [a, b, image] })
+    const outer = read().nodes.find(node => node.data.nodeType === 'node_group')!.id
+    run({ op: 'group', kind: 'flow_group', nodeIds: [a, b] })
+    const flow = read().nodes.find(node => node.data.nodeType === 'flow_group')!
+    expect(flow.frame.parentId).toBe(outer)
+    expect(read().nodes.find(node => node.id === a)?.frame).toEqual({ ...frame, parentId: flow.id })
+    run({ op: 'ungroup', groupId: flow.id })
+    expect(read().nodes.find(node => node.id === a)?.frame.parentId).toBe(outer)
+    run({ op: 'ungroup', groupId: outer })
+    expect(read().nodes.map(node => node.frame.parentId)).toEqual([undefined, undefined, undefined])
+    run({ op: 'group', kind: 'flow_group', nodeIds: [a, b] })
+    const snapshot = read()
+    provider.compact(id)
+    provider.dispose()
+    expect(createProvider(database, providers).read(id)).toEqual(snapshot)
+  })
+
+  it('rejects empty, repeated, missing, mixed-parent and nested flow members atomically', () => {
+    const { run, read, a, b, image } = mediaCanvas()
+    run({ op: 'group', kind: 'flow_group', nodeIds: [a, b] })
+    const before = read()
+    const group = before.nodes.find(node => node.data.nodeType === 'flow_group')!
+    for (const nodeIds of [[], [image, image], [newNodeId()], [a, image], [group.id], [a, b]]) {
+      expect(() => run(
+        { op: 'update_node', nodeId: a, patch: { nodeType: 'video_generation', prompt: 'discard' } },
+        { op: 'group', kind: 'flow_group', nodeIds },
+      )).toThrow()
+    }
+    expect(() => run({ op: 'ungroup', groupId: image })).toThrow()
+    expect(() => run({ op: 'move', frames: { [image]: { position: { x: 1, y: 2 }, parentId: a } } })).toThrow()
+    expect(read()).toEqual(before)
+  })
+
+  it('keeps references out of the DAG and binds media items through disconnect and source deletion', () => {
+    const { run, read, a, b, image, id, database } = mediaCanvas()
+    const edge = { kind: 'media', source: image, target: a, targetSlot: 'firstFrame' } as const
+    run(
+      { op: 'update_node', nodeId: a, patch: { nodeType: 'video_generation', prompt: 'Pan' } },
+      { op: 'connect', edge },
+      { op: 'connect', edge: { kind: 'continuation', source: a, target: b } },
+      { op: 'connect', edge: { kind: 'reference', source: b, target: image } },
+    )
+    const snapshot = read()
+    const media = snapshot.edges.find(item => item.kind === 'media')!
+    expect(snapshot.nodes.find(node => node.id === a)?.data).toMatchObject({
+      prompt: 'Pan', mediaSlots: { firstFrame: [{ id: media.targetSlotItemId, source: { type: 'node_output', nodeId: image } }] },
+    })
+    expect(createProvider(database, providers).read(id)).toEqual(snapshot)
+    run({ op: 'disconnect', edgeId: media.id })
+    expect(read().nodes.find(node => node.id === a)?.data).toHaveProperty('mediaSlots', {})
+    run({ op: 'connect', edge }, { op: 'remove_node', nodeId: image })
+    expect(read().edges).toMatchObject([{ kind: 'continuation' }])
+    expect(read().nodes.find(node => node.id === a)?.data).toHaveProperty('mediaSlots', {})
+  })
+
+  it('rejects invalid endpoints, cycles, first-frame conflicts and missing slot bindings', () => {
+    const { run, read, a, b, image } = mediaCanvas()
+    run({ op: 'connect', edge: { kind: 'continuation', source: a, target: b } })
+    const before = read()
+    const invalid: CanvasOp[] = [
+      { op: 'connect', edge: { kind: 'continuation', source: b, target: a } },
+      { op: 'connect', edge: { kind: 'continuation', source: image, target: a } },
+      { op: 'connect', edge: { kind: 'media', source: image, target: b, targetSlot: 'firstFrame' } },
+      { op: 'connect', edge: { kind: 'media', source: b, target: a, targetSlot: 'referenceVideos' } },
+      { op: 'connect', edge: { kind: 'media', source: b, target: image, targetSlot: 'inputImages' } },
+      { op: 'update_node', nodeId: a, patch: { nodeType: 'video_generation', mediaSlots: {
+        firstFrame: [{ id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: image } }],
+      } } },
+    ]
+    for (const op of invalid) expect(() => run(op)).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_GRAPH_INVALID' }))
+    expect(read()).toEqual(before)
   })
 
   it('rejects an invalid CanvasOp batch before persisting any valid prefix', () => {

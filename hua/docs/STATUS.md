@@ -105,6 +105,10 @@
 - **22:13 巡检**：#224 GEN-GOOGLEa 已合并；#221、#236 已获批准待 ci 合并。答复 #200（PR 只对自身改动负责，未改动代码的失败另开 main 修复）。dispatch.sh 运行 #134、#138 修复、#150、#200 审查等。遗留 PR 最后两项 #109（rebase）与 #219（修复）派到 E4/codex 一次处理。
 - **22:45 巡检**：**#236 MAIN-RED-3 已合并**，main 全量检查重跑中；另合并 #230 PLT-ATTACHa、#237 TOOL-GENc。#156 TSK-3c 槽位错配：授权 E5 新分支重新提交；开 #249 DISPATCH-FIX-1 修派活脚本的槽位选择（运行中）。遗留 PR：#219 修复完成后派 agy 复审；#109 rebase 后派 aiproxy 复审（ci-build 失败，复审会话核对）。ready 队列 55。
 - **23:13 巡检**：Actions 运行器排队严重（28 个排队），B0 取消了 11 个排队中的 PR 桌面打包运行（非必检），根因由 #254 CI-QUEUE 修复（B0 已批准方向，E7 /changes 为 lint 问题，修复中）。#219 UI-CARDS-1b、#221 TSK-2b 已获批准，等 ci 运行器后合并。#109 FCT-1 待 E4 空出后补 tsconfig 路径（B0 已重新批准方向）。#150 解除派活脚本的阻塞状态（重新 ready）。
+- **23:45 巡检**：合并 #219 UI-CARDS-1b、#243 GEN-GOOGLEb、#244 PLT-CREDc。派活脚本误判「修复尚未推送」「无可审查 PR」（#134、#150、#165），B0 手动转审查，问题并入 #249 DISPATCH-FIX-1。派活提示词新增「不在本机跑全仓检查」（共享机内存不足）。Actions 排队已回落到 3。遗留 PR：#221 与 main 冲突，派 E3/aiproxy 变基；#109 待 E4 空出补 tsconfig 路径；#254 CI-QUEUE 修复后 B0 再批准。
+- **12-17 00:15 巡检**：合并 #254 CI-QUEUE、#241 FLW-1b、FREECHAT-1b，Actions 排队回落到 4。main 再次变红：#219 与 #241 合并后语义冲突（ui-cards 未覆盖 M2 新节点），开 #260 MAIN-RED-4；为防复发开 #262 DISPATCH-FIX-2（合并前要求 PR 基于最新 main 通过 ci）。DOC-1b #190 裁定 basis 过期只查直接依据。遗留 PR：#109 补路径并变基（E4/codex）、#221 再次变基（E3/aiproxy）。ready 48。
+- **00:45 巡检**：#260 MAIN-RED-4 的 PR #263 已开、ci 成功，B0 手动派 agy 审查以尽快恢复 main。#109、#221、#238 均已批准或待复审，ci 失败全部来自 main，等 #263 合并后变基。#139 PLT-ATTACHb 裁定：统一 mediaStore 引用，音频直传另开 #264（triage，待产品负责人定优先级）。dispatch.sh 正常。
+- **01:15 巡检**：**#263 MAIN-RED-4 已合并**，main 全量检查重跑中；#238 TOOL-GENb 已合并。遗留 PR #109、#221 再次与 main 冲突，派 E4/codex、E3/aiproxy 变基，推送后自动派复审（#109→agy、#221→codex）。
 - **进度**：M0 完成（12-16 LOOP-0 验收通过）；M1 约 53%；整体约 18%（目标 12-16，12-14 上午恢复仍来得及），M1 约 35%。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）

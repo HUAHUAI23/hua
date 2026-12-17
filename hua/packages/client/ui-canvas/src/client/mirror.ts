@@ -2,7 +2,8 @@ import * as Y from 'yjs'
 import type { Edge, Node } from '@xyflow/react'
 import type { CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasDelta } from '@hua/canvas-yjs/types'
-import { CanvasNodeSchema, CanvasEdgeSchema } from '@hua/contracts'
+import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasNode } from '@hua/contracts'
+import type { NodeId } from '@hua/ids'
 
 /** Latest Agent or Plan attribution tracked for a canvas node. */
 export interface AgentAttribution {
@@ -14,17 +15,21 @@ export interface AgentAttribution {
   readonly planRunId?: string
 }
 
-/** Card node data projected from the confirmed Yjs mirror. */
+/** Minimal immutable payload kept on the React Flow node shell; full data is subscribed by node ID. */
 export interface CardData extends Record<string, unknown> {
-  readonly title: string
-  readonly text: string
+  nodeId: NodeId
+  nodeType: CanvasNode['data']['nodeType']
+  title: string
+  text?: string
   readonly createdBy?: 'person' | 'agent' | 'plan'
   readonly attribution?: AgentAttribution
   readonly highlighted?: boolean
 }
 
-export type Card = Node<CardData, 'card'>
+/** React Flow node projection maintained by the canvas mirror. */
+export type Card = Node<CardData, string>
 
+/** Immutable snapshot of React Flow nodes and edges derived from the Y.Doc mirror. */
 export interface Graph {
   nodes: Card[]
   edges: Edge[]
@@ -58,7 +63,18 @@ function parseStoredAttribution(value: unknown): AgentAttribution | undefined {
   return { author, action, seq, planRunId }
 }
 
-/** Cache immutable React Flow projections, replacing only changed cards. */
+/** Default card size resolver for node types without an explicit frame.size. */
+export type DefaultNodeSizeResolver = (nodeType: string) => { w: number; h: number } | undefined
+
+const FALLBACK_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
+  text: { w: 280, h: 132 },
+  video_generation: { w: 300, h: 268 },
+  image_generation: { w: 280, h: 240 },
+}
+
+const DEFAULT_FALLBACK_SIZE = { w: 280, h: 160 }
+
+/** Cache immutable React Flow projections and notify per-node Y.Map subscribers on changes. */
 export class Mirror {
   readonly #doc = new Y.Doc()
   readonly #nodes = this.#doc.getMap<Y.Map<unknown>>('nodes')
@@ -68,10 +84,14 @@ export class Mirror {
   readonly #dirty = new Set<string>()
   readonly #cards = new Map<string, Card>()
   readonly #attributions = new Map<string, AgentAttribution>()
+  readonly #snapshots = new Map<string, CanvasNode>()
+  readonly #nodeListeners = new Map<string, Set<() => void>>()
+  readonly #resolveDefaultSize: DefaultNodeSizeResolver | undefined
   #attributionMapSeen = false
   #seq = -1
 
-  constructor() {
+  constructor(resolveDefaultSize?: DefaultNodeSizeResolver) {
+    this.#resolveDefaultSize = resolveDefaultSize
     const collect = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
       for (const event of events) {
         const key = event.path[0]
@@ -91,8 +111,34 @@ export class Mirror {
     })
   }
 
-  get seq() { return this.#seq }
+  get seq(): number { return this.#seq }
+
+  /** Encode the mirror's Yjs state vector as base64 for differential snapshots. */
   vector(): string { return btoa(Array.from(Y.encodeStateVector(this.#doc), n => String.fromCharCode(n)).join('')) }
+
+  /** Read the latest confirmed CanvasNode snapshot for a single node ID. */
+  getNode(id: string): CanvasNode | undefined {
+    return this.#snapshots.get(id)
+  }
+
+  /** Read the latest Agent or Plan attribution for a single node ID. */
+  getAttribution(id: string): AgentAttribution | undefined {
+    return this.#attributions.get(id)
+  }
+
+  /** Subscribe to Y.Map updates for a single node ID without firing on unrelated nodes. */
+  subscribeNode(id: string, listener: () => void): () => void {
+    let listeners = this.#nodeListeners.get(id)
+    if (!listeners) {
+      listeners = new Set()
+      this.#nodeListeners.set(id, listeners)
+    }
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.#nodeListeners.delete(id)
+    }
+  }
 
   /** Only confirmed Host data enters this document. */
   receive(delta: CanvasDelta, snapshot = false): Graph {
@@ -102,35 +148,53 @@ export class Mirror {
     const origin = delta.origin
     const changedNodeIds: string[] = []
     const highlightedNodeIds: string[] = []
+    const changedIds = new Set<string>()
     for (const id of this.#dirty) {
       const node = this.#nodes.get(id)
       if (!node) {
         this.#cards.delete(id)
         this.#attributions.delete(id)
+        this.#snapshots.delete(id)
+        changedIds.add(id)
         continue
       }
       const existed = this.#cards.has(id)
       changedNodeIds.push(id)
       const parsed = CanvasNodeSchema.parse({ ...node.toJSON(), frame: this.#frames.get(id)?.toJSON() })
       const { frame, data } = parsed
-      if (id !== parsed.id || data.nodeType !== 'text') throw new Error('Unsupported canvas node')
+      if (id !== parsed.id) throw new Error('Mismatched canvas node id')
+      this.#snapshots.set(id, parsed)
+      changedIds.add(id)
       const attribution = this.#resolveAttribution(id, existed, parsed.createdBy, delta.seq, origin)
       if (!snapshot && (origin?.author === 'agent' || origin?.author === 'plan') && attribution?.seq === delta.seq) {
         highlightedNodeIds.push(id)
       }
+      const fallback = this.#resolveDefaultSize?.(data.nodeType) ?? FALLBACK_SIZES[data.nodeType] ?? DEFAULT_FALLBACK_SIZE
+      const cardData: CardData = {
+        nodeId: parsed.id,
+        nodeType: data.nodeType,
+        title: data.title,
+        ...(data.nodeType === 'text' ? { text: data.text } : {}),
+        createdBy: parsed.createdBy,
+        ...(attribution ? { attribution } : {}),
+      }
       this.#cards.set(id, {
-        id, type: 'card', position: frame.position, width: frame.size?.width ?? 280, height: frame.size?.height ?? 132,
-        data: {
-          title: data.title,
-          text: data.text,
-          createdBy: parsed.createdBy,
-          ...(attribution ? { attribution } : {}),
-        },
+        id,
+        type: data.nodeType,
+        position: frame.position,
+        width: frame.size?.width ?? fallback.w,
+        height: frame.size?.height ?? fallback.h,
+        data: cardData,
       })
     }
     const edges = Array.from(this.#edges.values(), value => CanvasEdgeSchema.parse(value.toJSON()))
     this.#dirty.clear()
     this.#seq = delta.seq
+    for (const id of changedIds) {
+      const listeners = this.#nodeListeners.get(id)
+      if (!listeners) continue
+      for (const listener of listeners) listener()
+    }
     return {
       nodes: Array.from(this.#cards.values()),
       edges,
@@ -193,5 +257,12 @@ export class Mirror {
     return undefined
   }
 
-  dispose(): void { this.#doc.destroy() }
+  /** Release the Y.Doc mirror and all per-node subscriptions. */
+  dispose(): void {
+    this.#nodeListeners.clear()
+    this.#snapshots.clear()
+    this.#attributions.clear()
+    this.#cards.clear()
+    this.#doc.destroy()
+  }
 }

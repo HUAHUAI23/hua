@@ -1,0 +1,223 @@
+import { cp } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
+import { TaskOriginSchema } from '@hua/contracts'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import * as tasks from '@hua/gen-tasks'
+import { createTestEnvironment, type TestEnvironment } from '@hua/test-support'
+import { expect, it, vi } from 'vitest'
+import { createSessionTestController } from '../../../../../packages/api/session-controller/tests/test-remote.ts'
+import { MockAdapter, textResponse } from '../../../../../packages/core/agent-loop/tests/mock-adapter.ts'
+import { binding, model, origin, reopen, validate } from '../../../generation/gen-tasks/tests/fixture.ts'
+import * as wake from '../src/index.ts'
+import { session, settle } from './fixture.ts'
+
+async function withHost(env: TestEnvironment, run: (ctx: Context, adapter: MockAdapter) => Promise<void>) {
+  const ctx = new Context()
+  const db = reopen(env.databasePath, env.home)
+  try {
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(JsonlPersistence, { root: join(env.home, 'sessions'), compression: 'none' })
+    await mountAgentLoopTestHarness(ctx)
+    const adapter = new MockAdapter([textResponse('收到'), textResponse('收到')])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    await ctx.plugin(TypertRegistry)
+    await createSessionTestController(ctx, {
+      cwd: env.home, defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }),
+    })
+    ctx.provide('huaDb', db)
+    ctx.provide('mediaStore', { registerOwnerKind: () => () => {} })
+    ctx.provide('connections', { select: () => binding })
+    await ctx.plugin(LocalJobRegistry)
+    await ctx.plugin(ToolJobs)
+    // 让先绑定 Job 的任务停在提交前，直到测试取消任务。
+    ctx.provide('generationRouteResolver', {
+      resolve: (_connection: object, _id: string, _token: string, signal: AbortSignal) =>
+        new Promise<never>((_, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+          }, { once: true })
+        }),
+    })
+    ctx.provide('generation', { validate, estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }) })
+    await ctx.plugin(tasks)
+    await run(ctx, adapter)
+  } finally {
+    await ctx.fiber.dispose()
+    db.close()
+  }
+}
+
+async function waitForIdle(ctx: Context, adapter: MockAdapter) {
+  await vi.waitFor(() => {
+    expect(adapter.requests).toHaveLength(1)
+    expect(ctx.agents.get(session)?.status).toBe('idle')
+  }, { timeout: 10_000 })
+}
+
+it('restores an offline session, deduplicates queued notices and reconciles unconfirmed writes across restarts', async () => {
+  const env = await createTestEnvironment()
+  env.database.close()
+  try {
+    await withHost(env, async (ctx, adapter) => {
+      const handle = await ctx.agents.create({
+        sessionId: session, meta: { cwd: env.home }, agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        // 模拟由更新版本的插件写入、当前读取方未声明的来源。
+        handle.agent.followup(createUserMessage({
+          source: JSON.parse('{"kind":"future-source"}'), content: [{ type: 'text', text: '开始生成' }],
+        }))
+        await waitForIdle(ctx, adapter)
+        const queued = settle(ctx.huaDb, 'failed')
+        handle.agent.inject(createUserMessage({
+          source: { kind: 'hua-task-notice', notices: [queued] },
+          content: [{ type: 'text', text: '生成失败。' }],
+        }))
+        expect(await ctx.sessions.flush(handle.agent.session)).toBe(true)
+        // 正常关闭 Agent 会取消未消费消息。保存崩溃时已刷盘、尚未取消的日志。
+        await cp(join(env.home, 'sessions'), join(env.home, 'crash'), { recursive: true })
+        ctx.huaDb.transaction(db => db.run("UPDATE gen_task_deliveries SET state='delivering',lease_until=0,lease_owner='old'"))
+        // 同一任务重试后的版本未进入日志，不能被旧版本的入队记录去重。
+        ctx.huaDb.transaction(db => {
+          db.run("UPDATE gen_tasks SET status='unknown',status_version=5,attempt=2 WHERE id=?", [queued.taskId])
+          db.run("INSERT INTO gen_task_deliveries(task_id,status_version,session_id,state) VALUES(?,5,?,'unknown')",
+            [queued.taskId, session])
+        })
+        settle(ctx.huaDb, 'cancelled')
+      } finally {
+        await handle.dispose()
+      }
+    })
+
+    await cp(join(env.home, 'crash'), join(env.home, 'sessions'), { recursive: true })
+    await withHost(env, async (ctx, adapter) => {
+      const flush = ctx.sessions.flush.bind(ctx.sessions)
+      vi.spyOn(ctx.sessions, 'flush').mockImplementation(async current => {
+        await flush(current)
+        return false
+      })
+      await ctx.plugin(wake)
+      await waitForIdle(ctx, adapter)
+      await vi.waitFor(() => {
+        expect(ctx.huaDb.read(db => db.get("SELECT count(*) AS n FROM gen_task_deliveries WHERE state='unknown'")?.n)).toBe(3)
+      })
+      const messages = adapter.requests[0]!.messages
+      expect(messages.some(message => String(message.source?.kind) === 'future-source')).toBe(true)
+      const sources = messages.flatMap(message => message.source?.kind === 'hua-task-notice' ? [message.source] : [])
+      expect(sources.map(source => source.notices.length).sort()).toEqual([1, 2])
+    })
+
+    await withHost(env, async (ctx, adapter) => {
+      await ctx.plugin(wake)
+      await vi.waitFor(() => {
+        expect(ctx.huaDb.read(db => db.get("SELECT count(*) AS n FROM gen_task_deliveries WHERE state='delivered'")?.n)).toBe(3)
+      }, { timeout: 10_000 })
+      const events = await ctx.agents.get(session)!.session.readEvents()
+      const notices = events.flatMap(event => event.type === 'agent/inbox/spliced'
+        ? event.data.inserted.flatMap(message => message.source.kind === 'hua-task-notice' ? message.source.notices : [])
+        : [])
+      expect(notices).toHaveLength(3)
+      expect(new Set(notices.map(notice => notice.taskId)).size).toBe(2)
+      expect(notices.map(notice => notice.statusVersion).sort()).toEqual([2, 2, 5])
+      expect(adapter.requests).toHaveLength(0)
+    })
+  } finally {
+    await env.cleanup()
+  }
+}, 45_000)
+
+it.each(['next-step', 'next-turn', 'removed'] as const)('recovers a lone %s notice without replaying cancelled input', async target => {
+  const env = await createTestEnvironment()
+  env.database.close()
+  try {
+    await withHost(env, async ctx => {
+      const handle = await ctx.agents.create({
+        sessionId: session, meta: { cwd: env.home }, agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        const notice = settle(ctx.huaDb, 'failed')
+        const message = createUserMessage({
+          source: { kind: 'hua-task-notice', notices: [notice] },
+          content: [{ type: 'text', text: '生成失败。' }],
+        })
+        if (target === 'next-turn') handle.agent.inbox.append(target, message)
+        else handle.agent.inject(message)
+        if (target === 'removed') handle.agent.inbox.remove(message.id)
+        expect(await ctx.sessions.flush(handle.agent.session)).toBe(true)
+        await cp(join(env.home, 'sessions'), join(env.home, 'crash'), { recursive: true })
+        ctx.huaDb.transaction(db => db.run("UPDATE gen_task_deliveries SET state='delivering',lease_until=0,lease_owner='old'"))
+      } finally {
+        await handle.dispose()
+      }
+    })
+
+    await cp(join(env.home, 'crash'), join(env.home, 'sessions'), { recursive: true })
+    await withHost(env, async (ctx, adapter) => {
+      await ctx.plugin(wake)
+      await vi.waitFor(() => {
+        expect(ctx.huaDb.read(db => db.get('SELECT state FROM gen_task_deliveries')?.state)).toBe('delivered')
+      }, { timeout: 10_000 })
+      const agent = ctx.agents.get(session)!
+      await agent.whenIdle()
+      const count = target === 'removed' ? 0 : 1
+      expect(adapter.requests).toHaveLength(count)
+      expect(adapter.requests.flatMap(request => request.messages.filter(message => message.source?.kind === 'hua-task-notice')))
+        .toHaveLength(count)
+      expect(agent.inbox.nextStep).toHaveLength(0)
+      expect(agent.inbox.nextTurn).toHaveLength(0)
+    })
+  } finally {
+    await env.cleanup()
+  }
+}, 30_000)
+
+it.each(['before', 'after'])('delivers one settlement for a job attached %s plugin startup and keeps ordinary notices', async timing => {
+  const env = await createTestEnvironment()
+  env.database.close()
+  try {
+    await withHost(env, async (ctx, adapter) => {
+      if (timing === 'after') await ctx.plugin(wake)
+      const handle = await ctx.agents.create({
+        sessionId: session, meta: { cwd: env.home }, agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        const { id } = ctx.genTasks.create({
+          draft: { model }, source: 'byok', idempotencyKey: 'online',
+          origin: TaskOriginSchema.parse({ ...origin, initiator: { author: 'agent', sessionId: session, callId: 'call' } }),
+        })
+        const job = ctx.genTasks.attachJob(id, session)
+        if (timing === 'before') await ctx.plugin(wake)
+        await ctx.genTasks.cancel(id)
+        await vi.waitFor(() => {
+          expect(ctx.jobs.get(job, session).status).toBe('killed')
+          expect(ctx.huaDb.read(db => db.get('SELECT state FROM gen_task_deliveries')?.state)).toBe('delivered')
+        })
+        await handle.agent.whenIdle()
+        expect(adapter.requests).toHaveLength(1)
+        const sources = async () => (await handle.agent.session.readEvents())
+          .flatMap(event => event.type === 'user/message' ? [event.data.source] : [])
+          .filter(source => source.kind === 'hua-task-notice' || source.kind === 'tool-jobs')
+        expect(await sources()).toEqual([{ kind: 'hua-task-notice', notices: [{ taskId: id, statusVersion: timing === 'before' ? 3 : 2 }] }])
+
+        const ordinary = ctx.jobs.start({
+          kind: 'bash', owner: session, label: 'ordinary',
+          run: () => ({ done: Promise.resolve({ status: 'completed' }), cancel: () => {} }),
+        })
+        await vi.waitFor(() => { expect(ctx.jobs.get(ordinary, session).status).toBe('completed') })
+        await handle.agent.whenIdle()
+        expect(adapter.requests).toHaveLength(2)
+        expect((await sources()).map(source => source.kind)).toEqual(['hua-task-notice', 'tool-jobs'])
+      } finally {
+        await handle.dispose()
+      }
+    })
+  } finally {
+    await env.cleanup()
+  }
+}, 30_000)

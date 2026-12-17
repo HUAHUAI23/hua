@@ -27,6 +27,10 @@ const output = {
           image_generation: { type: 'integer', required: true },
           text: { type: 'integer', required: true },
           local_upload: { type: 'integer', required: true },
+          video_generation: { type: 'integer' },
+          document_ref: { type: 'integer' },
+          flow_group: { type: 'integer' },
+          node_group: { type: 'integer' },
         },
         additionalProperties: false,
       },
@@ -161,9 +165,10 @@ function parseLimit(value: number | undefined): number {
   return value
 }
 
-function countNodeTypes(nodes: readonly CanvasNode[]): { image_generation: number; text: number; local_upload: number } {
-  const counts = { image_generation: 0, text: 0, local_upload: 0 }
-  for (const node of nodes) counts[node.data.nodeType]++
+function countNodeTypes(nodes: readonly CanvasNode[]): CanvasReadResult['typeCounts'] {
+  type Counts = CanvasReadResult['typeCounts']
+  const counts: { -readonly [K in keyof Counts]: Counts[K] } = { image_generation: 0, text: 0, local_upload: 0 }
+  for (const { data } of nodes) counts[data.nodeType] = (counts[data.nodeType] ?? 0) + 1
   return counts
 }
 

@@ -35,8 +35,8 @@ export interface Ffmpeg {
   resolve(): Readonly<{ ffmpeg: string; ffprobe: string; version: string }>
   /** Run trusted Host arguments for local processing and return complete UTF-8 stdout. */
   run(args: readonly string[], options?: RunOptions): Promise<string>
-  /** Read selected ffprobe JSON fields for an absolute local file. The media store validates the response. */
-  probe(path: string, signal: AbortSignal): Promise<unknown>
+  /** Read import metadata or timing for the first non-cover video stream of an absolute local file. */
+  probe(path: string, signal: AbortSignal, stream?: 'V:0'): Promise<unknown>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -89,11 +89,14 @@ export async function apply(ctx: Context, config: Config) {
     async run(args, options = {}) {
       return execute(ctx.subprocess, config, stop.signal, resolve().ffmpeg, limitedArgs(args, config.threads), options)
     },
-    async probe(path, signal) {
+    async probe(path, signal, stream) {
       if (!isAbsolute(path)) throw new RangeError('Expected an absolute media path')
       const output = await execute(ctx.subprocess, config, stop.signal, resolve().ffprobe, [
         '-v', 'error', '-protocol_whitelist', 'file', '-threads', String(config.threads),
-        '-show_entries', 'format=duration,format_name:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
+        ...(stream ? ['-select_streams', stream] : []),
+        '-show_entries', stream
+          ? 'format=start_time:stream=start_time,duration:stream_tags=DURATION'
+          : 'format=duration,format_name:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
         '-of', 'json', '-i', path,
       ], { signal })
       const result: unknown = JSON.parse(output)

@@ -1,0 +1,232 @@
+/** Host operation staging. Only the final projection reaches the Yjs writer. */
+import { CanvasError, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
+import {
+  EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema,
+  type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
+} from '@hua/contracts'
+import { newEdgeId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
+import type { CanvasWrite } from './index.ts'
+
+/**
+ * @param message - Invalid operation detail.
+ * @param cause - Optional parser diagnostic.
+ * @returns A rejection safe for the Host service.
+ */
+export function invalidOperation(message: string, cause?: unknown): CanvasError {
+  return new CanvasError(message, 'HUA_CANVAS_OP_INVALID', cause === undefined ? {} : { cause })
+}
+
+function defaultFrame(nodes: Iterable<CanvasNode>): NodeFrame {
+  const defaultWidth = 280
+  const gap = 40
+  let right = -Infinity
+  let top = Infinity
+  for (const { frame } of nodes) {
+    right = Math.max(right, frame.position.x + (frame.size?.width ?? defaultWidth))
+    top = Math.min(top, frame.position.y)
+  }
+  if (right === -Infinity) return { position: { x: 0, y: 0 } }
+  const x = right + gap
+  if (!Number.isFinite(x) || x <= right) throw invalidOperation('Canvas layout exceeds the coordinate range')
+  return { position: { x, y: top } }
+}
+
+function initialize(node: NodeInit): NodeData {
+  switch (node.nodeType) {
+    case 'image_generation':
+    case 'video_generation':
+      return { ...node, prompt: node.prompt ?? '', params: node.params ?? {}, mediaSlots: node.mediaSlots ?? {}, mediaView: { versions: [] } }
+    case 'text': return { ...node, text: node.text ?? '' }
+    case 'local_upload':
+    case 'document_ref': return node
+  }
+}
+
+function update(data: NodeData, patch: NodePatch): void {
+  if (data.nodeType !== patch.nodeType) throw invalidOperation('Canvas node type cannot change')
+  if (patch.title !== undefined) data.title = patch.title
+  if ('mediaView' in data && (patch.nodeType === 'image_generation' || patch.nodeType === 'video_generation')) {
+    if (patch.prompt !== undefined) data.prompt = patch.prompt
+    if (patch.params !== undefined) data.params = patch.params
+    if (patch.mediaSlots !== undefined) data.mediaSlots = patch.mediaSlots
+    if (patch.model === null) delete data.model
+    else if (patch.model !== undefined) data.model = patch.model
+    if (patch.selectedOutput === null) delete data.mediaView.selected
+    else if (patch.selectedOutput !== undefined) data.mediaView.selected = patch.selectedOutput
+  } else if (data.nodeType === 'local_upload' && patch.nodeType === 'local_upload') {
+    if (patch.media === null) delete data.media
+    else if (patch.media !== undefined) data.media = patch.media
+  } else if (data.nodeType === 'text' && patch.nodeType === 'text' && patch.text !== undefined) {
+    data.text = patch.text
+  } else if (data.nodeType === 'document_ref' && patch.nodeType === 'document_ref' && patch.documentId !== undefined) {
+    data.documentId = patch.documentId
+  }
+}
+
+/**
+ * Builds a write set without mutating the room or its snapshot.
+ * @param snapshot - validated state at batch start.
+ * @param ops - caller operations in order.
+ * @param origin - Host-assigned node creator.
+ * @returns Final writes and explicitly named temporary IDs.
+ */
+export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp[], origin: CanvasOrigin) {
+  if (!ops.length) throw invalidOperation('Canvas operation batch cannot be empty')
+  const nodes = new Map(snapshot.nodes.map(node => [node.id, node]))
+  const edges = new Map(snapshot.edges.map(edge => [edge.id, edge]))
+  const created = new Map<string, NodeId>()
+  const changed = new Set<NodeId>()
+  const writes: CanvasWrite[] = []
+
+  function edit(id: NodeId): CanvasNode {
+    const current = nodes.get(id)
+    if (!current) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
+    if (changed.has(id)) return current
+    const copy = structuredClone(current)
+    nodes.set(id, copy)
+    changed.add(id)
+    return copy
+  }
+
+  function disconnect(edge: CanvasEdge): void {
+    if (edge.kind === 'media') {
+      const { data } = edit(edge.target)
+      if (!('mediaSlots' in data)) throw invalidOperation('Invalid media target')
+      const items = data.mediaSlots[edge.targetSlot]?.filter(item => item.id !== edge.targetSlotItemId)
+      if (items?.length) data.mediaSlots[edge.targetSlot] = items
+      else {
+        const { [edge.targetSlot]: _removed, ...rest } = data.mediaSlots
+        data.mediaSlots = rest
+      }
+    }
+    edges.delete(edge.id)
+    writes.push({ kind: 'remove_edge', edgeId: edge.id })
+  }
+
+  function remove(id: NodeId): void {
+    for (const edge of edges.values()) {
+      if (edge.source === id || edge.target === id) disconnect(edge)
+    }
+    nodes.delete(id)
+    changed.delete(id)
+    writes.push({ kind: 'remove_node', nodeId: id })
+  }
+
+  for (const op of ops) {
+    switch (op.op) {
+      case 'add_node': {
+        const init = NodeInitSchema.safeParse(op.node)
+        const frame = NodeFrameSchema.safeParse(op.frame === undefined ? defaultFrame(nodes.values()) : op.frame)
+        if (!init.success) throw invalidOperation('Canvas node initialization is invalid', init.error)
+        if (!frame.success) throw invalidOperation('Canvas node frame is invalid', frame.error)
+        if (frame.data.parentId) throw invalidOperation('Use group to set a node parent')
+        if (op.tempId !== undefined && (typeof op.tempId !== 'string' || !op.tempId.trim() || created.has(op.tempId))) {
+          throw invalidOperation('Canvas temporary node id is empty or repeated')
+        }
+        const id = newNodeId()
+        nodes.set(id, { id, createdBy: origin.author, data: initialize(init.data), frame: frame.data })
+        changed.add(id)
+        if (op.tempId !== undefined) created.set(op.tempId, id)
+        break
+      }
+      case 'update_node': {
+        const id = NodeIdSchema.safeParse(op.nodeId)
+        const patch = NodePatchSchema.safeParse(op.patch)
+        if (!id.success || !patch.success) throw invalidOperation('Canvas node patch is invalid')
+        update(edit(id.data).data, patch.data)
+        break
+      }
+      case 'move': {
+        const entries = Object.entries(op.frames)
+        if (!entries.length) throw invalidOperation('Canvas move batch cannot be empty')
+        for (const [rawId, rawFrame] of entries) {
+          const id = NodeIdSchema.safeParse(rawId)
+          const frame = NodeFrameSchema.safeParse(rawFrame)
+          if (!id.success || !frame.success) throw invalidOperation('Canvas move is invalid')
+          const node = edit(id.data)
+          const parentId = node.frame.parentId
+          if (frame.data.parentId && frame.data.parentId !== parentId) throw invalidOperation('Move cannot change groups')
+          node.frame = parentId ? { ...frame.data, parentId } : frame.data
+        }
+        break
+      }
+      case 'connect': {
+        const parsed = EdgeInitSchema.safeParse(op.edge)
+        if (!parsed.success) throw invalidOperation('Canvas edge is invalid', parsed.error)
+        const init = parsed.data
+        if (!nodes.has(init.source) || !nodes.has(init.target)) throw invalidOperation('Canvas edge endpoint is missing')
+        const id = newEdgeId()
+        let edge: CanvasEdge
+        if (init.kind === 'media') {
+          const { data } = edit(init.target)
+          if (!('mediaSlots' in data)) throw invalidOperation('Invalid media target')
+          const items = data.mediaSlots[init.targetSlot] ?? []
+          const order = items.reduce((max, item) => Math.max(max, item.order + 1), 0)
+          const targetSlotItemId = newSlotItemId()
+          items.push({ id: targetSlotItemId, order, required: true, source: { type: 'node_output', nodeId: init.source } })
+          data.mediaSlots[init.targetSlot] = items
+          edge = { ...init, id, targetSlotItemId }
+        } else {
+          edge = { ...init, id }
+        }
+        edges.set(id, edge)
+        writes.push({ kind: 'write_edge', edge })
+        break
+      }
+      case 'disconnect': {
+        const edge = edges.get(op.edgeId)
+        if (!edge) throw invalidOperation('Canvas edge was not found')
+        disconnect(edge)
+        break
+      }
+      case 'remove_node': {
+        const { data } = edit(op.nodeId)
+        if (data.nodeType === 'flow_group' || data.nodeType === 'node_group') throw invalidOperation('Use ungroup to remove a group')
+        remove(op.nodeId)
+        break
+      }
+      case 'group': {
+        if (new Set(op.nodeIds).size !== op.nodeIds.length) {
+          throw invalidOperation('Group requires distinct members')
+        }
+        const members = op.nodeIds.map(edit)
+        const first = members[0]
+        if (!first) throw invalidOperation('Group requires members')
+        const parentId = first.frame.parentId
+        const id = newNodeId()
+        const position = { ...first.frame.position }
+        for (const { frame } of members) {
+          if (frame.parentId !== parentId) throw invalidOperation('Group members must share a parent')
+          position.x = Math.min(position.x, frame.position.x)
+          position.y = Math.min(position.y, frame.position.y)
+          frame.parentId = id
+        }
+        nodes.set(id, {
+          id, createdBy: origin.author, data: { nodeType: op.kind, title: op.kind === 'flow_group' ? '流程组' : '节点组' },
+          frame: parentId ? { position, parentId } : { position },
+        })
+        changed.add(id)
+        break
+      }
+      case 'ungroup': {
+        const group = edit(op.groupId)
+        if (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group') {
+          throw invalidOperation('Ungroup requires a group node')
+        }
+        for (const node of nodes.values()) {
+          if (node.frame.parentId !== group.id) continue
+          const { frame } = edit(node.id)
+          if (group.frame.parentId) frame.parentId = group.frame.parentId
+          else delete frame.parentId
+        }
+        remove(group.id)
+        break
+      }
+      default:
+        throw invalidOperation('Unsupported canvas operation')
+    }
+  }
+
+  for (const id of changed) writes.push({ kind: 'write_node', node: edit(id) })
+  return { writes, created: Object.fromEntries(created) }
+}

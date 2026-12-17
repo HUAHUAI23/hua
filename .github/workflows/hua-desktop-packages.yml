@@ -3,18 +3,28 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - apps/desktop/**
-      - apps/desktop-host/**
-      - apps/desktop-publisher/**
-      - package.json
-      - pnpm-lock.yaml
-      - packages/bundle/**
-      - native/system/**
+      - apps/desktop/package.json
+      - apps/desktop/electron-builder.config.*
+      - apps/desktop/config/*-packaging/**
+      - apps/desktop/packaging/**
+      - apps/desktop/windows-signing/**
+      - apps/desktop/installer/**
+      - apps/desktop/resources/**
+      - apps/desktop/scripts/*packag*
+      - apps/desktop/scripts/*sign*
+      - apps/desktop/scripts/*notar*
+      - apps/desktop/scripts/*entitlements.plist
+      - apps/desktop/scripts/*installer*
+      - apps/desktop/scripts/*.nsh
+      - apps/desktop/scripts/electron-builder-*
+      - apps/desktop/scripts/desktop-build-*
+      - apps/desktop/scripts/prepare-*
+      - apps/desktop/scripts/*runtime*
+      - apps/desktop/scripts/windows-asar-*
+      - apps/desktop/scripts/windows-timestamp*
+      - apps/desktop/scripts/windows-token-*
+      - apps/desktop/scripts/smoke-*
       - scripts/primary-runtime/**
-      - hua/brand/**
-      - hua/profiles/**
-      - hua/bundle/**
-      - hua/scripts/engineer-env.sh
       - .github/workflows/hua-desktop-packages.yml
   workflow_dispatch:
   schedule:

@@ -13,4 +13,6 @@ Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按
 
 `run(args, { signal, timeoutMs, niceness })` 接受可信 Host 构造的参数数组，返回完整 UTF-8 标准输出。文件使用绝对路径，二进制输出写到调用方管理的临时文件。线程参数由服务管理。默认编解码与滤镜线程数 `threads` 为 2，优先级降低值 `niceness` 为 5（0–19）。`probe(path, signal)` 仅允许 file 协议，返回由媒体库校验的 JSON。
 
+`probe(path, signal, 'V:0')` 仅查询容器起点和首个非封面视频流的起点、时长及 DURATION 标签，供尾帧解码定位。
+
 默认 `timeoutMs` 为 30000，`graceMs` 为 1000。取消和超时交给 `ctx.subprocess` 终止进程，调用方收到 AbortSignal 的原因。非零退出或标准输出超过 `maxOutputBytes`（默认 1 MiB）时报 `HUA_FFMPEG_FAILED`。

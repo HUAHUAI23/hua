@@ -1,59 +1,119 @@
 import type { Images } from './preview-host.ts'
 import { Preview } from './preview.tsx'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type NodeProps, type ReactFlowInstance, type NodeChange } from '@xyflow/react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type ReactFlowInstance, type NodeChange } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasEdit } from '@hua/canvas-yjs/types'
-import { AGENT_HIGHLIGHT_DURATION_MS, AgentBadge, isAgentOrigin } from './agent-badge.tsx'
+import type { MediaObjectId, NodeId } from '@hua/ids'
+import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
-import { synchronize, type Actions, type ConversationLocateResult, type ConversationLocateTarget } from './sync.ts'
+import {
+  defaultMediaUrlFor,
+  type CanvasMediaVariant,
+  type CanvasNodeRuntimeState,
+  type NodeUiRegistry,
+} from './node-registry.ts'
+import { buildNodeTypes, CanvasNodeProvider, createDefaultNodeUiRegistry } from './node-renderer.tsx'
+import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
 import { Overview } from './overview.tsx'
 import css from './surface.module.css'
 
-interface CardSurfaceContextValue {
-  readonly t: PropsLocale<'huaFlow'>['t']
-  readonly highlightedIds: ReadonlySet<string>
-  readonly onLocateConversation?: (target: Omit<ConversationLocateTarget, 'canvasId'>) => Promise<ConversationLocateResult>
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & PropsLocale<'huaFlow'> & {
+  actions: Actions
+  images: Images
+  registry?: NodeUiRegistry
+  urlFor?: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
+  getRuntime?: (id: NodeId) => CanvasNodeRuntimeState | undefined
+  subscribeRuntime?: (id: NodeId, listener: () => void) => () => void
 }
 
-const CardSurfaceContext = createContext<CardSurfaceContextValue | null>(null)
-
-function CardNode({ id, data, selected }: NodeProps<Card>) {
-  const surface = useContext(CardSurfaceContext)
-  const highlighted = Boolean(data.highlighted || surface?.highlightedIds.has(id))
-  return <article
-    className={css.card}
-    data-selected={selected}
-    data-agent-origin={data.attribution?.author}
-    data-agent-highlighted={highlighted ? 'true' : undefined}
-  >
-    {data.attribution && surface && <AgentBadge
-      nodeId={id}
-      attribution={data.attribution}
-      highlighted={highlighted}
-      t={surface.t}
-      {...(surface.onLocateConversation ? { onLocateConversation: surface.onLocateConversation } : {})}
-    />}
-    <div className={css.cardBody}>
-      <strong>{data.title}</strong>
-      <p>{data.text}</p>
-    </div>
-  </article>
+interface HighlightStore {
+  readonly isHighlighted: (id: string) => boolean
+  readonly subscribe: (id: string, listener: () => void) => () => void
+  replace(ids: Iterable<string>): void
+  remove(ids: Iterable<string>): void
+  clear(): void
 }
 
-const nodeTypes = {
-  card: CardNode,
+function createHighlightStore(): HighlightStore {
+  const active = new Set<string>()
+  const listeners = new Map<string, Set<() => void>>()
+  const notify = (changed: Iterable<string>) => {
+    for (const id of changed) {
+      const set = listeners.get(id)
+      if (!set) continue
+      for (const listener of set) listener()
+    }
+  }
+  return {
+    isHighlighted: id => active.has(id),
+    subscribe(id, listener) {
+      let set = listeners.get(id)
+      if (!set) {
+        set = new Set()
+        listeners.set(id, set)
+      }
+      set.add(listener)
+      return () => {
+        set.delete(listener)
+        if (!set.size) listeners.delete(id)
+      }
+    },
+    replace(ids) {
+      const next = new Set(ids)
+      const changed = new Set<string>()
+      for (const id of active) if (!next.has(id)) changed.add(id)
+      for (const id of next) if (!active.has(id)) changed.add(id)
+      if (!changed.size) return
+      active.clear()
+      for (const id of next) active.add(id)
+      notify(changed)
+    },
+    remove(ids) {
+      const changed: string[] = []
+      for (const id of ids) {
+        if (active.delete(id)) changed.push(id)
+      }
+      if (changed.length) notify(changed)
+    },
+    clear() {
+      if (!active.size) return
+      const changed = Array.from(active)
+      active.clear()
+      notify(changed)
+    },
+  }
 }
-
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & PropsLocale<'huaFlow'> & { actions: Actions; images: Images }
-
 /** Render confirmed cards and keep gesture previews out of the mirror. */
-export function Surface({ canvasId, focus, actions, images, t }: Props) {
+export function Surface({
+  canvasId,
+  focus,
+  actions,
+  images,
+  registry: providedRegistry,
+  urlFor = defaultMediaUrlFor,
+  getRuntime,
+  subscribeRuntime,
+  t,
+}: Props) {
+  const [fallbackRegistry] = useState(createDefaultNodeUiRegistry)
+  const registry = providedRegistry ?? fallbackRegistry
+  const registryVersion = useSyncExternalStore(
+    useCallback(listener => registry.subscribe(listener), [registry]),
+    () => registry.version,
+    () => registry.version,
+  )
+  const nodeTypes = useMemo(() => {
+    void registryVersion
+    return buildNodeTypes(registry)
+  }, [registry, registryVersion])
+
   const [preview, setPreview] = useState(false)
   const closePreview = useCallback(() => { setPreview(false) }, [])
+  const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
-  const [highlightedIds, setHighlightedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [highlightStore] = useState(createHighlightStore)
   const [offline, setOffline] = useState(false)
   const [failed, setFailed] = useState(false)
   const [draft, setDraft] = useState('')
@@ -69,7 +129,8 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
-    const mirror = new Mirror()
+    const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
+    setMirror(nextMirror)
     let current: AbortController | undefined
     const clearHighlightTimer = () => {
       if (highlightTimer.current !== null) {
@@ -91,18 +152,13 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
           ?? (isAgentOrigin(next.origin) ? next.changedNodeIds : [])
         if (highlighted.length) {
           clearHighlightTimer()
-          setHighlightedIds(new Set(highlighted))
+          highlightStore.replace(highlighted)
           highlightTimer.current = setTimeout(() => {
-            setHighlightedIds(new Set())
+            highlightStore.clear()
             highlightTimer.current = null
           }, AGENT_HIGHLIGHT_DURATION_MS)
         } else {
-          const touched = new Set(next.changedNodeIds)
-          setHighlightedIds(previous => {
-            if (!previous.size) return previous
-            const remaining = new Set(Array.from(previous).filter(id => !touched.has(id)))
-            return remaining.size === previous.size ? previous : remaining
-          })
+          highlightStore.remove(next.changedNodeIds)
         }
       }
       setGraph(old => {
@@ -120,30 +176,24 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
     reconnect.current = () => {
       current?.abort()
       current = new AbortController()
-      void synchronize(actions, canvasId, mirror, current.signal, publish, setOffline)
+      void synchronize(actions, canvasId, nextMirror, current.signal, publish, setOffline)
     }
     const unsubscribe = actions.onReset(reconnect.current)
     reconnect.current()
     return () => {
       unsubscribe()
       clearHighlightTimer()
-      setHighlightedIds(new Set())
+      highlightStore.clear()
       current?.abort()
-      mirror.dispose()
+      nextMirror.dispose()
     }
-  }, [canvasId, actions])
+  }, [canvasId, actions, registry, highlightStore])
 
   const locateConversation = useMemo(() => {
     const locate = actions.locateConversation
     if (!locate) return undefined
     return (target: Omit<ConversationLocateTarget, 'canvasId'>) => locate({ canvasId, ...target })
   }, [actions.locateConversation, canvasId])
-
-  const cardSurface = useMemo<CardSurfaceContextValue>(() => ({
-    t,
-    highlightedIds,
-    ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
-  }), [highlightedIds, locateConversation, t])
 
   useEffect(() => {
     if (!ready || !focus || handled.current === focus || !flow.current) return
@@ -187,34 +237,48 @@ export function Surface({ canvasId, focus, actions, images, t }: Props) {
     const { clientWidth, clientHeight } = area.current
     void flow.current?.setViewport(getViewportForBounds(getNodesBounds(graph.nodes), clientWidth, clientHeight, 0.01, 1, 0.15))
   }
+  const nodeContext = useMemo(
+    () => (mirror ? {
+      mirror,
+      registry,
+      urlFor,
+      t,
+      getRuntime,
+      subscribeRuntime,
+      isHighlighted: highlightStore.isHighlighted,
+      subscribeHighlight: highlightStore.subscribe,
+      ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
+    } : null),
+    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime, highlightStore, locateConversation],
+  )
   const overview = small && (graph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !graph
-  return <CardSurfaceContext.Provider value={cardSurface}>
-    <div className={css.surface} data-canvas-surface="true" ref={area}>
-      {graph && <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
+  return <div className={css.surface} data-canvas-surface="true" ref={area}>
+    {graph && nodeContext && <CanvasNodeProvider value={nodeContext}>
+      <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
         nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
         deleteKeyCode={null} nodesDraggable={!disabled} onNodesChange={changes} onInit={init} onMove={moved}
         onMoveEnd={stopped}>
         {overview && <Overview nodes={graph.nodes} edges={graph.edges} />}
-      </ReactFlow>}
-      <div className={css.controls}>
-        <button aria-label={t('zoomOut')} onClick={() => { void flow.current?.zoomOut() }}>−</button>
-        <output>{Math.round(zoom * 100)}%</output>
-        <button aria-label={t('zoomIn')} onClick={() => { void flow.current?.zoomIn() }}>+</button>
-        <button onClick={fit}>{t('fit')}</button>
-      </div>
-      <form className={css.entry} onSubmit={event => {
-        event.preventDefault()
-        if (!disabled && draft.trim()) void edit({ op: 'add', text: draft, title: t('title') })
-      }}>
-        <button type="button" onClick={() => { setPreview(true) }}>{t('preview')}</button>
-        <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
-        <button disabled={disabled || !draft.trim()}>{t('add')}</button>
-      </form>
-      {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} />}
-      {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
-        : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
-        : !graph || !graph.nodes.length ? <div className={css.notice} role="status">{t(graph ? 'empty' : 'loading')}</div> : null}
+      </ReactFlow>
+    </CanvasNodeProvider>}
+    <div className={css.controls}>
+      <button aria-label={t('zoomOut')} onClick={() => { void flow.current?.zoomOut() }}>−</button>
+      <output>{Math.round(zoom * 100)}%</output>
+      <button aria-label={t('zoomIn')} onClick={() => { void flow.current?.zoomIn() }}>+</button>
+      <button onClick={fit}>{t('fit')}</button>
     </div>
-  </CardSurfaceContext.Provider>
+    <form className={css.entry} onSubmit={event => {
+      event.preventDefault()
+      if (!disabled && draft.trim()) void edit({ op: 'add', text: draft, title: t('title') })
+    }}>
+      <button type="button" onClick={() => { setPreview(true) }}>{t('preview')}</button>
+      <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
+      <button disabled={disabled || !draft.trim()}>{t('add')}</button>
+    </form>
+    {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} />}
+    {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
+      : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
+      : !graph || !graph.nodes.length ? <div className={css.notice} role="status">{t(graph ? 'empty' : 'loading')}</div> : null}
+  </div>
 }

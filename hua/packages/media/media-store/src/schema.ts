@@ -48,4 +48,9 @@ export const MEDIA_MIGRATIONS: readonly ModuleMigration[] = [{
   up(db) {
     db.exec('ALTER TABLE media_objects ADD COLUMN fps REAL CHECK(fps > 0)')
   },
+}, {
+  version: 3,
+  up(db) {
+    db.exec('ALTER TABLE media_derivations ADD COLUMN times_ms TEXT')
+  },
 }]

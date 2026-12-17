@@ -246,7 +246,7 @@ describe('AgentBadge Chromium visibility regression', () => {
       })
       await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: 'networkidle' })
       try {
-        await page.waitForSelector('article[data-agent-origin="agent"] button', { timeout: 10_000 })
+        await page.waitForSelector('[data-agent-origin="agent"] button', { timeout: 10_000 })
       } catch (error) {
         const diag = await page.evaluate(() => {
           const overlay = document.querySelector('vite-error-overlay')
@@ -262,7 +262,7 @@ describe('AgentBadge Chromium visibility regression', () => {
       })
 
       const measureNodeBadge = async (titleText: string) => page.evaluate((title: string) => {
-        const articles = Array.from(document.querySelectorAll('article[data-agent-origin="agent"]'))
+        const articles = Array.from(document.querySelectorAll('[data-agent-origin="agent"]'))
         const article = articles.find(el => el.textContent?.includes(title))
         const badge = article?.querySelector('button')
         if (!badge) return null

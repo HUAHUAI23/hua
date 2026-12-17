@@ -19,6 +19,7 @@
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
+    "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~"
   },
   "devDependencies": {

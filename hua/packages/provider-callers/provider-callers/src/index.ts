@@ -6,6 +6,13 @@ import type { ModelKey } from '@hua/contracts'
 export { GoogleVeoCaller } from './google-genai/veo.ts'
 export { VolcengineArkSeedanceCaller, type SeedanceCallerOptions } from './volcengine-ark/seedance.ts'
 
+export {
+  GOOGLE_GENAI_FORMAT,
+  GOOGLE_GENAI_IMAGE_MODELS,
+  GOOGLE_GENAI_OFFICIAL_BASE_URL,
+  createGoogleGenaiImageCallers,
+} from './google-genai/image.ts'
+
 /** Named API format implemented by a provider adapter. */
 export type ApiFormat = string & {}
 

@@ -1,13 +1,66 @@
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { Context } from '@deepseek-ai/cordis'
+import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import imageRemote from '@hua/ui-canvas/remote'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import {
+  NodeUiRegistry,
+  defaultMediaUrlFor,
+  type CanvasInspectorProps,
+  type CanvasMediaVariant,
+  type CanvasNodeRuntimeState,
+  type CanvasNodeUiProps,
+  type CanvasTranslate,
+  type HandleSpec,
+  type NodeUiDefinition,
+} from './node-registry.ts'
+import {
+  CanvasNodeProvider,
+  RegisteredNodeView,
+  TextNodeCard,
+  buildNodeTypes,
+  createDefaultNodeUiRegistry,
+  textNodeDefinition,
+  type CanvasNodeContextValue,
+} from './node-renderer.tsx'
+import {
+  VideoGenerationCard,
+  formatVideoDuration,
+  resolveVideoMediaId,
+  summarizePrompt,
+  videoNodeDefinition,
+} from './video-node.tsx'
 import type { Images } from './preview-host.ts'
 import { Surface } from './surface.tsx'
 import type { Actions } from './sync.ts'
+
+export {
+  NodeUiRegistry,
+  defaultMediaUrlFor,
+  CanvasNodeProvider,
+  RegisteredNodeView,
+  TextNodeCard,
+  buildNodeTypes,
+  createDefaultNodeUiRegistry,
+  textNodeDefinition,
+  VideoGenerationCard,
+  formatVideoDuration,
+  resolveVideoMediaId,
+  summarizePrompt,
+  videoNodeDefinition,
+}
+export type {
+  CanvasInspectorProps,
+  CanvasMediaVariant,
+  CanvasNodeContextValue,
+  CanvasNodeRuntimeState,
+  CanvasNodeUiProps,
+  CanvasTranslate,
+  HandleSpec,
+  NodeUiDefinition,
+}
 
 const en = {
   preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
@@ -26,6 +79,9 @@ const en = {
   locatingConversation: 'Locating…',
   locateNotFound: 'Could not find the source message in the conversation.',
   locateSessionFailed: 'Could not open the source conversation.',
+  noModelSelected: 'No model selected', videoEmpty: 'No video output yet',
+  videoPromptEmpty: 'No prompt yet', videoFailed: 'Video generation failed',
+  videoPosterUnavailable: 'Poster preview unavailable',
 }
 const zh: Record<keyof typeof en, string> = {
   preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
@@ -44,10 +100,34 @@ const zh: Record<keyof typeof en, string> = {
   locatingConversation: '正在定位…',
   locateNotFound: '未在对话中找到对应消息。',
   locateSessionFailed: '无法打开来源对话。',
+  noModelSelected: '未选择模型', videoEmpty: '暂无视频输出',
+  videoPromptEmpty: '暂无提示词', videoFailed: '视频生成失败',
+  videoPosterUnavailable: '封面预览不可用',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaFlow: keyof typeof en }
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    canvasNodeUi: CanvasNodeUiService
+  }
+}
+
+/** Client service exposing the shared NodeUiRegistry so built-in and B7 plugins can register nodes via ctx.effect(). */
+export class CanvasNodeUiService extends Service {
+  readonly registry: NodeUiRegistry
+
+  constructor(ctx: Context) {
+    super(ctx, 'canvasNodeUi')
+    this.registry = createDefaultNodeUiRegistry()
+  }
+
+  /** Register a node UI definition and return its disposer. */
+  register(definition: NodeUiDefinition): () => void {
+    return this.registry.register(definition)
+  }
 }
 
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
@@ -57,10 +137,11 @@ function unwrap<T>(result: RemoteResult<T>): T {
   return result.value
 }
 
-/** Mount image commands for the lifetime of the canvas surface. */
+/** Mount image commands and the shared node UI registry for the lifetime of the canvas surface. */
 export async function apply(ctx: Context) {
+  ctx.plugin(CanvasNodeUiService)
   const dispose = await ctx.remote.$mount(imageRemote)
-  ctx.inject(['remote.canvasImages'], register)
+  ctx.inject(['remote.canvasImages', 'canvasNodeUi'], register)
   return dispose
 }
 
@@ -123,7 +204,8 @@ function register(ctx: Context) {
       return { ok: false, reason: 'not-found' }
     },
   }
+  const registry = ctx.canvasNodeUi.registry
   ctx.slots.inject('hua.canvas.surface', () => ctx.slots.register({
-    name: 'hua.canvas.surface', locale: 'huaFlow', inject: () => ({ actions, images }),
+    name: 'hua.canvas.surface', locale: 'huaFlow', inject: () => ({ actions, images, registry }),
   }, Surface))
 }

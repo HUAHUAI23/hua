@@ -2,27 +2,34 @@ import { MediaObjectIdSchema } from '@hua/contracts'
 import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
 import type { Store } from './store.ts'
-import { cached, generate, paramsHash, type Thumbnail } from './thumbnail.ts'
+import { VIDEO_REV } from '@hua/media-derive'
+import { paramsHash } from './thumbnail.ts'
+import { resolveRecipe, type DeriveRequest, type Recipe, type Output } from './recipes.ts'
 import { MediaError, THUMB_REV, type MediaMetadata, type MediaObject } from './types.ts'
+
+export type { DeriveRequest } from './recipes.ts'
 
 const derivationId = z.uuidv7().brand<'DerivationId'>()
 const record = z.object({
-  id: derivationId, mediaId: MediaObjectIdSchema, kind: z.literal('thumb'),
+  id: derivationId, mediaId: MediaObjectIdSchema, kind: z.enum(['thumb', 'poster', 'tail_frame', 'frames']),
   status: z.enum(['pending', 'running', 'ready', 'failed']),
   outputSha256: z.string().nullable(), errorCode: z.string().nullable(),
 })
 type RecordRow = z.output<typeof record>
-const select = `SELECT id, media_id AS mediaId, kind, status, output_sha256 AS outputSha256, error_code AS errorCode
-  FROM media_derivations WHERE kind='thumb' AND params_hash=? AND generator_version=?`
-const key = [paramsHash, THUMB_REV]
+const select = `SELECT id, media_id AS mediaId, kind, status, output_sha256 AS outputSha256, error_code AS errorCode,
+  times_ms AS timesMs, params_hash AS paramsHash FROM media_derivations`
+const current = `((kind='thumb' AND params_hash=? AND generator_version=?)
+  OR (kind IN ('poster','tail_frame','frames') AND generator_version=?))`
+const versions = [paramsHash, THUMB_REV, VIDEO_REV]
 
 export type DerivationId = RecordRow['id']
 export type DerivedEvent = Pick<RecordRow, 'mediaId' | 'id' | 'kind' | 'status' | 'errorCode'>
-export interface MediaDerivative extends Thumbnail { id: DerivationId; mediaId: MediaObjectId }
+export type MediaDerivative = Output & { id: DerivationId; mediaId: MediaObjectId }
 export interface MediaDerive {
   /** Read the measurements recorded during import without launching another process. */
   probe(id: MediaObjectId, signal?: AbortSignal): Promise<MediaMetadata>
-  derive(id: MediaObjectId, request: { kind: 'thumb' }, signal?: AbortSignal): Promise<MediaDerivative>
+  derive<R extends DeriveRequest>(id: MediaObjectId, request: R, signal?: AbortSignal):
+    Promise<Extract<MediaDerivative, { kind: R['kind'] }>>
   get(id: DerivationId): RecordRow | undefined
 }
 
@@ -53,19 +60,34 @@ export class Derivatives implements MediaDerive {
   }
 
   get(id: DerivationId) {
-    const row = this.store.database.read(db => db.get(select + ' AND id=?', [...key, id]))
+    const row = this.store.database.read(db => db.get(select + ' WHERE id=? AND ' + current, [id, ...versions]))
     return row && record.parse(row)
   }
 
   async recover() {
     const db = this.store.database
     db.transaction(tx => tx.run(`UPDATE media_derivations SET status='pending', updated_at=?
-      WHERE kind='thumb' AND status='running'`, [Date.now()]))
-    const rows = db.read(tx => tx.all(select + " AND status IN ('pending','ready')", key))
+      WHERE status='running' AND ${current}`, [Date.now(), ...versions]))
+    const rows = db.read(tx => tx.all(select + " WHERE status IN ('pending','ready') AND " + current, versions))
     for (const row of rows) {
-      const { mediaId } = record.parse(row)
+      const { id, mediaId, kind } = record.parse(row)
+      const object = this.store.get(mediaId)
+      if (!object) continue
+      let request: DeriveRequest
       try {
-        await this.derive(mediaId, { kind: 'thumb' })
+        request = kind === 'frames'
+          ? { kind, timesMs: z.array(z.int()).parse(JSON.parse(z.string().parse(row.timesMs))) }
+          : { kind }
+        if (resolveRecipe(this.store, object, request).paramsHash !== row.paramsHash) throw failed()
+      } catch (error) {
+        // Untrusted local parameters must never schedule a different recipe on startup.
+        if (!(error instanceof SyntaxError || error instanceof z.ZodError || error instanceof RangeError
+          || error instanceof MediaError)) throw error
+        this.markFailed(id, mediaId, kind, failed())
+        continue
+      }
+      try {
+        await this.derive(mediaId, request)
       } catch (error) {
         // Missing originals stay unavailable. Failed jobs retain their retryable status.
         if (!(error instanceof MediaError)) throw error
@@ -78,11 +100,19 @@ export class Derivatives implements MediaDerive {
     await Promise.allSettled(Array.from(this.jobs.values(), job => job.result))
   }
 
-  async derive(id: MediaObjectId, request: { kind: 'thumb' }, signal?: AbortSignal): Promise<MediaDerivative> {
+  derive<R extends DeriveRequest>(id: MediaObjectId, request: R, signal?: AbortSignal):
+    Promise<Extract<MediaDerivative, { kind: R['kind'] }>>
+  async derive(id: MediaObjectId, request: DeriveRequest, signal?: AbortSignal): Promise<MediaDerivative> {
     if (signal?.aborted || this.stop.signal.aborted) throw failed()
     const object = this.store.get(id)
     if (!object) throw new MediaError('HUA_MEDIA_NOT_FOUND')
-    const hash = object.sha256
+    let recipe: Recipe
+    try {
+      recipe = resolveRecipe(this.store, object, request)
+    } catch (error) {
+      throw error instanceof MediaError ? error : failed()
+    }
+    const hash = [object.sha256, recipe.kind, recipe.paramsHash, recipe.generatorVersion].join(':')
     let job = this.jobs.get(hash)
     if (job?.controller.signal.aborted) {
       await Promise.allSettled([job.result])
@@ -90,7 +120,7 @@ export class Derivatives implements MediaDerive {
     }
     if (!job) {
       const controller = new AbortController()
-      const result = this.schedule(object, controller.signal).finally(() => { this.jobs.delete(hash) })
+      const result = this.schedule(object, recipe, controller.signal).finally(() => { this.jobs.delete(hash) })
       job = { controller, result, consumers: 0 }
       this.jobs.set(hash, job)
     }
@@ -107,7 +137,7 @@ export class Derivatives implements MediaDerive {
     }
   }
 
-  private async schedule(object: MediaObject, caller: AbortSignal) {
+  private async schedule(object: MediaObject, recipe: Recipe, caller: AbortSignal) {
     if (this.active >= this.store.config.deriveConcurrency) {
       await new Promise<void>(resolve => this.queue.push(resolve))
     } else {
@@ -116,7 +146,7 @@ export class Derivatives implements MediaDerive {
     try {
       if (caller.aborted || this.stop.signal.aborted) throw failed()
       const signal = AbortSignal.any([caller, this.stop.signal, AbortSignal.timeout(this.store.config.deriveTimeoutMs)])
-      return await this.produce(object, signal)
+      return await this.produce(object, recipe, signal)
     } finally {
       const next = this.queue.shift()
       if (next) next()
@@ -124,35 +154,42 @@ export class Derivatives implements MediaDerive {
     }
   }
 
-  private async produce(object: MediaObject, signal: AbortSignal): Promise<MediaDerivative> {
+  private markFailed(id: DerivationId, mediaId: MediaObjectId, kind: Recipe['kind'], reason: MediaError) {
+    this.store.database.transaction(tx => tx.run(`UPDATE media_derivations SET status='failed', error_code=?,
+      output_sha256=NULL, updated_at=? WHERE id=?`, [reason.code, Date.now(), id]))
+    this.notify({ id, mediaId, kind, status: 'failed', errorCode: reason.code })
+  }
+
+  private async produce(object: MediaObject, recipe: Recipe, signal: AbortSignal): Promise<MediaDerivative> {
     const db = this.store.database
     const mediaId = object.id
-    const prior = db.read(tx => tx.get(select + ' AND media_id=?', [...key, mediaId]))
+    const { kind, generatorVersion, timesMs } = recipe
+    const key = [mediaId, kind, recipe.paramsHash, generatorVersion]
+    const prior = db.read(tx => tx.get(select + ' WHERE media_id=? AND kind=? AND params_hash=? AND generator_version=?', key))
     const row = prior && record.parse(prior)
     const id = row?.id ?? derivationId.parse(uuidv7())
     if (row?.status === 'ready' && row.outputSha256) {
-      const hit = await cached(this.store, object, row.outputSha256, signal).catch(() => { throw failed() })
+      const hit = await recipe.cached(row.outputSha256, signal).catch(() => { throw failed() })
       if (hit) return { id, mediaId, ...hit }
     }
     if (signal.aborted) throw failed()
     const now = Date.now()
     db.transaction(tx => tx.run(`INSERT INTO media_derivations
-      (id,media_id,kind,params_hash,generator_version,status,created_at,updated_at)
-      VALUES(?,?,'thumb',?,?,'running',?,?) ON CONFLICT(id) DO UPDATE SET
-      status='running', error_code=NULL, output_sha256=NULL, updated_at=excluded.updated_at`, [id, mediaId, ...key, now, now]))
-    let result: Thumbnail
+      (id,media_id,kind,params_hash,generator_version,times_ms,status,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,'running',?,?) ON CONFLICT(id) DO UPDATE SET
+      status='running', times_ms=excluded.times_ms, error_code=NULL, output_sha256=NULL, updated_at=excluded.updated_at`,
+      [id, ...key, kind === 'frames' ? JSON.stringify(timesMs) : null, now, now]))
+    let result: Output
     try {
-      result = await generate(this.store, object, signal)
+      result = await recipe.generate(signal)
     } catch (error) {
       const reason = error instanceof MediaError ? error : failed()
-      db.transaction(tx => tx.run(`UPDATE media_derivations SET status='failed', error_code=?, updated_at=? WHERE id=?`,
-        [reason.code, Date.now(), id]))
-      this.notify({ id, mediaId, kind: 'thumb', status: 'failed', errorCode: reason.code })
+      this.markFailed(id, mediaId, kind, reason)
       throw reason
     }
     db.transaction(tx => tx.run(`UPDATE media_derivations SET status='ready', output_sha256=?, updated_at=? WHERE id=?`,
       [result.sha256, Date.now(), id]))
-    this.notify({ id, mediaId, kind: 'thumb', status: 'ready', errorCode: null })
+    this.notify({ id, mediaId, kind, status: 'ready', errorCode: null })
     return { id, mediaId, ...result }
   }
 }

@@ -6,8 +6,13 @@
   "references": [
     { "path": "packages/media/attachments-media" },
     { "path": "packages/media/ffmpeg" },
+    { "path": "packages/agent/knowledge" },
     { "path": "packages/agent/agent-kit" },
+    { "path": "packages/agent/prompt-presets" },
+    { "path": "packages/agent/tool-generate" },
+    { "path": "packages/agent/agent-wake" },
     { "path": "packages/agent/tool-media" },
+    { "path": "packages/media/media-derive" },
     { "path": "packages/generation/gen-tasks" },
     { "path": "packages/client/ui-canvas/tsconfig.host.json" },
     { "path": "packages/client/ui-layout-host" },
@@ -30,6 +35,7 @@
       "path": "packages/canvas/canvas-yjs"
     },
     { "path": "packages/canvas/flows" },
+    { "path": "packages/content/documents" },
     {
       "path": "packages/foundation/hello"
     },

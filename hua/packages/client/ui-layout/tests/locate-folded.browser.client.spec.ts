@@ -382,7 +382,7 @@ describe('CanvasHome folded conversation locate Chromium regression', () => {
       expect(openBtnBox, `Page errors: ${pageErrors.join(' | ')}`).not.toBeNull()
       await page.mouse.click(openBtnBox!.x, openBtnBox!.y)
 
-      await page.waitForSelector('article[data-agent-origin="agent"] button', { timeout: 10_000 })
+      await page.waitForSelector('[data-agent-origin="agent"] button', { timeout: 10_000 })
       await page.waitForSelector('[data-testid="chat-scrollport"]', { timeout: 10_000 })
 
       // Confirm target starts folded inside both hidden="until-found" containers
@@ -400,7 +400,7 @@ describe('CanvasHome folded conversation locate Chromium regression', () => {
 
       const hoverAndClickLocate = async (nodeTitle: string) => {
         const badgeBox = await page.evaluate((title: string) => {
-          const articles = Array.from(document.querySelectorAll('article[data-agent-origin="agent"]'))
+          const articles = Array.from(document.querySelectorAll('[data-agent-origin="agent"]'))
           const article = articles.find(el => el.textContent?.includes(title))
           const badge = article?.querySelector('button')
           if (!badge) return null

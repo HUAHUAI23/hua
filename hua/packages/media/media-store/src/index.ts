@@ -10,7 +10,7 @@ import { recover, type Availability } from './recovery.ts'
 import type { Config, MediaObject, MediaStoreHost } from './types.ts'
 
 export * from './types.ts'
-export type { DerivedEvent, DerivationId, MediaDerive, MediaDerivative } from './derive.ts'
+export type { DeriveRequest, DerivedEvent, DerivationId, MediaDerive, MediaDerivative } from './derive.ts'
 export { MEDIA_MIGRATIONS }
 export const name = 'hua-media-store'
 export const inject = ['huaDb']
@@ -22,7 +22,7 @@ declare module '@deepseek-ai/cordis' {
   }
   interface Events {
     /**
-     * A thumbnail generation attempt finished and committed.
+     * A media derivation attempt finished and committed.
      * @mode emit
      * @param event Media and derivative IDs with the committed result.
      */

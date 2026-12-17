@@ -24,7 +24,13 @@
 - id: ui-account-notifications
   disabled: true
 
+- id: credentials
+  disabled: true
+
 - insert:
+    - id: credentials-keychain
+      name: '@hua/credentials-keychain'
+
     - id: hua-db
       name: '@hua/db'
 
@@ -80,8 +86,14 @@
     - id: hua-ui-brand
       name: '@hua/ui-brand'
 
+    - id: hua-prompt-presets
+      name: '@hua/prompt-presets'
+
     - id: hua-agent-kit
       name: '@hua/agent-kit'
+
+    - id: hua-knowledge
+      name: '@hua/knowledge'
 
     - id: hua-tool-canvas
       name: '@hua/tool-canvas'
@@ -109,3 +121,9 @@
 
     - id: hua-gen-tasks
       name: '@hua/gen-tasks'
+
+    - id: hua-agent-wake
+      name: '@hua/agent-wake'
+
+    - id: hua-tool-generate
+      name: '@hua/tool-generate'

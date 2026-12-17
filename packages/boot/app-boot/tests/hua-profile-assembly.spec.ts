@@ -35,7 +35,9 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-canvas', '@hua/ui-canvas'],
     ['hua-ui-cards', '@hua/ui-cards'],
     ['hua-ui-brand', '@hua/ui-brand'],
+    ['hua-prompt-presets', '@hua/prompt-presets'],
     ['hua-agent-kit', '@hua/agent-kit'],
+    ['hua-knowledge', '@hua/knowledge'],
     ['hua-tool-canvas', '@hua/tool-canvas'],
     ['hua-tool-media', '@hua/tool-media'],
     ['hua-generation', '@hua/generation'],
@@ -45,6 +47,8 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-generation-volcengine-ark', '@hua/generation-volcengine-ark'],
     ['hua-generation-route', '@hua/generation-route'],
     ['hua-gen-tasks', '@hua/gen-tasks'],
+    ['hua-agent-wake', '@hua/agent-wake'],
+    ['hua-tool-generate', '@hua/tool-generate'],
   ])
 
   const context = new Context()

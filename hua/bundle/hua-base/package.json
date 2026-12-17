@@ -13,6 +13,7 @@
     }
   },
   "dependencies": {
+    "@hua/credentials-keychain": "workspace:^",
     "@hua/db": "workspace:^",
     "@hua/ffmpeg": "workspace:^",
     "@hua/media-store": "workspace:^",
@@ -28,10 +29,14 @@
     "@hua/ui-layout": "workspace:^",
     "@hua/sample-notes": "workspace:~",
     "@hua/ui-brand": "workspace:~",
+    "@hua/prompt-presets": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/knowledge": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
+    "@hua/tool-generate": "workspace:~",
     "@hua/tool-media": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
+    "@hua/agent-wake": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
     "@hua/generation-volcengine-ark": "workspace:~",

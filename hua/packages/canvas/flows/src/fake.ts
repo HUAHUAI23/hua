@@ -1,6 +1,7 @@
 /** In-memory flow fixtures for Host consumers without a generation provider. */
+import { effectiveOutput } from './media.ts'
 import type { NodeMediaView } from '@hua/contracts'
-import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
+import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import {
   FlowError, newFlowRunId, type FlowErrorCode, type FlowRun, type FlowRunId,
   type FlowRunStatus, type FlowRunView, type Flows, type NodeRunState,
@@ -37,14 +38,6 @@ function aggregate(nodes: readonly NodeRunState[]): FlowRunStatus {
   if (nodes.some(node => node.status === 'unknown')) return 'unknown'
   if (nodes.some(node => node.status === 'cancelled')) return 'cancelled'
   return nodes.every(node => node.status === 'succeeded') ? 'succeeded' : 'failed'
-}
-
-function output(view: NodeMediaView | undefined): MediaObjectId[] | undefined {
-  if (!view) return undefined
-  const { versions, selected } = view
-  if (!selected) return versions.at(-1)?.mediaIds.slice()
-  const mediaId = versions.find(version => version.taskId === selected.taskId)?.mediaIds[selected.index]
-  return mediaId === undefined ? undefined : [mediaId]
 }
 
 /**
@@ -112,7 +105,7 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
     },
 
     effectiveOutput(canvasId, nodeId) {
-      return output(options.mediaView?.(canvasId, nodeId))
+      return effectiveOutput(options.mediaView?.(canvasId, nodeId))
     },
 
     settleNode(runId, nodeId, outcome) {

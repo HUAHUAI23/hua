@@ -6,7 +6,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobHandle, JobHooks, JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
-import { GenerationError, HUA_GEN_ERROR_CODES } from '@hua/generation'
+import { GenerationTaskDraftSchema, GenerationError, HUA_GEN_ERROR_CODES } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId } from '@hua/ids'
@@ -25,6 +25,9 @@ import {
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
+import { Receipts, type DeliveryReceipts } from './receipts.ts'
+
+export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
 
 /** Stable errors exposed by the generation-task service. */
 export const HUA_TASK_ERROR_CODES = [
@@ -112,6 +115,8 @@ export interface GenTaskDependencies {
 
 /** Persistent generation task operations implemented by the Host. */
 export interface GenTasks {
+  /** 按指定的毫秒租期操作生成任务的通知收据。 */
+  deliveryReceipts(leaseMs: number): DeliveryReceipts
   create(input: { readonly draft: GenerationTaskDraft; readonly origin: TaskOrigin; readonly source: ConnectionSource; readonly idempotencyKey: string }): GenTask
   get(id: GenTaskId): GenTask | undefined
   list(filter?: GenTaskFilter): readonly GenTask[]
@@ -210,9 +215,16 @@ export class GenTasksService implements GenTasks {
     this.#pollSlots = new PollSlots(this.#config)
     this.#now = dependencies.now ?? Date.now
     this.#token = dependencies.createToken ?? randomUUID
-    const pending = dependencies.database.read(db => db.all(
-      "SELECT id,status_version,submission_token FROM gen_tasks WHERE status IN ('queued','submitting','running','downloading')",
-    ))
+    const pending = dependencies.database.transaction(db => {
+      const rows = db.all(
+        "SELECT id,status_version,submission_token,draft_json FROM gen_tasks WHERE status IN ('queued','submitting','running','downloading')",
+      )
+      for (const row of rows) {
+        const draft = GenerationTaskDraftSchema.parse(parseJson(row.draft_json))
+        inputRefs(dependencies.mediaStore, db, GenTaskIdSchema.parse(row.id), draft, 'ref')
+      }
+      return rows
+    })
     for (const row of pending) {
       const id = GenTaskIdSchema.parse(row.id)
       const version = integer(row.status_version)
@@ -221,6 +233,10 @@ export class GenTasksService implements GenTasks {
         void this.#recover(id, version, row.submission_token).catch((error: unknown) => { this.#backgroundFailure(id, error) })
       })
     }
+  }
+
+  deliveryReceipts(leaseMs: number): DeliveryReceipts {
+    return new Receipts(this.dependencies.database, leaseMs)
   }
 
   create(input: Parameters<GenTasks['create']>[0]): GenTask {
@@ -241,6 +257,7 @@ export class GenTasksService implements GenTasks {
           id, JSON.stringify(origin), idempotencyKey, String(validated.model), JSON.stringify(input.draft),
           JSON.stringify(validated.config), input.source, deadlineAt, JSON.stringify(estimate), now, now,
         ])
+        inputRefs(this.dependencies.mediaStore, db, id, input.draft, 'ref')
       })
     } catch (error) {
       const existing = this.dependencies.database.read(db => db.get('SELECT id FROM gen_tasks WHERE idempotency_key=?', [idempotencyKey]))
@@ -286,7 +303,7 @@ export class GenTasksService implements GenTasks {
     const now = this.#now()
     const taskId = GenTaskIdSchema.parse(id)
     const changed = this.dependencies.database.transaction(db => {
-      const prior = db.get('SELECT status,status_version,attempt,provider_result_json,error_code FROM gen_tasks WHERE id=?', [taskId])
+      const prior = db.get('SELECT draft_json,status,status_version,attempt,provider_result_json,error_code FROM gen_tasks WHERE id=?', [taskId])
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
       const retryDownload = prior.status === 'failed' && typeof prior.provider_result_json === 'string'
         && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED'
@@ -302,6 +319,8 @@ export class GenTasksService implements GenTasks {
         error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
       [target, target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      const draft = GenerationTaskDraftSchema.parse(parseJson(prior.draft_json))
+      inputRefs(this.dependencies.mediaStore, db, taskId, draft, 'ref')
       if (retryDownload) db.run("UPDATE gen_task_attempts SET state='downloading',error_code=NULL,settled_at=NULL WHERE task_id=? AND attempt=?",
         [taskId, integer(prior.attempt)])
       return { previous: GenTaskStatusSchema.parse(prior.status) }
@@ -771,7 +790,7 @@ export class GenTasksService implements GenTasks {
           db.run('INSERT INTO gen_task_resources(task_id,role,slot,media_id,ordinal) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
             [id, resource.role, resource.slot, resource.mediaId, resource.ordinal])
         }
-        updateTaskState(db, task, 'succeeded', now, { settledAt: now, providerResultJson: null })
+        updateTaskState(this.dependencies.mediaStore, db, task, 'succeeded', now, { settledAt: now, providerResultJson: null })
         db.run("UPDATE gen_task_attempts SET state='succeeded',settled_at=? WHERE task_id=? AND attempt=?", [now, id, task.attempt])
       })
     } catch (error) {
@@ -858,7 +877,7 @@ export class GenTasksService implements GenTasks {
     const settledAt = isSettled(to) ? now : null
     const token = this.#active.get(id)?.token
     this.dependencies.database.transaction(db => {
-      updateTaskState(db, task, to, now, { nextPollAt: null, ...fields, settledAt }, token)
+      updateTaskState(this.dependencies.mediaStore, db, task, to, now, { nextPollAt: null, ...fields, settledAt }, token)
       if (status !== 'queued') db.run('UPDATE gen_task_attempts SET state=?,settled_at=?,error_code=? WHERE task_id=? AND attempt=?', [
         to, settledAt, fields.errorCode ?? null, id, attempt,
       ])
@@ -967,7 +986,14 @@ function readTask(db: SqliteSession, id: string): GenTask | undefined {
   return output
 }
 
-function updateTaskState(db: SqliteSession, task: GenTask, to: GenTaskStatus, now: number, fields: Record<string, unknown>, token?: string): void {
+function inputRefs(store: MediaStoreHost, db: SqliteSession, id: GenTaskId, draft: { readonly media?: readonly { readonly mediaObjectId: MediaObjectId }[] }, action: 'ref' | 'unref'): void {
+  const owner = { kind: 'task', id, role: 'input' }
+  for (const mediaId of new Set(draft.media?.map(input => input.mediaObjectId))) {
+    store[action](mediaId, owner, db)
+  }
+}
+
+function updateTaskState(store: MediaStoreHost, db: SqliteSession, task: GenTask, to: GenTaskStatus, now: number, fields: Record<string, unknown>, token?: string): void {
   const { id, status, statusVersion } = task
   const set: string[] = ['status=?', 'status_version=status_version+1', 'updated_at=?']
   const values: (string | number | null)[] = [to, now]
@@ -983,6 +1009,7 @@ function updateTaskState(db: SqliteSession, task: GenTask, to: GenTaskStatus, no
     AND (? IS NULL OR submission_token=?)`, [...values, id, status, statusVersion, token ?? null, token ?? null])
   if (Number(result.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
   if (isSettled(to)) {
+    inputRefs(store, db, id, task.draft, 'unref')
     const taskVersion = db.get('SELECT status_version,origin_json FROM gen_tasks WHERE id=?', [id])
     const origin = parseOrigin(taskVersion?.origin_json)
     if (origin.initiator.author === 'agent') {

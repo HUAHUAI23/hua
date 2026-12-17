@@ -4,13 +4,15 @@ Host provider for authoritative canvas rooms. It restores each room from its lat
 
 Canvas nodes use nested Y.Maps. Prompt and text fields use Y.Text. The provider validates node and edge projections before returning them to callers.
 
-The public Host Canvas Service validates M0 text-node add, update, and move batches before calling the provider's single transaction writer. It also binds a canvas to its first Session in SQLite without replacing a prior binding. Client and Agent callers use the public Canvas Service and never submit a raw Yjs update.
+Host 在同一快照上暂存节点、连线、分组与拆组操作，再一次性验证并提交。媒体边与目标槽位条目双向匹配，接续边只连接视频生成节点且独占下游首帧，引用边不参与执行环路检测。
+
+Host 在 SQLite 中将画布绑定到首个会话，保留已有绑定。客户端和 Agent 通过公开的画布服务提交操作，不能直接提交原始 Yjs 更新。
 
 Host 以连接 ID 隔离用户撤销栈，`captureTimeout` 默认 500 毫秒。Agent 的 Yjs UndoManager 按主会话与调用 ID 隔离，同一调用的写入一起撤销。后续写入覆盖相同字段或更改新增节点时，整次调用失效，其他字段的编辑仍然保留。
 
 迁移 v4 把日志中可恢复的 Agent 调用索引到 `canvas_agent_calls`。索引与后续更新同事务写入，在压缩后保留。Host 重启只恢复索引，已知调用返回 `history-cleared`。升级前已压缩且没有日志的调用无法识别。
 
-Stored node schemas reject unknown fields. Adding a persisted field requires a release that reads both old and new data before writing it, or a migration that upgrades stored data first.
+画布模块 v5 在打开房间前登记 M2 格式版本。M1 记录不需要重写，旧程序按模块版本拒绝打开新版数据库。节点、布局和边的读取均拒绝未知字段。
 
 Recovery fails closed on a corrupt snapshot, update, origin, sequence, or node projection. The update log remains available for explicit repair.
 
