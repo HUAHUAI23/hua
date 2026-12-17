@@ -5,6 +5,7 @@
   "files": [],
   "references": [
     { "path": "packages/media/attachments-media" },
+    { "path": "packages/media/compose" },
     { "path": "packages/media/ffmpeg" },
     { "path": "packages/agent/free-chat" },
     { "path": "packages/agent/knowledge" },

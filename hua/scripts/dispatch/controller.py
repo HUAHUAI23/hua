@@ -130,18 +130,30 @@ def work_missing(job, pr):
 
 
 def failed_checks(pr):
-    """返回每个检查名的最新运行是否失败。"""
+    """按名称取最新运行，构建和分片重跑期间不沿用上一轮 CI 的失败。"""
     latest = {}
     for index, check in enumerate(pr["statusCheckRollup"]):
         name = check.get("name") or check.get("context")
-        if not name or name == "review-gate":
+        outcome = (check.get("conclusion") or check.get("state") or check.get("status") or "").upper()
+        if not name or name == "review-gate" or outcome == "SKIPPED":
             continue
-        key = (check.get("startedAt") or check.get("completedAt") or "",
-               check.get("completedAt") or "", index)
+        start = check.get("startedAt") or check.get("completedAt") or ""
+        # 排队的重跑可能还没有开始时间。
+        pending = outcome in ("QUEUED", "PENDING", "IN_PROGRESS", "WAITING", "REQUESTED")
+        key = (pending and not start, start, check.get("completedAt") or "", index)
         if name not in latest or key > latest[name][0]:
-            latest[name] = (key, check.get("conclusion") or check.get("state") or "")
-    return {name for name, (_, outcome) in latest.items()
-            if outcome.upper() in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
+            latest[name] = (key, outcome, pending)
+    failures = {name for name, (_, outcome, _) in latest.items()
+                if outcome in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
+    ci = {name: key[1] for name, (key, _, _) in latest.items()
+          if name in ("ci", "ci-build") or name.startswith("Test changed files (")}
+    if any(pending for name, (_, _, pending) in latest.items() if name in ci):
+        return failures - ci.keys()
+    # 新构建完成到分片、汇总开始之间，旧结果仍可能出现在 rollup 中。
+    if "ci" in failures and ci["ci"] < max(ci.values()):
+        failures.remove("ci")
+    failures.difference_update(name for name, start in ci.items() if start < ci.get("ci-build", ""))
+    return failures
 
 
 def checks_need_fix(pr, vote):
@@ -155,14 +167,15 @@ def checks_need_fix(pr, vote):
     return not behind_main(pr, comparison) or waiting_for_checks(pr, comparison)
 
 
-def fix_pushed(job, pr, reviewer):
-    """重试记录可能已经指向修复提交。旧任务没有记录派修原因。"""
+def fix_missing(job, pr, reviewer):
+    """退回后核对提交时间。检查重跑或恢复时，同一提交也能继续审查。"""
     cause = job.get("fix_for")
-    if cause == "changes" or (not cause and not needs_rebase(pr) and not failed_checks(pr)):
-        vote, date = latest_vote(pr, reviewer, changes_only=reviewer == "self")
-        if vote == "changes":
-            return pr["commits"][-1]["committedDate"] > date
-    return job["head"] != pr["headRefOid"]
+    vote, date = latest_vote(pr, reviewer, changes_only=reviewer == "self")
+    if vote == "changes" and pr["commits"][-1]["committedDate"] <= date:
+        return True
+    if vote == "changes" and cause == "changes":
+        return False
+    return job["head"] == pr["headRefOid"] and bool(failed_checks(pr))
 
 
 def recorded_branch(issue):
@@ -215,7 +228,7 @@ def stage(job, issue, pr):
         job["fix_for"] = "changes" if vote == "changes" else "rebase" if rebase else "checks"
         set_label(issue, "in-progress")
     elif vote == "approve":
-        job.update(state="waiting", rebase_head=None)
+        job.update(state="waiting", reason="", rebase_head=None)
         set_label(issue, "in-review")
     elif self_review(issue):
         # 等待期间发生追加推送或撤回结论，交还作者补审。
@@ -269,6 +282,13 @@ def reconcile(job, issue, health, now):
     elif state == "running" and error == "missing_session" and job.get("sid") and not job.get("timeout"):
         job.update(state="queued", after=0, sid=None, sid_cli=None)
     elif state == "queued":
+        # 等待槽位期间，失败的检查可能已经重跑。
+        if job["kind"] == "fix" and job.get("fix_for") == "checks":
+            pr = pull(job)
+            if pr and not pr["isDraft"] and not failed_checks(pr):
+                stage(job, issue, pr)
+                close_later(job, now)
+                store(job)
         return
     else:
         pr = pull(job)
@@ -290,7 +310,7 @@ def reconcile(job, issue, health, now):
             reason = reason or missing
         elif job["kind"] == "review" and not decision(pr, job["reviewer"]):
             reason = reason or "缺少审查结论"
-        elif job["kind"] == "fix" and not rebase_head and not fix_pushed(job, pr, reviewer):
+        elif job["kind"] == "fix" and not rebase_head and fix_missing(job, pr, reviewer):
             reason = reason or "修复尚未推送"
         elif (reviewer == "self" and not rebase_head and not decision(pr, reviewer)
               and not failed_checks(pr)):
