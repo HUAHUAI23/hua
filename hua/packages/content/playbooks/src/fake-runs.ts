@@ -89,7 +89,7 @@ export function createRuns(
     const next = { ...prior, state, ...fields }
     const changed = !isDeepStrictEqual(entry.view, next) || entry.script.active === null
     entry.view = next
-    entry.script.active = isActive(state) ? next : null
+    entry.script.active = isActive(state) ? { view: next, quote: entry.quote } : null
     if (changed) notify({
       scriptId: next.scriptId, runId: next.id, position: next.position, state,
       ...(next.chainRunId ? { chainRunId: next.chainRunId } : {}),
@@ -98,8 +98,11 @@ export function createRuns(
     return structuredClone(next)
   }
 
-  function uncertain(entry: Entry) {
-    return transition(entry, 'unknown', { errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
+  function uncertain(entry: Entry, cause?: unknown) {
+    return transition(entry, 'unknown', {
+      errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+      ...(cause instanceof ChainError ? { chainErrorCode: cause.code } : {}),
+    })
   }
 
   function estimate(script: FakeScript, step: Step) {
@@ -150,10 +153,12 @@ export function createRuns(
     transition(entry, 'queued')
     let chain: ChainRun
     try {
+      authorize(script)
+      script.checkQuote(slot, quote)
       chain = playbookChains.run(id, { ...request, idempotencyKey: entry.key }, options.owner)
     } catch (cause) {
       const error = failure(cause)
-      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN') return uncertain(entry)
+      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN') return uncertain(entry, cause)
       transition(entry, 'failed', { errorCode: error.code })
       throw error
     }
@@ -191,7 +196,7 @@ export function createRuns(
       outcome = chains.outcome(chain.id)
     } catch (cause) {
       if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_FORBIDDEN') throw failure(cause)
-      return uncertain(entry)
+      return uncertain(entry, cause)
     }
     if (!outcome) return chain.status === 'running' && !entry.applying ? transition(entry, 'running') : uncertain(entry)
     const { usage, status } = outcome
@@ -216,7 +221,7 @@ export function createRuns(
     const result = () => script.view(slot.position)
     if (view.state === (action === 'adopt' ? 'adopted' : 'rejected')) return result()
     if (view.state === 'adopted' || view.state === 'rejected') throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
-    if (script.active?.id !== runId || view.state !== 'awaiting_checkpoint' || !view.chainRunId) {
+    if (script.active?.view.id !== runId || view.state !== 'awaiting_checkpoint' || !view.chainRunId) {
       throw new PlaybookError('HUA_PLY_BUSY', { runId })
     }
     if (script.revision !== edit.expectedRevision) {
@@ -226,18 +231,18 @@ export function createRuns(
       transition(entry, 'rejected')
       return result()
     }
-    const { materials, intent } = script.prepare(slot)
-    if (!isDeepStrictEqual(materials, quote.materials) || !isDeepStrictEqual(intent.target, quote.target)) {
-      throw new PlaybookError('HUA_PLY_STALE_INPUT', { runId, positions: [slot.position] })
-    }
+    script.checkQuote(slot, quote)
+    const origin = options.origin()
     entry.applying = true
     transition(entry, 'applying')
     let receipt
     try {
-      receipt = playbookChains.apply(runId, view.chainRunId, options.origin())
+      authorize(script)
+      script.checkQuote(slot, quote)
+      receipt = playbookChains.apply(runId, view.chainRunId, origin)
     } catch (cause) {
       const error = failure(cause)
-      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN' || error.code === 'HUA_PLY_STORAGE_FAILED') uncertain(entry)
+      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN' || error.code === 'HUA_PLY_STORAGE_FAILED') uncertain(entry, cause)
       else {
         entry.applying = false
         transition(entry, 'awaiting_checkpoint', { errorCode: error.code })

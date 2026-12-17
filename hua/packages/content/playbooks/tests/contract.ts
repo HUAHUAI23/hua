@@ -292,9 +292,28 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const run = await ready()
     documents.save(source.documentId, '编辑原文', { ...person, expectedVersion: 1 })
     expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
-    expect(service.read(step.scriptId).activeRun?.state).toBe('awaiting_checkpoint')
+    expect(service.read(step.scriptId)).toMatchObject({
+      activeRun: { state: 'awaiting_checkpoint' }, actions: ['reject'],
+      changes: [{ ...source, position: null, currentVersion: 2 }],
+    })
     service.decide(step, run.id, 'reject')
     expect(service.estimate(step).materials).toEqual([{ ...source, position: null, version: 2 }])
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('提交状态的同步监听器改动原文后，派发和采纳都重新核对报价', async () => {
+    const { service, start, ready, documents, onRun, run, apply, step, source } = setup()
+    onRun.mockImplementation(({ state }) => {
+      if (state === 'queued') documents.save(source.documentId, '变版', { ...person, expectedVersion: 1 })
+    })
+    expect(start).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(run).not.toHaveBeenCalled()
+    onRun.mockImplementation(({ state }) => {
+      if (state === 'applying') documents.save(source.documentId, '再次变版', { ...person, expectedVersion: 2 })
+    })
+    const pending = await ready()
+    expect(() => service.decide(step, pending.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(service.read(step.scriptId).actions).toEqual(['reject'])
     expect(apply).not.toHaveBeenCalled()
   })
 

@@ -7,10 +7,13 @@ import { PlaybookError } from './errors.ts'
 import { expand, locate, type Slot } from './fake-positions.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
-  Position, RunId, RunView, ScriptId, ScriptSummary, ScriptView,
+  Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView,
 } from './types.ts'
 
-/** 关联链请求的原文和已采纳稿只传给 CHN 文档版本。 */
+/**
+ * @param ref - 原文、已采纳稿或应用回执。
+ * @returns 仅含 DOC 标识和版本的引用。
+ */
 export function basis({ documentId, version }: BasisRef): BasisRef {
   return { documentId, version }
 }
@@ -37,7 +40,7 @@ export class FakeScript {
   readonly slots: Slot[]
   revision = 1
   updatedAt = Date.now()
-  active: RunView | null = null
+  active: { view: RunView; quote: Quote } | null = null
 
   constructor(readonly method: MethodSnapshot, readonly input: CreateScriptInput, readonly docs: Pick<Documents, 'list' | 'read'>) {
     const { source, title, episodes } = input
@@ -58,7 +61,7 @@ export class FakeScript {
     if (expected !== this.revision) {
       throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: this.id, revision: this.revision })
     }
-    if (this.active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: this.id, runId: this.active.id })
+    if (this.active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: this.id, runId: this.active.view.id })
   }
 
   private inspect() {
@@ -101,18 +104,25 @@ export class FakeScript {
    */
   view(focus?: Position): ScriptView {
     const { valid, changes, versions } = this.inspect()
-    const selected = focus ?? this.active?.position ?? this.slots.find(s => !valid.has(s))?.position
-      ?? { ...this.method.delivery, episode: this.slots.find(s => s.position.stepId === this.method.delivery.stepId)?.position.episode ?? null }
-    const slot = locate(this.slots, selected)
+    const selected = focus ?? this.active?.view.position
+    const slot = selected ? locate(this.slots, selected) : this.slots.find(s => !valid.has(s))
+      ?? this.slots.find(s => s.position.stepId === this.method.delivery.stepId)
+    if (!slot) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const waiting = slot.required.filter(s => !valid.has(s)).map(s => s.position)
     const saved = slot.history.at(-1)
     const actions: PlaybookAction[] = []
     if (valid.has(slot) && slot.position.stepId === this.method.delivery.stepId) actions.push('handoff')
-    if (this.active && locate(this.slots, this.active.position) === slot) {
-      const { state } = this.active
+    let differences = changes.get(slot) ?? []
+    if (this.active && locate(this.slots, this.active.view.position) === slot) {
+      const { view: { state }, quote } = this.active
       if (state === 'running') actions.push('cancel')
       if (state === 'running' || state === 'unknown') actions.push('reconcile')
-      if (state === 'awaiting_checkpoint') actions.push('adopt', 'reject')
+      if (state === 'awaiting_checkpoint') {
+        // 重写时，待审候选和上次采纳稿可能使用不同版本的原文。
+        differences = this.quoteChanges(slot, quote, versions)
+        if (!waiting.length && !differences.length) actions.push('adopt')
+        actions.push('reject')
+      }
     } else if (!this.active && !waiting.length) {
       if (saved && versions.get(saved.documentId) !== saved.version) actions.push('amend')
       else actions.push('estimate')
@@ -123,17 +133,40 @@ export class FakeScript {
     })
     return structuredClone({
       ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes,
-      stages, focus: slot.position, checkpoints: slot.history, activeRun: this.active, waiting,
-      changes: changes.get(slot) ?? [], actions,
+      stages, focus: slot.position, checkpoints: slot.history, activeRun: this.active?.view ?? null, waiting,
+      changes: differences, actions,
     })
+  }
+
+  private quoteChanges(slot: Slot, quote: Quote, versions: ReadonlyMap<BasisRef['documentId'], number>): BasisChange[] {
+    const { materials, target } = quote
+    const refs: (BasisRef & { position: Position | null })[] = [...materials]
+    if (target.kind === 'save') {
+      refs.push({ documentId: target.documentId, version: target.expectedVersion, position: slot.position })
+    }
+    return refs.flatMap(ref => {
+      const currentVersion = versions.get(ref.documentId) ?? null
+      return currentVersion === ref.version ? [] : [{ ...basis(ref), position: ref.position, currentVersion }]
+    })
+  }
+
+  /**
+   * @param slot - 已占用的位置。
+   * @param quote - 本次派发或采纳使用的报价。
+   */
+  checkQuote(slot: Slot, quote: Quote): void {
+    const { versions, valid } = this.inspect()
+    const changes = this.quoteChanges(slot, quote, versions)
+    if (changes.length || slot.required.some(input => !valid.has(input))) {
+      throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position], changes })
+    }
   }
 
   /**
    * @param slot - 本次准备生成或手改的位置。
    * @returns 已复核的输入及其上游检查点。
    */
-  materials(slot: Slot): Material[] {
-    const { valid, changes, versions } = this.inspect()
+  materials(slot: Slot, { valid, changes, versions } = this.inspect()): Material[] {
     const waiting = slot.required.filter(s => !valid.has(s))
     if (waiting.length) {
       const diffs = waiting.flatMap(s => changes.get(s) ?? [])
@@ -159,9 +192,10 @@ export class FakeScript {
    * @returns 单步链意图与工作台独立保留的追溯信息。
    */
   prepare(slot: Slot) {
-    const materials = this.materials(slot)
+    const status = this.inspect()
+    const materials = this.materials(slot, status)
     const saved = slot.history.at(-1)
-    if (saved && this.inspect().versions.get(saved.documentId) !== saved.version) {
+    if (saved && status.versions.get(saved.documentId) !== saved.version) {
       throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
     }
     const source = materials.find(ref => ref.position === null)
