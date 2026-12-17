@@ -7,7 +7,8 @@ import type { CostEstimate } from '@hua/generation'
 import { z } from 'zod'
 import { ChainError } from './errors.ts'
 import { newChainRunId, type ChainRunId, type ChainScope } from './requests.ts'
-import type { ChainRun } from './results.ts'
+import { readCompletion, settleRun } from './stored-outcome.ts'
+import type { ChainCompletion, ChainOutcome, ChainRun } from './results.ts'
 import { requestHash, runId, storage, storedInput, usageSchema, type ChainInput } from './stored-input.ts'
 import { workUnits } from './work-units.ts'
 
@@ -49,10 +50,14 @@ function byKey(db: SqliteSession, scope: ChainScope, key: string) {
   return db.get('SELECT * FROM chain_runs WHERE scope_kind=? AND scope_id=? AND idempotency_key=?', [scope.kind, scope.id, key])
 }
 
-function lookup(db: SqliteSession, id: ChainRunId) {
+function runRow(db: SqliteSession, id: ChainRunId) {
   const row = db.get('SELECT * FROM chain_runs WHERE id=?', [id])
   if (!row) throw new ChainError('HUA_CHAIN_RUN_NOT_FOUND')
-  return snapshot(row)
+  return row
+}
+
+function lookup(db: SqliteSession, id: ChainRunId) {
+  return snapshot(runRow(db, id))
 }
 
 /** 在已登记 chains 迁移的本机库中持久化运行。 */
@@ -112,6 +117,23 @@ export class ChainStore {
       db.run(`UPDATE chain_runs SET completed=?, usage_json=?, seq=seq+1, updated_at=?
         WHERE id=? AND state='running' AND completed<=?`, [completed, JSON.stringify(usage), Date.now(), id, completed])
       return lookup(db, id)
+    }))
+  }
+
+  /** 整图和终态原子提交。编译成功时须提供实际编译器版本。 */
+  settle(id: ChainRunId, completion: ChainCompletion, compilerVersion?: string): StoredChainRun {
+    return storage(() => this.database.transaction(db => {
+      settleRun(db, lookup(db, id), completion, compilerVersion)
+      return lookup(db, id)
+    }))
+  }
+
+  /** 运行中无终态，成功编译时按镜头顺序返回完整图和报告。 */
+  outcome(id: ChainRunId): ChainOutcome | undefined {
+    return storage(() => this.database.read(db => {
+      const row = runRow(db, id)
+      const result = readCompletion(db, snapshot(row), row)
+      return result && { ...result, runId: id, receipts: [] }
     }))
   }
 }
