@@ -443,6 +443,35 @@ async function savedOffset(folder: string, offset: number) {
   })
 }
 
+it('keeps GC idle time suspended through a URL download and reports a restored original once', async () => {
+  const { store, home, database, file, bytes, restored } = await fixture()
+  const { id } = await store.importFile(file, upload)
+  database.transaction(db => {
+    db.run("UPDATE media_objects SET status='trashed' WHERE id=?", [id])
+    db.writeSyncable('media_objects', { id, deleted: true })
+  })
+  const { response } = reply(200, { etag, 'content-length': String(bytes.length) }, bytes.subarray(0, 23), true)
+  const download = store.importUrl(remoteUrl, upload)
+  await savedOffset(join(home, 'tmp', 'media-imports'), 23)
+  let now = Date.now() + store.config.gcIdleMs
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  onTestFinished(() => { clock.mockRestore() })
+  expect(store.idle()).toBe(false)
+  expect(restored).not.toHaveBeenCalled()
+  response.push(bytes.subarray(23))
+  response.push(null)
+  await expect(download).resolves.toMatchObject({ id, status: 'ready' })
+  expect(restored).toHaveBeenCalledExactlyOnceWith(id)
+  expect(store.idle()).toBe(false)
+  now += store.config.gcIdleMs
+  expect(store.idle()).toBe(true)
+  await expect(store.importUrl('http://127.0.0.1', upload)).rejects.toMatchObject({ code: 'HUA_MEDIA_REMOTE_URL_BLOCKED' })
+  expect(store.idle()).toBe(false)
+  now += store.config.gcIdleMs
+  expect(store.idle()).toBe(true)
+  expect(restored).toHaveBeenCalledOnce()
+})
+
 it.each([etag, modified])('resumes a disconnected stream after restart with If-Range %s and verifies the whole file', async validator => {
   const { home, store, database, bytes, imported } = await fixture()
   const folder = join(home, 'tmp', 'media-imports')
