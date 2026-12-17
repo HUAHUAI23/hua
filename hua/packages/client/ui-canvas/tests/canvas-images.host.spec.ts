@@ -1,0 +1,650 @@
+import { Context } from '@deepseek-ai/cordis'
+import type { CanvasOp, CanvasOrigin } from '@hua/canvas'
+import { ConnectionSelector } from '@hua/connections'
+import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import type { GenTask, GenTasks } from '@hua/gen-tasks'
+
+type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
+import { newCanvasId, newConnectionId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import {
+  GOOGLE_GENAI_MODEL_SPECS,
+  volcengineSeedance20MiniSpec,
+  volcengineSeedance20Spec,
+  volcengineSeedance25FlashSpec,
+  volcengineSeedance25Spec,
+  volcengineSeedream55Spec,
+} from '@hua/model-catalog'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { CanvasImages } from '../src/index.ts'
+import {
+  collectValidatedModelParams,
+  parseSelectOptionValue,
+  reconcileModelParams,
+  resolveEffectiveParamFields,
+  validateModelParams,
+} from '../src/model-params.ts'
+
+const veo31Spec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-generate-preview')
+const veo31FastSpec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-fast-generate-preview')
+
+describe('ModelSpec parameter validation & reconciliation against real catalog specs', () => {
+  it('validates defaults and converts numeric select options for Seedance 2.0 mini, 2.5 and 2.5 Flash', () => {
+    const specs = [
+      volcengineSeedance20MiniSpec,
+      volcengineSeedance25Spec,
+      volcengineSeedance25FlashSpec,
+    ]
+    for (const spec of specs) {
+      expect(spec.ui).toBeDefined()
+      const ui = spec.ui!
+      expect(validateModelParams({}, ui)).toEqual({ valid: true, missingKeys: [], invalidKeys: [] })
+      expect(validateModelParams(ui.defaults, ui)).toEqual({ valid: true, missingKeys: [], invalidKeys: [] })
+      expect(spec.paramsSchema.safeParse({ prompt: 'A red kite over the bay', ...ui.defaults }).success).toBe(true)
+
+      expect(validateModelParams({ durationSeconds: '6' }, ui).invalidKeys).toContain('durationSeconds')
+
+      const durationField = ui.fields.find(field => field.key === 'durationSeconds')
+      expect(durationField).toBeDefined()
+      const parsedSix = parseSelectOptionValue(durationField!, '6', ui.defaults)
+      expect(parsedSix).toBe(6)
+      expect(spec.paramsSchema.safeParse({ prompt: 'A red kite over the bay', ...ui.defaults, durationSeconds: parsedSix }).success).toBe(true)
+    }
+  })
+
+  it('enforces integer min and step when switching from Seedance 2.0 mini to Veo 3.1', () => {
+    expect(veo31Spec?.ui).toBeDefined()
+    const veoSpec = veo31Spec!
+    const veoUi = veoSpec.ui!
+    const miniDefaults = volcengineSeedance20MiniSpec.ui!.defaults
+    expect(miniDefaults.durationSeconds).toBe(5)
+
+    // 5s violates Veo 3.1's min=4, step=2 constraint (valid values: 4, 6, 8).
+    expect(validateModelParams({ durationSeconds: 5, resolution: '720p' }, veoUi)).toEqual({
+      valid: false,
+      missingKeys: [],
+      invalidKeys: ['durationSeconds'],
+    })
+    expect(veoSpec.paramsSchema.safeParse({ prompt: 'A kite', durationSeconds: 5, resolution: '720p' }).success).toBe(false)
+
+    // Switching from Seedance 2.0 mini default (5s) resets durationSeconds to Veo's default 8s.
+    const fromDefault = reconcileModelParams(miniDefaults, veoUi)
+    expect(fromDefault.durationSeconds).toBe(8)
+    expect(validateModelParams(fromDefault, veoUi)).toEqual({ valid: true, missingKeys: [], invalidKeys: [] })
+    expect(veoSpec.paramsSchema.safeParse({ prompt: 'A kite', ...fromDefault }).success).toBe(true)
+
+    // Switching with 6s keeps 6s because (6 - 4) % 2 === 0 and 6 is within [4, 8].
+    const fromSix = reconcileModelParams({ ...miniDefaults, durationSeconds: 6 }, veoUi)
+    expect(fromSix.durationSeconds).toBe(6)
+    expect(validateModelParams(fromSix, veoUi)).toEqual({ valid: true, missingKeys: [], invalidKeys: [] })
+    expect(veoSpec.paramsSchema.safeParse({ prompt: 'A kite', ...fromSix }).success).toBe(true)
+  })
+
+  it('preserves ui.frame params across real Veo 3.1/Fast and Imagen 4 specs and deduplicates Seedance controls', () => {
+    const veo31 = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-generate-preview')
+    const veo31Fast = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-fast-generate-preview')
+    const imagen4 = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'image/google/imagen-4.0-generate-001')
+    expect(veo31?.ui).toBeDefined()
+    expect(veo31Fast?.ui).toBeDefined()
+    expect(imagen4?.ui).toBeDefined()
+    expect(volcengineSeedance20MiniSpec.ui).toBeDefined()
+
+    const veoInput = { aspectRatio: '9:16', resolution: '4k', durationSeconds: 8 }
+    expect(veo31!.paramsSchema.safeParse({ prompt: 'Drone flyover', ...veoInput }).success).toBe(true)
+    expect(veo31Fast!.paramsSchema.safeParse({ prompt: 'Drone flyover', ...veoInput }).success).toBe(true)
+
+    const switched = reconcileModelParams(veoInput, veo31Fast!.ui!)
+    expect(switched).toEqual(veoInput)
+    expect(veo31Fast!.paramsSchema.safeParse({ prompt: 'Drone flyover', ...switched }).success).toBe(true)
+    expect(validateModelParams(switched, veo31Fast!.ui!).valid).toBe(true)
+
+    const seedanceFields = resolveEffectiveParamFields(volcengineSeedance20MiniSpec.ui!)
+    expect(seedanceFields.filter(field => field.key === 'ratio')).toHaveLength(1)
+    expect(seedanceFields.filter(field => field.key === 'resolution')).toHaveLength(1)
+
+    const imagenInput = { aspectRatio: '16:9', imageSize: '2K', count: 2 }
+    const collected = collectValidatedModelParams(imagenInput, imagen4!.ui!)
+    expect(collected).toEqual(imagenInput)
+    expect(imagen4!.paramsSchema.safeParse({ prompt: 'Portrait study', ...collected }).success).toBe(true)
+  })
+})
+
+describe('Host CanvasImages dynamic params and flow orchestration', () => {
+  it('validates and forwards dynamic Seedream 5.5 params (watermark, outputFormat, size) into genTasks.create draft', () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const taskId = newGenTaskId()
+    const mediaId = newMediaObjectId()
+    const createdInputs: GenTaskCreateInput[] = []
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('canvas', {
+      get: (id: typeof canvasId) => ({ id, title: 'Main', createdAt: 0, updatedAt: 0 }),
+      read: (id: typeof canvasId) => ({ id, seq: 1, nodes: [], edges: [] }),
+      apply: () => ({ seq: 2, created: {} }),
+    } as never)
+    ctx.provide('generation', {
+      models: {
+        list: (kind?: string) => (kind === 'image' ? [volcengineSeedream55Spec] : []),
+        get: (key: string) => {
+          if (key === volcengineSeedream55Spec.key) return volcengineSeedream55Spec
+          throw new Error(`Unexpected model: ${key}`)
+        },
+      },
+    } as never)
+    ctx.provide('genTasks', {
+      create: vi.fn((input: GenTaskCreateInput): GenTask => {
+        createdInputs.push(input)
+        return {
+          id: taskId,
+          origin: input.origin,
+          idempotencyKey: input.idempotencyKey,
+          model: input.draft.model,
+          draft: input.draft,
+          config: {},
+          source: input.source,
+          status: 'succeeded',
+          statusVersion: 1,
+          attempt: 1,
+          deadlineAt: 2_000,
+          estimate: { currency: 'CNY', amount: 0.2, metrics: {} },
+          createdAt: 1_000,
+          updatedAt: 1_000,
+          resources: [{ role: 'output', slot: 'default', mediaId, ordinal: 0 }],
+        }
+      }),
+    } as never)
+    ctx.provide('mediaStore', {
+      get: () => ({ id: mediaId, mime: 'image/jpeg' }),
+    } as never)
+
+    const host = new CanvasImages(ctx)
+    const result = host.run({
+      canvasId,
+      nodeId,
+      key: 'idem-seedream-55',
+      model: volcengineSeedream55Spec.key,
+      prompt: 'Sunlit ceramic studio',
+      size: '2K',
+      params: {
+        size: '2K',
+        watermark: true,
+        outputFormat: 'jpeg',
+      },
+    })
+
+    expect(result).toEqual({ id: taskId, status: 'succeeded', mediaIds: [mediaId] })
+    expect(createdInputs).toHaveLength(1)
+    expect(createdInputs[0]?.draft.model).toBe(volcengineSeedream55Spec.key)
+    expect(createdInputs[0]?.draft.params).toMatchObject({
+      prompt: 'Sunlit ceramic studio',
+      size: '2K',
+      watermark: true,
+      outputFormat: 'jpeg',
+    })
+
+    // Invalid dynamic param values are rejected before reaching genTasks.create.
+    expect(() => host.run({
+      canvasId,
+      nodeId,
+      key: 'idem-seedream-invalid',
+      model: volcengineSeedream55Spec.key,
+      prompt: 'Sunlit ceramic studio',
+      params: { outputFormat: 'gif' },
+    })).toThrow(/Invalid|HUA_CANVAS_OP_INVALID|expected/i)
+    expect(createdInputs).toHaveLength(1)
+  })
+
+  it('lists video models with connection status, persists updateNode, and invokes ctx.flows.run/cancel', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const appliedOps: Array<{ ops: readonly CanvasOp[]; origin: CanvasOrigin }> = []
+    const events: FlowRunView[] = []
+    const fakeFlows = createFakeFlows({
+      emit(view) {
+        events.push(view)
+        ctx.emit('hua/canvas/run-state', view)
+      },
+    })
+    const runSpy = vi.spyOn(fakeFlows, 'run')
+    const cancelSpy = vi.spyOn(fakeFlows, 'cancel')
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('genTasks', {} as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('canvas', {
+      get: (id: typeof canvasId) => ({ id, title: 'Main', createdAt: 0, updatedAt: 0 }),
+      read: (id: typeof canvasId) => ({ id, seq: 1, nodes: [], edges: [] }),
+      apply: (_id: typeof canvasId, ops: readonly CanvasOp[], origin: CanvasOrigin) => {
+        appliedOps.push({ ops, origin })
+        return { seq: 2, created: {} }
+      },
+    } as never)
+    ctx.provide('generation', {
+      models: {
+        list: (kind?: string) => (kind === 'video' ? [volcengineSeedance20MiniSpec, volcengineSeedance25Spec] : []),
+      },
+    } as never)
+    const selector = new ConnectionSelector()
+    selector.register({
+      id: newConnectionId(),
+      kind: 'video',
+      source: 'byok',
+      upstream: 'volcengine',
+      format: 'volcengine-ark',
+      baseUrl: 'https://ark.example.test',
+      models: [volcengineSeedance20MiniSpec.key],
+      weight: 1,
+      enabled: true,
+      health: 'healthy',
+      healthScore: 1,
+    })
+    ctx.provide('connections', {
+      selector,
+      list: (kind?: Parameters<ConnectionSelector['list']>[0]) => selector.list(kind),
+      select: (request: Parameters<ConnectionSelector['select']>[0]) => selector.select(request),
+    })
+    ctx.provide('flows', fakeFlows)
+
+    const host = new CanvasImages(ctx)
+    const models = host.generationModels()
+    expect(models.map(item => ({ key: item.key, hasConnection: item.hasConnection }))).toEqual([
+      { key: volcengineSeedance20MiniSpec.key, hasConnection: true },
+      { key: volcengineSeedance25Spec.key, hasConnection: false },
+    ])
+
+    const seq = host.updateNode({
+      canvasId,
+      nodeId,
+      nodeType: 'video_generation',
+      prompt: 'Updated prompt',
+      params: { durationSeconds: 6 },
+    })
+    expect(seq).toBe(2)
+    expect(appliedOps[0]?.origin.author).toBe('person')
+
+    const handle = host.runNode({ canvasId, nodeId })
+    expect(runSpy).toHaveBeenCalledWith(canvasId, { nodeId }, expect.objectContaining({ author: 'person' }))
+    await host.cancelRun({ runId: handle.id })
+    expect(cancelSpy).toHaveBeenCalledWith(handle.id)
+    expect(events.length).toBeGreaterThan(0)
+  })
+
+  it('filters out stale run-state snapshots in followRuns when flows.nodeState points to a newer run', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const runA = newFlowRunId()
+    const runB = newFlowRunId()
+    const origin: CanvasOrigin = { author: 'person', clientId: 'local' }
+    let latestState: NodeRunState | undefined
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('canvas', {} as never)
+    ctx.provide('generation', {} as never)
+    ctx.provide('genTasks', {} as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('flows', {
+      nodeState: (cid: typeof canvasId, nid: typeof nodeId) => (
+        cid === canvasId && nid === nodeId ? latestState : undefined
+      ),
+    } as never)
+
+    const host = new CanvasImages(ctx)
+    const controller = new AbortController()
+    const stream = host.followRuns({ canvasId }, controller.signal)
+    const received: Array<{ runId: string; status: string }> = []
+    const reader = (async () => {
+      for await (const item of stream) {
+        received.push({ runId: item.runId, status: item.status })
+        if (received.length >= 3) controller.abort()
+      }
+    })()
+
+    const emitMember = (runId: typeof runA, status: NodeRunState['status'], isLatest: boolean) => {
+      const member: NodeRunState = {
+        runId,
+        nodeId,
+        status,
+        createdAt: 1_000,
+        updatedAt: 1_000,
+      }
+      if (isLatest) latestState = member
+      const view: FlowRunView = {
+        id: runId,
+        canvasId,
+        target: { nodeId },
+        origin,
+        status: status === 'queued' || status === 'skipped' ? 'running' : status,
+        createdAt: 1_000,
+        updatedAt: 1_000,
+        nodes: [member],
+      }
+      ctx.emit('hua/canvas/run-state', view)
+    }
+
+    // Wait a tick for followRuns to attach its listener before emitting events.
+    await Promise.resolve()
+    emitMember(runA, 'queued', true)
+    emitMember(runB, 'running', true)
+    // Stale completion of runA while flows.nodeState still points to runB must be dropped.
+    emitMember(runA, 'succeeded', false)
+    emitMember(runB, 'succeeded', true)
+
+    await reader
+    expect(received).toEqual([
+      { runId: runA, status: 'queued' },
+      { runId: runB, status: 'running' },
+      { runId: runB, status: 'succeeded' },
+    ])
+  })
+
+  it('uses ConnectionSelector.candidates for byok routing without consuming probes and updates after recovery', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-17T05:00:00Z'))
+    onTestFinished(() => { vi.useRealTimers() })
+
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const selector = new ConnectionSelector({ failureThreshold: 1, cooldownMs: 500 })
+    const openConnId = newConnectionId()
+    selector.register({
+      id: openConnId,
+      kind: 'video',
+      source: 'byok',
+      upstream: 'volcengine',
+      format: 'volcengine-ark',
+      baseUrl: 'https://ark.example.test',
+      models: [volcengineSeedance20MiniSpec.key],
+      weight: 1,
+      enabled: true,
+      health: 'open',
+      healthScore: 1,
+    })
+    // A cloud-only healthy connection must not make byok routing appear available.
+    selector.register({
+      id: newConnectionId(),
+      kind: 'video',
+      source: 'cloud',
+      upstream: 'volcengine',
+      format: 'volcengine-ark',
+      baseUrl: 'https://cloud.example.test',
+      models: [volcengineSeedance25Spec.key],
+      weight: 1,
+      enabled: true,
+      health: 'healthy',
+      healthScore: 1,
+    })
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('canvas', {} as never)
+    ctx.provide('genTasks', {} as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('generation', {
+      models: {
+        list: (kind?: string) => (kind === 'video' ? [volcengineSeedance20MiniSpec, volcengineSeedance25Spec] : []),
+      },
+    } as never)
+    ctx.provide('connections', {
+      selector,
+      list: (kind?: Parameters<ConnectionSelector['list']>[0]) => selector.list(kind),
+      select: (request: Parameters<ConnectionSelector['select']>[0]) => selector.select(request),
+    })
+
+    const host = new CanvasImages(ctx)
+
+    // While the unique byok connection is open and cooling down, hasConnection must be false.
+    expect(selector.candidates({ kind: 'video', model: volcengineSeedance20MiniSpec.key, source: 'byok' })).toEqual([])
+    expect(host.generationModels().map(item => ({ key: item.key, hasConnection: item.hasConnection }))).toEqual([
+      { key: volcengineSeedance20MiniSpec.key, hasConnection: false },
+      { key: volcengineSeedance25Spec.key, hasConnection: false },
+    ])
+
+    // Once cooldown elapses, repeated generationModels() calls report hasConnection: true
+    // without consuming the half-open probe opportunity.
+    vi.advanceTimersByTime(500)
+    expect(host.generationModels().find(item => item.key === volcengineSeedance20MiniSpec.key)?.hasConnection).toBe(true)
+    expect(host.generationModels().find(item => item.key === volcengineSeedance20MiniSpec.key)?.hasConnection).toBe(true)
+
+    // The probe is still available for the real selector.select() call.
+    const probe = selector.select({ kind: 'video', model: volcengineSeedance20MiniSpec.key, source: 'byok' })
+    expect(probe.id).toBe(openConnId)
+    expect(probe.health).toBe('half_open')
+
+    // While the single probe is in flight (half_open), no other candidate is available.
+    expect(host.generationModels().find(item => item.key === volcengineSeedance20MiniSpec.key)?.hasConnection).toBe(false)
+
+    // After the probe succeeds, the connection recovers and generationModels() reports available again.
+    selector.reportSuccess(probe)
+    expect(host.generationModels().find(item => item.key === volcengineSeedance20MiniSpec.key)?.hasConnection).toBe(true)
+  })
+
+  it('preserves untouched JSON params on prompt-only updateNode and accepts nested JSON values on param updateNode', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const stored: { prompt: string; params: Record<string, unknown> } = {
+      prompt: 'Original prompt',
+      params: {
+        durationSeconds: 5,
+        tags: ['wide', 'sunset'],
+        nested: { seed: 7, active: true, empty: null },
+        nullable: null,
+      },
+    }
+
+    ctx.provide('canvas', {
+      get: () => ({ id: canvasId }),
+      read: () => ({ id: canvasId, nodes: [], edges: [] }),
+      apply: (_id: unknown, ops: readonly CanvasOp[]) => {
+        for (const op of ops) {
+          if (op.op === 'update_node' && (op.patch.nodeType === 'video_generation' || op.patch.nodeType === 'image_generation')) {
+            if (op.patch.prompt !== undefined) stored.prompt = op.patch.prompt
+            if (op.patch.params !== undefined) stored.params = structuredClone(op.patch.params)
+          }
+        }
+        return { seq: 1 }
+      },
+    } as never)
+    ctx.provide('generation', { models: { list: () => [], get: () => { throw new Error('unused') } } } as never)
+    ctx.provide('genTasks', {} as never)
+    ctx.provide('mediaStore', {} as never)
+
+    const host = new CanvasImages(ctx)
+
+    // Prompt-only edit leaves JSON params untouched.
+    host.updateNode({
+      canvasId,
+      nodeId,
+      nodeType: 'video_generation',
+      prompt: 'Only prompt changed',
+    })
+    expect(stored.prompt).toBe('Only prompt changed')
+    expect(stored.params).toEqual({
+      durationSeconds: 5,
+      tags: ['wide', 'sunset'],
+      nested: { seed: 7, active: true, empty: null },
+      nullable: null,
+    })
+
+    // Param edit persists arrays, nested objects and null without stripping.
+    host.updateNode({
+      canvasId,
+      nodeId,
+      nodeType: 'video_generation',
+      params: {
+        ...stored.params,
+        durationSeconds: 6,
+      },
+    })
+    expect(stored.params).toEqual({
+      durationSeconds: 6,
+      tags: ['wide', 'sunset'],
+      nested: { seed: 7, active: true, empty: null },
+      nullable: null,
+    })
+  })
+
+  it('reconciles and validates cross-field constraints when switching from Seedance 2.0 to Veo 3.1 and Veo 3.1 Fast', () => {
+    expect(veo31Spec).toBeDefined()
+    expect(veo31FastSpec).toBeDefined()
+    const targetSpecs = [veo31Spec!, veo31FastSpec!]
+    const specByKey = new Map([
+      [volcengineSeedance20Spec.key, volcengineSeedance20Spec],
+      ...targetSpecs.map(spec => [spec.key, spec] as const),
+    ])
+
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    let currentNodeModel = volcengineSeedance20Spec.key
+    let currentNodeParams: Record<string, unknown> = { resolution: '1080p', durationSeconds: 6 }
+    const fakeFlows = createFakeFlows()
+    const runSpy = vi.spyOn(fakeFlows, 'run')
+
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', {} as never)
+    ctx.provide('typertGateway', {} as never)
+    ctx.provide('genTasks', {} as never)
+    ctx.provide('mediaStore', {} as never)
+    ctx.provide('flows', fakeFlows)
+    ctx.provide('canvas', {
+      get: (id: typeof canvasId) => ({ id, title: 'Main', createdAt: 0, updatedAt: 0 }),
+      read: (id: typeof canvasId) => ({
+        id,
+        seq: 1,
+        nodes: [{
+          id: nodeId,
+          position: { x: 0, y: 0 },
+          createdBy: 'person',
+          data: {
+            nodeType: 'video_generation',
+            title: 'Shot',
+            prompt: 'A red kite over the bay',
+            model: currentNodeModel,
+            params: currentNodeParams,
+            mediaView: { versions: [] },
+          },
+        }],
+        edges: [],
+      }),
+      apply: () => ({ seq: 2, created: {} }),
+    } as never)
+    ctx.provide('generation', {
+      models: {
+        list: (kind?: string) => (kind === 'video' ? [volcengineSeedance20Spec, ...targetSpecs] : []),
+        get: (key: string) => {
+          const spec = specByKey.get(key as typeof volcengineSeedance20Spec.key)
+          if (!spec) throw new Error(`Unknown model ${key}`)
+          return spec
+        },
+      },
+    } as never)
+
+    const host = new CanvasImages(ctx)
+
+    // Seedance 2.0 accepts 1080p + 6s.
+    expect(
+      volcengineSeedance20Spec.paramsSchema.safeParse({
+        prompt: 'A red kite over the bay',
+        resolution: '1080p',
+        durationSeconds: 6,
+      }).success,
+    ).toBe(true)
+
+    for (const target of targetSpecs) {
+      // Failing combination: 1080p + 6s is rejected by Veo 3.1 / Veo 3.1 Fast.
+      expect(
+        target.paramsSchema.safeParse({
+          prompt: 'A red kite over the bay',
+          resolution: '1080p',
+          durationSeconds: 6,
+        }).success,
+      ).toBe(false)
+
+      const invalidCheck = host.validateParams({
+        model: target.key,
+        params: { resolution: '1080p', durationSeconds: 6 },
+      })
+      expect(invalidCheck.valid).toBe(false)
+      expect(invalidCheck.invalidKeys).toContain('durationSeconds')
+
+      // Reconcile keeps 1080p and resets incompatible durationSeconds to default 8.
+      const reconciled = host.reconcileParams({
+        model: target.key,
+        params: { resolution: '1080p', durationSeconds: 6, ratio: '16:9', generateAudio: true },
+      })
+      expect(reconciled.resolution).toBe('1080p')
+      expect(reconciled.durationSeconds).toBe(8)
+      expect(target.paramsSchema.safeParse({ prompt: 'A red kite over the bay', ...reconciled }).success).toBe(true)
+      expect(host.validateParams({ model: target.key, params: reconciled })).toEqual({
+        valid: true,
+        missingKeys: [],
+        invalidKeys: [],
+      })
+
+      // Control group 1: 720p + 6s is preserved and valid.
+      const control720p = host.reconcileParams({
+        model: target.key,
+        params: { resolution: '720p', durationSeconds: 6 },
+      })
+      expect(control720p.resolution).toBe('720p')
+      expect(control720p.durationSeconds).toBe(6)
+      expect(target.paramsSchema.safeParse({ prompt: 'A red kite over the bay', ...control720p }).success).toBe(true)
+      expect(host.validateParams({ model: target.key, params: control720p })).toEqual({
+        valid: true,
+        missingKeys: [],
+        invalidKeys: [],
+      })
+
+      // Control group 2: 1080p + 8s is preserved and valid.
+      const control1080p = host.reconcileParams({
+        model: target.key,
+        params: { resolution: '1080p', durationSeconds: 8 },
+      })
+      expect(control1080p.resolution).toBe('1080p')
+      expect(control1080p.durationSeconds).toBe(8)
+      expect(target.paramsSchema.safeParse({ prompt: 'A red kite over the bay', ...control1080p }).success).toBe(true)
+      expect(host.validateParams({ model: target.key, params: control1080p })).toEqual({
+        valid: true,
+        missingKeys: [],
+        invalidKeys: [],
+      })
+
+      // Host runNode rejects invalid 1080p + 6s before invoking ctx.flows.run.
+      currentNodeModel = target.key
+      currentNodeParams = { resolution: '1080p', durationSeconds: 6 }
+      expect(() => host.runNode({ canvasId, nodeId })).toThrow(/HUA_GEN_INVALID_CONFIG/)
+      expect(runSpy).not.toHaveBeenCalled()
+
+      // Host runNode accepts control groups and invokes ctx.flows.run.
+      currentNodeParams = { resolution: '720p', durationSeconds: 6 }
+      const run720 = host.runNode({ canvasId, nodeId })
+      expect(run720.id).toBeTruthy()
+      currentNodeParams = { resolution: '1080p', durationSeconds: 8 }
+      const run1080 = host.runNode({ canvasId, nodeId })
+      expect(run1080.id).toBeTruthy()
+      runSpy.mockClear()
+    }
+  })
+})
