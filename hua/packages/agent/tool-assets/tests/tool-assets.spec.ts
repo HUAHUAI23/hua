@@ -1,0 +1,232 @@
+import { Context } from '@deepseek-ai/cordis'
+import {
+  mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
+} from '@deepseek-ai/dsh-agent-loop-testkit'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import type { CanvasService } from '@hua/canvas'
+import * as kit from '@hua/agent-kit'
+import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
+import { MediaError, type MediaObject, type MediaStoreHost } from '@hua/media-store'
+import { AssetError, createFakeStoryAssets, StoryAssetsController, type AssetScope } from '@hua/story-assets'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as plugin from '../src/index.ts'
+
+const sessionId = SessionId('asset-tools-session')
+const callId = ToolCallId('asset-tools-call')
+
+function mediaObject(mime: MediaObject['mime'] = 'image/png'): MediaObject {
+  return {
+    id: newMediaObjectId(), mime, sha256: 'a'.repeat(64), bytes: 100, width: null, height: null,
+    fps: null, durationMs: null, hasAudio: null, purpose: 'upload', sourceKind: 'file', status: 'ready',
+  }
+}
+
+async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(kit)
+  const canvasId = scope.kind === 'canvas' ? scope.id : newCanvasId()
+  const projectId = scope.kind === 'project' ? scope.id : undefined
+  const canvas = {
+    canvasForSession: vi.fn<CanvasService['canvasForSession']>(() => canvasId),
+    get: vi.fn<CanvasService['get']>(() => ({
+      id: canvasId, title: 'Test canvas', ...(projectId ? { projectId } : {}),
+      sessionId, createdAt: 1, updatedAt: 1,
+    })),
+    create: vi.fn(), list: vi.fn(), read: vi.fn(), bindSession: vi.fn(), apply: vi.fn(),
+    canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), fingerprint: vi.fn(), describeChanges: vi.fn(),
+  } satisfies CanvasService
+  const storyAssets = createFakeStoryAssets()
+  const getMedia = vi.fn<MediaStoreHost['get']>()
+  ctx.provide('mediaStore', {
+    get: getMedia, importFile: vi.fn(), importStream: vi.fn(), importUrl: vi.fn(), open: vi.fn(),
+    ref: vi.fn(), unref: vi.fn(), restore: vi.fn(), urlFor: vi.fn(), registerOwnerKind: vi.fn(), pathFor: vi.fn(),
+  })
+  ctx.provide('canvas', canvas)
+  ctx.provide('storyAssets', storyAssets)
+  const registration = ctx.plugin(plugin)
+  await registration
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const agent = await harness.create(sessionId)
+  const invoke = (name: string, args: object) => executeModelToolFixture(ctx, {
+    name, agent, callId, arguments: args, signal: new AbortController().signal,
+  })
+  return { ctx, canvas, storyAssets, getMedia, registration, agent, invoke, scope }
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('story asset tools', () => {
+  it('registers read and draft metadata and resolves the project scope for the Session canvas', async () => {
+    const scope: AssetScope = { kind: 'project', id: newProjectId() }
+    const { ctx, canvas, scope: actualScope, registration, agent, invoke } = await setup(scope)
+    expect(ctx.huaTools.get('asset_list', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
+    expect(ctx.huaTools.get('asset_read', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
+    expect(ctx.huaTools.get('asset_upsert', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
+    expect(ctx.huaTools.get('asset_attach_image', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
+    await invoke('asset_list', {})
+    expect(canvas.get).toHaveBeenCalledWith(canvas.canvasForSession(sessionId))
+    expect(actualScope).toEqual(scope)
+    await registration.dispose()
+    expect(ctx.tools.get('asset_list', agent)).toBeUndefined()
+  })
+
+  it('lists assets and reads a matching detail using the service reference index', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const created = storyAssets.upsert(scope, { type: 'character', name: '林花', description: '穿蓝色外套' }, { author: 'person' })
+    const listed = await invoke('asset_list', { type: 'character' })
+    expect(listed).toMatchObject({ isError: false, value: { assets: [{ ref: created.refKey, name: '林花' }] } })
+    expect(listed.content).toEqual([{ type: 'text', text: `1 个故事资产：${created.refKey} 林花` }])
+
+    const base = storyAssets.get(created.id).variants.find(variant => variant.stateKey === 'base')
+    if (!base) throw new Error('Missing default state')
+    const read = await invoke('asset_read', { ref: created.refKey })
+    expect(read).toMatchObject({
+      isError: false,
+      value: { asset: { ref: created.refKey, name: '林花', variants: [{ ref: base.refKey, stateKey: 'base' }] } },
+    })
+    expect(storyAssets.resolveRef(scope, created.refKey)).toMatchObject({ kind: 'asset', assetId: created.id })
+  })
+
+  it('renders only the requested asset, state or image in model content', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const asset = storyAssets.upsert(scope, {
+      type: 'character', name: '林花', description: '穿蓝色外套',
+      variants: [{ stateKey: 'rain', title: '雨天' }],
+    }, { author: 'person' })
+    const [base, rain] = storyAssets.get(asset.id).variants
+    if (!base || !rain) throw new Error('Missing test states')
+    const front = storyAssets.addImage(rain.id, newMediaObjectId(), { caption: '撑伞正面' })
+    const side = storyAssets.addImage(rain.id, newMediaObjectId(), { caption: '侧面' })
+    const header = `${asset.refKey} 林花（character）穿蓝色外套`
+    const baseLine = `状态 ${base.refKey} 默认（base）`
+    const rainLine = `状态 ${rain.refKey} 雨天（rain）`
+    const frontLine = `主图 ${front.refKey} ${rain.refKey} ${front.mediaId} 撑伞正面`
+    const sideLine = `图片 ${side.refKey} ${rain.refKey} ${side.mediaId} 侧面`
+    for (const [ref, lines] of [
+      [asset.refKey, [header, baseLine, rainLine, frontLine, sideLine]],
+      [rain.refKey, [header, rainLine, frontLine, sideLine]],
+      [side.refKey, [header, rainLine, sideLine]],
+    ] as const) {
+      const result = await invoke('asset_read', { ref })
+      expect(result.content).toEqual([{ type: 'text', text: lines.join('\n') }])
+    }
+  })
+
+  it.each(['base', 'rain'])('matches Remote edits and primary selection for the %s state', async stateKey => {
+    const { ctx, storyAssets, scope, invoke, getMedia } = await setup()
+    const remote = new StoryAssetsController(ctx, createFakeStoryAssets())
+    const input = { type: 'scene', name: '旧车站', description: '老式站台' } as const
+    const seed = { ...input, name: '车站', variants: [{ stateKey: 'rain', title: '雨天' }] }
+    const uiSeed = remote.upsert(scope, seed)
+    const toolSeed = storyAssets.upsert(scope, seed, { author: 'person' })
+    const uiResult = remote.upsert(scope, { ...input, id: uiSeed.id })
+    const write = await invoke('asset_upsert', { ...input, ref: toolSeed.refKey })
+    expect(write.value).toMatchObject({ ref: uiResult.refKey, name: uiResult.name, type: uiResult.type })
+    expect(write.meta).toEqual({
+      schema: 'hua.asset.changed.v1', version: 1, action: 'upsert',
+      ref: uiResult.refKey, name: uiResult.name, type: uiResult.type,
+    })
+
+    const state = remote.get(uiResult.id).variants.find(variant => variant.stateKey === stateKey)
+    if (!state) throw new Error('Missing Remote state')
+    const ref = stateKey === 'base' ? toolSeed.refKey : state.refKey
+    for (const [caption, isPrimary] of [['站台全景', false], ['站台近景', true]] as const) {
+      const media = mediaObject()
+      getMedia.mockReturnValueOnce(media)
+      const request = { mediaId: media.id, caption, isPrimary }
+      const uiImage = remote.addImage(state.id, request)
+      const attachment = await invoke('asset_attach_image', { ref, ...request })
+      const binding = { ref: uiImage.refKey, assetRef: uiResult.refKey, mediaId: media.id }
+      expect(attachment.value).toMatchObject(binding)
+      expect(attachment.meta).toEqual({ schema: 'hua.asset.changed.v1', version: 1, action: 'attach_image', ...binding })
+    }
+
+    const ui = remote.get(uiResult.id)
+    expect(ui.images.map(image => image.isPrimary)).toEqual([false, true])
+    const read = await invoke('asset_read', { ref: toolSeed.refKey })
+    expect(read.value).toMatchObject({
+      asset: {
+        ref: ui.refKey, name: ui.name, type: ui.type, description: ui.description,
+        variants: ui.variants.map(variant => ({ ref: variant.refKey, stateKey: variant.stateKey, title: variant.title })),
+        images: ui.images.map(image => ({
+          ref: image.refKey, variantRef: state.refKey, mediaId: image.mediaId,
+          caption: image.caption, isPrimary: image.isPrimary,
+        })),
+      },
+    })
+  })
+
+  it.each([
+    ['asset_read', { ref: 'missing_asset' }],
+    ['asset_upsert', { ref: 'missing_asset', type: 'prop', name: '钥匙' }],
+    ['asset_attach_image', { ref: 'missing_asset', mediaId: newMediaObjectId() }],
+  ])('returns corrective guidance for stale %s references', async (name, args) => {
+    const { invoke } = await setup()
+    const result = await invoke(name, args)
+    expect(result).toMatchObject({
+      isError: true,
+      error: { info: { code: 'HUA_ASSET_REF_NOT_FOUND' } },
+    })
+    expect(JSON.stringify(result)).toContain('asset_list')
+  })
+
+  it('rejects explicit empty and wrong-kind write references without modifying assets', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const item = storyAssets.upsert(scope, { type: 'character', name: '林花' }, { author: 'person' })
+    const image = storyAssets.addImage(item.defaultVariantId, newMediaObjectId())
+    const before = storyAssets.get(item.id)
+    const [state] = before.variants
+    if (!state) throw new Error('Missing default state')
+    const update = { type: 'character', name: '新名字' }
+    for (const [tool, args, code] of [
+      ['asset_upsert', { ...update, ref: '' }, 'HUA_ASSET_REF_NOT_FOUND'],
+      ['asset_upsert', { ...update, ref: state.refKey }, 'HUA_ASSET_REF_INVALID'],
+      ['asset_upsert', { ...update, ref: image.refKey }, 'HUA_ASSET_REF_INVALID'],
+      ['asset_attach_image', { ref: image.refKey, mediaId: newMediaObjectId(), isPrimary: true }, 'HUA_ASSET_REF_INVALID'],
+    ] as const) {
+      const result = await invoke(tool, args)
+      expect(result).toMatchObject({ isError: true, error: { info: { name: 'AssetToolError', code } } })
+      expect(JSON.stringify(result.content)).toContain('asset_list')
+      expect(storyAssets.list(scope)).toEqual([item])
+      expect(storyAssets.get(item.id)).toEqual(before)
+    }
+  })
+
+  it('preserves the current primary and bindings when media is invalid or unavailable', async () => {
+    const { storyAssets, scope, invoke, getMedia } = await setup()
+    const item = storyAssets.upsert(scope, { type: 'prop', name: '钥匙' }, { author: 'person' })
+    storyAssets.addImage(item.defaultVariantId, newMediaObjectId(), { isPrimary: true })
+    const before = storyAssets.get(item.id)
+    const addImage = vi.spyOn(storyAssets, 'addImage')
+    const checkFailure = async (mediaId: string) => {
+      const result = await invoke('asset_attach_image', { ref: item.refKey, mediaId, isPrimary: true })
+      expect(result).toMatchObject({
+        isError: true, error: { info: { name: 'AssetToolError', code: 'HUA_ASSET_MEDIA_INVALID' } },
+      })
+      expect(JSON.stringify(result.content)).toContain('re-import the image')
+      expect(storyAssets.get(item.id)).toEqual(before)
+    }
+
+    await checkFailure('not-a-media-id')
+    expect(getMedia).not.toHaveBeenCalled()
+    await checkFailure(newMediaObjectId())
+    for (const media of [mediaObject('audio/wav'), mediaObject('video/mp4'), { ...mediaObject(), status: 'trashed' } as const]) {
+      getMedia.mockReturnValueOnce(media)
+      await checkFailure(media.id)
+      expect(getMedia).toHaveBeenLastCalledWith(media.id)
+    }
+    getMedia.mockImplementationOnce(() => { throw new MediaError('HUA_MEDIA_FILE_MISSING') })
+    await checkFailure(newMediaObjectId())
+    expect(addImage).not.toHaveBeenCalled()
+
+    const image = mediaObject()
+    getMedia.mockReturnValueOnce(image)
+    addImage.mockImplementationOnce(() => { throw new AssetError('HUA_ASSET_MEDIA_INVALID') })
+    await checkFailure(image.id)
+    expect(addImage).toHaveBeenCalledOnce()
+  })
+})

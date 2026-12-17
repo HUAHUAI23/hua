@@ -139,3 +139,6 @@
 
     - id: hua-tool-generate
       name: '@hua/tool-generate'
+
+    - id: hua-tool-assets
+      name: '@hua/tool-assets'
