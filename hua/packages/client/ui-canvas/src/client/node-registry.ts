@@ -34,6 +34,7 @@ export interface CanvasNodeUiProps {
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   t: CanvasTranslate
   runtime?: CanvasNodeRuntimeState | undefined
+  hasAttributionBadge?: boolean | undefined
 }
 
 /** Props passed to an optional node inspector panel when the node is selected. */

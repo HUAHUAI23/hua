@@ -6,6 +6,7 @@ import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasEdit } from '@hua/canvas-yjs/types'
 import type { MediaObjectId, NodeId } from '@hua/ids'
+import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
 import {
   defaultMediaUrlFor,
@@ -14,11 +15,11 @@ import {
   type NodeUiRegistry,
 } from './node-registry.ts'
 import { buildNodeTypes, CanvasNodeProvider, createDefaultNodeUiRegistry } from './node-renderer.tsx'
-import { synchronize, type Actions } from './sync.ts'
+import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
 import { Overview } from './overview.tsx'
 import css from './surface.module.css'
 
-type Props = PropsRuntime<'hua.canvas.surface'> & PropsLocale<'huaFlow'> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & PropsLocale<'huaFlow'> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -27,6 +28,63 @@ type Props = PropsRuntime<'hua.canvas.surface'> & PropsLocale<'huaFlow'> & {
   subscribeRuntime?: (id: NodeId, listener: () => void) => () => void
 }
 
+interface HighlightStore {
+  readonly isHighlighted: (id: string) => boolean
+  readonly subscribe: (id: string, listener: () => void) => () => void
+  replace(ids: Iterable<string>): void
+  remove(ids: Iterable<string>): void
+  clear(): void
+}
+
+function createHighlightStore(): HighlightStore {
+  const active = new Set<string>()
+  const listeners = new Map<string, Set<() => void>>()
+  const notify = (changed: Iterable<string>) => {
+    for (const id of changed) {
+      const set = listeners.get(id)
+      if (!set) continue
+      for (const listener of set) listener()
+    }
+  }
+  return {
+    isHighlighted: id => active.has(id),
+    subscribe(id, listener) {
+      let set = listeners.get(id)
+      if (!set) {
+        set = new Set()
+        listeners.set(id, set)
+      }
+      set.add(listener)
+      return () => {
+        set.delete(listener)
+        if (!set.size) listeners.delete(id)
+      }
+    },
+    replace(ids) {
+      const next = new Set(ids)
+      const changed = new Set<string>()
+      for (const id of active) if (!next.has(id)) changed.add(id)
+      for (const id of next) if (!active.has(id)) changed.add(id)
+      if (!changed.size) return
+      active.clear()
+      for (const id of next) active.add(id)
+      notify(changed)
+    },
+    remove(ids) {
+      const changed: string[] = []
+      for (const id of ids) {
+        if (active.delete(id)) changed.push(id)
+      }
+      if (changed.length) notify(changed)
+    },
+    clear() {
+      if (!active.size) return
+      const changed = Array.from(active)
+      active.clear()
+      notify(changed)
+    },
+  }
+}
 /** Render confirmed cards and keep gesture previews out of the mirror. */
 export function Surface({
   canvasId,
@@ -55,6 +113,7 @@ export function Surface({
   const closePreview = useCallback(() => { setPreview(false) }, [])
   const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
+  const [highlightStore] = useState(createHighlightStore)
   const [offline, setOffline] = useState(false)
   const [failed, setFailed] = useState(false)
   const [draft, setDraft] = useState('')
@@ -67,11 +126,18 @@ export function Surface({
   const handled = useRef<Props['focus']>(undefined)
   const area = useRef<HTMLDivElement>(null)
   const confirmed = useRef<Graph | null>(null)
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
     const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
     setMirror(nextMirror)
     let current: AbortController | undefined
+    const clearHighlightTimer = () => {
+      if (highlightTimer.current !== null) {
+        clearTimeout(highlightTimer.current)
+        highlightTimer.current = null
+      }
+    }
     const publish = (next: Graph) => {
       if (!confirmed.current && next.nodes.length > 100 && area.current) {
         const view = getViewportForBounds(getNodesBounds(next.nodes), area.current.clientWidth, area.current.clientHeight, 0.01, 1, 0.15)
@@ -81,6 +147,20 @@ export function Surface({
       }
       confirmed.current = next
       actions.changed(canvasId)
+      if (!next.snapshot && next.changedNodeIds?.length) {
+        const highlighted = next.highlightedNodeIds
+          ?? (isAgentOrigin(next.origin) ? next.changedNodeIds : [])
+        if (highlighted.length) {
+          clearHighlightTimer()
+          highlightStore.replace(highlighted)
+          highlightTimer.current = setTimeout(() => {
+            highlightStore.clear()
+            highlightTimer.current = null
+          }, AGENT_HIGHLIGHT_DURATION_MS)
+        } else {
+          highlightStore.remove(next.changedNodeIds)
+        }
+      }
       setGraph(old => {
         if (!old) return next
         const local = new Map(old.nodes.filter(node => node.dragging || node.selected).map(node => [node.id, node]))
@@ -102,10 +182,18 @@ export function Surface({
     reconnect.current()
     return () => {
       unsubscribe()
+      clearHighlightTimer()
+      highlightStore.clear()
       current?.abort()
       nextMirror.dispose()
     }
-  }, [canvasId, actions, registry])
+  }, [canvasId, actions, registry, highlightStore])
+
+  const locateConversation = useMemo(() => {
+    const locate = actions.locateConversation
+    if (!locate) return undefined
+    return (target: Omit<ConversationLocateTarget, 'canvasId'>) => locate({ canvasId, ...target })
+  }, [actions.locateConversation, canvasId])
 
   useEffect(() => {
     if (!ready || !focus || handled.current === focus || !flow.current) return
@@ -150,12 +238,22 @@ export function Surface({
     void flow.current?.setViewport(getViewportForBounds(getNodesBounds(graph.nodes), clientWidth, clientHeight, 0.01, 1, 0.15))
   }
   const nodeContext = useMemo(
-    () => (mirror ? { mirror, registry, urlFor, t, getRuntime, subscribeRuntime } : null),
-    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime],
+    () => (mirror ? {
+      mirror,
+      registry,
+      urlFor,
+      t,
+      getRuntime,
+      subscribeRuntime,
+      isHighlighted: highlightStore.isHighlighted,
+      subscribeHighlight: highlightStore.subscribe,
+      ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
+    } : null),
+    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime, highlightStore, locateConversation],
   )
   const overview = small && (graph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !graph
-  return <div className={css.surface} ref={area}>
+  return <div className={css.surface} data-canvas-surface="true" ref={area}>
     {graph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : graph.nodes} edges={overview ? [] : graph.edges}
         nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}

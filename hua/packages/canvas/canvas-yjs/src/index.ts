@@ -274,9 +274,14 @@ export class CanvasRemoteController extends TypertRemoteService {
       if (!delta) return
       // Both directions use the same JSON item envelope. The uplink capacity only applies to acknowledgements.
       const envelope = invocation.uplinkWindow?.frameOverheadBytes ?? 0
-      const metadata = Buffer.byteLength(JSON.stringify({ seq: delta.seq, update: '' }))
+      const frame: CanvasFrame = {
+        seq: delta.seq,
+        update: Buffer.from(delta.update).toString('base64'),
+        ...(delta.origin === undefined ? {} : { origin: delta.origin }),
+      }
+      const metadata = Buffer.byteLength(JSON.stringify({ ...frame, update: '' }))
       if (envelope + metadata + 4 * Math.ceil(delta.update.byteLength / 3) > this.limits.maxFrameBytes) return
-      yield { seq: delta.seq, update: Buffer.from(delta.update).toString('base64') }
+      yield frame
       if (!await acknowledged(acknowledgements, delta.seq, signal, this.limits.ackTimeoutMs)) return
       cursor = delta.seq
     }
@@ -709,9 +714,9 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       }
     }
     const seq = cursor + 1
-    const row = this.#database.read(db => db.get('SELECT "update" FROM canvas_updates WHERE canvas_id = ? AND seq = ?', [id, seq]))
+    const row = this.#database.read(db => db.get('SELECT "update", origin_json FROM canvas_updates WHERE canvas_id = ? AND seq = ?', [id, seq]))
     if (!row) return null
-    return { seq, update: readBlob(row.update, 'update') }
+    return { seq, update: readBlob(row.update, 'update'), origin: parseStoredOrigin(row.origin_json) }
   }
 
   /** Validates and atomically persists a Host transaction before publishing it to the room. */
@@ -732,13 +737,15 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       throw new CanvasError('Canvas update is invalid', 'HUA_CANVAS_OP_INVALID', { cause: error })
     }
 
-    const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
-    if (update.byteLength === 2) {
+    const initialUpdate = Y.encodeStateAsUpdate(nextDoc, beforeVector)
+    if (initialUpdate.byteLength === 2) {
       nextDoc.destroy()
       return room.seq
     }
     const seq = room.seq + 1
     const changes = deriveChanges(room.doc, writes, seq, canonicalOrigin)
+    nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin) }, canonicalOrigin)
+    const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
     const timestamp = Date.now()
     try {
       this.#database.transaction(session => {
@@ -928,6 +935,7 @@ function createDocument(): Y.Doc {
   doc.getMap('nodeFrames')
   doc.getMap('edges')
   doc.getMap('meta')
+  doc.getMap('nodeAttributions')
   return doc
 }
 
@@ -939,6 +947,40 @@ function cloneDocument(doc: Y.Doc): Y.Doc {
   const clone = createDocument()
   Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc))
   return clone
+}
+
+function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], seq: number, origin: CanvasOrigin): void {
+  const attributions = doc.getMap<unknown>('nodeAttributions')
+  const added = new Set<string>()
+  for (const change of changes) {
+    if (change.kind === 'node_added' && change.nodeId !== undefined) added.add(change.nodeId)
+  }
+  for (const change of changes) {
+    if (change.nodeId === undefined) continue
+    if (change.kind === 'node_removed') {
+      attributions.delete(change.nodeId)
+      continue
+    }
+    if (origin.author === 'person') continue
+    if (change.kind !== 'node_added' && change.kind !== 'field_changed') continue
+    const action = added.has(change.nodeId) ? 'created' : 'modified'
+    if (origin.author === 'agent') {
+      attributions.set(change.nodeId, {
+        author: 'agent',
+        action,
+        seq,
+        sessionId: origin.sessionId,
+        callId: origin.callId,
+      })
+    } else {
+      attributions.set(change.nodeId, {
+        author: 'plan',
+        action,
+        seq,
+        planRunId: origin.planRunId,
+      })
+    }
+  }
 }
 
 function applyWrites(doc: Y.Doc, writes: readonly CanvasWrite[]): void {

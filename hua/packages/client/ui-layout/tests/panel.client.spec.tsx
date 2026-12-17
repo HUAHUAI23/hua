@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { act, fireEvent } from '@testing-library/react'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -73,4 +74,308 @@ it('retains the first draft on failure and releases the bound Session on return 
   expect(send).toHaveBeenCalledWith([{ type: 'text', text: 'Draw a cat' }], 'queue')
   fireEvent.click(view.getByRole('button', { name: /Your canvases|你的画布/ }))
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
+})
+
+it('expands conversation, pages older history to locate agent calls, and reports missing plan or failed session', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const sourceSession = SessionId('sess-source')
+  const brokenSession = SessionId('sess-broken')
+
+  // Simulate a 3-page session history: page 0 (latest) -> page 1 (middle) -> page 2 (oldest, pendingConsumption)
+  const pages: readonly (readonly { readonly callId: string; readonly label: string }[])[] = [
+    [{ callId: 'call-42', label: 'Latest agent tool card' }],
+    [{ callId: 'call-middle', label: 'Middle history card' }],
+    [{ callId: 'call-old-1', label: 'Oldest history card' }],
+  ]
+  let loadedPageCount = 1
+  let pendingConsumption = false
+  const listeners = new Set<() => void>()
+  const emit = () => { for (const listener of listeners) listener() }
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  }
+  const getVisibleItems = () => pages.slice(0, loadedPageCount).flat()
+  let cachedItems = getVisibleItems()
+
+  const loadOlder = vi.fn(async () => {
+    if (loadedPageCount === 1) {
+      loadedPageCount = 2
+      pendingConsumption = true
+      cachedItems = getVisibleItems()
+      emit()
+    }
+  })
+  const consumeOlder = vi.fn(() => {
+    if (!pendingConsumption) return false
+    pendingConsumption = false
+    loadedPageCount = 3
+    cachedItems = getVisibleItems()
+    emit()
+    return true
+  })
+
+  await runtime.sessions.add({
+    id: sourceSession,
+    session: {
+      prompt: vi.fn(),
+      loadOlder,
+      consumeOlder,
+      getSnapshot: () => ({
+        sessionId: sourceSession,
+        pendingSubmissions: [],
+        running: false,
+        subagent: null,
+        removed: false,
+        openState: 'open',
+        openError: null,
+        hasMore: loadedPageCount < pages.length,
+        historyWasPartial: true,
+        loadingOlder: false,
+        historyLoadStatus: pendingConsumption ? 'pendingConsumption' : 'idle',
+        promptError: null,
+        blank: false,
+        lastAgentError: null,
+        promptAttempted: false,
+        awaitingFirstTurn: false,
+      }),
+    },
+  })
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+
+  const canvasId = newCanvasId()
+  const saveView = vi.fn(async () => {})
+  let locate: Parameters<NonNullable<CanvasPanelInjected['onLocateConversation']>>[0] | undefined
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(),
+    onLocateConversation: listener => {
+      locate = listener
+      return () => { locate = undefined }
+    },
+    onReset: () => vi.fn(),
+    saveView,
+    listCanvases: async () => ({
+      views: [{ canvasId, width: 360, mode: 'collapsed' }],
+      items: [{ id: canvasId, title: 'Storyboard', createdAt: 0, updatedAt: 0 }],
+    }),
+    createCanvas: async () => ({ id: canvasId }),
+    ensureMainSession: async () => ({ sessionId: sourceSession }),
+    retain: target => {
+      if (target === brokenSession) {
+        const release = vi.fn()
+        return {
+          sessionId: target,
+          ready: Promise.reject(new Error('Session missing')),
+          release,
+        } as never
+      }
+      return runtime.sessions.retain(target, { source: 'huaCanvas' })
+    },
+    openConversation: vi.fn(),
+  }
+
+  const scrollIntoView = vi.fn()
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
+    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.slots.register({
+    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+  }, CanvasHome)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, function ConversationView(props) {
+    const items = useSyncExternalStore(subscribe, () => cachedItems)
+    if (props.sessionId !== sourceSession) return <span>empty</span>
+    return (
+      <div>
+        {items.map(item => (
+          <section
+            key={item.callId}
+            data-chat-call-id={item.callId}
+            ref={el => { if (el) el.scrollIntoView = scrollIntoView }}
+          >{item.label}</section>
+        ))}
+      </div>
+    )
+  })
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
+
+  const view = runtime.renderRoot()
+  fireEvent.click(await view.findByText('Storyboard'))
+  expect(view.queryByText('Latest agent tool card')).toBeNull()
+  expect(locate).toBeDefined()
+
+  // 1. Agent locate expands collapsed conversation, retains sessionId, and scrolls to latest card
+  const agentResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: sourceSession,
+    callId: 'call-42',
+  })
+  expect(agentResult).toEqual({ ok: true })
+  expect(saveView).toHaveBeenCalledWith({ canvasId, width: 360, mode: 'docked' })
+  expect(view.getByText('Latest agent tool card').getAttribute('data-conversation-located')).toBe('true')
+  expect(loadOlder).not.toHaveBeenCalled()
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+  // 2. Agent call in an older history page triggers loadOlder and consumeOlder until mounted and scrolled
+  expect(view.queryByText('Oldest history card')).toBeNull()
+  const olderResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: sourceSession,
+    callId: 'call-old-1',
+  })
+  expect(olderResult).toEqual({ ok: true })
+  expect(loadOlder).toHaveBeenCalledTimes(1)
+  expect(consumeOlder).toHaveBeenCalledTimes(1)
+  expect(view.getByText('Oldest history card').getAttribute('data-conversation-located')).toBe('true')
+  expect(scrollIntoView).toHaveBeenCalledTimes(2)
+
+  // 3. Plan without a corresponding conversation message returns explicit not-found
+  const missingPlanResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'plan',
+    planRunId: 'plan-run-missing',
+  })
+  expect(missingPlanResult).toEqual({ ok: false, reason: 'not-found' })
+
+  // 4. Failed session open returns explicit session-failed
+  const failedSessionResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: brokenSession,
+    callId: 'call-99',
+  })
+  expect(failedSessionResult).toEqual({ ok: false, reason: 'session-failed' })
+})
+
+function SearchableFoldContainer({ hidden, onReveal, children, testId }: {
+  readonly hidden: boolean
+  readonly onReveal: () => void
+  readonly children: React.ReactNode
+  readonly testId: string
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (hidden) el.setAttribute('hidden', 'until-found')
+    else el.removeAttribute('hidden')
+  }, [hidden])
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.addEventListener('beforematch', onReveal)
+    return () => { el.removeEventListener('beforematch', onReveal) }
+  }, [onReveal])
+  return <div ref={ref} data-testid={testId}>{children}</div>
+}
+
+it('reveals nested hidden="until-found" turn and step containers before scrolling, and reports not-found when unrevealable', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const sourceSession = SessionId('sess-folded')
+  await runtime.sessions.add({ id: sourceSession, session: {} })
+
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas folded locate locale')
+
+  const canvasId = newCanvasId()
+  let locate: Parameters<NonNullable<CanvasPanelInjected['onLocateConversation']>>[0] | undefined
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(),
+    onLocateConversation: listener => { locate = listener; return vi.fn() },
+    onReset: () => vi.fn(),
+    saveView: vi.fn(async () => {}),
+    listCanvases: vi.fn(async () => ({
+      views: [{ canvasId, width: 360, mode: 'docked' as const }],
+      items: [{ id: canvasId, title: 'Folded Storyboard', sessionId: sourceSession, createdAt: 0, updatedAt: 0 }],
+    })),
+    createCanvas: async () => ({ id: canvasId }),
+    ensureMainSession: vi.fn(async () => ({ sessionId: sourceSession })),
+    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
+    openConversation: vi.fn(),
+  }
+
+  let scrolledWhileVisible = false
+  const scrollIntoView = vi.fn(function (this: HTMLElement) {
+    scrolledWhileVisible = this.closest('[hidden]') === null
+  })
+  const prevScrollDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView })
+  onTestFinished(() => {
+    if (prevScrollDesc) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', prevScrollDesc)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  })
+
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
+    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.slots.register({
+    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+  }, CanvasHome)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, function FoldedConversation() {
+    const [turnOpen, setTurnOpen] = useState(false)
+    const [groupOpen, setGroupOpen] = useState(false)
+    // Mirror ChatGroupSeat's reset while outer turn remains hidden.
+    useEffect(() => {
+      if (!turnOpen) setGroupOpen(false)
+    }, [turnOpen])
+    return (
+      <div>
+        <SearchableFoldContainer hidden={!turnOpen} onReveal={() => { setTurnOpen(true) }} testId="outer-turn">
+          <SearchableFoldContainer hidden={!groupOpen} onReveal={() => { setGroupOpen(true) }} testId="inner-group">
+            <div data-chat-call-id="call-folded-1">Folded tool row</div>
+          </SearchableFoldContainer>
+        </SearchableFoldContainer>
+        <div ref={el => { el?.setAttribute('hidden', 'until-found') }} data-testid="stuck-container">
+          <div data-chat-call-id="call-stuck-hidden">Stuck hidden row</div>
+        </div>
+      </div>
+    )
+  })
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
+
+  const view = runtime.renderRoot()
+  fireEvent.click(await view.findByText('Folded Storyboard'))
+  await view.findByTestId('outer-turn')
+
+  expect(view.getByTestId('outer-turn').getAttribute('hidden')).toBe('until-found')
+  expect(view.getByTestId('inner-group').getAttribute('hidden')).toBe('until-found')
+
+  const foldedResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: sourceSession,
+    callId: 'call-folded-1',
+  })
+  expect(foldedResult).toEqual({ ok: true })
+  expect(view.getByTestId('outer-turn').hasAttribute('hidden')).toBe(false)
+  expect(view.getByTestId('inner-group').hasAttribute('hidden')).toBe(false)
+  expect(scrolledWhileVisible).toBe(true)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(view.getByText('Folded tool row').getAttribute('data-conversation-located')).toBe('true')
+
+  const stuckResult = await locate!({
+    canvasId,
+    nodeId: newNodeId(),
+    author: 'agent',
+    sessionId: sourceSession,
+    callId: 'call-stuck-hidden',
+  })
+  expect(stuckResult).toEqual({ ok: false, reason: 'not-found' })
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(view.getByText('Stuck hidden row').getAttribute('data-conversation-located')).toBeNull()
 })

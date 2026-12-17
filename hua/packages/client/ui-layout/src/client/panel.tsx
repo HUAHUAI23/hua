@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
@@ -17,9 +17,25 @@ export interface CanvasFocus {
   readonly nodeId: NodeId
 }
 
+/** Target conversation message or tool call requested from a canvas node badge. */
+export interface ConversationLocateTarget {
+  readonly canvasId: CanvasId
+  readonly nodeId: string
+  readonly author: 'agent' | 'plan'
+  readonly sessionId?: string
+  readonly callId?: string
+  readonly planRunId?: string
+}
+
+/** Result of attempting to locate a source message in the conversation pane. */
+export type ConversationLocateResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: 'no-handler' | 'not-found' | 'session-failed' }
+
 /** Client actions that coordinate the Canvas service and Session Controller. */
 export interface CanvasPanelInjected {
   readonly onNavigate: (listener: (focus: CanvasFocus) => void) => () => void
+  readonly onLocateConversation?: (listener: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>) => () => void
   readonly onReset: (refresh: () => void) => () => void
   readonly listCanvases: () => Promise<CanvasListValue>
   readonly saveView: (view: CanvasView) => Promise<void>
@@ -27,6 +43,186 @@ export interface CanvasPanelInjected {
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
   readonly retain: (sessionId: SessionId) => SessionReference
   readonly openConversation: () => void
+}
+
+function escapeCssAttr(value: string): string {
+  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, '\\$&')
+}
+
+const MAX_HISTORY_LOAD_PAGES = 50
+const REVEAL_TIMEOUT_MS = 600
+const REVEAL_STEP_WAIT_MS = 120
+
+function isHiddenDetailsAncestor(details: HTMLDetailsElement, target: HTMLElement): boolean {
+  if (details.open) return false
+  const summary = details.querySelector(':scope > summary')
+  return !(summary instanceof HTMLElement && summary.contains(target))
+}
+
+function collectAncestorsToRoot(root: HTMLElement, target: HTMLElement): HTMLElement[] {
+  const chain: HTMLElement[] = []
+  let current: HTMLElement | null = target
+  while (current) {
+    chain.push(current)
+    if (current === root) break
+    current = current.parentElement
+  }
+  chain.reverse()
+  return chain
+}
+
+function isElementVisible(root: HTMLElement, element: HTMLElement): boolean {
+  if (!element.isConnected || !root.contains(element)) return false
+  const chain = collectAncestorsToRoot(root, element)
+  for (const node of chain) {
+    if (node.hasAttribute('hidden')) return false
+    if (node instanceof HTMLDetailsElement && isHiddenDetailsAncestor(node, element)) return false
+    if (typeof getComputedStyle === 'function') {
+      const style = getComputedStyle(node)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+        return false
+      }
+    }
+  }
+  if (typeof element.checkVisibility === 'function') {
+    return element.checkVisibility({ checkVisibilityCSS: true })
+  }
+  return true
+}
+
+function waitForRevealChange(target: HTMLElement, root: HTMLElement, timeoutMs: number): Promise<void> {
+  return new Promise(resolve => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      observer?.disconnect()
+      clearTimeout(timer)
+      resolve()
+    }
+    const observer = typeof MutationObserver === 'function'
+      ? new MutationObserver(() => {
+        if (!target.hasAttribute('hidden')) finish()
+      })
+      : null
+    observer?.observe(root, { attributes: true, attributeFilter: ['hidden', 'open', 'style', 'class'], subtree: true, childList: true })
+    const timer = setTimeout(finish, timeoutMs)
+  })
+}
+
+async function revealConversationMessage(
+  getRoot: () => HTMLElement | null,
+  target: ConversationLocateTarget,
+  initial: HTMLElement,
+  isMounted: () => boolean,
+  timeoutMs = REVEAL_TIMEOUT_MS,
+): Promise<HTMLElement | null> {
+  const deadline = Date.now() + timeoutMs
+  let element: HTMLElement = initial
+
+  while (isMounted()) {
+    const root = getRoot()
+    if (!root) return null
+    if (!element.isConnected || !root.contains(element)) {
+      const refreshed = findConversationMessage(root, target)
+      if (!refreshed) return null
+      element = refreshed
+    }
+    if (isElementVisible(root, element)) return element
+
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return null
+
+    const chain = collectAncestorsToRoot(root, element)
+    let revealedNode: HTMLElement | null = null
+    let openedDetails = false
+
+    for (const node of chain) {
+      if (node instanceof HTMLDetailsElement && isHiddenDetailsAncestor(node, element)) {
+        node.open = true
+        openedDetails = true
+      }
+      if (node.getAttribute('hidden') === 'until-found') {
+        node.dispatchEvent(new Event('beforematch', { bubbles: false, cancelable: false }))
+        revealedNode = node
+        // Reveal one hidden="until-found" layer at a time from outer to inner so outer turn
+        // expansion commits before inner step-group disclosure state is toggled.
+        break
+      }
+    }
+
+    if (revealedNode) {
+      await waitForRevealChange(revealedNode, root, Math.min(REVEAL_STEP_WAIT_MS, remaining))
+      continue
+    }
+    if (openedDetails) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(20, remaining)))
+      continue
+    }
+    return isElementVisible(root, element) ? element : null
+  }
+  return null
+}
+
+function findConversationMessage(root: ParentNode, target: ConversationLocateTarget): HTMLElement | null {
+  const selectors: string[] = []
+  if (target.callId) {
+    const escaped = escapeCssAttr(target.callId)
+    selectors.push(
+      `[data-call-id="${escaped}"]`,
+      `[data-chat-call-id="${escaped}"]`,
+      `[data-chat-anchor-key="call:${escaped}"]`,
+      `[title="${escaped}"]`,
+    )
+  }
+  if (target.planRunId) {
+    const escaped = escapeCssAttr(target.planRunId)
+    selectors.push(
+      `[data-plan-card="${escaped}"]`,
+      `[data-plan-run-id="${escaped}"]`,
+      `[data-run-id="${escaped}"]`,
+      `[title="${escaped}"]`,
+    )
+  }
+  if (!selectors.length) return null
+  const found = root.querySelector(selectors.join(', '))
+  return found instanceof HTMLElement ? found : null
+}
+
+function waitForConversationMessage(
+  getRoot: () => HTMLElement | null,
+  target: ConversationLocateTarget,
+  timeoutMs = 400,
+): Promise<HTMLElement | null> {
+  const root = getRoot()
+  const immediate = root ? findConversationMessage(root, target) : null
+  if (immediate) return Promise.resolve(immediate)
+  if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return Promise.resolve(null)
+  return new Promise(resolve => {
+    let settled = false
+    const finish = (element: HTMLElement | null) => {
+      if (settled) return
+      settled = true
+      observer.disconnect()
+      clearTimeout(timer)
+      resolve(element)
+    }
+    const check = () => {
+      const currentRoot = getRoot()
+      if (!currentRoot) return
+      const match = findConversationMessage(currentRoot, target)
+      if (match) finish(match)
+    }
+    const observer = new MutationObserver(check)
+    observer.observe(root ?? document.body, { childList: true, subtree: true, attributes: true })
+    const timer = setTimeout(() => {
+      const currentRoot = getRoot()
+      finish(currentRoot ? findConversationMessage(currentRoot, target) : null)
+    }, timeoutMs)
+    queueMicrotask(check)
+  })
 }
 
 /** Home list and canvas-first workspace with an embedded Conversation. */
@@ -136,6 +332,11 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   const drag = useRef<{ x: number; width: number } | null>(null)
   const mounted = useRef(false)
   const isMounted = () => mounted.current
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const activeSessionRef = useRef(activeSession)
+  activeSessionRef.current = activeSession
+  const conversationRef = useRef<HTMLElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const retrySession = useCallback(() => {
     if (form.current) {
@@ -176,6 +377,79 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       retainRef.current = null
     }
   }, [actions, boundOnOpen, canvas.id, retry])
+
+  useEffect(() => {
+    if (!actions.onLocateConversation) return
+    return actions.onLocateConversation(async target => {
+      if (target.canvasId !== canvas.id) return { ok: false, reason: 'not-found' }
+      if (modeRef.current === 'collapsed' || modeRef.current === 'canvas') {
+        save('docked')
+      }
+      let targetSessionId: SessionId | undefined
+      if (target.sessionId) {
+        targetSessionId = SessionId(target.sessionId)
+      } else if (!activeSessionRef.current && canvas.sessionId !== undefined) {
+        try {
+          const ensured = await actions.ensureMainSession(canvas.id)
+          if (!isMounted()) return { ok: false, reason: 'session-failed' }
+          targetSessionId = ensured.sessionId
+        } catch {
+          return { ok: false, reason: 'session-failed' }
+        }
+      }
+      let binding: Awaited<SessionReference['ready']> | undefined
+      if (targetSessionId && activeSessionRef.current?.sessionId !== targetSessionId) {
+        const reference = actions.retain(targetSessionId)
+        try {
+          binding = await reference.ready
+          if (!isMounted()) {
+            reference.release()
+            return { ok: false, reason: 'session-failed' }
+          }
+          const previous = retainRef.current
+          retainRef.current = reference
+          setActiveSession(reference)
+          if (previous && previous !== reference) previous.release()
+        } catch {
+          reference.release()
+          return { ok: false, reason: 'session-failed' }
+        }
+      } else if (activeSessionRef.current) {
+        try {
+          binding = await activeSessionRef.current.ready
+          if (!isMounted()) return { ok: false, reason: 'session-failed' }
+        } catch {
+          return { ok: false, reason: 'session-failed' }
+        }
+      }
+      let element = await waitForConversationMessage(() => conversationRef.current, target)
+      if (!element && binding) {
+        const session = binding.session
+        for (let page = 0; !element && page < MAX_HISTORY_LOAD_PAGES && isMounted(); page++) {
+          const snapshot = typeof session.getSnapshot === 'function' ? session.getSnapshot() : undefined
+          if (!snapshot) break
+          if (snapshot.historyLoadStatus === 'pendingConsumption') {
+            if (typeof session.consumeOlder !== 'function' || !session.consumeOlder()) break
+          } else {
+            if (!snapshot.hasMore || snapshot.historyLoadStatus === 'error' || typeof session.loadOlder !== 'function') break
+            await session.loadOlder()
+            if (!isMounted()) return { ok: false, reason: 'session-failed' }
+            if (session.getSnapshot().historyLoadStatus === 'error') break
+          }
+          element = await waitForConversationMessage(() => conversationRef.current, target, 150)
+        }
+      }
+      if (!element) return { ok: false, reason: 'not-found' }
+      const visibleElement = await revealConversationMessage(() => conversationRef.current, target, element, isMounted)
+      if (!visibleElement || !isMounted()) return { ok: false, reason: 'not-found' }
+      if (typeof visibleElement.scrollIntoView === 'function') {
+        visibleElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+      visibleElement.setAttribute('data-conversation-located', 'true')
+      setTimeout(() => { visibleElement.removeAttribute('data-conversation-located') }, 2000)
+      return { ok: true }
+    })
+  }, [actions, canvas.id, canvas.sessionId, save])
 
   const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
@@ -231,7 +505,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
         if (event.key === 'ArrowLeft') resize(conversationWidth + 20)
         if (event.key === 'ArrowRight') resize(conversationWidth - 20)
       }} />
-      <aside className={css.conversation}>
+      <aside className={css.conversation} ref={conversationRef}>
         <header className={css.tools}>
           {!full && <button onClick={() => { save(mode === 'floating' ? 'docked' : 'floating') }}>{t(mode === 'floating' ? 'dock' : 'float')}</button>}
           <button aria-pressed={full} onClick={() => { save(full ? 'docked' : 'conversation') }}>{t(full ? 'restore' : 'fullscreen')}</button>

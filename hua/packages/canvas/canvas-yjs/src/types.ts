@@ -1,5 +1,5 @@
 /** Client-safe request and result values for the Canvas Remote namespace. */
-import type { CanvasMeta } from '@hua/canvas/types'
+import type { CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasId } from '@hua/ids'
 
 /** Input for creating a canvas from Home. */
@@ -26,9 +26,9 @@ export type CanvasEdit =
   | { readonly op: 'move'; readonly positions: readonly { readonly id: string; readonly x: number; readonly y: number }[] }
 
 /** A Host-confirmed delta for the renderer mirror. */
-export interface CanvasDelta { readonly seq: number; readonly update: Uint8Array }
+export interface CanvasDelta { readonly seq: number; readonly update: Uint8Array; readonly origin?: CanvasOrigin }
 /** A persisted transaction encoded for the JSON stream. */
-export interface CanvasFrame { readonly seq: number; readonly update: string }
+export interface CanvasFrame { readonly seq: number; readonly update: string; readonly origin?: CanvasOrigin }
 /** Highest contiguous transaction applied by this receiver. */
 export interface CanvasAck { readonly appliedSeq: number }
 

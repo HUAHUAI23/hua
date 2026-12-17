@@ -1,7 +1,9 @@
 import { createContext, memo, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { MediaObjectId, NodeId } from '@hua/ids'
+import { AgentBadge } from './agent-badge.tsx'
 import type { Card, Mirror } from './mirror.ts'
+import type { ConversationLocateResult, ConversationLocateTarget } from './sync.ts'
 import {
   NodeUiRegistry,
   type CanvasMediaVariant,
@@ -22,6 +24,9 @@ export interface CanvasNodeContextValue {
   t: CanvasTranslate
   getRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
+  isHighlighted?: ((id: string) => boolean) | undefined
+  subscribeHighlight?: ((id: string, listener: () => void) => () => void) | undefined
+  onLocateConversation?: ((target: Omit<ConversationLocateTarget, 'canvasId'>) => Promise<ConversationLocateResult> | ConversationLocateResult) | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -34,14 +39,14 @@ export function CanvasNodeProvider({ value, children }: { value: CanvasNodeConte
 const noopSubscribe = () => () => {}
 
 /** Built-in memoized card for text canvas nodes. */
-export const TextNodeCard = memo(function TextNodeCard({ node, selected, t }: CanvasNodeUiProps) {
+export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasAttributionBadge }: CanvasNodeUiProps) {
   if (node.data.nodeType !== 'text') return null
   const isAgent = node.createdBy === 'agent'
   return (
     <article className={css.card} data-node-type="text" data-selected={selected ? 'true' : 'false'} data-agent={isAgent ? 'true' : 'false'}>
       <header className={css.videoHeader}>
         <strong>{node.data.title}</strong>
-        {isAgent && <span className={css.agentBadge}>{t('agentBadge')}</span>}
+        {isAgent && !hasAttributionBadge && <span className={css.staticAgentBadge}>{t('agentBadge')}</span>}
       </header>
       <p>{node.data.text}</p>
     </article>
@@ -87,6 +92,19 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const getNode = useCallback(() => ctx?.mirror.getNode(id), [ctx, id])
   const node = useSyncExternalStore(subscribeNode, getNode, getNode)
 
+  const getAttribution = useCallback(() => ctx?.mirror.getAttribution(id), [ctx, id])
+  const attribution = useSyncExternalStore(subscribeNode, getAttribution, getAttribution)
+
+  const subscribeHighlight = useCallback(
+    (listener: () => void) => (ctx?.subscribeHighlight ? ctx.subscribeHighlight(id, listener) : noopSubscribe()),
+    [ctx, id],
+  )
+  const getHighlighted = useCallback(
+    () => (ctx?.isHighlighted ? ctx.isHighlighted(id) : false),
+    [ctx, id],
+  )
+  const highlighted = useSyncExternalStore(subscribeHighlight, getHighlighted, getHighlighted)
+
   const nodeId = node?.id
   const subscribeRuntime = useCallback(
     (listener: () => void) => (ctx?.subscribeRuntime && nodeId ? ctx.subscribeRuntime(nodeId, listener) : noopSubscribe()),
@@ -100,12 +118,31 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
 
   if (!ctx || !node) return null
 
+  const badge = attribution ? (
+    <AgentBadge
+      nodeId={id}
+      attribution={attribution}
+      highlighted={highlighted}
+      t={ctx.t}
+      {...(ctx.onLocateConversation ? { onLocateConversation: ctx.onLocateConversation } : {})}
+    />
+  ) : null
+
   const definition = ctx.registry.get(node.data.nodeType)
   if (!definition) {
     return (
-      <article className={css.card} data-node-type={node.data.nodeType} data-selected={selected ? 'true' : 'false'}>
-        <strong>{node.data.title}</strong>
-      </article>
+      <div
+        className={css.nodeShell}
+        data-node-id={node.id}
+        data-node-type={node.data.nodeType}
+        data-agent-origin={attribution?.author}
+        data-agent-highlighted={highlighted ? 'true' : undefined}
+      >
+        {badge}
+        <article className={css.card} data-node-type={node.data.nodeType} data-selected={selected ? 'true' : 'false'}>
+          <strong>{node.data.title}</strong>
+        </article>
+      </div>
     )
   }
 
@@ -115,7 +152,13 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const Component = definition.render
 
   return (
-    <div className={css.nodeShell}>
+    <div
+      className={css.nodeShell}
+      data-node-id={node.id}
+      data-node-type={node.data.nodeType}
+      data-agent-origin={attribution?.author}
+      data-agent-highlighted={highlighted ? 'true' : undefined}
+    >
       {handles.map(spec => {
         const group = spec.position === Position.Left ? leftHandles : spec.position === Position.Right ? rightHandles : [spec]
         const index = group.indexOf(spec)
@@ -130,6 +173,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           />
         )
       })}
+      {badge}
       <Component
         id={node.id}
         node={node}
@@ -137,6 +181,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         urlFor={ctx.urlFor}
         t={ctx.t}
         runtime={runtime}
+        hasAttributionBadge={Boolean(attribution)}
       />
     </div>
   )

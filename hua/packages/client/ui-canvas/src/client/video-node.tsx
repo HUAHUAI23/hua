@@ -62,6 +62,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   urlFor,
   t,
   runtime,
+  hasAttributionBadge,
 }: CanvasNodeUiProps) {
   const [posterFailed, setPosterFailed] = useState(false)
   const data = node.data.nodeType === 'video_generation' ? node.data : null
@@ -94,8 +95,8 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     >
       <header className={css.videoHeader}>
         <strong className={css.videoTitle} title={data.title}>{data.title}</strong>
-        {isAgent && (
-          <span className={css.agentBadge} data-testid="video-agent-badge">
+        {isAgent && !hasAttributionBadge && (
+          <span className={css.staticAgentBadge} data-testid="video-agent-badge">
             {t('agentBadge')}
           </span>
         )}

@@ -1,7 +1,10 @@
 import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasAck, CanvasDelta, CanvasEdit, CanvasFrame } from '@hua/canvas-yjs/types'
 import type { CanvasId } from '@hua/ids'
+import type { ConversationLocateResult, ConversationLocateTarget } from '@hua/ui-layout/client'
 import type { Mirror, Graph } from './mirror.ts'
+
+export type { ConversationLocateResult, ConversationLocateTarget }
 
 export interface Actions {
   changed(id: CanvasId): void
@@ -9,6 +12,7 @@ export interface Actions {
   follow(id: CanvasId, seq: number, signal: AbortSignal): RemoteStreamHandle<CanvasFrame, CanvasAck>
   edit(id: CanvasId, edit: CanvasEdit): Promise<RemoteResult<number>>
   onReset(listener: () => void): () => void
+  readonly locateConversation?: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>
 }
 
 /** Resume a confirmed mirror after compaction, lost frames or connection reset. */
@@ -31,7 +35,7 @@ export async function synchronize(
           signal.throwIfAborted()
           if (frame.seq !== mirror.seq + 1) break
           const update = Uint8Array.from(atob(frame.update), char => char.charCodeAt(0))
-          publish(mirror.receive({ seq: frame.seq, update }))
+          publish(mirror.receive({ seq: frame.seq, update, ...(frame.origin ? { origin: frame.origin } : {}) }))
           stream.send({ appliedSeq: frame.seq })
         }
       } finally {

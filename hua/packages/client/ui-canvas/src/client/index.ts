@@ -71,7 +71,15 @@ const en = {
   add: 'Add text', title: 'Text', fit: 'Fit view', loading: 'Opening canvas…',
   empty: 'Add a text node to begin.', offline: 'Canvas disconnected.', retry: 'Reconnect',
   failed: 'Could not save the change.', input: 'Text for a new node', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
-  agentBadge: 'Agent', noModelSelected: 'No model selected', videoEmpty: 'No video output yet',
+  agentBadge: 'Agent', planBadge: 'Plan',
+  agentCreated: 'Created by Agent', agentModified: 'Modified by Agent',
+  planCreated: 'Created by Plan', planModified: 'Modified by Plan',
+  sourceConversation: 'Conversation', sourceToolCall: 'Tool call', sourcePlanRun: 'Plan run',
+  locateConversation: 'Locate in conversation',
+  locatingConversation: 'Locating…',
+  locateNotFound: 'Could not find the source message in the conversation.',
+  locateSessionFailed: 'Could not open the source conversation.',
+  noModelSelected: 'No model selected', videoEmpty: 'No video output yet',
   videoPromptEmpty: 'No prompt yet', videoFailed: 'Video generation failed',
   videoPosterUnavailable: 'Poster preview unavailable',
 }
@@ -84,7 +92,15 @@ const zh: Record<keyof typeof en, string> = {
   add: '添加文本', title: '文本', fit: '适应视图', loading: '正在打开画布…',
   empty: '添加文本节点以开始创作。', offline: '画布连接已断开。', retry: '重新连接',
   failed: '无法保存更改。', input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
-  agentBadge: 'Agent', noModelSelected: '未选择模型', videoEmpty: '暂无视频输出',
+  agentBadge: 'Agent', planBadge: '计划',
+  agentCreated: '由 Agent 创建', agentModified: '由 Agent 修改',
+  planCreated: '由计划创建', planModified: '由计划修改',
+  sourceConversation: '对话', sourceToolCall: '工具调用', sourcePlanRun: '计划运行',
+  locateConversation: '定位到对话消息',
+  locatingConversation: '正在定位…',
+  locateNotFound: '未在对话中找到对应消息。',
+  locateSessionFailed: '无法打开来源对话。',
+  noModelSelected: '未选择模型', videoEmpty: '暂无视频输出',
   videoPromptEmpty: '暂无提示词', videoFailed: '视频生成失败',
   videoPosterUnavailable: '封面预览不可用',
 }
@@ -146,6 +162,46 @@ function register(ctx: Context) {
     onReset: listener => {
       reset.add(listener)
       return () => { reset.delete(listener) }
+    },
+    locateConversation: async target => {
+      const handled = ctx.bail('hua/canvas/locate-conversation', target)
+      if (handled) return await handled
+      if (typeof document !== 'undefined') {
+        const selectors: string[] = []
+        const escape = (value: string) => (
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(value)
+            : value.replace(/["\\]/g, '\\$&')
+        )
+        if (target.callId) {
+          const escaped = escape(target.callId)
+          selectors.push(
+            `[data-call-id="${escaped}"]`,
+            `[data-chat-call-id="${escaped}"]`,
+            `[data-chat-anchor-key="call:${escaped}"]`,
+            `[title="${escaped}"]`,
+          )
+        }
+        if (target.planRunId) {
+          const escaped = escape(target.planRunId)
+          selectors.push(
+            `[data-plan-card="${escaped}"]`,
+            `[data-plan-run-id="${escaped}"]`,
+            `[data-run-id="${escaped}"]`,
+            `[title="${escaped}"]`,
+          )
+        }
+        if (selectors.length) {
+          const element = document.querySelector(selectors.join(', '))
+          if (element instanceof HTMLElement) {
+            if (typeof element.scrollIntoView === 'function') {
+              element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }
+            return { ok: true }
+          }
+        }
+      }
+      return { ok: false, reason: 'not-found' }
     },
   }
   const registry = ctx.canvasNodeUi.registry
