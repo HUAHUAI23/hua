@@ -93,6 +93,7 @@ def execute(key):
     result = TASKS / f"{key}.result"
     info = dict(sid=job.get("sid"), sid_cli=session_cli(job["pool"]), tokens=0, error="", code=1)
     proc = None
+    missing_session = False
 
     def stop(sig, frame):
         info["error"] = "manual" if sig == signal.SIGINT else "stopped"
@@ -141,12 +142,19 @@ def execute(key):
                     info["tokens"] += usage(event)
                     if str(event.get("status")).lower() in ("error", "failed", "failure"):
                         info["error"] = info["error"] or "failed"
-                if info["error"] not in ("manual", "stopped", "host", "missing_session") and event.get("type") not in (
+                if info["error"] not in ("manual", "stopped", "host") and event.get("type") not in (
                         "item.completed", "item.started", "step_update"):
-                    info["error"] = error_kind(line, resuming=bool(job.get("sid"))) or info["error"]
+                    error = error_kind(line, resuming=bool(job.get("sid")))
+                    if error == "missing_session":
+                        missing_session = True
+                    elif error:
+                        info["error"] = error
                 print(progress(event)[:800] or event.get("type", "…"), flush=True)
                 save(result, info)
             info["code"] = proc.wait()
+            # 成功会话的输出也可能引用这条报错。
+            if missing_session and (info["error"] == "failed" or (info["code"] and not info["error"])):
+                info["error"] = "missing_session"
         except OSError as exc:
             print(exc)
             info["error"] = "launch"

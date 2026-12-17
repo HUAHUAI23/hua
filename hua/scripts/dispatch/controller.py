@@ -11,8 +11,8 @@ import time
 import traceback
 
 from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save, session_cli
-from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
-                    next_reviewer, next_stage, priority, ready, retry, self_review)
+from policy import (LABELS, agy_available, decision, label, latest_review, latest_vote, limits,
+                    new_task, next_reviewer, next_stage, priority, ready, retry, self_review)
 from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
 from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
@@ -393,14 +393,15 @@ def cycle(only=None):
         if job["slot"] != slot or job.get("sid_cli") != session_cli(pool):
             job.update(sid=None, sid_cli=None)
         job.pop("review_note", None)
-        if not job.get("sid") and job.get("pr"):
-            comments = pull(job)["comments"]
-            job["review_note"] = next((c["body"] for c in reversed(comments)
-                                       if re.match(r"^/(changes|approve)\s", c["body"])), "")
         job.update(pool=pool, slot=slot)
         if not review:
             job["original"] = pool
             job["self_review"] = self_review(issues[job["number"]])
+        if not job.get("sid") and job.get("pr"):
+            reviewer = "self" if job.get("self_review") else job["reviewer"]
+            _, comment = latest_review(pull(job), reviewer)
+            if comment:
+                job["review_note"] = comment["body"]
         config[pool] -= 1
         set_label(issues[job["number"]], "in-review" if review else "in-progress")
         start(job, job["reviewer"] if review else roster[slot])

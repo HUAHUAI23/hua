@@ -5,9 +5,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from common import read, save
 from controller import cycle, failed_checks, reconcile, stage
 from policy import new_task, retry
-from worker import command, error_kind
+from worker import command, error_kind, execute
 
 
 class Dispatch(unittest.TestCase):
@@ -47,13 +48,29 @@ class Dispatch(unittest.TestCase):
             job.update(kind="review", slot="E1", pr=number + 10, pool=None, sid="old-session", sid_cli="codex")
             self.jobs.return_value.append(job)
 
+    def test_worker_distinguishes_resume_failure_from_quoted_error(self):
+        job = dict(number=42, slot="E1", pool="agy", effort="high", kind="work",
+                   directory="checkout", attempt=2, sid="old", reason="续做")
+        save(self.root / "test.job", job)
+        with (patch("worker.TASKS", self.root), patch("worker.signal.signal"),
+              patch("worker.subprocess.Popen") as launch, patch("builtins.print")):
+            proc = launch.return_value
+            proc.pid = 42
+            proc.stdout = ["conversation not found\n"]
+            for code, expected in ((1, "missing_session"), (0, "")):
+                proc.wait.return_value = code
+                execute("test")
+                result = read(self.root / "test.result")
+                self.assertEqual((result["error"], result["sid_cli"]), (expected, "agy"))
+
     def test_fix_reassigned_to_another_cli_starts_with_latest_review(self):
         self.issues.return_value = [dict(number=169, labels=[], body="")]
         job = new_task(dict(number=169, labels=set(), body=""), "E1", "aiproxy", "E2-test")
         job.update(kind="fix", pr=308, branch="e1/TEST-fix", sid="old", sid_cli="codex", pool="agy")
         self.jobs.return_value = [job]
         self.pull.return_value = dict(comments=[dict(body="/changes E2-test old"),
-                                               dict(body="/changes E2-test 修复超时"), dict(body="收到")])
+                                               dict(body="/changes E2-test 修复超时"),
+                                               dict(body="/approve E3-other"), dict(body="收到")])
         (self.root / "pools.conf").write_text("agy 1\n")
         with patch("controller.run", return_value="Gemini Models 95%"):
             cycle()
