@@ -19,6 +19,8 @@ import type { CanvasId, NodeId } from '@hua/ids'
 import type {
   AssetNavigateTarget,
   CardAssetTarget,
+  CardFlowRunSnapshot,
+  CardFlowRunTarget,
   CardTaskRetryTarget,
   CardTaskSnapshot,
   CardTaskTarget,
@@ -29,7 +31,10 @@ import { en, zh, type CanvasCardsLocaleKey } from './locales.ts'
 import { routeCanvasCard, type CanvasCardMeta } from './router.ts'
 import { AssetChangedCard, type AssetCardActions } from './asset-changed-card.tsx'
 import { DocumentChangedCard, type DocumentCardActions } from './document-changed-card.tsx'
+import { FlowRunCard, type FlowRunCardActions } from './flow-run-card.tsx'
+import { FlowRunProjectionStore } from './flow-projection.ts'
 import { GenerateImageCard, type TaskCardActions } from './generate-image-card.tsx'
+import { GenerateVideoCard } from './generate-video-card.tsx'
 import {
   HuaApprovalHistoryCard,
   matchHuaSpendApproval,
@@ -69,7 +74,7 @@ const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
-interface Actions extends TaskCardActions, AssetCardActions, DocumentCardActions {
+interface Actions extends TaskCardActions, FlowRunCardActions, AssetCardActions, DocumentCardActions {
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   redo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
@@ -79,7 +84,14 @@ interface Actions extends TaskCardActions, AssetCardActions, DocumentCardActions
 type Props = ToolCallViewProps & PropsLocale<'huaCards'> & InjectFace<{ actions: Actions }>
 type CanvasOnlyMeta = Exclude<
   CanvasCardMeta,
-  { schema: 'hua.generate-image.v1' | 'hua.asset.changed.v1' | 'hua.document.changed.v1' }
+  {
+    schema:
+      | 'hua.generate-image.v1'
+      | 'hua.generate-video.v1'
+      | 'hua.flow.run.v1'
+      | 'hua.asset.changed.v1'
+      | 'hua.document.changed.v1'
+  }
 >
 type CardProps = Pick<Props, 't' | 'actions' | 'callId'> & { meta: CanvasOnlyMeta; title: string }
 
@@ -109,6 +121,12 @@ export function Card(props: Props) {
   if (!meta) return props.fallback
   if (meta.schema === 'hua.generate-image.v1') {
     return <GenerateImageCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+  }
+  if (meta.schema === 'hua.generate-video.v1') {
+    return <GenerateVideoCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+  }
+  if (meta.schema === 'hua.flow.run.v1') {
+    return <FlowRunCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.asset.changed.v1') {
     return <AssetChangedCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
@@ -231,6 +249,7 @@ function registerCards(ctx: Context): void {
   const listeners = new Map<() => void, CanvasId>()
   const resetListeners = new Set<() => void>()
   const tasks = new TaskProjectionStore()
+  const flows = new FlowRunProjectionStore()
   ctx.on('hua/canvas/changed', id => {
     for (const [refresh, canvasId] of listeners) if (canvasId === id) refresh()
   })
@@ -240,6 +259,7 @@ function registerCards(ctx: Context): void {
   })
   const actions: Actions = {
     tasks,
+    flows,
     canUndo: (canvasId, callId) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId),
     undo: (canvasId, callId) => ctx.remote.canvas.undoAgentCall({ canvasId }, callId),
     redo: (canvasId, callId) => ctx.remote.canvas.redoAgentCall({ canvasId }, callId),
@@ -292,11 +312,40 @@ function registerCards(ctx: Context): void {
     },
     getTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.get(target)),
     retryTask: async (target: CardTaskRetryTarget) => unwrap(await ctx.remote.cardTasks.retry(target)),
+    cancelTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.cancel(target)),
     watchTask: (target, onSnapshot, onError) => {
       const controller = new AbortController()
       let handle: AsyncIterable<CardTaskSnapshot>
       try {
         handle = ctx.remote.cardTasks.watch(target, controller.signal)
+      } catch {
+        if (!controller.signal.aborted) onError()
+        return () => {
+          controller.abort()
+        }
+      }
+      void (async () => {
+        try {
+          for await (const snapshot of handle) {
+            if (controller.signal.aborted) break
+            onSnapshot(snapshot)
+          }
+          if (!controller.signal.aborted) onError()
+        } catch {
+          if (!controller.signal.aborted) onError()
+        }
+      })()
+      return () => {
+        controller.abort()
+      }
+    },
+    getFlowRun: async (target: CardFlowRunTarget) => unwrap(await ctx.remote.cardTasks.getFlowRun(target)),
+    cancelFlowRun: async (target: CardFlowRunTarget) => unwrap(await ctx.remote.cardTasks.cancelFlowRun(target)),
+    watchFlowRun: (target, onSnapshot, onError) => {
+      const controller = new AbortController()
+      let handle: AsyncIterable<CardFlowRunSnapshot>
+      try {
+        handle = ctx.remote.cardTasks.watchFlowRun(target, controller.signal)
       } catch {
         if (!controller.signal.aborted) onError()
         return () => {
@@ -325,6 +374,8 @@ function registerCards(ctx: Context): void {
     'canvas_update_node',
     'canvas_read',
     'generate_image',
+    'generate_video',
+    'flow_run',
     'asset_upsert',
     'asset_attach_image',
     'doc_create',

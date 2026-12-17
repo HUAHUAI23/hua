@@ -14,6 +14,7 @@ export interface TaskCardActions {
   locate(canvasId: CanvasId, nodeId: NodeId): Promise<boolean>
   getTask(target: CardTaskTarget): Promise<CardTaskSnapshot | null>
   retryTask(target: CardTaskRetryTarget): Promise<CardTaskSnapshot>
+  cancelTask?(target: CardTaskTarget): Promise<CardTaskSnapshot>
   watchTask(
     target: CardTaskTarget,
     onSnapshot: (snapshot: CardTaskSnapshot) => void,

@@ -2655,6 +2655,9 @@ importers:
       '@hua/documents':
         specifier: workspace:~
         version: link:../../content/documents
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../canvas/flows
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks

@@ -19,6 +19,8 @@ import type {
   CardAssetSnapshot,
   CardAssetTarget,
   CardDocumentSnapshot,
+  CardFlowRunSnapshot,
+  CardFlowRunTarget,
   CardTaskSnapshot,
   CardTaskTarget,
 } from '../src/types.ts'
@@ -484,5 +486,141 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
   expect(historyCard?.textContent).toContain('Approved (session)')
   expect(historyCard?.textContent).toContain('Approved for this tool in the current session.')
   expect(historyCard?.querySelectorAll('button')).toHaveLength(0)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('cold-recovers video generation and flow run cards from Session events and ctx.remote without writes', async () => {
+  stubDomApis()
+  const canvasId = '01a28300-0000-7000-8000-000000000010'
+  const videoMediaId = '01a28300-0000-7000-8000-000000000099'
+  const taskSnapshots: Record<string, CardTaskSnapshot> = {
+    '01a28300-0000-7000-8000-000000000101': {
+      taskId: '01a28300-0000-7000-8000-000000000101' as CardTaskSnapshot['taskId'],
+      status: 'downloading',
+      statusVersion: 3,
+      source: 'byok',
+      media: [],
+    },
+    '01a28300-0000-7000-8000-000000000102': {
+      taskId: '01a28300-0000-7000-8000-000000000102' as CardTaskSnapshot['taskId'],
+      status: 'succeeded',
+      statusVersion: 5,
+      source: 'cloud',
+      media: [{
+        id: videoMediaId as CardTaskSnapshot['media'][number]['id'],
+        thumbUrl: `/hua/media/${videoMediaId}?v=thumb&rev=1`,
+        fullUrl: `/hua/media/${videoMediaId}`,
+      }],
+    },
+  }
+  const flowSnapshots: Record<string, CardFlowRunSnapshot> = {
+    '01a28300-0000-7000-8000-000000000201': {
+      runId: '01a28300-0000-7000-8000-000000000201' as CardFlowRunSnapshot['runId'],
+      canvasId: canvasId as CanvasId,
+      status: 'failed',
+      updatedAt: 300,
+      settledAt: 300,
+      nodes: [
+        {
+          nodeId: '01a28300-0000-7000-8000-000000000031' as CardFlowRunSnapshot['nodes'][number]['nodeId'],
+          title: 'Shot 1',
+          status: 'succeeded',
+          updatedAt: 150,
+        },
+        {
+          nodeId: '01a28300-0000-7000-8000-000000000032' as CardFlowRunSnapshot['nodes'][number]['nodeId'],
+          title: 'Shot 2',
+          status: 'failed',
+          errorCode: 'HUA_FLOW_TASK_FAILED',
+          updatedAt: 250,
+        },
+        {
+          nodeId: '01a28300-0000-7000-8000-000000000033' as CardFlowRunSnapshot['nodes'][number]['nodeId'],
+          title: 'Shot 3',
+          status: 'skipped',
+          errorCode: 'HUA_FLOW_UPSTREAM_FAILED',
+          updatedAt: 300,
+        },
+      ],
+    },
+    '01a28300-0000-7000-8000-000000000202': {
+      runId: '01a28300-0000-7000-8000-000000000202' as CardFlowRunSnapshot['runId'],
+      canvasId: canvasId as CanvasId,
+      status: 'running',
+      updatedAt: 200,
+      nodes: [
+        {
+          nodeId: '01a28300-0000-7000-8000-000000000021' as CardFlowRunSnapshot['nodes'][number]['nodeId'],
+          title: 'Hero Shot',
+          status: 'running',
+          updatedAt: 200,
+        },
+      ],
+    },
+  }
+  const write = vi.fn()
+  const getTask = vi.fn(async (target: CardTaskTarget) => ({
+    ok: true,
+    value: taskSnapshots[target.taskId] ?? null,
+  }))
+  const getFlowRun = vi.fn(async (target: CardFlowRunTarget) => ({
+    ok: true,
+    value: flowSnapshots[target.runId] ?? null,
+  }))
+
+  const watchTask = vi.fn(async function* (_target: CardTaskTarget, signal: AbortSignal) {
+    if (signal.aborted) return
+    await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+  })
+  const watchFlowRun = vi.fn(async function* (_target: CardFlowRunTarget, signal: AbortSignal) {
+    if (signal.aborted) return
+    await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+  })
+
+  let firstTexts: (string | null)[] = []
+  for (let boot = 0; boot < 2; boot++) {
+    const { runtime, view } = await mountReplay('video-flow.session.v4.jsonl', `video-flow-cards-${boot}`, {
+      canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
+      cardTasks: {
+        get: getTask,
+        retry: write,
+        cancel: write,
+        watch: watchTask,
+        getFlowRun,
+        cancelFlowRun: write,
+        watchFlowRun,
+      },
+      flows: { run: write, cancel: write },
+      genTasks: { create: write },
+      mediaDerive: write,
+    })
+    await view.findByText('Video generation · Completed')
+    await view.findByText('1 done · 1 failed · 1 skipped')
+    await view.findByText('Hero Shot')
+    const videoCards = Array.from(view.container.querySelectorAll('section[data-card-kind="video"]'))
+    const flowCards = Array.from(view.container.querySelectorAll('section[data-run-id]'))
+    expect(videoCards).toHaveLength(2)
+    expect(flowCards).toHaveLength(2)
+    expect(videoCards.map(el => el.getAttribute('data-task-status'))).toEqual(['downloading', 'succeeded'])
+    expect(flowCards.map(el => el.getAttribute('data-run-status'))).toEqual(['failed', 'running'])
+    const coverImg = view.container.querySelector('section[data-card-kind="video"] img')
+    expect(coverImg?.getAttribute('src')).toBe(`/hua/media/${videoMediaId}?v=thumb&rev=1`)
+    const texts = [...videoCards, ...flowCards].map(el => el.textContent)
+    if (boot === 0) firstTexts = texts
+    else expect(texts).toEqual(firstTexts)
+    view.unmount()
+    await runtime.dispose()
+  }
+
+  expect(firstTexts).toMatchInlineSnapshot(`
+    [
+      "Video generation · Downloading result…AgentSeedance 1.0Est. CNY 2.50 · BYOKLocateQueuedSubmittingRenderingDownloadingReadyCancel",
+      "Video generation · CompletedAgentSeedance 1.0Est. CNY 2.50 · Cloud creditsLocateQueuedSubmittingRenderingDownloadingReady▶",
+      "Flow run · FailedAgent1 done · 1 failed · 1 skipped3 nodes · Est. CNY 1.50Locate groupShot 1DoneLocateShot 2Failed · Generation task failed.LocateShot 3Skipped · Skipped after an upstream node failed.Locate",
+      "Flow run · Running…Agent0 done · 0 failed · 0 skipped1 nodes · Est. CNY 0.50Hero ShotRunningLocateCancel flow",
+    ]
+  `)
+  expect(getTask).toHaveBeenCalledTimes(4)
+  expect(getFlowRun).toHaveBeenCalledTimes(4)
   expect(write).not.toHaveBeenCalled()
 })
