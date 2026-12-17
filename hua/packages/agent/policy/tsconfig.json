@@ -5,8 +5,11 @@
   "references": [
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../packages/core/tools" },
     { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/interaction/user-approval" },
     { "path": "../../../../packages/util/error" },
+    { "path": "../agent-kit" },
     { "path": "../../generation/generation" },
     { "path": "../../generation/usage" }
   ]

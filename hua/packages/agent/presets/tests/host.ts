@@ -34,15 +34,16 @@ import * as toolCanvas from '@hua/tool-canvas'
 import * as toolDocuments from '@hua/tool-documents'
 import * as toolGenerate from '@hua/tool-generate'
 import * as toolMedia from '@hua/tool-media'
+import * as usage from '@hua/usage'
+import * as policy from '../../policy/src/index.ts'
 import { onTestFinished, vi } from 'vitest'
 import * as preset from '../src/index.ts'
-import * as spend from '../src/spend.ts'
 
 const modules = new Map<string, unknown>([
   ['cordis:group', Group],
   ['@deepseek-ai/dsh-agent-preset', AgentPreset], ['@deepseek-ai/dsh-persona', persona],
   ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
-  ['@hua/preset-general/spend', spend], ['@hua/agent-kit', kit], ['@hua/facts', facts],
+  ['@hua/agent-kit', kit], ['@hua/facts', facts],
   ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
   ['@hua/tool-documents', toolDocuments], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
 ])
@@ -59,16 +60,19 @@ const entries = composeEntries([
 ])
 const general = entries.find(row => row.id === 'hua-preset-general')!
 export const generalConfig = preset.Config(general.config as Parameters<typeof preset.Config>[0])
+const policyEntry = entries.find(row => row.id === 'hua-policy')!
+export const policyConfig = policyEntry.config as Parameters<typeof policy.Config>[0]
 const standard = entries.find(row => row.id === 'preset-standard')!
 export const standardConfig = AgentPreset.Config(standard.config as Parameters<typeof AgentPreset.Config>[0])
 export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host({ missing, sessionBudget = generalConfig.sessionBudget }: {
+export async function host({ missing, sessionBudget }: {
   missing?: 'approval' | 'storyAssets'
   sessionBudget?: typeof generalConfig.sessionBudget
 } = {}) {
+  const effectiveSessionBudget = sessionBudget ?? generalConfig.sessionBudget
   const home = await mkdtemp(join(tmpdir(), 'hua-pre-'))
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', home)
@@ -90,6 +94,13 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
   if (missing !== 'approval') await ctx.plugin(Approval)
   await ctx.plugin(Attachments, { dshHome: home })
   await ctx.plugin(db)
+  await ctx.plugin(kit)
+  await ctx.plugin(usage)
+  if (missing !== 'approval') {
+    await ctx.plugin(policy, sessionBudget
+      ? { ...policyConfig, sessionBudget }
+      : policyConfig)
+  }
   await ctx.plugin(documents)
   await ctx.plugin(canvas)
   await ctx.plugin(media)
@@ -127,7 +138,7 @@ export async function host({ missing, sessionBudget = generalConfig.sessionBudge
   const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([
     { ...standard, config: { id: 'standard', plugins } },
-    { ...general, config: { ...generalConfig, sessionBudget } },
+    { ...general, config: { ...generalConfig, sessionBudget: effectiveSessionBudget } },
   ]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()

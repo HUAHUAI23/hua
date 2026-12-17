@@ -41,6 +41,7 @@
     "@hua/prompt-presets": "workspace:~",
     "@hua/preset-general": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/policy": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/knowledge": "workspace:~",
     "@hua/free-chat": "workspace:~",

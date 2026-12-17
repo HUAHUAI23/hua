@@ -46,9 +46,11 @@
 | `event:goal/change` | event | `763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d` | [`{ type: "goal/change" }`](#persistence-type-sha256-763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d) |
 | `event:hook/invoked` | event | `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0` | [`{ type: "hook/invoked" }`](#persistence-type-sha256-8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0) |
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
+| `event:hua/approval` | event | `edca89cd03b47eb727c5b29b4731e52d9d1a5b0e59f58ce41685ec7dc2435c34` | [`{ type: "hua/approval" }`](#persistence-type-sha256-edca89cd03b47eb727c5b29b4731e52d9d1a5b0e59f58ce41685ec7dc2435c34) |
 | `event:hua/facts-injected` | event | `d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6` | [`{ type: "hua/facts-injected" }`](#persistence-type-sha256-d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6) |
 | `event:hua/facts-read-failed` | event | `353f00007eb06532ec03b6462613cb35323cad9eb80d94aafd7272a7684c5ccd` | [`{ type: "hua/facts-read-failed" }`](#persistence-type-sha256-353f00007eb06532ec03b6462613cb35323cad9eb80d94aafd7272a7684c5ccd) |
 | `event:hua/facts-watermark` | event | `e779ed5ea9b0123defc9cfd1848a05741958809296bf12d114dea34bbe176bcf` | [`{ type: "hua/facts-watermark" }`](#persistence-type-sha256-e779ed5ea9b0123defc9cfd1848a05741958809296bf12d114dea34bbe176bcf) |
+| `event:hua/spend-authorized` | event | `915bbe55b1bc4ea70b5b9d149959cd2aee21439b5d55aa2032cb8a61cb67cb6d` | [`{ type: "hua/spend-authorized" }`](#persistence-type-sha256-915bbe55b1bc4ea70b5b9d149959cd2aee21439b5d55aa2032cb8a61cb67cb6d) |
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
 | `event:job/registered` | event | `f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1` | [`{ type: "job/registered" }`](#persistence-type-sha256-f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1) |
 | `event:job/settled` | event | `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf` | [`{ type: "job/settled" }`](#persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf) |
@@ -635,6 +637,27 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 ### `hua/*`
 
+<a id="huaapproval--log-only"></a>
+
+#### `hua/approval` — log-only
+
+```ts persistence-catalog
+/** Durable Hua spend decision and interaction audit, excluded from model history. */
+'hua/approval': {
+  callId: string
+  stage: 'request' | 'result'
+  action: string
+  target?: string
+  model?: string
+  estimate: CostEstimate
+  quotaSource: 'byok' | 'cloud'
+  budgetDecision: SpendDecision['kind']
+  userConclusion?: ApprovalOutcome
+}
+```
+
+来源：[`hua/packages/agent/policy/src/index.ts:106`](../hua/packages/agent/policy/src/index.ts)
+
 <a id="huafacts-injected--log-only"></a>
 
 #### `hua/facts-injected` — log-only
@@ -653,7 +676,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`hua/packages/agent/facts/src/types.ts:56`](../hua/packages/agent/facts/src/types.ts)
+来源：[`hua/packages/agent/facts/src/types.ts:59`](../hua/packages/agent/facts/src/types.ts)
 
 <a id="huafacts-read-failed--log-only"></a>
 
@@ -669,7 +692,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`hua/packages/agent/facts/src/types.ts:74`](../hua/packages/agent/facts/src/types.ts)
+来源：[`hua/packages/agent/facts/src/types.ts:77`](../hua/packages/agent/facts/src/types.ts)
 
 <a id="huafacts-watermark--log-only"></a>
 
@@ -685,7 +708,20 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`hua/packages/agent/facts/src/types.ts:67`](../hua/packages/agent/facts/src/types.ts)
+来源：[`hua/packages/agent/facts/src/types.ts:70`](../hua/packages/agent/facts/src/types.ts)
+
+<a id="huaspend-authorized--log-only"></a>
+
+#### `hua/spend-authorized` — log-only
+
+```ts persistence-catalog
+/** Estimated cost committed against the Session cap before dispatch. */
+'hua/spend-authorized': { callId: ToolCallId; currency: Currency; micros: number }
+```
+
+类型：[ToolCallId](subsystems/core.zh.md)
+
+来源：[`hua/packages/agent/presets/src/spend.ts:26`](../hua/packages/agent/presets/src/spend.ts)
 
 ### `image/*`
 
@@ -1458,6 +1494,22 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 每个类型定义仅列出一次。引用保留共享和递归关系；定义旁的摘要涵盖其完整可达结构。源码名称和位置标识声明来源，但不参与摘要计算。
 
+<a id="persistence-type-sha256-831c5c2dca04e4bcbe57d655c1d99d682de52073febe8be027ede1967ad03776"></a>
+
+### `"CNY"`
+
+SHA-256: `831c5c2dca04e4bcbe57d655c1d99d682de52073febe8be027ede1967ad03776`
+
+`"CNY"`
+
+<a id="persistence-type-sha256-16f0637c3077303e243ace8795d4d59c11bebc71ec84a43b13aafc1f4192814e"></a>
+
+### `"USD"`
+
+SHA-256: `16f0637c3077303e243ace8795d4d59c11bebc71ec84a43b13aafc1f4192814e`
+
+`"USD"`
+
 <a id="persistence-type-sha256-1e0b0b66b6f0c53fc72e52289d06b4708d776f1ca9df4c86a22bff621d403cf0"></a>
 
 ### `"aborted"`
@@ -1529,6 +1581,14 @@ SHA-256: `557e148d30b79ee48645850832b30c717d7c3b64641deb5d6133b8b4e91ee0b8`
 SHA-256: `829a2fb3be6efd4ba36aef8ed2d381a4c6fb2a0aaf50c823a6f3f8290786b809`
 
 `"agent/inbox/spliced"`
+
+<a id="persistence-type-sha256-74cccf61c33e3e6df361829e94662973b18ddca6f89666c9b243b6ae811fd177"></a>
+
+### `"allow"`
+
+SHA-256: `74cccf61c33e3e6df361829e94662973b18ddca6f89666c9b243b6ae811fd177`
+
+`"allow"`
 
 <a id="persistence-type-sha256-811229eedcec57979dbadca7dbea832a59f8580cff30cb217fca5e2da16314bd"></a>
 
@@ -1658,6 +1718,14 @@ SHA-256: `254dce209e735f9cb6f6b7aec0354712b1611759ec02af4d35a96f2081e666f6`
 
 `"blocked"`
 
+<a id="persistence-type-sha256-ad222a262b37cda212ed9875b3cdd264ec7a842cc38559258900377573af0df2"></a>
+
+### `"byok"`
+
+SHA-256: `ad222a262b37cda212ed9875b3cdd264ec7a842cc38559258900377573af0df2`
+
+`"byok"`
+
 <a id="persistence-type-sha256-d4e4d575abeb4b72d616dc65c17ac0eaa943cc135609395044c38d5afcb10e31"></a>
 
 ### `"canceled"`
@@ -1721,6 +1789,14 @@ SHA-256: `aff60ef947c18b012644852bdd0d5bfe72065e061dd563787c76c646b4a10f6b`
 SHA-256: `e7e154d47d5fbc5366330fb4dade1f108c6dfe4335044d21ded14b7bf1dce084`
 
 `"clear"`
+
+<a id="persistence-type-sha256-dfa9740deb290cf1beb9bd92b366dfea5f9cda1888ce086ead73b2ddf7603044"></a>
+
+### `"cloud"`
+
+SHA-256: `dfa9740deb290cf1beb9bd92b366dfea5f9cda1888ce086ead73b2ddf7603044`
+
+`"cloud"`
 
 <a id="persistence-type-sha256-15495614ccfa9cbdeefb0ec2abd76406435f4c6ff3dae42acae8e09ef42025c9"></a>
 
@@ -1889,6 +1965,14 @@ SHA-256: `e7e8f1318170b8284f16ab45a557afd4675c96071c0f2a456636481dab20b427`
 SHA-256: `1a2718b00937b236a0d0910ef5dab2f9f8b65e4bde410cc21f15fbbf29f584d3`
 
 `"deliverables/presented"`
+
+<a id="persistence-type-sha256-077cf62b5e91075b3f4d028c604042535723683935538a9c89d5dd75b268842e"></a>
+
+### `"deny_budget"`
+
+SHA-256: `077cf62b5e91075b3f4d028c604042535723683935538a9c89d5dd75b268842e`
+
+`"deny_budget"`
 
 <a id="persistence-type-sha256-589d0d91239681f89ee485459dc8c2f73ea47183b5534289d966637024a2c35d"></a>
 
@@ -2106,6 +2190,14 @@ SHA-256: `bb94f3217aa56c8876bbff0b8460d6a73cbead545659abb29e76cd0cf2cb92d6`
 
 `"hooks-codex"`
 
+<a id="persistence-type-sha256-ae5cfb7dd6752740b527cb097551de2932de2ad022f46de978a2f2506553f508"></a>
+
+### `"hua/approval"`
+
+SHA-256: `ae5cfb7dd6752740b527cb097551de2932de2ad022f46de978a2f2506553f508`
+
+`"hua/approval"`
+
 <a id="persistence-type-sha256-b901ca06b9349db5e1fe07bc413934d9f64942ce4c3978f3687a3a979b4094f1"></a>
 
 ### `"hua/facts-injected"`
@@ -2129,6 +2221,14 @@ SHA-256: `a79831968abdafae2e21cc3f5019bd57fb665c05202a89dc9eecdeaa5b3179fd`
 SHA-256: `542c48a8232c3f581043bdf9e589da19bbc31936f6e57aacabe36db3111ffafa`
 
 `"hua/facts-watermark"`
+
+<a id="persistence-type-sha256-e30e96d301cf7973b6527b004a2115eca6ee6c03221061882725fd25aac486f0"></a>
+
+### `"hua/spend-authorized"`
+
+SHA-256: `e30e96d301cf7973b6527b004a2115eca6ee6c03221061882725fd25aac486f0`
+
+`"hua/spend-authorized"`
 
 <a id="persistence-type-sha256-b8cce99008f6354056db88916f496253e5a85a151339eccba55a87fc07430fbe"></a>
 
@@ -2608,6 +2708,14 @@ SHA-256: `f6cb462f808309e315fea634f1ed86268b8346bbcee6774d9097ca6eed7ac1f8`
 
 `"replace"`
 
+<a id="persistence-type-sha256-4e7937aa6e19df6c80dc0a7337f6999bf6b7a3c7ff512010903cd5d7e3961384"></a>
+
+### `"request"`
+
+SHA-256: `4e7937aa6e19df6c80dc0a7337f6999bf6b7a3c7ff512010903cd5d7e3961384`
+
+`"request"`
+
 <a id="persistence-type-sha256-70b082fe78991edf13cf66e1b4d06cd2dcff9cacfd76f8cfb996bfb61939e7b2"></a>
 
 ### `"request/context"`
@@ -2624,6 +2732,14 @@ SHA-256: `3e0eff5946255ff05d88a10839c60305135801f97794ea48d409f8503303317e`
 
 `"request/header"`
 
+<a id="persistence-type-sha256-f08c242f0ebde1d6c9be1269668f8ac24f407141a654378bfd55661a89a8d125"></a>
+
+### `"require_approval"`
+
+SHA-256: `f08c242f0ebde1d6c9be1269668f8ac24f407141a654378bfd55661a89a8d125`
+
+`"require_approval"`
+
 <a id="persistence-type-sha256-5bd310104cfe448e530beb11422d2f791e2e32e8e95fdc528a15f9ca693dae75"></a>
 
 ### `"resource-cost"`
@@ -2631,6 +2747,14 @@ SHA-256: `3e0eff5946255ff05d88a10839c60305135801f97794ea48d409f8503303317e`
 SHA-256: `5bd310104cfe448e530beb11422d2f791e2e32e8e95fdc528a15f9ca693dae75`
 
 `"resource-cost"`
+
+<a id="persistence-type-sha256-83384fda94a729ec2cecc6810be628cd2bbd98109834a9add38e61325431e837"></a>
+
+### `"result"`
+
+SHA-256: `83384fda94a729ec2cecc6810be628cd2bbd98109834a9add38e61325431e837`
+
+`"result"`
 
 <a id="persistence-type-sha256-34d1ab5c5df378186d6054b1a1beea9a41e41965d6f336f0bc0025c441a82e66"></a>
 
@@ -6078,6 +6202,17 @@ SHA-256: `1b1a1976e4beb433e6e42ca5a4d322a0322b618bd070c285a90bdbf0b1861d99`
 - `"changes"`
 - `"overview"`
 
+<a id="persistence-type-sha256-2ce146140b35b7fd02b271a8823654975ab785ea2440927c1f2c15ec10116923"></a>
+
+### `union (2 variants)`
+
+SHA-256: `2ce146140b35b7fd02b271a8823654975ab785ea2440927c1f2c15ec10116923`
+
+以下类型之一：
+
+- `"CNY"`
+- `"USD"`
+
 <a id="persistence-type-sha256-408c748a4653a35622cc843d46171fc22f62e369488fee36cc92247a3ebf8c4f"></a>
 
 ### `union (2 variants)`
@@ -6121,6 +6256,40 @@ SHA-256: `9947aa5938fe19a895298da412917acbf9ffb5093a73ab8baa257e6ae9e63a07`
 
 - [`{ compactionId, llmStreamCall, maxTokens?, model, … }`](#persistence-type-sha256-a99ec0993c62c058e50af9f68922202a3b54f5e259bc2abf1915a73381d2316d)
 - [`{ compactionId, maxTokens?, model, provider, … }`](#persistence-type-sha256-576a2de8355eb09850963ff5953420b172e274d9283666eb7d889097db120796)
+
+<a id="persistence-type-sha256-c462efe69ee0d7b25da79b008182456a516f3e546a81384a813f1d6c5d7675f1"></a>
+
+### `union (2 variants)`
+
+SHA-256: `c462efe69ee0d7b25da79b008182456a516f3e546a81384a813f1d6c5d7675f1`
+
+以下类型之一：
+
+- `"byok"`
+- `"cloud"`
+
+<a id="persistence-type-sha256-f204d1e11ddeec3d145ebbc55598518d633d724d456b9b72ee2b99bc438ae2e3"></a>
+
+### `union (2 variants)`
+
+SHA-256: `f204d1e11ddeec3d145ebbc55598518d633d724d456b9b72ee2b99bc438ae2e3`
+
+以下类型之一：
+
+- `"request"`
+- `"result"`
+
+<a id="persistence-type-sha256-2135c7bfa3bec33963e3fc02fdc33c0c59ad64570cfde8a43c0e721ec6a46f41"></a>
+
+### `union (3 variants)`
+
+SHA-256: `2135c7bfa3bec33963e3fc02fdc33c0c59ad64570cfde8a43c0e721ec6a46f41`
+
+以下类型之一：
+
+- `"allow"`
+- `"deny_budget"`
+- `"require_approval"`
 
 <a id="persistence-type-sha256-5776e5553ff2dfe3f5bc202dbb1e7c9f93e35a531aebb7764c23b2b6153b2ccc"></a>
 
@@ -6233,6 +6402,24 @@ SHA-256: `b1664fa89f8eab49a14e7e3168d8bc4da4aa9fd76332f6c4a053d839e5276ae7`
 
 `unknown`（不透明） 的数组。
 
+<a id="persistence-type-sha256-5482bfb961ce000788bc783f94e81828f76018bcf46b1233b8deed8592eb4f05"></a>
+
+### `{ action, budgetDecision, callId, estimate, … }`
+
+SHA-256: `5482bfb961ce000788bc783f94e81828f76018bcf46b1233b8deed8592eb4f05`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `action` | 必需 | `string` |
+| `budgetDecision` | 必需 | [`union (3 variants)`](#persistence-type-sha256-2135c7bfa3bec33963e3fc02fdc33c0c59ad64570cfde8a43c0e721ec6a46f41) |
+| `callId` | 必需 | `string` |
+| `estimate` | 必需 | [`{ amount, currency, metrics }`](#persistence-type-sha256-c5eb5d7605ddc6a36da5b87e375f5be6320f68cc6904346dfb90341584b6f186) |
+| `model` | 可选 | `string` |
+| `quotaSource` | 必需 | [`union (2 variants)`](#persistence-type-sha256-c462efe69ee0d7b25da79b008182456a516f3e546a81384a813f1d6c5d7675f1) |
+| `stage` | 必需 | [`union (2 variants)`](#persistence-type-sha256-f204d1e11ddeec3d145ebbc55598518d633d724d456b9b72ee2b99bc438ae2e3) |
+| `target` | 可选 | `string` |
+| `userConclusion` | 可选 | [`ApprovalOutcome`](#persistence-type-sha256-930c1cd289def119d443e19dd90008916bf035f0a4d23e07241e7f050f2b89b7) |
+
 <a id="persistence-type-sha256-20a57544bbf204dacd1ae6beb2ab29444365c3c869f2afdf489dcdcbc3d9c8c5"></a>
 
 ### `{ active }`
@@ -6269,6 +6456,18 @@ SHA-256: `0d47a8f3d847243c4488e755ad4cab7a04ac5d4621b9c81865524cf3f4d8536f`
 |---|---|---|
 | `allowedModels` | 必需 | [`SessionTitleModelIdentity[]`](#persistence-type-sha256-ba77b58995e36f14bb13886b0493d0a1a63d5db10b1a6cd9f6ac65a72cf832ec) |
 
+<a id="persistence-type-sha256-c5eb5d7605ddc6a36da5b87e375f5be6320f68cc6904346dfb90341584b6f186"></a>
+
+### `{ amount, currency, metrics }`
+
+SHA-256: `c5eb5d7605ddc6a36da5b87e375f5be6320f68cc6904346dfb90341584b6f186`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `amount` | 必需 | `number` |
+| `currency` | 必需 | `string` |
+| `metrics` | 必需 | [`{}`](#persistence-type-sha256-51418d209d3ad7c6f8a841c0927ca89d93d3780afbcc83500045bcdaf5d25b7e) |
+
 <a id="persistence-type-sha256-a853902cfab417b8f08aa51ad6855fea46f34ed4588a74e47403035111d0fb86"></a>
 
 ### `{ args?, commandId, name, source }`
@@ -6299,6 +6498,18 @@ SHA-256: `e4c18e294232c3ba6c9f1999f168263cc55956147cfe4121720899be8e52edd1`
 | `name` | 必需 | `string` |
 | `step` | 必需 | `number` |
 | `turn` | 必需 | `number` |
+
+<a id="persistence-type-sha256-f3e669c2d346f5a1fce8494fd8b0a0825fe5d8e9fdd4772d1d20d9ca902353bf"></a>
+
+### `{ callId, currency, micros }`
+
+SHA-256: `f3e669c2d346f5a1fce8494fd8b0a0825fe5d8e9fdd4772d1d20d9ca902353bf`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `callId` | 必需 | `string` |
+| `currency` | 必需 | [`union (2 variants)`](#persistence-type-sha256-2ce146140b35b7fd02b271a8823654975ab785ea2440927c1f2c15ec10116923) |
+| `micros` | 必需 | `number` |
 
 <a id="persistence-type-sha256-1528539c63db8b23506f0209a99ce77d8ad138adfbfcee3d4769b7382d93756c"></a>
 
@@ -9338,6 +9549,22 @@ SHA-256: `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4`
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"hook/result"` |
 
+<a id="persistence-type-sha256-edca89cd03b47eb727c5b29b4731e52d9d1a5b0e59f58ce41685ec7dc2435c34"></a>
+
+<a id="persistence-type-eventhuaapproval"></a>
+
+### `{ type: "hua/approval" }`
+
+SHA-256: `edca89cd03b47eb727c5b29b4731e52d9d1a5b0e59f58ce41685ec7dc2435c34`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ action, budgetDecision, callId, estimate, … }`](#persistence-type-sha256-5482bfb961ce000788bc783f94e81828f76018bcf46b1233b8deed8592eb4f05) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"hua/approval"` |
+
 <a id="persistence-type-sha256-d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6"></a>
 
 <a id="persistence-type-eventhuafacts-injected"></a>
@@ -9385,6 +9612,22 @@ SHA-256: `e779ed5ea9b0123defc9cfd1848a05741958809296bf12d114dea34bbe176bcf`
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"hua/facts-watermark"` |
+
+<a id="persistence-type-sha256-915bbe55b1bc4ea70b5b9d149959cd2aee21439b5d55aa2032cb8a61cb67cb6d"></a>
+
+<a id="persistence-type-eventhuaspend-authorized"></a>
+
+### `{ type: "hua/spend-authorized" }`
+
+SHA-256: `915bbe55b1bc4ea70b5b9d149959cd2aee21439b5d55aa2032cb8a61cb67cb6d`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ callId, currency, micros }`](#persistence-type-sha256-f3e669c2d346f5a1fce8494fd8b0a0825fe5d8e9fdd4772d1d20d9ca902353bf) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"hua/spend-authorized"` |
 
 <a id="persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e"></a>
 
@@ -10210,3 +10453,13 @@ SHA-256: `0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f`
 | 属性 | 存在性 | 类型 |
 |---|---|---|
 | [`string`] | 索引签名 | `unknown`（不透明） |
+
+<a id="persistence-type-sha256-51418d209d3ad7c6f8a841c0927ca89d93d3780afbcc83500045bcdaf5d25b7e"></a>
+
+### `{}`
+
+SHA-256: `51418d209d3ad7c6f8a841c0927ca89d93d3780afbcc83500045bcdaf5d25b7e`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| [`string`] | 索引签名 | `number` |
