@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -33,6 +33,16 @@ async function fixture(config: Partial<Config> = {}, initialVersion: 'current' |
     const ctx = new Context()
     contexts.push(ctx)
     await ctx.plugin(Database, {}).await()
+    ctx.provide('ffmpeg', {
+      resolve: () => ({ ffmpeg: '/ffmpeg', ffprobe: '/ffprobe', version: 'test' }),
+      run: async () => '',
+      async probe(path) {
+        const header = await readFile(path).then(data => data.subarray(0, 12).toString('latin1'))
+        return header.startsWith('RIFF')
+          ? { format: { duration: '2', format_name: 'wav' }, streams: [{ codec_type: 'audio' }] }
+          : { format: { duration: '10', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 24, height: 16 }] }
+      },
+    })
     await ctx.plugin(Media, {}).await()
     if (version === 'v1') {
       ctx.effect(() => ctx.mediaStore.registerOwnerKind('chat_attachment', 'local'))
@@ -54,6 +64,72 @@ async function fixture(config: Partial<Config> = {}, initialVersion: 'current' |
   const input = { data, mediaType: 'image/png' as const, name: 'C:\\pictures\\red.png' }
   return { ctx: await start(initialVersion), input, home, start }
 }
+
+it('stores video, audio, text, Markdown, and PDF under stable media IDs and projects bounded model input', async () => {
+  const { ctx, input } = await fixture({ maxVideoFrames: 2, maxDocumentTokens: 2 })
+  const video = await ctx.attachments.saveMedia({
+    data: Buffer.from('0000ftypmp42video'), mediaType: 'video/mp4', name: 'C:\\clips\\take.mp4',
+  })
+  const audio = await ctx.attachments.saveMedia({
+    data: Buffer.from('RIFF0000WAVEaudio'), mediaType: 'audio/wav', name: 'voice.wav',
+  })
+  const markdown = await ctx.attachments.saveMedia({
+    data: Buffer.from('# heading and more'), mediaType: 'text/markdown', name: 'notes.md',
+  })
+  const text = await ctx.attachments.saveMedia({
+    data: Buffer.from('plain text'), mediaType: 'text/plain', name: 'notes.txt',
+  })
+  const pdf = await ctx.attachments.saveMedia({
+    data: Buffer.from('%PDF-1.4\\nmetadata only'), mediaType: 'application/pdf', name: 'scan.pdf',
+  })
+  for (const ref of [video, audio, markdown, text, pdf]) {
+    expect(ctx.mediaStore.get(ref.mediaId)).toMatchObject({ id: ref.mediaId, mime: ref.mediaType, bytes: ref.bytes })
+  }
+  expect(ctx.huaDb.read(db => db.all('SELECT media_id, owner_id, role FROM media_refs ORDER BY owner_id')))
+    .toHaveLength(5)
+
+  const digest = createHash('sha256').update(input.data).digest('hex')
+  const derive = vi.spyOn(ctx.mediaDerive, 'derive').mockResolvedValue({
+    kind: 'frames', mediaId: video.mediaId, width: 24, height: 16, durationMs: 10_000,
+    frames: [0, 9_999].map(timeMs => ({ bytes: input.data, sha256: digest, timeMs })),
+    sha256: 'a'.repeat(64),
+  })
+  const videoBlocks = await ctx.attachments.toModelInput(video, ['text', 'image'])
+  expect(derive).toHaveBeenCalledWith(video.mediaId, { kind: 'frames', timesMs: [0, 9_999] }, undefined)
+  expect(videoBlocks.map(block => block.type)).toEqual(['text', 'image', 'image'])
+  expect(videoBlocks[0]).toMatchObject({ type: 'text', text: expect.stringContaining('10000 ms') })
+  expect(videoBlocks[0]).toMatchObject({ type: 'text', text: expect.stringContaining('0, 9999 ms') })
+  const unsupportedVideo = await ctx.attachments.toModelInput(video, ['text'])
+  expect(unsupportedVideo).toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('no video frames were sent') })])
+  expect(await ctx.attachments.toModelInput(audio, ['text']))
+    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('voice.wav') })])
+  expect(await ctx.attachments.toModelInput(markdown, ['text']))
+    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('truncated at the 2-token budget') })])
+  expect(await ctx.attachments.toModelInput(text, ['text']))
+    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('plain te') })])
+  expect(await ctx.attachments.toModelInput(pdf, ['text']))
+    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('PDF text extraction is unavailable') })])
+  const image = await ctx.attachments.saveImage(input)
+  expect(await ctx.attachments.toModelInput(image, ['text', 'image'])).toEqual([{ type: 'image', attachment: image }])
+  expect(await ctx.attachments.toModelInput(image, ['text']))
+    .toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('image input is not supported') })])
+})
+
+it('returns stable errors for attachment byte and media duration limits', async () => {
+  const small = await fixture({ maxAttachmentBytes: 2 })
+  await expect(small.ctx.attachments.saveMedia({ data: Buffer.from('large'), mediaType: 'text/plain' }))
+    .rejects.toMatchObject({ code: 'HUA_MEDIA_TOO_LARGE' })
+
+  const shortAudio = await fixture({ maxAudioDurationMs: 1_000 })
+  await expect(shortAudio.ctx.attachments.saveMedia({
+    data: Buffer.from('RIFF0000WAVEaudio'), mediaType: 'audio/wav', name: 'long.wav',
+  })).rejects.toMatchObject({ code: 'HUA_MEDIA_DURATION_LIMIT' })
+
+  const short = await fixture({ maxVideoDurationMs: 1_000 })
+  await expect(short.ctx.attachments.saveMedia({
+    data: Buffer.from('0000ftypmp42video'), mediaType: 'video/mp4', name: 'long.mp4',
+  })).rejects.toMatchObject({ code: 'HUA_MEDIA_DURATION_LIMIT' })
+})
 
 it('upgrades v1 image owners once and preserves unrelated runtime owners', async () => {
   const { ctx, input, home, start } = await fixture({}, 'v1')

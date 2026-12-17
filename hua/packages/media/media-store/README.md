@@ -6,7 +6,7 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 `open(id, { start, end }, signal)` 读取闭区间，返回 object、range 和 stream。消费者须读完或取消流。urlFor 返回同源相对路径，缩略图带有生成器版本参数。pathFor 仅供 Host 内部进程使用。读取原件时拒绝指向库外的符号链接和目录联接。
 
-导入时先检查文件头。PNG、JPEG、GIF 和 WebP 的元数据由 sharp 读取。支持的音视频容器仅凭文件头无法确定所有轨道信息，使用 [@hua/ffmpeg](../ffmpeg/README.md) 的 `ctx.ffmpeg.probe(path, signal)` 探测，未安装或资源校验失败时返回 HUA_MEDIA_UNAVAILABLE。
+导入时先检查文件头。PNG、JPEG、GIF 和 WebP 的元数据由 sharp 读取。支持的音视频容器仅凭文件头无法确定所有轨道信息，使用 [@hua/ffmpeg](../ffmpeg/README.md) 的 `ctx.ffmpeg.probe(path, signal)` 探测，未安装或资源校验失败时返回 HUA_MEDIA_UNAVAILABLE。PDF 通过 `%PDF-` 文件头识别并只记录字节和类型元数据。纯文本与 Markdown 由调用方提供 MIME 提示，内容在附件读取时按 UTF-8 校验。
 
 `ctx.mediaDerive.probe(id, signal)` 返回导入时保存的 `mime`、`width`、`height`、`durationMs`、`fps` 和 `hasAudio`，查询不再启动子进程。帧率优先使用首个非封面视频流的平均帧率，缺失或无效时使用标称帧率。图片、音频、无法确定帧率的视频和升级前的记录使用 null。重新导入可补齐旧记录的帧率。
 

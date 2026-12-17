@@ -2561,6 +2561,9 @@ importers:
       '@deepseek-ai/dsh-attachment-local':
         specifier: workspace:^
         version: link:../../../../packages/attachment/attachment-local
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../../../packages/llm/llm
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
@@ -2570,6 +2573,9 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
       '@hua/media-store':
         specifier: workspace:~
         version: link:../media-store
@@ -2580,9 +2586,6 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
-      '@deepseek-ai/dsh-llm':
-        specifier: workspace:~
-        version: link:../../../../packages/llm/llm
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session

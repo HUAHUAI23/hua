@@ -27,7 +27,7 @@ const details = z.object({
   })),
 })
 
-async function inspect(path: string, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal): Promise<MediaMetadata> {
+async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal): Promise<MediaMetadata> {
   const file = await open(path, 'r')
   const header = Buffer.alloc(16)
   try {
@@ -36,6 +36,9 @@ async function inspect(path: string, ffmpeg: FfmpegProbe | undefined, signal: Ab
     await file.close()
   }
   const tag = header.toString('latin1')
+  if (tag.startsWith('%PDF-')) {
+    return { mime: 'application/pdf', width: null, height: null, durationMs: null, fps: null, hasAudio: false }
+  }
   if (tag.startsWith('\x89PNG') || tag.startsWith('\xff\xd8\xff') || tag.startsWith('GIF8') || tag.slice(8, 12) === 'WEBP') {
     const image = await sharp(path).metadata()
     const format = image.format
@@ -49,6 +52,9 @@ async function inspect(path: string, ffmpeg: FfmpegProbe | undefined, signal: Ab
   const wav = tag.startsWith('RIFF') && tag.slice(8, 12) === 'WAVE'
   const mp3 = tag.startsWith('ID3') || (header[0] === 255 && ((header[1] ?? 0) & 224) === 224)
   const ogg = tag.startsWith('OggS')
+  if (hint === 'text/plain' || hint === 'text/markdown') {
+    return { mime: hint, width: null, height: null, durationMs: null, fps: null, hasAudio: false }
+  }
   if (!(mp4 || webm || wav || mp3 || ogg)) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
   if (!ffmpeg) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
   const result = details.parse(await ffmpeg.probe(path, signal))
@@ -70,7 +76,7 @@ async function inspect(path: string, ffmpeg: FfmpegProbe | undefined, signal: Ab
 /** Probe only the staged file, comparing any declared type with its actual content. */
 export async function probe(path: string, hint: string | undefined, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal): Promise<MediaMetadata> {
   signal.throwIfAborted()
-  const meta = await inspect(path, ffmpeg, signal).catch((error: unknown) => {
+  const meta = await inspect(path, hint?.split(';')[0]?.trim().toLowerCase() ?? undefined, ffmpeg, signal).catch((error: unknown) => {
     if (error instanceof MediaError) throw error
     if (error instanceof HarnessError && error.code === 'HUA_FFMPEG_UNAVAILABLE') {
       throw new MediaError('HUA_MEDIA_UNAVAILABLE')

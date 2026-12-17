@@ -30,13 +30,20 @@ export const Config = Schema.object({
   normalizedImageMaxBytes: limit(DEFAULT_NORMALIZED_IMAGE_MAX_BYTES),
   imageCompressionConcurrency: Schema.natural().min(1).max(MAX_IMAGE_COMPRESSION_CONCURRENCY)
     .default(DEFAULT_IMAGE_COMPRESSION_CONCURRENCY),
+  maxAttachmentBytes: limit(64 * 1024 ** 2),
+  maxVideoDurationMs: limit(600_000),
+  maxAudioDurationMs: limit(3_600_000),
+  maxVideoFrames: Schema.natural().min(1).max(8).default(6),
+  maxDocumentTokens: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(3_000),
 })
 export type Config = ReturnType<typeof Config>
 
 /** 单张与批量保存共享同一套限制。规范化可能直接复用输入，排队前须保留字节快照。 */
 export function imageAdmission(config: Config) {
   const { normalizedImageMaxPixels, normalizedImageMaxDimension, normalizedImageMaxBytes,
-    imageCompressionConcurrency, ...source } = config
+    imageCompressionConcurrency, maxAttachmentBytes: _maxAttachmentBytes, maxVideoDurationMs: _maxVideoDurationMs,
+    maxAudioDurationMs: _maxAudioDurationMs, maxVideoFrames: _maxVideoFrames,
+    maxDocumentTokens: _maxDocumentTokens, ...source } = config
   const limits: ImageAttachmentLimits = Object.freeze({
     ...source,
     mediaTypes: Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const),
