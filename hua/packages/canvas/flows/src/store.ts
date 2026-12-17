@@ -10,6 +10,7 @@ import {
   FlowError, HUA_FLOW_ERROR_CODES, newFlowRunId,
   type FlowErrorCode, type FlowRunId, type FlowRunStatus, type FlowRunView, type NodeRunState,
 } from './contract.ts'
+import { dependenciesSchema, type Dependencies } from './dependencies.ts'
 import type { FlowMember } from './graph.ts'
 
 const identity = z.string().min(1)
@@ -141,6 +142,27 @@ export class FlowStore {
       WHERE run_id = ? AND node_id = ? AND status = 'queued'`, [now, now, id, nodeId]).changes)
   }
 
+  /** Save the resolved sources before TSK can commit a task, even if binding is interrupted. */
+  recordInputs(id: FlowRunId, nodeId: NodeId, inputs: Dependencies): void {
+    this.write(db => {
+      const result = db.run(`UPDATE flow_node_states SET inputs_json = ?
+        WHERE run_id = ? AND node_id = ? AND status = 'running' AND gen_task_id IS NULL`,
+      [JSON.stringify(inputs), id, nodeId])
+      if (!result.changes) throw new Error('Flow input reservation conflict')
+    })
+  }
+
+  /** Only the last successful completion per node owns a comparison snapshot. */
+  baselines(canvasId: CanvasId): Map<NodeId, Dependencies> {
+    return storage(() => this.database.read(db => {
+      const rows = db.all(`SELECT n.node_id, n.inputs_json FROM flow_node_states n JOIN flow_runs r ON n.run_id = r.id
+        WHERE r.canvas_id = ? AND n.status = 'succeeded' AND n.inputs_json IS NOT NULL`, [canvasId])
+      return new Map(rows.map(row => [
+        NodeIdSchema.parse(row.node_id), dependenciesSchema.parse(JSON.parse(z.string().parse(row.inputs_json))),
+      ]))
+    }))
+  }
+
   /** A member cannot switch tasks once bound. */
   bind(id: FlowRunId, nodeId: NodeId, taskId: GenTaskId): void {
     const now = Date.now()
@@ -160,6 +182,13 @@ export class FlowStore {
       const result = db.run(`UPDATE flow_node_states SET status = ?, updated_at = ?, settled_at = ?, error_code = ?
         WHERE run_id = ? AND node_id = ? AND status = 'running'`, [status, now, now, error ?? null, run.id, nodeId])
       if (!result.changes) return false
+      if (status === 'succeeded') {
+        db.run(`UPDATE flow_node_states SET inputs_json = NULL
+          WHERE node_id = ? AND status = 'succeeded' AND inputs_json IS NOT NULL AND run_id <> ?
+          AND run_id IN (SELECT id FROM flow_runs WHERE canvas_id = ?)`, [nodeId, run.id, run.canvasId])
+      } else {
+        db.run('UPDATE flow_node_states SET inputs_json = NULL WHERE run_id = ? AND node_id = ?', [run.id, nodeId])
+      }
       if (group && status !== 'succeeded') {
         const nodes = members(db, run.id)
         const queued = new Set(nodes.filter(node => node.status === 'queued').map(node => node.nodeId))

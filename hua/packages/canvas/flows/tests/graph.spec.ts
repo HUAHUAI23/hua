@@ -1,6 +1,7 @@
 import type { CanvasNode } from '@hua/contracts'
-import { newCanvasId, newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { expect, it } from 'vitest'
+import { dependencyLookup } from '../src/dependencies.ts'
 import { planGroup } from '../src/graph.ts'
 
 const groupId = newNodeId()
@@ -45,4 +46,27 @@ it('requires a flow group with at least one executable member', () => {
     .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
   expect(() => planGroup({ ...snapshot, nodes: [group, upload] }, groupId))
     .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+})
+
+it('tracks ordered upstream outputs through a diamond once per source and ignores references', () => {
+  const taskId = newGenTaskId()
+  const mediaIds = [newMediaObjectId(), newMediaObjectId()]
+  const first = { ...a, data: { ...a.data, mediaView: { versions: [{ taskId, mediaIds }] } } }
+  const edges = [
+    ab, { ...ab, id: newEdgeId(), source: b.id, target: c.id },
+    { ...ab, id: newEdgeId(), target: outside.id },
+    { kind: 'media' as const, source: outside.id, target: c.id, id: newEdgeId(),
+      targetSlot: 'referenceVideos' as const, targetSlotItemId: newSlotItemId() },
+    { ...ab, kind: 'reference' as const, id: newEdgeId(), source: upload.id, target: c.id },
+  ]
+  const canvas = { ...snapshot, nodes: [first, b, c, outside, upload], edges }
+  const inputs = dependencyLookup(canvas)
+  expect(inputs(a.id)).toEqual([])
+  expect(inputs(b.id)).toEqual([{ source: a.id, kind: 'continuation', mediaIds: [mediaIds[0]] }])
+  expect(inputs(c.id)).toHaveLength(3)
+  expect(inputs(c.id)).toEqual(dependencyLookup({ ...canvas, edges: edges.toReversed() })(c.id))
+  expect(inputs(c.id)).toContainEqual(inputs(b.id)[0])
+  const media = { id: newEdgeId(), kind: 'media' as const, source: a.id, target: b.id,
+    targetSlot: 'referenceVideos' as const, targetSlotItemId: newSlotItemId() }
+  expect(dependencyLookup({ ...canvas, edges: [media] })(b.id)).toEqual([{ source: a.id, kind: 'media', mediaIds }])
 })

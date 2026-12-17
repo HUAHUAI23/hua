@@ -66,6 +66,16 @@ export const FLOW_MIGRATIONS: readonly ModuleMigration[] = [
       `)
     },
   },
+  {
+    version: 5,
+    up(db) {
+      db.exec(`
+        ALTER TABLE flow_node_states ADD COLUMN inputs_json TEXT CHECK (inputs_json IS NULL OR json_valid(inputs_json));
+        CREATE INDEX flow_node_states_inputs ON flow_node_states(node_id, run_id)
+          WHERE status = 'succeeded' AND inputs_json IS NOT NULL;
+      `)
+    },
+  },
 ]
 
 /** Host migration plugin for the flows module. */

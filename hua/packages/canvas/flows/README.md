@@ -43,4 +43,4 @@ fake.settleNode(run.id, nodeId, { status: 'succeeded', genTaskId: taskId })
 
 ## 订阅运行状态
 
-Remote 的 `flows/follow({ canvasId })` 按提交顺序发送该画布订阅后的 `FlowRunView`。断开或卸载时停止订阅。历史状态通过 Host 的 `ctx.flows.status` 和 `ctx.flows.nodeState` 查询。
+Remote 的 `flows/follow({ canvasId })` 在调用时启动该画布的输入跟踪，并按提交顺序发送订阅后的 `FlowRunView`，无需客户端先查询运行状态。断开或卸载时停止订阅。历史状态通过 Host 的 `ctx.flows.status` 和 `ctx.flows.nodeState` 查询。

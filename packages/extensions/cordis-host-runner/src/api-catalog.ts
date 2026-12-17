@@ -6519,8 +6519,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'hua/canvas/run-state',
     mode: 'emit',
     signature: '\'hua/canvas/run-state\'(view: FlowRunView): void',
-    summary: 'A run was created or its state changed after a successful commit.',
-    description: 'A run was created or its state changed after a successful commit.',
+    summary: 'A run was created, its execution changed, or a member’s output freshness changed.',
+    description: 'A run was created, its execution changed, or a member’s output freshness changed.',
     parameters: [{ name: 'view', description: 'committed snapshot including member states.' }],
   },
   {
