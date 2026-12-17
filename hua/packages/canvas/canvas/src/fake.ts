@@ -146,6 +146,14 @@ function project(graph: PlanGraph, previous: Map<string, Projection>, previousEd
   return { rows, edges, items, orphanNodeIds: [...orphans] }
 }
 
+function nodesChanged(previous: ReadonlyMap<string, Projection>, next: ReadonlyMap<string, Projection>): boolean {
+  if (previous.size !== next.size) return true
+  for (const [key, { node }] of next) {
+    if (!isDeepStrictEqual(previous.get(key)?.node, node)) return true
+  }
+  return false
+}
+
 /**
  * @param owner - 现有画布 id 和项目归属，未指定项目时视为独立画布。
  * @returns 隔离的计划插入服务及测试控制方法。
@@ -173,7 +181,7 @@ export function createFakePlanCanvas(owner: Owner): FakePlanCanvas {
     insertPlan(id, input, origin) {
       const graph = checkPlan(owner, id, input, origin, () => fingerprint(id))
       const next = project(graph, rows, edges)
-      if (!isDeepStrictEqual(rows, next.rows) || !isDeepStrictEqual(edges, next.edges)) {
+      if (nodesChanged(rows, next.rows) || !isDeepStrictEqual(edges, next.edges)) {
         rows = next.rows
         edges = next.edges
         seq++

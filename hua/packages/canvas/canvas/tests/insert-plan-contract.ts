@@ -163,6 +163,30 @@ export function insertPlanContract(setup: (projectId?: ProjectId) => Fixture | P
     expect(mapped(replay, 'video')).toMatchObject({ action: 'skipped', skipReason: 'unchanged' })
   })
 
+  it.each([
+    { prompt: '新提示', skipReason: 'prompt_edited' },
+    { prompt: video.prompt, skipReason: 'unchanged' },
+  ])('reports a new input fingerprint without a canvas write when the video is $skipReason', async ({ prompt, skipReason }) => {
+    const f = await setup()
+    const { canvas, id } = f
+    const initial = canvas.insertPlan(id, review(f, [first]), origin)
+    const nodeId = mapped(initial, 'video').nodeId
+    f.editNode(nodeId, { mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }] } })
+    if (skipReason === 'prompt_edited') f.editNode(nodeId, { prompt: '人工修改' })
+
+    const before = canvas.read(id)
+    const inputFingerprint = 'c'.repeat(64)
+    const input = review(f, [{ ...first, inputFingerprint, nodes: [image, { ...video, prompt }] }])
+    const replay = canvas.insertPlan(id, input, { author: 'plan', planRunId: 'run-2' })
+    expect(replay.items[0]?.inputFingerprint).toBe(inputFingerprint)
+    expect(mapped(replay, 'still').action).toBe('skipped')
+    expect(mapped(replay, 'video')).toMatchObject({ nodeId, action: 'skipped', skipReason, staleOutput: true })
+    expect(replay.seq).toBe(before.seq)
+    expect(canvas.read(id)).toEqual(before)
+    expect(canvas.fingerprint(id)).toBe(input.expectedFingerprint)
+    expect(f.origins).toEqual([origin])
+  })
+
   it('rejects stale review, then preserves layout, edited prompt and selected output across recompiles', async () => {
     const f = await setup()
     const { canvas, id } = f
