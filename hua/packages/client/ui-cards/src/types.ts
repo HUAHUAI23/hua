@@ -1,5 +1,5 @@
 import type { GenTaskStatus } from '@hua/contracts'
-import type { DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
+import type { DocumentId, DocumentKind, DocumentScope } from '@hua/documents'
 import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 import type { AssetId, AssetScope, AssetType } from '@hua/story-assets/types'
 

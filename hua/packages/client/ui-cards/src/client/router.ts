@@ -3,7 +3,7 @@ import {
   CanvasIdSchema, GenTaskIdSchema, GenTaskStatusSchema, MediaObjectIdSchema, NodeIdSchema,
   type GenTaskStatus,
 } from '@hua/contracts'
-import type { BasisRef, DocumentId, DocumentKind } from '@hua/documents/types'
+import type { BasisRef, DocumentId, DocumentKind } from '@hua/documents'
 import { isUuidV7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { AssetType } from '@hua/story-assets/types'
 import {

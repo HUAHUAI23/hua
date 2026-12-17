@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentUndoStatus } from '@hua/canvas/types'
-import type { DocumentKind } from '@hua/documents/types'
+import type { DocumentKind } from '@hua/documents'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout/client'

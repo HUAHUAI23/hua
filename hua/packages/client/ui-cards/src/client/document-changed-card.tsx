@@ -1,5 +1,5 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { DocumentId, DocumentKind } from '@hua/documents/types'
+import type { DocumentId, DocumentKind } from '@hua/documents'
 import { useEffect, useRef, useState } from 'react'
 import type { CardDocumentSnapshot } from '../types.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
