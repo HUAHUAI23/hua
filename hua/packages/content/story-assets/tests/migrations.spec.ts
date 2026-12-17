@@ -1,24 +1,9 @@
 import { dirname, join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
-import { Config, HuaDatabase, openTestDatabase, type HuaDb, type SyncableRow } from '@hua/db'
+import { Config, HuaDatabase, openTestDatabase, type SyncableRow } from '@hua/db'
 import { isUuidV7, newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
-import type { MediaStore } from '@hua/media-store'
 import * as assets from '@hua/story-assets'
 import { expect, it, onTestFinished } from 'vitest'
-
-async function install(database: HuaDb) {
-  const ctx = new Context()
-  onTestFinished(async () => { await ctx.fiber.dispose() })
-  ctx.provide('huaDb', database)
-  ctx.provide('mediaStore', {
-    registerOwnerKind: () => () => undefined,
-    ref() {},
-    unref() {},
-  } as Pick<MediaStore, 'registerOwnerKind' | 'ref' | 'unref'> as MediaStore)
-  const plugin = ctx.plugin(assets)
-  await plugin
-  return { ctx, plugin }
-}
+import { install } from './host.ts'
 
 async function fixture() {
   const { database, path, cleanup } = openTestDatabase()

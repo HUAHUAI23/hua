@@ -148,6 +148,17 @@ export interface AssetManifest {
   readonly refs: RefIndex
 }
 
+/** Image and optional metadata selected in the desktop. */
+export interface AddImageRequest extends AddImageOptions {
+  readonly mediaId: MediaObjectId
+}
+
+/** JSON representation of the Host's scope-local Map. */
+export interface RemoteAssetManifest {
+  readonly text: string
+  readonly refs: Readonly<Record<string, ResolvedRef>>
+}
+
 /** Local synchronous operations shared by Host tools and UI. */
 export interface StoryAssets {
   /**

@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
 import type { StoryAssetsChange } from './contract.ts'
+import { StoryAssetsController } from './controller.ts'
 import { createStoryAssets } from './store.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
@@ -122,7 +123,9 @@ export function apply(ctx: Context): void {
       ctx.logger.error(error)
     }
   }
-  ctx.provide('storyAssets', createStoryAssets(ctx.huaDb, ctx.mediaStore, publish))
+  const assets = createStoryAssets(ctx.huaDb, ctx.mediaStore, publish)
+  ctx.provide('storyAssets', assets)
+  new StoryAssetsController(ctx, assets)
   ctx.on('hua/project/canvas-moved', ({ canvasId, from, to }) => {
     if (from.kind === to.kind && from.id === to.id) return
     // Ownership and conflict resolution for shared project rows belong to the future migration.

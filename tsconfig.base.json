@@ -784,6 +784,8 @@
       "@hua/media-store": ["./hua/packages/media/media-store/src"],
       "@hua/model-catalog": ["./hua/packages/model-catalog/model-catalog/src"],
       "@hua/provider-callers": ["./hua/packages/provider-callers/provider-callers/src"],
+      "@hua/story-assets/types": ["./hua/packages/content/story-assets/src/types.ts"],
+      "@hua/story-assets/remote": ["./hua/packages/content/story-assets/lib/typert.remote-client.d.ts"],
       "@hua/story-assets": ["./hua/packages/content/story-assets/src"],
       "@hua/test-support": ["./hua/packages/test-support/test-support/src"],
       "@hua/tool-generate": ["./hua/packages/agent/tool-generate/src"],

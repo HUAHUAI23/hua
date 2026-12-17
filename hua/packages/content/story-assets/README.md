@@ -22,3 +22,7 @@ const target = ctx.storyAssets.resolveRef(scope, image.refKey)
 `manifest(scope, { type, includeImages, maxTokens })` 按创建顺序列出资产、状态和图片，格式说明由 `ASSET_MANIFEST_FORMAT` 提供。按 UTF-8 字节数保守估算 token，默认预算 4096，计入换行和缩进。放不下的说明省略，放不下完整引用行的键和后续条目不进入正文和索引。`resolveRef` 仍可查找作用域内未列出的有效键。
 
 Host 提交写事务后发布 `hua/story-assets/changed`。订阅方按 `scope`、`assetId` 重读资产（`upsert`，含变体和图片编辑）或移除资产（`delete`）。回滚与重复绑定同一图片且主图不变时不通知。预留的 `hua/project/canvas-moved` 监听接收 `{ canvasId, from, to }`，对新旧作用域各发一次 `scope` 刷新通知。项目资产的归属和冲突策略另行交付，当前不搬迁数据行。
+
+## Desktop Remote
+
+`@hua/story-assets/remote` 提供 `storyAssets` 命名空间，`StoryAssetsController` 使用与 Host 相同的服务。列表、详情、变体删除、图片编辑与删除沿用 Host 参数。`upsert(scope, input)` 由 Host 指定 `{ author: 'person' }`，`addImage(variantId, input)` 的 `input` 包含 `mediaId` 和可选的 `caption`、`isPrimary`。为便于 JSON 传输，`manifest` 用裸键对象表示索引，`resolveRef` 未命中时返回 `null`。
