@@ -11,3 +11,22 @@ Host callers resolve the active canvas with `canvasForSession`. A binding can pr
 `undo` 和 `redo` 按连接回退或恢复一次用户操作，也可指定主会话的一次 Agent 调用。空栈不增加画布序号。
 
 `canUndoAgentCall`、`undoAgentCall` 和 `redoAgentCall` 仅接受画布与调用 ID。Host 按画布主会话匹配已记录的 Agent 写入。未绑定或不匹配返回 `unknown-call`，可撤销返回 `available`，撤销成功返回 `undone`。重做仅在 `already-undone` 状态下执行，成功后返回 `available`。重复撤销、变更被覆盖、Host 重启分别返回 `already-undone`、`superseded`、`history-cleared`。
+
+## 计划插入
+
+CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前，`CanvasService.insertPlan` 可缺省，调用方须禁用应用或明确报错。插入只写画布，不启动流程、模型或生成任务。
+
+调用 `insertPlan(id, input, origin)` 时，Host 从会话或已认证的 UI 上下文取得目标 `id`，指定 `{ author: 'plan', planRunId }`，并复核上游版本和资源绑定。CHN 保存审阅时的 `input`，其中 `canvasId` 固定目标，`scope` 是项目或独立画布，`expectedFingerprint` 是当时的 `fingerprint(id)`，`graph` 是完整的 `PlanGraph`。
+
+| 拒绝原因 | CanvasError 代码 |
+| --- | --- |
+| 目标不符、项目归属不符或将项目画布当作独立画布 | `HUA_CANVAS_FORBIDDEN` |
+| 当前画布指纹与预期不同 | `HUA_CANVAS_FINGERPRINT_CONFLICT` |
+| 图结构无效 | `HUA_CANVAS_GRAPH_INVALID` |
+| 任一镜有阻塞引用或错误诊断 | `HUA_CANVAS_PLAN_BLOCKED` |
+
+拒绝时整图零写入。画布改变后需重新审阅。重投按文档、镜号和节点键复用节点，分组按镜头复用。保留已有布局、成功输出和手改提示词。`@hua/contracts` 的 `InsertPlanResult` 按输入顺序返回逐镜输入指纹、分组与节点映射、更新或跳过原因和输出过期标记。只报告本次涉及文档中不再出现的投影节点，不自动删除。节点和边均未变化时，即使逐镜输入指纹改变，也不增加画布序号或记录新的事务来源。
+
+接续边占用首帧，引用边只记录关系，两者都不在节点上创建槽位条目。即使节点字段没有改变，增删入边的目标节点也会在回执中标记为 `updated`。
+
+`createFakePlanCanvas({ id, projectId })` 提供一张内存画布，省略 `projectId` 可模拟独立画布。通过 `editNode` 模拟移动、改写提示词和注入已成功的输出，通过 `origins` 检查实际提交的计划事务。fake 不依赖 Y.Doc、持久化或任务执行器。

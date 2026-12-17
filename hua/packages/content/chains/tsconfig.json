@@ -1,0 +1,19 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/core/agent" },
+    { "path": "../../../../packages/jobs/jobs" },
+    { "path": "../../../../packages/util/brand" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/ids" },
+    { "path": "../../generation/generation" },
+    { "path": "../documents" },
+    { "path": "../prompt-packs" },
+    { "path": "../story-assets" },
+    { "path": "../style-profiles" }
+  ]
+}

@@ -1,17 +1,21 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type {} from '@hua/canvas'
+import { CanvasError } from '@hua/canvas'
 import { CanvasIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
 import { DocumentError, type DocumentId } from '@hua/documents'
+import { FlowError, type FlowRunId, type FlowRunView } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
-import { isUuidV7, type MediaObjectId } from '@hua/ids'
+import { isUuidV7, type MediaObjectId, type NodeId } from '@hua/ids'
 import type {} from '@hua/media-store'
 import { AssetError, type AssetDetail, type AssetScope } from '@hua/story-assets'
 import type {
   CardAssetSnapshot,
   CardAssetTarget,
   CardDocumentSnapshot,
+  CardFlowNodeSnapshot,
+  CardFlowRunSnapshot,
+  CardFlowRunTarget,
   CardTaskMedia,
   CardTaskRetryTarget,
   CardTaskSnapshot,
@@ -55,6 +59,26 @@ export class CardTasksRemote extends TypertRemoteService {
       parsed.taskId,
       target.confirmUnknown === true ? { confirmUnknown: true } : undefined,
     )
+    return this.project(updated)
+  }
+
+  /**
+   * Request cancellation for an in-progress generation task owned by the given canvas node.
+   * @param target - canvas, node and task identifiers recorded in the Session card.
+   * @returns Updated task snapshot after the task service processes cancellation.
+   */
+  @Remote('cancel')
+  async cancel(target: CardTaskTarget): Promise<CardTaskSnapshot> {
+    const parsed = parseTarget(target)
+    const current = this.ctx.genTasks.get(parsed.taskId)
+    if (!current || !matchesTarget(current, parsed)) {
+      throw new GenTaskError('HUA_TASK_NOT_FOUND')
+    }
+    await this.ctx.genTasks.cancel(parsed.taskId)
+    const updated = this.ctx.genTasks.get(parsed.taskId)
+    if (!updated || !matchesTarget(updated, parsed)) {
+      throw new GenTaskError('HUA_TASK_NOT_FOUND')
+    }
     return this.project(updated)
   }
 
@@ -167,6 +191,128 @@ export class CardTasksRemote extends TypertRemoteService {
     }
   }
 
+  /**
+   * Read the latest persisted state for a canvas flow run.
+   * @param target - canvas and flow run identifiers recorded in the Session card.
+   * @returns Safe flow run snapshot with member statuses, or null when not found.
+   */
+  @Remote('getFlowRun')
+  getFlowRun(target: CardFlowRunTarget): CardFlowRunSnapshot | null {
+    const parsed = parseFlowRunTarget(target)
+    const flows = this.ctx.get('flows')
+    if (!flows) return null
+    try {
+      const view = flows.status(parsed.runId)
+      if (view.canvasId !== parsed.canvasId) return null
+      return this.projectFlowRun(view)
+    } catch (error) {
+      if (error instanceof FlowError && error.code === 'HUA_FLOW_RUN_NOT_FOUND') return null
+      throw error
+    }
+  }
+
+  /**
+   * Request cancellation for unfinished members of a canvas flow run.
+   * @param target - canvas and flow run identifiers recorded in the Session card.
+   * @returns Updated flow run snapshot after cancellation is requested.
+   */
+  @Remote('cancelFlowRun')
+  async cancelFlowRun(target: CardFlowRunTarget): Promise<CardFlowRunSnapshot> {
+    const parsed = parseFlowRunTarget(target)
+    const flows = this.ctx.get('flows')
+    if (!flows) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
+    const current = flows.status(parsed.runId)
+    if (current.canvasId !== parsed.canvasId) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
+    await flows.cancel(parsed.runId)
+    const updated = flows.status(parsed.runId)
+    if (updated.canvasId !== parsed.canvasId) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
+    return this.projectFlowRun(updated)
+  }
+
+  /**
+   * Stream committed flow run state changes for one persisted canvas flow run.
+   * @param target - canvas and flow run identifiers to watch.
+   * @param signal - abort signal closed when the client unsubscribes or disconnects.
+   * @returns Async iterable of flow run snapshots in commit order.
+   */
+  @Remote({ mode: 'stream' })
+  async *watchFlowRun(target: CardFlowRunTarget, signal: AbortSignal): AsyncIterable<CardFlowRunSnapshot> {
+    const parsed = parseFlowRunTarget(target)
+    const flows = this.ctx.get('flows')
+    if (!flows) return
+    const queue: CardFlowRunSnapshot[] = []
+    let wake: (() => void) | undefined
+    const push = (view: FlowRunView): void => {
+      if (view.id !== parsed.runId || view.canvasId !== parsed.canvasId) return
+      queue.push(this.projectFlowRun(view))
+      wake?.()
+      wake = undefined
+    }
+    try {
+      const initial = flows.status(parsed.runId)
+      if (initial.canvasId === parsed.canvasId) {
+        queue.push(this.projectFlowRun(initial))
+      }
+    } catch (error) {
+      if (!(error instanceof FlowError && error.code === 'HUA_FLOW_RUN_NOT_FOUND')) throw error
+    }
+    const offRunState = this.ctx.on('hua/canvas/run-state', view => { push(view) })
+    const abort = (): void => { wake?.(); wake = undefined }
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      while (!signal.aborted) {
+        const next = queue.shift()
+        if (next) {
+          yield next
+          continue
+        }
+        await new Promise<void>(resolve => { wake = resolve })
+      }
+    } finally {
+      signal.removeEventListener('abort', abort)
+      offRunState()
+    }
+  }
+
+  private projectFlowRun(view: FlowRunView): CardFlowRunSnapshot {
+    const titles = this.readNodeTitles(view.canvasId)
+    const nodes: CardFlowNodeSnapshot[] = view.nodes.map(node => {
+      const title = titles.get(node.nodeId)
+      return {
+        nodeId: node.nodeId,
+        ...(title ? { title } : {}),
+        status: node.status,
+        ...(node.stale === undefined ? {} : { stale: node.stale }),
+        ...(node.errorCode === undefined ? {} : { errorCode: node.errorCode }),
+        updatedAt: node.updatedAt,
+      }
+    })
+    return {
+      runId: view.id,
+      canvasId: view.canvasId,
+      status: view.status,
+      updatedAt: view.updatedAt,
+      ...(view.settledAt === undefined ? {} : { settledAt: view.settledAt }),
+      nodes,
+    }
+  }
+
+  private readNodeTitles(canvasId: CardFlowRunTarget['canvasId']): Map<NodeId, string> {
+    const titles = new Map<NodeId, string>()
+    const canvas = this.ctx.get('canvas')
+    if (!canvas) return titles
+    try {
+      const snapshot = canvas.read(canvasId)
+      for (const node of snapshot.nodes) {
+        const title = node.data.title.trim()
+        if (title) titles.set(node.id, title)
+      }
+    } catch (error) {
+      if (!(error instanceof CanvasError)) throw error
+    }
+    return titles
+  }
+
   private projectMedia(mediaId: MediaObjectId): CardTaskMedia {
     return {
       id: mediaId,
@@ -205,6 +351,17 @@ function parseTarget(target: CardTaskTarget): CardTaskTarget {
     canvasId: CanvasIdSchema.parse(target.canvasId),
     nodeId: NodeIdSchema.parse(target.nodeId),
     taskId: GenTaskIdSchema.parse(target.taskId),
+  }
+}
+
+function parseFlowRunTarget(target: CardFlowRunTarget): CardFlowRunTarget {
+  const canvasId = CanvasIdSchema.parse(target.canvasId)
+  if (typeof target.runId !== 'string' || !isUuidV7(target.runId)) {
+    throw new FlowError('HUA_FLOW_TARGET_INVALID')
+  }
+  return {
+    canvasId,
+    runId: brandString<FlowRunId>(target.runId),
   }
 }
 

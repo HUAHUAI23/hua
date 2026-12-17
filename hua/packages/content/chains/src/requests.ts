@@ -1,0 +1,98 @@
+/** 可序列化的单链意图。资源仅用 Host 能复核的标识与版本引用。 */
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
+import type { PlanNode, ShotId } from '@hua/contracts'
+import type { BasisRef, DocumentId, DocumentScope, ReadDocumentOptions } from '@hua/documents'
+import { uuidv7, type CanvasId, type MediaObjectId } from '@hua/ids'
+import type { PromptLocale } from '@hua/prompt-packs'
+import type { ManifestOptions } from '@hua/story-assets'
+import type { StyleProfileId } from '@hua/style-profiles'
+
+/** 一次已登记的运行。 */
+export type ChainRunId = Branded<'HuaChainRunId'>
+
+/** @returns 由 Host 分配的 UUIDv7。 */
+export const newChainRunId = (): ChainRunId => brandString<ChainRunId>(uuidv7())
+
+/** 项目与独立画布分别占用幂等键空间。 */
+export type ChainScope = DocumentScope
+
+/** 必读指定版本，区间按 UTF-16 计数，含起点、不含终点。 */
+export type DocumentSource = BasisRef & Pick<ReadDocumentOptions, 'range'>
+
+/** 新建标题或向同域同类型文档的已知版本追加一稿。剧本对应 script，分镜对应 storyboard。 */
+export type DocumentTarget =
+  | { readonly kind: 'create'; readonly title: string }
+  | { readonly kind: 'save'; readonly documentId: DocumentId; readonly expectedVersion: number }
+
+/** 读取时锁定的风格档案。 */
+export interface StyleSource {
+  readonly id: StyleProfileId
+  readonly rev: number
+}
+
+/** 看片时间以毫秒计，按请求顺序返回每段观察。 */
+export interface WatchSegment {
+  readonly mediaId: MediaObjectId
+  readonly fromMs: number
+  readonly toMs: number
+}
+
+type ShotModel = Pick<Extract<PlanNode, { nodeType: 'video_generation' }>, 'model' | 'params'>
+
+interface ShotSelection {
+  readonly storyboard: DocumentSource
+  readonly shotIds: readonly ShotId[]
+}
+
+interface AssetContext {
+  /** Host 根据筛选条件在当前域读取 AST 清单。 */
+  readonly assets: ManifestOptions
+  readonly style?: StyleSource
+}
+
+/** 各链所需的业务输入。审批、归属和作者由 Host 独立确定。 */
+export interface ChainIntents {
+  readonly screenplay: {
+    readonly instruction: string
+    readonly target: DocumentTarget
+    readonly source?: DocumentSource
+    readonly draft?: DocumentSource
+    readonly continuity?: readonly DocumentSource[]
+  }
+  readonly style: (
+    | { readonly description: string; readonly script?: DocumentSource }
+    | { readonly description?: string; readonly script: DocumentSource }
+  ) & { readonly current?: StyleSource }
+  readonly assets_extract: AssetContext & { readonly script: DocumentSource }
+  readonly storyboard: AssetContext & {
+    readonly script: DocumentSource
+    readonly draft?: DocumentSource
+    readonly target: DocumentTarget
+  }
+  readonly shots_compile: ShotSelection & AssetContext & {
+    readonly canvasId: CanvasId
+    readonly video: ShotModel
+    readonly firstFrame?: ShotModel
+    readonly script?: DocumentSource
+    readonly uploads?: readonly MediaObjectId[]
+  }
+  readonly review: ShotSelection & {
+    readonly subject: { readonly kind: 'plan' | 'watch'; readonly runId: ChainRunId }
+    readonly requirements?: string
+  }
+  readonly watch: { readonly segments: readonly WatchSegment[]; readonly referenceText?: string }
+}
+
+/** M3 支持的七个业务键。 */
+export type ChainKey = keyof ChainIntents
+
+/** chain 决定 intent。每次有意重做均需新幂等键。 */
+export type ChainRequest<K extends ChainKey = ChainKey> = {
+  [C in K]: {
+    readonly scope: ChainScope
+    readonly idempotencyKey: string
+    readonly locale: PromptLocale
+    readonly chain: C
+    readonly intent: ChainIntents[C]
+  }
+}[K]

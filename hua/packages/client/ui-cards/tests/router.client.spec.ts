@@ -156,4 +156,82 @@ describe('routeCanvasCard', () => {
       expect(routeCanvasCard('doc_save', invalid)).toBeNull()
     }
   })
+
+  it('validates hua.generate-video.v1 metadata and rejects malformed or mismatched payloads', () => {
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const taskId = newGenTaskId()
+    const mediaId = newMediaObjectId()
+    const valid = {
+      schema: 'hua.generate-video.v1' as const,
+      version: 1 as const,
+      taskId,
+      jobId: 'job-video-1',
+      canvasId,
+      nodeId,
+      status: 'running' as const,
+      modelName: 'Seedance 1.0',
+      estimate: { amount: 2.5, currency: 'CNY' },
+      mediaIds: [mediaId],
+      statusVersion: 2,
+      source: 'cloud' as const,
+    }
+    expect(routeCanvasCard('generate_video', valid)).toEqual(valid)
+    expect(routeCanvasCard('generate_video', { presentationMeta: valid })).toEqual(valid)
+    expect(routeCanvasCard('generate_image', valid)).toBeNull()
+    expect(routeCanvasCard('generate_video', { ...valid, schema: 'hua.generate-image.v1' })).toBeNull()
+    expect(routeCanvasCard('generate_video', { ...valid, version: 2 })).toBeNull()
+    expect(routeCanvasCard('generate_video', { ...valid, taskId: 'bad-id' })).toBeNull()
+    expect(routeCanvasCard('generate_video', { ...valid, estimate: { amount: -1, currency: 'CNY' } })).toBeNull()
+    expect(routeCanvasCard('generate_video', { ...valid, mediaIds: ['bad-media'] })).toBeNull()
+    expect(routeCanvasCard('generate_video', { ...valid, source: 'unknown' })).toBeNull()
+    for (const invalid of ['{"schema":', null, [], true, 1, { presentationMeta: '{' }]) {
+      expect(routeCanvasCard('generate_video', invalid)).toBeNull()
+    }
+  })
+
+  it('validates hua.flow.run.v1 metadata for nodeId or groupId targets and rejects invalid payloads', () => {
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const groupId = newNodeId()
+    const runId = '01a28300-0000-7000-8000-000000000001'
+    const nodeRun = {
+      schema: 'hua.flow.run.v1' as const,
+      version: 1 as const,
+      runId,
+      jobId: 'job-flow-1',
+      canvasId,
+      nodeId,
+      status: 'running' as const,
+      nodeCount: 1,
+      estimate: { amount: 0.5, currency: 'USD' },
+    }
+    const groupRun = {
+      schema: 'hua.flow.run.v1' as const,
+      version: 1 as const,
+      runId,
+      jobId: 'job-flow-2',
+      canvasId,
+      groupId,
+      status: 'succeeded' as const,
+      nodeCount: 3,
+      estimate: { amount: 1.5, currency: 'CNY' },
+      updatedAt: 1000,
+    }
+    expect(routeCanvasCard('flow_run', nodeRun)).toEqual(nodeRun)
+    expect(routeCanvasCard('flow_run', { presentationMeta: groupRun })).toEqual(groupRun)
+    expect(routeCanvasCard('generate_video', nodeRun)).toBeNull()
+    expect(routeCanvasCard('flow_run', { ...nodeRun, groupId })).toBeNull()
+    const { nodeId: _dropped, ...withoutTarget } = nodeRun
+    expect(routeCanvasCard('flow_run', withoutTarget)).toBeNull()
+    expect(routeCanvasCard('flow_run', { ...nodeRun, runId: 'not-a-uuid' })).toBeNull()
+    expect(routeCanvasCard('flow_run', { ...nodeRun, nodeCount: 0 })).toBeNull()
+    expect(routeCanvasCard('flow_run', { ...nodeRun, status: 'queued' })).toBeNull()
+    expect(routeCanvasCard('flow_run', { ...nodeRun, version: 2 })).toBeNull()
+    expect(routeCanvasCard('flow_run', { ...nodeRun, estimate: { amount: Number.NaN, currency: 'USD' } })).toBeNull()
+    expect(routeCanvasCard('flow_run', { ...nodeRun, updatedAt: -1 })).toBeNull()
+    for (const invalid of ['{"schema":', null, [], true, 1, { presentationMeta: '{' }]) {
+      expect(routeCanvasCard('flow_run', invalid)).toBeNull()
+    }
+  })
 })
