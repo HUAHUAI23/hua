@@ -1924,6 +1924,46 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
 
+  hua/packages/agent/tool-documents:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:~
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+
   hua/packages/agent/tool-generate:
     dependencies:
       '@deepseek-ai/dsh-error':

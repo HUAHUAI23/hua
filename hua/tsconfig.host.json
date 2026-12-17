@@ -12,6 +12,7 @@
     { "path": "packages/agent/tool-generate" },
     { "path": "packages/agent/tool-assets" },
     { "path": "packages/agent/agent-wake" },
+    { "path": "packages/agent/tool-documents" },
     { "path": "packages/agent/tool-media" },
     { "path": "packages/media/media-derive" },
     { "path": "packages/generation/gen-tasks" },
