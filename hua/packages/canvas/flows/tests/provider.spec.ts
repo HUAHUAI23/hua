@@ -1,9 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
 import * as canvas from '@hua/canvas-yjs'
-import { ModelKeySchema, type NodeMediaView } from '@hua/contracts'
+import { ModelKeySchema, type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
-import { newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type GenTaskId } from '@hua/ids'
+import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type GenTaskId, type NodeId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as flows from '../src/index.ts'
 import { singleNodeContract } from './contract.ts'
@@ -11,7 +11,7 @@ import { singleNodeContract } from './contract.ts'
 const origin = { author: 'person', clientId: 'local' } as const
 const model = ModelKeySchema.parse('mock')
 
-async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' | 'video' = 'image') {
+async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' | 'video' = 'image', config?: flows.Config) {
   const { database, cleanup } = openTestDatabase()
   const ctx = new Context()
   onTestFinished(async () => {
@@ -35,7 +35,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
     },
   }])
   ctx.provide('generation', {
-    spec: () => ({ kind, capabilities: { outputKind: kind, maxInputImages: 1, supportsFirstFrame: true, supportsReferenceImages: true } }),
+    spec: () => ({ kind, capabilities: { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true } }),
   })
   const tasks = new Map<GenTaskId, GenTask>()
   const create = vi.fn((request: Parameters<GenTasks['create']>[0]): GenTask => {
@@ -60,7 +60,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
     expect(ctx.flows.status(view.id)).toEqual(view)
     events.push(view)
   })
-  const plugin = ctx.plugin(flows)
+  const plugin = ctx.plugin(flows, config)
   await plugin
   return { ctx, plugin, flows: ctx.flows, canvasId, nodeId, nodeType, events, create, cancel, settle, input, database }
 }
@@ -181,4 +181,168 @@ it('streams only the requested canvas in commit order and releases an idle subsc
   const idle = stream.next()
   abort.abort()
   expect((await idle).done).toBe(true)
+})
+
+async function setupGroup(members: readonly string[], edges: readonly (readonly [string, string])[], groupConcurrency = 2) {
+  const fixture = await setup({ versions: [] }, 'image', { groupConcurrency })
+  const { ctx, canvasId, create, settle } = fixture
+  const groupId = newNodeId()
+  const nodes = new Map(members.map(label => [label, newNodeId()]))
+  function id(label: string): NodeId {
+    const nodeId = nodes.get(label)
+    if (!nodeId) throw new Error('Missing graph fixture member')
+    return nodeId
+  }
+  const frame = { position: { x: 0, y: 0 } }
+  const group: CanvasNode = {
+    id: groupId, createdBy: 'person', frame, data: { nodeType: 'flow_group', title: 'Group' },
+  }
+  const generators = [...nodes].map(([prompt, nodeId]): CanvasNode => ({
+    id: nodeId, createdBy: 'person', frame: { ...frame, parentId: groupId },
+    data: {
+      nodeType: 'image_generation', title: prompt, prompt, model, params: {},
+      mediaSlots: {}, mediaView: { versions: [] },
+    },
+  }))
+  ctx.canvasYjs.transact(canvasId, origin, [group, ...generators].map(node => ({ kind: 'write_node', node })))
+  if (edges.length) {
+    ctx.canvas.apply(canvasId, edges.map(([source, target]) => ({
+      op: 'connect', edge: { kind: 'media', source: id(source), target: id(target), targetSlot: 'inputImages' },
+    })), origin)
+  }
+
+  function task(label: string): GenTask {
+    const result = create.mock.results.find(({ type, value }) => type === 'return' && value.origin.nodeId === id(label))
+    if (!result || result.type !== 'return') throw new Error('Member was not submitted')
+    return result.value
+  }
+  function succeed(label: string) {
+    const mediaId = newMediaObjectId()
+    settle(task(label).id, 'succeeded', [{ role: 'output', ordinal: 0, slot: 'main', mediaId }])
+    return mediaId
+  }
+  const submitted = () => create.mock.calls.map(([request]) => request.draft.params?.prompt)
+  const runGroup = () => ctx.flows.run(canvasId, { groupId }, origin)
+  return { ...fixture, groupId, id, task, succeed, submitted, runGroup }
+}
+
+it('runs A before B and uses the committed output when B starts', async () => {
+  const { ctx, canvasId, create, id, task, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  expect(submitted()).toEqual(['A'])
+  expect(ctx.flows.nodeState(canvasId, id('B'))).toMatchObject({ runId: run.id, status: 'queued' })
+  const mediaObjectId = succeed('A')
+  expect(submitted()).toEqual(['A', 'B'])
+  expect(create.mock.calls[1]?.[0].draft.media).toMatchObject([{ kind: 'image', mediaObjectId }])
+  expect(task('B').idempotencyKey).toBe(`${run.id}:${id('B')}`)
+  succeed('B')
+  expect(ctx.flows.status(run.id).status).toBe('succeeded')
+})
+
+it('runs the ready branches of a diamond in parallel and waits for both before the join', async () => {
+  const { ctx, succeed, submitted, runGroup } = await setupGroup(['A', 'B', 'C', 'D'], [['A', 'B'], ['A', 'C'], ['B', 'D'], ['C', 'D']])
+  const run = runGroup()
+  expect(submitted()).toEqual(['A'])
+  succeed('A')
+  expect(submitted()).toEqual(['A', 'B', 'C'])
+  succeed('C')
+  expect(submitted()).toEqual(['A', 'B', 'C'])
+  succeed('B')
+  expect(submitted()).toEqual(['A', 'B', 'C', 'D'])
+  succeed('D')
+  expect(ctx.flows.status(run.id).status).toBe('succeeded')
+})
+
+it('enforces the configured limit even when multiple roots are ready', async () => {
+  const { ctx, succeed, submitted, runGroup } = await setupGroup(['A', 'B', 'C'], [], 1)
+  const run = runGroup()
+  expect(submitted()).toEqual(['A'])
+  succeed('A')
+  expect(submitted()).toEqual(['A', 'B'])
+  succeed('B')
+  expect(submitted()).toEqual(['A', 'B', 'C'])
+  succeed('C')
+  expect(ctx.flows.status(run.id).status).toBe('succeeded')
+  expect(flows.Config.safeParse({ groupConcurrency: 0 }).success).toBe(false)
+})
+
+it('skips transitive descendants of a failed branch while the other branch continues', async () => {
+  const { ctx, events, id, settle, task, succeed, submitted, runGroup } = await setupGroup(['A', 'B', 'C', 'D', 'E'],
+    [['A', 'B'], ['B', 'C'], ['D', 'E']])
+  const run = runGroup()
+  expect(submitted()).toEqual(['A', 'D'])
+  settle(task('A').id, 'failed')
+  const failure = events.at(-1)
+  expect(failure?.status).toBe('running')
+  for (const label of ['B', 'C']) {
+    expect(failure?.nodes.find(node => node.nodeId === id(label)))
+      .toMatchObject({ status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' })
+  }
+  succeed('D')
+  expect(submitted()).toEqual(['A', 'D', 'E'])
+  succeed('E')
+  expect(ctx.flows.status(run.id).status).toBe('failed')
+})
+
+it('rejects a cycle before persisting any run or submitting any member', async () => {
+  const { ctx, canvasId, database, events, id, submitted, runGroup } = await setupGroup(['A', 'B', 'C'], [['A', 'B']])
+  const snapshot = ctx.canvas.read(canvasId)
+  const backEdge = {
+    kind: 'media' as const, id: newEdgeId(), source: id('B'), target: id('A'),
+    targetSlot: 'inputImages' as const, targetSlotItemId: newSlotItemId(),
+  }
+  // Y.Doc rejects execution cycles. Inject a cyclic snapshot at the service boundary.
+  vi.spyOn(ctx.canvas, 'read').mockReturnValueOnce({ ...snapshot, edges: [...snapshot.edges, backEdge] })
+  expect(runGroup).toThrow(expect.objectContaining({ code: 'HUA_FLOW_CYCLE_DETECTED' }))
+  expect(submitted()).toEqual([])
+  expect(events).toEqual([])
+  expect(database.read(db => db.all('SELECT id FROM flow_runs'))).toEqual([])
+})
+
+it('cancels queued members before active tasks can release their successors', async () => {
+  const { ctx, cancel, task, submitted, runGroup } = await setupGroup(['A', 'B', 'C'], [['A', 'C'], ['B', 'C']])
+  const run = runGroup()
+  await ctx.flows.cancel(run.id)
+  expect(cancel.mock.calls).toEqual([[task('A').id], [task('B').id]])
+  expect(submitted()).toEqual(['A', 'B'])
+  expect(ctx.flows.status(run.id)).toMatchObject({
+    status: 'cancelled', nodes: [{ status: 'cancelled' }, { status: 'cancelled' }, { status: 'cancelled' }],
+  })
+})
+
+it('resumes waiting members after reload using the accepted graph despite canvas edits', async () => {
+  const { ctx, canvasId, plugin, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const run = runGroup()
+  const edge = ctx.canvas.read(canvasId).edges[0]
+  if (!edge) throw new Error('Missing fixture edge')
+  await plugin.dispose()
+  ctx.canvas.apply(canvasId, [{ op: 'disconnect', edgeId: edge.id }], origin)
+  const reloaded = ctx.plugin(flows)
+  await reloaded
+  expect(submitted()).toEqual(['A'])
+  await reloaded.dispose()
+  succeed('A')
+  await ctx.plugin(flows)
+  expect(submitted()).toEqual(['A', 'B'])
+  succeed('B')
+  expect(ctx.flows.status(run.id).status).toBe('succeeded')
+})
+
+it('cancels a task whose ID is still being bound and submits no more group members', async () => {
+  const { ctx, create, cancel, task, submitted, runGroup } = await setupGroup(['A', 'B'], [])
+  const submit = create.getMockImplementation()
+  if (!submit) throw new Error('Missing fixture submit implementation')
+  let cancellation: Promise<void> | undefined
+  create.mockImplementationOnce(request => {
+    const run = ctx.flows.nodeState(request.origin.canvasId, request.origin.nodeId)
+    expect(run).toMatchObject({ status: 'running' })
+    if (!run) throw new Error('No reservation for starting member')
+    cancellation = ctx.flows.cancel(run.runId)
+    return submit(request)
+  })
+  const run = runGroup()
+  await cancellation
+  expect(cancel.mock.calls).toEqual([[task('A').id]])
+  expect(submitted()).toEqual(['A'])
+  expect(ctx.flows.status(run.id).status).toBe('cancelled')
 })

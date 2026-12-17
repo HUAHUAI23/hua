@@ -8,7 +8,7 @@
 
 ## 1. 职责与边界
 
-FLW 管理一次节点或分组运行及其成员状态。CNV 保存画布内容和成功版本，TSK 提交并跟踪生成任务，MED 提供媒体和尾帧。FLW-1a 交付接口、迁移和内存 fake。真实调度、输入解析、结果写回和启动恢复由后续 provider 实现。
+FLW 管理一次节点或分组运行及其成员状态。CNV 保存画布内容和成功版本，TSK 提交并跟踪生成任务，MED 提供媒体和尾帧。Host provider 执行单节点和分组运行，解析输入、写回结果并在启动时恢复未结束的运行。内存 fake 供消费方测试。
 
 ## 2. 包与角色
 
@@ -66,7 +66,7 @@ B5 可按画布过滤事件，重新打开时通过查询恢复节点状态。�
 
 ## 8. 失败与恢复
 
-- `FlowError` 继承 `HarnessError`。查询或取消未知运行返回 `HUA_FLOW_RUN_NOT_FOUND`。无效目标、图中有环、缺少必需的上游输出分别用 `HUA_FLOW_TARGET_INVALID`、`HUA_FLOW_CYCLE`、`HUA_FLOW_NO_OUTPUT`。
+- `FlowError` 继承 `HarnessError`。查询或取消未知运行返回 `HUA_FLOW_RUN_NOT_FOUND`。无效目标、图中有环、缺少必需的上游输出分别用 `HUA_FLOW_TARGET_INVALID`、`HUA_FLOW_CYCLE_DETECTED`、`HUA_FLOW_NO_OUTPUT`。
 - 生成失败用 `HUA_FLOW_TASK_FAILED`，依赖该节点的下游以 `HUA_FLOW_UPSTREAM_FAILED` 跳过，其他分支继续。结果待确认时保留 `unknown`，不能自动重新扣费。
 - 持久化失败用 `HUA_FLOW_STORAGE_FAILED`，停止依赖该写入的操作。真实 provider 重启时按成员记录及任务幂等键与 TSK 核对。fake 仅在实例存活期间保留状态。
 
