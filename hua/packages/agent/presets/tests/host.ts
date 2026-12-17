@@ -70,10 +70,9 @@ export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
 export async function host({ missing, sessionBudget }: {
-  missing?: 'approval' | 'storyAssets'
-  sessionBudget?: typeof generalConfig.sessionBudget
+  missing?: 'approval' | 'policy' | 'storyAssets'
+  sessionBudget?: { USD: number; CNY: number }
 } = {}) {
-  const effectiveSessionBudget = sessionBudget ?? generalConfig.sessionBudget
   const home = await mkdtemp(join(tmpdir(), 'hua-pre-'))
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', home)
@@ -97,7 +96,7 @@ export async function host({ missing, sessionBudget }: {
   await ctx.plugin(db)
   await ctx.plugin(kit)
   await ctx.plugin(usage)
-  if (missing !== 'approval') {
+  if (missing !== 'approval' && missing !== 'policy') {
     await ctx.plugin(policy, sessionBudget
       ? { ...policyConfig, sessionBudget }
       : policyConfig)
@@ -145,7 +144,7 @@ export async function host({ missing, sessionBudget }: {
   const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([
     { ...standard, config: { id: 'standard', plugins } },
-    { ...general, config: { ...generalConfig, sessionBudget: effectiveSessionBudget } },
+    general,
   ]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()

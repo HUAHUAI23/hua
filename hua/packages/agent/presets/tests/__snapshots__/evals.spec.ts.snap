@@ -61,10 +61,10 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
           0,
         ],
         "first": 3166,
-        "input": 6385,
+        "input": 6373,
         "name": "declined",
         "steps": 2,
-        "toolResults": 28,
+        "toolResults": 16,
       },
       {
         "asks": 0,

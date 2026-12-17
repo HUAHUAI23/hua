@@ -1,5 +1,9 @@
-/** Parsed duration for one storyboard shot. */
-export type ShotDuration = { kind: 'default' } | { kind: 'seconds'; seconds: number }
+/** Storyboard and single-shot compiler inputs. */
+import { durationKeys, readDuration, stripMarks, type ShotDuration } from './settings.ts'
+
+export type { ShotDuration } from './settings.ts'
+export * from './envelope.ts'
+export * from './references.ts'
 
 /** One independently readable shot extracted from storyboard text. */
 export interface CompiledShotText {
@@ -43,26 +47,11 @@ export interface ShotTextResult {
 }
 
 const shotHeader = /^#shot\s+(\d+)(?:\s*\[(sh_[a-z0-9]{4,8})\])?/i
-const durationKeys = new Set(['duration', 'length', '时长', '时间', '镜头时长'])
 const predecessorKeys = new Set(['continues', 'continue', 'continuation', 'predecessor', '前驱', '接续', '承接'])
-const durationWords = new Set(['default', 'auto', '默认', '自动', '缺省'])
-const durationNumber = /^(?:约|大约|大概|about|approx\.?|~|≈)?\s*(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds|秒|秒钟)?$/
-const durationRange = /^(\d+(?:\.\d+)?)\s*(?:s|秒)?\s*[-~～到至]\s*(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds|秒|秒钟)?$/
 const predecessorValue = /^\[?(sh_[a-z0-9]{4,8})\]?\s*(?:[|｜:：—–-]+\s*([\s\S]*))?$/i
 
-const readDuration = (value: string): ShotDuration | undefined => {
-  const normalized = value.trim().toLowerCase().replace(/[（(][^)）]*[)）]/g, '').replace(/[。.,，;；]+$/, '').trim()
-  if (!normalized) return undefined
-  if (durationWords.has(normalized)) return { kind: 'default' }
-  const single = durationNumber.exec(normalized)
-  if (single?.[1]) return { kind: 'seconds', seconds: Math.max(1, Math.round(Number(single[1]))) }
-  const range = durationRange.exec(normalized)
-  if (range?.[1] && range[2]) return { kind: 'seconds', seconds: Math.max(1, Math.round((Number(range[1]) + Number(range[2])) / 2)) }
-  return undefined
-}
-
 const parseBlocks = (text: string, diagnostics: ShotTextDiagnostic[]): CompiledShotText[] => {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const lines = stripMarks(text).split('\n')
   const shots: CompiledShotText[] = []
   let current: { shot: CompiledShotText; headers: string[]; body: string[]; firstFrame: string[]; section: 'headers' | 'body' | 'firstFrame' } | undefined
   const flush = (): void => {
