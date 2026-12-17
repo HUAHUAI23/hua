@@ -24,6 +24,7 @@ interface Fixture {
   readonly sessionId: SessionId
   readonly model: ModelKey
   readonly select: (scope: DocumentScope) => void
+  readonly selectSession: (sessionId: SessionId) => void
   readonly start: (id: RefRunId) => void | Promise<void>
   readonly finish: (id: RefRunId) => void | Promise<void>
 }
@@ -164,6 +165,41 @@ export function referenceVideoContract(setup: () => Fixture | Promise<Fixture>):
     expect(service.analyze(input, request, approval)).toMatchObject({ runId: run.runId, jobId: run.jobId, state: 'succeeded' })
     expect(() => service.analyze(input, next, approval)).toThrow(expect.objectContaining(approvalRequired))
     expect(service.analyze(input, next, { ...approval, key: next }).runId).not.toBe(run.runId)
+  })
+
+  it('同键重放须匹配原审批的会话、请求键、指纹和预算', async () => {
+    const fixture = await setup()
+    const { service } = fixture
+    const { input, approval, request } = await prepare(fixture)
+    const run = service.analyze(input, request, approval)
+    const { budget } = approval
+    const changes = [
+      { sessionId: SessionId('other') },
+      { key: key() },
+      { fingerprint: service.estimate({ ...input, instructions: '换风格' }).fingerprint },
+      { budget: { ...budget, amount: budget.amount - 1 } },
+      { budget: { ...budget, amount: budget.amount + 1 } },
+      { budget: { ...budget, currency: budget.currency + '-other' } },
+    ]
+    for (const change of changes) {
+      expect(() => service.analyze(input, request, { ...approval, ...change })).toThrow(expect.objectContaining(approvalRequired))
+    }
+    expect(service.analyze(input, request, approval)).toEqual(run)
+  })
+
+  it('同域切换会话后，原审批和新会话的审批都不能重放已完成的运行', async () => {
+    const fixture = await setup()
+    const { service } = fixture
+    const { input, approval, request } = await prepare(fixture)
+    const { runId } = service.analyze(input, request, approval)
+    await fixture.start(runId)
+    await fixture.finish(runId)
+    const sessionId = SessionId('other')
+    fixture.selectSession(sessionId)
+    expect(() => service.analyze(input, request, approval)).toThrow(expect.objectContaining(approvalRequired))
+    expect(() => service.analyze(input, request, { ...approval, sessionId })).toThrow(expect.objectContaining(approvalRequired))
+    fixture.selectSession(approval.sessionId)
+    expect(service.analyze(input, request, approval)).toMatchObject({ runId, state: 'succeeded' })
   })
 
   it('拒绝错会话、改指令和超预算的审批，拒绝后可用原键提交', async () => {

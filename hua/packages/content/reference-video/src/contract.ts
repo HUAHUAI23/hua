@@ -167,7 +167,7 @@ export interface ReferenceVideo {
   /**
    * @param input - 与估价一致的输入。
    * @param key - 域内同键异参报 HUA_REF_KEY_CONFLICT。
-   * @param approval - 新键须重新审批，每批发送前复核帧摘要和剩余额度。
+   * @param approval - 新键须重新审批，每批发送前复核帧摘要和剩余额度。重放须在原会话中使用相同审批，否则报 HUA_REF_APPROVAL_REQUIRED。
    * @returns 排队快照或同键同输入的原运行现状。
    */
   analyze(input: AnalysisInput, key: RequestId, approval: Approval): RefRun

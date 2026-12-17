@@ -108,3 +108,17 @@ export function checkApproval(estimate: Quote, approval: Approval, key: RequestI
     throw new ReferenceVideoError('HUA_REF_APPROVAL_REQUIRED')
   }
 }
+
+/**
+ * 重放不产生新费用，按原运行获批时的指纹和预算核验。
+ * @param original - 入队时保存的审批。
+ * @param approval - 重放请求携带的审批。
+ * @param sessionId - 当前调用会话。
+ */
+export function checkReplayApproval(original: Approval, approval: Approval, sessionId: SessionId): void {
+  if (original.sessionId !== sessionId || approval.sessionId !== sessionId || approval.key !== original.key
+    || approval.fingerprint !== original.fingerprint || approval.budget.amount !== original.budget.amount
+    || approval.budget.currency !== original.budget.currency) {
+    throw new ReferenceVideoError('HUA_REF_APPROVAL_REQUIRED')
+  }
+}

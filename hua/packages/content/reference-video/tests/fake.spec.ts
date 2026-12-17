@@ -30,6 +30,7 @@ function setup() {
   const other = domain({ kind: 'canvas', id: newCanvasId() })
   const secondMediaId = newMediaObjectId()
   let scope = home.scope
+  let currentSessionId = sessionId
   const frames = [1999, 1000, 0, 0, 2000].map(timeMs => ({
     timeMs, sha256: timeMs.toString(16).padStart(64, '0'), preview: brandString<FramePreview>('frame-' + String(timeMs)),
   }))
@@ -38,7 +39,7 @@ function setup() {
   const changed: ReferenceChanged[] = []
   const progress: RefProgress[] = []
   const fake = createFakeReferenceVideo({
-    current: () => ({ scope, sessionId }),
+    current: () => ({ scope, sessionId: currentSessionId }),
     documents,
     media: (owner, id) => {
       if (owner.id === home.scope.id && (id === secondMediaId || (readable && id === home.mediaId))) return source
@@ -52,6 +53,7 @@ function setup() {
   return {
     service: ctx.referenceVideo, fake, documents, home, other, secondMediaId, sessionId, model, source,
     changed, progress, select: (value: DocumentScope) => { scope = value },
+    selectSession: (value: SessionId) => { currentSessionId = value },
     revoke: () => { readable = false },
     start: (id: RefRunId) => { fake.start(id) },
     finish: (id: RefRunId) => { fake.settle(id, { state: 'succeeded', shots: candidates }) },

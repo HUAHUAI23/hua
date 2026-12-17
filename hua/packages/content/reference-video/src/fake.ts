@@ -11,7 +11,7 @@ import {
   type ReferenceId, type ReferenceVideo, type RefProgress, type RefRun, type RefRunId,
   type Sample, type SampleId,
 } from './contract.ts'
-import { checkApproval, quote, requestDigest, sampleFrames, type FakeSource, type FakeVisionModel } from './fake-analysis.ts'
+import { checkApproval, checkReplayApproval, quote, requestDigest, sampleFrames, type FakeSource, type FakeVisionModel } from './fake-analysis.ts'
 import { editShots, readPage, readShots, validateShots } from './fake-shots.ts'
 import type { Shot } from './shots.ts'
 
@@ -205,6 +205,7 @@ export function createFakeReferenceVideo(options: FakeReferenceVideoOptions): Fa
       for (const run of runs.values()) {
         if (run.approval.key !== key || !sameScope(scope, run.view.scope)) continue
         if (run.digest !== digest) throw new ReferenceVideoError('HUA_REF_KEY_CONFLICT')
+        checkReplayApproval(run.approval, approval, options.current().sessionId)
         return structuredClone(run.view)
       }
       if (active(binding.latest)) throw new ReferenceVideoError('HUA_REF_BUSY')
