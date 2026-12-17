@@ -305,6 +305,42 @@ describe('@hua/canvas-yjs', () => {
     expect(service.read(id).nodes).toHaveLength(2)
   })
 
+  function historyCanvas() {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    const service = new CanvasServiceController(context, provider)
+    const { id } = service.create({ title: 'History' })
+    const sessionId = service.bindSession(id, SessionId('main'))
+    const call = { author: 'agent', sessionId, callId: 'call' } as const
+    return { service, id, call, database, provider }
+  }
+
+  it('separates creation and each drag while grouping consecutive edits of the same text', () => {
+    const { service, id } = historyCanvas()
+    const node = { nodeType: 'text', title: 'Note', text: 'initial' } as const
+    const nodeId = service.apply(id, [{ op: 'add_node', tempId: 'a', node, frame: { position: { x: 0, y: 0 } } }], origin).created.a!
+    for (const x of [100, 200]) {
+      service.apply(id, [{ op: 'move', frames: { [nodeId]: { position: { x, y: 0 } } } }], origin)
+    }
+    for (const text of ['a', 'ab']) {
+      service.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'text', text } }], origin)
+    }
+    for (const x of [200, 100, 0]) {
+      service.undo(id, origin)
+      expect(service.read(id).nodes).toMatchObject([{ data: node, frame: { position: { x } } }])
+    }
+    service.undo(id, origin)
+    expect(service.read(id).nodes).toEqual([])
+    for (const x of [0, 100, 200]) {
+      service.redo(id, origin)
+      expect(service.read(id).nodes).toMatchObject([{ data: node, frame: { position: { x } } }])
+    }
+    service.redo(id, origin)
+    expect(service.read(id).nodes).toMatchObject([{ data: { text: 'ab' } }])
+  })
+
   it('isolates person gestures and Agent calls across undo, redo, compaction and restart', async () => {
     const database = createDatabase(databases)
     const provider = new CanvasYjsProviderService(database.database, { ...config, captureTimeout: 0 })

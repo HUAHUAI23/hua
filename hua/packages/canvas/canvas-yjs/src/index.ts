@@ -27,7 +27,7 @@ import { validateCanvas } from './validate.ts'
 
 /** Provider settings for update-log compaction. */
 export interface Config {
-  /** Merge interval for gestures from the same authenticated client. */
+  /** Merge interval for consecutive edits to the same text field. */
   readonly captureTimeout?: number
   /** Number of un-compacted updates that triggers a snapshot. */
   readonly snapshotUpdateThreshold: number
@@ -146,6 +146,7 @@ interface CanvasRoom {
   readonly doc: Y.Doc
   readonly calls: Map<string, AgentHistory>
   readonly clients: Map<string, Y.UndoManager>
+  lastTextEdit?: CanvasChange
   seq: number
   lastActivityAt: number
 }
@@ -873,11 +874,22 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       }
     } else if (canonicalOrigin.author === 'person') {
       const { clientId } = canonicalOrigin
-      if (!room.clients.has(clientId)) {
+      let manager = room.clients.get(clientId)
+      if (!manager) {
         const { captureTimeout } = this.#config
-        room.clients.set(clientId, new Y.UndoManager(room.doc, {
+        manager = new Y.UndoManager(room.doc, {
           trackedOrigins: new Set([clientId]), ...(captureTimeout === undefined ? {} : { captureTimeout }),
-        }))
+        })
+        room.clients.set(clientId, manager)
+      }
+      const edit = changes.length === 1 ? changes[0] : undefined
+      const previous = room.lastTextEdit
+      if (edit?.kind === 'field_changed' && (edit.field === 'text' || edit.field === 'prompt')) {
+        if (previous?.seq !== room.seq || previous.origin.author !== 'person' || previous.origin.clientId !== clientId ||
+            previous.nodeId !== edit.nodeId || previous.field !== edit.field) manager.stopCapturing()
+        room.lastTextEdit = edit
+      } else {
+        manager.stopCapturing()
       }
     }
     Y.applyUpdate(room.doc, update, canonicalOrigin.author === 'person' ? canonicalOrigin.clientId : token)
