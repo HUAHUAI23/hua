@@ -67,9 +67,6 @@
       "path": "packages/account/account-platform"
     },
     {
-      "path": "packages/agent/sample-notes/tsconfig.host.json"
-    },
-    {
       "path": "packages/agent/tool-canvas/tsconfig.host.json"
     },
     {
