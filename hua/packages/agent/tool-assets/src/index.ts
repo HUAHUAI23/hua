@@ -5,11 +5,12 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { MediaObjectIdSchema } from '@hua/contracts'
+import { MediaError } from '@hua/media-store'
 import type { AssetScope, AssetType, ResolvedRef } from '@hua/story-assets'
 import { AssetError } from '@hua/story-assets'
 
 export const name = 'hua-tool-assets'
-export const inject = ['huaTools', 'canvas', 'storyAssets']
+export const inject = ['huaTools', 'canvas', 'storyAssets', 'mediaStore']
 
 type AssetOperation = 'asset_list' | 'asset_read' | 'asset_upsert' | 'asset_attach_image'
 
@@ -36,8 +37,15 @@ function scopeFor(ctx: Context, agent: Agent): AssetScope {
     : { kind: 'canvas', id: canvasId }
 }
 
+function invalidImage(cause?: Error): AssetToolError {
+  return new AssetToolError('HUA_ASSET_MEDIA_INVALID', 'Choose an available image or re-import the image and use its media ID.', { cause })
+}
+
 function serviceFailure(error: unknown, operation: AssetOperation): AssetToolError {
   if (error instanceof AssetToolError) return error
+  if (error instanceof MediaError || (error instanceof AssetError && error.code === 'HUA_ASSET_MEDIA_INVALID')) {
+    return invalidImage(error)
+  }
   if (error instanceof AssetError) {
     const guidance = error.code === 'HUA_ASSET_NOT_FOUND'
       ? 'Use asset_list to check the current assets and their references.'
@@ -230,13 +238,13 @@ export function apply(ctx: Context): void {
       try {
         const scope = scopeFor(ctx, agentFor(exec))
         const parsedMediaId = MediaObjectIdSchema.safeParse(args.mediaId)
-        if (!parsedMediaId.success) {
-          throw new AssetToolError('HUA_ASSET_MEDIA_INVALID', 'Use the ID of an image already imported into Hua.')
-        }
+        if (!parsedMediaId.success) throw invalidImage()
         const target = resolve(ctx, scope, args.ref)
         if (target.kind === 'image') {
           throw new AssetToolError('HUA_ASSET_REF_INVALID', 'Use an asset reference from asset_list or a state reference from asset_read, not an image reference.')
         }
+        const media = ctx.mediaStore.get(parsedMediaId.data)
+        if (media?.status !== 'ready' || !media.mime.startsWith('image/')) throw invalidImage()
         const asset = ctx.storyAssets.get(target.assetId)
         const variantId = target.kind === 'asset' ? asset.defaultVariantId : target.variantId
         const image = ctx.storyAssets.addImage(variantId, parsedMediaId.data, {

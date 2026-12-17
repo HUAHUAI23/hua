@@ -10,6 +10,7 @@
     { "path": "../agent-kit" },
     { "path": "../../canvas/canvas" },
     { "path": "../../foundation/contracts" },
-    { "path": "../../content/story-assets" }
+    { "path": "../../content/story-assets" },
+    { "path": "../../media/media-store" }
   ]
 }

@@ -8,12 +8,20 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { CanvasService } from '@hua/canvas'
 import * as kit from '@hua/agent-kit'
 import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
-import { createFakeStoryAssets, type AssetScope } from '@hua/story-assets'
+import { MediaError, type MediaObject, type MediaStoreHost } from '@hua/media-store'
+import { AssetError, createFakeStoryAssets, type AssetScope } from '@hua/story-assets'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
 const sessionId = SessionId('asset-tools-session')
 const callId = ToolCallId('asset-tools-call')
+
+function mediaObject(mime: MediaObject['mime'] = 'image/png'): MediaObject {
+  return {
+    id: newMediaObjectId(), mime, sha256: 'a'.repeat(64), bytes: 100, width: null, height: null,
+    fps: null, durationMs: null, hasAudio: null, purpose: 'upload', sourceKind: 'file', status: 'ready',
+  }
+}
 
 async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) {
   const ctx = new Context()
@@ -32,6 +40,11 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) 
     canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService
   const storyAssets = createFakeStoryAssets()
+  const getMedia = vi.fn<MediaStoreHost['get']>()
+  ctx.provide('mediaStore', {
+    get: getMedia, importFile: vi.fn(), importStream: vi.fn(), importUrl: vi.fn(), open: vi.fn(),
+    ref: vi.fn(), unref: vi.fn(), restore: vi.fn(), urlFor: vi.fn(), registerOwnerKind: vi.fn(), pathFor: vi.fn(),
+  })
   ctx.provide('canvas', canvas)
   ctx.provide('storyAssets', storyAssets)
   const registration = ctx.plugin(plugin)
@@ -41,7 +54,7 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) 
   const invoke = (name: string, args: object) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: new AbortController().signal,
   })
-  return { ctx, canvas, storyAssets, registration, agent, invoke, scope }
+  return { ctx, canvas, storyAssets, getMedia, registration, agent, invoke, scope }
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -102,8 +115,10 @@ describe('story asset tools', () => {
   })
 
   it('matches UI service upsert and image attachment results and persists versioned metadata', async () => {
-    const { storyAssets, scope, invoke } = await setup()
-    const mediaId = newMediaObjectId()
+    const { storyAssets, scope, invoke, getMedia } = await setup()
+    const media = mediaObject()
+    const mediaId = media.id
+    getMedia.mockReturnValue(media)
     const uiResult = storyAssets.upsert(scope, { type: 'scene', name: '旧车站' }, { author: 'person' })
     const write = await invoke('asset_upsert', { ref: uiResult.refKey, type: 'scene', name: '旧车站' })
     expect(write.value).toMatchObject({ ref: uiResult.refKey, name: uiResult.name, type: uiResult.type })
@@ -160,12 +175,37 @@ describe('story asset tools', () => {
     }
   })
 
-  it('rejects invalid image IDs before calling the story asset service', async () => {
-    const { storyAssets, scope, invoke } = await setup()
+  it('preserves the current primary and bindings when media is invalid or unavailable', async () => {
+    const { storyAssets, scope, invoke, getMedia } = await setup()
     const item = storyAssets.upsert(scope, { type: 'prop', name: '钥匙' }, { author: 'person' })
+    storyAssets.addImage(item.defaultVariantId, newMediaObjectId(), { isPrimary: true })
+    const before = storyAssets.get(item.id)
     const addImage = vi.spyOn(storyAssets, 'addImage')
-    const result = await invoke('asset_attach_image', { ref: item.refKey, mediaId: 'not-a-media-id' })
-    expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_ASSET_MEDIA_INVALID' } } })
+    const checkFailure = async (mediaId: string) => {
+      const result = await invoke('asset_attach_image', { ref: item.refKey, mediaId, isPrimary: true })
+      expect(result).toMatchObject({
+        isError: true, error: { info: { name: 'AssetToolError', code: 'HUA_ASSET_MEDIA_INVALID' } },
+      })
+      expect(JSON.stringify(result.content)).toContain('re-import the image')
+      expect(storyAssets.get(item.id)).toEqual(before)
+    }
+
+    await checkFailure('not-a-media-id')
+    expect(getMedia).not.toHaveBeenCalled()
+    await checkFailure(newMediaObjectId())
+    for (const media of [mediaObject('audio/wav'), mediaObject('video/mp4'), { ...mediaObject(), status: 'trashed' } as const]) {
+      getMedia.mockReturnValueOnce(media)
+      await checkFailure(media.id)
+      expect(getMedia).toHaveBeenLastCalledWith(media.id)
+    }
+    getMedia.mockImplementationOnce(() => { throw new MediaError('HUA_MEDIA_FILE_MISSING') })
+    await checkFailure(newMediaObjectId())
     expect(addImage).not.toHaveBeenCalled()
+
+    const image = mediaObject()
+    getMedia.mockReturnValueOnce(image)
+    addImage.mockImplementationOnce(() => { throw new AssetError('HUA_ASSET_MEDIA_INVALID') })
+    await checkFailure(image.id)
+    expect(addImage).toHaveBeenCalledOnce()
   })
 })

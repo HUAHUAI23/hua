@@ -13,6 +13,7 @@
     "@deepseek-ai/dsh-error": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@hua/canvas": "workspace:~",
+    "@hua/media-store": "workspace:~",
     "@hua/story-assets": "workspace:~"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~",
     "@hua/story-assets": "workspace:~"
   },
   "files": ["lib/index.js", "lib/types/**/*.js", "lib/types/**/*.d.ts", "src"]

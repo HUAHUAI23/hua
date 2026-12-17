@@ -1807,6 +1807,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets
