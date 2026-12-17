@@ -84,12 +84,17 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   const pack = getPromptPack(key, base.locale)
   const override = promptPacks.save(key, base.locale, pack.order[0]!, { content: '原模块', isEnabled: true }, null)
   const video = { model: ModelKeySchema.parse('video'), params: {} }
+  const effort = brandString<NonNullable<ChainModelRequest['reasoningEffort']>>('medium')
+  model.reasoning = { efforts: [{ id: effort, name: '中' }], defaultEffort: effort }
+  model.defaultMaxTokens = 1024
   const pending = first.prepare({
     ...base, chain: 'shots_compile', intent: {
       storyboard, shotIds, canvasId: newCanvasId(), video, assets: {}, style, uploads: [newMediaObjectId(), newMediaObjectId()],
     },
   })
   model.id = 'other'
+  model.defaultMaxTokens = 2048
+  delete model.reasoning
   execution.protocols.system = '新协议'
   documents.save(storyboard.documentId, '新稿', { author: 'person', expectedVersion: 1 })
   storyAssets.delete(asset.id)
@@ -104,6 +109,7 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   })
   expect(initial.context.assets?.text).toContain('小船')
   expect(Object.values(initial.context.assets!.refs)).toContainEqual({ kind: 'asset', assetId: asset.id })
+  expect(initial.request).toMatchObject({ maxTokens: 1024, reasoningEffort: effort, temperature: 0 })
   expect(initial.packageVersion).toBe(pack.digest)
   expect(initial.prompt.modules[0]).toEqual(override)
   expect(initial.request.system).toMatch(/系统[\s\S]*原模块[\s\S]*输出/)
@@ -221,5 +227,29 @@ it('跨域文档、过期风格、空附件与缺失模块都不能生成快照'
   vi.spyOn(services.promptPacks, 'list').mockReturnValueOnce([])
   await expect(prepare({ ...base, chain: 'style', intent: { description: '雨夜' } }))
     .rejects.toMatchObject({ code: 'HUA_CHAIN_PACK_INVALID' })
+  await close()
+})
+
+it('拒绝向其他会话写入，并在所属会话确认落盘后才派发', async () => {
+  const { open, execution } = fixture()
+  const { session, sessions, prepare, close } = await open()
+  const initial = await prepare({ ...base, chain: 'style', intent: { description: '雨夜' } })
+  const other = { ...initial, request: { ...initial.request, sessionId: SessionId('other') } }
+  const call = vi.fn(async () => '已派发')
+  await expect(callLoggedChainModel(session, sessions, other, execution.signal, call))
+    .rejects.toMatchObject({ code: 'HUA_CHAIN_FORBIDDEN' })
+  expect(await readChainInputSnapshots(session)).toEqual([])
+  const gate = Promise.withResolvers<undefined>()
+  const flush = sessions.flush.bind(sessions)
+  const pending = vi.spyOn(sessions, 'flush').mockImplementationOnce(async owner => {
+    await gate.promise
+    return flush(owner)
+  })
+  const result = callLoggedChainModel(session, sessions, initial, execution.signal, call)
+  expect(pending).toHaveBeenCalledWith(session)
+  expect(call).not.toHaveBeenCalled()
+  gate.resolve(undefined)
+  await expect(result).resolves.toBe('已派发')
+  expect(call).toHaveBeenCalledExactlyOnceWith(initial.request, execution.signal)
   await close()
 })

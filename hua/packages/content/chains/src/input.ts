@@ -159,7 +159,9 @@ export async function prepareChainInput(
   }
   const system = assemblePromptSnapshot(locale, modules, protocols)
   const { context, text } = resolveContext(input, services)
-  const { temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort } = options
+  const {
+    temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort = model.reasoning?.defaultEffort,
+  } = options
   const snapshot = snapshotJsonValue({
     scope, chain, runId, locale, packageVersion: pack.digest, model, context,
     prompt: { protocols, modules: modules.filter(item => item.isEnabled) },
@@ -168,7 +170,7 @@ export async function prepareChainInput(
       ...(temperature !== undefined && { temperature }),
       ...(maxTokens !== undefined && { maxTokens }),
       ...(stop && { stop }),
-      ...(reasoningEffort && { reasoningEffort }),
+      ...(reasoningEffort !== undefined && { reasoningEffort }),
     },
   })
   if (!snapshot) throw new ChainError('HUA_CHAIN_INVALID_INPUT')

@@ -4,7 +4,7 @@
 
 同域同键重复提交返回原运行，改变意图、语言或应用权限会冲突。用 `findByKey(scope, idempotencyKey)` 恢复遗失的运行 ID，再用 `get` 和 `outcome` 核对进度与回执。查询不会启动 job。报告只读，资产按项确认，文档、风格和可插入的完整计划整体确认。同一运行的同一项正在写入时，再次确认报 `HUA_CHAIN_WRITE_CONFLICT`，提交完成后重放返回原回执。不同资产项可独立确认，回执逐项保留。
 
-Host 复核域权限后，用 `prepareChainInput` 读取该链声明的文档片段、资产清单、风格档案、生成模型能力或审阅候选。工具使用发起人的 Session，UI 使用绑定的 Session。快照保留语言、包摘要、协议、启用的有序模块、模型信息和实际请求。Host 提供的 `readMedia` 须检查媒体和时段授权，并返回可持久回放的附件块。每项上传或看片区间共用一个 `upload_N` 标签，空结果报 `HUA_CHAIN_MEDIA_UNAVAILABLE`。
+Host 复核域权限后，用 `prepareChainInput` 读取该链声明的文档片段、资产清单、风格档案、生成模型能力或审阅候选。工具使用发起人的 Session，UI 使用绑定的 Session。快照保留语言、包摘要、协议、启用的有序模块、模型信息和实际请求。模型声明的默认输出上限和推理强度在组装时写入请求，显式参数优先。Host 提供的 `readMedia` 须检查媒体和时段授权，并返回可持久回放的附件块。每项上传或看片区间共用一个 `upload_N` 标签，空结果报 `HUA_CHAIN_MEDIA_UNAVAILABLE`。
 
 初次调用与每次修复都走 `callLoggedChainModel`。它向所属 Session 追加 `hua/chain-request`，待 `ctx.sessions.flush(session)` 确认持久化后才派发请求副本。日志失败时报 `HUA_CHAIN_SESSION_LOG_FAILED` 且不调用模型。`prepareChainRepair` 仅追加原输出和定位错误，沿用上一轮冻结的材料。`readChainInputSnapshots` 从日志按序恢复尝试，无需读取当前资源。事件只表明请求已登记，不能据此认定调用成功。
 
