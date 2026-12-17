@@ -49,6 +49,18 @@ describe('ConnectionSelector', () => {
     )
   })
 
+  it('selects the next same-source connection when a task excludes a failed route', () => {
+    const selector = new ConnectionSelector()
+    selector.register(connection('001', 'byok', { healthScore: 1 }))
+    selector.register(connection('002', 'byok', { healthScore: 0.8 }))
+    selector.register(connection('003', 'cloud', { healthScore: 1 }))
+    expect(selector.select({ ...request, excludedConnectionIds: [id('001')] }).id).toBe(id('002'))
+    expect(() => selector.select({ ...request, excludedConnectionIds: [id('001'), id('002')] })).toThrow(
+      expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }),
+    )
+    expect(selector.select({ kind: 'image', model, source: 'cloud', excludedConnectionIds: [id('001')] }).id).toBe(id('003'))
+  })
+
   it('orders healthy same-source candidates by health and weight', () => {
     const selector = new ConnectionSelector()
     selector.register(connection('001', 'byok', { weight: 100, healthScore: 0.4 }))
@@ -149,6 +161,19 @@ describe('connection health', () => {
     expect(selector.select(request).health).toBe('healthy')
     dispose()
     expect(selector.list()).toEqual([])
+  })
+
+  it('releases an unused half-open probe without clearing failures', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+    onTestFinished(() => { clock.mockRestore() })
+    const selector = new ConnectionSelector({ failureThreshold: 1, cooldownMs: 50 })
+    selector.register(connection('001', 'byok'))
+    selector.reportFailure(selector.select(request), errorCode)
+    clock.mockReturnValue(50)
+    const unusedProbe = selector.select(request)
+    selector.release(unusedProbe)
+    expect(selector.list()[0]).toMatchObject({ health: 'open' })
+    expect(selector.select(request)).toMatchObject({ health: 'half_open' })
   })
 
   it('shares the circuit across models and gives a due probe priority over healthy peers', () => {

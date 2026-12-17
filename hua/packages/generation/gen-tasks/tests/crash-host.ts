@@ -13,7 +13,10 @@ const store = new Store(database, home, MediaConfig({}))
 const ctx = new Context()
 ctx.provide('huaDb', database)
 ctx.provide('mediaStore', store)
-ctx.provide('connections', { select: () => binding })
+ctx.provide('connections', {
+  select: () => binding,
+  selector: { reportSuccess: () => {}, reportFailure: () => {} },
+})
 ctx.provide('jobs', {})
 ctx.provide('generationRouteResolver', routeResolver)
 const enqueue = (idempotencyKey: string) => ctx.genTasks.create({ draft: { model }, origin, source: 'byok', idempotencyKey })

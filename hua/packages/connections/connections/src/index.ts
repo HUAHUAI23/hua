@@ -70,6 +70,8 @@ export interface SelectionRequest {
   readonly kind: ConnectionKind
   readonly model: string
   readonly source: 'byok' | 'cloud'
+  /** Connections already attempted for this task submission. */
+  readonly excludedConnectionIds?: readonly ConnectionId[]
 }
 
 /** Host-facing connection service. */
@@ -148,9 +150,11 @@ export class ConnectionSelector {
 
   #eligible(request: SelectionRequest): Entry[] {
     const now = Date.now()
+    const excluded = new Set(request.excludedConnectionIds ?? [])
     return [...this.#connections.values()]
       .filter(({ record, retryAt }) => record.enabled && record.source === request.source
         && record.kind === request.kind && record.models.includes(request.model)
+        && !excluded.has(record.id)
         && record.health !== 'half_open' && (record.health !== 'open' || now >= retryAt))
       .sort((left, right) => compareConnections(left.record, right.record))
   }
@@ -222,6 +226,15 @@ export class ConnectionSelector {
     } else {
       this.#transition(entry, 'degraded', errorCode)
     }
+  }
+
+  /** Release a selection when no request was sent, preserving its failure streak. */
+  release(selection: ConnectionRecord): void {
+    const entry = this.#connections.get(selection.id)
+    if (!entry?.pending.delete(selection)) return
+    if (entry.record.health !== 'half_open') return
+    entry.retryAt = Date.now()
+    this.#transition(entry, 'open')
   }
 
   #transition(entry: Entry, state: ConnectionHealth, errorCode?: GenerationErrorCode): void {

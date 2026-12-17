@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
 import type { CanvasNode, MediaSlotSource } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
-import { HuaGenerationService, GenerationError, type ModelSpec } from '../src/index.ts'
+import { HuaGenerationService, GenerationError, RetryableSubmissionRejection, type ModelCaller, type ModelSpec } from '../src/index.ts'
 import { ProviderCallerError } from '@hua/provider-callers'
 import { z } from 'zod'
 
@@ -92,6 +92,36 @@ describe('HuaGenerationService', () => {
     const view = service.spec(modelKey)
     expect(view).not.toHaveProperty('paramsSchema')
     expect(view).not.toHaveProperty('prepareConfig')
+  })
+
+  it.each(['byok', 'cloud'] as const)('passes the selected %s source and connection to its caller unchanged', async source => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    const start = vi.fn<NonNullable<ModelCaller['start']>>().mockResolvedValue({ status: 'succeeded' })
+    service.registerCaller('test-images', modelKey, { format: 'test-images', key: modelKey, start })
+    const selected = route()
+    await service.submit(service.validate({ model: modelKey }), { ...selected, source })
+    expect(start.mock.calls[0]?.[1]).toMatchObject({ connectionId: selected.connectionId, source })
+  })
+
+  it('classifies only provider HTTP 429 as an explicit submission rejection', async () => {
+    for (const statusCode of [408, 429, 500]) {
+      const service = new HuaGenerationService()
+      service.models.register(spec())
+      service.registerCaller('test-images', modelKey, {
+        format: 'test-images', key: modelKey,
+        start: async () => {
+          throw new ProviderCallerError('Transient upstream failure', 'HUA_GEN_PROVIDER_RETRYABLE', { statusCode })
+        },
+      })
+      const result = service.submit(service.validate({ model: modelKey }), route())
+      if (statusCode === 429) {
+        await expect(result).rejects.toBeInstanceOf(RetryableSubmissionRejection)
+      } else {
+        await expect(result).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
+        await expect(result).rejects.not.toBeInstanceOf(RetryableSubmissionRejection)
+      }
+    }
   })
 
   it('rejects missing callers and duplicate callers, and unregisters callers', () => {

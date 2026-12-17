@@ -54,6 +54,14 @@ export class GenerationError extends HarnessError {
   }
 }
 
+/** The provider explicitly declined this submission and another connection may safely retry it. */
+export class RetryableSubmissionRejection extends GenerationError {
+  constructor(message: string) {
+    super(message, 'HUA_GEN_PROVIDER_RETRYABLE')
+    this.name = 'RetryableSubmissionRejection'
+  }
+}
+
 /** Generation output kind. */
 export type GenerationKind = 'image' | 'video' | 'audio'
 
@@ -547,6 +555,9 @@ function parseModelKey(value: ModelKey): ModelKey {
 
 function normalizeCallerError(error: unknown): never {
   if (error instanceof ProviderCallerError) {
+    if (error.code === 'HUA_GEN_PROVIDER_RETRYABLE' && error.statusCode === 429) {
+      throw new RetryableSubmissionRejection(error.message)
+    }
     throw new GenerationError(error.message, error.code, { cause: error })
   }
   throw error
