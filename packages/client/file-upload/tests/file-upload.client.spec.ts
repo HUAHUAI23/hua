@@ -423,6 +423,10 @@ describe('Session-addressed file upload', () => {
         signal,
       }),
     )
+    await service.upload(SESSION_ID, file, 'doc.pdf', signal, progress, 'application/pdf')
+    expect(fetch.mock.lastCall?.[0]).toBe('api/session/uploadFileBinary?sessionId=s1&name=doc.pdf&promptMediaType=application%2Fpdf')
+    await expect(service.upload(SESSION_ID, new Uint8Array(), 'doc.pdf', signal, progress, 'application/pdf'))
+      .rejects.toThrow('Blob or stream')
     await fiber.dispose()
   })
 

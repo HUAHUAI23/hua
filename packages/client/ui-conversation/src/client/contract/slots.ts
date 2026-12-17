@@ -54,6 +54,8 @@ export interface ComposerImageAttachment {
 /** Browser-owned generic file whose bytes upload to the Host as soon as it is picked. */
 export interface ComposerFileAttachment {
   kind: 'file'
+  /** Desktop prompt media keeps its declared type across upload retries. */
+  readonly promptMediaType?: string
   id: DraftAttachmentId
   file: File
 }

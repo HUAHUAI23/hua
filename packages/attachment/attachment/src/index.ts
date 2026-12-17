@@ -17,6 +17,7 @@ import type {
   SaveFileAttachment,
   SaveFileStreamAttachment,
   SaveImageAttachment,
+  StagedPromptMedia,
   StoredImageAttachment,
 } from './types.ts'
 
@@ -42,6 +43,7 @@ export type {
   SaveFileAttachment,
   SaveFileStreamAttachment,
   SaveImageAttachment,
+  StagedPromptMedia,
   StoredImageAttachment,
 } from './types.ts'
 
@@ -77,6 +79,17 @@ function assertMessageImages(limits: ImageAttachmentLimits, count: number, bytes
 export abstract class AttachmentStore extends Service {
   constructor(ctx: Context) {
     super(ctx, 'attachments')
+  }
+
+  /** Optional bounded intake for non-image media attached to a prompt. */
+  readonly promptMedia?: {
+    readonly maxBytes: number
+    /**
+     * Validate and store the original without retaining the upload buffer.
+     * @param input - bounded bytes, declared type and optional display name.
+     * @returns a summary and a Host-only resolver for this media identity.
+     */
+    stage(input: { data: Uint8Array; mediaType: string; name?: string }): Promise<StagedPromptMedia>
   }
 
   /** Deployment-resolved image policy used by authoritative and fast-path validation. */

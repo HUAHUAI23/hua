@@ -120,7 +120,7 @@ export class FileUploads extends TypertRemoteService {
   }
 
   /**
-   * Persist raw chunks for one Session without aggregating the upload.
+   * Stream a verbatim file or buffer a prompt media upload up to the provider limit.
    * @param request - Session identity, ordered bytes, cancellation, and optional display name.
    * @returns the staged receipt and durable file reference.
    */
@@ -129,8 +129,24 @@ export class FileUploads extends TypertRemoteService {
     readonly data: AsyncIterable<Uint8Array>
     readonly signal?: AbortSignal
     readonly name?: string
+    readonly promptMediaType?: string
   }): Promise<FileUploadValue> {
     const agent = await this.resolveAgent(request.sessionId)
+    const mediaType = request.promptMediaType
+    if (mediaType !== undefined) {
+      const staged = await this.store(agent, async () => {
+        const provider = this.ctx.attachments.promptMedia
+        if (!provider) throw new RemoteError('gateway/internal', 'Prompt media storage is unavailable.', {})
+        const data = await readAtMost(request.data, provider.maxBytes, request.signal, 'media')
+        request.signal?.throwIfAborted()
+        const media = await provider.stage({
+          data, mediaType, ...(request.name === undefined ? {} : { name: request.name }),
+        })
+        request.signal?.throwIfAborted()
+        return media
+      })
+      return { receiptId: this.stage(agent, staged), file: staged.file }
+    }
     const file = await this.store(agent, async () => this.ctx.attachments.saveFileStream({
       data: request.data,
       ...(request.signal === undefined ? {} : { signal: request.signal }),
@@ -307,7 +323,9 @@ export class FileUploads extends TypertRemoteService {
 }
 
 /** Collect one body of at most `limit` bytes, refusing it as soon as it passes the limit. */
-async function readAtMost(data: AsyncIterable<Uint8Array>, limit: number, signal?: AbortSignal): Promise<Uint8Array> {
+async function readAtMost(
+  data: AsyncIterable<Uint8Array>, limit: number, signal?: AbortSignal, kind: 'image' | 'media' = 'image',
+): Promise<Uint8Array> {
   const chunks: Uint8Array[] = []
   let length = 0
   for await (const chunk of data) {
@@ -316,8 +334,8 @@ async function readAtMost(data: AsyncIterable<Uint8Array>, limit: number, signal
     if (length > limit) {
       throw new RemoteError(
         'session/attachment-invalid' as never,
-        'Image exceeds the configured byte limit.',
-        { reason: 'IMAGE_TOO_LARGE' } as never,
+        'Attachment exceeds the configured byte limit.',
+        { reason: kind === 'media' ? 'MEDIA_TOO_LARGE' : 'IMAGE_TOO_LARGE' } as never,
       )
     }
     chunks.push(chunk)
