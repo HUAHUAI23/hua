@@ -140,6 +140,9 @@
     - id: hua-gen-tasks
       name: '@hua/gen-tasks'
 
+    - id: hua-usage
+      name: '@hua/usage'
+
     - id: hua-agent-wake
       name: '@hua/agent-wake'
 

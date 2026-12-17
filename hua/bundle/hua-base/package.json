@@ -52,6 +52,7 @@
     "@hua/generation-volcengine-ark": "workspace:~",
     "@hua/generation-route": "workspace:~",
     "@hua/model-catalog": "workspace:~",
-    "@hua/connections": "workspace:~"
+    "@hua/connections": "workspace:~",
+    "@hua/usage": "workspace:~"
   }
 }

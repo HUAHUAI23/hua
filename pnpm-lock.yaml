@@ -1546,6 +1546,9 @@ importers:
       '@hua/ui-media':
         specifier: workspace:^
         version: link:../../packages/client/ui-media
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../packages/generation/usage
 
   hua/e2e:
     devDependencies:
@@ -2913,6 +2916,33 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+
+  hua/packages/generation/usage:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:~
+        version: link:../../../../packages/typert/protocol
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../gen-tasks
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
 
   hua/packages/media/attachments-media:
     dependencies:
