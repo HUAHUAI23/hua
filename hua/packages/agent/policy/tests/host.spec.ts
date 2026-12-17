@@ -499,7 +499,7 @@ async function setupGatewayApproval() {
 }
 
 it.each([
-  ['rejected', false, 'rejected'],
+  ['rejected', 'approval-denied', 'rejected'],
   ['allowed-once', true, 'allowed-once'],
 ] as const)(
   'real Gateway ignores delegated stream A late allowed-session so stream B can still answer %s without granting session',
@@ -553,15 +553,15 @@ it.each([
     await expect(approvePromise).resolves.toBe(expectedApprove)
 
     const results = (await agent.session.readEvents())
-      .filter(event => event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result')
+      .flatMap(event => (event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result' ? [event.data] : []))
     expect(results).toHaveLength(1)
-    expect(results[0]?.data.userConclusion).toBe(expectedConclusion)
+    expect(results[0]?.userConclusion).toBe(expectedConclusion)
     expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
   },
 )
 
 it.each([
-  ['rejected', false, 'rejected'],
+  ['rejected', 'approval-denied', 'rejected'],
   ['allowed-once', true, 'allowed-once'],
 ] as const)(
   'real Gateway rejects disconnected stream A late allowed-session after B reconnects and honors B %s',
@@ -600,9 +600,9 @@ it.each([
     await expect(approvePromise).resolves.toBe(expectedApprove)
 
     const results = (await agent.session.readEvents())
-      .filter(event => event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result')
+      .flatMap(event => (event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result' ? [event.data] : []))
     expect(results).toHaveLength(1)
-    expect(results[0]?.data.userConclusion).toBe(expectedConclusion)
+    expect(results[0]?.userConclusion).toBe(expectedConclusion)
     expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
   },
 )
@@ -640,8 +640,8 @@ it('real Gateway accepts active stream A allowed-session, cancels stream B, and 
   expect(cancelB).toMatchObject({ done: false, value: { type: 'cancel', eventId } })
 
   const results = (await agent.session.readEvents())
-    .filter(event => event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result')
+    .flatMap(event => (event.type === 'hua/approval' && event.data.callId === callId && event.data.stage === 'result' ? [event.data] : []))
   expect(results).toHaveLength(1)
-  expect(results[0]?.data.userConclusion).toBe('allowed-session')
+  expect(results[0]?.userConclusion).toBe('allowed-session')
   expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('allow')
 })
