@@ -68,6 +68,8 @@ export interface NodeRunState {
   readonly runId: FlowRunId
   readonly nodeId: NodeId
   readonly status: NodeRunStatus
+  /** Live freshness of the node's last success, independent of this attempt's execution status. */
+  readonly stale?: boolean
   readonly genTaskId?: GenTaskId
   readonly errorCode?: FlowErrorCode
   /** Safe diagnostic summary without provider payloads or credentials. */
@@ -85,6 +87,11 @@ export interface FlowRunView extends FlowRun {
 
 /** Host service shared by canvas controls and agent tools. */
 export interface Flows {
+  /**
+   * Starts live input tracking for a canvas without reading or publishing run state.
+   * @param canvasId - canvas to observe.
+   */
+  observe(canvasId: CanvasId): void
   /**
    * Starts a new, potentially billable invocation on every call.
    * @param canvasId - canvas containing the target.
@@ -136,7 +143,7 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * A run was created or its state changed after a successful commit.
+     * A run was created, its execution changed, or a member’s output freshness changed.
      * @mode emit
      * @param view - committed snapshot including member states.
      */

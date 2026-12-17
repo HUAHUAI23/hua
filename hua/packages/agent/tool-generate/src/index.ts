@@ -41,7 +41,7 @@ function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution) {
     if (!data.model || !data.prompt.trim()) throw new NodeInputError('HUA_GEN_INVALID_CONFIG', '请选择模型并填写提示词。')
     const input = resolveNodeTaskInput(ctx, snapshot, nodeId)
     if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
-    const { draft, source } = input
+    const { draft, source } = input.request
     const validated = ctx.generation.validate(draft)
     const estimate = ctx.generation.estimate(validated)
     const modelName = ctx.generation.spec(draft.model).displayName
