@@ -5,6 +5,7 @@
   "files": [],
   "references": [
     { "path": "packages/media/attachments-media" },
+    { "path": "packages/media/compose" },
     { "path": "packages/media/ffmpeg" },
     { "path": "packages/agent/free-chat" },
     { "path": "packages/agent/knowledge" },
@@ -12,6 +13,7 @@
     { "path": "packages/agent/policy" },
     { "path": "packages/agent/presets" },
     { "path": "packages/agent/prompt-presets" },
+    { "path": "packages/agent/tool-flows" },
     { "path": "packages/agent/tool-generate" },
     { "path": "packages/agent/tool-assets" },
     { "path": "packages/agent/agent-wake" },
@@ -43,6 +45,7 @@
       "path": "packages/canvas/canvas-yjs"
     },
     { "path": "packages/canvas/flows" },
+    { "path": "packages/content/compiler" },
     { "path": "packages/content/documents" },
     { "path": "packages/content/prompt-packs" },
     { "path": "packages/content/story-assets" },

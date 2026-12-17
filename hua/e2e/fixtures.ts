@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { newConnectionId } from '../packages/foundation/ids/src/index.ts'
 import { replayImages } from './images.ts'
 import { _electron, expect, type Page } from 'playwright/test'
 import { prepareDevelopmentProject } from '../../apps/desktop/scripts/development-project.ts'
@@ -14,6 +15,8 @@ import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.t
 interface ReplayOptions {
   llm?: typeof startHuaMockLlmServer
   beforeImage?: () => Promise<void>
+  beforePoll?: () => Promise<void>
+  asyncImage?: boolean
 }
 
 const root = resolve(import.meta.dirname, '../..')
@@ -58,8 +61,12 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
 `)
 
   const apiKey = randomUUID()
+  const connectionId = newConnectionId()
   const llm = await (options.llm ?? startHuaMockLlmServer)({ apiKey, defaultReply: 'Hua mock reply' })
-  const image = await replayImages(apiKey, options.beforeImage).catch(async error => {
+  const image = await replayImages(apiKey, {
+    beforeImage: options.beforeImage,
+    beforePoll: options.beforePoll,
+  }).catch(async error => {
     await llm.close()
     throw error
   })
@@ -69,6 +76,8 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
       HUA_MODEL_MODE: 'mock',
       HUA_MOCK_LLM_URL: llm.baseURL,
       HUA_MOCK_API_KEY: apiKey,
+      HUA_MOCK_CONNECTION_ID: connectionId,
+      HUA_MOCK_IMAGE_ASYNC: options.asyncImage ? '1' : '0',
       HUA_DESKTOP_MODEL_PATCH: patch,
       HUA_MOCK_IMAGE_URL: image.endpoint,
     },
@@ -76,25 +85,35 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
   }
 }
 
-function workspace(page: Page, home: string, requests: unknown[]) {
-  return {
+function workspace(page: Page, home: string, requests: unknown[], restart: () => Promise<Page>) {
+  const handle = {
     page, home, requests,
     async openCanvas() {
-      await page.getByText(/^(Canvas|画布)$/).first().click()
-      await page.getByRole('button', { name: /^(New canvas|新建画布)$/ }).click()
-      await expect(page.getByRole('heading', { name: /Untitled canvas|未命名画布/ })).toBeVisible()
+      await handle.page.getByText(/^(Canvas|画布)$/).first().click()
+      await handle.page.getByRole('button', { name: /^(New canvas|新建画布)$/ }).click()
+      await expect(handle.page.getByRole('heading', { name: /Untitled canvas|未命名画布/ })).toBeVisible()
+    },
+    async reopenCanvas(title: RegExp = /Untitled canvas 1|未命名画布 1/) {
+      await handle.page.getByText(/^(Canvas|画布)$/).first().click()
+      await handle.page.getByRole('button', { name: title }).click()
+      await expect(handle.page.getByRole('heading', { name: title })).toBeVisible()
     },
     async chat(text: string) {
-      const input = page.getByPlaceholder(/Describe what you want to create|描述你想创作的内容/)
+      const input = handle.page.getByPlaceholder(/Describe what you want to create|描述你想创作的内容/)
       await input.fill(text)
-      await page.getByRole('button', { name: /^(Send|发送)$/ }).click()
+      await handle.page.getByRole('button', { name: /^(Send|发送)$/ }).click()
     },
     async waitForNode(text: string) {
-      const node = page.locator('.react-flow__node').filter({ hasText: text }).first()
+      const node = handle.page.locator('.react-flow__node').filter({ hasText: text }).first()
       await expect(node).toBeVisible()
       return node
     },
+    async restart() {
+      handle.page = await restart()
+      return handle.page
+    },
   }
+  return handle
 }
 
 /** Launch the real built Electron main, Host and renderer with independent profile and browser state. */
@@ -106,28 +125,39 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
     const providers = await configureByok(home, options)
     try {
       const userData = join(home, 'electron')
-      const app = await _electron.launch({
-        executablePath,
-        args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData, desktop],
-        cwd: desktop,
-        env: {
-          ...process.env, ...providers.env,
-          HOME: home,
-          HUA_HOME: home,
-          DSH_HOME: join(home, 'dsh'),
-          DSH_DESKTOP_USER_DATA_DIR: userData,
-          DSH_DESKTOP_DSH_DIR: projectDir,
-          DSH_DESKTOP_PRIMARY_RUNTIME_DIR: join(home, 'primary-runtime'),
-          DSH_DESKTOP_OPEN_DEVTOOLS: '0',
-          HUA_DESKTOP_PROFILE_DIR: join(home, 'profiles/hua'),
-        },
-      })
-      try {
+      const launch = async () => {
+        const app = await _electron.launch({
+          executablePath,
+          args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData, desktop],
+          cwd: desktop,
+          env: {
+            ...process.env, ...providers.env,
+            HOME: home,
+            HUA_HOME: home,
+            DSH_HOME: join(home, 'dsh'),
+            DSH_DESKTOP_USER_DATA_DIR: userData,
+            DSH_DESKTOP_DSH_DIR: projectDir,
+            DSH_DESKTOP_PRIMARY_RUNTIME_DIR: join(home, 'primary-runtime'),
+            DSH_DESKTOP_OPEN_DEVTOOLS: '0',
+            HUA_DESKTOP_PROFILE_DIR: join(home, 'profiles/hua'),
+          },
+        })
         const page = await app.firstWindow()
         page.setDefaultTimeout(30_000)
-        await run(workspace(page, home, providers.requests))
+        await app.evaluate(({ dialog }) => {
+          dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+        })
+        return { app, page }
+      }
+      let current = await launch()
+      try {
+        await run(workspace(current.page, home, providers.requests, async () => {
+          await current.app.close()
+          current = await launch()
+          return current.page
+        }))
       } finally {
-        await app.close()
+        await current.app.close()
       }
     } finally {
       await providers.close()

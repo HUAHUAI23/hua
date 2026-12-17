@@ -13,11 +13,60 @@ export function apply(ctx) {
   }
   const baseUrl = 'https://images.example.test/v1'
   const url = new URL(baseUrl + '/images/generations')
-  const caller = createCaller(({ transport }) => ({ url, transport }))
+  const receiptPrefix = url.href + '/receipt/'
+  const pollPrefix = url.href + '/poll/'
+  const baseCaller = createCaller(({ transport, submissionToken }) => ({
+    url,
+    transport: {
+      request(requestUrl, init) {
+        const headers = new Headers(init.headers)
+        if (submissionToken) headers.set('x-hua-submission-token', submissionToken)
+        return transport.request(requestUrl, { ...init, headers })
+      },
+    },
+  }))
+  async function readReplayResult(response) {
+    if (response.status === 404) return undefined
+    if (!response.ok) throw new Error('Unexpected replay status: ' + String(response.status))
+    const json = await response.json()
+    const image = json?.data?.[0]?.b64_json
+    if (typeof image !== 'string') throw new Error('Invalid replay payload')
+    return {
+      status: 'succeeded',
+      outputs: [{ url: `data:image/png;base64,${image}`, mimeType: 'image/png' }],
+      ...(json.usage === undefined ? {} : { usage: json.usage }),
+    }
+  }
+  const caller = {
+    ...baseCaller,
+    async start(task, context) {
+      const result = await baseCaller.start(task, context)
+      if (process.env.HUA_MOCK_IMAGE_ASYNC === '1') {
+        return { status: 'running', providerTaskId: context.submissionToken, retryAfterMs: 100 }
+      }
+      return result
+    },
+    async poll(_task, context) {
+      const response = await context.transport.request(new URL(pollPrefix + encodeURIComponent(context.providerTaskId)), {
+        method: 'GET',
+        signal: context.signal,
+      })
+      const result = await readReplayResult(response)
+      if (!result) throw new Error('Missing replay poll result')
+      return { ...result, providerTaskId: context.providerTaskId }
+    },
+    async queryByToken(_task, context) {
+      const response = await context.transport.request(new URL(receiptPrefix + encodeURIComponent(context.submissionToken)), {
+        method: 'GET',
+        signal: context.signal,
+      })
+      return readReplayResult(response)
+    },
+  }
   ctx.effect(() => ctx.generation.models.register(openAIImageSpec), 'replay image spec')
   ctx.effect(() => ctx.generation.registerCaller(format, caller.key, caller), 'replay image caller')
   ctx.effect(() => ctx.connections.selector.register({
-    id: newConnectionId(), source: 'byok', kind: 'image', upstream: 'openai', format, baseUrl,
+    id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(), source: 'byok', kind: 'image', upstream: 'openai', format, baseUrl,
     models: [caller.key], secretRef: 'HUA_IMAGE_FIXTURE', weight: 1, enabled: true, health: 'healthy', healthScore: 1,
   }), 'replay BYOK connection')
   const lifetime = new AbortController()
@@ -26,9 +75,16 @@ export function apply(ctx) {
     resolve: async () => ({ source: 'keychain', value }),
   }, {
     async request(request, init) {
-      if (request.url !== url.href) throw new Error('Unexpected image URL')
-      return fetch(endpoint + url.pathname, {
-        method: request.method, headers: request.headers, body: await request.text(), redirect: 'error', signal: init.signal,
+      if (request.url !== url.href && !request.url.startsWith(receiptPrefix) && !request.url.startsWith(pollPrefix)) {
+        throw new Error('Unexpected image URL')
+      }
+      const target = new URL(request.url)
+      return fetch(endpoint + target.pathname, {
+        method: request.method,
+        headers: request.headers,
+        ...(request.method === 'GET' ? {} : { body: await request.text() }),
+        redirect: 'error',
+        signal: init.signal,
       })
     },
   }, lifetime.signal))

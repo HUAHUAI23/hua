@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import type { HuaMockLlmServerOptions } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 
 export const draw = '在画布上放一个生图节点，画一只戴墨镜的橘猫，然后生成'
+export const place = '在画布上放一个生图节点，画一只戴墨镜的橘猫'
 export const redraw = '我改了提示词，按新的再生成一次'
 export const orange = '戴墨镜的橘猫'
 
@@ -14,7 +15,13 @@ interface Block {
 function reply(blocks: Block[]) {
   const texts = blocks.map(block => block.text).join('\n')
   const calls = blocks.filter(block => block.type === 'tool_use')
-  if (!texts.includes(draw)) return '猫咪'
+  if (!texts.includes(draw)) {
+    if (!texts.includes(place)) return '猫咪'
+    if (!calls.length) {
+      return { name: 'canvas_add_nodes', input: { nodes: [{ title: '猫咪', nodeType: 'image_generation', prompt: orange, model: 'image/openai/gpt-image-1' }] } }
+    }
+    return '已添加生图节点'
+  }
   if (!calls.length) {
     return { name: 'canvas_add_nodes', input: { nodes: [{ title: '猫咪', nodeType: 'image_generation', prompt: orange, model: 'image/openai/gpt-image-1' }] } }
   }
