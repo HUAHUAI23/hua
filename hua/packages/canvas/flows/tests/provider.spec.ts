@@ -748,3 +748,17 @@ it('compares continuation videos captured before derivation and reports the pers
   expect(events.map(event => event.nodes[2]?.stale)).toEqual([false, true])
   expect(ctx.flows.nodeState(canvasId, id('B'))?.stale).toBe(false)
 })
+
+it('publishes downstream changes when recovery settles an upstream retry before the first query', async () => {
+  const { ctx, canvasId, id, succeed, plugin, runGroup, events } = await setupGroup(['A', 'B'], [['A', 'B']])
+  const group = runGroup()
+  succeed('A')
+  succeed('B')
+  const retry = ctx.flows.run(canvasId, { nodeId: id('A') }, origin)
+  await plugin.dispose()
+  events.length = 0
+  succeed('A')
+  await ctx.plugin(flows)
+  expect(events.map(event => event.id)).toEqual([retry.id, group.id])
+  expect(events[1]?.nodes[1]).toMatchObject({ nodeId: id('B'), stale: true })
+})

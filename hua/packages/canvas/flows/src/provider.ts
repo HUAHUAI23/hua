@@ -28,8 +28,8 @@ function matches(run: FlowRunView, nodeId: NodeId, task: GenTask): boolean {
     task.idempotencyKey === `${run.id}:${nodeId}`
 }
 
-function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
-  const node = ctx.canvas.read(run.canvasId).nodes.find(item => item.id === task.origin.nodeId)
+function appendOutput(ctx: Context, snapshot: CanvasSnapshot, runId: FlowRunId, task: GenTask): void {
+  const node = snapshot.nodes.find(item => item.id === task.origin.nodeId)
   if (!node || !('mediaView' in node.data)) throw new FlowError('HUA_FLOW_TARGET_INVALID')
   const { mediaView } = node.data
   // A restart can replay settlement after the canvas commit but before the run commit.
@@ -38,7 +38,7 @@ function appendOutput(ctx: Context, run: FlowRunView, task: GenTask): void {
     .map(item => item.mediaId)
   if (!mediaIds.length) throw new FlowError('HUA_FLOW_NO_OUTPUT')
   const versions = [...mediaView.versions, { taskId: task.id, mediaIds }]
-  ctx.canvasYjs.transact(run.canvasId, { author: 'plan', planRunId: run.id }, [{
+  ctx.canvasYjs.transact(snapshot.id, { author: 'plan', planRunId: runId }, [{
     kind: 'write_node', node: { ...node, data: { ...node.data, mediaView: { ...mediaView, versions } } },
   }])
 }
@@ -105,7 +105,9 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         return
       case 'succeeded':
         try {
-          appendOutput(ctx, run, task)
+          const snapshot = ctx.canvas.read(run.canvasId)
+          observe(snapshot)
+          appendOutput(ctx, snapshot, run.id, task)
         } catch (error) {
           finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_STORAGE_FAILED')
           return
