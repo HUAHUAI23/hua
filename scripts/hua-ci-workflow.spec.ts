@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { matchesGlob, resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
@@ -132,6 +134,26 @@ describe('Hua CI workflows', () => {
     expect(commandText).not.toContain('--changed')
   })
 
+  // The POSIX fixture treats D:/ as a synthetic path without touching a real drive.
+  it.skipIf(process.platform === 'win32')('stops environment discovery at a Git Bash drive root that is its own parent', () => {
+    const home = mkdtempSync(resolve(tmpdir(), 'hua-env-'))
+    try {
+      execFileSync('bash', ['-ec', `
+        git() { if [[ "$1" == rev-parse ]]; then echo 'D:/a/hua/hua'; fi; }
+        dirname() {
+          case "$1" in
+            D:/a|D:/) echo D:/ ;;
+            *) command dirname "$1" ;;
+          esac
+        }
+        source hua/scripts/engineer-env.sh CI >/dev/null
+        [[ "$HUA_ENV_DIR" == "$HOME/.config/hua" ]]
+      `], { cwd: root, env: { PATH: process.env.PATH, HOME: home, RUNNER_TEMP: home }, timeout: 5000 })
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it('builds each unsigned platform package on dispatch, nightly, and packaging changes', () => {
     const packages = workflow('.github/workflows/hua-desktop-packages.yml')
     const triggers = record(packages.on, 'desktop package triggers')
@@ -147,7 +169,7 @@ describe('Hua CI workflows', () => {
       'apps/desktop/package.json', 'apps/desktop/electron-builder.config.mjs',
       'apps/desktop/config/macos-packaging/production.env.example',
       'apps/desktop/scripts/windows-sign.mjs', 'apps/desktop/scripts/package-target.ts',
-      'apps/desktop/installer/drawing.nsh', '.github/workflows/hua-desktop-packages.yml',
+      'apps/desktop/installer/drawing.nsh', '.github/workflows/hua-desktop-packages.yml', 'hua/scripts/engineer-env.sh',
     ]) expect(triggersPackage(file), file).toBe(true)
     for (const file of [
       'apps/desktop/src/index.ts', 'apps/desktop/scripts/dev.ts', 'apps/desktop-host/src/index.ts',
