@@ -1,9 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasNode, GenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import { localizeGenerationError } from './generation-inspector.tsx'
+import { GROUP_PADDING_TOP } from './group-layout.ts'
 import type { CanvasNodeRuntimeState, CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
 import css from './surface.module.css'
+
+const GROUP_CHROME_GAP = 16
+const GROUP_NOTICE_FALLBACK_HEIGHT = 44
 
 /** Aggregate execution summary computed for a `flow_group` and its executable members. */
 export interface GroupRunSummary {
@@ -168,9 +172,12 @@ const GroupContainerCard = memo(function GroupContainerCard({
   groupMembers = [],
   onToggleGroupCollapse,
   onUngroup,
+  onGroupLayoutChange,
   getMemberRuntime,
   subscribeMemberRuntime,
 }: CanvasNodeUiProps) {
+  const containerRef = useRef<HTMLElement>(null)
+  const chromeRef = useRef<HTMLDivElement>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmedUnknownSignature, setConfirmedUnknownSignature] = useState<string | undefined>(undefined)
   const isFlowGroup = node.data.nodeType === 'flow_group'
@@ -280,8 +287,41 @@ const GroupContainerCard = memo(function GroupContainerCard({
   const errorMessage = actionError ?? summary.error ?? null
   const warningMessage = needsUnknownConfirmation ? t('unknownRetryWarning') : null
 
+  useLayoutEffect(() => {
+    if (!onGroupLayoutChange) return
+    const report = () => {
+      if (groupCollapsed) {
+        const measured = containerRef.current?.offsetHeight ?? 0
+        onGroupLayoutChange(id, measured > 0 ? { collapsedHeight: Math.ceil(measured) } : {})
+        return
+      }
+      const measured = chromeRef.current?.offsetHeight ?? 0
+      const noticeCount = (warningMessage ? 1 : 0) + (errorMessage ? 1 : 0)
+      const fallback = noticeCount > 0
+        ? GROUP_PADDING_TOP + noticeCount * GROUP_NOTICE_FALLBACK_HEIGHT
+        : GROUP_PADDING_TOP
+      const topInset = measured > 0
+        ? Math.max(GROUP_PADDING_TOP, Math.ceil(measured) + GROUP_CHROME_GAP)
+        : fallback
+      onGroupLayoutChange(id, topInset > GROUP_PADDING_TOP ? { topInset } : {})
+    }
+    report()
+    const target = groupCollapsed ? containerRef.current : chromeRef.current
+    if (!target || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(report)
+    observer.observe(target)
+    return () => {
+      observer.disconnect()
+    }
+  }, [errorMessage, groupCollapsed, id, onGroupLayoutChange, warningMessage])
+
+  useEffect(() => () => {
+    onGroupLayoutChange?.(id, {})
+  }, [id, onGroupLayoutChange])
+
   return (
     <section
+      ref={containerRef}
       className={`${css.groupContainer} ${isFlowGroup ? css.flowGroupContainer : css.nodeGroupContainer} ${groupCollapsed ? css.groupCollapsed : ''}`}
       data-group-kind={node.data.nodeType}
       data-group-id={id}
@@ -289,7 +329,8 @@ const GroupContainerCard = memo(function GroupContainerCard({
       data-group-status={summary.status}
       data-selected={selected ? 'true' : 'false'}
     >
-      <header className={css.groupHeader} data-group-header="true">
+      <div ref={chromeRef} className={css.groupChrome} data-group-chrome="true">
+        <header className={css.groupHeader} data-group-header="true">
         <button
           type="button"
           className={`${css.groupIconButton} nodrag nopan`}
@@ -378,34 +419,42 @@ const GroupContainerCard = memo(function GroupContainerCard({
             </button>
           )}
         </div>
-      </header>
+        </header>
+        {!groupCollapsed && (warningMessage || errorMessage) && (
+          <div className={`${css.groupNoticeStack} nodrag nopan`} data-group-notice-stack="true">
+            {warningMessage && (
+              <div className={`${css.groupNoticeBanner} ${css.groupWarningBanner}`} role="alert" data-group-unknown-warning="true">
+                {warningMessage}
+              </div>
+            )}
+            {errorMessage && (
+              <div className={`${css.groupNoticeBanner} ${css.groupErrorBanner}`} role="alert" data-group-error="true">
+                {errorMessage}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       {groupCollapsed ? (
-        <div className={css.groupCollapsedSummary} data-group-collapsed-summary="true">
+        <div className={`${css.groupCollapsedSummary} nodrag nopan`} data-group-collapsed-summary="true">
           <span>
             {isFlowGroup
               ? `${groupMembers.length} ${t('groupMembers')} · ${runnableIds.length} ${t('groupRunnableMembers')}`
               : `${groupMembers.length} ${t('groupMembers')}`}
           </span>
           {warningMessage && (
-            <span className={css.groupErrorText} role="alert" data-group-unknown-warning="true">{warningMessage}</span>
-          )}
-          {errorMessage && (
-            <span className={css.groupErrorText} role="alert">{errorMessage}</span>
-          )}
-        </div>
-      ) : (
-        <div className={css.groupBody}>
-          {warningMessage && (
-            <div className={css.groupErrorBanner} role="alert" data-group-unknown-warning="true">
+            <div className={`${css.groupNoticeBanner} ${css.groupWarningBanner}`} role="alert" data-group-unknown-warning="true">
               {warningMessage}
             </div>
           )}
           {errorMessage && (
-            <div className={css.groupErrorBanner} role="alert" data-group-error="true">
+            <div className={`${css.groupNoticeBanner} ${css.groupErrorBanner}`} role="alert" data-group-error="true">
               {errorMessage}
             </div>
           )}
         </div>
+      ) : (
+        <div className={css.groupBody} />
       )}
     </section>
   )

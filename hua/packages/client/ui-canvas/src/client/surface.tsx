@@ -21,8 +21,10 @@ import type {
 import {
   applyGroupDragChanges,
   canGroupSelection,
+  GROUP_PADDING_TOP,
   isGroupNodeType,
   projectGroupedGraph,
+  type GroupLayoutMetrics,
 } from './group-layout.ts'
 import { isRunnableGroupMember } from './group-node.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
@@ -201,6 +203,7 @@ export function Surface({
   const [zoom, setZoom] = useState(1)
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [groupLayoutMetrics, setGroupLayoutMetrics] = useState<ReadonlyMap<string, GroupLayoutMetrics>>(() => new Map())
   const [referencing, setReferencing] = useState(false)
   const [referenceFailed, setReferenceFailed] = useState(false)
   const flow = useRef<ReactFlowInstance<Card> | null>(null)
@@ -214,6 +217,7 @@ export function Surface({
   useEffect(() => {
     activeCanvasRef.current = canvasId
     setCollapsedGroupIds(new Set())
+    setGroupLayoutMetrics(new Map())
     const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
     setMirror(nextMirror)
     let current: AbortController | undefined
@@ -399,11 +403,38 @@ export function Surface({
   }, [focus, graph, ready])
 
   const projectedGraph = useMemo(
-    () => (graph ? projectGroupedGraph(graph.nodes, graph.edges, collapsedGroupIds) : undefined),
-    [collapsedGroupIds, graph],
+    () => (graph ? projectGroupedGraph(graph.nodes, graph.edges, collapsedGroupIds, groupLayoutMetrics) : undefined),
+    [collapsedGroupIds, graph, groupLayoutMetrics],
   )
   const projectedNodesRef = useRef<readonly Card[]>([])
   projectedNodesRef.current = projectedGraph?.nodes ?? []
+
+  const handleGroupLayoutChange = useCallback((groupId: NodeId, metrics: GroupLayoutMetrics) => {
+    const topInset = metrics.topInset !== undefined && metrics.topInset > GROUP_PADDING_TOP
+      ? Math.ceil(metrics.topInset)
+      : undefined
+    const collapsedHeight = metrics.collapsedHeight !== undefined && metrics.collapsedHeight > 0
+      ? Math.ceil(metrics.collapsedHeight)
+      : undefined
+    setGroupLayoutMetrics(prev => {
+      const existing = prev.get(groupId)
+      if (topInset === undefined && collapsedHeight === undefined) {
+        if (!existing) return prev
+        const next = new Map(prev)
+        next.delete(groupId)
+        return next
+      }
+      if (existing?.topInset === topInset && existing?.collapsedHeight === collapsedHeight) {
+        return prev
+      }
+      const next = new Map(prev)
+      next.set(groupId, {
+        ...(topInset !== undefined ? { topInset } : {}),
+        ...(collapsedHeight !== undefined ? { collapsedHeight } : {}),
+      })
+      return next
+    })
+  }, [])
 
   const toggleGroupCollapse = useCallback((groupId: NodeId) => {
     setCollapsedGroupIds(prev => {
@@ -676,6 +707,12 @@ export function Surface({
         next.delete(groupId)
         return next
       })
+      setGroupLayoutMetrics(prev => {
+        if (!prev.has(groupId)) return prev
+        const next = new Map(prev)
+        next.delete(groupId)
+        return next
+      })
     } catch {
       setFailed(true)
     } finally {
@@ -703,11 +740,12 @@ export function Surface({
       subscribeHighlight: highlightStore.subscribe,
       collapsedGroupIds,
       onToggleGroupCollapse: toggleGroupCollapse,
+      onGroupLayoutChange: handleGroupLayoutChange,
       ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia],
   )
   const selectedCards = graph ? graph.nodes.filter(item => item.selected) : []
   const selectedId = selectedCards.length === 1 ? selectedCards[0]?.data.nodeId : undefined

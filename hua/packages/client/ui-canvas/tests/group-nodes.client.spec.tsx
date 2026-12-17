@@ -202,6 +202,34 @@ describe('group-layout pure helpers', () => {
     expect(collapsed.nodes.find(node => node.id === childB)?.hidden).toBe(true)
     expect(collapsed.nodes.find(node => node.id === flowId)?.height).toBe(84)
     expect(collapsed.edges[0]?.hidden).toBe(true)
+
+    // Expanded topInset shifts the group container upward above children and expands outer container bottom-up.
+    const withTopInset = projectGroupedGraph(
+      cards,
+      edges,
+      new Set(),
+      new Map([[flowId, { topInset: 112 }]]),
+    )
+    const shiftedFlow = withTopInset.nodes.find(node => node.id === flowId)
+    const shiftedOuter = withTopInset.nodes.find(node => node.id === outerId)
+    expect(shiftedFlow?.position).toEqual({ x: 76, y: 8 })
+    expect(shiftedFlow?.height).toBe(416)
+    expect(withTopInset.nodes.find(node => node.id === childA)?.position).toEqual({ x: 100, y: 120 })
+    expect(shiftedOuter?.position.y).toBe(8 - 64)
+
+    // Collapsed height measurement expands the collapsed group height so outer containers wrap multi-line notices.
+    const collapsedTall = projectGroupedGraph(
+      cards,
+      edges,
+      new Set([flowId]),
+      new Map([[flowId, { collapsedHeight: 168 }]]),
+    )
+    expect(collapsedTall.nodes.find(node => node.id === flowId)?.height).toBe(168)
+    expect(collapsedTall.nodes.find(node => node.id === flowId)?.style).toMatchObject({
+      width: 320,
+      minHeight: 84,
+      height: 'auto',
+    })
   })
 
   it('propagates group drag deltas to descendants and collects all final positions on drag end', () => {

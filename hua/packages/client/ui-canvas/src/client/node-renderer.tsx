@@ -53,6 +53,7 @@ export interface CanvasNodeContextValue {
   collapsedGroupIds?: ReadonlySet<string> | undefined
   onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
   onUngroup?: ((groupId: NodeId) => void) | undefined
+  onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -245,6 +246,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           groupMembers,
           onToggleGroupCollapse: ctx.onToggleGroupCollapse,
           onUngroup: ctx.onUngroup,
+          onGroupLayoutChange: ctx.onGroupLayoutChange,
           getMemberRuntime: ctx.getRuntime,
           subscribeMemberRuntime: ctx.subscribeRuntime,
         } : {})}

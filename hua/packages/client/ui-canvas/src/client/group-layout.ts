@@ -21,6 +21,14 @@ export const MIN_GROUP_HEIGHT = 180
 export const COLLAPSED_FLOW_GROUP_SIZE = { width: 320, height: 84 } as const
 export const COLLAPSED_NODE_GROUP_SIZE = { width: 280, height: 68 } as const
 
+/** Dynamic layout measurements reported by a group card for non-overlapping chrome and collapsed content. */
+export interface GroupLayoutMetrics {
+  /** Extra top padding in canvas pixels required above children when expanded. */
+  readonly topInset?: number
+  /** Measured height in canvas pixels when the group card is collapsed. */
+  readonly collapsedHeight?: number
+}
+
 /** Return true when a canvas node type represents a container group. */
 export function isGroupNodeType(nodeType: string): nodeType is CanvasGroupKind {
   return nodeType === 'flow_group' || nodeType === 'node_group'
@@ -97,12 +105,14 @@ function groupZIndex(nodeType: CanvasNode['data']['nodeType'], selected?: boolea
  * @param nodes - Flat React Flow cards in absolute coordinates.
  * @param edges - React Flow edges.
  * @param collapsedGroupIds - Group node IDs currently collapsed in local view state.
+ * @param groupMetrics - Optional per-group measured chrome insets and collapsed heights.
  * @returns Projected nodes and edges ready for React Flow rendering.
  */
 export function projectGroupedGraph(
   nodes: readonly Card[],
   edges: readonly Edge[],
   collapsedGroupIds: ReadonlySet<string>,
+  groupMetrics?: ReadonlyMap<string, GroupLayoutMetrics>,
 ): { nodes: Card[]; edges: Edge[] } {
   const map = new Map<string, Card>()
   const childrenByParent = new Map<string, string[]>()
@@ -137,11 +147,18 @@ export function projectGroupedGraph(
       const compact = group.data.nodeType === 'flow_group'
         ? COLLAPSED_FLOW_GROUP_SIZE
         : COLLAPSED_NODE_GROUP_SIZE
+      const measuredHeight = groupMetrics?.get(groupId)?.collapsedHeight ?? 0
+      const height = Math.max(compact.height, measuredHeight)
       map.set(groupId, {
         ...group,
         width: compact.width,
-        height: compact.height,
-        style: { ...group.style, width: compact.width, height: compact.height },
+        height,
+        style: {
+          ...group.style,
+          width: compact.width,
+          minHeight: compact.height,
+          height: 'auto',
+        },
       })
       continue
     }
@@ -162,16 +179,17 @@ export function projectGroupedGraph(
       maxY = Math.max(maxY, child.position.y + h)
     }
     if (!Number.isFinite(minX)) continue
+    const topPadding = Math.max(GROUP_PADDING_TOP, groupMetrics?.get(groupId)?.topInset ?? 0)
     const x = minX - GROUP_PADDING_X
-    const y = minY - GROUP_PADDING_TOP
+    const y = minY - topPadding
     const width = Math.max(MIN_GROUP_WIDTH, maxX - minX + GROUP_PADDING_X * 2)
-    const height = Math.max(MIN_GROUP_HEIGHT, maxY - minY + GROUP_PADDING_TOP + GROUP_PADDING_BOTTOM)
+    const height = Math.max(MIN_GROUP_HEIGHT, maxY - minY + topPadding + GROUP_PADDING_BOTTOM)
     map.set(groupId, {
       ...group,
       position: { x, y },
       width,
       height,
-      style: { ...group.style, width, height },
+      style: { ...group.style, width, height, minHeight: undefined },
     })
   }
 

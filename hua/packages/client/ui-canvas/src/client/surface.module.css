@@ -334,13 +334,21 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 25%, transparent);
 }
 .groupCollapsed {
+  height: auto;
+  min-height: 100%;
   background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
   box-shadow: 0 4px 14px #0002;
 }
+.groupChrome {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+}
 .groupHeader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   min-height: 44px;
   padding: 6px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-border-l3) 75%, transparent);
@@ -400,9 +408,11 @@
 }
 .groupActions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  max-width: 100%;
 }
 .groupStatusBadge {
   display: inline-flex;
@@ -458,37 +468,50 @@
   background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 14%, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-state-warning-primary, #b45309);
 }
+.groupNoticeStack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-border-l3) 65%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base)) 94%, transparent);
+  pointer-events: auto;
+}
 .groupBody {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 10px 12px;
   pointer-events: none;
 }
 .groupCollapsedSummary {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   padding: 8px 12px;
   font-size: 11px;
   color: var(--dsw-alias-label-secondary);
 }
-.groupErrorBanner {
+.groupNoticeBanner {
   pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: 4px 8px;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 10px;
   border-radius: 6px;
   font-size: 11px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.groupWarningBanner {
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 35%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 14%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-warning-primary, #b45309);
+}
+.groupErrorBanner {
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 35%, transparent);
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 12%, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-state-error-primary, #b91c1c);
-}
-.groupErrorText {
-  color: var(--dsw-alias-state-error-primary, #b91c1c);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .surface .selectionSecondaryAction, .selectionSecondaryAction {
   display: inline-flex;

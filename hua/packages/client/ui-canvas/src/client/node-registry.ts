@@ -69,6 +69,7 @@ export interface CanvasNodeUiProps {
   groupMembers?: readonly CanvasNode[] | undefined
   onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
   onUngroup?: ((groupId: NodeId) => void) | undefined
+  onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
   getMemberRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeMemberRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
 }

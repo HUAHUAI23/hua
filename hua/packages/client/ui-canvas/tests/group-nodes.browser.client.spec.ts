@@ -6,7 +6,14 @@ import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
 
+interface BrowserMouse {
+  move(x: number, y: number, options?: { steps?: number }): Promise<void>
+  down(): Promise<void>
+  up(): Promise<void>
+}
+
 interface BrowserPage {
+  mouse: BrowserMouse
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
@@ -78,6 +85,9 @@ const dict = {
   submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…',
   run: '运行', cancel: '取消',
   queued: '排队中', cancelled: '已取消', unknown: '等待确认',
+  taskError: '生成失败，请检查模型连接后重试。',
+  unknownRetryWarning: '上次运行结果未确认，可能已产生费用。再次运行存在重复收费风险，请先确认后再重试。',
+  confirmUnknownRetry: '确认重试风险',
   flowGroupLabel: '流程组', nodeGroupLabel: '视觉分组',
   createFlowGroup: '成流程组', createNodeGroup: '成视觉组',
   ungroup: '解组', collapseGroup: '折叠分组', expandGroup: '展开分组',
@@ -161,6 +171,17 @@ window.__groupTestIds = { flowGroupId, shot1, shot2, nodeGroupId, note1, note2 }
 let seq = 0
 const runQueue = []
 let wakeRuns
+let nextRunGroupError = null
+
+window.__groupTestBridge = {
+  pushRunUpdate: update => {
+    runQueue.push(update)
+    wakeRuns?.()
+  },
+  setNextRunGroupError: error => {
+    nextRunGroupError = error
+  },
+}
 
 const actions = {
   changed: () => {},
@@ -184,6 +205,11 @@ const generation = {
   ungroupNode: async () => seq,
   runNode: async () => ({ id: 'single-1' }),
   runGroup: async (_cid, gid) => {
+    if (nextRunGroupError) {
+      const failure = nextRunGroupError
+      nextRunGroupError = null
+      throw Object.assign(new Error(failure.message), failure.code ? { code: failure.code } : {})
+    }
     const runId = 'flow-group-run-1'
     setTimeout(() => {
       runQueue.push(
@@ -341,6 +367,205 @@ describe('canvas flow_group and node_group browser flow', () => {
       await page.click(`[data-group-id="${ids.nodeGroupId}"] [data-action="toggle-collapse"]`)
       await page.waitForSelector(`[data-group-id="${ids.nodeGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
 
+      expect(errors).toEqual([])
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  }, 30000)
+
+  it.skipIf(!chromium)('keeps expanded and collapsed group warnings and run errors unobstructed while preserving child click and drag', async () => {
+    if (!chromium) return
+    const repoRoot = process.cwd()
+    const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
+    const server = await createServer({
+      root: pkgRoot,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
+    })
+    await server.listen()
+    const address = server.httpServer?.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const url = `http://127.0.0.1:${port}/`
+
+    const browser = await chromium.launch({ headless: true })
+    try {
+      const page = await browser.newPage({ viewport: { width: 1240, height: 680 } })
+      const errors: string[] = []
+      page.on?.('pageerror', err => { errors.push(String(err)) })
+
+      await page.goto(url, { waitUntil: 'networkidle' })
+      await page.waitForSelector('[data-group-kind="flow_group"]', { timeout: 10000 })
+
+      const ids = await page.evaluate(() => Reflect.get(window, '__groupTestIds') as {
+        flowGroupId: string
+        shot1: string
+        shot2: string
+      })
+
+      // Push an independent unknown run update to shot1 and verify the group warning is unobstructed.
+      await page.evaluate((shot1Id: string) => {
+        const bridge = Reflect.get(window, '__groupTestBridge') as {
+          pushRunUpdate(update: Record<string, unknown>): void
+        }
+        bridge.pushRunUpdate({
+          nodeId: shot1Id,
+          runId: 'solo-unknown-1',
+          status: 'unknown',
+          createdAt: 2000,
+          updatedAt: 2010,
+        })
+      }, ids.shot1)
+
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-action="confirm-group-unknown"]`, { timeout: 5000 })
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-unknown-warning="true"]`, { timeout: 5000 })
+      // Wait two animation frames so ResizeObserver and React Flow layout projection settle.
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const expandedWarningCheck = await page.evaluate((args: { flowGroupId: string; shot1: string; shot2: string }) => {
+        const warning = document.querySelector(`[data-group-id="${args.flowGroupId}"] [data-group-unknown-warning="true"]`) as HTMLElement | null
+        const shot1 = document.querySelector(`[data-node-id="${args.shot1}"]`) as HTMLElement | null
+        const shot2 = document.querySelector(`[data-node-id="${args.shot2}"]`) as HTMLElement | null
+        if (!warning || !shot1 || !shot2) return null
+        const wRect = warning.getBoundingClientRect()
+        const s1Rect = shot1.getBoundingClientRect()
+        const s2Rect = shot2.getBoundingClientRect()
+        const midY = wRect.top + wRect.height / 2
+        const hits = [0.15, 0.5, 0.85].map(ratio => {
+          const el = document.elementFromPoint(wRect.left + wRect.width * ratio, midY)
+          return Boolean(el && warning.contains(el))
+        })
+        return {
+          text: warning.textContent ?? '',
+          warningBottom: wRect.bottom,
+          shot1Top: s1Rect.top,
+          shot2Top: s2Rect.top,
+          clippedX: warning.scrollWidth > warning.clientWidth + 1,
+          clippedY: warning.scrollHeight > warning.clientHeight + 1,
+          hits,
+        }
+      }, ids)
+
+      expect(expandedWarningCheck).not.toBeNull()
+      expect(expandedWarningCheck?.text).toContain('重复收费风险')
+      expect(expandedWarningCheck?.warningBottom ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(expandedWarningCheck?.shot1Top ?? 0)
+      expect(expandedWarningCheck?.warningBottom ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(expandedWarningCheck?.shot2Top ?? 0)
+      expect(expandedWarningCheck?.clippedX).toBe(false)
+      expect(expandedWarningCheck?.clippedY).toBe(false)
+      expect(expandedWarningCheck?.hits).toEqual([true, true, true])
+
+      // Collapse the flow_group and verify the full warning remains readable without truncation.
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="toggle-collapse"]`)
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const collapsedWarningCheck = await page.evaluate((flowGroupId: string) => {
+        const group = document.querySelector(`[data-group-id="${flowGroupId}"]`) as HTMLElement | null
+        const warning = document.querySelector(`[data-group-id="${flowGroupId}"] [data-group-unknown-warning="true"]`) as HTMLElement | null
+        if (!group || !warning) return null
+        const gRect = group.getBoundingClientRect()
+        const wRect = warning.getBoundingClientRect()
+        const midY = wRect.top + wRect.height / 2
+        const hits = [0.2, 0.5, 0.8].map(ratio => {
+          const el = document.elementFromPoint(wRect.left + wRect.width * ratio, midY)
+          return Boolean(el && warning.contains(el))
+        })
+        return {
+          text: warning.textContent ?? '',
+          withinGroup: wRect.right <= gRect.right + 1 && wRect.bottom <= gRect.bottom + 1,
+          clippedX: warning.scrollWidth > warning.clientWidth + 1,
+          clippedY: warning.scrollHeight > warning.clientHeight + 1,
+          hits,
+        }
+      }, ids.flowGroupId)
+
+      expect(collapsedWarningCheck).not.toBeNull()
+      expect(collapsedWarningCheck?.text).toContain('再次运行存在重复收费风险，请先确认后再重试。')
+      expect(collapsedWarningCheck?.withinGroup).toBe(true)
+      expect(collapsedWarningCheck?.clippedX).toBe(false)
+      expect(collapsedWarningCheck?.clippedY).toBe(false)
+      expect(collapsedWarningCheck?.hits).toEqual([true, true, true])
+
+      // Expand again, confirm unknown, reject runGroup with HUA_FLOW_CYCLE_DETECTED, and verify error banner is unobstructed.
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="toggle-collapse"]`)
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"][data-group-collapsed="false"]`, { timeout: 5000 })
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="confirm-group-unknown"]`)
+
+      await page.evaluate(() => {
+        const bridge = Reflect.get(window, '__groupTestBridge') as {
+          setNextRunGroupError(error: { code: string; message: string }): void
+        }
+        bridge.setNextRunGroupError({ code: 'HUA_FLOW_CYCLE_DETECTED', message: 'HUA_FLOW_CYCLE_DETECTED' })
+      })
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="run-group"]`)
+      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-error="true"]`, { timeout: 5000 })
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const errorCheck = await page.evaluate((args: { flowGroupId: string; shot1: string; shot2: string }) => {
+        const banner = document.querySelector(`[data-group-id="${args.flowGroupId}"] [data-group-error="true"]`) as HTMLElement | null
+        const shot1 = document.querySelector(`[data-node-id="${args.shot1}"]`) as HTMLElement | null
+        const shot2 = document.querySelector(`[data-node-id="${args.shot2}"]`) as HTMLElement | null
+        if (!banner || !shot1 || !shot2) return null
+        const bRect = banner.getBoundingClientRect()
+        const s1Rect = shot1.getBoundingClientRect()
+        const s2Rect = shot2.getBoundingClientRect()
+        const midY = bRect.top + bRect.height / 2
+        const hits = [0.15, 0.5, 0.85].map(ratio => {
+          const el = document.elementFromPoint(bRect.left + bRect.width * ratio, midY)
+          return Boolean(el && banner.contains(el))
+        })
+        return {
+          text: banner.textContent ?? '',
+          bannerBottom: bRect.bottom,
+          shot1Top: s1Rect.top,
+          shot2Top: s2Rect.top,
+          clippedX: banner.scrollWidth > banner.clientWidth + 1,
+          clippedY: banner.scrollHeight > banner.clientHeight + 1,
+          hits,
+        }
+      }, ids)
+
+      expect(errorCheck).not.toBeNull()
+      expect(errorCheck?.text).toContain('生成失败')
+      expect(errorCheck?.bannerBottom ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(errorCheck?.shot1Top ?? 0)
+      expect(errorCheck?.bannerBottom ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(errorCheck?.shot2Top ?? 0)
+      expect(errorCheck?.clippedX).toBe(false)
+      expect(errorCheck?.clippedY).toBe(false)
+      expect(errorCheck?.hits).toEqual([true, true, true])
+
+      // Verify child node click and drag remain functional while the group error banner is shown.
+      const beforeDrag = await page.evaluate((shot1Id: string) => {
+        const el = document.querySelector(`[data-node-id="${shot1Id}"]`) as HTMLElement | null
+        if (!el) return null
+        const rect = el.getBoundingClientRect()
+        return { x: rect.left + rect.width / 2, y: rect.top + 20, left: rect.left, top: rect.top }
+      }, ids.shot1)
+      expect(beforeDrag).not.toBeNull()
+      if (!beforeDrag) return
+
+      await page.mouse.move(beforeDrag.x, beforeDrag.y)
+      await page.mouse.down()
+      await page.mouse.move(beforeDrag.x + 44, beforeDrag.y + 28, { steps: 6 })
+      await page.mouse.up()
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
+
+      const afterDrag = await page.evaluate((shot1Id: string) => {
+        const el = document.querySelector(`[data-node-id="${shot1Id}"]`) as HTMLElement | null
+        const card = el?.querySelector('[data-selected]') as HTMLElement | null
+        if (!el) return null
+        const rect = el.getBoundingClientRect()
+        return {
+          selected: card?.getAttribute('data-selected') ?? null,
+          left: rect.left,
+          top: rect.top,
+        }
+      }, ids.shot1)
+
+      expect(afterDrag?.selected).toBe('true')
+      expect((afterDrag?.left ?? 0) - (beforeDrag?.left ?? 0)).toBeGreaterThan(25)
+      expect((afterDrag?.top ?? 0) - (beforeDrag?.top ?? 0)).toBeGreaterThan(15)
       expect(errors).toEqual([])
     } finally {
       await browser.close()
