@@ -10,6 +10,7 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 | `canvas` | 图像、视频、文本、上传、分组与文档引用节点、位置与父组、媒体槽位、输出版本、`NodeInit`、`NodePatch`、`media`、`continuation` 和 `reference` 边 | CNV、TOOL-CNV、UI-CANVAS、UI-CARDS |
 | `tasks` | 生成任务状态、settled 状态集合、任务来源 `TaskOrigin` | TSK、GEN、B6、UI-CARDS |
 | `reference` | 正文引用、清单裸键与按原文位置提取的 `extractReferences` | AST、CHN |
+| `plan-item` | 镜头身份、输入指纹、分组、节点草稿、素材绑定、边与编译报告 | CHN、CNV |
 
 ## 约定
 
@@ -18,6 +19,7 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 - `mediaView.versions` 只由 CNV 在任务成功后追加；`selected` 必须指向已有的版本与下标。每个任务只对应一个版本，未选择时使用最新成功版本。
 - 节点参数 `params` 在这里只要求是 JSON 对象，具体字段由 GEN 的 `ModelSpec.paramsSchema` 校验。
 - 正文写 `@<前缀>_<键名>`，清单裸键去掉 `@`。前缀为 `img`、`voice`、`upload`、`char`、`scene`、`prop`、`var`。键名由小写字母和数字组成，可用单个连字符分段。仅正文提取兼容 `@char_char_lin` 等同类双前缀，保留原拼写和位置。编译器另行核对清单与媒体授权。
+- `PlanItem.identity` 用文档 id 和镜号定位镜头。重编沿用身份和同一角色的节点键。正文、引用绑定、风格、模型参数和编译版本决定 `inputFingerprint`，采用 SHA-256 小写十六进制。每个生成节点在同一槽位中只为同一媒体保留一项绑定，`refKeys` 记录对应的清单裸键。
 - 节点、边与 id 的 schema 都拒绝未知的类型取值。新增节点类型、边类型或槽位是契约变更，需要 B0 审查，并同步更新所有使用方。
 - 读取形式的 schema 拒绝未知字段。给已存数据新增字段前，必须先发布能读取新旧数据的兼容版本，或提供读取前执行的迁移，避免旧版应用无法读取较新数据。
 
