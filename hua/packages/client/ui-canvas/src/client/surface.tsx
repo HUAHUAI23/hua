@@ -42,6 +42,7 @@ import { createNodeRuntimeStore, isBusyRuntimeState } from './node-runtime.ts'
 import { createPendingNodeEditStore } from './pending-edits.ts'
 import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
 import { Overview } from './overview.tsx'
+import { getFlowPerformancePolicy } from './flow-performance-policy.ts'
 import css from './surface.module.css'
 
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
@@ -219,6 +220,8 @@ export function Surface({
   const [referenceFailed, setReferenceFailed] = useState(false)
   const flow = useRef<ReactFlowInstance<Card> | null>(null)
   const [ready, setReady] = useState(false)
+  const focusRef = useRef<Props['focus']>(focus)
+  focusRef.current = focus
   const handled = useRef<Props['focus']>(undefined)
   const area = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -244,10 +247,25 @@ export function Surface({
     }
     const publish = (next: Graph) => {
       if (!confirmed.current && next.nodes.length > 100 && area.current) {
-        const view = getViewportForBounds(getNodesBounds(next.nodes), area.current.clientWidth, area.current.clientHeight, 0.01, 1, 0.15)
-        setInitial(view)
-        setZoom(view.zoom)
-        setSmall(view.zoom < 0.45)
+        const pendingFocus = focusRef.current
+        const focusedNode = pendingFocus ? next.nodes.find(item => item.id === pendingFocus.nodeId) : undefined
+        if (focusedNode) {
+          const cx = focusedNode.position.x + (focusedNode.width ?? 0) / 2
+          const cy = focusedNode.position.y + (focusedNode.height ?? 0) / 2
+          const view = {
+            x: area.current.clientWidth / 2 - cx,
+            y: area.current.clientHeight / 2 - cy,
+            zoom: 1,
+          }
+          setInitial(view)
+          setZoom(1)
+          setSmall(false)
+        } else {
+          const view = getViewportForBounds(getNodesBounds(next.nodes), area.current.clientWidth, area.current.clientHeight, 0.01, 1, 0.15)
+          setInitial(view)
+          setZoom(view.zoom)
+          setSmall(view.zoom < 0.45)
+        }
       }
       confirmed.current = next
       pendingEdits.reconcileSeq(nextMirror.seq)
@@ -410,8 +428,9 @@ export function Surface({
     const node = graph?.nodes.find(item => item.id === focus.nodeId)
     if (!node) return
     handled.current = focus
-    setSmall(false)
     void flow.current.setCenter(node.position.x + (node.width ?? 0) / 2, node.position.y + (node.height ?? 0) / 2, { zoom: 1 })
+    setZoom(1)
+    setSmall(false)
     setGraph(current => current && {
       ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === focus.nodeId })),
     })
@@ -964,6 +983,10 @@ export function Surface({
     },
     [projectedGraph, visibleProjectedNodes],
   )
+  const performancePolicy = useMemo(
+    () => (projectedGraph ? getFlowPerformancePolicy(projectedGraph) : { onlyRenderVisibleElements: true }),
+    [projectedGraph],
+  )
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
@@ -1009,7 +1032,7 @@ export function Surface({
     role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
-        nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
+        nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements} nodesConnectable={false}
         elevateNodesOnSelect={false}
         deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
         onNodesChange={changes} onInit={init} onMove={moved} onMoveEnd={stopped}

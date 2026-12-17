@@ -358,4 +358,50 @@ describe('connection health', () => {
     selector.reportSuccess(probe)
     expect(selector.select(other).health).toBe('healthy')
   })
+
+  it('streams connection health events over followHealth until aborted', async () => {
+    const ctx = new Context()
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', { register: () => () => {} } as never)
+    ctx.provide('typertGateway', { register: () => () => {} } as never)
+    ctx.provide('connections', { list: () => [] } as never)
+    ctx.provide('credentials', {} as never)
+    ctx.provide('modelCatalog', {} as never)
+    const controller = new ConnectionsRemoteController(ctx)
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    const abort = new AbortController()
+    const stream = controller.followHealth(abort.signal)[Symbol.asyncIterator]()
+    const first = stream.next()
+    const targetId = id('001')
+    ctx.emit('hua/generation/connection-health', {
+      connectionId: targetId,
+      state: 'open',
+      errorCode: 'HUA_GEN_PROVIDER_RETRYABLE',
+    })
+    expect(await first).toEqual({
+      done: false,
+      value: {
+        connectionId: String(targetId),
+        state: 'open',
+        errorCode: 'HUA_GEN_PROVIDER_RETRYABLE',
+      },
+    })
+
+    const second = stream.next()
+    ctx.emit('hua/generation/connection-health', {
+      connectionId: targetId,
+      state: 'healthy',
+    })
+    expect(await second).toEqual({
+      done: false,
+      value: {
+        connectionId: String(targetId),
+        state: 'healthy',
+      },
+    })
+
+    abort.abort()
+    expect(await stream.next()).toEqual({ done: true, value: undefined })
+  })
 })

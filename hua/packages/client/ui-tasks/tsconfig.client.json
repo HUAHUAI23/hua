@@ -1,0 +1,24 @@
+{
+  "extends": "../../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
+  },
+  "include": [
+    "src/client",
+    "src/style.d.ts",
+    "src/types.ts"
+  ],
+  "references": [
+    { "path": "../../../../packages/client/locale/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-layout/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-renderer/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-slots" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/ids" },
+    { "path": "../ui-layout" }
+  ]
+}

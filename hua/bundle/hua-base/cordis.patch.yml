@@ -101,6 +101,9 @@
     - id: hua-ui-documents
       name: '@hua/ui-documents'
 
+    - id: hua-ui-tasks
+      name: '@hua/ui-tasks'
+
     - id: sample-notes
       name: '@hua/sample-notes'
 
