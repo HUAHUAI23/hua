@@ -83,10 +83,10 @@ function groupTier(nodeType: CanvasNode['data']['nodeType']): number {
   return 2
 }
 
-function groupZIndex(nodeType: CanvasNode['data']['nodeType']): number {
+function groupZIndex(nodeType: CanvasNode['data']['nodeType'], selected?: boolean): number {
   if (nodeType === 'node_group') return -20
   if (nodeType === 'flow_group') return -10
-  return 1
+  return selected ? 2 : 1
 }
 
 /**
@@ -107,7 +107,7 @@ export function projectGroupedGraph(
   const map = new Map<string, Card>()
   const childrenByParent = new Map<string, string[]>()
   for (const node of nodes) {
-    map.set(node.id, { ...node, hidden: false, zIndex: groupZIndex(node.data.nodeType) })
+    map.set(node.id, { ...node, hidden: false, zIndex: groupZIndex(node.data.nodeType, node.selected) })
     const parentId = node.data.parentId
     if (parentId) {
       const list = childrenByParent.get(parentId)

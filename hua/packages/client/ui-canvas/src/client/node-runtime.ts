@@ -11,6 +11,12 @@ export interface SetRemoteRuntimeOptions {
   readonly syncEpoch?: number
 }
 
+/** Optional group-membership and external-runtime hooks for wrapFlows submission guards. */
+export interface WrapFlowsOptions {
+  readonly getGroupRunnableMemberIds?: (groupId: NodeId) => readonly NodeId[]
+  readonly getExternalRuntime?: (nodeId: NodeId) => CanvasNodeRuntimeState | undefined
+}
+
 /** Per-node runtime store shared by canvas cards and the selected node inspector. */
 export interface NodeRuntimeStore {
   get(nodeId: NodeId): CanvasNodeRuntimeState | undefined
@@ -25,7 +31,7 @@ export interface NodeRuntimeStore {
     nodeId: NodeId,
     external: CanvasNodeRuntimeState | undefined,
   ): CanvasNodeRuntimeState | undefined
-  wrapFlows(flows: CanvasFlowActions): CanvasFlowActions
+  wrapFlows(flows: CanvasFlowActions, options?: WrapFlowsOptions): CanvasFlowActions
 }
 
 function isSettledState(state: CanvasNodeRuntimeState | undefined): boolean {
@@ -301,19 +307,31 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       return merge(nodeId, optimistic.get(nodeId), authoritative)
     },
 
-    wrapFlows(flows) {
+    wrapFlows(flows, options) {
+      const resolveCurrent = (nodeId: NodeId): CanvasNodeRuntimeState | undefined => (
+        merge(nodeId, optimistic.get(nodeId), options?.getExternalRuntime?.(nodeId) ?? remote.get(nodeId))
+      )
       const runTarget = async (
         targetId: NodeId,
         invoke: () => Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle,
+        memberIds?: readonly NodeId[],
       ): Promise<CanvasFlowRunHandle> => {
         const existing = inFlightRuns.get(targetId)
         if (existing) return existing
-        const current = merge(targetId, optimistic.get(targetId), remote.get(targetId))
+        const current = resolveCurrent(targetId)
         if (isBusyRuntimeState(current) && current?.runId) {
           return { id: current.runId }
         }
         if (current?.status === 'unknown' && !current.unknownConfirmed) {
           throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+        }
+        if (memberIds) {
+          for (const memberId of memberIds) {
+            const memberState = resolveCurrent(memberId)
+            if (memberState?.status === 'unknown' && !memberState.unknownConfirmed) {
+              throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+            }
+          }
         }
         const remoteBeforeSubmit = remote.get(targetId)
         optimistic.set(targetId, { submitting: true })
@@ -367,10 +385,11 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
 
         ...(flows.runGroup ? {
           runGroup(target) {
+            const memberIds = options?.getGroupRunnableMemberIds?.(target.groupId)
             return runTarget(target.groupId, () => {
               if (!flows.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
               return flows.runGroup(target)
-            })
+            }, memberIds)
           },
         } : {}),
 

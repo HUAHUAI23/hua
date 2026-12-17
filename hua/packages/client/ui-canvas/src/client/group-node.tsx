@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { CanvasNode, GenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import { isBusyRuntimeState } from './node-runtime.ts'
+import { localizeGenerationError } from './generation-inspector.tsx'
 import type { CanvasNodeRuntimeState, CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
 import css from './surface.module.css'
 
@@ -35,51 +35,53 @@ export function summarizeGroupRun(
   groupRuntime: CanvasNodeRuntimeState | undefined,
   memberRuntimes: readonly (CanvasNodeRuntimeState | undefined)[],
 ): GroupRunSummary {
-  const runnableTotal = memberRuntimes.length
-  let succeeded = 0
-  let running = 0
-  let queued = 0
-  let failed = 0
-  let cancelled = 0
-  let unknown = 0
-  let firstError = groupRuntime?.error
-  let activeRunId = groupRuntime?.runId
+  const fallbackTotal = memberRuntimes.length
+  if (!groupRuntime) {
+    return {
+      status: 'idle',
+      runnableTotal: fallbackTotal,
+      succeeded: 0,
+      running: 0,
+      queued: 0,
+      failed: 0,
+      cancelled: 0,
+      unknown: 0,
+    }
+  }
 
-  for (const state of memberRuntimes) {
-    if (!state) continue
-    if (!activeRunId && isBusyRuntimeState(state) && state.runId) {
-      activeRunId = state.runId
+  const progress = groupRuntime.groupProgress
+  const runnableTotal = progress ? progress.total : fallbackTotal
+  let succeeded = progress ? progress.succeeded : 0
+  let running = progress ? progress.running : 0
+  let queued = progress ? progress.queued : 0
+  let failed = progress ? progress.failed : 0
+  let cancelled = progress ? progress.cancelled : 0
+  let unknown = progress ? progress.unknown : 0
+  let firstError = groupRuntime.error
+  const activeRunId = groupRuntime.runId
+
+  if (!progress && activeRunId) {
+    for (const state of memberRuntimes) {
+      if (!state || state.runId !== activeRunId) continue
+      if (!firstError && state.error) {
+        firstError = state.error
+      }
+      if (state.status === 'succeeded') succeeded += 1
+      else if (state.status === 'running' || state.status === 'downloading') running += 1
+      else if (state.status === 'queued') queued += 1
+      else if (state.status === 'failed') failed += 1
+      else if (state.status === 'cancelled') cancelled += 1
+      else if (state.status === 'unknown') unknown += 1
     }
-    if (!firstError && state.error) {
-      firstError = state.error
-    }
-    if (state.status === 'succeeded') succeeded += 1
-    else if (state.status === 'running' || state.status === 'downloading') running += 1
-    else if (state.status === 'queued') queued += 1
-    else if (state.status === 'failed') failed += 1
-    else if (state.status === 'cancelled') cancelled += 1
-    else if (state.status === 'unknown') unknown += 1
   }
 
   let status: GroupRunSummary['status'] = 'idle'
-  if (groupRuntime?.cancelling) {
+  if (groupRuntime.cancelling) {
     status = 'cancelling'
-  } else if (groupRuntime?.submitting) {
+  } else if (groupRuntime.submitting) {
     status = 'submitting'
-  } else if (groupRuntime?.status) {
+  } else if (groupRuntime.status) {
     status = groupRuntime.status
-  } else if (running > 0) {
-    status = 'running'
-  } else if (queued > 0) {
-    status = 'queued'
-  } else if (unknown > 0) {
-    status = 'unknown'
-  } else if (failed > 0) {
-    status = 'failed'
-  } else if (cancelled > 0) {
-    status = 'cancelled'
-  } else if (runnableTotal > 0 && succeeded === runnableTotal) {
-    status = 'succeeded'
   }
 
   return {
@@ -170,6 +172,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
   subscribeMemberRuntime,
 }: CanvasNodeUiProps) {
   const [actionError, setActionError] = useState<string | null>(null)
+  const [confirmedUnknownSignature, setConfirmedUnknownSignature] = useState<string | undefined>(undefined)
   const isFlowGroup = node.data.nodeType === 'flow_group'
   const runnableIds = useMemo(
     () => (isFlowGroup ? groupMembers.filter(isRunnableGroupMember).map(member => member.id) : []),
@@ -190,18 +193,46 @@ const GroupContainerCard = memo(function GroupContainerCard({
     [isFlowGroup, memberRuntimes, runtime],
   )
 
+  const unconfirmedUnknownTargets = useMemo(() => {
+    if (!isFlowGroup) return []
+    const targets: Array<{ readonly nodeId: NodeId; readonly runId?: string }> = []
+    if (runtime?.status === 'unknown' && !runtime.unknownConfirmed) {
+      targets.push({ nodeId: id, ...(runtime.runId !== undefined ? { runId: runtime.runId } : {}) })
+    }
+    for (let i = 0; i < runnableIds.length; i += 1) {
+      const memberId = runnableIds[i]
+      const state = memberRuntimes[i]
+      if (memberId && state?.status === 'unknown' && !state.unknownConfirmed) {
+        targets.push({ nodeId: memberId, ...(state.runId !== undefined ? { runId: state.runId } : {}) })
+      }
+    }
+    return targets
+  }, [id, isFlowGroup, memberRuntimes, runnableIds, runtime])
+
+  const unknownSignature = useMemo(
+    () => unconfirmedUnknownTargets.map(target => `${target.nodeId}:${target.runId ?? 'unknown'}`).join('|'),
+    [unconfirmedUnknownTargets],
+  )
+
   const isBusy = summary.status === 'submitting'
     || summary.status === 'cancelling'
     || summary.status === 'running'
     || summary.status === 'queued'
     || summary.status === 'downloading'
+  const needsUnknownConfirmation = Boolean(
+    isFlowGroup
+    && !isBusy
+    && unknownSignature
+    && confirmedUnknownSignature !== unknownSignature,
+  )
   const statusLabel = isFlowGroup ? renderStatusLabel(summary, t) : null
   const canRunGroup = Boolean(
     isFlowGroup
     && flows?.runGroup
     && runnableIds.length > 0
     && (runStateSync === undefined || runStateSync === 'ready')
-    && !isBusy,
+    && !isBusy
+    && !needsUnknownConfirmation,
   )
   const canCancelGroup = Boolean(
     isFlowGroup
@@ -211,13 +242,28 @@ const GroupContainerCard = memo(function GroupContainerCard({
     && summary.status !== 'cancelling',
   )
 
+  const handleConfirmUnknown = useCallback(() => {
+    if (!unknownSignature) return
+    setActionError(null)
+    setConfirmedUnknownSignature(unknownSignature)
+    for (const target of unconfirmedUnknownTargets) {
+      flows?.confirmUnknown?.(target)
+    }
+  }, [flows, unconfirmedUnknownTargets, unknownSignature])
+
   const handleRunGroup = useCallback(async () => {
     if (!flows?.runGroup || !canRunGroup) return
     setActionError(null)
     try {
       await flows.runGroup({ groupId: id })
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t('groupRunError'))
+      const hasKnownCode = (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string')
+        || (error instanceof Error && /\bHUA_(?:GEN|FLOW|CANVAS)_[A-Z0-9_]+\b/.test(error.message))
+      setActionError(
+        hasKnownCode
+          ? localizeGenerationError(error, t, false)
+          : (error instanceof Error ? error.message : t('groupRunError')),
+      )
     }
   }, [canRunGroup, flows, id, t])
 
@@ -232,6 +278,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
   }, [canCancelGroup, flows, summary.runId, t])
 
   const errorMessage = actionError ?? summary.error ?? null
+  const warningMessage = needsUnknownConfirmation ? t('unknownRetryWarning') : null
 
   return (
     <section
@@ -290,16 +337,32 @@ const GroupContainerCard = memo(function GroupContainerCard({
                 {summary.status === 'cancelling' ? t('cancelling') : t('cancelGroupRun')}
               </button>
             ) : (
-              <button
-                type="button"
-                className={`${css.groupActionButton} ${css.groupRunButton}`}
-                data-action="run-group"
-                disabled={!canRunGroup}
-                title={runnableIds.length === 0 ? t('groupNoRunnableMembers') : t('runGroup')}
-                onClick={() => { void handleRunGroup() }}
-              >
-                {t('runGroup')}
-              </button>
+              <>
+                {needsUnknownConfirmation && (
+                  <button
+                    type="button"
+                    className={`${css.groupActionButton} ${css.groupConfirmButton}`}
+                    data-action="confirm-group-unknown"
+                    onClick={handleConfirmUnknown}
+                  >
+                    {t('confirmUnknownRetry')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`${css.groupActionButton} ${css.groupRunButton}`}
+                  data-action="run-group"
+                  disabled={!canRunGroup}
+                  title={
+                    needsUnknownConfirmation
+                      ? t('unknownRetryWarning')
+                      : (runnableIds.length === 0 ? t('groupNoRunnableMembers') : t('runGroup'))
+                  }
+                  onClick={() => { void handleRunGroup() }}
+                >
+                  {t('runGroup')}
+                </button>
+              </>
             )
           )}
           {onUngroup && (
@@ -323,12 +386,20 @@ const GroupContainerCard = memo(function GroupContainerCard({
               ? `${groupMembers.length} ${t('groupMembers')} · ${runnableIds.length} ${t('groupRunnableMembers')}`
               : `${groupMembers.length} ${t('groupMembers')}`}
           </span>
+          {warningMessage && (
+            <span className={css.groupErrorText} role="alert" data-group-unknown-warning="true">{warningMessage}</span>
+          )}
           {errorMessage && (
             <span className={css.groupErrorText} role="alert">{errorMessage}</span>
           )}
         </div>
       ) : (
         <div className={css.groupBody}>
+          {warningMessage && (
+            <div className={css.groupErrorBanner} role="alert" data-group-unknown-warning="true">
+              {warningMessage}
+            </div>
+          )}
           {errorMessage && (
             <div className={css.groupErrorBanner} role="alert" data-group-error="true">
               {errorMessage}

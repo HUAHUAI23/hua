@@ -24,6 +24,7 @@ import {
   isGroupNodeType,
   projectGroupedGraph,
 } from './group-layout.ts'
+import { isRunnableGroupMember } from './group-node.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
 import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
 import {
@@ -330,6 +331,7 @@ export function Surface({
           ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
           ...(update.error !== undefined ? { error: update.error } : {}),
           ...(update.errorCode !== undefined ? { errorCode: update.errorCode } : {}),
+          ...(update.groupProgress !== undefined ? { groupProgress: update.groupProgress } : {}),
         },
         { source, syncEpoch: epoch },
       )
@@ -443,6 +445,15 @@ export function Surface({
     const { clientWidth, clientHeight } = area.current
     void flow.current?.setViewport(getViewportForBounds(getNodesBounds(graph.nodes), clientWidth, clientHeight, 0.01, 1, 0.15))
   }
+  const getRunnableGroupMemberIds = useCallback(
+    (groupId: NodeId): NodeId[] => {
+      if (!mirror) return []
+      return mirror.listNodes()
+        .filter(node => node.frame.parentId === groupId && isRunnableGroupMember(node))
+        .map(node => node.id)
+    },
+    [mirror],
+  )
   const bridgeFlows = useMemo<CanvasFlowActions | undefined>(
     () => (generation ? {
       run: async ({ nodeId }) => {
@@ -497,33 +508,70 @@ export function Surface({
       ...(generation.runGroup ? {
         runGroup: async ({ groupId }) => {
           if (!generation.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
-          if (activeCanvasRef.current !== canvasId) {
-            throw new Error('HUA_CANVAS_UNMOUNTED')
-          }
-          if (runStateSyncRef.current === 'syncing') {
-            throw new Error('HUA_FLOW_STATE_SYNC_PENDING')
-          }
-          if (runStateSyncRef.current === 'failed') {
-            throw new Error('HUA_FLOW_STATE_SYNC_FAILED')
-          }
-          const latestRemote = runtimeStore.getRemote(groupId)
-          if (isBusyRuntimeState(latestRemote) && latestRemote?.runId) {
-            return {
-              id: latestRemote.runId,
-              ...(latestRemote.createdAt !== undefined ? { createdAt: latestRemote.createdAt } : {}),
+          const checkGroupSubmitGate = (): CanvasFlowRunHandle | undefined => {
+            if (activeCanvasRef.current !== canvasId) {
+              throw new Error('HUA_CANVAS_UNMOUNTED')
             }
+            if (runStateSyncRef.current === 'syncing') {
+              throw new Error('HUA_FLOW_STATE_SYNC_PENDING')
+            }
+            if (runStateSyncRef.current === 'failed') {
+              throw new Error('HUA_FLOW_STATE_SYNC_FAILED')
+            }
+            if (mirror) {
+              const groupNode = mirror.getNode(groupId)
+              if (!groupNode || groupNode.data.nodeType !== 'flow_group') {
+                throw new Error('HUA_CANVAS_NODE_NOT_FOUND')
+              }
+            }
+            const latestGroupRemote = runtimeStore.getRemote(groupId)
+            if (isBusyRuntimeState(latestGroupRemote)) {
+              if (latestGroupRemote?.runId) {
+                return {
+                  id: latestGroupRemote.runId,
+                  ...(latestGroupRemote.createdAt !== undefined ? { createdAt: latestGroupRemote.createdAt } : {}),
+                }
+              }
+              throw new Error('HUA_FLOW_ALREADY_RUNNING')
+            }
+            if (latestGroupRemote?.status === 'unknown' && !latestGroupRemote.unknownConfirmed) {
+              throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+            }
+            for (const memberId of getRunnableGroupMemberIds(groupId)) {
+              const memberRemote = runtimeStore.getRemote(memberId)
+              if (memberRemote?.status === 'unknown' && !memberRemote.unknownConfirmed) {
+                throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+              }
+            }
+            return undefined
           }
+          const preFlushHandle = checkGroupSubmitGate()
+          if (preFlushHandle) return preFlushHandle
+          const flushed = new Set<NodeId>()
+          while (true) {
+            const toFlush = getRunnableGroupMemberIds(groupId).filter(memberId => !flushed.has(memberId))
+            if (toFlush.length === 0) break
+            for (const memberId of toFlush) flushed.add(memberId)
+            await Promise.all(toFlush.map(memberId => pendingEdits.flush(memberId)))
+          }
+          const postFlushHandle = checkGroupSubmitGate()
+          if (postFlushHandle) return postFlushHandle
           return generation.runGroup(canvasId, groupId)
         },
       } : {}),
       cancel: runId => generation.cancelRun(runId),
     } : undefined),
-    [canvasId, generation, mirror, pendingEdits, runtimeStore],
+    [canvasId, generation, getRunnableGroupMemberIds, mirror, pendingEdits, runtimeStore],
   )
   const resolvedFlows = flows ?? bridgeFlows
   const effectiveFlows = useMemo(
-    () => (resolvedFlows ? runtimeStore.wrapFlows(resolvedFlows) : undefined),
-    [resolvedFlows, runtimeStore],
+    () => (resolvedFlows
+      ? runtimeStore.wrapFlows(resolvedFlows, {
+        getGroupRunnableMemberIds: getRunnableGroupMemberIds,
+        ...(getRuntime ? { getExternalRuntime: getRuntime } : {}),
+      })
+      : undefined),
+    [getRunnableGroupMemberIds, getRuntime, resolvedFlows, runtimeStore],
   )
   const resolvedModels = models ?? (generation ? loadedModels : undefined)
   const effectiveGetNode = useCallback(
@@ -782,16 +830,29 @@ export function Surface({
     actions.referenceNodes || canGroupFlow || canGroupNode || singleSelectedGroup,
   )
 
+  const visibleProjectedNodes = useMemo(
+    () => (projectedGraph ? projectedGraph.nodes.filter(node => !node.hidden) : []),
+    [projectedGraph],
+  )
+  const visibleProjectedEdges = useMemo(
+    () => {
+      if (!projectedGraph) return []
+      const visibleIds = new Set(visibleProjectedNodes.map(node => node.id))
+      return projectedGraph.edges.filter(edge => !edge.hidden && visibleIds.has(edge.source) && visibleIds.has(edge.target))
+    },
+    [projectedGraph, visibleProjectedNodes],
+  )
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !projectedGraph
   return <div className={css.surface} data-canvas-surface="true" ref={area}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <ReactFlow<Card> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
         nodeTypes={nodeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements nodesConnectable={false}
+        elevateNodesOnSelect={false}
         deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
         onNodesChange={changes} onInit={init} onMove={moved} onMoveEnd={stopped}
         onNodeContextMenu={openNodeContextMenu} onPaneClick={closeContextMenu} onMoveStart={closeContextMenu}>
-        {overview && <Overview nodes={projectedGraph.nodes} edges={projectedGraph.edges} />}
+        {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
       </ReactFlow>
     </CanvasNodeProvider>}
     {showSelectionBar && (

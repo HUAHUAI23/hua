@@ -142,6 +142,17 @@ export interface CancelCanvasRunRequest {
   readonly runId: string
 }
 
+/** Per-run member progress snapshot projected from a group FlowRunView.nodes list. */
+export interface CanvasGroupRunProgress {
+  readonly total: number
+  readonly succeeded: number
+  readonly running: number
+  readonly queued: number
+  readonly failed: number
+  readonly cancelled: number
+  readonly unknown: number
+}
+
 /** Wire-safe runtime snapshot for a single canvas node delivered from Host flow events. */
 export interface CanvasNodeRunStateUpdate {
   readonly nodeId: NodeId
@@ -151,6 +162,7 @@ export interface CanvasNodeRunStateUpdate {
   readonly updatedAt?: number
   readonly error?: string
   readonly errorCode?: string
+  readonly groupProgress?: CanvasGroupRunProgress
 }
 
 /** Text-to-image options exposed by the M1 inspector. */

@@ -453,6 +453,11 @@
   border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 45%, var(--dsw-alias-border-l3));
   color: var(--dsw-alias-state-error-primary, #b91c1c);
 }
+.surface .groupConfirmButton, .groupConfirmButton {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 55%, var(--dsw-alias-border-l3));
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 14%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-warning-primary, #b45309);
+}
 .groupBody {
   flex: 1 1 auto;
   min-height: 0;

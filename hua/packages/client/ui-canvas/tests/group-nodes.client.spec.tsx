@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { Edge } from '@xyflow/react'
+import { ReactFlow, type Edge } from '@xyflow/react'
 import type { CanvasNode } from '@hua/contracts'
-import { newCanvasId, newNodeId, type NodeId } from '@hua/ids'
+import { newCanvasId, newNodeId, type CanvasId, type NodeId } from '@hua/ids'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import {
@@ -17,6 +17,7 @@ import {
 } from '../src/client/group-node.tsx'
 import type { Card } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasNodeRuntimeState, type CanvasTranslate } from '../src/client/node-registry.ts'
+import { Overview } from '../src/client/overview.tsx'
 import { Surface, type CanvasGenerationBridge } from '../src/client/surface.tsx'
 import type { Actions } from '../src/client/sync.ts'
 import type { CanvasFlowActions, CanvasNodeRunStateUpdate } from '../src/types.ts'
@@ -266,6 +267,116 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
     })
   })
 
+  it('does not borrow solo member runs or leak solo failures into group summary', () => {
+    // Only one member has an independent solo run: group stays idle and has no cancellable runId.
+    const soloOnly = summarizeGroupRun(undefined, [
+      { runId: 'solo-1', status: 'running' },
+      undefined,
+    ])
+    expect(soloOnly).toMatchObject({
+      status: 'idle',
+      runnableTotal: 2,
+      succeeded: 0,
+      running: 0,
+    })
+    expect(soloOnly.runId).toBeUndefined()
+
+    // Succeeded 2-member group run stays 2/2 even after one member re-runs solo and fails.
+    const succeededWithSoloFailure = summarizeGroupRun(
+      {
+        runId: 'group-run-1',
+        status: 'succeeded',
+        groupProgress: {
+          total: 2,
+          succeeded: 2,
+          running: 0,
+          queued: 0,
+          failed: 0,
+          cancelled: 0,
+          unknown: 0,
+        },
+      },
+      [
+        { runId: 'solo-2', status: 'failed', error: 'solo failure' },
+        { runId: 'group-run-1', status: 'succeeded' },
+      ],
+    )
+    expect(succeededWithSoloFailure).toMatchObject({
+      status: 'succeeded',
+      runId: 'group-run-1',
+      runnableTotal: 2,
+      succeeded: 2,
+      failed: 0,
+    })
+    expect(succeededWithSoloFailure.error).toBeUndefined()
+  })
+
+  it('requires explicit confirmation before retrying when group or any runnable member is unknown', async () => {
+    const groupId = newNodeId()
+    const memberA = newNodeId()
+    const memberB = newNodeId()
+    const flowGroup = makeCanvasNode(groupId, 'flow_group', '待确认流程组')
+    const shotA = makeCanvasNode(memberA, 'video_generation', '镜头 A', groupId)
+    const shotB = makeCanvasNode(memberB, 'video_generation', '镜头 B', groupId)
+
+    const runGroup = vi.fn(async () => ({ id: 'group-run-retry' }))
+    const confirmUnknown = vi.fn()
+    const flows: CanvasFlowActions = {
+      run: vi.fn(async () => ({ id: 'solo' })),
+      runGroup,
+      cancel: vi.fn(async () => {}),
+      confirmUnknown,
+    }
+
+    // Case 1: Only a member is unknown while group itself is idle.
+    const { rerender } = render(
+      <FlowGroupNodeCard
+        id={groupId}
+        node={flowGroup}
+        selected={false}
+        urlFor={defaultMediaUrlFor}
+        t={t}
+        flows={flows}
+        groupMembers={[shotA, shotB]}
+        getMemberRuntime={id => (id === memberA ? { runId: 'solo-unk', status: 'unknown' } : undefined)}
+      />,
+    )
+
+    const runBtn = screen.getByRole('button', { name: 'runGroup' }) as HTMLButtonElement
+    expect(runBtn.disabled).toBe(true)
+    const confirmBtn = screen.getByRole('button', { name: 'confirmUnknownRetry' }) as HTMLButtonElement
+    fireEvent.click(confirmBtn)
+    expect(confirmUnknown).toHaveBeenCalledWith({ nodeId: memberA, runId: 'solo-unk' })
+    expect(runBtn.disabled).toBe(false)
+    fireEvent.click(runBtn)
+    await waitFor(() => { expect(runGroup).toHaveBeenCalledWith({ groupId }) })
+
+    // Case 2: Group itself is unknown.
+    confirmUnknown.mockClear()
+    runGroup.mockClear()
+    rerender(
+      <FlowGroupNodeCard
+        id={groupId}
+        node={flowGroup}
+        selected={false}
+        urlFor={defaultMediaUrlFor}
+        t={t}
+        flows={flows}
+        runtime={{ runId: 'group-unk', status: 'unknown' }}
+        groupMembers={[shotA, shotB]}
+        getMemberRuntime={() => undefined}
+      />,
+    )
+
+    const runBtn2 = screen.getByRole('button', { name: 'runGroup' }) as HTMLButtonElement
+    expect(runBtn2.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'confirmUnknownRetry' }))
+    expect(confirmUnknown).toHaveBeenCalledWith({ nodeId: groupId, runId: 'group-unk' })
+    expect(runBtn2.disabled).toBe(false)
+    fireEvent.click(runBtn2)
+    await waitFor(() => { expect(runGroup).toHaveBeenCalledWith({ groupId }) })
+  })
+
   it('triggers runGroup, cancel, collapse and ungroup from FlowGroupNodeCard and NodeGroupNodeCard', async () => {
     const groupId = newNodeId()
     const nodeGroupId = newNodeId()
@@ -391,6 +502,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
         })()
         return Object.assign(iterable, {
           send: () => {},
+          end: () => {},
           dispose: () => {},
         })
       },
@@ -541,5 +653,356 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       expect(ungroupNodeSpy).toHaveBeenCalledWith(canvasId, createdGroupId)
       expect(container.querySelector(`[data-group-id="${createdGroupId}"]`)).toBeNull()
     })
+  })
+
+  it('flushes queued member edits before invoking runGroup, aborts on save failure, and keeps selected group below children', async () => {
+    const canvasId = newCanvasId()
+    const groupId = newNodeId()
+    const nodeA = newNodeId()
+    const nodeB = newNodeId()
+
+    const doc = new Y.Doc()
+    writeYjsNode(doc, makeCanvasNode(groupId, 'flow_group', '待保存流程组'), { x: 20, y: 40 })
+    writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
+    writeYjsNode(doc, makeCanvasNode(nodeB, 'video_generation', '镜头 B', groupId), { x: 380, y: 110 })
+
+    let seq = 1
+    const actions: Actions = {
+      changed: () => {},
+      snapshot: async () => ({ ok: true, value: { seq, update: Y.encodeStateAsUpdate(doc) } }),
+      follow: (_cid, _fromSeq, signal) => {
+        const iterable = (async function* () {
+          await new Promise<void>(resolve => {
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        })()
+        return Object.assign(iterable, { send: () => {}, end: () => {}, dispose: () => {} })
+      },
+      edit: async () => ({ ok: true, value: seq + 1 }),
+      onReset: () => () => {},
+    }
+
+    const persistedPrompts: string[] = []
+    let releaseFirstUpdate: (() => void) | undefined
+    const updateNodeSpy = vi.fn(async (_cid: CanvasId, _nid: NodeId, data: CanvasNode['data']) => {
+      const prompt = data.nodeType === 'video_generation' ? data.prompt : ''
+      if (persistedPrompts.length === 0) {
+        await new Promise<void>(resolve => { releaseFirstUpdate = resolve })
+      }
+      persistedPrompts.push(prompt)
+      seq += 1
+      return seq
+    })
+    const runGroupSpy = vi.fn(async () => ({ id: 'flow-run-flushed', createdAt: 2000 }))
+
+    const generation: CanvasGenerationBridge = {
+      models: async () => [],
+      updateNode: updateNodeSpy,
+      runNode: async () => ({ id: 'solo-unused' }),
+      runGroup: runGroupSpy,
+      cancelRun: async () => {},
+      nodeRunStates: async () => [],
+    }
+
+    const { container } = render(
+      <div style={{ width: 1200, height: 800 }}>
+        <Surface
+          canvasId={canvasId}
+          actions={actions}
+          images={{
+            models: async () => [],
+            run: async () => { throw new Error('unused') },
+            read: async () => { throw new Error('unused') },
+          }}
+          generation={generation}
+          t={t}
+        />
+      </div>,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector(`[data-group-id="${groupId}"]`)).toBeTruthy()
+      expect(container.querySelector(`[data-node-id="${nodeA}"]`)).toBeTruthy()
+    })
+
+    // Selecting the group must not elevate its z-index above its children.
+    const rfGroup = container.querySelector(`.react-flow__node[data-id="${groupId}"]`) as HTMLElement
+    const rfChildA = container.querySelector(`.react-flow__node[data-id="${nodeA}"]`) as HTMLElement
+    fireEvent.click(rfGroup)
+    await waitFor(() => {
+      expect(Number(rfGroup.style.zIndex)).toBeLessThan(Number(rfChildA.style.zIndex))
+    })
+
+    // Select child A to open its inspector, queue two prompt edits A and B while first updateNode is blocked.
+    fireEvent.click(rfChildA)
+    const promptInput = await waitFor(() => {
+      const textarea = container.querySelector('textarea')
+      expect(textarea).toBeInstanceOf(HTMLTextAreaElement)
+      return textarea as HTMLTextAreaElement
+    })
+    fireEvent.change(promptInput, { target: { value: 'Prompt A' } })
+    fireEvent.change(promptInput, { target: { value: 'Prompt B' } })
+
+    // Trigger runGroup immediately while updateNode('Prompt A') is still blocked and 'Prompt B' is queued.
+    const runGroupBtn = container.querySelector(`[data-group-id="${groupId}"] [data-action="run-group"]`) as HTMLButtonElement
+    fireEvent.click(runGroupBtn)
+
+    // runGroup must NOT fire before both queued edits finish persisting.
+    await act(async () => { await Promise.resolve() })
+    expect(runGroupSpy).not.toHaveBeenCalled()
+
+    releaseFirstUpdate?.()
+    await waitFor(() => {
+      expect(persistedPrompts).toEqual(['Prompt A', 'Prompt B'])
+      expect(runGroupSpy).toHaveBeenCalledWith(canvasId, groupId)
+    })
+  })
+
+  it('aborts runGroup when flushing a member edit fails', async () => {
+    const canvasId = newCanvasId()
+    const groupId = newNodeId()
+    const nodeA = newNodeId()
+
+    const doc = new Y.Doc()
+    writeYjsNode(doc, makeCanvasNode(groupId, 'flow_group', '保存失败流程组'), { x: 20, y: 40 })
+    writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
+
+    const actions: Actions = {
+      changed: () => {},
+      snapshot: async () => ({ ok: true, value: { seq: 1, update: Y.encodeStateAsUpdate(doc) } }),
+      follow: (_cid, _fromSeq, signal) => {
+        const iterable = (async function* () {
+          await new Promise<void>(resolve => {
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        })()
+        return Object.assign(iterable, { send: () => {}, end: () => {}, dispose: () => {} })
+      },
+      edit: async () => ({ ok: true, value: 2 }),
+      onReset: () => () => {},
+    }
+
+    let rejectUpdate: ((err: Error) => void) | undefined
+    const runGroupSpy = vi.fn(async () => ({ id: 'should-not-run', createdAt: 3000 }))
+    const generation: CanvasGenerationBridge = {
+      models: async () => [],
+      updateNode: () => new Promise<number>((_resolve, reject) => { rejectUpdate = reject }),
+      runNode: async () => ({ id: 'solo-unused' }),
+      runGroup: runGroupSpy,
+      cancelRun: async () => {},
+      nodeRunStates: async () => [],
+    }
+
+    const { container } = render(
+      <div style={{ width: 1200, height: 800 }}>
+        <Surface
+          canvasId={canvasId}
+          actions={actions}
+          images={{
+            models: async () => [],
+            run: async () => { throw new Error('unused') },
+            read: async () => { throw new Error('unused') },
+          }}
+          generation={generation}
+          t={t}
+        />
+      </div>,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector(`[data-node-id="${nodeA}"]`)).toBeTruthy()
+    })
+
+    const rfChildA = container.querySelector(`.react-flow__node[data-id="${nodeA}"]`) as HTMLElement
+    fireEvent.click(rfChildA)
+    const promptInput = await waitFor(() => {
+      const textarea = container.querySelector('textarea')
+      expect(textarea).toBeInstanceOf(HTMLTextAreaElement)
+      return textarea as HTMLTextAreaElement
+    })
+    fireEvent.change(promptInput, { target: { value: 'Unsaved Prompt' } })
+
+    const runGroupBtn = container.querySelector(`[data-group-id="${groupId}"] [data-action="run-group"]`) as HTMLButtonElement
+    fireEvent.click(runGroupBtn)
+
+    await waitFor(() => { expect(rejectUpdate).toBeDefined() })
+    rejectUpdate?.(new Error('network down'))
+
+    await waitFor(() => {
+      expect(container.querySelector(`[data-group-id="${groupId}"] [data-group-error="true"]`)).toBeTruthy()
+    })
+    expect(runGroupSpy).not.toHaveBeenCalled()
+  })
+
+  it('blocks Surface runGroup when a member or group is unknown until confirmed, and never cancels solo member runs', async () => {
+    const canvasId = newCanvasId()
+    const groupId = newNodeId()
+    const nodeA = newNodeId()
+    const nodeB = newNodeId()
+
+    const doc = new Y.Doc()
+    writeYjsNode(doc, makeCanvasNode(groupId, 'flow_group', '待确认与隔离组'), { x: 20, y: 40 })
+    writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
+    writeYjsNode(doc, makeCanvasNode(nodeB, 'video_generation', '镜头 B', groupId), { x: 380, y: 110 })
+
+    const actions: Actions = {
+      changed: () => {},
+      snapshot: async () => ({ ok: true, value: { seq: 1, update: Y.encodeStateAsUpdate(doc) } }),
+      follow: (_cid, _fromSeq, signal) => {
+        const iterable = (async function* () {
+          await new Promise<void>(resolve => {
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        })()
+        return Object.assign(iterable, { send: () => {}, end: () => {}, dispose: () => {} })
+      },
+      edit: async () => ({ ok: true, value: 2 }),
+      onReset: () => () => {},
+    }
+
+    const runUpdates: CanvasNodeRunStateUpdate[] = []
+    let wakeRunStream: (() => void) | undefined
+    const runGroupSpy = vi.fn(async () => ({ id: 'group-run-after-confirm', createdAt: 5000 }))
+    const cancelRunSpy = vi.fn(async () => {})
+
+    const generation: CanvasGenerationBridge = {
+      models: async () => [],
+      updateNode: async () => 2,
+      runNode: async () => ({ id: 'solo-1', createdAt: 1000 }),
+      runGroup: runGroupSpy,
+      cancelRun: cancelRunSpy,
+      nodeRunStates: async () => [
+        { nodeId: nodeA, runId: 'solo-1', status: 'running', createdAt: 1000, updatedAt: 1000 },
+      ],
+      followRuns: async function* (_cid, signal) {
+        while (!signal.aborted) {
+          const next = runUpdates.shift()
+          if (next) {
+            yield next
+            continue
+          }
+          await new Promise<void>(resolve => {
+            wakeRunStream = resolve
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+        }
+      },
+    }
+
+    const { container } = render(
+      <div style={{ width: 1200, height: 800 }}>
+        <Surface
+          canvasId={canvasId}
+          actions={actions}
+          images={{
+            models: async () => [],
+            run: async () => { throw new Error('unused') },
+            read: async () => { throw new Error('unused') },
+          }}
+          generation={generation}
+          t={t}
+        />
+      </div>,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector(`[data-group-id="${groupId}"]`)).toBeTruthy()
+    })
+
+    // Member A has an independent solo run `solo-1`: group header must stay idle and MUST NOT show a cancel button.
+    expect(container.querySelector(`[data-group-id="${groupId}"] [data-action="cancel-group-run"]`)).toBeNull()
+    expect(container.querySelector(`[data-group-id="${groupId}"]`)?.getAttribute('data-group-status')).toBe('idle')
+
+    // Transition member A to unknown; group run button must be disabled until explicitly confirmed.
+    act(() => {
+      runUpdates.push({ nodeId: nodeA, runId: 'solo-1', status: 'unknown', createdAt: 1000, updatedAt: 1020 })
+      wakeRunStream?.()
+    })
+
+    const confirmBtn = await waitFor(() => {
+      const btn = container.querySelector(`[data-group-id="${groupId}"] [data-action="confirm-group-unknown"]`)
+      expect(btn).toBeInstanceOf(HTMLButtonElement)
+      return btn as HTMLButtonElement
+    })
+    const runBtn = container.querySelector(`[data-group-id="${groupId}"] [data-action="run-group"]`) as HTMLButtonElement
+    expect(runBtn.disabled).toBe(true)
+
+    fireEvent.click(confirmBtn)
+    await waitFor(() => {
+      expect(runBtn.disabled).toBe(false)
+    })
+
+    fireEvent.click(runBtn)
+    await waitFor(() => {
+      expect(runGroupSpy).toHaveBeenCalledWith(canvasId, groupId)
+    })
+    expect(cancelRunSpy).not.toHaveBeenCalled()
+  })
+
+  it('excludes collapsed hidden group members and their edges from Overview', async () => {
+    const groupId = newNodeId()
+    const memberA = newNodeId()
+    const memberB = newNodeId()
+
+    const rawNodes: Card[] = [
+      makeCard(groupId, 'flow_group', 0, 0),
+      makeCard(memberA, 'video_generation', 20, 80, groupId),
+      makeCard(memberB, 'video_generation', 340, 80, groupId),
+    ]
+    for (let i = 0; i < 99; i += 1) {
+      rawNodes.push(makeCard(newNodeId(), 'text', (i % 10) * 320, 400 + Math.floor(i / 10) * 180))
+    }
+    const rawEdges: Edge[] = [
+      { id: 'edge-ab', source: memberA, target: memberB },
+    ]
+
+    const projected = projectGroupedGraph(rawNodes, rawEdges, new Set([groupId]))
+    expect(projected.nodes).toHaveLength(102)
+    expect(projected.nodes.filter(node => node.hidden)).toHaveLength(2)
+    expect(projected.edges[0]?.hidden).toBe(true)
+
+    const fakeCtx: Partial<CanvasRenderingContext2D> = {
+      resetTransform: () => {},
+      clearRect: () => {},
+      setTransform: () => {},
+      stroke: () => {},
+      fillRect: () => {},
+      strokeStyle: '',
+      lineWidth: 1,
+      fillStyle: '',
+    }
+    const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () => fakeCtx as CanvasRenderingContext2D,
+    )
+    const originalPath2D = globalThis.Path2D
+    if (typeof globalThis.Path2D === 'undefined') {
+      class FakePath2D {
+        moveTo(): void {}
+        lineTo(): void {}
+      }
+      Object.defineProperty(globalThis, 'Path2D', { value: FakePath2D, configurable: true, writable: true })
+    }
+
+    try {
+      const { container } = render(
+        <div style={{ width: 800, height: 600 }}>
+          <ReactFlow nodes={[]} edges={[]} defaultViewport={{ x: 0, y: 0, zoom: 0.39 }}>
+            <Overview nodes={projected.nodes} edges={projected.edges} />
+          </ReactFlow>
+        </div>,
+      )
+
+      const canvas = await waitFor(() => {
+        const el = container.querySelector('canvas[aria-hidden]')
+        expect(el).toBeInstanceOf(HTMLCanvasElement)
+        return el as HTMLCanvasElement
+      })
+      // 102 total nodes minus 2 collapsed members = 100 drawn; incident edge between hidden members excluded.
+      expect(canvas.dataset.nodes).toBe('100')
+      expect(canvas.dataset.edges).toBe('0')
+    } finally {
+      getContextSpy.mockRestore()
+      Object.defineProperty(globalThis, 'Path2D', { value: originalPath2D, configurable: true, writable: true })
+    }
   })
 })

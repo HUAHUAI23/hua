@@ -741,16 +741,30 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       nodeId: groupId,
       runId: handle.id,
       status: 'running',
+      groupProgress: {
+        total: 2,
+        succeeded: 0,
+        running: 2,
+        queued: 0,
+        failed: 0,
+        cancelled: 0,
+        unknown: 0,
+      },
     })
     expect(snapshot.find(item => item.nodeId === memberA)?.status).toBe('running')
     expect(snapshot.find(item => item.nodeId === memberB)?.status).toBe('running')
 
     const controller = new AbortController()
     const stream = host.followRuns({ canvasId }, controller.signal)
-    const received: Array<{ nodeId: string; status: string; error?: string }> = []
+    const received: Array<{ nodeId: string; status: string; error?: string; groupProgress?: unknown }> = []
     const reader = (async () => {
       for await (const update of stream) {
-        received.push({ nodeId: update.nodeId, status: update.status, ...(update.error ? { error: update.error } : {}) })
+        received.push({
+          nodeId: update.nodeId,
+          status: update.status,
+          ...(update.error ? { error: update.error } : {}),
+          ...(update.groupProgress ? { groupProgress: update.groupProgress } : {}),
+        })
         if (received.length >= 3) controller.abort()
       }
     })()
@@ -772,7 +786,20 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ctx.emit('hua/canvas/run-state', failedView)
     await reader
 
-    expect(received[0]).toEqual({ nodeId: groupId, status: 'failed', error: 'upstream timeout' })
+    expect(received[0]).toEqual({
+      nodeId: groupId,
+      status: 'failed',
+      error: 'upstream timeout',
+      groupProgress: {
+        total: 2,
+        succeeded: 0,
+        running: 0,
+        queued: 0,
+        failed: 1,
+        cancelled: 1,
+        unknown: 0,
+      },
+    })
     expect(received.find(item => item.nodeId === memberA)?.status).toBe('failed')
     expect(received.find(item => item.nodeId === memberB)?.status).toBe('cancelled')
 

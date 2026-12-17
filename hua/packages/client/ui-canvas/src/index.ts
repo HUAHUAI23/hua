@@ -136,15 +136,53 @@ function projectNodeRunState(state: NodeRunState): CanvasNodeRunStateUpdate {
 
 function projectGroupRunState(view: FlowRunView): CanvasNodeRunStateUpdate | undefined {
   if (!('groupId' in view.target)) return undefined
-  const failedMember = view.status === 'failed'
-    ? view.nodes.find(member => member.status === 'failed')
-    : undefined
+  let succeeded = 0
+  let running = 0
+  let queued = 0
+  let failed = 0
+  let cancelled = 0
+  let unknown = 0
+  for (const member of view.nodes) {
+    switch (member.status) {
+      case 'succeeded':
+        succeeded += 1
+        break
+      case 'running':
+        running += 1
+        break
+      case 'queued':
+        queued += 1
+        break
+      case 'failed':
+        failed += 1
+        break
+      case 'cancelled':
+      case 'skipped':
+        cancelled += 1
+        break
+      case 'unknown':
+        unknown += 1
+        break
+    }
+  }
+  const failedMember = view.nodes.find(
+    member => member.status === 'failed' && (member.errorDetail !== undefined || member.errorCode !== undefined),
+  ) ?? view.nodes.find(member => member.status === 'failed')
   return {
     nodeId: view.target.groupId,
     runId: view.id,
     status: view.status,
     createdAt: view.createdAt,
     updatedAt: view.updatedAt,
+    groupProgress: {
+      total: view.nodes.length,
+      succeeded,
+      running,
+      queued,
+      failed,
+      cancelled,
+      unknown,
+    },
     ...(failedMember?.errorDetail !== undefined ? { error: failedMember.errorDetail } : {}),
     ...(failedMember?.errorCode !== undefined ? { errorCode: failedMember.errorCode } : {}),
   }

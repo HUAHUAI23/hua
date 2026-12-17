@@ -6,6 +6,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import type {
   CanvasFlowActions,
+  CanvasGroupRunProgress,
   GenerationModelOption,
   ModelParamJsonValue,
   ModelParamValidationResult,
@@ -42,6 +43,7 @@ export interface CanvasNodeRuntimeState {
   error?: string
   errorCode?: string
   durationMs?: number
+  groupProgress?: CanvasGroupRunProgress
 }
 
 /** Props passed to a registered canvas node card renderer. */
