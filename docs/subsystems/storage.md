@@ -364,6 +364,59 @@ A media import committed. Listeners can refresh the library entry.
 
 Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
 
+<a id="huamediapurged--emit"></a>
+
+#### `hua/media/purged` — emit
+
+The original was removed and its digest is available for reuse.
+
+```ts cordis-catalog
+/**
+ * The original was removed and its digest is available for reuse.
+ * @mode emit
+ * @param id Purged media object.
+ * @param sha256 Original content digest.
+ */
+'hua/media/purged'(id: MediaObjectId, sha256: string): void
+```
+
+Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
+
+<a id="huamediarestored--emit"></a>
+
+#### `hua/media/restored` — emit
+
+An original left the trash after a restore or verified reimport.
+
+```ts cordis-catalog
+/**
+ * An original left the trash after a restore or verified reimport.
+ * @mode emit
+ * @param id Restored media object.
+ */
+'hua/media/restored'(id: MediaObjectId): void
+```
+
+Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
+
+<a id="huamediatrashed--emit"></a>
+
+#### `hua/media/trashed` — emit
+
+An unreferenced original entered the trash.
+
+```ts cordis-catalog
+/**
+ * An unreferenced original entered the trash.
+ * @mode emit
+ * @param id Trashed media object.
+ * @param deletedAt Tombstone timestamp in milliseconds.
+ */
+'hua/media/trashed'(id: MediaObjectId, deletedAt: number): void
+```
+
+Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
+
 <a id="huataskrecovered--emit"></a>
 
 #### `hua/task/recovered` — emit
