@@ -29,6 +29,14 @@ it('rejects a disabled spend gate and duplicate scope entries', () => {
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
 })
 
+it.each(['@hua/preset-general/spend', '@hua/agent-kit'])('rejects a separate huaSpendPolicy scope on %s at definition time', module => {
+  const plugins: PresetDefinition['plugins'] = generalConfig.plugins
+  const isolated = plugins.map(row => row.name === module
+    ? { ...row, isolate: { ...row.isolate, huaSpendPolicy: true as const } }
+    : row)
+  expect(() => definition({ ...generalConfig, plugins: isolated }, [])).toThrow(`${module} must inherit huaSpendPolicy`)
+})
+
 it.each(['approval', 'storyAssets'] as const)('fails binding when %s is absent', async missing => {
   const { ctx, open } = await host({ missing })
   expect((await ctx.agentPresets.resolve()).broken).toContain(missing)
