@@ -131,15 +131,10 @@ export async function saveMedia(
       controller.enqueue(data)
       controller.close()
     },
-  }), { purpose: 'chat_attachment', mimeHint: input.mediaType })
-  const isVideo = input.mediaType.startsWith('video/')
-  const isAudio = input.mediaType.startsWith('audio/')
-  if (isVideo && object.durationMs !== null && object.durationMs > config.maxVideoDurationMs) {
-    throw new MediaError('HUA_MEDIA_DURATION_LIMIT')
-  }
-  if (isAudio && object.durationMs !== null && object.durationMs > config.maxAudioDurationMs) {
-    throw new MediaError('HUA_MEDIA_DURATION_LIMIT')
-  }
+  }), { purpose: 'chat_attachment', mimeHint: input.mediaType,
+    ...input.mediaType.startsWith('video/') ? { maxDurationMs: config.maxVideoDurationMs } : {},
+    ...input.mediaType.startsWith('audio/') ? { maxDurationMs: config.maxAudioDurationMs } : {},
+  })
   const name = cleanName(input.name)
   ctx.huaDb.transaction(db => ctx.mediaStore.ref(object.id, {
     kind: 'chat_attachment', id: String(object.id), role: 'media',
@@ -152,6 +147,7 @@ export async function saveMedia(
 }
 
 async function readAll(ctx: Context, ref: MediaAttachmentRef, signal?: AbortSignal): Promise<Buffer> {
+  if (ref.bytes === 0) return Buffer.alloc(0)
   const { stream } = await ctx.mediaStore.open(ref.mediaId, undefined, signal)
   const chunks: Uint8Array[] = []
   for await (const chunk of stream) {

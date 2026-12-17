@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Ffmpeg } from '@hua/ffmpeg'
@@ -53,6 +54,23 @@ async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegPro
   const mp3 = tag.startsWith('ID3') || (header[0] === 255 && ((header[1] ?? 0) & 224) === 224)
   const ogg = tag.startsWith('OggS')
   if (hint === 'text/plain' || hint === 'text/markdown') {
+    if (mp4 || webm || wav || mp3 || ogg || tag.startsWith('%PDF-') || tag.startsWith('\x89PNG')
+      || tag.startsWith('\xff\xd8\xff') || tag.startsWith('GIF8') || tag.slice(8, 12) === 'WEBP') {
+      throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+    }
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    try {
+      for await (const chunk of createReadStream(path)) {
+        signal.throwIfAborted()
+        const text = decoder.decode(chunk, { stream: true })
+        if (text.includes('\0')) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+      }
+      if (decoder.decode().includes('\0')) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof MediaError) throw error
+      throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+    }
     return { mime: hint, width: null, height: null, durationMs: null, fps: null, hasAudio: false }
   }
   if (!(mp4 || webm || wav || mp3 || ogg)) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')

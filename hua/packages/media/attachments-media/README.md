@@ -2,7 +2,7 @@
 
 本包提供唯一的 `ctx.attachments` Host provider。图片复用 Harness 的 `ImageAttachmentRef` 与图片规范化流程。视频、音频、纯文本、Markdown 和 PDF 使用 `saveMedia()` 导入 `mediaStore`，返回含稳定 `MediaObjectId` 的 `MediaAttachmentRef`。图片与其他媒体原件由 `chat_attachment` 备份引用保护，使用者不得保存本地路径或自行复制媒体字节。
 
-`saveMedia()` 限制单个原件字节数，并由媒体库探测格式与时长。视频和音频超过各自配置的时长上限时返回 `HUA_MEDIA_DURATION_LIMIT`，不会建立附件引用。支持的原件类型为 MP4/WebM 视频、MP3/WAV/MP4/Ogg 音频、纯文本、Markdown 和 PDF。
+`ctx.mediaAttachments.saveMedia()` 限制单个原件字节数，并由媒体库探测格式与时长。文本在导入时校验 UTF-8 并拒绝 NUL 字节。视频和音频超过各自配置的时长上限时，在发布原件、写入索引和发出导入事件前返回 `HUA_MEDIA_DURATION_LIMIT`。`ctx.mediaAttachments.toModelInput()` 转换媒体引用。支持的原件类型为 MP4/WebM 视频、MP3/WAV/MP4/Ogg 音频、纯文本、Markdown 和 PDF。
 
 `toModelInput()` 按模型声明的输入模态生成有序内容块。图片只在模型声明支持图片时直传。视频在时长范围内按 `videoFrameIntervalMs` 和 `maxVideoFrames` 确定采样点，并以持久化图片块及媒体 ID、时长和帧时间说明组成输入；不支持图片时只返回带媒体引用的元数据。音频始终返回名称、格式、时长和媒体 ID，不发送原始音频。纯文本与 Markdown 按 `maxDocumentTokens` 的固定字符预算截断，并附截断提示。PDF 只返回元数据和媒体引用，本包不解析 PDF。
 

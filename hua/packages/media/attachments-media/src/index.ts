@@ -15,14 +15,16 @@ import { saveMedia, toModelInput, type MediaAttachmentRef, type SaveMediaAttachm
 export { Config }
 export type { MediaAttachmentRef, SaveMediaAttachment }
 
-declare module '@deepseek-ai/dsh-attachment' {
-  interface AttachmentStore {
-    saveMedia(input: SaveMediaAttachment): Promise<MediaAttachmentRef>
-    toModelInput(
-      ref: MediaAttachmentRef | ImageAttachmentRef,
-      inputModalities: readonly ModelModality[] | undefined,
-      signal?: AbortSignal,
-    ): Promise<readonly ContentBlock[]>
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    mediaAttachments: {
+      saveMedia(input: SaveMediaAttachment): Promise<MediaAttachmentRef>
+      toModelInput(
+        ref: MediaAttachmentRef | ImageAttachmentRef,
+        inputModalities: readonly ModelModality[] | undefined,
+        signal?: AbortSignal,
+      ): Promise<readonly ContentBlock[]>
+    }
   }
 }
 
@@ -38,6 +40,7 @@ export class MediaAttachmentStore extends AttachmentStore {
   constructor(ctx: Context, config: Config) {
     super(ctx)
     this.config = config
+    ctx.effect(() => ctx.provide('mediaAttachments', this), 'media attachment operations')
     registerImages(ctx)
     this.admission = imageAdmission(config)
     this.imageLimits = this.admission.limits
@@ -74,7 +77,7 @@ export class MediaAttachmentStore extends AttachmentStore {
    * @param input - source bytes, declared media type, and optional display name.
    * @returns durable media identity and probed metadata.
    */
-  override saveMedia(input: SaveMediaAttachment): Promise<MediaAttachmentRef> {
+  saveMedia(input: SaveMediaAttachment): Promise<MediaAttachmentRef> {
     return saveMedia(this.ctx, input, this.config)
   }
 
@@ -85,7 +88,7 @@ export class MediaAttachmentStore extends AttachmentStore {
    * @param signal - optional cancellation for reads and video derivation.
    * @returns persisted image blocks and bounded text metadata in model input order.
    */
-  override toModelInput(
+  toModelInput(
     ref: MediaAttachmentRef | ImageAttachmentRef,
     inputModalities: readonly ModelModality[] | undefined,
     signal?: AbortSignal,
