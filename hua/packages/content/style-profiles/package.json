@@ -26,7 +26,7 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-brand": "workspace:^",
+    "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/db": "workspace:~",
