@@ -6,10 +6,11 @@ import fcntl
 import os
 import re
 import subprocess
+import sys
 import time
 import traceback
 
-from common import HERE, LOGS, POOLS, STATE, TASKS, gh, read, run, save
+from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save
 from policy import (LABELS, agy_available, decision, label, latest_vote, limits, new_task,
                     next_stage, priority, ready, retry)
 from rebase import behind_main, compare_main, needs_rebase
@@ -28,6 +29,43 @@ def alert(key, text):
         print(dt.datetime.now().strftime("%F %T"), "B0 待办：" + text, file=log)
     with seen.open("a") as f:
         print(key, file=f)
+
+
+def self_update(loaded):
+    """仅更新运行控制器的 P4 管理克隆。保留启动版本，以便 exec 失败后重试。"""
+    repo = HERE.parents[2]
+    if repo != ROOT / "P4" / "hua":
+        return loaded
+
+    def git(*args):
+        return run("git", "-C", repo, *args)
+
+    step = "读取启动版本"
+    target = ""
+    try:
+        loaded = loaded or git("rev-parse", "HEAD")
+        step = "获取 origin/main"
+        git("fetch", "origin", "main")
+        target = git("rev-parse", "origin/main")
+        if loaded == target or not git("log", "-1", "--format=%H", f"{loaded}..{target}", "--",
+                                       "hua/scripts/dispatch/", "hua/scripts/auto-merge.sh",
+                                       "hua/scripts/b0-pending.sh"):
+            return loaded
+        step = "检查管理克隆"
+        if git("branch", "--show-current") != "main":
+            alert("dispatch-branch-" + target, "P4 未检出 main，未自动更新派活脚本")
+            return loaded
+        if git("status", "--porcelain", "--untracked-files=normal"):
+            alert("dispatch-dirty-" + target, "P4 工作树不干净，请处理本地改动后等待派活脚本自动更新")
+            return loaded
+        step = "快进 main"
+        git("merge", "--ff-only", target)
+        step = "重启控制器"
+        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+    except (OSError, subprocess.SubprocessError):
+        traceback.print_exc()
+        alert(f"dispatch-update-{step}-{target}", f"P4 派活脚本自动更新失败（{step}），请检查 dispatch.log")
+    return loaded
 
 
 def merged(number):
@@ -445,7 +483,9 @@ def main():
         if args.only and any(j["number"] != args.only and j["state"] not in ("done", "blocked")
                              for j in jobs()):
             parser.error("已有其他活动任务，不切到单任务模式")
+        loaded = None
         while True:
+            loaded = self_update(loaded)
             for step in (cycle, maintenance):
                 try:
                     step(args.only)
