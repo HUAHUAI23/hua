@@ -141,6 +141,28 @@ export function insertPlanContract(setup: (projectId?: ProjectId) => Fixture | P
     expect(f.origins).toEqual([origin])
   })
 
+  it('resolves forward references and reports added and removed incoming edges even without field edits', async () => {
+    const f = await setup()
+    const insert = (items: object[]) => f.canvas.insertPlan(f.id, review(f, items), origin)
+    const initial = insert([first, second])
+    const videoId = mapped(initial, 'video').nodeId
+    const nextId = mapped(initial, 'next').nodeId
+    const linked = {
+      ...first, inputFingerprint: 'd'.repeat(64),
+      edges: [...first.edges, { kind: 'reference', source: 'next', target: 'video' }],
+    }
+    const separate = { ...second, inputFingerprint: 'e'.repeat(64), edges: [] }
+    const changed = insert([linked, separate])
+    expect(mapped(changed, 'video')).toMatchObject({ nodeId: videoId, action: 'updated' })
+    expect(mapped(changed, 'next')).toMatchObject({ nodeId: nextId, action: 'updated' })
+    const { edges } = f.canvas.read(f.id)
+    expect(edges).toContainEqual(expect.objectContaining({ kind: 'reference', source: nextId, target: videoId }))
+    expect(edges.some(edge => edge.kind === 'continuation')).toBe(false)
+    const replay = insert([linked, separate])
+    expect(replay.seq).toBe(changed.seq)
+    expect(mapped(replay, 'video')).toMatchObject({ action: 'skipped', skipReason: 'unchanged' })
+  })
+
   it('rejects stale review, then preserves layout, edited prompt and selected output across recompiles', async () => {
     const f = await setup()
     const { canvas, id } = f

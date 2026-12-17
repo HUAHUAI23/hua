@@ -83,13 +83,13 @@ function mergeData(draft: PlanNode, previous: Projection | undefined, mediaSlots
   }
 }
 
-function receipt(key: PlanNodeKey, row: Projection, previous: Projection | undefined): PlanNodeReceipt {
+function receipt(key: PlanNodeKey, row: Projection, previous: Projection | undefined, edgesChanged: boolean): PlanNodeReceipt {
   const { id: nodeId, data } = row.node
   if (!previous) return { action: 'created', key, nodeId }
   const edited = 'prompt' in data && data.prompt !== row.projectedPrompt
   const staleOutput = row.output !== undefined && 'prompt' in data
     && (row.output.inputFingerprint !== row.inputFingerprint || row.output.prompt !== data.prompt)
-  if (isDeepStrictEqual(previous.node, row.node)) {
+  if (!edgesChanged && isDeepStrictEqual(previous.node, row.node)) {
     return { action: 'skipped', key, nodeId, staleOutput, skipReason: edited ? 'prompt_edited' : 'unchanged' }
   }
   return { action: 'updated', key, nodeId, staleOutput, ...(edited ? { skipReason: 'prompt_edited' } : {}) }
@@ -112,7 +112,7 @@ function project(graph: PlanGraph, previous: Map<string, Projection>, previousEd
     if (!id) throw new CanvasError('Missing plan node mapping', 'HUA_CANVAS_GRAPH_INVALID')
     return id
   }
-  const { slots, edges } = mapPlanInputs(graph, resolveId, nodes, previousEdges)
+  const { slots, edges, changedTargets } = mapPlanInputs(graph, resolveId, nodes, previousEdges)
   const rows = new Map(previous)
   const items = graph.items.map(item => {
     const { identity, inputFingerprint, group } = item
@@ -139,7 +139,7 @@ function project(graph: PlanGraph, previous: Map<string, Projection>, previousEd
       const row = put(key, id, data, groupId)
       if (projectedPrompt !== undefined) row.projectedPrompt = projectedPrompt
       if (old?.output) row.output = old.output
-      return receipt(draft.key, row, old)
+      return receipt(draft.key, row, old, changedTargets.has(id))
     })
     return { identity, inputFingerprint, ...(groupId && { groupId }), nodes: receipts }
   })

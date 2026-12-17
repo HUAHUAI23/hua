@@ -9,7 +9,7 @@ import { newEdgeId, newSlotItemId, type NodeId } from '@hua/ids'
  * @param resolveId - 通过全图映射查找节点。
  * @param previous - 重投前的节点，按槽名和顺序复用槽位条目。
  * @param previousEdges - 仅替换本次投影节点的入边。
- * @returns 每个目标的媒体槽位和合并后的画布边。
+ * @returns 每个目标的媒体槽位、合并后的画布边和入边发生变化的节点。
  */
 export function mapPlanInputs(
   graph: PlanGraph,
@@ -55,5 +55,9 @@ export function mapPlanInputs(
       }
     }
   }
-  return { edges, slots }
+  // 接续和引用不写媒体槽位，不能仅靠节点字段判断其入边是否变化。
+  const changedTargets = new Set<NodeId>()
+  for (const [key, edge] of previousEdges) if (!edges.has(key)) changedTargets.add(edge.target)
+  for (const [key, edge] of edges) if (!previousEdges.has(key)) changedTargets.add(edge.target)
+  return { edges, slots, changedTargets }
 }
