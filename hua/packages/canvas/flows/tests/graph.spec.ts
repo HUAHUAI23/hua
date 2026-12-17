@@ -41,7 +41,8 @@ it('rejects a cycle even when another component is ready', () => {
 })
 
 it('requires a flow group with at least one executable member', () => {
-  const invalid = expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' })
-  expect(() => planGroup(snapshot, a.id)).toThrow(invalid)
-  expect(() => planGroup({ ...snapshot, nodes: [group, upload] }, groupId)).toThrow(invalid)
+  expect(() => planGroup(snapshot, a.id))
+    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+  expect(() => planGroup({ ...snapshot, nodes: [group, upload] }, groupId))
+    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
 })

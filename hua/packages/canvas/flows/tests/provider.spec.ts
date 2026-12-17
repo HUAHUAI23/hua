@@ -183,11 +183,11 @@ it('streams only the requested canvas in commit order and releases an idle subsc
   expect((await idle).done).toBe(true)
 })
 
-async function setupGroup(members: string, edges: readonly (readonly [string, string])[], groupConcurrency = 2) {
+async function setupGroup(members: readonly string[], edges: readonly (readonly [string, string])[], groupConcurrency = 2) {
   const fixture = await setup({ versions: [] }, 'image', { groupConcurrency })
   const { ctx, canvasId, create, settle } = fixture
   const groupId = newNodeId()
-  const nodes = new Map([...members].map(label => [label, newNodeId()]))
+  const nodes = new Map(members.map(label => [label, newNodeId()]))
   function id(label: string): NodeId {
     const nodeId = nodes.get(label)
     if (!nodeId) throw new Error('Missing graph fixture member')
@@ -227,7 +227,7 @@ async function setupGroup(members: string, edges: readonly (readonly [string, st
 }
 
 it('runs A before B and uses the committed output when B starts', async () => {
-  const { ctx, canvasId, create, id, task, succeed, submitted, runGroup } = await setupGroup('AB', [['A', 'B']])
+  const { ctx, canvasId, create, id, task, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
   const run = runGroup()
   expect(submitted()).toEqual(['A'])
   expect(ctx.flows.nodeState(canvasId, id('B'))).toMatchObject({ runId: run.id, status: 'queued' })
@@ -240,7 +240,7 @@ it('runs A before B and uses the committed output when B starts', async () => {
 })
 
 it('runs the ready branches of a diamond in parallel and waits for both before the join', async () => {
-  const { ctx, succeed, submitted, runGroup } = await setupGroup('ABCD', [['A', 'B'], ['A', 'C'], ['B', 'D'], ['C', 'D']])
+  const { ctx, succeed, submitted, runGroup } = await setupGroup(['A', 'B', 'C', 'D'], [['A', 'B'], ['A', 'C'], ['B', 'D'], ['C', 'D']])
   const run = runGroup()
   expect(submitted()).toEqual(['A'])
   succeed('A')
@@ -254,7 +254,7 @@ it('runs the ready branches of a diamond in parallel and waits for both before t
 })
 
 it('enforces the configured limit even when multiple roots are ready', async () => {
-  const { ctx, succeed, submitted, runGroup } = await setupGroup('ABC', [], 1)
+  const { ctx, succeed, submitted, runGroup } = await setupGroup(['A', 'B', 'C'], [], 1)
   const run = runGroup()
   expect(submitted()).toEqual(['A'])
   succeed('A')
@@ -267,16 +267,17 @@ it('enforces the configured limit even when multiple roots are ready', async () 
 })
 
 it('skips transitive descendants of a failed branch while the other branch continues', async () => {
-  const { ctx, events, id, settle, task, succeed, submitted, runGroup } = await setupGroup('ABCDE',
+  const { ctx, events, id, settle, task, succeed, submitted, runGroup } = await setupGroup(['A', 'B', 'C', 'D', 'E'],
     [['A', 'B'], ['B', 'C'], ['D', 'E']])
   const run = runGroup()
   expect(submitted()).toEqual(['A', 'D'])
   settle(task('A').id, 'failed')
   const failure = events.at(-1)
   expect(failure?.status).toBe('running')
-  expect(failure?.nodes).toEqual(expect.arrayContaining(['B', 'C'].map(label =>
-    expect.objectContaining({ nodeId: id(label), status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' }),
-  )))
+  for (const label of ['B', 'C']) {
+    expect(failure?.nodes.find(node => node.nodeId === id(label)))
+      .toMatchObject({ status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' })
+  }
   succeed('D')
   expect(submitted()).toEqual(['A', 'D', 'E'])
   succeed('E')
@@ -284,7 +285,7 @@ it('skips transitive descendants of a failed branch while the other branch conti
 })
 
 it('rejects a cycle before persisting any run or submitting any member', async () => {
-  const { ctx, canvasId, database, events, id, submitted, runGroup } = await setupGroup('ABC', [['A', 'B']])
+  const { ctx, canvasId, database, events, id, submitted, runGroup } = await setupGroup(['A', 'B', 'C'], [['A', 'B']])
   const snapshot = ctx.canvas.read(canvasId)
   const backEdge = {
     kind: 'media' as const, id: newEdgeId(), source: id('B'), target: id('A'),
@@ -299,7 +300,7 @@ it('rejects a cycle before persisting any run or submitting any member', async (
 })
 
 it('cancels queued members before active tasks can release their successors', async () => {
-  const { ctx, cancel, task, submitted, runGroup } = await setupGroup('ABC', [['A', 'C'], ['B', 'C']])
+  const { ctx, cancel, task, submitted, runGroup } = await setupGroup(['A', 'B', 'C'], [['A', 'C'], ['B', 'C']])
   const run = runGroup()
   await ctx.flows.cancel(run.id)
   expect(cancel.mock.calls).toEqual([[task('A').id], [task('B').id]])
@@ -310,7 +311,7 @@ it('cancels queued members before active tasks can release their successors', as
 })
 
 it('resumes waiting members after reload using the accepted graph despite canvas edits', async () => {
-  const { ctx, canvasId, plugin, succeed, submitted, runGroup } = await setupGroup('AB', [['A', 'B']])
+  const { ctx, canvasId, plugin, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
   const run = runGroup()
   const edge = ctx.canvas.read(canvasId).edges[0]
   if (!edge) throw new Error('Missing fixture edge')
@@ -328,7 +329,7 @@ it('resumes waiting members after reload using the accepted graph despite canvas
 })
 
 it('cancels a task whose ID is still being bound and submits no more group members', async () => {
-  const { ctx, create, cancel, task, submitted, runGroup } = await setupGroup('AB', [])
+  const { ctx, create, cancel, task, submitted, runGroup } = await setupGroup(['A', 'B'], [])
   const submit = create.getMockImplementation()
   if (!submit) throw new Error('Missing fixture submit implementation')
   let cancellation: Promise<void> | undefined
