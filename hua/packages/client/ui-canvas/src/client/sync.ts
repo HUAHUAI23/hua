@@ -23,7 +23,7 @@ export interface Actions {
   changed(id: CanvasId): void
   snapshot(id: CanvasId, vector: string): Promise<RemoteResult<CanvasDelta>>
   follow(id: CanvasId, seq: number, signal: AbortSignal): RemoteStreamHandle<CanvasFrame, CanvasAck>
-  edit(id: CanvasId, edit: CanvasEdit): Promise<RemoteResult<number | { seq: number; nodeId: string }>>
+  edit(id: CanvasId, edit: CanvasEdit | 'undo' | 'redo'): Promise<RemoteResult<void | number | { seq: number; nodeId: string }>>
   onReset(listener: () => void): () => void
   readonly locateConversation?: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>
   readonly openMedia?: (request: MediaViewerOpenRequest) => boolean

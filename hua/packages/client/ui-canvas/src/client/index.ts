@@ -700,7 +700,9 @@ function register(ctx: Context) {
     changed: id => { ctx.emit('hua/canvas/changed', id) },
     snapshot: (canvasId, vector) => ctx.remote.canvas.snapshot({ canvasId }, vector),
     follow: (canvasId, seq, signal) => ctx.remote.canvas.follow({ canvasId }, seq, signal),
-    edit: (canvasId, edit) => ctx.remote.canvas.edit({ canvasId }, edit),
+    edit: (canvasId, edit) => typeof edit === 'string'
+      ? ctx.remote.canvas[edit]({ canvasId })
+      : ctx.remote.canvas.edit({ canvasId }, edit),
     onReset: listener => {
       reset.add(listener)
       return () => { reset.delete(listener) }

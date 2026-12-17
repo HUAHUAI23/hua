@@ -326,3 +326,22 @@ it('opens the image menu, restores focus on Escape and submits a canvas edit fro
   expect(edit).toHaveBeenCalledTimes(2)
   expect(run).not.toHaveBeenCalled()
 })
+
+it('routes history shortcuts only from the focused canvas, preserving native text editing', async () => {
+  stubFlowViewport()
+  const canvasId = newCanvasId()
+  const actions = createStaticActions(Y.encodeStateAsUpdate(new Y.Doc()))
+  const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
+  await vi.waitFor(() => { expect(screen.getByRole('button', { name: 'newNode' }).hasAttribute('disabled')).toBe(false) })
+  const surface = view.container.querySelector('[data-canvas-surface]')!
+  const undo = { key: 'z', ctrlKey: true }
+  expect(fireEvent.keyDown(screen.getByRole('textbox'), undo)).toBe(true)
+  expect(fireEvent.keyDown(document.body, undo)).toBe(true)
+  expect(fireEvent.keyDown(surface, { ...undo, altKey: true })).toBe(true)
+  expect(fireEvent.keyDown(surface, { ...undo, isComposing: true })).toBe(true)
+  expect(actions.edit).not.toHaveBeenCalled()
+  await act(async () => { expect(fireEvent.keyDown(surface, undo)).toBe(false) })
+  await act(async () => { expect(fireEvent.keyDown(surface, { key: 'Z', metaKey: true, shiftKey: true })).toBe(false) })
+  expect(actions.edit).toHaveBeenNthCalledWith(1, canvasId, 'undo')
+  expect(actions.edit).toHaveBeenNthCalledWith(2, canvasId, 'redo')
+})
