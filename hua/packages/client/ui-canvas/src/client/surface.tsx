@@ -421,20 +421,30 @@ export function Surface({
             throw new Error('HUA_FLOW_STATE_SYNC_FAILED')
           }
         }
+        const checkSubmitGate = (): CanvasFlowRunHandle | undefined => {
+          if (activeCanvasRef.current !== canvasId) {
+            throw new Error('HUA_CANVAS_UNMOUNTED')
+          }
+          assertRunStateReady()
+          const latestRemote = runtimeStore.getRemote(nodeId)
+          if (isBusyRuntimeState(latestRemote)) {
+            if (latestRemote?.runId) {
+              return {
+                id: latestRemote.runId,
+                ...(latestRemote.createdAt !== undefined ? { createdAt: latestRemote.createdAt } : {}),
+              }
+            }
+            throw new Error('HUA_FLOW_ALREADY_RUNNING')
+          }
+          if (latestRemote?.status === 'unknown' && !latestRemote.unknownConfirmed) {
+            throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+          }
+          return undefined
+        }
         assertRunStateReady()
         await pendingEdits.flush(nodeId)
-        if (activeCanvasRef.current !== canvasId) {
-          throw new Error('HUA_CANVAS_UNMOUNTED')
-        }
-        assertRunStateReady()
-        const latestRemote = runtimeStore.getRemote(nodeId)
-        if (isBusyRuntimeState(latestRemote)) {
-          if (latestRemote?.runId) return { id: latestRemote.runId }
-          throw new Error('HUA_FLOW_ALREADY_RUNNING')
-        }
-        if (latestRemote?.status === 'unknown' && !latestRemote.unknownConfirmed) {
-          throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
-        }
+        const preValidationHandle = checkSubmitGate()
+        if (preValidationHandle) return preValidationHandle
         const latestNode = mirror ? pendingEdits.mergeNode(mirror.getNode(nodeId)) : undefined
         if (
           generation.validateParams
@@ -447,6 +457,8 @@ export function Surface({
             throw Object.assign(new Error('HUA_GEN_INVALID_CONFIG'), { code: 'HUA_GEN_INVALID_CONFIG' })
           }
         }
+        const postValidationHandle = checkSubmitGate()
+        if (postValidationHandle) return postValidationHandle
         return generation.runNode(canvasId, nodeId)
       },
       cancel: runId => generation.cancelRun(runId),

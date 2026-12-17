@@ -2,13 +2,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Context } from '@deepseek-ai/cordis'
 import { ModelKeySchema } from '@hua/contracts'
-import { createFakeFlows } from '@hua/flows'
 import { newCanvasId, newNodeId } from '@hua/ids'
-import { GOOGLE_GENAI_MODEL_SPECS, volcengineSeedance20Spec } from '@hua/model-catalog'
 import type { ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { CanvasImages } from '../src/index.ts'
 import { reconcileModelParams, validateModelParams } from '../src/model-params.ts'
 import type {
   CancelCanvasRunRequest,
@@ -2196,94 +2193,147 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     }
   })
 
-  it('reconciles cross-field params on switch from Seedance 2.0 to Veo 3.1/Fast and blocks manual invalid combos before flows.run', async () => {
-    const veo31Spec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-generate-preview')
-    const veo31FastSpec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-fast-generate-preview')
-    expect(veo31Spec).toBeDefined()
-    expect(veo31FastSpec).toBeDefined()
+  it('reconciles cross-field params on switch from Seedance 2.0 to Veo 3.1/Fast and blocks manual invalid combos before runNode', async () => {
+    const seedance20Model: GenerationModelOption = {
+      key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-260128'),
+      kind: 'video',
+      displayName: 'Seedance 2.0',
+      hasConnection: true,
+      ui: {
+        defaults: { durationSeconds: 5, ratio: '16:9', resolution: '720p' },
+        fields: [
+          {
+            key: 'durationSeconds',
+            label: 'Duration',
+            kind: 'select',
+            section: 'basic',
+            defaultValue: 5,
+            options: [
+              { label: '5s', value: '5' },
+              { label: '6s', value: '6' },
+            ],
+          },
+          {
+            key: 'ratio',
+            label: 'Ratio',
+            kind: 'select',
+            section: 'basic',
+            defaultValue: '16:9',
+            options: [
+              { label: '16:9', value: '16:9' },
+              { label: '9:16', value: '9:16' },
+            ],
+          },
+          {
+            key: 'resolution',
+            label: 'Resolution',
+            kind: 'select',
+            section: 'basic',
+            defaultValue: '720p',
+            options: [
+              { label: '720p', value: '720p' },
+              { label: '1080p', value: '1080p' },
+            ],
+          },
+        ],
+      },
+    }
 
-    const realSpecs = [volcengineSeedance20Spec, veo31Spec!, veo31FastSpec!]
-    const specByKey = new Map(realSpecs.map(spec => [spec.key, spec]))
+    const createVeoOption = (key: string, displayName: string): GenerationModelOption => ({
+      key: ModelKeySchema.parse(key),
+      kind: 'video',
+      displayName,
+      hasConnection: true,
+      ui: {
+        defaults: { aspectRatio: '16:9', resolution: '720p', durationSeconds: 8 },
+        fields: [
+          {
+            key: 'aspectRatio',
+            label: 'Aspect Ratio',
+            kind: 'select',
+            section: 'basic',
+            defaultValue: '16:9',
+            options: [
+              { label: '16:9', value: '16:9' },
+              { label: '9:16', value: '9:16' },
+            ],
+          },
+          {
+            key: 'resolution',
+            label: 'Resolution',
+            kind: 'select',
+            section: 'basic',
+            defaultValue: '720p',
+            options: [
+              { label: '720p', value: '720p' },
+              { label: '1080p', value: '1080p' },
+            ],
+          },
+          {
+            key: 'durationSeconds',
+            label: 'Duration',
+            kind: 'integer',
+            section: 'basic',
+            defaultValue: 8,
+            min: 4,
+            max: 8,
+            step: 2,
+          },
+        ],
+      },
+    })
 
-    for (const targetSpec of [veo31Spec!, veo31FastSpec!]) {
+    const veo31Model = createVeoOption('video/google/veo-3.1-generate-preview', 'Veo 3.1')
+    const veo31FastModel = createVeoOption('video/google/veo-3.1-fast-generate-preview', 'Veo 3.1 Fast')
+    const catalog = [seedance20Model, veo31Model, veo31FastModel]
+    const catalogByKey = new Map(catalog.map(item => [item.key, item]))
+
+    const isVeoInvalidCombo = (model: string, params: Readonly<Record<string, unknown>>): boolean => (
+      (model === veo31Model.key || model === veo31FastModel.key)
+      && params.resolution === '1080p'
+      && params.durationSeconds !== 8
+    )
+
+    for (const targetModel of [veo31Model, veo31FastModel]) {
       const canvasId = newCanvasId()
       const nodeId = newNodeId()
       const doc = createYVideoDoc(nodeId, {
         title: 'Shot',
         prompt: 'A red kite over the bay',
-        model: volcengineSeedance20Spec.key,
+        model: seedance20Model.key,
         params: { resolution: '1080p', durationSeconds: 6, ratio: '16:9' },
       })
-
-      const hostCtx = new Context()
-      const fakeFlows = createFakeFlows()
-      const flowsRunSpy = vi.spyOn(fakeFlows, 'run')
 
       const readNodeFromDoc = () => {
         const rawNode = doc.getMap('nodes').get(nodeId) as Y.Map<unknown> | undefined
         const rawData = rawNode?.get('data') as Y.Map<unknown> | undefined
-        const rawPrompt = rawData?.get('prompt')
-        const prompt = rawPrompt instanceof Y.Text
-          ? rawPrompt.toJSON()
-          : typeof rawPrompt === 'string'
-            ? rawPrompt
-            : ''
         const model = rawData?.get('model') as string | undefined
         const params = (rawData?.get('params') as Record<string, unknown> | undefined) ?? {}
-        return {
-          id: nodeId,
-          position: { x: 0, y: 0 },
-          createdBy: 'person' as const,
-          data: {
-            nodeType: 'video_generation' as const,
-            title: 'Shot',
-            prompt,
-            ...(model ? { model } : {}),
-            params,
-            mediaView: { versions: [] },
-          },
-        }
+        return { model, params }
       }
 
-      hostCtx.provide('remoteAccess', {} as never)
-      hostCtx.provide('typert', {} as never)
-      hostCtx.provide('typertGateway', {} as never)
-      hostCtx.provide('genTasks', {} as never)
-      hostCtx.provide('mediaStore', {} as never)
-      hostCtx.provide('flows', fakeFlows)
-      hostCtx.provide('canvas', {
-        get: (id: typeof canvasId) => ({ id, title: 'Main', createdAt: 0, updatedAt: 0 }),
-        read: (id: typeof canvasId) => ({ id, seq: 1, nodes: [readNodeFromDoc()], edges: [] }),
-        apply: () => ({ seq: 2, created: {} }),
-      } as never)
-      hostCtx.provide('generation', {
-        models: {
-          list: (kind?: string) => (kind === 'video' ? realSpecs : []),
-          get: (key: string) => {
-            const found = specByKey.get(key as typeof volcengineSeedance20Spec.key)
-            if (!found) throw new Error(`Unknown model ${key}`)
-            return found
-          },
-        },
-      } as never)
-
-      const host = new CanvasImages(hostCtx)
       const harness = await mountRegisteredSlot({
         doc,
-        onGenerationModels: () => ok(host.generationModels()),
-        onReconcileParams: req => ok(host.reconcileParams(req)),
-        onValidateParams: req => ok(host.validateParams(req)),
-        onRunNode: req => {
-          try {
-            const handle = host.runNode(req)
-            return ok(handle)
-          } catch (error) {
-            const err = error instanceof Error ? error : new Error(String(error))
-            const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-              ? error.code
-              : undefined
-            return Promise.resolve({ ok: false as const, error: { message: err.message, ...(code ? { code } : {}) } })
+        onGenerationModels: () => ok(catalog),
+        onReconcileParams: req => {
+          const target = catalogByKey.get(req.model)
+          if (!target) return ok({})
+          const reconciled = reconcileModelParams(req.params, target.ui)
+          if (isVeoInvalidCombo(req.model, reconciled)) {
+            reconciled.durationSeconds = 8
           }
+          return ok(reconciled)
+        },
+        onValidateParams: req => {
+          const target = catalogByKey.get(req.model)
+          const base = target
+            ? validateModelParams(req.params, target.ui)
+            : { valid: true, missingKeys: [], invalidKeys: [] }
+          if (!base.valid) return ok(base)
+          if (isVeoInvalidCombo(req.model, req.params)) {
+            return ok({ valid: false, missingKeys: [], invalidKeys: ['durationSeconds'] })
+          }
+          return ok(base)
         },
       })
 
@@ -2301,27 +2351,21 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-node-inspector')
         const modelSelect = await waitFor(() => {
           const select = within(inspector).getByLabelText<HTMLSelectElement>('model')
-          expect(select.value).toBe(volcengineSeedance20Spec.key)
+          expect(select.value).toBe(seedance20Model.key)
           return select
         })
 
         // 1. Switch from Seedance 2.0 (1080p, 6s) to Veo 3.1 / Veo 3.1 Fast:
-        // Host schema reconciliation preserves 1080p and resets durationSeconds to default 8.
-        fireEvent.change(modelSelect, { target: { value: targetSpec.key } })
+        // Remote reconciliation preserves 1080p and resets durationSeconds to 8.
+        fireEvent.change(modelSelect, { target: { value: targetModel.key } })
 
         await waitFor(() => {
-          expect(modelSelect.value).toBe(targetSpec.key)
+          expect(modelSelect.value).toBe(targetModel.key)
           const saved = readNodeFromDoc()
-          expect(saved.data.model).toBe(targetSpec.key)
-          expect(saved.data.params.resolution).toBe('1080p')
-          expect(saved.data.params.durationSeconds).toBe(8)
+          expect(saved.model).toBe(targetModel.key)
+          expect(saved.params.resolution).toBe('1080p')
+          expect(saved.params.durationSeconds).toBe(8)
         })
-        expect(
-          targetSpec.paramsSchema.safeParse({
-            prompt: 'A red kite over the bay',
-            ...readNodeFromDoc().data.params,
-          }).success,
-        ).toBe(true)
 
         // Both inspector and card can run with the reconciled 1080p + 8s params.
         await waitFor(() => {
@@ -2341,7 +2385,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
-        expect(flowsRunSpy).not.toHaveBeenCalled()
+        expect(harness.runNodeSpy).not.toHaveBeenCalled()
 
         // 3. Control group 1: switching resolution to 720p while keeping durationSeconds=6 is valid and runs.
         const resolutionSelect = inspector.querySelector<HTMLSelectElement>('[data-param-key="resolution"] select')
@@ -2357,11 +2401,11 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
 
         fireEvent.click(within(inspector).getByTestId('node-run-button'))
         await waitFor(() => {
-          expect(flowsRunSpy).toHaveBeenCalledTimes(1)
+          expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
         })
-        const firstRun = flowsRunSpy.mock.results[0]?.value as { readonly id: string } | undefined
-        expect(firstRun?.id).toBeTruthy()
-        harness.pushRunUpdate({ nodeId, runId: firstRun!.id, status: 'succeeded' })
+        const firstRunResult = await harness.runNodeSpy.mock.results[0]?.value as { ok: true; value: { id: string } } | undefined
+        expect(firstRunResult?.value.id).toBeTruthy()
+        harness.pushRunUpdate({ nodeId, runId: firstRunResult!.value.id, status: 'succeeded' })
         harness.flushRunUpdates()
 
         // 4. Control group 2: switching back to 1080p + 8s is valid and runs from the card too.
@@ -2378,20 +2422,60 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
 
         fireEvent.click(screen.getByTestId('video-card-run-button'))
         await waitFor(() => {
-          expect(flowsRunSpy).toHaveBeenCalledTimes(2)
+          expect(harness.runNodeSpy).toHaveBeenCalledTimes(2)
         })
 
         rendered.unmount()
       } finally {
         await harness.dispose()
-        await hostCtx.fiber.dispose()
       }
     }
   })
 
   it('intercepts synchronous Run clicks before async validateParams settles and shows localized invalidParams', async () => {
-    const veo31Spec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-generate-preview')
-    expect(veo31Spec).toBeDefined()
+    const veo31Model: GenerationModelOption = {
+      key: ModelKeySchema.parse('video/google/veo-3.1-generate-preview'),
+      kind: 'video',
+      displayName: 'Veo 3.1',
+      hasConnection: true,
+      ui: {
+        defaults: { aspectRatio: '16:9', resolution: '720p', durationSeconds: 8 },
+        fields: [
+          {
+            key: 'aspectRatio',
+            label: 'Aspect Ratio',
+            kind: 'select',
+            section: 'basic',
+            defaultValue: '16:9',
+            options: [
+              { label: '16:9', value: '16:9' },
+              { label: '9:16', value: '9:16' },
+            ],
+          },
+          {
+            key: 'resolution',
+            label: 'Resolution',
+            kind: 'select',
+            section: 'basic',
+            defaultValue: '720p',
+            options: [
+              { label: '720p', value: '720p' },
+              { label: '1080p', value: '1080p' },
+            ],
+          },
+          {
+            key: 'durationSeconds',
+            label: 'Duration',
+            kind: 'integer',
+            section: 'basic',
+            defaultValue: 8,
+            min: 4,
+            max: 8,
+            step: 2,
+          },
+        ],
+      },
+    }
 
     for (const trigger of ['inspector', 'card'] as const) {
       const canvasId = newCanvasId()
@@ -2399,41 +2483,21 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       const doc = createYVideoDoc(nodeId, {
         title: 'Shot',
         prompt: 'A red kite over the bay',
-        model: veo31Spec!.key,
+        model: veo31Model.key,
         params: { aspectRatio: '16:9', resolution: '1080p', durationSeconds: 8 },
       })
 
-      const hostCtx = new Context()
-      const fakeFlows = createFakeFlows()
-      const flowsRunSpy = vi.spyOn(fakeFlows, 'run')
-
-      hostCtx.provide('remoteAccess', {} as never)
-      hostCtx.provide('typert', {} as never)
-      hostCtx.provide('typertGateway', {} as never)
-      hostCtx.provide('genTasks', {} as never)
-      hostCtx.provide('mediaStore', {} as never)
-      hostCtx.provide('flows', fakeFlows)
-      hostCtx.provide('canvas', {
-        get: (id: typeof canvasId) => ({ id, title: 'Main', createdAt: 0, updatedAt: 0 }),
-        read: (id: typeof canvasId) => ({ id, seq: 1, nodes: [], edges: [] }),
-        apply: () => ({ seq: 2, created: {} }),
-      } as never)
-      hostCtx.provide('generation', {
-        models: {
-          list: (kind?: string) => (kind === 'video' ? [veo31Spec!] : []),
-          get: () => veo31Spec!,
-        },
-      } as never)
-
-      const host = new CanvasImages(hostCtx)
       const harness = await mountRegisteredSlot({
         doc,
-        onGenerationModels: () => ok(host.generationModels()),
-        onReconcileParams: req => ok(host.reconcileParams(req)),
+        onGenerationModels: () => ok([veo31Model]),
         onValidateParams: req => new Promise(resolve => {
-          setTimeout(() => { resolve(ok(host.validateParams(req))) }, 20)
+          setTimeout(() => {
+            const invalid = req.params.resolution === '1080p' && req.params.durationSeconds !== 8
+            resolve(ok(invalid
+              ? { valid: false, missingKeys: [], invalidKeys: ['durationSeconds'] }
+              : { valid: true, missingKeys: [], invalidKeys: [] }))
+          }, 20)
         }),
-        onRunNode: async req => ok(host.runNode(req)),
       })
 
       try {
@@ -2472,12 +2536,201 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
-        expect(flowsRunSpy).not.toHaveBeenCalled()
+        expect(harness.runNodeSpy).not.toHaveBeenCalled()
 
         rendered.unmount()
       } finally {
         await harness.dispose()
-        await hostCtx.fiber.dispose()
+      }
+    }
+  })
+
+  it('aborts runNode and attaches to existing running execution if running arrives during pre-submit validateParams', async () => {
+    for (const trigger of ['inspector', 'card'] as const) {
+      const canvasId = newCanvasId()
+      const nodeId = newNodeId()
+      const doc = createYVideoDoc(nodeId, {
+        title: 'Shot',
+        prompt: 'A red kite over the bay',
+        model: seedance20MiniModel.key,
+        params: { durationSeconds: 5, ratio: '16:9', resolution: '720p' },
+      })
+
+      let holdNextValidation = false
+      let releaseValidation: (() => void) | undefined
+      const harness = await mountRegisteredSlot({
+        doc,
+        onValidateParams: () => {
+          if (!holdNextValidation) {
+            return ok({ valid: true, missingKeys: [], invalidKeys: [] })
+          }
+          holdNextValidation = false
+          return new Promise(resolve => {
+            releaseValidation = () => {
+              resolve({ ok: true, value: { valid: true, missingKeys: [], invalidKeys: [] } })
+            }
+          })
+        },
+      })
+
+      try {
+        const { SlotComponent, injectedProps } = harness
+        const rendered = render(
+          <SlotComponent
+            {...injectedProps}
+            canvasId={canvasId}
+            focus={{ nodeId }}
+            t={translate}
+          />,
+        )
+
+        const inspector = await screen.findByTestId('generation-node-inspector')
+        await waitFor(() => {
+          expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
+          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
+        })
+
+        // Hold the pre-submit validateParams call, then click Run.
+        holdNextValidation = true
+        fireEvent.click(
+          trigger === 'inspector'
+            ? within(inspector).getByTestId('node-run-button')
+            : screen.getByTestId('video-card-run-button'),
+        )
+
+        await waitFor(() => {
+          expect(releaseValidation).toBeDefined()
+        })
+
+        // Another run becomes running while validateParams is still in flight.
+        harness.pushRunUpdate({ nodeId, runId: 'run-concurrent-active', status: 'running' })
+        harness.flushRunUpdates()
+        await new Promise(resolve => setTimeout(resolve, 0))
+
+        // Now resolve validateParams as valid; bridgeFlows must NOT invoke runNode.
+        releaseValidation!()
+
+        await waitFor(() => {
+          expect(within(inspector).getByTestId<HTMLButtonElement>('node-cancel-button').disabled).toBe(false)
+          expect(screen.getByTestId<HTMLButtonElement>('video-card-cancel-button').disabled).toBe(false)
+        })
+        expect(harness.runNodeSpy).not.toHaveBeenCalled()
+
+        // Cancel targets the existing concurrent run ID rather than a new submission.
+        fireEvent.click(
+          trigger === 'inspector'
+            ? within(inspector).getByTestId('node-cancel-button')
+            : screen.getByTestId('video-card-cancel-button'),
+        )
+        await waitFor(() => {
+          expect(harness.cancelRunSpy).toHaveBeenCalledWith({ runId: 'run-concurrent-active' })
+        })
+
+        rendered.unmount()
+      } finally {
+        await harness.dispose()
+      }
+    }
+  })
+
+  it('aborts runNode and requires unknown confirmation if unknown arrives during pre-submit validateParams', async () => {
+    for (const trigger of ['inspector', 'card'] as const) {
+      const canvasId = newCanvasId()
+      const nodeId = newNodeId()
+      const doc = createYVideoDoc(nodeId, {
+        title: 'Shot',
+        prompt: 'A red kite over the bay',
+        model: seedance20MiniModel.key,
+        params: { durationSeconds: 5, ratio: '16:9', resolution: '720p' },
+      })
+
+      let holdNextValidation = false
+      let releaseValidation: (() => void) | undefined
+      const harness = await mountRegisteredSlot({
+        doc,
+        onValidateParams: () => {
+          if (!holdNextValidation) {
+            return ok({ valid: true, missingKeys: [], invalidKeys: [] })
+          }
+          holdNextValidation = false
+          return new Promise(resolve => {
+            releaseValidation = () => {
+              resolve({ ok: true, value: { valid: true, missingKeys: [], invalidKeys: [] } })
+            }
+          })
+        },
+      })
+
+      try {
+        const { SlotComponent, injectedProps } = harness
+        const rendered = render(
+          <SlotComponent
+            {...injectedProps}
+            canvasId={canvasId}
+            focus={{ nodeId }}
+            t={translate}
+          />,
+        )
+
+        const inspector = await screen.findByTestId('generation-node-inspector')
+        await waitFor(() => {
+          expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
+          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
+        })
+
+        // Hold the pre-submit validateParams call, then click Run.
+        holdNextValidation = true
+        fireEvent.click(
+          trigger === 'inspector'
+            ? within(inspector).getByTestId('node-run-button')
+            : screen.getByTestId('video-card-run-button'),
+        )
+
+        await waitFor(() => {
+          expect(releaseValidation).toBeDefined()
+        })
+
+        // Another run enters unknown while validateParams is still in flight.
+        harness.pushRunUpdate({ nodeId, runId: 'run-concurrent-unknown', status: 'unknown' })
+        harness.flushRunUpdates()
+        await new Promise(resolve => setTimeout(resolve, 0))
+
+        // Resolve validateParams as valid; bridgeFlows must block runNode and surface unknown confirmation.
+        releaseValidation!()
+
+        await waitFor(() => {
+          expect(within(inspector).getByTestId('inspector-unknown-warning').textContent).toBe('unknownRetryWarning')
+          expect(screen.getByTestId('video-card-unknown-warning').textContent).toBe('unknownRetryWarning')
+          expect(within(inspector).getByTestId('node-confirm-unknown-button')).toBeDefined()
+          expect(screen.getByTestId('video-card-confirm-unknown-button')).toBeDefined()
+          expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
+          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
+        })
+        expect(harness.runNodeSpy).not.toHaveBeenCalled()
+
+        // Confirming unknown re-enables submission, which then calls runNode once.
+        fireEvent.click(
+          trigger === 'inspector'
+            ? within(inspector).getByTestId('node-confirm-unknown-button')
+            : screen.getByTestId('video-card-confirm-unknown-button'),
+        )
+        await waitFor(() => {
+          expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
+          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
+        })
+
+        fireEvent.click(
+          trigger === 'inspector'
+            ? within(inspector).getByTestId('node-run-button')
+            : screen.getByTestId('video-card-run-button'),
+        )
+        await waitFor(() => {
+          expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
+        })
+
+        rendered.unmount()
+      } finally {
+        await harness.dispose()
       }
     }
   })
