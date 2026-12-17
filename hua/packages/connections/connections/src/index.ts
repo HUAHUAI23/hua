@@ -325,9 +325,8 @@ export class ConnectionSelector {
       .map(cloneConnection)
   }
 
-  /** Clear all connections on disposal. */
+  /** Clear registered connections from memory without deleting saved records. */
   clear(): void {
-    for (const id of this.#connections.keys()) this.#update?.(id)
     this.#connections.clear()
     this.#rotations.clear()
   }
@@ -537,7 +536,12 @@ export function apply(ctx: Context, config?: Config): void {
   }
   ctx.effect(() => {
     ctx.provide('connections', service)
-    return () => { selector.clear(); sourceSelection.clear() }
+    return () => {
+      for (const probe of probes.values()) probe.abort()
+      probes.clear()
+      selector.clear()
+      sourceSelection.clear()
+    }
   }, 'hua-connections.lifecycle')
   new ConnectionsRemoteController(ctx)
 }

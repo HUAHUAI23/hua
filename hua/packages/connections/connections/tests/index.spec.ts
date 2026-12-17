@@ -232,6 +232,24 @@ describe('connection health', () => {
     expect(selector.select(request)).toMatchObject({ health: 'half_open' })
   })
 
+  it('keeps saved connections when the plugin is disposed and reloaded', async () => {
+    const database = openTestDatabase()
+    onTestFinished(() => { database.cleanup() })
+    const first = new Context()
+    first.provide('huaDb', database.database)
+    await first.plugin(connections)
+    first.connections.upsert(connection('010', 'byok', { secretRef: 'HUA_CONNECTION_SAVED' }))
+    await first.fiber.dispose()
+
+    expect(database.database.read(db => db.get('SELECT COUNT(*) AS count FROM hua_connections'))).toEqual({ count: 1 })
+
+    const second = new Context()
+    second.provide('huaDb', database.database)
+    onTestFinished(async () => { await second.fiber.dispose() })
+    await second.plugin(connections)
+    expect(second.connections.list().map(record => record.id)).toEqual([id('010')])
+  })
+
   it('shares the circuit across models and gives a due probe priority over healthy peers', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
     onTestFinished(() => { clock.mockRestore() })
