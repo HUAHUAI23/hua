@@ -1,22 +1,64 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ReactFlow, type NodeProps } from '@xyflow/react'
 import { isSettledGenTaskStatus, ModelKeySchema, type NodeData } from '@hua/contracts'
-import { newGenTaskId, type CanvasId, type NodeId } from '@hua/ids'
+import { newGenTaskId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { MediaViewerItem, MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { PreviewHost, type Images, type NodeActions, type PreviewNode } from './preview-host.ts'
 import css from './surface.module.css'
 
 type T = PropsLocale<'huaFlow'>['t']
 
-function thumbnail(data: NodeData, actions: NodeActions) {
-  if (data.nodeType === 'local_upload' && data.media) return actions.url(data.media.mediaObjectId)
-  if (data.nodeType !== 'image_generation') return
-  const { selected, versions } = data.mediaView
-  const id = selected ? versions.find(v => v.taskId === selected.taskId)?.mediaIds[selected.index] : versions.at(-1)?.mediaIds[0]
-  return id && actions.url(id)
+interface PreviewMedia {
+  readonly mediaId: MediaObjectId
+  readonly thumbUrl: string
+  readonly fullUrl: string
+  readonly title: string
+  readonly mime?: string
 }
 
-function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActions; t: T }) {
+function previewMedia(data: NodeData, actions: NodeActions): PreviewMedia | undefined {
+  if (data.nodeType === 'local_upload' && data.media) {
+    const mediaId = data.media.mediaObjectId
+    const thumbUrl = actions.url(mediaId, 'thumb')
+    const fullUrl = actions.url(mediaId, 'original')
+    if (!thumbUrl || !fullUrl) return undefined
+    return { mediaId, thumbUrl, fullUrl, title: data.title, mime: data.media.mimeType }
+  }
+  if (data.nodeType !== 'image_generation') return undefined
+  const { selected, versions } = data.mediaView
+  const mediaId = selected
+    ? versions.find(v => v.taskId === selected.taskId)?.mediaIds[selected.index]
+    : versions.at(-1)?.mediaIds[0]
+  if (!mediaId) return undefined
+  const thumbUrl = actions.url(mediaId, 'thumb')
+  const fullUrl = actions.url(mediaId, 'original')
+  if (!thumbUrl || !fullUrl) return undefined
+  return { mediaId, thumbUrl, fullUrl, title: data.title }
+}
+
+function toViewerItem(media: PreviewMedia): MediaViewerItem {
+  const isLocal = !media.fullUrl.startsWith('/hua/media/')
+  return {
+    mediaId: media.mediaId,
+    ...(isLocal ? { src: media.fullUrl, thumbSrc: media.thumbUrl } : {}),
+    kind: 'image',
+    title: media.title,
+    ...(media.mime ? { mime: media.mime } : {}),
+  }
+}
+
+function Inspector({
+  node,
+  actions,
+  t,
+  onOpenMedia,
+}: {
+  node: PreviewNode
+  actions: NodeActions
+  t: T
+  onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
+}) {
   const { value, status, progress } = node.data
   const abort = useRef<AbortController | null>(null)
   const [invalid, setInvalid] = useState(false)
@@ -67,20 +109,25 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
     }
   }
   const save = (next: NodeData) => { actions.save(node.id, next) }
-  const url = thumbnail(value, actions)
+  const media = previewMedia(value, actions)
   const busy = status !== undefined && !isSettledGenTaskStatus(status)
   const image = value.nodeType === 'image_generation' ? value : null
   const spec = actions.models.find(model => model.key === image?.model)
+  const openViewer = () => {
+    if (!media) return
+    if (onOpenMedia?.({ items: [toViewerItem(media)], index: 0, source: 'canvas' })) return
+    setView(true)
+  }
   return <aside className={css.inspector}>
     <strong>{value.title}</strong>
-    {url && <button ref={opener} aria-haspopup="dialog" onClick={() => { setView(true) }}><img src={url} alt={value.title} /></button>}
-    {view && url && <dialog ref={viewer} className={css.viewer} aria-modal="true" aria-label={value.title}
+    {media && <button ref={opener} type="button" aria-haspopup="dialog" onClick={openViewer}><img src={media.thumbUrl} alt={value.title} /></button>}
+    {view && media && <dialog ref={viewer} className={css.viewer} aria-modal="true" aria-label={value.title}
       onCancel={event => { event.preventDefault(); setView(false) }} onKeyDown={handleViewerKeyDown}
       onClick={event => { if (event.target === event.currentTarget) setView(false) }}>
       <button ref={viewerClose} className={css.viewerClose} type="button" aria-label={t('close')} onClick={() => { setView(false) }}>
         {t('close')}
       </button>
-      <img src={url} alt={value.title} />
+      <img src={media.fullUrl} alt={value.title} />
     </dialog>}
     {value.nodeType === 'text' && <label>{t('body')}<textarea value={value.text} onChange={e => { save({ ...value, text: e.target.value }) }} /></label>}
     {image && status && <p role={status === 'failed' ? 'alert' : 'status'}>{status === 'failed' ? t('taskError') : t(status)}</p>}
@@ -127,7 +174,19 @@ function Inspector({ node, actions, t }: { node: PreviewNode; actions: NodeActio
 }
 
 /** Keep the preview drafts stable while the locale changes. */
-export function Preview({ canvasId, images, close, t }: { images: Images; canvasId: CanvasId; close: () => void; t: T }) {
+export function Preview({
+  canvasId,
+  images,
+  close,
+  t,
+  onOpenMedia,
+}: {
+  images: Images
+  canvasId: CanvasId
+  close: () => void
+  t: T
+  onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
+}) {
   const [nodes, setNodes] = useState<PreviewNode[]>([])
   const [selected, select] = useState<NodeId>()
   const [host, setHost] = useState<PreviewHost>()
@@ -147,10 +206,27 @@ export function Preview({ canvasId, images, close, t }: { images: Images; canvas
     return () => { disposed = true; service?.dispose() }
   }, [canvasId, images])
   const types = useMemo(() => ({ preview: ({ data: { value, status }, selected: active }: Pick<NodeProps<PreviewNode>, 'data' | 'selected'>) => {
-    const url = host && thumbnail(value, host)
+    const media = host && previewMedia(value, host)
     return <article className={css.card} data-selected={active}>
       <strong>{value.title}</strong>
-      {url && <img className={css.thumb} src={url} alt={value.title} />}
+      {media && (
+        onOpenMedia ? (
+          <button
+            type="button"
+            className={css.thumbButton}
+            aria-haspopup="dialog"
+            aria-label={value.title}
+            onClick={event => {
+              event.stopPropagation()
+              onOpenMedia({ items: [toViewerItem(media)], index: 0, source: 'canvas' })
+            }}
+          >
+            <img className={css.thumb} src={media.thumbUrl} alt={value.title} />
+          </button>
+        ) : (
+          <img className={css.thumb} src={media.thumbUrl} alt={value.title} />
+        )
+      )}
       {value.nodeType === 'image_generation' && <>
         <div>{host?.models.find(model => model.key === value.model)?.displayName} · {t('versions')} {value.mediaView.versions.length}</div>
         <div role="status">{status === 'failed' ? t('taskError') : status ? t(status) : null}</div>
@@ -158,7 +234,7 @@ export function Preview({ canvasId, images, close, t }: { images: Images; canvas
       {value.nodeType === 'text' && <p>{value.text}</p>}
       {value.nodeType === 'local_upload' && <p>{value.media?.name ?? t('upload')}</p>}
     </article>
-  } }), [host, t])
+  } }), [host, onOpenMedia, t])
   const choose = useCallback((_: React.MouseEvent, node: PreviewNode) => { select(node.id) }, [])
   const current = nodes.find(n => n.id === selected)
   if (!host) return <section className={css.preview}><header>
@@ -175,6 +251,6 @@ export function Preview({ canvasId, images, close, t }: { images: Images; canvas
     </header>
     <div className={css.stage}><ReactFlow<PreviewNode> nodes={nodes.map(n => ({ ...n, selected: n.id === selected }))} nodeTypes={types}
       onNodeClick={choose} nodesDraggable={false} nodesConnectable={false} deleteKeyCode={null} /></div>
-    {current && <Inspector key={current.id} node={current} actions={host} t={t} />}
+    {current && <Inspector key={current.id} node={current} actions={host} t={t} onOpenMedia={onOpenMedia} />}
   </section>
 }

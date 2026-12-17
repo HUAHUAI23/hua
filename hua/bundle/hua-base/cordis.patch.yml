@@ -80,6 +80,9 @@
     - id: hua-ui-cards
       name: '@hua/ui-cards'
 
+    - id: hua-ui-media
+      name: '@hua/ui-media'
+
     - id: sample-notes
       name: '@hua/sample-notes'
 

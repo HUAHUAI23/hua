@@ -1,6 +1,7 @@
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
+import type {} from '@hua/ui-media/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import imageRemote from '@hua/ui-canvas/remote'
@@ -202,6 +203,15 @@ function register(ctx: Context) {
         }
       }
       return { ok: false, reason: 'not-found' }
+    },
+    openMedia: request => {
+      const media = ctx.get('huaMedia')
+      if (media) {
+        media.open(request)
+        return true
+      }
+      ctx.emit('hua/media/open', request)
+      return false
     },
   }
   const registry = ctx.canvasNodeUi.registry

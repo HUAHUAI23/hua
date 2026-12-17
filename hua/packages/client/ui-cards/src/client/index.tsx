@@ -3,6 +3,7 @@ import type { AgentUndoStatus } from '@hua/canvas/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout/client'
+import type {} from '@hua/ui-media/client'
 import cardTasksRemote from '@hua/ui-cards/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -170,6 +171,15 @@ function registerCards(ctx: Context): void {
     onReset: refresh => {
       resetListeners.add(refresh)
       return () => { resetListeners.delete(refresh) }
+    },
+    openMedia: request => {
+      const media = ctx.get('huaMedia')
+      if (media) {
+        media.open(request)
+        return true
+      }
+      ctx.emit('hua/media/open', request)
+      return false
     },
     getTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.get(target)),
     retryTask: async (target: CardTaskRetryTarget) => unwrap(await ctx.remote.cardTasks.retry(target)),

@@ -248,8 +248,9 @@ export function Surface({
       isHighlighted: highlightStore.isHighlighted,
       subscribeHighlight: highlightStore.subscribe,
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
+      ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
     } : null),
-    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime, highlightStore, locateConversation],
+    [mirror, registry, urlFor, t, getRuntime, subscribeRuntime, highlightStore, locateConversation, actions.openMedia],
   )
   const overview = small && (graph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !graph
@@ -276,7 +277,7 @@ export function Surface({
       <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
       <button disabled={disabled || !draft.trim()}>{t('add')}</button>
     </form>
-    {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} />}
+    {preview && <Preview images={images} key={canvasId} canvasId={canvasId} t={t} close={closePreview} onOpenMedia={actions.openMedia} />}
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
       : !graph || !graph.nodes.length ? <div className={css.notice} role="status">{t(graph ? 'empty' : 'loading')}</div> : null}

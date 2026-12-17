@@ -4,6 +4,7 @@
   "references": [
     { "path": "packages/client/ui-canvas/tsconfig.client.json" },
     { "path": "packages/client/ui-cards/tsconfig.client.json" },
+    { "path": "packages/client/ui-media" },
     { "path": "packages/client/ui-layout" },
     { "path": "packages/client/ui-hello" },
     { "path": "packages/agent/sample-notes/tsconfig.client.json" },

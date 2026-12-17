@@ -3,6 +3,7 @@ import type { Position } from '@xyflow/react'
 import type { CanvasNode, GenTaskStatus, MediaSlotName } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 
 /** Supported media variants exposed by the Host media HTTP route. */
 export type CanvasMediaVariant = 'original' | 'thumb' | 'poster' | 'tail_frame'
@@ -35,6 +36,7 @@ export interface CanvasNodeUiProps {
   t: CanvasTranslate
   runtime?: CanvasNodeRuntimeState | undefined
   hasAttributionBadge?: boolean | undefined
+  onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
 }
 
 /** Props passed to an optional node inspector panel when the node is selected. */
