@@ -24,3 +24,11 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 
 
 每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。已确认的拒绝和永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功返回生成结果的那次调用至多附带一次参考费用。
+
+## 本地任务接口
+
+`ctx.localTasks` 是成片合成使用的独立 Host 服务定义。TSK 分配与 CMP 共用品牌的 UUIDv7，按项目和提交键去重。CMP 先用发起者和规范化清单摘要调用 `findByKey`，未命中才预检。随后 `enqueue` 再检查一次，新任务和回调里的清单、输入引用同事务提交。回调须同步执行。UI 使用 `{ author: 'person' }`，只有 Agent 可以用原 Session 调用 `attachJob`。
+
+`registerExecutor('compose', executor)` 返回注销函数。每次认领带独立代次、AbortSignal 和进度回调。已请求取消时，执行器释放资源后的结果按取消处理。TSK 先核对代次再调用终态事务回调 `onSettled`。旧代次进度和结果均报 `HUA_TASK_STATE_CONFLICT`。
+
+入队、开工和进度提交后发 `hua/task/local-updated`，终态提交后发 `hua/task/local-settled`，对账完成后发 `hua/task/local-recovered`。订阅方按项目过滤，按 statusVersion 去重，重连用 get/list 补读。事件不含清单、临时路径、提交键或摘要，进度不写入模型上下文。本包的生成任务插件不自动安装本地任务服务。
