@@ -1,7 +1,7 @@
 /** Bottom task status bar, expandable task queue drawer, and completion notification UI. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { GenTaskId } from '@hua/ids'
 import type { CanvasFocus } from '@hua/ui-layout/client'
 import type { TaskQueueEvent, TaskQueueItem } from '../types.ts'
@@ -37,7 +37,7 @@ export interface TaskBarActions {
 }
 
 /** Props accepted by {@link TaskBar}. */
-export interface TaskBarProps extends PropsRuntime<'shell.bottom'>, PropsLocale<'huaTasks'> {
+export interface TaskBarProps extends PropsLocale<'huaTasks'> {
   readonly actions: TaskBarActions
   readonly initialExpanded?: boolean
 }
