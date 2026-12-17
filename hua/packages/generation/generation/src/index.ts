@@ -555,6 +555,9 @@ function parseModelKey(value: ModelKey): ModelKey {
 
 function normalizeCallerError(error: unknown): never {
   if (error instanceof ProviderCallerError) {
+    if (error.code === 'HUA_GEN_PROVIDER_RETRYABLE' && error.statusCode === 429) {
+      throw new RetryableSubmissionRejection(error.message)
+    }
     throw new GenerationError(error.message, error.code, { cause: error })
   }
   throw error
