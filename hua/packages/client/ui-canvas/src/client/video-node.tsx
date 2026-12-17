@@ -1,10 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Position } from '@xyflow/react'
 import { type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
+import { resolveNodeHandles } from './connection-policy.ts'
 import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
 import { evaluateGenerationRunReadiness, type ModelParamValidationResult } from './model-params.ts'
-import type { CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
+import type { CanvasNodeUiProps, NodeUiDefinition } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
 import css from './surface.module.css'
 
@@ -500,20 +500,11 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   )
 })
 
-const VIDEO_HANDLES: HandleSpec[] = [
-  { id: 'firstFrame', type: 'target', position: Position.Left, slot: 'firstFrame' },
-  { id: 'lastFrame', type: 'target', position: Position.Left, slot: 'lastFrame' },
-  { id: 'referenceImages', type: 'target', position: Position.Left, slot: 'referenceImages' },
-  { id: 'referenceVideos', type: 'target', position: Position.Left, slot: 'referenceVideos' },
-  { id: 'referenceAudios', type: 'target', position: Position.Left, slot: 'referenceAudios' },
-  { id: 'output', type: 'source', position: Position.Right },
-]
-
 /** Built-in NodeUiDefinition for video_generation canvas nodes. */
 export const videoNodeDefinition: NodeUiDefinition = {
   type: 'video_generation',
   render: VideoGenerationCard,
   inspector: GenerationNodeInspector,
   defaultSize: { w: 300, h: 268 },
-  handles: () => VIDEO_HANDLES,
+  handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
 }

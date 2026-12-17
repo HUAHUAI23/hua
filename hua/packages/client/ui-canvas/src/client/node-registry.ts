@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import type { Position } from '@xyflow/react'
-import type { CanvasNode, MediaSlotName, ModelKey } from '@hua/contracts'
+import type { CanvasEdge, CanvasNode, MediaSlotName, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
@@ -10,6 +10,7 @@ import type {
   CanvasGroupRunProgress,
   CanvasNodeRunStatus,
   GenerationModelOption,
+  ModelMediaCapabilities,
   ModelParamJsonValue,
   ModelParamValidationResult,
   ModelParamValue,
@@ -30,6 +31,11 @@ export interface HandleSpec {
   type: 'source' | 'target'
   position: Position
   slot?: MediaSlotName
+  edgeKind?: CanvasEdge['kind']
+  mediaKind?: 'image' | 'video' | 'audio'
+  maxItems?: number
+  unsupported?: boolean
+  labelKey?: string
   label?: string
 }
 
@@ -109,7 +115,7 @@ export interface NodeUiDefinition {
   render: ComponentType<CanvasNodeUiProps>
   inspector?: ComponentType<CanvasInspectorProps>
   defaultSize: { w: number; h: number }
-  handles(node: CanvasNode): HandleSpec[]
+  handles(node: CanvasNode, capabilities?: ModelMediaCapabilities, edges?: readonly CanvasEdge[]): HandleSpec[]
 }
 
 const THUMB_REV = '1'

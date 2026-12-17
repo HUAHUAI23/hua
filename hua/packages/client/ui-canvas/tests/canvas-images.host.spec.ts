@@ -1931,4 +1931,71 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await host.cancelRun({ runId: handle.id })
     expect(cancelSpy).toHaveBeenCalledWith(handle.id)
   })
+
+  it('exposes ModelSpec.capabilities in generationModels and persists connectEdge/disconnectEdge ops for media, continuation, and reference edges', async () => {
+    const ctx = new Context()
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(() => { cleanup() })
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+
+    ctx.provide('huaDb', database)
+    ctx.provide('remoteAccess', { verify: () => true } as never)
+    ctx.provide('typert', { register: () => () => {} } as never)
+    ctx.provide('typertGateway', { register: () => () => {} } as never)
+    ctx.provide('mediaStore', { get: () => undefined, urlFor: () => '' } as never)
+    ctx.provide('genTasks', { get: () => undefined, list: () => [] } as never)
+    ctx.provide('connections', {
+      sourceFor: () => 'byok',
+      selector: { candidates: () => [] },
+    } as never)
+    ctx.provide('generation', {
+      models: {
+        list: (kind?: string) => (kind === 'image' ? [volcengineSeedream55Spec] : [volcengineSeedance25Spec]),
+        get: (key: string) => (key === volcengineSeedream55Spec.key ? volcengineSeedream55Spec : volcengineSeedance25Spec),
+      },
+    } as never)
+
+    await ctx.plugin(canvasYjs)
+    const host = new CanvasImages(ctx)
+
+    const models = host.generationModels()
+    const seedance = models.find(item => item.key === volcengineSeedance25Spec.key)
+    expect(seedance?.capabilities).toEqual(volcengineSeedance25Spec.capabilities)
+
+    const { id: canvasId } = ctx.canvas.create({ title: 'Connections test' })
+    const created = ctx.canvas.apply(canvasId, [
+      { op: 'add_node', tempId: 'img', node: { nodeType: 'image_generation', title: 'Frame A', prompt: 'sunset' }, frame: { position: { x: 0, y: 0 } } },
+      { op: 'add_node', tempId: 'vid1', node: { nodeType: 'video_generation', title: 'Shot 1', prompt: 'pan' }, frame: { position: { x: 360, y: 0 } } },
+      { op: 'add_node', tempId: 'vid2', node: { nodeType: 'video_generation', title: 'Shot 2', prompt: 'zoom' }, frame: { position: { x: 740, y: 0 } } },
+      { op: 'add_node', tempId: 'txt', node: { nodeType: 'text', title: 'Note', text: 'Ref mood' }, frame: { position: { x: 0, y: 260 } } },
+    ], { author: 'person', clientId: 'local' })
+
+    const imgId = created.created.img!
+    const vid1Id = created.created.vid1!
+    const vid2Id = created.created.vid2!
+    const txtId = created.created.txt!
+
+    host.connectEdge({ canvasId, edge: { kind: 'media', source: imgId, target: vid1Id, targetSlot: 'firstFrame' } })
+    host.connectEdge({ canvasId, edge: { kind: 'continuation', source: vid1Id, target: vid2Id } })
+    host.connectEdge({ canvasId, edge: { kind: 'reference', source: txtId, target: vid1Id } })
+
+    const afterConnect = ctx.canvas.read(canvasId)
+    const mediaEdge = afterConnect.edges.find(edge => edge.kind === 'media')
+    const contEdge = afterConnect.edges.find(edge => edge.kind === 'continuation')
+    const refEdge = afterConnect.edges.find(edge => edge.kind === 'reference')
+    expect(mediaEdge).toBeDefined()
+    expect(contEdge).toBeDefined()
+    expect(refEdge).toBeDefined()
+    const vid1 = afterConnect.nodes.find(node => node.id === vid1Id)
+    expect(vid1?.data.nodeType === 'video_generation' ? vid1.data.mediaSlots.firstFrame?.length : 0).toBe(1)
+
+    host.disconnectEdge({ canvasId, edgeId: mediaEdge!.id })
+    host.disconnectEdge({ canvasId, edgeId: contEdge!.id })
+    host.disconnectEdge({ canvasId, edgeId: refEdge!.id })
+
+    const afterDisconnect = ctx.canvas.read(canvasId)
+    expect(afterDisconnect.edges).toHaveLength(0)
+    const vid1After = afterDisconnect.nodes.find(node => node.id === vid1Id)
+    expect(vid1After?.data.nodeType === 'video_generation' ? (vid1After.data.mediaSlots.firstFrame?.length ?? 0) : -1).toBe(0)
+  })
 })
