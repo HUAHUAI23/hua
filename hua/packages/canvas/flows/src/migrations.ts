@@ -1,7 +1,8 @@
 /** Forward-only schema for local canvas execution state. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
-import { singleNodeProvider } from './provider.ts'
+import { z } from 'zod'
+import { installFlows } from './provider.ts'
 import { FlowsRemoteController } from './remote.ts'
 
 /** Only the run and its members share a database ownership lifetime. */
@@ -48,6 +49,12 @@ export const FLOW_MIGRATIONS: readonly ModuleMigration[] = [
       `)
     },
   },
+  {
+    version: 3,
+    up(db) {
+      db.exec("ALTER TABLE flow_runs ADD COLUMN plan_json TEXT CHECK (plan_json IS NULL OR json_valid(plan_json))")
+    },
+  },
 ]
 
 /** Host migration plugin for the flows module. */
@@ -56,12 +63,26 @@ export const name = 'hua-flows'
 /** The schema is independent of the canvas and task providers. */
 export const inject = ['huaDb']
 
+/** Maximum concurrent generation tasks within each group run. */
+export const Config = z.strictObject({
+  groupConcurrency: z.int().positive().default(4),
+}).prefault({})
+
+/** Validated Host flow settings. */
+export type Config = z.input<typeof Config>
+
 /**
- * Installs local migrations before starting the single-node provider.
+ * Installs local migrations before starting the execution provider.
  * @param ctx - Host context with the local database.
+ * @param config - Optional group execution settings.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config?: Config): void {
+  const { groupConcurrency } = Config.parse(config)
   ctx.effect(() => ctx.huaDb.registerMigrations('flows', FLOW_MIGRATIONS), 'flows migrations')
-  ctx.plugin(singleNodeProvider)
+  ctx.plugin({
+    name: 'hua-flows-executor',
+    inject: ['huaDb', 'canvas', 'canvasYjs', 'generation', 'genTasks'],
+    apply(child: Context) { installFlows(child, groupConcurrency) },
+  })
   ctx.plugin(FlowsRemoteController)
 }
