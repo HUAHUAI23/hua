@@ -144,13 +144,22 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
     const wetImage = assets.addImage(wet.id, wetMedia)
     const formalImage = assets.addImage(formal.id, formalMedia)
     const selected = (text?: string, episodeVariantId?: typeof formal.id) =>
-      assets.resolveRef(canvas, asset.refKey, { text, episodeVariantId })
+      assets.resolveRef(canvas, asset.refKey, {
+        ...(text === undefined ? {} : { text }),
+        ...(episodeVariantId === undefined ? {} : { episodeVariantId }),
+      })
 
     expect(selected(`@${wet.refKey} 正装`, formal.id)).toMatchObject({ imageId: wetImage.id })
     expect(selected('雨天', formal.id)).toMatchObject({ imageId: wetImage.id })
     expect(selected(undefined, formal.id)).toMatchObject({ imageId: formalImage.id })
     expect(selected()).toMatchObject({ imageId: baseImage.id })
     expect(selected(`@${unpictured.refKey} 雨天`, formal.id)).toMatchObject({ imageId: wetImage.id })
+    expect(assets.resolveRef(canvas, `@${wet.refKey}`, { episodeVariantId: formal.id }))
+      .toMatchObject({ imageId: wetImage.id })
+    expect(assets.resolveRef(canvas, `@${wetImage.refKey}`, { text: '无关文本' }))
+      .toMatchObject({ imageId: wetImage.id })
+    expect(selected(`@@${unpictured.refKey}`, formal.id)).toMatchObject({ imageId: formalImage.id })
+    expect(selected(`foo_@${unpictured.refKey}`, formal.id)).toMatchObject({ imageId: formalImage.id })
   })
 
   it('updates and removes image bindings without reusing their reference keys', async () => {
@@ -166,6 +175,7 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
       caption: '背面', isPrimary: true,
     })
     expect(assets.get(asset.id).images).toContainEqual({ ...first, isPrimary: false })
+    expect(assets.get(asset.id).images).toContainEqual({ ...second, caption: '背面', isPrimary: true })
     assets.removeImage(second.id)
     expect(assets.resolveRef(canvas, second.refKey)).toBeUndefined()
     const replacement = assets.addImage(wet.id, three)

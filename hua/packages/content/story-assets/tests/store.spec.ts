@@ -1,6 +1,6 @@
 import { openTestDatabase, type SqliteSession } from '@hua/db'
 import { newCanvasId, newMediaObjectId, newProjectId, type MediaObjectId } from '@hua/ids'
-import type { MediaOwnerRef, MediaStore } from '@hua/media-store'
+import { MediaError, type MediaOwnerRef, type MediaStore } from '@hua/media-store'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { createStoryAssets } from '../src/store.ts'
 import { STORY_ASSET_MIGRATIONS } from '../src/migrations.ts'
@@ -25,7 +25,7 @@ const fixture = (): Fixture => {
   for (const [table, entityType] of [
     ['story_assets', 'story_asset'], ['story_asset_variants', 'story_asset_variant'],
     ['story_asset_images', 'story_asset_image'],
-  ]) database.registerBackupTable({ table, entityType })
+  ] as const) database.registerBackupTable({ table, entityType })
   database.transaction(session => {
     session.exec(`
       CREATE TABLE test_media_refs(media_id TEXT NOT NULL, owner_kind TEXT NOT NULL, owner_id TEXT NOT NULL,
@@ -40,7 +40,7 @@ const fixture = (): Fixture => {
       session.run('INSERT INTO test_media_refs VALUES(?,?,?,?)', [id, owner.kind, owner.id, owner.role])
       if (rejectRef) {
         rejectRef = false
-        throw new Error('Injected media reference failure')
+        throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
       }
     },
     unref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession) {
@@ -105,8 +105,33 @@ it('rolls back media references and image rows when media reference creation fai
   const asset = assets.upsert(canvas, { type: 'character', name: 'Li' }, { author: 'person' })
   setup.failNextRef()
   expect(() => assets.addImage(asset.defaultVariantId, media)).toThrow(
-    expect.objectContaining({ code: 'HUA_ASSET_STORAGE_FAILED' }),
+    expect.objectContaining({ code: 'HUA_ASSET_MEDIA_INVALID' }),
   )
   expect(database.read(session => session.all('SELECT id FROM story_asset_images'))).toEqual([])
   expect(database.read(session => session.all('SELECT * FROM test_media_refs'))).toEqual([])
+})
+
+it('keeps voice media references atomic across replacement, clearing, deletion and failure', () => {
+  const setup = fixture()
+  const { assets, canvas, voice, images: [replacement], database } = setup
+  const asset = assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' })
+  const refs = () => database.read(session => session.all(
+    'SELECT media_id, owner_kind, owner_id, role FROM test_media_refs ORDER BY media_id',
+  ))
+  expect(refs()).toEqual([{ media_id: voice, owner_kind: 'story_asset_voice', owner_id: asset.id, role: 'voice' }])
+
+  assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: replacement }, { author: 'person' })
+  expect(refs()).toEqual([{ media_id: replacement, owner_kind: 'story_asset_voice', owner_id: asset.id, role: 'voice' }])
+
+  setup.failNextRef()
+  expect(() => assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' }))
+    .toThrow(expect.objectContaining({ code: 'HUA_ASSET_MEDIA_INVALID' }))
+  expect(assets.get(asset.id).voiceMediaId).toBe(replacement)
+  expect(refs()).toEqual([{ media_id: replacement, owner_kind: 'story_asset_voice', owner_id: asset.id, role: 'voice' }])
+
+  assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: null }, { author: 'person' })
+  expect(refs()).toEqual([])
+  assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' })
+  assets.delete(asset.id)
+  expect(refs()).toEqual([])
 })

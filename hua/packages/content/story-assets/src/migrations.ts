@@ -83,7 +83,7 @@ export const STORY_ASSET_MIGRATIONS: readonly ModuleMigration[] = [{
       ['story_asset_images', "'img'"],
     ]) {
       const valid = `NEW.ref_key GLOB ((${prefix}) || '_[a-z0-9]*')
-        AND NEW.ref_key NOT GLOB '*[^a-z0-9_-]*'
+        AND substr(NEW.ref_key, length(${prefix}) + 2) NOT GLOB '*[^a-z0-9-]*'
         AND NEW.ref_key NOT GLOB '*--*'
         AND substr(NEW.ref_key, -1, 1) != '-'`
       for (const action of ['INSERT', 'UPDATE OF ref_key']) {

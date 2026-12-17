@@ -1,5 +1,5 @@
 import type { HuaDb, SqliteSession } from '@hua/db'
-import { type MediaStore, type MediaOwnerRef } from '@hua/media-store'
+import { MediaError, type MediaStore, type MediaOwnerRef } from '@hua/media-store'
 import { TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
 import { type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
 import {
@@ -280,6 +280,7 @@ export function createStoryAssets(database: HuaDb, media: MediaStore): StoryAsse
         })
       } catch (error) {
         if (error instanceof AssetError) throw error
+        if (error instanceof MediaError) throw new AssetError('HUA_ASSET_MEDIA_INVALID', { cause: error })
         throw new AssetError('HUA_ASSET_STORAGE_FAILED', { cause: error })
       }
     },
@@ -354,8 +355,8 @@ export function createStoryAssets(database: HuaDb, media: MediaStore): StoryAsse
         })
       } catch (error) {
         if (error instanceof AssetError) throw error
-        throw new AssetError(error instanceof Error && error.name === 'MediaError'
-          ? 'HUA_ASSET_MEDIA_INVALID' : 'HUA_ASSET_STORAGE_FAILED', { cause: error })
+        if (error instanceof MediaError) throw new AssetError('HUA_ASSET_MEDIA_INVALID', { cause: error })
+        throw new AssetError('HUA_ASSET_STORAGE_FAILED', { cause: error })
       }
     },
     updateImage(imageId: AssetImageId, input: UpdateImageInput) {
@@ -408,8 +409,32 @@ export function createStoryAssets(database: HuaDb, media: MediaStore): StoryAsse
           const assetRow = row(session,
             'SELECT * FROM story_assets WHERE scope_kind=? AND scope_id=? AND ref_key=? AND deleted_at IS NULL',
             [scope.kind, scope.id, key])
-          if (!assetRow) return undefined
-          const image = selectAssetImage(assetDetail(session, assetRow), imageOptions)
+          if (assetRow) {
+            const image = selectAssetImage(assetDetail(session, assetRow), imageOptions)
+            return image ? {
+              kind: 'image', assetId: image.assetId, variantId: image.variantId,
+              imageId: image.id, mediaId: image.mediaId,
+            } : undefined
+          }
+          const directImage = row(session,
+            'SELECT id,asset_id,variant_id,media_id FROM story_asset_images WHERE scope_kind=? AND scope_id=? AND ref_key=? AND deleted_at IS NULL',
+            [scope.kind, scope.id, key])
+          if (directImage) return {
+            kind: 'image', assetId: directImage.asset_id as AssetId, variantId: directImage.variant_id as VariantId,
+            imageId: directImage.id as AssetImageId, mediaId: directImage.media_id as MediaObjectId,
+          }
+          const variant = row(session,
+            'SELECT id,asset_id FROM story_asset_variants WHERE scope_kind=? AND scope_id=? AND ref_key=? AND deleted_at IS NULL',
+            [scope.kind, scope.id, key])
+          if (!variant) return undefined
+          const variantAsset = row(session,
+            'SELECT * FROM story_assets WHERE id=? AND scope_kind=? AND scope_id=? AND deleted_at IS NULL',
+            [variant.asset_id as string, scope.kind, scope.id])
+          if (!variantAsset) return undefined
+          const image = selectAssetImage(assetDetail(session, variantAsset), {
+            ...imageOptions,
+            text: `@${key}${imageOptions.text ? ` ${imageOptions.text}` : ''}`,
+          })
           return image ? {
             kind: 'image', assetId: image.assetId, variantId: image.variantId,
             imageId: image.id, mediaId: image.mediaId,

@@ -157,7 +157,9 @@ export function createFakeStoryAssets(): StoryAssets {
       records.set(asset.id, {
         ...asset,
         images: asset.images.map(image => image.variantId === prior.variantId
-          ? { ...image, isPrimary: image.id === imageId ? updated.isPrimary : input.isPrimary ? false : image.isPrimary }
+          ? image.id === imageId
+            ? updated
+            : { ...image, isPrimary: input.isPrimary ? false : image.isPrimary }
           : image),
       })
       return { ...updated }
@@ -175,7 +177,27 @@ export function createFakeStoryAssets(): StoryAssets {
       const key = ref.replace(/^@/, '')
       if (options) {
         const asset = select(scope).find(record => record.refKey === key)
-        const image = asset && selectAssetImage(asset, options)
+        if (asset) {
+          const image = selectAssetImage(asset, options)
+          return image ? {
+            kind: 'image', assetId: image.assetId, variantId: image.variantId,
+            imageId: image.id, mediaId: image.mediaId,
+          } : undefined
+        }
+        const owner = select(scope).find(record => record.images.some(image => image.refKey === key))
+        const directImage = owner?.images.find(image => image.refKey === key)
+        if (directImage) return {
+          kind: 'image', assetId: directImage.assetId, variantId: directImage.variantId,
+          imageId: directImage.id, mediaId: directImage.mediaId,
+        }
+        const variantOwner = select(scope).find(record => record.variants.some(variant => variant.refKey === key))
+        const variant = variantOwner?.variants.find(item => item.refKey === key)
+        const image = variant && variantOwner
+          ? selectAssetImage(variantOwner, {
+            ...options,
+            text: `@${key}${options.text ? ` ${options.text}` : ''}`,
+          })
+          : undefined
         return image ? {
           kind: 'image', assetId: image.assetId, variantId: image.variantId,
           imageId: image.id, mediaId: image.mediaId,

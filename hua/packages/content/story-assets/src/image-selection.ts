@@ -13,8 +13,8 @@ function imageFor(asset: AssetDetail, variantId: VariantId): AssetImage | undefi
  */
 export function selectAssetImage(asset: AssetDetail, options: ResolveImageOptions): AssetImage | undefined {
   const text = options.text ?? ''
-  const explicit = [...text.matchAll(/@?(var_[a-z0-9]+(?:-[a-z0-9]+)*)/gi)]
-    .map(match => asset.variants.find(variant => variant.refKey.toLowerCase() === match[0].replace(/^@/, '').toLowerCase()))
+  const explicit = [...text.matchAll(/(?<![a-z0-9_@])@(var_[a-z0-9]+(?:-[a-z0-9]+)*)(?![a-z0-9_-])/gi)]
+    .map(match => asset.variants.find(variant => variant.refKey.toLowerCase() === match.at(1)?.toLowerCase()))
     .filter((variant): variant is (typeof asset.variants)[number] => variant !== undefined)
   for (const variant of explicit) {
     const image = imageFor(asset, variant.id)
