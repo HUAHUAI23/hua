@@ -213,9 +213,11 @@ describe('Hua review gate', () => {
   const self = '/approve self\n已对照验收项，测试通过'
   const review = '/approve E3-test'
 
-  async function gate(labels: string[], comments: string[], file = { filename: 'hua/docs/change.md' }, user = 1) {
+  async function gate(labels: string[], comments: string[], file = { filename: 'hua/docs/change.md' }, {
+    user = 1, author = 1, removeError, committed = '2026-12-11T00:00:00Z',
+  }: { user?: number | null; author?: number | null; removeError?: number; committed?: string } = {}) {
     const pr = {
-      head: { sha: 'head' }, user: { id: 1 }, changed_files: 1,
+      head: { sha: 'head' }, user: author === null ? null : { id: author }, changed_files: 1,
       body: 'Closes #42\r\nTask: TEST\r\nEngineer: E2-test\r\nReviewed-by: E3-test',
     }
     const issue = { title: '[TEST] 示例', labels: labels.map(name => ({ name })) }
@@ -225,11 +227,16 @@ describe('Hua review gate', () => {
       pulls: { get: () => ({ data: pr }), listFiles: [file] },
       issues: {
         get: () => ({ data: issue }),
-        listComments: comments.map((body, i) => ({ body, user: { id: user }, created_at: `2026-12-1${i + 2}T00:00:00Z` })),
+        listComments: comments.map((body, i) => ({
+          body, user: user === null ? null : { id: user }, created_at: `2026-12-1${i + 2}T00:00:00Z`,
+        })),
         addLabels: (args: unknown) => changes.push(args),
-        removeLabel: (args: unknown) => changes.push(args),
+        removeLabel: (args: unknown) => {
+          changes.push(args)
+          if (removeError) throw Object.assign(new Error('removeLabel'), { status: removeError })
+        },
       },
-      git: { getCommit: () => ({ data: { committer: { date: '2026-12-11T00:00:00Z' } } }) },
+      git: { getCommit: () => ({ data: { committer: { date: committed } } }) },
       repos: { createCommitStatus: (args: unknown) => statuses.push(args) },
     }
     await runInNewContext(`(async () => {\n${script}\n})()`, {
@@ -243,12 +250,28 @@ describe('Hua review gate', () => {
 
   it('accepts a current author self-review only on an explicitly self-labelled issue', async () => {
     expect((await gate(['review/self'], [self])).status).toMatchObject({ state: 'success', description: 'self PR #51 issue #42' })
-    expect((await gate(['review/self'], [self], undefined, 2)).status).toMatchObject({ state: 'failure' })
+    for (const options of [{ user: 2 }, { user: null }, { author: null }, { user: null, author: null }]) {
+      expect((await gate(['review/self'], [self], undefined, options)).status).toMatchObject({ state: 'failure' })
+    }
     expect((await gate(['review/self'], [self, '/changes B0-test'])).status).toMatchObject({ state: 'failure' })
     for (const labels of [[], ['review/cross'], ['review/self', 'review/cross']]) {
       expect((await gate(labels, [self])).status).toMatchObject({ state: 'failure' })
       expect((await gate(labels, [review])).status).toMatchObject({ state: 'success' })
     }
+  })
+
+  it('requires a new author comment after a rebase', async () => {
+    const rebased = { committed: '2026-12-12T12:00:00Z' }
+    expect((await gate(['review/self'], [self], undefined, rebased)).status).toMatchObject({ state: 'failure' })
+    expect((await gate(['review/self'], [self, self], undefined, rebased)).status).toMatchObject({ state: 'success' })
+  })
+
+  it('still reports cross-review status when another writer already removed the self label', async () => {
+    const file = { filename: 'db/migration.sql' }
+    const result = await gate(['review/self'], [self], file, { removeError: 404 })
+    expect(result.status).toMatchObject({ state: 'failure' })
+    expect(result.changes[0]).toMatchObject({ labels: ['review/cross'] })
+    await expect(gate(['review/self'], [self], file, { removeError: 403 })).rejects.toThrow('removeLabel')
   })
 
   it('escalates migrations and protected paths, retaining the additional B0 approval for protected paths', async () => {

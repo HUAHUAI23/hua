@@ -222,7 +222,12 @@ jobs:
                 if (needB0 || migration || labels.includes('review/cross')) {
                   // 先加后删，任何中间状态都按交叉审查处理。
                   await github.rest.issues.addLabels({ ...ref, labels: ['review/cross'] })
-                  await github.rest.issues.removeLabel({ ...ref, name: 'review/self' })
+                  try {
+                    await github.rest.issues.removeLabel({ ...ref, name: 'review/self' })
+                  } catch (error) {
+                    // 并发移除后仍按交叉审查回写状态。
+                    if (error.status !== 404) throw error
+                  }
                 } else {
                   self = true
                 }
@@ -231,7 +236,7 @@ jobs:
 
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number })
             const verdicts = comments
-              .map((c) => ({ at: new Date(c.created_at), user: c.user.id, m: /^\/(approve|changes)\s+(\S+)/.exec(c.body) }))
+              .map((c) => ({ at: new Date(c.created_at), user: c.user?.id, m: /^\/(approve|changes)\s+(\S+)/.exec(c.body) }))
               .filter((x) => x.m).map((x) => ({ at: x.at, user: x.user, kind: x.m[1], who: x.m[2] }))
             const lastChanges = Math.max(0, ...verdicts.filter((v) => v.kind === 'changes').map((v) => +v.at))
             const approvals = verdicts.filter((v) => v.kind === 'approve' && +v.at > lastChanges && v.who !== author && v.who !== 'self')
@@ -240,7 +245,7 @@ jobs:
             if (self) {
               const { data: head } = await github.rest.git.getCommit({ owner, repo, commit_sha: pr.head.sha })
               const since = Math.max(lastChanges, Date.parse(head.committer.date))
-              if (!verdicts.some(v => v.kind === 'approve' && v.who === 'self' && v.user === pr.user.id && +v.at > since)) {
+              if (!verdicts.some(v => v.kind === 'approve' && v.who === 'self' && v.user != null && v.user === pr.user?.id && +v.at > since)) {
                 problems.push('缺少最新提交和最后一次 /changes 之后作者的 /approve self')
               }
             } else if (!approvals.length) problems.push('缺少最后一次 /changes 之后、来自非作者的 /approve')
