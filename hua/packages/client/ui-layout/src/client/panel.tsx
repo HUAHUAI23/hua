@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
@@ -32,10 +33,31 @@ export type ConversationLocateResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: 'no-handler' | 'not-found' | 'session-failed' }
 
+/** One canvas node target requested for insertion into the main conversation composer. */
+export interface CanvasNodeReferenceItem {
+  readonly nodeId: NodeId
+  readonly title: string
+  readonly nodeType?: string
+  readonly reference?: ReferenceInsert
+}
+
+/** Request to insert one or more canvas node references into the main conversation composer. */
+export interface CanvasNodeReferenceRequest {
+  readonly canvasId: CanvasId
+  readonly nodes: readonly CanvasNodeReferenceItem[]
+}
+
+/** Result of inserting canvas node references into the main conversation composer. */
+export type CanvasNodeReferenceResult =
+  | { readonly ok: true; readonly count: number; readonly expanded: boolean }
+  | { readonly ok: false; readonly reason: 'no-handler' | 'empty' | 'canvas-mismatch' | 'session-failed' | 'insert-unavailable' }
+
 /** Client actions that coordinate the Canvas service and Session Controller. */
 export interface CanvasPanelInjected {
   readonly onNavigate: (listener: (focus: CanvasFocus) => void) => () => void
   readonly onLocateConversation?: (listener: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>) => () => void
+  readonly onReferenceNodes?: (listener: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) => () => void
+  readonly insertReferences?: (sessionId: SessionId, references: readonly ReferenceInsert[]) => boolean
   readonly onReset: (refresh: () => void) => () => void
   readonly listCanvases: () => Promise<CanvasListValue>
   readonly saveView: (view: CanvasView) => Promise<void>
@@ -43,6 +65,23 @@ export interface CanvasPanelInjected {
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
   readonly retain: (sessionId: SessionId) => SessionReference
   readonly openConversation: () => void
+}
+
+function toFallbackNodeReference(item: CanvasNodeReferenceItem): ReferenceInsert {
+  if (item.reference) return item.reference
+  const cleaned = item.title
+    .replace(/\s+/gu, ' ')
+    .replaceAll('[', '(')
+    .replaceAll(']', ')')
+    .trim()
+  const label = cleaned.length > 0 ? cleaned : item.nodeId
+  const mention = `@[${label}](node:${item.nodeId})`
+  return {
+    source: 'canvasNode',
+    ref: mention,
+    label,
+    clipboardText: mention,
+  }
 }
 
 function escapeCssAttr(value: string): string {
@@ -336,8 +375,11 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   modeRef.current = mode
   const activeSessionRef = useRef(activeSession)
   activeSessionRef.current = activeSession
+  const sendingRef = useRef(sending)
+  sendingRef.current = sending
   const conversationRef = useRef<HTMLElement>(null)
   const form = useRef<HTMLFormElement>(null)
+  const draftTextareaRef = useRef<HTMLTextAreaElement>(null)
   const retrySession = useCallback(() => {
     if (form.current) {
       form.current.requestSubmit()
@@ -451,9 +493,78 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
     })
   }, [actions, canvas.id, canvas.sessionId, save])
 
+  useEffect(() => {
+    if (!actions.onReferenceNodes) return
+    return actions.onReferenceNodes(async request => {
+      if (request.canvasId !== canvas.id) return { ok: false, reason: 'canvas-mismatch' }
+      if (request.nodes.length === 0) return { ok: false, reason: 'empty' }
+      if (activeSessionRef.current === null && !boundOnOpen && sendingRef.current) {
+        return { ok: false, reason: 'insert-unavailable' }
+      }
+      const inserts = request.nodes.map(toFallbackNodeReference)
+      const expanded = modeRef.current === 'collapsed' || modeRef.current === 'canvas'
+      if (expanded) save('docked')
+
+      if (activeSessionRef.current === null && !boundOnOpen) {
+        const text = inserts.map(item => item.clipboardText).join(' ')
+        setDraft(previous => (previous.trim().length > 0 ? `${previous.trimEnd()} ${text} ` : `${text} `))
+        const focusDraft = () => {
+          const textarea = draftTextareaRef.current
+          if (!textarea || textarea.disabled || !textarea.isConnected) return
+          textarea.focus()
+          const end = textarea.value.length
+          textarea.setSelectionRange(end, end)
+        }
+        focusDraft()
+        queueMicrotask(focusDraft)
+        return { ok: true, count: inserts.length, expanded }
+      }
+
+      if (actions.insertReferences) {
+        let targetSessionId: SessionId
+        if (activeSessionRef.current) {
+          try {
+            await activeSessionRef.current.ready
+            if (!isMounted()) return { ok: false, reason: 'session-failed' }
+            targetSessionId = activeSessionRef.current.sessionId
+          } catch {
+            return { ok: false, reason: 'session-failed' }
+          }
+        } else {
+          let reference: SessionReference | null = null
+          try {
+            const ensured = await actions.ensureMainSession(canvas.id)
+            if (!isMounted()) return { ok: false, reason: 'session-failed' }
+            reference = actions.retain(ensured.sessionId)
+            await reference.ready
+            if (!isMounted()) {
+              reference.release()
+              return { ok: false, reason: 'session-failed' }
+            }
+            const previous = retainRef.current
+            retainRef.current = reference
+            activeSessionRef.current = reference
+            setActiveSession(reference)
+            if (previous && previous !== reference) previous.release()
+            targetSessionId = ensured.sessionId
+          } catch {
+            reference?.release()
+            return { ok: false, reason: 'session-failed' }
+          }
+        }
+        const inserted = actions.insertReferences(targetSessionId, inserts)
+        if (!inserted) return { ok: false, reason: 'insert-unavailable' }
+        return { ok: true, count: inserts.length, expanded }
+      }
+
+      return { ok: false, reason: 'insert-unavailable' }
+    })
+  }, [actions, boundOnOpen, canvas.id, save])
+
   const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (draft.trim() === '' || sending) return
+    if (draft.trim() === '' || sendingRef.current) return
+    sendingRef.current = true
     setSending(true)
     setFailure(false)
     try {
@@ -466,6 +577,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       const result = await binding.session.prompt([{ type: 'text', text: draft }], 'queue')
       if (!result.ok) throw new Error(result.error.message)
       if (!isMounted()) return
+      activeSessionRef.current = reference
       setActiveSession(reference)
       setDraft('')
     } catch {
@@ -474,6 +586,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       retainRef.current = null
       setFailure(true)
     } finally {
+      sendingRef.current = false
       if (mounted.current) setSending(false)
     }
   }
@@ -491,7 +604,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       {restoring && <p role="status">{t('loading')}</p>}
       {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
       {activeSession === null && !boundOnOpen ? <form ref={form} className={css.draft} onSubmit={event => { void submit(event) }}>
-        <textarea disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
+        <textarea ref={draftTextareaRef} disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
         <button disabled={sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
       </form> : null}
     </section>
