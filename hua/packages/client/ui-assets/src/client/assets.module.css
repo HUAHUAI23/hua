@@ -100,7 +100,7 @@
   border-radius: 8px;
   border: 1px solid transparent;
   background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-on-color);
+  color: var(--dsw-alias-label-primary-foreground);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -225,7 +225,7 @@
 .filterTab[aria-selected='true'] {
   border-color: var(--dsw-alias-border-selected);
   background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-on-color);
+  color: var(--dsw-alias-label-primary-foreground);
 }
 
 .filterCount {
@@ -580,7 +580,7 @@
 .radioOption[aria-checked='true'] {
   border-color: var(--dsw-alias-border-selected);
   background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-on-color);
+  color: var(--dsw-alias-label-primary-foreground);
 }
 
 .radioOption:disabled {
@@ -1010,7 +1010,7 @@
 
 .primaryPill {
   background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-on-color);
+  color: var(--dsw-alias-label-primary-foreground);
 }
 
 .inheritedPill {

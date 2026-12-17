@@ -68,8 +68,9 @@ interface CanvasJumpNotice {
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(text)
+    const clipboard: Partial<Clipboard> | undefined = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+    if (clipboard && typeof clipboard.writeText === 'function') {
+      await clipboard.writeText(text)
       return true
     }
     return false

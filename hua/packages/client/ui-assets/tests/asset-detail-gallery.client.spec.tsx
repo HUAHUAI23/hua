@@ -1,0 +1,478 @@
+// @vitest-environment jsdom
+/** Client unit tests for variant management, image gallery, @hua/ui-media viewer linkage, and canvas image-node jump. */
+import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { CanvasMeta } from '@hua/canvas/types'
+import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
+import {
+  createFakeStoryAssets,
+  type AddImageRequest,
+  type AssetFilter,
+  type AssetId,
+  type AssetImageId,
+  type AssetInput,
+  type AssetScope,
+  type StoryAssetsChange,
+  type UpdateImageInput,
+  type VariantId,
+} from '@hua/story-assets'
+import * as uiMedia from '@hua/ui-media/client'
+import { mediaThumbUrl, type MediaViewerOpenRequest } from '@hua/ui-media/client'
+import type { CanvasFocus } from '@hua/ui-layout/client'
+import type { OpenAssetImageNodeRequest, UploadAssetImageRequest } from '../src/types.ts'
+import * as uiAssets from '../src/client/index.ts'
+import {
+  ASSETS_PANEL_ID,
+  createStoryAssetsQueryClient,
+  en,
+  isAllowedAssetImageMime,
+  orderAssetVariants,
+  previewVariantRefKey,
+  resolveVariantImages,
+  resolveVariantInheritanceChain,
+  sortVariantImages,
+  StoryAssetsBoard,
+  zh,
+  type StoryAssetsActions,
+} from '../src/client/index.ts'
+
+afterEach(cleanup)
+
+function createTranslator(language: 'en' | 'zh' = 'en') {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaAssets', { en, zh }), 'test: story assets dictionaries')
+  locale.setLocale(language)
+  return locale.bind('huaAssets')
+}
+
+function createFullFakeActions(canvases: readonly CanvasMeta[]) {
+  const store = createFakeStoryAssets()
+  const openedMedia: MediaViewerOpenRequest[] = []
+  const navigatedTargets: CanvasFocus[] = []
+  const createdNodeId = newNodeId()
+
+  const actions: StoryAssetsActions = {
+    listCanvases: vi.fn(async () => canvases),
+    listAssets: vi.fn(async (scope: AssetScope, filter?: AssetFilter) => store.list(scope, filter)),
+    listReservedRefs: vi.fn(async (scope: AssetScope) => store.reservedRefs(scope)),
+    getAsset: vi.fn(async (id: AssetId) => store.get(id)),
+    upsertAsset: vi.fn(async (scope: AssetScope, input: AssetInput) => store.upsert(scope, input, { author: 'person' })),
+    deleteAsset: vi.fn(async (id: AssetId) => { store.delete(id) }),
+    deleteVariant: vi.fn(async (id: VariantId) => { store.deleteVariant(id) }),
+    addImage: vi.fn(async (variantId: VariantId, input: AddImageRequest) => store.addImage(variantId, input.mediaId, input)),
+    uploadImage: vi.fn(async (request: UploadAssetImageRequest) => {
+      const mediaId = newMediaObjectId()
+      return store.addImage(request.variantId, mediaId, {
+        ...(request.caption !== undefined ? { caption: request.caption } : {}),
+        ...(request.isPrimary !== undefined ? { isPrimary: request.isPrimary } : {}),
+      })
+    }),
+    updateImage: vi.fn(async (id: AssetImageId, input: UpdateImageInput) => store.updateImage(id, input)),
+    removeImage: vi.fn(async (id: AssetImageId) => { store.removeImage(id) }),
+    openImageNode: vi.fn(async (request: OpenAssetImageNodeRequest) => ({
+      canvasId: request.canvasId,
+      nodeId: createdNodeId,
+      created: true,
+    })),
+    openMedia: vi.fn((request: MediaViewerOpenRequest) => { openedMedia.push(request) }),
+    navigateCanvas: vi.fn((target: CanvasFocus) => { navigatedTargets.push(target) }),
+    emitChanged: vi.fn((_change: StoryAssetsChange) => {}),
+  }
+
+  return { store, actions, openedMedia, navigatedTargets, createdNodeId }
+}
+
+describe('variant and gallery pure helpers', () => {
+  it('previews stable @var_* ref keys with collision suffixes and rejects blank or base', () => {
+    expect(previewVariantRefKey('char_alice', '')).toBeNull()
+    expect(previewVariantRefKey('char_alice', 'base')).toBeNull()
+    expect(previewVariantRefKey('char_alice', 'ep02')).toBe('var_char-alice-ep02')
+    expect(previewVariantRefKey('char_alice', 'ep02', new Set(['var_char-alice-ep02']))).toBe('var_char-alice-ep02-2')
+  })
+
+  it('orders default variant first, resolves inheritance chains, and resolves inherited images', () => {
+    const scope: AssetScope = { kind: 'canvas', id: newCanvasId() }
+    const store = createFakeStoryAssets()
+    const alice = store.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
+    const baseMedia = newMediaObjectId()
+    const baseImage = store.addImage(alice.defaultVariantId, baseMedia, { caption: 'Base look', isPrimary: true })
+
+    store.upsert(scope, {
+      id: alice.id,
+      type: 'character',
+      name: 'Alice',
+      variants: [{ stateKey: 'ep02', title: 'Episode 2', inheritsFromVariantId: alice.defaultVariantId }],
+    }, { author: 'person' })
+
+    const detail = store.get(alice.id)
+    const ep02 = detail.variants.find(item => item.stateKey === 'ep02')!
+    store.upsert(scope, {
+      id: alice.id,
+      type: 'character',
+      name: 'Alice',
+      variants: [{ stateKey: 'ep02-rain', title: 'Episode 2 Rain', inheritsFromVariantId: ep02.id }],
+    }, { author: 'person' })
+
+    const updated = store.get(alice.id)
+    const rain = updated.variants.find(item => item.stateKey === 'ep02-rain')!
+
+    const ordered = orderAssetVariants(updated.variants, updated.defaultVariantId)
+    expect(ordered[0]?.stateKey).toBe('base')
+
+    const chain = resolveVariantInheritanceChain(updated.variants, rain.id)
+    expect(chain.map(item => item.stateKey)).toEqual(['ep02-rain', 'ep02', 'base'])
+
+    const resolution = resolveVariantImages(updated, rain.id)
+    expect(resolution.own).toHaveLength(0)
+    expect(resolution.inherited).toHaveLength(1)
+    expect(resolution.inherited[0]?.image.id).toBe(baseImage.id)
+    expect(resolution.inherited[0]?.fromVariant.stateKey).toBe('base')
+
+    const extraMedia = newMediaObjectId()
+    const secondImage = store.addImage(alice.defaultVariantId, extraMedia, { caption: 'Side', isPrimary: false })
+    expect(sortVariantImages([secondImage, baseImage]).map(item => item.id)).toEqual([baseImage.id, secondImage.id])
+    expect(isAllowedAssetImageMime('image/png')).toBe(true)
+    expect(isAllowedAssetImageMime('text/plain')).toBe(false)
+  })
+})
+
+describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', () => {
+  it('manages variants (add, edit, inheritance preview, delete, copy @var_*)', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const canvases: CanvasMeta[] = [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }]
+    const { store, actions } = createFullFakeActions(canvases)
+    const alice = store.upsert(scope, {
+      type: 'character',
+      name: 'Alice',
+      description: 'Red coat detective',
+    }, { author: 'person' })
+
+    const writeText = vi.fn(async (_text: string) => {})
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    const view = render(
+      <StoryAssetsBoard actions={actions} queryClient={queryClient} t={t} />,
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-detail-btn-char_alice')).toBeTruthy()
+    })
+
+    // Open detail panel
+    fireEvent.click(view.getByTestId('hua-asset-detail-btn-char_alice'))
+    const detailPanel = await waitFor(() => view.getByTestId('hua-asset-detail-panel'))
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId('hua-variant-item-base')).toBeTruthy()
+    })
+
+    // Copy @var_* reference for base variant
+    const baseVariant = store.get(alice.id).variants.find(item => item.stateKey === 'base')!
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-copy-base'))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(`@${baseVariant.refKey}`)
+    })
+    expect(within(detailPanel).getByTestId('hua-variant-copy-base').textContent).toBe(en.copiedRef)
+
+    // Add a new variant inheriting from default
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-add-btn'))
+    const form = within(detailPanel).getByTestId('hua-variant-form')
+
+    // Reject reserved "base" stateKey
+    fireEvent.change(within(form).getByLabelText(en.variantStateKey), { target: { value: 'base' } })
+    expect(within(form).getByText(en.variantStateKeyBaseReserved)).toBeTruthy()
+
+    // Enter valid stateKey and title, verify live @var_* preview
+    fireEvent.change(within(form).getByLabelText(en.variantStateKey), { target: { value: 'ep02' } })
+    expect(within(form).getByTestId('hua-variant-ref-preview').textContent).toContain('@var_char-alice-ep02')
+    fireEvent.change(within(form).getByLabelText(en.variantTitle), { target: { value: 'Episode 2 Rain Coat' } })
+    fireEvent.click(within(form).getByRole('button', { name: en.variantCreate }))
+
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId('hua-variant-item-ep02')).toBeTruthy()
+    })
+
+    // Select ep02 variant and verify inheritance chain preview
+    fireEvent.click(within(within(detailPanel).getByTestId('hua-variant-item-ep02')).getByText('Episode 2 Rain Coat'))
+    await waitFor(() => {
+      const preview = within(detailPanel).getByTestId('hua-variant-inheritance-preview')
+      expect(preview.textContent).toContain('Episode 2 Rain Coat')
+      expect(preview.textContent).toContain(baseVariant.refKey)
+    })
+
+    // Edit ep02 variant title
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-edit-ep02'))
+    const editForm = within(detailPanel).getByTestId('hua-variant-form')
+    expect(within(editForm).getByLabelText<HTMLInputElement>(en.variantStateKey).disabled).toBe(true)
+    fireEvent.change(within(editForm).getByLabelText(en.variantTitle), { target: { value: 'Episode 2 Storm Coat' } })
+    fireEvent.click(within(editForm).getByRole('button', { name: en.variantSave }))
+
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId('hua-variant-item-ep02').textContent).toContain('Episode 2 Storm Coat')
+    })
+
+    // Delete ep02 variant
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-delete-ep02'))
+    await waitFor(() => {
+      expect(within(detailPanel).queryByTestId('hua-variant-item-ep02')).toBeNull()
+    })
+  })
+
+  it('uploads local images, opens @hua/ui-media viewer, sets primary, removes images, and jumps to canvas image node', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const canvases: CanvasMeta[] = [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }]
+    const { store, actions, openedMedia, navigatedTargets, createdNodeId } = createFullFakeActions(canvases)
+
+    const alice = store.upsert(scope, {
+      type: 'character',
+      name: 'Alice',
+      description: 'Red coat detective',
+      variants: [{ stateKey: 'ep02', title: 'Episode 2' }],
+    }, { author: 'person' })
+    const initialMediaId = newMediaObjectId()
+    const initialImage = store.addImage(alice.defaultVariantId, initialMediaId, {
+      caption: 'Reference portrait',
+      isPrimary: true,
+    })
+
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    const view = render(
+      <StoryAssetsBoard
+        actions={actions}
+        initialSelectedAssetId={alice.id}
+        queryClient={queryClient}
+        t={t}
+      />,
+    )
+
+    const detailPanel = await waitFor(() => view.getByTestId('hua-asset-detail-panel'))
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId(`hua-gallery-image-${initialImage.refKey}`)).toBeTruthy()
+    })
+
+    // Thumbnail uses same-origin thumb URL (?v=thumb&rev=1)
+    const imgEl = within(detailPanel).getByTestId(`hua-gallery-image-${initialImage.refKey}`).querySelector('img')
+    expect(imgEl?.getAttribute('src')).toBe(mediaThumbUrl(initialMediaId))
+
+    // Clicking image opens @hua/ui-media viewer
+    fireEvent.click(within(within(detailPanel).getByTestId(`hua-gallery-image-${initialImage.refKey}`)).getByRole('button', {
+      name: 'Reference portrait',
+    }))
+    expect(openedMedia).toHaveLength(1)
+    expect(openedMedia[0]).toMatchObject({
+      index: 0,
+      source: 'gallery',
+      items: [{ mediaId: initialMediaId, kind: 'image', title: 'Reference portrait' }],
+    })
+
+    // Reject invalid file type before upload
+    const fileInput = within(detailPanel).getByTestId<HTMLInputElement>('hua-gallery-file-input')
+    const invalidFile = new File(['hello'], 'notes.txt', { type: 'text/plain' })
+    fireEvent.change(fileInput, { target: { files: [invalidFile] } })
+    await waitFor(() => {
+      expect(within(detailPanel).getByTestId('hua-gallery-upload-error').textContent).toBe(en.galleryInvalidFile)
+    })
+    expect(actions.uploadImage).not.toHaveBeenCalled()
+
+    // Upload valid PNG file -> binds new image
+    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'alice-turnaround.png', { type: 'image/png' })
+    Object.defineProperty(pngFile, 'arrayBuffer', {
+      value: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+    })
+    fireEvent.change(fileInput, { target: { files: [pngFile] } })
+    await waitFor(() => {
+      expect(actions.uploadImage).toHaveBeenCalledTimes(1)
+    })
+
+    // Wait for second image to appear in gallery, then promote to primary and remove the first image
+    await waitFor(() => {
+      expect(within(detailPanel).getAllByRole('button', { name: en.galleryRemove })).toHaveLength(2)
+    })
+    fireEvent.click(within(detailPanel).getByRole('button', { name: en.gallerySetPrimary }))
+    await waitFor(() => {
+      expect(actions.updateImage).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.click(within(detailPanel).getByTestId(`hua-gallery-remove-${initialImage.refKey}`))
+    await waitFor(() => {
+      expect(within(detailPanel).queryByTestId(`hua-gallery-image-${initialImage.refKey}`)).toBeNull()
+    })
+
+    // One-click generate / locate image node on canvas
+    fireEvent.click(within(detailPanel).getByTestId('hua-asset-generate-canvas-btn'))
+    await waitFor(() => {
+      expect(actions.openImageNode).toHaveBeenCalledWith({
+        canvasId,
+        assetId: alice.id,
+        variantId: alice.defaultVariantId,
+      })
+    })
+    expect(navigatedTargets).toEqual([{ canvasId, nodeId: createdNodeId }])
+    expect(within(detailPanel).getByTestId('hua-asset-canvas-notice').textContent).toBe(en.openImageNodeCreated)
+  })
+
+  it('shows inherited preview images on child variants and handles detail error + retry', async () => {
+    const t = createTranslator('zh')
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const canvases: CanvasMeta[] = [{ id: canvasId, title: '第一集', createdAt: 1, updatedAt: 1 }]
+    const { store, actions } = createFullFakeActions(canvases)
+
+    const alice = store.upsert(scope, { type: 'character', name: '林晚' }, { author: 'person' })
+    const baseMediaId = newMediaObjectId()
+    const baseImage = store.addImage(alice.defaultVariantId, baseMediaId, { caption: '默认造型', isPrimary: true })
+    store.upsert(scope, {
+      id: alice.id,
+      type: 'character',
+      name: '林晚',
+      variants: [{ stateKey: 'ep02', title: '雨夜造型', inheritsFromVariantId: alice.defaultVariantId }],
+    }, { author: 'person' })
+
+    const getAssetSpy = vi.fn()
+      .mockRejectedValueOnce(new Error('network'))
+      .mockImplementation(async (id: AssetId) => store.get(id))
+    const actionsWithFlakyDetail: StoryAssetsActions = { ...actions, getAsset: getAssetSpy }
+
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+
+    const view = render(
+      <StoryAssetsBoard
+        actions={actionsWithFlakyDetail}
+        initialSelectedAssetId={alice.id}
+        queryClient={queryClient}
+        t={t}
+      />,
+    )
+
+    // Initial load error -> retry succeeds
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-detail-error')).toBeTruthy()
+    })
+    fireEvent.click(within(view.getByTestId('hua-asset-detail-error')).getByRole('button', { name: zh.retry }))
+
+    await waitFor(() => {
+      expect(view.getByTestId('hua-variant-item-ep02')).toBeTruthy()
+    })
+
+    // Switch to child variant ep02 -> shows inherited preview from base variant
+    fireEvent.click(within(view.getByTestId('hua-variant-item-ep02')).getByText('雨夜造型'))
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-gallery-inherited')).toBeTruthy()
+      expect(view.getByTestId(`hua-gallery-inherited-${baseImage.refKey}`)).toBeTruthy()
+    })
+  })
+
+  it('integrates @hua/ui-assets plugin with @hua/ui-media overlay and hua/canvas/navigate event', async () => {
+    const runtime = await SlotTestRuntime.create()
+    onTestFinished(() => runtime.dispose())
+    const { ctx } = runtime
+
+    const locale = new LocaleRuntime(ctx)
+    locale.setLocale('en')
+    ctx.provide('locale', locale)
+    runtime.slots.installLocale(locale)
+    ctx.provide('layout', { selectPanel: vi.fn() } as never)
+
+    const store = createFakeStoryAssets()
+    const canvasId = newCanvasId()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const alice = store.upsert(scope, { type: 'character', name: 'Alice', description: 'Detective' }, { author: 'person' })
+    const mediaId = newMediaObjectId()
+    const bound = store.addImage(alice.defaultVariantId, mediaId, { caption: 'Hero portrait', isPrimary: true })
+    const targetNodeId = newNodeId()
+
+    const navigated: CanvasFocus[] = []
+    ctx.on('hua/canvas/navigate', target => { navigated.push(target) })
+
+    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    runtime.remote.provideNamespaces({
+      storyAssets: {
+        list: vi.fn(async (s: AssetScope, filter?: AssetFilter) => ({ ok: true as const, value: store.list(s, filter) })),
+        reservedRefs: vi.fn(async (s: AssetScope) => ({ ok: true as const, value: store.reservedRefs(s) })),
+        get: vi.fn(async (id: AssetId) => ({ ok: true as const, value: store.get(id) })),
+        upsert: vi.fn(async (s: AssetScope, input: AssetInput) => ({ ok: true as const, value: store.upsert(s, input, { author: 'person' }) })),
+        delete: vi.fn(async (id: AssetId) => { store.delete(id); return { ok: true as const, value: undefined } }),
+        deleteVariant: vi.fn(async (id: VariantId) => { store.deleteVariant(id); return { ok: true as const, value: undefined } }),
+        addImage: vi.fn(async (variantId: VariantId, input: { mediaId: typeof mediaId }) => ({
+          ok: true as const, value: store.addImage(variantId, input.mediaId),
+        })),
+        updateImage: vi.fn(async (id: AssetImageId, input: UpdateImageInput) => ({
+          ok: true as const, value: store.updateImage(id, input),
+        })),
+        removeImage: vi.fn(async (id: AssetImageId) => { store.removeImage(id); return { ok: true as const, value: undefined } }),
+        watch: vi.fn(async function* () {}),
+      },
+      canvas: {
+        list: vi.fn(async () => ({
+          ok: true as const,
+          value: { items: [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }], views: [] },
+        })),
+      },
+      assetActions: {
+        uploadImage: vi.fn(async () => ({ ok: true as const, value: bound })),
+        openImageNode: vi.fn(async (request: OpenAssetImageNodeRequest) => ({
+          ok: true as const,
+          value: { canvasId: request.canvasId, nodeId: targetNodeId, created: false },
+        })),
+      },
+    })
+
+    function RootHost({ renderSlot }: PropsRenderSlots<'main' | 'shell.overlay'>) {
+      return (
+        <div>
+          {renderSlot('main', {}, { entryKey: ASSETS_PANEL_ID })}
+          {renderSlot('shell.overlay')}
+        </div>
+      )
+    }
+
+    await runtime.root.declare({
+      main: { kind: 'keyed', scope: 'root' },
+      'sidebar.panellist': { kind: 'list', scope: 'root' },
+      'shell.overlay': { kind: 'list', scope: 'root' },
+    }, RootHost)
+
+    await runtime.mount(uiMedia)
+    await runtime.mount(uiAssets)
+
+    const view = runtime.renderRoot()
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-detail-btn-char_alice')).toBeTruthy()
+    })
+
+    // Open asset details
+    fireEvent.click(view.getByTestId('hua-asset-detail-btn-char_alice'))
+    const galleryItem = await waitFor(() => view.getByTestId(`hua-gallery-image-${bound.refKey}`))
+
+    // Click gallery thumbnail -> @hua/ui-media overlay opens
+    fireEvent.click(within(galleryItem).getByRole('button', { name: 'Hero portrait' }))
+    await waitFor(() => {
+      expect(view.getByTestId('hua-media-viewer')).toBeTruthy()
+    })
+    expect(view.getByTestId('hua-media-viewer').getAttribute('data-source')).toBe('gallery')
+
+    // Click generate / locate on canvas -> emits hua/canvas/navigate
+    fireEvent.click(view.getByTestId('hua-asset-generate-canvas-btn'))
+    await waitFor(() => {
+      expect(navigated).toEqual([{ canvasId, nodeId: targetNodeId }])
+    })
+  })
+})
