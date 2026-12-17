@@ -59,7 +59,7 @@ def overview(now, plan, milestones, issues, pools):
             progress, count = f"`{bar}` {done / total:.0%}", f"{done} / {total}"
             if key in ("M1", "M2"):
                 name = info["name"].split("（")[0]
-                summary.append(f"{key} {name} {done / total:.0%}（预计 {info['eta']}）")
+                summary.append(f"{key} {name} {done / total:.0%}（预计 {info['eta'].removeprefix('约 ')}）")
         due = m["due_on"][5:10] if m["due_on"] else "未设置"
         lines.append(f"| **{key}** {info['name']} | {progress} | {count} | {due} | {info['eta']} |")
 
@@ -112,6 +112,17 @@ def report(today, body, issues):
     return "\n".join(lines) + "\n"
 
 
+def publish_project(summary, body):
+    project = gh("project", "view", "1", "--owner", "HUAHUAI23", "--format", "json")
+    mutation = """mutation($id:ID!, $summary:String!, $body:String!) {
+      updateProjectV2(input:{projectId:$id, shortDescription:$summary, readme:$body}) {
+        projectV2 { id }
+      }
+    }"""
+    gh("api", "graphql", "-f", f"query={mutation}", "-f", f"id={project['id']}",
+       "-f", f"summary={summary}", "-f", f"body={body}")
+
+
 def publish(body):
     matches = [i for i in gh("issue", "list", "--limit", "1000", "--json", "title,number,isPinned")
                if i["title"] == TITLE]
@@ -132,6 +143,7 @@ def publish(body):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--project", action="store_true", help="更新计划表简介与 README")
     args = parser.parse_args()
     milestones = pages("milestones?state=all&per_page=100")
     issues = pages("issues?state=all&per_page=100")
@@ -139,8 +151,13 @@ if __name__ == "__main__":
     plan = read(HERE.parents[1] / "docs/plan-overview.json")
     pools = limits((STATE / "pools.conf").read_text())
     summary, body = overview(now, plan, milestones, issues, pools)
-    body = report(now.date(), body, issues)
+    if not args.project:
+        body = report(now.date(), body, issues)
     if args.preview:
+        if args.project:
+            print(summary)
         print(body)
+    elif args.project:
+        publish_project(summary, body)
     else:
         publish(body)

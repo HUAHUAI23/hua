@@ -129,5 +129,42 @@ class FixSlot(unittest.TestCase):
         self.assertIn("e10/TEST-1", self.job["reason"])
 
 
+class OverviewSchedule(unittest.TestCase):
+    @patch("controller.traceback.print_exc")
+    @patch("controller.run")
+    @patch("controller.dt")
+    def test_retry_project_independently_of_daily_report(self, clock, run, log):
+        import datetime as dt
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from controller import maintenance
+
+        calls = []
+
+        def execute(path, *args, **kwargs):
+            calls.append((path.name, *args))
+            if args == ("--project",) and calls.count((path.name, *args)) == 1:
+                raise OSError("project unavailable")
+            return ""
+
+        run.side_effect = execute
+        now = dt.datetime(2026, 12, 17, 10, tzinfo=dt.UTC)
+        clock.datetime.now.return_value = now
+        with TemporaryDirectory() as directory, patch("controller.STATE", Path(directory)):
+            maintenance()
+            log.assert_called_once()
+            self.assertFalse((Path(directory) / "overview-hour").exists())
+            self.assertTrue((Path(directory) / "reported").exists())
+            maintenance()
+            maintenance()
+            self.assertEqual(calls.count(("progress-report.sh", "--project")), 2)
+            clock.datetime.now.return_value = now + dt.timedelta(hours=1)
+            maintenance()
+        self.assertEqual(calls.count(("progress-report.sh", "--project")), 3)
+        self.assertEqual(calls.count(("progress-report.sh",)), 1)
+        self.assertEqual(calls.count(("sync-plan.py",)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

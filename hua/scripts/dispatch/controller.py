@@ -426,7 +426,15 @@ def maintenance(only=None):
     for line in run(HERE.parent / "b0-pending.sh").splitlines():
         key, _, text = line.partition(" ")
         alert(key, text)
-    today = dt.datetime.now(dt.UTC).date().isoformat()
+    now = dt.datetime.now(dt.UTC)
+    hour = now.isoformat(timespec="hours")
+    if read(STATE / "overview-hour", "") != hour:
+        try:
+            print(run(HERE.parent / "progress-report.sh", "--project", timeout=240))
+            save(STATE / "overview-hour", hour)
+        except (OSError, subprocess.SubprocessError):
+            traceback.print_exc()
+    today = now.date().isoformat()
     if read(STATE / "reported", "") != today:
         print(run(HERE.parent / "progress-report.sh", timeout=240))
         print(run(HERE.parent / "sync-plan.py", timeout=300))

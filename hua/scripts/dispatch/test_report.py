@@ -22,7 +22,7 @@ class Overview(unittest.TestCase):
 
     def test_plan_and_daily_progress(self):
         summary, body = self.render([])
-        self.assertEqual(summary, "整体约 35% · M1 画一只猫 30%（预计 约 12-20）")
+        self.assertEqual(summary, "整体约 35% · M1 画一只猫 30%（预计 12-20）")
         self.assertIn("12-18 02:00（北京时间）", body)
         self.assertIn("画一只猫（试用） | `███░░░░░░░` 30% | 3 / 10 | 12-21 | 约 12-20", body)
         self.assertIn("导演 | 未拆分 | — | 未设置 | 待拆分", body)
@@ -47,3 +47,15 @@ class Overview(unittest.TestCase):
         self.assertIn("/issues/42", body)
         self.assertIn("近 24 小时合并 **2** 个 PR", body)
         self.assertIn("审查中 **1** · 开发中 **1** · 排队待派 **2** · 卡住 **1**", body)
+
+    @patch("report.gh")
+    def test_publish_both_project_fields(self, gh):
+        from report import publish_project
+
+        gh.return_value = {"id": "project-id"}
+        publish_project("简介", "正文")
+        args = gh.call_args.args
+        self.assertIn("updateProjectV2(input:{projectId:$id, shortDescription:$summary, readme:$body})", args[3])
+        self.assertIn("id=project-id", args)
+        self.assertIn("summary=简介", args)
+        self.assertIn("body=正文", args)
