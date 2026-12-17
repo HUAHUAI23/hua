@@ -15,7 +15,7 @@ import type {
   DocumentWriteOptions,
   ReadDocumentOptions,
   SaveDocumentOptions,
-} from '@hua/documents/types'
+} from '@hua/documents'
 import type { DocumentsLocaleKey } from './locales.ts'
 
 /** Minimal canvas summary needed for document scope selection. */
