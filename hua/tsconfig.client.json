@@ -7,6 +7,7 @@
     { "path": "packages/client/ui-media" },
     { "path": "packages/client/ui-assets/tsconfig.client.json" },
     { "path": "packages/client/ui-documents" },
+    { "path": "packages/client/ui-free-chat" },
     { "path": "packages/client/ui-layout" },
     { "path": "packages/client/ui-hello" },
     { "path": "packages/agent/sample-notes/tsconfig.client.json" },
