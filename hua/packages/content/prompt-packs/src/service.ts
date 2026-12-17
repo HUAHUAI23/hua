@@ -1,4 +1,5 @@
 /** SQLite-backed prompt module overrides and deterministic three-layer assembly. */
+import { createHash } from 'node:crypto'
 import type { HuaDb, SqliteRow } from '@hua/db'
 import { isUuidV7, uuidv7 } from '@hua/ids'
 import { assemblePromptSnapshot, parsePromptModuleInput, PromptPackError, PromptModuleInputSchema, type PromptPacks } from './contract.ts'
@@ -16,6 +17,10 @@ function isLocale(value: string): value is PromptLocale {
 function text(value: unknown): string {
   if (typeof value !== 'string') throw new PromptPackError('HUA_PROMPT_PACK_STORAGE_FAILED')
   return value
+}
+
+function contentDigest(content: string): string {
+  return createHash('sha256').update(content).digest('hex')
 }
 
 function integer(value: unknown): number {
@@ -67,7 +72,8 @@ function stateFromBuiltIn(chain: PromptChainKey, locale: PromptLocale, moduleKey
   if (!row || row.deleted_at !== null) {
     return { ...module, source: 'default', rev: row ? integer(row.rev) : null }
   }
-  return { ...module, ...rowInput(row), source: 'override', rev: integer(row.rev) }
+  const input = rowInput(row)
+  return { ...module, ...input, digest: contentDigest(input.content), source: 'override', rev: integer(row.rev) }
 }
 
 function findRow(database: HuaDb, chain: PromptChainKey, locale: PromptLocale, moduleKey: string): SqliteRow | undefined {
