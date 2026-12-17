@@ -11,6 +11,7 @@
     { "path": "../../../../packages/util/error" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
-    { "path": "../../foundation/ids" }
+    { "path": "../../foundation/ids" },
+    { "path": "../../media/media-store" }
   ]
 }

@@ -1,6 +1,7 @@
 /** Backup-aware schema for scoped story assets, states and media bindings. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import { createStoryAssets } from './store.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
 const entity = `
@@ -73,13 +74,32 @@ export const STORY_ASSET_MIGRATIONS: readonly ModuleMigration[] = [{
         WHERE is_primary = 1 AND deleted_at IS NULL;
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    for (const [table, prefix] of [
+      ['story_assets', "CASE NEW.asset_type WHEN 'character' THEN 'char' ELSE NEW.asset_type END"],
+      ['story_asset_variants', "'var'"],
+      ['story_asset_images', "'img'"],
+    ]) {
+      const valid = `NEW.ref_key GLOB ((${prefix}) || '_[a-z0-9]*')
+        AND substr(NEW.ref_key, length(${prefix}) + 2) NOT GLOB '*[^a-z0-9-]*'
+        AND NEW.ref_key NOT GLOB '*--*'
+        AND substr(NEW.ref_key, -1, 1) != '-'`
+      for (const action of ['INSERT', 'UPDATE OF ref_key']) {
+        const trigger = `${table}_ref_key_${action.startsWith('INSERT') ? 'insert' : 'update'}`
+        db.exec(`CREATE TRIGGER ${trigger} BEFORE ${action} ON ${table}
+          WHEN NOT (${valid}) BEGIN SELECT RAISE(ABORT, 'invalid story asset ref key'); END`)
+      }
+    }
+  },
 }]
 
 /** Host migration plugin name. */
 export const name = 'hua-story-assets'
 
 /** The schema owns only story asset tables. */
-export const inject = ['huaDb']
+export const inject = ['huaDb', 'mediaStore']
 
 /**
  * Registers migrations and atomic outbox writes for the lifetime of this plugin.
@@ -90,5 +110,15 @@ export function apply(ctx: Context): void {
   for (const entityType of ['story_asset', 'story_asset_variant', 'story_asset_image']) {
     const table = `${entityType}s`
     ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
+  }
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_image', 'backup'), 'story asset image references')
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_voice', 'backup'), 'story asset voice references')
+  ctx.provide('storyAssets', createStoryAssets(ctx.huaDb, ctx.mediaStore))
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Scoped story assets with transactional SQLite and media references. */
+    storyAssets: import('./contract.ts').StoryAssets
   }
 }

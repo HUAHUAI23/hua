@@ -4,11 +4,13 @@ Host 通过 `ctx.storyAssets` 管理角色、场景、道具及其变体与图�
 
 接口、持久化和失败处理见 [AST 模块规格](../../../docs/modules/AST.md)。
 
-Host 加载插件时，`ctx.huaDb` 执行 `story_assets` 迁移并注册三张备份表。写入和软删除均通过事务内的 `session.writeSyncable` 完成。卸载只释放注册，保留持久化数据。此入口尚未挂载生产服务。
+Host 加载插件时，`ctx.huaDb` 执行 `story_assets` 迁移并注册三张备份表，`ctx.mediaStore` 注册图片和声音引用所有者。插件提供 SQLite 持久化的 `ctx.storyAssets`。新增、更新和软删除使用事务内的 `session.writeSyncable`，图片及声音引用通过同一事务的 `mediaStore.ref` / `unref` 维护。软删除保留行和已分配引用键。
+
+`upsert` 按 ID 或作用域、类型与规范化名称创建或更新资产，并合并变体。`delete` 软删除资产及其变体和图片。`deleteVariant` 软删除非默认变体及图片，仍被其他变体继承时返回冲突。`addImage` 添加绑定，`updateImage` 更新说明或主图，`removeImage` 软删除绑定。`get` 返回包含有效变体与图片的快照。`resolveRef(scope, assetRef, options)` 按文本中的显式 `@var_` 引用、文本状态匹配、分集变体 ID、默认变体的顺序，返回首个有图片的状态的主图或第一张图片。
 
 ## 契约测试
 
-测试通过 `ctx.provide('storyAssets', createFakeStoryAssets())` 注入独立内存实例。fake 接受已分配的媒体 ID，不读取媒体文件。后续真实服务可复用 `tests/contract.ts`，夹具提供有效的作用域和媒体。
+契约测试使用 `createFakeStoryAssets()` 注入独立内存实例。fake 接受已分配的媒体 ID，不读取媒体文件。共享契约由 fake 与 SQLite 服务共同运行。
 
 ```ts
 const scope = { kind: 'canvas', id: newCanvasId() } as const

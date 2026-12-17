@@ -18,7 +18,8 @@
     "@deepseek-ai/dsh-error": "workspace:^",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
-    "@hua/ids": "workspace:~"
+    "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
