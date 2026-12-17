@@ -153,18 +153,21 @@ declare module '@deepseek-ai/cordis' {
   }
   interface Events {
     /**
+     * A local task entered the queue, started running, or reported progress.
      * @mode emit
-     * @param event - 排队、开工或进度事务提交后的摘要。
+     * @param event - Committed status, version, and progress for the current stage.
      */
     'hua/task/local-updated'(event: LocalTaskUpdated): void
     /**
+     * A local task committed its final status after success, failure, or cancellation.
      * @mode emit
-     * @param event - 已提交终态的安全摘要。
+     * @param event - Task initiator, final progress, and outcome.
      */
     'hua/task/local-settled'(event: LocalTaskSettled): void
     /**
+     * Startup reconciliation completed for a local task.
      * @mode emit
-     * @param event - 启动对账完成后的任务版本。
+     * @param event - Reconciled status, execution generation, and status version.
      */
     'hua/task/local-recovered'(event: LocalTaskRecovered): void
   }

@@ -31,7 +31,13 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 
 `registerExecutor('compose', executor)` 返回注销函数。每次认领带独立代次、AbortSignal 和进度回调。已请求取消时，执行器释放资源后的结果按取消处理。TSK 先核对代次再调用终态事务回调 `onSettled`。旧代次进度和结果均报 `HUA_TASK_STATE_CONFLICT`。
 
-入队、开工和进度提交后发 `hua/task/local-updated`，终态提交后发 `hua/task/local-settled`，对账完成后发 `hua/task/local-recovered`。订阅方按项目过滤，按 statusVersion 去重，重连用 get/list 补读。事件不含清单、临时路径、提交键或摘要，进度不写入模型上下文。本包的生成任务插件不自动安装本地任务服务。
+| 事件 | 载荷类型 | 发送时机与内容 |
+|---|---|---|
+| `hua/task/local-updated` | `LocalTaskUpdated` | 入队、开工或进度提交后，报告当前状态和阶段进度。 |
+| `hua/task/local-settled` | `LocalTaskSettled` | 终态事务提交后，报告发起者、最终进度和成功、失败或取消的结果。 |
+| `hua/task/local-recovered` | `LocalTaskRecovered` | 启动对账完成后，报告任务状态、执行代次和状态版本。 |
+
+订阅方按项目过滤，按 statusVersion 去重，重连用 get/list 补读。事件不含清单、临时路径、提交键或摘要，进度不写入模型上下文。本包的生成任务插件不自动安装本地任务服务。
 
 `createFakeLocalTasks({ database, events: ctx, startJob: spec => ctx.jobs.start(spec) })` 使用内存快照和夹具提供的事务。注册执行器后，用 `run(projectId, taskId)` 认领一项任务。可在执行器挂起时调用 `recover(projectId, taskId)` 撤销执行权，然后重新认领。fake 不自动调度，不持久化队列和投递收据。
 
