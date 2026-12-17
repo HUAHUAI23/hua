@@ -86,6 +86,9 @@
     - id: hua-ui-media
       name: '@hua/ui-media'
 
+    - id: hua-ui-assets
+      name: '@hua/ui-assets'
+
     - id: sample-notes
       name: '@hua/sample-notes'
 

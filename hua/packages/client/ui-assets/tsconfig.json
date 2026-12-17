@@ -1,0 +1,21 @@
+{
+  "extends": "../../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../packages/client/locale/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-layout/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-renderer/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-sidebar" },
+    { "path": "../../../../packages/client/ui-slots" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../canvas/canvas-yjs" },
+    { "path": "../../content/story-assets" },
+    { "path": "../../foundation/ids" }
+  ]
+}
