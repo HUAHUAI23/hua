@@ -2,3 +2,4 @@
 export * from './types.ts'
 export * from './contract.ts'
 export * from './errors.ts'
+export { createFakePlaybooks, type FakePlaybooksOptions } from './fake.ts'
