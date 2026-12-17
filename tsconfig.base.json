@@ -38,6 +38,8 @@
       "@hua/ui-assets/types": ["./hua/packages/client/ui-assets/src/types.ts"],
       "@hua/ui-assets/client": ["./hua/packages/client/ui-assets/src/client/index.ts"],
       "@hua/ui-documents/client": ["./hua/packages/client/ui-documents/src/client/index.ts"],
+      "@hua/ui-tasks/types": ["./hua/packages/client/ui-tasks/src/types.ts"],
+      "@hua/ui-tasks/client": ["./hua/packages/client/ui-tasks/src/client/index.ts"],
       "@hua/ui-layout-host": ["./hua/packages/client/ui-layout-host/src"],
       "@hua/ui-layout-host/types": ["./hua/packages/client/ui-layout-host/src/types.ts"],
       "@hua/canvas-yjs/types": ["./hua/packages/canvas/canvas-yjs/src/types.ts"],
@@ -807,6 +809,7 @@
       "@hua/ui-layout": ["./hua/packages/client/ui-layout/src"],
       "@hua/ui-media": ["./hua/packages/client/ui-media/src"],
       "@hua/ui-settings-models": ["./hua/packages/client/ui-settings-models/src"],
+      "@hua/ui-tasks": ["./hua/packages/client/ui-tasks/src"],
       "@hua/usage": ["./hua/packages/generation/usage/src"]
       // END generated package aliases
     }
