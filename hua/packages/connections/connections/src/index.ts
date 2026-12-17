@@ -560,7 +560,9 @@ export function apply(ctx: Context, config?: Config): void {
       if (!saved) throw new GenerationError('Connection could not be registered', 'HUA_GEN_CONNECTION_MISSING')
       return saved
     },
-    remove: id => selector.remove(id),
+    remove(id) {
+      selector.remove(id)
+    },
     sourceFor: kind => sourceSelection.get(kind) ?? 'byok',
     resolveSource(kind, model) {
       const source = service.sourceFor(kind)

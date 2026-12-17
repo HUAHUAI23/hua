@@ -66,14 +66,17 @@ export const inject = ['huaDb']
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('usage', USAGE_MIGRATIONS), 'usage migrations')
   new UsageController(ctx)
-  ctx.on('hua/generation/call-finished', event => recordUsage(ctx, event))
-  ctx.on('session/event', (session, event) => recordLlmUsage(ctx, session.id, event))
+  ctx.on('hua/generation/call-finished', event => {
+    recordUsage(ctx, event)
+  })
+  ctx.on('session/event', (session, event) => {
+    recordLlmUsage(ctx, session.id, event)
+  })
 }
 
 function recordLlmUsage(ctx: Context, sessionId: SessionId, event: SessionEvent): void {
   if (event.type !== 'assistant/message' || event.data.usage === undefined) return
   const { source } = event.data.message
-  if (source.kind !== 'model') return
   const usage = event.data.usage
   const starts = event.data.stream.map(record => record.type === 'chunk' ? record.time : record.time0)
   const startedAt = starts.length ? Math.min(...starts) : event.time

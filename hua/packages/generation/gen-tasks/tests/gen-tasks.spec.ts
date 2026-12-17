@@ -806,7 +806,7 @@ describe('@hua/gen-tasks', () => {
 
   it('stops a local video poll without resolving another route when the caller lacks cancel', async () => {
     const poll = vi.fn<NonNullable<ModelCaller['poll']>>((_task, { signal }) => new Promise((_resolve, reject) => {
-      signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+      signal?.addEventListener('abort', () => { reject(new Error('Poll aborted')) }, { once: true })
     }))
     const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
     const { service, id, resolveRoute, jobs, env } = await remote({ poll }, { callFinished })

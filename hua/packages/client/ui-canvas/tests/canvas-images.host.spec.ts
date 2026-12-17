@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { CanvasOp, CanvasOrigin } from '@hua/canvas'
-import { ConnectionSelector } from '@hua/connections'
+import { ConnectionSelector, type ConnectionsService } from '@hua/connections'
 import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
 
@@ -109,7 +109,7 @@ describe('ModelSpec parameter validation & reconciliation against real catalog s
 })
 
 describe('Host CanvasImages dynamic params and flow orchestration', () => {
-  it('validates and forwards dynamic Seedream 5.5 params (watermark, outputFormat, size) into genTasks.create draft', () => {
+  it('forwards validated Seedream 5.5 parameters and the selected connection source', () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
 
@@ -118,10 +118,12 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     const taskId = newGenTaskId()
     const mediaId = newMediaObjectId()
     const createdInputs: GenTaskCreateInput[] = []
+    const resolveSource = vi.fn<ConnectionsService['resolveSource']>(() => 'cloud')
 
     ctx.provide('remoteAccess', {} as never)
     ctx.provide('typert', {} as never)
     ctx.provide('typertGateway', {} as never)
+    ctx.provide('connections', { resolveSource })
     ctx.provide('canvas', {
       get: (id: typeof canvasId) => ({ id, title: 'Main', createdAt: 0, updatedAt: 0 }),
       read: (id: typeof canvasId) => ({ id, seq: 1, nodes: [], edges: [] }),
@@ -179,6 +181,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     expect(result).toEqual({ id: taskId, status: 'succeeded', mediaIds: [mediaId] })
     expect(createdInputs).toHaveLength(1)
+    expect(resolveSource).toHaveBeenCalledExactlyOnceWith('image', volcengineSeedream55Spec.key)
+    expect(createdInputs[0]?.source).toBe('cloud')
     expect(createdInputs[0]?.draft.model).toBe(volcengineSeedream55Spec.key)
     expect(createdInputs[0]?.draft.params).toMatchObject({
       prompt: 'Sunlit ceramic studio',
