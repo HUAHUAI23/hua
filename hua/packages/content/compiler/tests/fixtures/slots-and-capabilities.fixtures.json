@@ -110,13 +110,13 @@
         {
           "id": "asset_lin_imageless",
           "type": "character",
-          "refKey": "char_lin_no_img",
+          "refKey": "char_lin-no-img",
           "name": "林岚",
           "defaultVariantId": "var_lin_base",
           "variants": [
             {
               "id": "var_lin_base",
-              "refKey": "var_lin_no_img-base",
+              "refKey": "var_lin-no-img-base",
               "stateKey": "base",
               "title": "默认造型",
               "isDefault": true
@@ -224,8 +224,8 @@
             "shotId": "sh_zh_02",
             "ordinal": 2,
             "title": "无图资产不挤占后续图片编号",
-            "rawEnvelope": "duration: 5s\n---\n林岚 @char_lin_no_img 走进客厅 @scene_livingroom。",
-            "sourceShotBody": "林岚 @char_lin_no_img 走进客厅 @scene_livingroom。",
+            "rawEnvelope": "duration: 5s\n---\n林岚 @char_lin-no-img 走进客厅 @scene_livingroom。",
+            "sourceShotBody": "林岚 @char_lin-no-img 走进客厅 @scene_livingroom。",
             "sourceDuration": { "kind": "seconds", "seconds": 5 }
           },
           "expected": {
@@ -238,7 +238,7 @@
               "林岚走进客厅(图1)"
             ],
             "renderedPromptExcludes": [
-              "@char_lin_no_img",
+              "@char_lin-no-img",
               "@scene_livingroom",
               "图2"
             ],
@@ -257,7 +257,7 @@
             "adjustments": [],
             "blockedRefs": [],
             "issues": [
-              { "code": "reference_without_image", "severity": "warning", "refKey": "char_lin_no_img" }
+              { "code": "reference_without_image", "severity": "warning", "refKey": "char_lin-no-img" }
             ],
             "deterministic": true
           }
@@ -346,13 +346,13 @@
         {
           "id": "asset_ghost_en",
           "type": "character",
-          "refKey": "char_no_img",
+          "refKey": "char_no-img",
           "name": "Narrator",
           "defaultVariantId": "var_narrator_base",
           "variants": [
             {
               "id": "var_narrator_base",
-              "refKey": "var_no_img-base",
+              "refKey": "var_no-img-base",
               "stateKey": "base",
               "title": "Default",
               "isDefault": true
@@ -450,8 +450,8 @@
             "shotId": "sh_en_02",
             "ordinal": 2,
             "title": "Imageless asset does not shift image1 numbering",
-            "rawEnvelope": "duration: 5s\n---\nNarrator @char_no_img steps onto Station @scene_station.",
-            "sourceShotBody": "Narrator @char_no_img steps onto Station @scene_station.",
+            "rawEnvelope": "duration: 5s\n---\nNarrator @char_no-img steps onto Station @scene_station.",
+            "sourceShotBody": "Narrator @char_no-img steps onto Station @scene_station.",
             "sourceDuration": { "kind": "seconds", "seconds": 5 }
           },
           "expected": {
@@ -464,7 +464,7 @@
               "Narrator steps onto Station (image1)."
             ],
             "renderedPromptExcludes": [
-              "@char_no_img",
+              "@char_no-img",
               "@scene_station",
               "image2"
             ],
@@ -483,7 +483,7 @@
             "adjustments": [],
             "blockedRefs": [],
             "issues": [
-              { "code": "reference_without_image", "severity": "warning", "refKey": "char_no_img" }
+              { "code": "reference_without_image", "severity": "warning", "refKey": "char_no-img" }
             ],
             "deterministic": true
           }
@@ -523,7 +523,7 @@
           "refKey": "prop_1",
           "name": "道具1",
           "defaultVariantId": "var_prop_1",
-          "variants": [{ "id": "var_prop_1", "refKey": "var_prop_1-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_1", "refKey": "var_prop-1-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p1", "variantId": "var_prop_1", "refKey": "img_1", "mediaId": "media_1", "isPrimary": true }]
         },
         {
@@ -532,7 +532,7 @@
           "refKey": "prop_2",
           "name": "道具2",
           "defaultVariantId": "var_prop_2",
-          "variants": [{ "id": "var_prop_2", "refKey": "var_prop_2-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_2", "refKey": "var_prop-2-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p2", "variantId": "var_prop_2", "refKey": "img_2", "mediaId": "media_2", "isPrimary": true }]
         },
         {
@@ -541,7 +541,7 @@
           "refKey": "prop_3",
           "name": "道具3",
           "defaultVariantId": "var_prop_3",
-          "variants": [{ "id": "var_prop_3", "refKey": "var_prop_3-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_3", "refKey": "var_prop-3-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p3", "variantId": "var_prop_3", "refKey": "img_3", "mediaId": "media_3", "isPrimary": true }]
         },
         {
@@ -550,7 +550,7 @@
           "refKey": "prop_4",
           "name": "道具4",
           "defaultVariantId": "var_prop_4",
-          "variants": [{ "id": "var_prop_4", "refKey": "var_prop_4-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_4", "refKey": "var_prop-4-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p4", "variantId": "var_prop_4", "refKey": "img_4", "mediaId": "media_4", "isPrimary": true }]
         },
         {
@@ -559,7 +559,7 @@
           "refKey": "prop_5",
           "name": "道具5",
           "defaultVariantId": "var_prop_5",
-          "variants": [{ "id": "var_prop_5", "refKey": "var_prop_5-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_5", "refKey": "var_prop-5-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p5", "variantId": "var_prop_5", "refKey": "img_5", "mediaId": "media_5", "isPrimary": true }]
         },
         {
@@ -568,7 +568,7 @@
           "refKey": "prop_6",
           "name": "道具6",
           "defaultVariantId": "var_prop_6",
-          "variants": [{ "id": "var_prop_6", "refKey": "var_prop_6-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_6", "refKey": "var_prop-6-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p6", "variantId": "var_prop_6", "refKey": "img_6", "mediaId": "media_6", "isPrimary": true }]
         },
         {
@@ -577,7 +577,7 @@
           "refKey": "prop_7",
           "name": "道具7",
           "defaultVariantId": "var_prop_7",
-          "variants": [{ "id": "var_prop_7", "refKey": "var_prop_7-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_7", "refKey": "var_prop-7-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p7", "variantId": "var_prop_7", "refKey": "img_7", "mediaId": "media_7", "isPrimary": true }]
         },
         {
@@ -586,7 +586,7 @@
           "refKey": "prop_8",
           "name": "道具8",
           "defaultVariantId": "var_prop_8",
-          "variants": [{ "id": "var_prop_8", "refKey": "var_prop_8-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_8", "refKey": "var_prop-8-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p8", "variantId": "var_prop_8", "refKey": "img_8", "mediaId": "media_8", "isPrimary": true }]
         },
         {
@@ -595,7 +595,7 @@
           "refKey": "prop_9",
           "name": "道具9",
           "defaultVariantId": "var_prop_9",
-          "variants": [{ "id": "var_prop_9", "refKey": "var_prop_9-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_9", "refKey": "var_prop-9-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p9", "variantId": "var_prop_9", "refKey": "img_9", "mediaId": "media_9", "isPrimary": true }]
         },
         {
@@ -604,7 +604,7 @@
           "refKey": "prop_10",
           "name": "道具10",
           "defaultVariantId": "var_prop_10",
-          "variants": [{ "id": "var_prop_10", "refKey": "var_prop_10-base", "stateKey": "base", "title": "默认", "isDefault": true }],
+          "variants": [{ "id": "var_prop_10", "refKey": "var_prop-10-base", "stateKey": "base", "title": "默认", "isDefault": true }],
           "images": [{ "id": "img_p10", "variantId": "var_prop_10", "refKey": "img_10", "mediaId": "media_10", "isPrimary": true }]
         },
         {

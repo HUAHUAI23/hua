@@ -1,35 +1,14 @@
 /** Exercise the production parser and binder against CHN's offline snapshots. */
 import { ReferenceKeySchema, ShotIdSchema } from '@hua/contracts'
-import type { AssetId, VariantId } from '@hua/story-assets/types'
 import { expect, it } from 'vitest'
 import {
   parseShotEnvelope, resolveShotReferences, type ReferenceSnapshot, type ResolvedPrompt, type ShotReferenceInput,
 } from '../src/index.ts'
 import { loadCompilerFixtureDataset } from './fixtures/loader.ts'
-import type { CompilerFixtureCase, FixtureExpectedMediaSlot, FixtureShotInput } from './fixtures/types.ts'
+import { fixtureShot, snapshot } from './fixtures/snapshot.ts'
+import type { FixtureExpectedMediaSlot } from './fixtures/types.ts'
 
 const fixtures = loadCompilerFixtureDataset('references.fixtures.json').cases
-
-// Fixture IDs stand in for branded database IDs. The fixture manifest grants only its named voices.
-function snapshot(fixture: CompilerFixtureCase, input: FixtureShotInput): ReferenceSnapshot {
-  const voices = fixture.assets.flatMap(asset => asset.voiceRefKey && asset.voiceMediaId
-    ? [{ refKey: asset.voiceRefKey, mediaId: asset.voiceMediaId as MediaId, authorized: true }] : [])
-  return {
-    assets: fixture.assets.map(asset => ({
-      id: asset.id as AssetId, refKey: asset.refKey, defaultVariantId: asset.defaultVariantId as VariantId,
-      variants: asset.variants.map(variant => ({ ...variant, id: variant.id as VariantId })),
-      images: asset.images.map(image => ({
-        ...image, variantId: image.variantId as VariantId, mediaId: image.mediaId as MediaId,
-      })),
-    })),
-    uploads: fixture.uploads.map(upload => ({ ...upload, mediaId: upload.mediaId as MediaId })),
-    voices,
-    episodeVariantBindings: (input.episodeVariantBindings ?? []).map(binding => ({
-      assetId: binding.assetId as AssetId, variantId: binding.variantId as VariantId,
-      ...(binding.shotId && { shotId: ShotIdSchema.parse(binding.shotId) }),
-    })),
-  }
-}
 
 function compareSources(prompt: ResolvedPrompt, slots: readonly FixtureExpectedMediaSlot[]) {
   for (const kind of ['image', 'video', 'audio'] as const) {
@@ -46,15 +25,7 @@ function compareSources(prompt: ResolvedPrompt, slots: readonly FixtureExpectedM
 for (const fixture of fixtures) {
   for (const [ordinal, { input, expected }] of fixture.shots.entries()) {
     it(`${fixture.id} / ${input.shotId}`, () => {
-      const parsed = parseShotEnvelope(input.rawEnvelope)
-      if (!parsed.ok) throw new Error(parsed.code)
-      const shot = {
-        ...parsed.value,
-        shotId: ShotIdSchema.parse(input.shotId),
-        sourceShotBody: input.sourceShotBody,
-        precedingShotIds: new Set(fixture.shots.slice(0, ordinal).map(item => ShotIdSchema.parse(item.input.shotId))),
-        ...(input.continuesFromShotId && { continuesFromShotId: ShotIdSchema.parse(input.continuesFromShotId) }),
-      }
+      const shot = fixtureShot(fixture, ordinal)
       const manifest = snapshot(fixture, input)
       const before = structuredClone(manifest)
       const result = resolveShotReferences(shot, manifest)
@@ -70,7 +41,7 @@ for (const fixture of fixtures) {
 }
 
 it('uses the shared key grammar for every entry in the reference dataset', () => {
-  for (const fixture of fixtures) {
+  for (const fixture of [...fixtures, ...loadCompilerFixtureDataset('slots-and-capabilities.fixtures.json').cases]) {
     for (const asset of fixture.assets) {
       for (const item of [asset, ...asset.variants, ...asset.images]) ReferenceKeySchema.parse(item.refKey)
       if (asset.voiceRefKey) ReferenceKeySchema.parse(asset.voiceRefKey)
