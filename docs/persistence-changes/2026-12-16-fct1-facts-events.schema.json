@@ -1,0 +1,26 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:hua/facts-injected","kind":"event","event":"hua/facts-injected","surface":false,"digest":"d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6"},
+    {"key":"event:hua/facts-read-failed","kind":"event","event":"hua/facts-read-failed","surface":false,"digest":"353f00007eb06532ec03b6462613cb35323cad9eb80d94aafd7272a7684c5ccd"},
+    {"key":"event:hua/facts-watermark","kind":"event","event":"hua/facts-watermark","surface":false,"digest":"e779ed5ea9b0123defc9cfd1848a05741958809296bf12d114dea34bbe176bcf"}
+  ],
+  "types": [],
+  "nodes": {
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "066542b28f8c765c": {"kind":"object","properties":[{"name":"canvasId","type":"4cd48f3e5108bd6e","optional":true},{"name":"errorCode","type":"4cd48f3e5108bd6e","optional":false},{"name":"messageId","type":"4cd48f3e5108bd6e","optional":false},{"name":"sessionId","type":"4cd48f3e5108bd6e","optional":false}],"indices":[]},
+    "1b1a1976e4beb433": {"kind":"union","types":["2602cc04d23691ff","92ebccc6336ef285"]},
+    "2602cc04d23691ff": {"kind":"literal","value":"overview"},
+    "353f00007eb06532": {"kind":"object","properties":[{"name":"data","type":"066542b28f8c765c","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"a79831968abdafae","optional":false}],"indices":[]},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "542c48a8232c3f58": {"kind":"literal","value":"hua/facts-watermark"},
+    "677d894cc20052a3": {"kind":"object","properties":[{"name":"canvasId","type":"4cd48f3e5108bd6e","optional":false},{"name":"collapsedCount","type":"0657d3ca5ac4e7bf","optional":false},{"name":"factKind","type":"1b1a1976e4beb433","optional":false},{"name":"fingerprint","type":"4cd48f3e5108bd6e","optional":false},{"name":"includedCount","type":"0657d3ca5ac4e7bf","optional":false},{"name":"messageId","type":"4cd48f3e5108bd6e","optional":false},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"sessionId","type":"4cd48f3e5108bd6e","optional":false}],"indices":[]},
+    "92ebccc6336ef285": {"kind":"literal","value":"changes"},
+    "a79831968abdafae": {"kind":"literal","value":"hua/facts-read-failed"},
+    "aabf8569a6c8c01c": {"kind":"object","properties":[{"name":"canvasId","type":"4cd48f3e5108bd6e","optional":false},{"name":"fingerprint","type":"4cd48f3e5108bd6e","optional":false},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"sessionId","type":"4cd48f3e5108bd6e","optional":false}],"indices":[]},
+    "b901ca06b9349db5": {"kind":"literal","value":"hua/facts-injected"},
+    "d602bcf60df7fad3": {"kind":"object","properties":[{"name":"data","type":"677d894cc20052a3","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"b901ca06b9349db5","optional":false}],"indices":[]},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true},
+    "e779ed5ea9b0123d": {"kind":"object","properties":[{"name":"data","type":"aabf8569a6c8c01c","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"542c48a8232c3f58","optional":false}],"indices":[]}
+  }
+}

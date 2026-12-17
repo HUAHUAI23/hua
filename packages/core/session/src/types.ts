@@ -422,6 +422,12 @@ export interface SessionEventMap {
 /** The appendable event-type keys of {@link SessionEventMap}, plugin-merged extensions included. */
 export type SessionEventType = keyof SessionEventMap
 
+/** Event types whose owner declares that an older reader may safely skip them. */
+export interface IgnorableSessionEventMap {}
+
+/** Appendable event types declared safe to omit by their event owners. */
+export type IgnorableSessionEventType = Extract<keyof IgnorableSessionEventMap, SessionEventType>
+
 /**
  * The subset of {@link SessionEventType} values whose events produce LLM
  * messages and are eligible to appear on the ordered surface. Only these
@@ -469,9 +475,18 @@ export type SurfaceIntent<T extends SurfaceEventType = SurfaceEventType> = {
   sourceEventSeqs?: SessionSeq[]
 })
 
+/** Options for appending an event, including owner-declared safe omission by older readers. */
+export type SessionAppendOptions<T extends SessionEventType = SessionEventType> =
+  (T extends SurfaceEventType ? SurfaceIntent<T> : { surfaceOp?: never; sourceEventSeqs?: never })
+  & (T extends IgnorableSessionEventType ? { ignorable?: true } : { ignorable?: never })
+
 /** One positional event call proposed for append, without assigned sequence or time. */
 export type SessionEventInput = {
-  [K in SessionEventType]: readonly [type: K, data: SessionEventMap[K], ...opts: K extends SurfaceEventType ? [opts: SurfaceIntent<K>] : []]
+  [K in SessionEventType]: readonly [
+    type: K,
+    data: SessionEventMap[K],
+    ...opts: K extends SurfaceEventType ? [opts: SessionAppendOptions<K>] : [opts?: SessionAppendOptions<K>],
+  ]
 }[SessionEventType]
 
 /**
