@@ -1441,6 +1441,9 @@ importers:
       '@hua/agent-wake':
         specifier: workspace:~
         version: link:../../packages/agent/agent-wake
+      '@hua/attachments-media':
+        specifier: workspace:^
+        version: link:../../packages/media/attachments-media
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
