@@ -47,7 +47,7 @@ case "$1 $2" in
   "pr update-branch")
     echo "$*" >> "$HOME/actions"
     [[ -z "${CONFLICT:-}" ]] || exit 1
-    git rebase -q main ;;
+    git merge -q --no-edit main ;;
   "pr merge"|"pr comment") echo "$*" >> "$HOME/actions" ;;
   *) echo "未预期 gh $*" >&2; exit 1 ;;
 esac
@@ -94,9 +94,9 @@ esac
         self.behind()
         self.pr["mergeStateStatus"] = "UNSTABLE"
         self.assertEqual(self.cycle(DRY_RUN="1"), "")
-        self.assertEqual(self.cycle(), "pr update-branch 51 --rebase\n")
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
 
-    def test_failed_ci_waits_for_rebase_only_while_behind(self):
+    def test_failed_ci_waits_for_sync_only_while_behind(self):
         self.enterContext(patch("controller.set_label"))
         self.behind()
         self.pr.update(state="OPEN", headRefName="e1/TEST",
@@ -113,11 +113,12 @@ esac
             stage(job, issue, self.pr)
         self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
 
-    def test_rebase_waits_for_new_summary_and_preserves_only_reviewed_tree(self):
+    def test_sync_waits_for_new_summary_and_preserves_only_reviewed_tree(self):
         self.behind()
-        self.assertEqual(self.cycle(SUMMARY="failure"), "pr update-branch 51 --rebase\n")
+        self.assertEqual(self.cycle(SUMMARY="failure"), "pr update-branch 51\n")
         head = self.git("rev-parse", "HEAD")
-        self.assertNotEqual(head, self.pr["headRefOid"])
+        self.assertEqual(self.git("rev-parse", "HEAD^1"), self.pr["headRefOid"])
+        self.assertEqual(self.git("rev-parse", "HEAD^2"), self.git("rev-parse", "main"))
         self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")])
         self.comparison = dict(status="ahead", behind_by=0)
         self.assertEqual(self.cycle(SIGNATURE="failure"), "")
@@ -136,7 +137,7 @@ esac
     def test_update_conflict_notifies_once_and_dispatches_branch_owner(self):
         self.behind()
         actions = self.cycle(CONFLICT="1")
-        self.assertIn("pr update-branch 51 --rebase", actions)
+        self.assertIn("pr update-branch 51", actions)
         self.assertIn("pr comment 51", actions)
         self.assertIn("E1-test", actions)
         self.assertNotIn("pr merge", actions)
@@ -171,10 +172,10 @@ esac
 
     def test_timeout_with_new_head_waits_for_its_checks(self):
         self.behind()
-        self.git("rebase", "-q", "main")
+        self.git("merge", "-q", "--no-edit", "main")
         head = self.git("rev-parse", "HEAD")
         actions = self.timeout_update(dict(headRefOid=head))
-        self.assertEqual(actions, [("gh", "pr", "update-branch", "51", "--rebase")])
+        self.assertEqual(actions, [("gh", "pr", "update-branch", "51")])
         self.assertFalse(needs_rebase(self.pr))
         self.pr.update(headRefOid=head, mergeStateStatus="CLEAN", commits=[dict(committedDate="3")])
         self.comparison = dict(status="ahead", behind_by=0)
@@ -196,7 +197,7 @@ esac
     def test_timeout_with_unknown_head_waits_for_next_view_without_retrying_update(self):
         self.behind()
         actions = self.timeout_update(subprocess.TimeoutExpired("gh pr view", 90))
-        self.assertEqual(actions, [("gh", "pr", "update-branch", "51", "--rebase")])
+        self.assertEqual(actions, [("gh", "pr", "update-branch", "51")])
         self.assertFalse(needs_rebase(self.pr))
         actions = self.cycle()
         self.assertIn("pr comment 51", actions)

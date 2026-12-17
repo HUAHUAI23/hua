@@ -5,7 +5,7 @@
 #   1. 非草稿，没有冲突，分支包含当前 main；
 #   2. 最新提交上 commit-check、review-gate 和本轮 ci 汇总均成功；
 #   3. Reviewed-by 指定的审查人的 /approve 晚于最新提交（批准覆盖了最新代码）。
-#      仅自动变基合入 main 且文件树与预期一致时保留原批准。
+#      仅自动合入 main 且文件树与预期一致时保留原批准。
 # 最终提交信息：PR 标题 (#号) + Task、Engineer、Reviewed-by。
 set -uo pipefail
 
@@ -44,7 +44,7 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
   runs=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" 2>/dev/null) || continue
   latest() { jq -r --arg n "$1" '[.check_runs[] | select(.name == $n)] | sort_by(.started_at) | last | if . == null then "" else (.conclusion // .status) end' <<<"$runs"; }
   [ "$(latest commit-check)" = success ] || continue
-  # 旧基线的构建失败不能阻止变基。更新后由下一轮重新查询新提交的全部检查。
+  # 旧基线的构建失败不能阻止同步 main。更新后由下一轮重新查询新提交的全部检查。
   check_base || continue
   # 旧工作流的汇总可能延迟启动。只认最新构建所属的检查套件，同套件重跑时还要排除上次汇总。
   jq -e '
