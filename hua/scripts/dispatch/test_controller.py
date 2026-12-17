@@ -9,6 +9,9 @@ from worker import command
 
 
 class FailedChecks(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("rebase.read", return_value={}))
+
     def test_newer_success_supersedes_old_failure_and_cancellation(self):
         pr = {"statusCheckRollup": [
             {"name": "ci", "startedAt": "2026-12-16T16:13:08Z",
@@ -61,6 +64,7 @@ class FailedChecks(unittest.TestCase):
 
 class FixSlot(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("rebase.read", return_value={}))
         self.issue = dict(number=110, labels={"in-progress"}, body="")
         self.job = new_task(self.issue, "E5", "aiproxy", "E3-codex")
         self.job.update(pr=155, kind="review", slot="E3", pool="agy", sid="review-session")

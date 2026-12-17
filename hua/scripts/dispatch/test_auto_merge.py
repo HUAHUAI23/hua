@@ -124,8 +124,29 @@ esac
         stage(job, issue, self.pr)
         self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
 
-    def test_known_conflict_never_merges(self):
+    def test_resigning_the_same_tree_keeps_approval_but_requires_new_ci(self):
+        self.behind()
+        self.assertIn("pr update-branch", self.cycle())
+        self.pr.update(state="OPEN", headRefName="e1/TEST", mergeStateStatus="CLEAN",
+                       headRefOid=self.git("rev-parse", "HEAD"), commits=[dict(committedDate="3")],
+                       statusCheckRollup=[dict(name="commit-check", conclusion="FAILURE")])
+        issue = dict(number=42, labels={"in-progress"}, body="")
+        job = new_task(issue, "E1", "codex", "E2-test")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        with patch("rebase.gh", return_value={"tree": {"sha": tree}}):
+            stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+        # 仅重写提交元数据，模拟作者重签产生的新 SHA。
+        self.git("commit", "--amend", "-qm", "resigned")
+        head = self.git("rev-parse", "HEAD")
+        self.pr.update(headRefOid=head, commits=[dict(committedDate="4")])
+        self.comparison = dict(status="ahead", behind_by=0)
+        self.assertEqual(self.cycle(WAIT_SHA=head), "")
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+
+    def test_known_conflict_notifies_without_ci(self):
         self.pr["mergeable"] = "CONFLICTING"
-        actions = self.cycle()
+        self.assertEqual(self.cycle(DRY_RUN="1"), "")
+        actions = self.cycle(WAIT_SHA=self.pr["headRefOid"])
         self.assertIn("pr comment 51", actions)
         self.assertNotIn("pr merge", actions)

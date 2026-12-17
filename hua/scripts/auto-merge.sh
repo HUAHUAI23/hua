@@ -16,6 +16,7 @@ mkdir -p "$state" || exit 1
 exec 9>"$state/auto-merge.lock" || exit 1
 flock -n 9 || exit 0
 fields=number,title,body,baseRefName,headRefOid,mergeable,mergeStateStatus,comments,commits
+check_base() { python3 -B "$(dirname "$0")/dispatch/rebase.py" "$reviewer" "$engineer" <<<"$pr"; }
 
 for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isDraft | not) | .number' 2>/dev/null); do
   if [ -n "${HUA_MERGE_ONLY_PR:-}" ] && [ "$n" != "$HUA_MERGE_ONLY_PR" ]; then continue; fi
@@ -27,12 +28,17 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
   fi
   sha=$(jq -er .headRefOid <<<"$pr") || continue
   [ "$(jq -r .baseRefName <<<"$pr")" = main ] || continue
-  jq -e '.mergeable == "MERGEABLE" or .mergeable == "CONFLICTING"' <<<"$pr" >/dev/null || continue
 
   field() { jq -r --arg k "$1" '.body // "" | capture("(?m)^" + $k + ":\\s*(?<v>\\S+)").v? // ""' <<<"$pr"; }
   task=$(field Task); engineer=$(field Engineer); reviewer=$(field Reviewed-by)
   [ -n "$task" ] && [ -n "$engineer" ] && [ -n "$reviewer" ] || continue
 
+  # 冲突可能阻止 pull_request 工作流启动，提醒作者不能依赖检查结果。
+  case "$(jq -r .mergeable <<<"$pr")" in
+    CONFLICTING) check_base; continue ;;
+    MERGEABLE) ;;
+    *) continue ;;
+  esac
   gate=$(gh api "repos/$repo/commits/$sha/status" --jq '[.statuses[] | select(.context == "review-gate")][0].state' 2>/dev/null)
   [ "$gate" = success ] || continue
   runs=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" 2>/dev/null) || continue
@@ -53,7 +59,7 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
        end)
   ' <<<"$runs" >/dev/null || continue
 
-  python3 -B "$(dirname "$0")/dispatch/rebase.py" "$reviewer" "$engineer" <<<"$pr" || continue
+  check_base || continue
   title=$(jq -r .title <<<"$pr")
   body=$(printf 'Task: %s\nEngineer: %s\nReviewed-by: %s' "$task" "$engineer" "$reviewer")
   if [ "$dry_run" = 1 ]; then echo "可合并 #$n $title"; continue; fi

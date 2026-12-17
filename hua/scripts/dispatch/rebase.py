@@ -53,19 +53,21 @@ def ready(pr, reviewer, engineer):
     if not approved or needs_rebase(pr):
         return False
 
+    dry_run = os.environ.get("DRY_RUN") == "1"
+    number = str(pr["number"])
+    if pr["mergeable"] == "CONFLICTING":
+        if not dry_run:
+            request_fix(pr, engineer)
+        return False
+
     # 未启用严格分支保护时，落后的 PR 也可能显示 CLEAN 或 UNSTABLE。
     head = pr["headRefOid"]
     comparison = gh("api", f"repos/{{owner}}/{{repo}}/compare/main...{head}?per_page=1")
-    conflict = pr["mergeable"] == "CONFLICTING"
-    if not conflict and pr["mergeStateStatus"] != "BEHIND" and not comparison.get("behind_by"):
+    if pr["mergeStateStatus"] != "BEHIND" and not comparison.get("behind_by"):
         return comparison.get("behind_by") == 0 and comparison.get("status") == "ahead"
 
-    number = str(pr["number"])
-    if os.environ.get("DRY_RUN") == "1":
+    if dry_run:
         print(f"#{number} 需要更新 main")
-        return False
-    if conflict:
-        request_fix(pr, engineer)
         return False
     base = comparison["base_commit"]["sha"]
     run("git", "fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "origin", base, head)
