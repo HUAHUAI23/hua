@@ -1,14 +1,15 @@
 /** Immutable model inputs and their Session durability gate. */
-import type { GenerateOptions, ImageBlock, RequestMessage, TextBlock } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionEvent, SessionStore } from '@deepseek-ai/dsh-session'
+import type { GenerateOptions, ImageBlock, LlmResolvedModelInfo, RequestMessage, TextBlock } from '@deepseek-ai/dsh-llm'
+import type { Session, SessionStore } from '@deepseek-ai/dsh-session'
 import { deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
+import type { ChainContext } from './input.ts'
 import { ChainError } from './errors.ts'
 import type { ChainKey, ChainRunId } from './requests.ts'
 import type { PromptLocale, PromptModuleState, PromptProtocols } from '@hua/prompt-packs'
 
 /** Exact model route and inputs recorded for one chain attempt. */
-export type ChainModelRequest = Pick<GenerateOptions,
-  'provider' | 'model' | 'system' | 'messages' | 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort' | 'sessionId'>
+export type ChainModelRequest = Required<Pick<GenerateOptions, 'sessionId' | 'system'>> & Pick<GenerateOptions,
+  'provider' | 'model' | 'messages' | 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'>
 
 /** Frozen inputs supplied by the Host after resolving the chain's declared resources. */
 export interface ChainInputSnapshot {
@@ -21,8 +22,8 @@ export interface ChainInputSnapshot {
     readonly protocols: PromptProtocols
     readonly modules: readonly PromptModuleState[]
   }
-  readonly context: Readonly<Record<string, unknown>>
-  readonly model: Readonly<Record<string, unknown>>
+  readonly context: ChainContext
+  readonly model: LlmResolvedModelInfo
   readonly request: ChainModelRequest
 }
 
@@ -32,13 +33,13 @@ export type ChainAttachmentBlock = TextBlock | ImageBlock
 /**
  * Build a user message with each resolved upload labeled immediately before it.
  * @param text - chain-framed user text, when present.
- * @param attachments - ordered blocks returned by the authorized media reader.
+ * @param attachments - one ordered block group per upload returned by the authorized media reader.
  * @param locale - language used for stable attachment labels.
  * @returns Identity-free user input suitable for the exact one-shot model request.
  */
 export function chainUserMessage(
   text: string,
-  attachments: readonly ChainAttachmentBlock[],
+  attachments: readonly (readonly ChainAttachmentBlock[])[],
   locale: PromptLocale,
 ): Extract<RequestMessage, { role: 'user' }> {
   const content: (TextBlock | ImageBlock)[] = []
@@ -50,7 +51,7 @@ export function chainUserMessage(
         ? `[附件 ${index + 1}｜upload_${index + 1}]`
         : `[Attachment ${index + 1} | upload_${index + 1}]`,
     })
-    content.push(attachment)
+    content.push(...attachment)
   }
   return { role: 'user', content }
 }
@@ -65,14 +66,24 @@ declare module '@deepseek-ai/dsh-session/types' {
   }
 }
 
-/** Create an immutable JSON snapshot before asynchronous persistence begins. */
+/**
+ * @param input - 完整的调用输入，包括已解析的媒体引用。
+ * @returns 与上游对象分离的只读快照，无法无损写入 JSON 时拒绝。
+ */
 export function freezeChainInput(input: ChainInputSnapshot): ChainInputSnapshot {
   const snapshot = snapshotJsonValue(input)
   if (!snapshot) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   return deepFreeze(snapshot)
 }
 
-/** Log and durably flush the exact request before allowing its model call. */
+/**
+ * @param session - 工具或 UI 所属的会话。
+ * @param sessions - 持久化该会话的 Host 服务。
+ * @param input - 本次尝试的输入快照。
+ * @param signal - 写入前和派发前检查的运行信号。
+ * @param call - 仅在持久化成功后接收已记录请求的独立副本。
+ * @returns 模型调用的结果。日志失败时拒绝派发。
+ */
 export async function callLoggedChainModel<T>(
   session: Session,
   sessions: SessionStore,
@@ -81,22 +92,23 @@ export async function callLoggedChainModel<T>(
   call: (request: ChainModelRequest, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   signal.throwIfAborted()
-  if (input.request.sessionId !== undefined && input.request.sessionId !== session.id) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  if (input.request.sessionId !== session.id) throw new ChainError('HUA_CHAIN_FORBIDDEN')
   const frozen = freezeChainInput(input)
-  let event: SessionEvent
+  let request: ChainModelRequest
   try {
-    event = session.append('hua/chain-request', frozen, { ignorable: true })
+    request = session.append('hua/chain-request', frozen, { ignorable: true }).data.request
     if (!await sessions.flush(session)) throw new Error('No Session persistence listener accepted the flush')
   } catch (cause) {
     throw new ChainError('HUA_CHAIN_SESSION_LOG_FAILED', { cause })
   }
   signal.throwIfAborted()
-  const request = snapshotJsonValue(event.data.request)
-  if (!request) throw new ChainError('HUA_CHAIN_SESSION_LOG_FAILED')
-  return call(request, signal)
+  return call(structuredClone(request), signal)
 }
 
-/** Read logged attempts without consulting current resources or configuration. */
+/**
+ * @param session - 已打开的所属会话。
+ * @returns 按事件顺序记录的尝试，无需重新读取上游资源或配置。
+ */
 export async function readChainInputSnapshots(session: Session): Promise<readonly ChainInputSnapshot[]> {
   return (await session.readEvents()).flatMap(event => event.type === 'hua/chain-request' ? [event.data] : [])
 }

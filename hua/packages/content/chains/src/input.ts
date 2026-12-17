@@ -1,0 +1,200 @@
+/** Host 按链读取一次声明的资源。异步附件处理和修复均沿用同一份材料。 */
+import { createAssistantMessage, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { assertNever, deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
+import type { Documents } from '@hua/documents'
+import type { GenerationService, ModelCapabilities } from '@hua/generation'
+import type { MediaObjectId } from '@hua/ids'
+import { assemblePromptSnapshot, getPromptPack, type PromptPacks } from '@hua/prompt-packs'
+import type { RemoteAssetManifest, StoryAssets } from '@hua/story-assets'
+import type { StyleProfile, StyleProfiles } from '@hua/style-profiles'
+import type { Chains } from './contract.ts'
+import { ChainError } from './errors.ts'
+import { chainDefinitions, type ChainExecution } from './registry.ts'
+import { chainUserMessage, freezeChainInput, type ChainAttachmentBlock, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
+import type { ChainIntents, ChainRequest, ChainScope, DocumentSource, StyleSource, WatchSegment } from './requests.ts'
+
+/** 整份上传或一段已授权的看片区间。 */
+export type ChainMediaSource = { readonly mediaId: MediaObjectId } | WatchSegment
+
+/** 仅由 Host 提供。媒体读取器须按域和区间检查权限，返回已持久化的附件块。 */
+export interface ChainInputServices {
+  readonly documents: Pick<Documents, 'read'>
+  readonly storyAssets: Pick<StoryAssets, 'manifest'>
+  readonly styleProfiles: Pick<StyleProfiles, 'read'>
+  readonly promptPacks: Pick<PromptPacks, 'list'>
+  readonly generation: Pick<GenerationService, 'spec'>
+  readonly chains: Pick<Chains, 'get' | 'outcome'>
+  readonly readMedia: (
+    scope: ChainScope, source: ChainMediaSource, modalities: LlmResolvedModelInfo['inputModalities'], signal: AbortSignal,
+  ) => Promise<readonly ChainAttachmentBlock[]>
+}
+
+/** 除模型消息外，保留 DOC 版本与区间、资产索引和风格修订号供后续校验使用。 */
+export interface ChainContext {
+  readonly documents: readonly (DocumentSource & { readonly content: string })[]
+  readonly assets?: RemoteAssetManifest
+  readonly video?: ModelCapabilities
+  readonly firstFrame?: ModelCapabilities
+  readonly profile?: StyleProfile
+  readonly media: readonly ChainMediaSource[]
+}
+
+function checkScope(actual: ChainScope, expected: ChainScope): void {
+  if (actual.kind !== expected.kind || actual.id !== expected.id) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+}
+
+function resolveContext(input: ChainRequest, services: ChainInputServices) {
+  const { scope } = input
+  const documents: (DocumentSource & { content: string })[] = []
+  let assets: RemoteAssetManifest | undefined
+  let profile: StyleProfile | undefined
+  let media: readonly ChainMediaSource[] = []
+
+  function read(source: DocumentSource) {
+    const { documentId, version, range } = source
+    const { document, content } = services.documents.read(documentId, { version, ...(range && { range }) })
+    checkScope(document.scope, scope)
+    documents.push({ documentId, version, ...(range && { range }), content })
+    return content
+  }
+
+  function style(source: StyleSource) {
+    profile = services.styleProfiles.read(scope)
+    if (!profile || profile.id !== source.id || profile.rev !== source.rev) throw new ChainError('HUA_CHAIN_STALE_INPUT')
+    checkScope(profile.scope, scope)
+    const { summary, image, video, referenceNotes, sourceText } = profile
+    return { summary, image, video, referenceNotes, sourceText }
+  }
+
+  function manifest(intent: ChainIntents['assets_extract' | 'storyboard' | 'shots_compile']) {
+    const { text, refs } = services.storyAssets.manifest(scope, intent.assets)
+    assets = { text, refs: Object.fromEntries(refs) }
+    return { assets: text, style: intent.style && style(intent.style) }
+  }
+
+  const capabilities: { video?: ModelCapabilities; firstFrame?: ModelCapabilities } = {}
+  function model(slot: 'video' | 'firstFrame', { model, params }: ChainIntents['shots_compile']['video']) {
+    capabilities[slot] = services.generation.spec(model).capabilities
+    return { model, params, capabilities: capabilities[slot] }
+  }
+
+  function fields() {
+    const { chain, intent } = input
+    switch (chain) {
+      case 'screenplay':
+        return {
+          instruction: intent.instruction, source: intent.source && read(intent.source),
+          draft: intent.draft && read(intent.draft), continuity: intent.continuity?.map(read),
+        }
+      case 'style':
+        return {
+          description: intent.description, script: intent.script && read(intent.script),
+          current: intent.current && style(intent.current),
+        }
+      case 'assets_extract':
+        return { script: read(intent.script), ...manifest(intent) }
+      case 'storyboard':
+        return { script: read(intent.script), draft: intent.draft && read(intent.draft), ...manifest(intent) }
+      case 'shots_compile':
+        media = intent.uploads?.map(mediaId => ({ mediaId })) ?? []
+        return {
+          storyboard: read(intent.storyboard), shotIds: intent.shotIds, script: intent.script && read(intent.script),
+          ...manifest(intent), video: model('video', intent.video), firstFrame: intent.firstFrame && model('firstFrame', intent.firstFrame),
+        }
+      case 'review': {
+        const { runId, kind } = intent.subject
+        const run = services.chains.get(runId)
+        checkScope(run.scope, scope)
+        const outcome = services.chains.outcome(runId)
+        const expected = kind === 'watch' ? 'watch' : 'shots_compile'
+        if (run.chain !== expected || outcome?.status !== 'succeeded' || outcome.candidate.chain !== expected) {
+          throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+        }
+        return {
+          storyboard: read(intent.storyboard), shotIds: intent.shotIds,
+          subject: outcome.candidate, requirements: intent.requirements,
+        }
+      }
+      case 'watch':
+        media = intent.segments
+        return { segments: intent.segments.map(({ fromMs, toMs }) => ({ fromMs, toMs })), referenceText: intent.referenceText }
+      default:
+        return assertNever(input)
+    }
+  }
+
+  const text = JSON.stringify(fields())
+  const context: ChainContext = { documents, media, ...capabilities, ...(assets && { assets }), ...(profile && { profile }) }
+  return { context, text }
+}
+
+/**
+ * @param input - 已通过 Host 授权的运行意图。
+ * @param execution - 注册表协议、运行身份、取消信号与可选的工具所有者。
+ * @param services - 绑定到当前用户的 Host 读取入口。
+ * @param session - 工具所有者或 UI 绑定的会话。
+ * @param model - 已解析的 LLM 路由与能力。
+ * @param options - 本次运行的生成参数。
+ * @returns 首次调用的完整快照，包含已组装的协议和有序附件。
+ */
+export async function prepareChainInput(
+  input: ChainRequest,
+  execution: Pick<ChainExecution, 'runId' | 'protocols' | 'signal' | 'owner'>,
+  services: ChainInputServices,
+  session: Session,
+  model: LlmResolvedModelInfo,
+  options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'> = {},
+): Promise<ChainInputSnapshot> {
+  const { runId, protocols, signal, owner } = execution
+  signal.throwIfAborted()
+  if (owner && owner.session !== session) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  const { chain, locale, scope } = input
+  const key = chainDefinitions.find(item => item.key === chain)?.promptKey
+  if (!key) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  const pack = getPromptPack(key, locale)
+  const modules = services.promptPacks.list(key, locale)
+  if (modules.length !== pack.order.length || modules.some((item, index) => item.key !== pack.order[index])) {
+    throw new ChainError('HUA_CHAIN_PACK_INVALID')
+  }
+  const system = assemblePromptSnapshot(locale, modules, protocols)
+  const { context, text } = resolveContext(input, services)
+  const { temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort } = options
+  const snapshot = snapshotJsonValue({
+    scope, chain, runId, locale, packageVersion: pack.digest, model, context,
+    prompt: { protocols, modules: modules.filter(item => item.isEnabled) },
+    request: {
+      sessionId: session.id, provider: model.provider, model: model.id, system,
+      ...(temperature !== undefined && { temperature }),
+      ...(maxTokens !== undefined && { maxTokens }),
+      ...(stop && { stop }),
+      ...(reasoningEffort && { reasoningEffort }),
+    },
+  })
+  if (!snapshot) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  const { scope: boundScope, ...base } = deepFreeze(snapshot)
+  const attachments: (readonly ChainAttachmentBlock[])[] = []
+  for (const source of base.context.media) {
+    const blocks = await services.readMedia(boundScope, source, base.model.inputModalities, signal)
+    signal.throwIfAborted()
+    if (!blocks.length) throw new ChainError('HUA_CHAIN_MEDIA_UNAVAILABLE')
+    attachments.push(structuredClone(blocks))
+  }
+  const messages = [chainUserMessage(text, attachments, locale)]
+  return freezeChainInput({ ...base, attempt: 1, request: { ...base.request, messages } })
+}
+
+/**
+ * @param previous - 上次调用的冻结输入。
+ * @param output - 待修复的原始模型输出。
+ * @param diagnostic - 含定位信息的校验错误和修复要求。
+ * @returns 仅追加错误轮次的下一次请求，仍须经 callLoggedChainModel 记录。
+ */
+export function prepareChainRepair(previous: ChainInputSnapshot, output: string, diagnostic: string): ChainInputSnapshot {
+  const { request } = previous
+  const assistant = createAssistantMessage({
+    source: { provider: request.provider, model: request.model }, content: [{ type: 'text', text: output }],
+  })
+  const messages = [...request.messages, assistant, chainUserMessage(diagnostic, [], previous.locale)]
+  return freezeChainInput({ ...previous, attempt: previous.attempt + 1, request: { ...request, messages } })
+}
