@@ -2631,9 +2631,15 @@ importers:
 
   hua/packages/client/ui-cards:
     dependencies:
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:*
+        version: link:../../../../packages/core/agent
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../../../packages/core/session
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
@@ -2658,6 +2664,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../../agent/policy
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets
@@ -2680,6 +2689,9 @@ importers:
       '@deepseek-ai/dsh-client-test-runtime':
         specifier: workspace:^
         version: link:../../../../packages/test-support/client-runtime
+      '@deepseek-ai/dsh-client-ui-approval':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-approval
       '@deepseek-ai/dsh-client-ui-chat':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-chat
@@ -2704,9 +2716,6 @@ importers:
       '@deepseek-ai/dsh-llm-replay':
         specifier: workspace:^
         version: link:../../../../packages/test-support/llm-replay
-      '@deepseek-ai/dsh-session':
-        specifier: workspace:^
-        version: link:../../../../packages/core/session
       '@hua/ui-media':
         specifier: workspace:~
         version: link:../ui-media
