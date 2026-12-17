@@ -68,7 +68,10 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     if (recording.spend === 'reject') {
       expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_POLICY_APPROVAL_DENIED')
       const feedback = adapter.requests[1]?.messages.find(message => message.role === 'tool')
-      expect(feedback?.content).toMatchObject([{ type: 'text', text: expect.stringContaining('用户已拒绝本次花费，未提交任务。请勿自动重试。') }])
+      expect(feedback?.content).toHaveLength(1)
+      const block = feedback?.content[0]
+      assert(block?.type === 'text')
+      expect(block.text).toContain('用户已拒绝本次花费，未提交任务。请勿自动重试。')
     }
     if (recording.spend === 'budget') {
       expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_POLICY_BUDGET_EXCEEDED')

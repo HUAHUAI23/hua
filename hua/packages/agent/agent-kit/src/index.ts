@@ -179,6 +179,10 @@ export function apply(ctx: Context): void {
       if (policy !== ctx.get('huaSpendPolicy')) return denied
       const allowed = await policy.approve(exec, cost)
       exec.signal.throwIfAborted()
+      if (allowed === true) {
+        approved.set(exec, policy)
+        return decision
+      }
       if (allowed === 'budget-exceeded') {
         return {
           kind: 'deny', reason: 'Session budget exceeded. Do not retry automatically.',
@@ -191,15 +195,13 @@ export function apply(ctx: Context): void {
           info: { name: 'HuaSpendError', code: 'HUA_POLICY_APPROVAL_DENIED' },
         }
       }
-      if (allowed !== true) return denied
+      return denied
     } catch (error) {
       if (error instanceof ToolArgsError) throw error
       if (exec.signal.aborted) return { kind: 'cancel' }
       ctx.logger(name).warn('Spend estimate or approval failed', { tool: exec.name })
       return denied
     }
-    approved.set(exec, policy)
-    return decision
   }, { prepend: true })
 
   ctx.tools.guard(exec => {
