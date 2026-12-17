@@ -1,0 +1,57 @@
+{
+  "name": "@hua/preset-general",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json",
+    "./spend": {
+      "types": "./lib/types/spend.d.ts",
+      "default": "./lib/types/spend.js"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/cordis-plugin-group": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:~",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
+    "@deepseek-ai/dsh-app-boot": "workspace:~",
+    "@deepseek-ai/dsh-attachment-local": "workspace:~",
+    "@deepseek-ai/dsh-jobs": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-persona": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
+    "@deepseek-ai/dsh-token-meter": "workspace:~",
+    "@deepseek-ai/dsh-tool-todo": "workspace:~",
+    "@hua/agent-wake": "workspace:~",
+    "@hua/canvas": "workspace:~",
+    "@hua/contracts": "workspace:~",
+    "@hua/db": "workspace:~",
+    "@hua/facts": "workspace:~",
+    "@hua/generation": "workspace:~",
+    "@hua/generation-openai-images": "workspace:~",
+    "@hua/gen-tasks": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~",
+    "@hua/tool-assets": "workspace:~",
+    "@hua/tool-canvas": "workspace:~",
+    "@hua/tool-generate": "workspace:~",
+    "@hua/tool-media": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis-plugin-loader": "workspace:~",
+    "@deepseek-ai/dsh-agent-preset": "workspace:~",
+    "@deepseek-ai/dsh-agent-preset-registry": "workspace:~",
+    "@deepseek-ai/dsh-scope": "workspace:~",
+    "@deepseek-ai/dsh-user-approval": "workspace:~",
+    "@deepseek-ai/schemastery": "workspace:~",
+    "@hua/agent-kit": "workspace:~"
+  }
+}

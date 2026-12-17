@@ -1,7 +1,7 @@
 /** Agent tool for adding explicit text nodes through the Host Canvas Service. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -14,7 +14,7 @@ import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './
 import type { CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
 
 export const name = 'hua-tool-canvas'
-export const inject = ['agents', 'canvas']
+export const inject = ['tools', 'canvas']
 
 export type { AddedCanvasNode, CanvasNodesAddedPresentation } from './types.ts'
 export { canvasToolMetadata } from './metadata.ts'
@@ -109,34 +109,12 @@ export function createCanvasAddNodesTool(canvas: CanvasToolWriter, logger?: Canv
   })
 }
 
-/** Register the batched canvas action in every Agent's scoped tool registry. */
+/** Register canvas actions on the preset so Agent restrictions and switches apply. */
 export function apply(ctx: Context): void {
   const logger = ctx.logger('hua-tool-canvas')
   const tools = [createCanvasReadTool(ctx.canvas, logger), createCanvasAddNodesTool(ctx.canvas, logger), createCanvasUpdateNodeTool(ctx.canvas, logger)]
-  const registrations = new Map<Agent, () => void | Promise<void>>()
-  ctx.effect(() => async () => {
-    const disposals = [...registrations.values()]
-    registrations.clear()
-    await Promise.all(disposals.map(dispose => Promise.resolve(dispose())))
-  }, 'hua-tool-canvas: Agent tool registrations')
-  ctx.inject(['agents'], scoped => {
-    scoped.on('agent/created', ({ agent }) => {
-      const dispose = agent.ctx.effect(() => {
-        const unregister = tools.map(tool => agent.ctx.tools.register(tool))
-        return () => { for (const unregisterTool of unregister) unregisterTool() }
-      }, 'hua-tool-canvas: Agent tools')
-      registrations.set(agent, dispose)
-    })
-    scoped.on('agent/disposed', ({ agent }) => {
-      const dispose = registrations.get(agent)
-      registrations.delete(agent)
-      if (dispose) {
-        void Promise.resolve(dispose()).catch((error: unknown) => {
-          ctx.logger('hua-tool-canvas').warn('Failed to unregister Agent tool', { error })
-        })
-      }
-    })
-  })
+  if (!scopeOf(ctx)) throw new Error('Canvas tools require an Agent scope')
+  for (const tool of tools) ctx.tools.register(tool)
 }
 
 function validateNodes(nodes: readonly { readonly title: string; readonly text: string }[]): void {

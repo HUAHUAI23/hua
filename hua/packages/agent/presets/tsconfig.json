@@ -1,0 +1,15 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/loader" },
+    { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../packages/core/scope" },
+    { "path": "../../../../packages/interaction/user-approval" },
+    { "path": "../../../../packages/preset/agent-preset" },
+    { "path": "../../../../packages/preset/agent-preset-registry" },
+    { "path": "../agent-kit" }
+  ]
+}
