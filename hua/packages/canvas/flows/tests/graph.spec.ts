@@ -1,0 +1,48 @@
+import type { CanvasNode } from '@hua/contracts'
+import { newCanvasId, newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
+import { expect, it } from 'vitest'
+import { planGroup } from '../src/graph.ts'
+
+const groupId = newNodeId()
+const group: CanvasNode = {
+  id: groupId, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+  data: { nodeType: 'flow_group', title: 'Group' },
+}
+function member(): CanvasNode {
+  return {
+    ...group, id: newNodeId(), frame: { ...group.frame, parentId: groupId },
+    data: { nodeType: 'video_generation', title: 'Shot', prompt: '', params: {}, mediaSlots: {}, mediaView: { versions: [] } },
+  }
+}
+const a = member()
+const b = member()
+const c = member()
+const outside = { ...member(), frame: group.frame }
+const upload: CanvasNode = { ...member(), data: { nodeType: 'local_upload', title: 'Input' } }
+const snapshot = { id: newCanvasId(), seq: 1, nodes: [group, c, b, a, upload, outside], edges: [] }
+const ab = { kind: 'continuation' as const, id: newEdgeId(), source: a.id, target: b.id }
+
+it('orders generators by execution dependencies and counts repeated media sources once', () => {
+  const bc = { kind: 'media' as const, source: b.id, target: c.id, targetSlot: 'referenceVideos' as const }
+  const edges = [
+    ab, { ...bc, id: newEdgeId(), targetSlotItemId: newSlotItemId() },
+    { ...bc, id: newEdgeId(), targetSlotItemId: newSlotItemId() },
+    { ...ab, id: newEdgeId(), source: outside.id, target: a.id },
+    { ...ab, id: newEdgeId(), kind: 'reference' as const, source: c.id, target: a.id },
+  ]
+  expect(planGroup({ ...snapshot, edges }, groupId)).toEqual([
+    { nodeId: a.id, predecessors: [] }, { nodeId: b.id, predecessors: [a.id] }, { nodeId: c.id, predecessors: [b.id] },
+  ])
+})
+
+it('rejects a cycle even when another component is ready', () => {
+  const edges = [ab, { ...ab, id: newEdgeId(), source: b.id, target: a.id }]
+  expect(() => planGroup({ ...snapshot, edges }, groupId)).toThrow(expect.objectContaining({ code: 'HUA_FLOW_CYCLE_DETECTED' }))
+})
+
+it('requires a flow group with at least one executable member', () => {
+  expect(() => planGroup(snapshot, a.id))
+    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+  expect(() => planGroup({ ...snapshot, nodes: [group, upload] }, groupId))
+    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+})

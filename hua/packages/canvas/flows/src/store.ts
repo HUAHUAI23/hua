@@ -1,4 +1,4 @@
-/** Local single-node runs. The task service and Y.Doc each own a separate transaction. */
+/** Local run and member transitions. Generation and Y.Doc writes own separate transactions. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CanvasOrigin } from '@hua/canvas'
 import { CanvasIdSchema, GenTaskIdSchema, NodeIdSchema } from '@hua/contracts'
@@ -7,8 +7,9 @@ import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type NodeId } from '@hu
 import { z } from 'zod'
 import {
   FlowError, HUA_FLOW_ERROR_CODES, newFlowRunId,
-  type FlowErrorCode, type FlowRunId, type FlowRunStatus, type FlowRunView,
+  type FlowErrorCode, type FlowRunId, type FlowRunStatus, type FlowRunView, type NodeRunState,
 } from './contract.ts'
+import type { FlowMember } from './graph.ts'
 
 const identity = z.string().min(1)
 const originSchema = z.discriminatedUnion('author', [
@@ -17,34 +18,69 @@ const originSchema = z.discriminatedUnion('author', [
   z.strictObject({ author: z.literal('plan'), planRunId: identity }),
 ])
 const runIdSchema = z.string().regex(UUID_V7_PATTERN).transform(id => brandString<FlowRunId>(id))
-const rowSchema = z.object({
-  id: runIdSchema, canvas_id: CanvasIdSchema, target_id: NodeIdSchema,
-  status: z.enum(['running', 'succeeded', 'failed', 'cancelled', 'unknown']),
-  origin_json: z.string(), gen_task_id: GenTaskIdSchema.nullable(),
-  error_code: z.enum(HUA_FLOW_ERROR_CODES).nullable(),
-  created_at: z.int(), updated_at: z.int(), started_at: z.int().nullable(), settled_at: z.int().nullable(),
+const runStatus = z.enum(['running', 'succeeded', 'failed', 'cancelled', 'unknown'])
+const timestamps = {
+  created_at: z.int(), updated_at: z.int(), settled_at: z.int().nullable(),
+}
+const runSchema = z.object({
+  id: runIdSchema, canvas_id: CanvasIdSchema,
+  target_kind: z.enum(['node', 'group']), target_id: NodeIdSchema,
+  status: runStatus, origin_json: z.string(), plan_json: z.string().nullable(), ...timestamps,
 })
+const memberSchema = z.object({
+  run_id: runIdSchema, node_id: NodeIdSchema, status: runStatus.or(z.enum(['queued', 'skipped'])),
+  gen_task_id: GenTaskIdSchema.nullable(), error_code: z.enum(HUA_FLOW_ERROR_CODES).nullable(),
+  error_detail: z.string().nullable(), started_at: z.int().nullable(), ...timestamps,
+})
+const planSchema = z.array(z.object({ nodeId: NodeIdSchema, predecessors: z.array(NodeIdSchema) }))
 
-const select = `SELECT r.*, n.gen_task_id, n.started_at, n.error_code
-  FROM flow_runs r JOIN flow_node_states n ON n.run_id = r.id AND n.node_id = r.target_id
-  WHERE r.target_kind = 'node'`
+type StartTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId; readonly plan: readonly FlowMember[] }
+type Outcome = Exclude<FlowRunStatus, 'running'>
 
-function decode(row: SqliteRow): FlowRunView {
-  const data = rowSchema.parse(row)
-  const times = {
-    createdAt: data.created_at, updatedAt: data.updated_at,
-    ...(data.settled_at !== null && { settledAt: data.settled_at }),
-  }
+function times(row: z.infer<typeof runSchema> | z.infer<typeof memberSchema>) {
   return {
-    id: data.id, canvasId: data.canvas_id, target: { nodeId: data.target_id },
-    origin: originSchema.parse(JSON.parse(data.origin_json)), status: data.status, ...times,
-    nodes: [{
-      runId: data.id, nodeId: data.target_id, status: data.status, ...times,
-      ...(data.gen_task_id && { genTaskId: data.gen_task_id }),
-      ...(data.started_at !== null && { startedAt: data.started_at }),
-      ...(data.error_code && { errorCode: data.error_code }),
-    }],
+    createdAt: row.created_at, updatedAt: row.updated_at,
+    ...(row.settled_at !== null && { settledAt: row.settled_at }),
   }
+}
+
+function decodeMember(row: SqliteRow): NodeRunState {
+  const node = memberSchema.parse(row)
+  return {
+    runId: node.run_id, nodeId: node.node_id, status: node.status, ...times(node),
+    ...(node.gen_task_id !== null && { genTaskId: node.gen_task_id }),
+    ...(node.error_code !== null && { errorCode: node.error_code }),
+    ...(node.error_detail !== null && { errorDetail: node.error_detail }),
+    ...(node.started_at !== null && { startedAt: node.started_at }),
+  }
+}
+
+function members(db: SqliteSession, id: FlowRunId): NodeRunState[] {
+  return db.all('SELECT * FROM flow_node_states WHERE run_id = ? ORDER BY rowid', [id]).map(decodeMember)
+}
+
+function decodeRun(db: SqliteSession, row: SqliteRow): FlowRunView {
+  const run = runSchema.parse(row)
+  return {
+    id: run.id, canvasId: run.canvas_id, origin: originSchema.parse(JSON.parse(run.origin_json)),
+    target: run.target_kind === 'node' ? { nodeId: run.target_id } : { groupId: run.target_id },
+    status: run.status, ...times(run), nodes: members(db, run.id),
+  }
+}
+
+function readPlan(db: SqliteSession, id: FlowRunId, nodes: readonly NodeRunState[]): FlowMember[] {
+  const json = db.get('SELECT plan_json FROM flow_runs WHERE id = ?', [id])?.plan_json
+  const plan = planSchema.parse(JSON.parse(z.string().parse(json)))
+  const unmatched = new Set(nodes.map(node => node.nodeId))
+  const seen = new Set<NodeId>()
+  for (const { nodeId, predecessors } of plan) {
+    if (!unmatched.delete(nodeId) || predecessors.some(source => !seen.has(source))) {
+      throw new Error('Flow plan does not match its member states or dependency order')
+    }
+    seen.add(nodeId)
+  }
+  if (unmatched.size || !plan.length) throw new Error('Flow plan is missing members')
+  return plan
 }
 
 function storage<T>(operation: () => T): T {
@@ -55,70 +91,127 @@ function storage<T>(operation: () => T): T {
   }
 }
 
-/** Persists matching run and member transitions together, before event publication. */
-export class SingleNodeStore {
+function updateRun(db: SqliteSession, id: FlowRunId, now: number): void {
+  const nodes = members(db, id)
+  let status: FlowRunStatus = 'running'
+  if (nodes.every(node => node.settledAt !== undefined)) {
+    if (nodes.some(node => node.status === 'unknown')) status = 'unknown'
+    else if (nodes.some(node => node.status === 'cancelled')) status = 'cancelled'
+    else status = nodes.every(node => node.status === 'succeeded') ? 'succeeded' : 'failed'
+  }
+  db.run('UPDATE flow_runs SET status = ?, updated_at = ?, settled_at = ? WHERE id = ?',
+    [status, now, status === 'running' ? null : now, id])
+}
+
+/** Member changes, dependency skips and aggregate status commit before publication. */
+export class FlowStore {
   constructor(private readonly database: HuaDb) {}
 
   private write<T>(callback: (db: SqliteSession) => T): T {
     return storage(() => this.database.transaction(callback))
   }
 
-  /** Reserve the idempotency key before starting any billable work. */
-  start(canvasId: CanvasId, nodeId: NodeId, origin: CanvasOrigin): FlowRunId {
+  /** Reserve member idempotency keys and, for a group, freeze the dependency order. */
+  start(canvasId: CanvasId, origin: CanvasOrigin, target: StartTarget): FlowRunId {
     const id = newFlowRunId()
     const now = Date.now()
+    const group = 'groupId' in target
     this.write(db => {
-      db.run(`INSERT INTO flow_runs (id, canvas_id, target_kind, target_id, status, origin_json, created_at, updated_at)
-        VALUES (?, ?, 'node', ?, 'running', ?, ?, ?)`, [id, canvasId, nodeId, JSON.stringify(originSchema.parse(origin)), now, now])
-      db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at)
-        VALUES (?, ?, 'running', ?, ?, ?)`, [id, nodeId, now, now, now])
+      db.run(`INSERT INTO flow_runs (id, canvas_id, target_kind, target_id, status, origin_json, created_at, updated_at, plan_json)
+        VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
+      [id, canvasId, group ? 'group' : 'node', group ? target.groupId : target.nodeId,
+        JSON.stringify(originSchema.parse(origin)), now, now, group ? JSON.stringify(target.plan) : null])
+      for (const nodeId of group ? target.plan.map(member => member.nodeId) : [target.nodeId]) {
+        db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at)
+          VALUES (?, ?, ?, ?, ?, ?)`, [id, nodeId, group ? 'queued' : 'running', now, now, group ? null : now])
+      }
     })
     return id
   }
 
+  plan(run: FlowRunView): FlowMember[] {
+    return storage(() => this.database.read(db => readPlan(db, run.id, run.nodes)))
+  }
+
+  /** Mark a queued member as starting before attempting task creation. */
+  activate(id: FlowRunId, nodeId: NodeId): boolean {
+    const now = Date.now()
+    return this.write(db => !!db.run(`UPDATE flow_node_states SET status = 'running', started_at = ?, updated_at = ?
+      WHERE run_id = ? AND node_id = ? AND status = 'queued'`, [now, now, id, nodeId]).changes)
+  }
+
   /** A member cannot switch tasks once bound. */
-  bind(id: FlowRunId, taskId: GenTaskId): void {
+  bind(id: FlowRunId, nodeId: NodeId, taskId: GenTaskId): void {
+    const now = Date.now()
     this.write(db => {
-      const result = db.run(`UPDATE flow_node_states SET gen_task_id = ?
-        WHERE run_id = ? AND status = 'running' AND gen_task_id IS NULL`, [taskId, id])
+      const result = db.run(`UPDATE flow_node_states SET gen_task_id = ?, updated_at = ?
+        WHERE run_id = ? AND node_id = ? AND status = 'running' AND gen_task_id IS NULL`, [taskId, now, id, nodeId])
       if (!result.changes) throw new Error('Flow task binding conflict')
+      db.run('UPDATE flow_runs SET updated_at = ? WHERE id = ?', [now, id])
     })
   }
 
-  /** Only the first terminal transition publishes a new snapshot. */
-  finish(id: FlowRunId, status: Exclude<FlowRunStatus, 'running'>, error?: FlowErrorCode): boolean {
+  /** Skip every queued descendant of an unsuccessful member in the same transaction. */
+  finish(run: FlowRunView, nodeId: NodeId, status: Outcome, error?: FlowErrorCode): boolean {
+    const now = Date.now()
+    const group = 'groupId' in run.target
+    return this.write(db => {
+      const result = db.run(`UPDATE flow_node_states SET status = ?, updated_at = ?, settled_at = ?, error_code = ?
+        WHERE run_id = ? AND node_id = ? AND status = 'running'`, [status, now, now, error ?? null, run.id, nodeId])
+      if (!result.changes) return false
+      if (group && status !== 'succeeded') {
+        const nodes = members(db, run.id)
+        const queued = new Set(nodes.filter(node => node.status === 'queued').map(node => node.nodeId))
+        const blocked = new Set([nodeId])
+        for (const member of readPlan(db, run.id, nodes)) {
+          if (!member.predecessors.some(source => blocked.has(source))) continue
+          blocked.add(member.nodeId)
+          if (!queued.has(member.nodeId)) continue
+          db.run(`UPDATE flow_node_states SET status = 'skipped', updated_at = ?, settled_at = ?, error_code = 'HUA_FLOW_UPSTREAM_FAILED'
+            WHERE run_id = ? AND node_id = ?`, [now, now, run.id, member.nodeId])
+        }
+      }
+      updateRun(db, run.id, now)
+      return true
+    })
+  }
+
+  /** Prevent cancellation from releasing more members while active task requests are being cancelled. */
+  cancelQueued(id: FlowRunId): boolean {
     const now = Date.now()
     return this.write(db => {
-      const result = db.run(`UPDATE flow_runs SET status = ?, updated_at = ?, settled_at = ?
-        WHERE id = ? AND target_kind = 'node' AND status = 'running'`, [status, now, now, id])
+      const result = db.run(`UPDATE flow_node_states SET status = 'cancelled', updated_at = ?, settled_at = ?
+        WHERE run_id = ? AND status = 'queued'`, [now, now, id])
       if (!result.changes) return false
-      const member = db.run(`UPDATE flow_node_states SET status = ?, updated_at = ?, settled_at = ?, error_code = ?
-        WHERE run_id = ? AND status = 'running'`, [status, now, now, error ?? null, id])
-      if (!member.changes) throw new Error('Flow member state conflict')
+      updateRun(db, id, now)
       return true
     })
   }
 
   status(id: FlowRunId): FlowRunView {
     const view = storage(() => this.database.read(db => {
-      const row = db.get(`${select} AND r.id = ?`, [id])
-      return row && decode(row)
+      const row = db.get('SELECT * FROM flow_runs WHERE id = ?', [id])
+      return row && decodeRun(db, row)
     }))
     if (!view) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
     return view
   }
 
-  latest(canvasId: CanvasId, nodeId: NodeId) {
+  latest(canvasId: CanvasId, nodeId: NodeId): NodeRunState | undefined {
     return storage(() => this.database.read(db => {
-      const row = db.get(`${select} AND r.canvas_id = ? AND r.target_id = ?
-        ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, [canvasId, nodeId])
-      return row && decode(row).nodes[0]
+      const row = db.get(`SELECT n.* FROM flow_node_states n JOIN flow_runs r ON r.id = n.run_id
+        WHERE n.node_id = ? AND r.canvas_id = ? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, [nodeId, canvasId])
+      return row && decodeMember(row)
     }))
   }
 
   active(taskId?: GenTaskId): FlowRunView[] {
-    return storage(() => this.database.read(db => db.all(
-      `${select} AND r.status = 'running'${taskId ? ' AND n.gen_task_id = ?' : ''}`, taskId ? [taskId] : [],
-    ).map(decode)))
+    return storage(() => this.database.read(db => {
+      const rows = taskId
+        ? db.all(`SELECT r.* FROM flow_runs r JOIN flow_node_states n ON r.id = n.run_id
+            WHERE n.gen_task_id = ? AND n.status = 'running' AND r.status = 'running'`, [taskId])
+        : db.all("SELECT * FROM flow_runs WHERE status = 'running'")
+      return rows.map(row => decodeRun(db, row))
+    }))
   }
 }
