@@ -8,13 +8,14 @@ import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-a
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import type { CanvasService } from '@hua/canvas'
-import { GenTaskIdSchema, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
+import { GenTaskIdSchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { volcengineSeedance20Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
@@ -29,8 +30,12 @@ const image = {
   nodeType: 'image_generation', title: '生图', model: openAIImageSpec.key, prompt: 'private prompt',
   params: { quality: 'high', size: '1536x1024' }, mediaSlots: {}, mediaView: { versions: [] },
 } satisfies CanvasNode['data']
+const video = {
+  nodeType: 'video_generation', title: '视频生成', model: volcengineSeedance20Spec.key, prompt: 'private video prompt',
+  params: { durationSeconds: 5, resolution: '720p' }, mediaSlots: {}, mediaView: { versions: [] },
+} satisfies CanvasNode['data']
 
-async function setup(status: GenTaskStatus = 'queued') {
+async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' = 'image') {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   onTestFinished(async () => {
@@ -38,21 +43,25 @@ async function setup(status: GenTaskStatus = 'queued') {
   })
   ctx.provide('huaDb', database)
   ctx.provide('canvasYjs', { transact: vi.fn() })
-  ctx.provide('mediaDerive', { derive: vi.fn() })
-  ctx.provide('mediaStore', { importStream: vi.fn() })
+  const derive = vi.fn(async () => ({ bytes: Buffer.from('tail') }))
+  const importStream = vi.fn(async () => ({ id: mediaId }))
+  ctx.provide('mediaDerive', { derive })
+  ctx.provide('mediaStore', { importStream })
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(kit)
   const nodes: CanvasNode[] = [{
-    id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } }, data: image,
+    id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } }, data: kind === 'image' ? image : video,
   }]
+  const edges: CanvasEdge[] = []
   const canvasForSession = vi.fn<CanvasService['canvasForSession']>(() => canvasId)
   ctx.provide('canvas', {
-    canvasForSession, read: id => ({ id, seq: 1, nodes, edges: [] }),
+    canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
     apply: vi.fn(), get: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(),
     canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService)
   await ctx.plugin(generation)
   ctx.generation.models.register(openAIImageSpec)
+  ctx.generation.models.register(volcengineSeedance20Spec)
   let submitted: GenTask | undefined
   const create = vi.fn<GenTasks['create']>(input => {
     const validated = ctx.generation.validate(input.draft)
@@ -67,9 +76,12 @@ async function setup(status: GenTaskStatus = 'queued') {
   })
   const attachJob = vi.fn<GenTasks['attachJob']>(() => jobId)
   const retry = vi.fn<GenTasks['retry']>()
+  const cancel = vi.fn<GenTasks['cancel']>(async () => {
+    if (submitted) submitted = { ...submitted, status: 'cancelled', updatedAt: 2 }
+  })
   const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
   ctx.provide('connections', { resolveSource } as never)
-  ctx.provide('genTasks', { create, attachJob, retry, cancel: vi.fn(), get: () => submitted, list: () => submitted ? [submitted] : [] })
+  ctx.provide('genTasks', { create, attachJob, retry, cancel, get: () => submitted, list: () => submitted ? [submitted] : [] })
   await ctx.plugin(flows)
   const registration = ctx.plugin(plugin)
   await registration
@@ -81,7 +93,10 @@ async function setup(status: GenTaskStatus = 'queued') {
   const invoke = (args: unknown = { nodeId }) => executeModelToolFixture(ctx, {
     name: 'generate_image', agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, nodes, canvasForSession, create, attachJob, retry, approve, removePolicy, controller, invoke, resolveSource }
+  const invokeTool = (name: string, args: unknown) => executeModelToolFixture(ctx, {
+    name, agent, callId, arguments: args, signal: controller.signal,
+  })
+  return { ctx, agent, registration, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
 }
 
 describe('generate_image', () => {
@@ -229,5 +244,134 @@ describe('generate_image', () => {
     expect(create).toHaveBeenCalledOnce()
     expect(attachJob).toHaveBeenCalledOnce()
     expect(retry).not.toHaveBeenCalled()
+  })
+})
+
+async function continuation() {
+  const fixture = await setup('queued', 'video')
+  const source = newNodeId()
+  const videoId = newMediaObjectId()
+  fixture.nodes.push({
+    ...fixture.nodes[0]!, id: source,
+    data: { ...video, mediaView: { versions: [{ taskId, mediaIds: [videoId] }] } },
+  })
+  fixture.edges.push({ kind: 'continuation', id: newEdgeId(), source, target: nodeId })
+  return { ...fixture, videoId }
+}
+
+describe('Agent video generation tasks', () => {
+  it('binds a continuation before attaching the job and returns while generation is queued', async () => {
+    const { ctx, invokeTool, create, attachJob, derive, videoId, controller } = await continuation()
+    const bound = vi.fn()
+    ctx.on('hua/canvas/run-state', view => {
+      if (view.nodes.some(node => node.genTaskId === taskId)) bound()
+    })
+    const result = await invokeTool('generate_video', { nodeId })
+    expect(result).toMatchObject({
+      isError: false, concludesTurn: true, value: { taskId, jobId, status: 'queued' },
+      meta: { schema: 'hua.generate-video.v1', taskId, jobId, canvasId, nodeId, estimate: { currency: 'CNY', amount: 2.5 } },
+    })
+    expect(derive).toHaveBeenCalledWith(videoId, { kind: 'tail_frame' }, controller.signal)
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      draft: { model: video.model, params: { ...video.params, prompt: video.prompt },
+        media: [{ kind: 'image', role: 'first_frame', mediaObjectId: mediaId }] },
+      source: 'byok',
+    }))
+    expect(bound).toHaveBeenCalledBefore(attachJob)
+    expect(attachJob).toHaveBeenCalledExactlyOnceWith(taskId, sessionId)
+  })
+
+  it.each(['duration', 'source', 'video', 'binding', 'price', 'cancel'])(
+    'does not submit when %s changes during final continuation preparation', async change => {
+      const { ctx, invokeTool, approve, create, attachJob, nodes, controller, derive, resolveSource, canvasForSession } = await continuation()
+      approve.mockImplementation(async () => {
+        derive.mockImplementationOnce(async () => {
+          await Promise.resolve()
+          if (change === 'duration') nodes[0] = { ...nodes[0]!, data: { ...video, params: { ...video.params, durationSeconds: 10 } } }
+          if (change === 'source') resolveSource.mockReturnValue('cloud')
+          if (change === 'video') nodes[1] = {
+            ...nodes[1]!, data: { ...video, mediaView: { versions: [{ taskId, mediaIds: [newMediaObjectId()] }] } },
+          }
+          if (change === 'binding') canvasForSession.mockReturnValue(newCanvasId())
+          if (change === 'price') vi.spyOn(ctx.generation, 'estimate').mockReturnValue({ currency: 'CNY', amount: 5, metrics: {} })
+          if (change === 'cancel') controller.abort()
+          return { bytes: Buffer.from('tail') }
+        })
+        return true
+      })
+      const result = await invokeTool('generate_video', { nodeId })
+      expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ callId }), expect.objectContaining({ currency: 'CNY', amount: 2.5 }))
+      expect(result.isError).toBe(true)
+      if (change !== 'cancel') expect(result.error?.info?.code).toBe('HUA_SPEND_NOT_APPROVED')
+      expect(ctx.flows.nodeState(canvasId, nodeId)).toBeUndefined()
+      expect(create).not.toHaveBeenCalled()
+      expect(attachJob).not.toHaveBeenCalled()
+    },
+  )
+
+  it('checks pricing again at flow submission after the last asynchronous quote', async () => {
+    const { ctx, invokeTool, create, attachJob } = await continuation()
+    vi.spyOn(ctx.genTasks, 'list').mockImplementationOnce(() => {
+      vi.spyOn(ctx.generation, 'estimate').mockReturnValue({ currency: 'CNY', amount: 5, metrics: {} })
+      return []
+    })
+    const result = await invokeTool('generate_video', { nodeId })
+    expect(result.error?.info?.code).toBe('HUA_SPEND_NOT_APPROVED')
+    expect(ctx.flows.nodeState(canvasId, nodeId)).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+    expect(attachJob).not.toHaveBeenCalled()
+  })
+
+  it('estimates, approves, runs and attaches an asynchronous video task with safe metadata', async () => {
+    const { ctx, agent, approve, create, attachJob, invokeTool, resolveSource } = await setup('queued', 'video')
+    const result = await invokeTool('generate_video', { nodeId })
+    const validated = ctx.generation.validate({
+      model: volcengineSeedance20Spec.key, params: { prompt: 'private video prompt', durationSeconds: 5, resolution: '720p' },
+    })
+    const estimate = ctx.generation.estimate(validated)
+    expect(ctx.huaTools.get('generate_video', agent)).toMatchObject({ sideEffect: 'spend', kind: 'job' })
+    expect(approve).toHaveBeenCalledOnce()
+    expect(approve).toHaveBeenCalledWith(expect.objectContaining({ callId }), estimate)
+    expect(approve).toHaveBeenCalledBefore(create)
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      draft: { model: volcengineSeedance20Spec.key, params: { prompt: 'private video prompt', durationSeconds: 5, resolution: '720p' }, media: [] },
+      source: 'byok',
+    }))
+    expect(resolveSource).toHaveBeenCalledWith('video', String(volcengineSeedance20Spec.key))
+    expect(attachJob).toHaveBeenCalledExactlyOnceWith(taskId, sessionId)
+    expect(result).toMatchObject({
+      isError: false, concludesTurn: true,
+      value: { taskId, jobId, status: 'queued', summary: '已提交后台视频生成任务。' },
+      meta: { schema: 'hua.generate-video.v1', taskId, jobId, canvasId, nodeId, status: 'queued' },
+    })
+    expect(JSON.stringify(result)).not.toContain('private video prompt')
+  })
+
+  it('does not create a task when approval is refused', async () => {
+    const { approve, create, invokeTool } = await setup('queued', 'video')
+    approve.mockResolvedValue(false)
+    expect(await invokeTool('generate_video', { nodeId })).toMatchObject({ isError: true })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('returns an owned task summary with media IDs while omitting provider details', async () => {
+    const { invoke, invokeTool } = await setup('succeeded')
+    await invoke()
+    const result = await invokeTool('task_status', { taskId })
+    expect(result).toMatchObject({
+      isError: false,
+      value: { taskId, status: 'succeeded', mediaIds: [mediaId], model: openAIImageSpec.key },
+    })
+    expect(JSON.stringify(result)).not.toContain('private-provider-id')
+    expect(JSON.stringify(result)).not.toContain('private-connection')
+    expect(JSON.stringify(result)).not.toContain('provider.invalid')
+  })
+
+  it('cancels an owned task only through the explicit cancel tool and returns its new state', async () => {
+    const { invoke, invokeTool, cancel } = await setup()
+    await invoke()
+    const result = await invokeTool('task_cancel', { taskId })
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
+    expect(result).toMatchObject({ isError: false, value: { taskId, status: 'cancelled' } })
   })
 })
