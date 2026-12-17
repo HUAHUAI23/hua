@@ -42,7 +42,10 @@ _hua_dir="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 HUA_ENV_DIR="$HOME/.config/hua"
 while [ "$_hua_dir" != "/" ]; do
   if [ -d "$_hua_dir/.hua-env" ]; then HUA_ENV_DIR="$_hua_dir/.hua-env"; break; fi
-  _hua_dir="$(dirname "$_hua_dir")"
+  _hua_parent="$(dirname "$_hua_dir")" || return 1
+  # Git Bash 的盘符根目录（如 D:/）的父目录仍是它自身。
+  [ "$_hua_parent" != "$_hua_dir" ] || break
+  _hua_dir="$_hua_parent"
 done
 export HUA_ENV_DIR
 
@@ -78,5 +81,5 @@ if [ "$_hua_role" != "CI" ]; then
 fi
 
 echo "已加载 $_hua_role：HUA_HOME=$HUA_HOME，端口段 ${_hua_port_base}–$((_hua_port_base + 99))，模型 $HUA_MODEL_MODE，环境目录 $HUA_ENV_DIR"
-unset _hua_role _hua_port_base _hua_git_name _hua_dir _hua_inc
+unset _hua_role _hua_port_base _hua_git_name _hua_dir _hua_parent _hua_inc
 unset -f _hua_load
