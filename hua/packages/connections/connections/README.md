@@ -14,12 +14,13 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 ## 熔断与探测
 
-插件和独立的 `ConnectionSelector` 使用同一份 `Config` 校验配置。两个字段均为可选的正整数。
+插件和独立的 `ConnectionSelector` 使用同一份 `Config` 校验配置。各字段均为可选的正整数。
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `failureThreshold` | `3` | 触发熔断的连续失败次数 |
 | `cooldownMs` | `30000` | 熔断后的冷却毫秒数，最大为 `2147483647` |
+| `testTimeoutMs` | `10000` | 手动测试的总超时毫秒数，最大为 `2147483647` |
 
 同一连接支持的所有模型共享健康状态和连续失败次数。
 
@@ -32,7 +33,7 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 ## 边界
 
-选择器在内存中记录冷却截止时间，在选择时检查是否到期。网络请求由调用方执行。本包不读取钥匙串，也不拥有连接数据库。持久化 provider 和设置页在后续任务中接入。
+选择器在内存中记录冷却截止时间，在选择时检查是否到期。推理请求由调用方执行。本包不拥有连接数据库。持久化 provider 和设置页在后续任务中接入。
 
 ## LLM 连接
 
@@ -45,3 +46,9 @@ Host 同时提供 `piAiProviders` 和 `credentials` 时，选择器将启用的 
 | Google | `google-generative-ai`、`google-genai`、`google` | `https://generativelanguage.googleapis.com/v1beta` |
 
 通过 `ctx.connections.selector.register(input)` 新增并保留返回的注销函数，调用 `replace(input)` 热更新。禁用、切换到其他能力或来源、注销及卸载都会撤销路由。重新启用或重新挂载适配器后会按当前记录注册。
+
+## 手动测试
+
+`await ctx.connections.test(id)` 返回 `{ ok, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。测试只检查指定 BYOK 连接能否列出模型，支持上表协议和 `openai-images`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。
+
+只有 `HUA_MODEL_MODE=real` 才会读取钥匙串并发出 GET 请求。请求禁止重定向，模型列表最多读取 4 MiB。测试时限包括钥匙串读取和响应体读取。重复测试同一连接、修改或删除连接以及卸载插件都会取消之前的测试。诊断不回传密钥、地址、响应体或底层异常。

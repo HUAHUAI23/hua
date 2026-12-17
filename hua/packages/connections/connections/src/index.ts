@@ -7,9 +7,13 @@ import { ConnectionIdSchema } from '@hua/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { LlmRoutes } from './llm.ts'
+import { testConnection, type ConnectionTestResult } from './probe.ts'
 
-/** Consecutive failures before opening a circuit and delay before its next probe. */
+export type { ConnectionTestResult } from './probe.ts'
+
+/** Circuit breaker settings and deadline for a manual connection test. */
 export const Config = z.strictObject({
+  testTimeoutMs: z.number().int().positive().max(2_147_483_647).default(10_000),
   failureThreshold: z.number().int().positive().default(3),
   cooldownMs: z.number().int().positive().max(2_147_483_647).default(30_000),
 }).prefault({})
@@ -78,6 +82,8 @@ export interface SelectionRequest {
 /** Host-facing connection service. */
 export interface ConnectionsService {
   readonly selector: ConnectionSelector
+  /** Test a single saved connection without selecting a route or creating a task. */
+  readonly test: (id: ConnectionId) => Promise<ConnectionTestResult>
   /** Return a safe snapshot of registered connections. */
   readonly list: (kind?: ConnectionKind) => readonly ConnectionRecord[]
   /** Choose an enabled connection without crossing the requested source. */
@@ -326,17 +332,33 @@ declare module '@deepseek-ai/cordis' {
 
 /** Install an empty connection selector for adapters and settings providers. */
 export function apply(ctx: Context, config?: Config): void {
+  const { testTimeoutMs } = Config.parse(config)
+  const probes = new Map<ConnectionId, AbortController>()
   const routes = new LlmRoutes()
   const selector = new ConnectionSelector(
     config,
     event => { ctx.emit('hua/generation/connection-health', event) },
-    (id, record) => { routes.update(id, record) },
+    (id, record) => {
+      routes.update(id, record)
+      probes.get(id)?.abort()
+    },
   )
   ctx.inject(['piAiProviders', 'credentials'], child => {
     child.effect(() => routes.bind(child.piAiProviders, selector.list('llm')), 'hua-connections.llm')
   })
   const service: ConnectionsService = {
     selector,
+    async test(id) {
+      probes.get(id)?.abort()
+      const controller = new AbortController()
+      probes.set(id, controller)
+      try {
+        const record = selector.list().find(item => item.id === id)
+        return await testConnection(record, ctx.get('credentials'), controller, testTimeoutMs)
+      } finally {
+        if (probes.get(id) === controller) probes.delete(id)
+      }
+    },
     list: kind => selector.list(kind),
     select: request => selector.select(request),
   }

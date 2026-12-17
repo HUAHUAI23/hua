@@ -1,0 +1,132 @@
+import { Context } from '@deepseek-ai/cordis'
+import { newConnectionId } from '@hua/ids'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as connections from '../src/index.ts'
+
+const secret = 'test-only-secret'
+
+async function host(format = 'openai-compatible') {
+  const ctx = new Context()
+  const network = vi.fn<typeof fetch>()
+  const resolve = vi.fn(async () => ({ source: 'keychain', value: secret }))
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  vi.stubGlobal('fetch', network)
+  onTestFinished(async () => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    await ctx.fiber.dispose()
+  })
+  ctx.provide('credentials', { resolve })
+  const plugin = ctx.plugin(connections, { testTimeoutMs: 500 })
+  await plugin
+  const record = {
+    id: newConnectionId(), kind: 'llm', source: 'byok', upstream: 'Test', format,
+    baseUrl: 'https://gateway.example.test/proxy/v1/', secretRef: 'TEST_REF', models: ['example'],
+    weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+  } satisfies connections.ConnectionInput
+  const remove = ctx.connections.selector.register(record)
+  return { service: ctx.connections, plugin, record, network, resolve, remove }
+}
+
+it.each([
+  ['openai-compatible', '/v1/models', 'authorization', `Bearer ${secret}`],
+  ['openai-responses', '/v1/models', 'authorization', `Bearer ${secret}`],
+  ['anthropic', '/v1/models?limit=1', 'x-api-key', secret],
+  ['google-genai', '/v1/models?pageSize=1', 'x-goog-api-key', secret],
+] as const)('tests %s with one authenticated GET and no task service', async (format, path, auth, expected) => {
+  const { service, record, network, resolve } = await host(format)
+  network.mockResolvedValue(Response.json(format === 'google-genai' ? { models: [] } : { data: [] }))
+  const result = await service.test(record.id)
+  expect(result).toMatchObject({ ok: true, status: 200 })
+  expect(result.latencyMs).toBeGreaterThanOrEqual(0)
+  expect(resolve).toHaveBeenCalledWith('TEST_REF')
+  expect(network).toHaveBeenCalledExactlyOnceWith(`https://gateway.example.test/proxy${path}`,
+    expect.objectContaining({ method: 'GET', redirect: 'error' }))
+  const headers = new Headers(network.mock.calls[0]?.[1]?.headers)
+  expect(headers.get(auth)).toBe(expected)
+  if (format === 'anthropic') expect(headers.get('anthropic-version')).toBe('2023-06-01')
+  expect(JSON.stringify(result)).not.toContain(secret)
+  expect(service.list()).toEqual([record])
+})
+
+it('returns safe diagnostics for denial, malformed listings, network and keychain failures', async () => {
+  const { service, record, network, resolve } = await host()
+  network.mockResolvedValueOnce(new Response(secret, { status: 401, statusText: secret }))
+    .mockResolvedValueOnce(Response.json({ error: secret }))
+    .mockRejectedValueOnce(new Error(secret))
+  const denied = await service.test(record.id)
+  expect(denied).toMatchObject({ ok: false, status: 401, message: expect.stringContaining('401') })
+  const invalid = await service.test(record.id)
+  expect(invalid).toMatchObject({ ok: false, status: 200 })
+  const offline = await service.test(record.id)
+  resolve.mockRejectedValueOnce(new Error(secret)).mockResolvedValueOnce({ source: 'env', value: secret })
+  const locked = await service.test(record.id)
+  const ambient = await service.test(record.id)
+  for (const result of [denied, invalid, offline, locked, ambient]) {
+    expect(result.ok).toBe(false)
+    expect(result.message).toBeTruthy()
+    expect(JSON.stringify(result)).not.toContain(secret)
+  }
+  expect(network).toHaveBeenCalledTimes(3)
+  expect(service.list()).toEqual([record])
+})
+
+it('bounds the entire test and aborts a pending HTTP request on timeout', async () => {
+  const { service, record, network } = await host()
+  vi.useFakeTimers()
+  network.mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => { reject(new Error(secret)) })
+  }))
+  const pending = service.test(record.id)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(await pending).toMatchObject({ ok: false, latencyMs: 500, message: expect.stringContaining('超时') })
+  expect(network.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+})
+
+it.each(['timeout', 'edit', 'remove', 'unload'] as const)('discards a late credential after %s', async action => {
+  const { service, record, network, resolve, remove, plugin } = await host()
+  const key = Promise.withResolvers<{ source: string, value: string }>()
+  resolve.mockReturnValueOnce(key.promise)
+  if (action === 'timeout') vi.useFakeTimers()
+  const pending = service.test(record.id)
+  if (action === 'timeout') await vi.advanceTimersByTimeAsync(500)
+  if (action === 'edit') service.selector.replace({ ...record, enabled: false })
+  if (action === 'remove') remove()
+  if (action === 'unload') await plugin.dispose()
+  expect((await pending).ok).toBe(false)
+  key.resolve({ source: 'keychain', value: secret })
+  await key.promise
+  expect(network).not.toHaveBeenCalled()
+})
+
+it('keeps mock mode, missing records and cloud connections offline', async () => {
+  const { service, record, network, resolve } = await host()
+  expect((await service.test(newConnectionId())).ok).toBe(false)
+  service.selector.replace({ ...record, source: 'cloud' })
+  expect((await service.test(record.id)).ok).toBe(false)
+  service.selector.replace(record)
+  vi.stubEnv('HUA_MODEL_MODE', 'mock')
+  expect((await service.test(record.id)).ok).toBe(false)
+  expect(resolve).not.toHaveBeenCalled()
+  expect(network).not.toHaveBeenCalled()
+})
+
+it('probes the configured image gateway without enabling an LLM route', async () => {
+  const { service, record, network } = await host()
+  service.selector.replace({ ...record, kind: 'image', format: 'openai-images', baseUrl: 'https://images.example.test' })
+  network.mockResolvedValue(Response.json({ data: [] }))
+  expect((await service.test(record.id)).ok).toBe(true)
+  expect(network).toHaveBeenCalledExactlyOnceWith('https://images.example.test/v1/models', expect.anything())
+})
+
+it('refuses unsafe addresses before reading the credential or contacting an endpoint', async () => {
+  const { service, record, network, resolve } = await host()
+  for (const baseUrl of ['http://remote.example.test', 'https://user:pass@remote.example.test', 'https://remote.example.test/?key=unsafe']) {
+    expect(() => service.selector.replace({ ...record, baseUrl })).toThrow()
+    service.selector.replace({ ...record, baseUrl, enabled: false })
+    expect((await service.test(record.id)).ok).toBe(false)
+  }
+  expect(resolve).not.toHaveBeenCalled()
+  expect(network).not.toHaveBeenCalled()
+})
