@@ -75,10 +75,18 @@ it('keeps keychain failures out of the error chain', async () => {
   await expect(result).rejects.not.toThrow('mock-key')
 })
 
-it.each([{ source: 'cloud' }, { baseUrl: 'http://provider.test' }, { baseUrl: 'https://provider.test/?query' },
+it.each([{ source: 'cloud' }, { baseUrl: 'http://provider.test' },
   { secretRef: 'invalid/ref' }] as const)('rejects unusable snapshots before lookup (%j)', async changes => {
   const { lookup, resolve } = setup(changes)
   await expect(resolve()).rejects.toMatchObject(missing)
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it('rejects a snapshot whose matching connection contains a query string before looking up the key', async () => {
+  const { registry, lookup, send, taskId, task, lifetime } = setup()
+  const snapshot = { ...registry.select({ kind: 'image', source: 'byok', model: 'image/test/demo' }), baseUrl: 'https://provider.test/?query' }
+  const resolver = createGenerationRouteResolver({ list: () => [snapshot] }, { resolve: lookup }, { request: send }, lifetime.signal)
+  await expect(resolver.resolve(snapshot, taskId, 'attempt-1', task.signal)).rejects.toMatchObject(missing)
   expect(lookup).not.toHaveBeenCalled()
 })
 

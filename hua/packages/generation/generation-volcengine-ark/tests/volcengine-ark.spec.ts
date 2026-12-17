@@ -2,6 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import * as connections from '@hua/connections'
 import { ConnectionIdSchema, type ModelKey } from '@hua/contracts'
+import { openTestDatabase } from '@hua/db'
 import * as generation from '@hua/generation'
 import * as routes from '@hua/generation-route'
 import { newGenTaskId } from '@hua/ids'
@@ -91,6 +92,9 @@ async function bootHost(mode: 'mock' | 'real' | 'unset' = 'real') {
   vi.stubGlobal('fetch', fetchMock)
 
   const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(() => { cleanup() })
+  ctx.provide('huaDb', database)
   onTestFinished(async () => {
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()

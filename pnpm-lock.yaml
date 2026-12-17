@@ -1456,6 +1456,9 @@ importers:
       '@hua/documents':
         specifier: workspace:~
         version: link:../../packages/content/documents
+      '@hua/facts':
+        specifier: workspace:~
+        version: link:../../packages/agent/facts
       '@hua/ffmpeg':
         specifier: workspace:^
         version: link:../../packages/media/ffmpeg
@@ -1465,9 +1468,6 @@ importers:
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../packages/generation/gen-tasks
-      '@hua/facts':
-        specifier: workspace:~
-        version: link:../../packages/agent/facts
       '@hua/generation':
         specifier: workspace:~
         version: link:../../packages/generation/generation
@@ -2839,6 +2839,9 @@ importers:
       '@hua/connections':
         specifier: workspace:~
         version: link:../../connections/connections
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/generation-route':
         specifier: workspace:~
         version: link:../generation-route
@@ -2870,6 +2873,9 @@ importers:
       '@hua/connections':
         specifier: workspace:~
         version: link:../../connections/connections
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/generation-route':
         specifier: workspace:~
         version: link:../generation-route
@@ -2897,6 +2903,10 @@ importers:
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
+    devDependencies:
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
 
   hua/packages/generation/generation-volcengine-ark:
     dependencies:
@@ -2922,6 +2932,9 @@ importers:
       '@hua/connections':
         specifier: workspace:~
         version: link:../../connections/connections
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/generation-route':
         specifier: workspace:~
         version: link:../generation-route
