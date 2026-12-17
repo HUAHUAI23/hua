@@ -181,7 +181,7 @@ export function Surface({
 
   const [preview, setPreview] = useState(false)
   const [upload, setUpload] = useState(false)
-  const closeUpload = useCallback(() => setUpload(false), [])
+  const closeUpload = useCallback(() => { setUpload(false) }, [])
   const pendingSelection = useRef<string | undefined>(undefined)
   const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
   const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number }>()
@@ -1023,7 +1023,7 @@ export function Surface({
       <button type="button" role="menuitem" autoFocus className={css.contextMenuItem} disabled={disabled}
         onKeyDown={event => {
           if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(event.key)) event.preventDefault()
-        }} onClick={() => createImage(addMenu)}>{t('image')}</button>
+        }} onClick={() => { createImage(addMenu) }}>{t('image')}</button>
     </div>}
     {showSelectionBar && (
       <div
@@ -1212,9 +1212,9 @@ export function Surface({
       }}>{t('undoImage')}</button>}
       {preview ? <>
         <strong>{t('preview')}</strong>
-        <button type="button" disabled={disabled} onClick={() => createImage()}>{t('image')}</button>
-        <button type="button" onClick={() => setUpload(true)}>{t('upload')}</button>
-        <button type="button" onClick={() => setPreview(false)}>{t('close')}</button>
+        <button type="button" disabled={disabled} onClick={() => { createImage() }}>{t('image')}</button>
+        <button type="button" onClick={() => { setUpload(true) }}>{t('upload')}</button>
+        <button type="button" onClick={() => { setPreview(false) }}>{t('close')}</button>
       </> : <>
         <button type="button" ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu)}
           disabled={disabled || !ready} onClick={openAddMenu}>{t('newNode')}</button>

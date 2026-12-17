@@ -232,7 +232,7 @@ export class CanvasRemoteController extends TypertRemoteService {
         frame: { position: { x: edit.x, y: edit.y } },
       }], origin)
       const receipt = { seq: result.seq, nodeId: NodeIdSchema.parse(result.created.image) }
-      const additions = this.lastImage.get(peer.signal) ?? new Map()
+      const additions = this.lastImage.get(peer.signal) ?? new Map<CanvasId, typeof receipt>()
       additions.set(id, receipt)
       this.lastImage.set(peer.signal, additions)
       return receipt
