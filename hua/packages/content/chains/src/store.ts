@@ -5,10 +5,12 @@ import type { TaskInitiator } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { z } from 'zod'
+import { begin, commit, pending, receipts, type ApplicationReservation, type ChainApplicationId, type PendingApplication } from './applications.ts'
+import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import { newChainRunId, type ChainRunId, type ChainScope } from './requests.ts'
 import { readCompletion, settleRun } from './stored-outcome.ts'
-import type { ChainCompletion, ChainOutcome, ChainRun } from './results.ts'
+import type { ApplyReceipt, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
 import { requestHash, runId, storage, storedInput, usageSchema, type ChainInput } from './stored-input.ts'
 import { workUnits } from './work-units.ts'
 
@@ -133,7 +135,36 @@ export class ChainStore {
     return storage(() => this.database.read(db => {
       const row = runRow(db, id)
       const result = readCompletion(db, snapshot(row), row)
-      return result && { ...result, runId: id, receipts: [] }
+      return result && { ...result, runId: id, receipts: receipts(db, id) }
+    }))
+  }
+
+  /** 只在获得新占位后执行目标写入，已完成时返回原回执。 */
+  beginApplication(id: ChainRunId, selection: Selection, origin: TaskInitiator, owner?: PlaybookRunId): ApplicationReservation {
+    return storage(() => this.database.transaction(db => {
+      const row = runRow(db, id)
+      const entry = snapshot(row)
+      return begin(db, entry, readCompletion(db, entry, row), selection, origin, owner)
+    }))
+  }
+
+  /** 目标成功后补记实际回执。 */
+  commitApplication(id: ChainApplicationId, receipt: ApplyReceipt): ApplyReceipt {
+    return storage(() => this.database.transaction(db => commit(db, id, lookup(db, receipt.runId), receipt)))
+  }
+
+  /** 只有目标明确拒绝、未产生写入时才允许重试。 */
+  releaseApplication(id: ChainApplicationId): void {
+    storage(() => this.database.transaction(db => {
+      db.run("DELETE FROM chain_applications WHERE id=? AND state='pending'", [id])
+    }))
+  }
+
+  /** 重启后核对未完成的目标写入。 */
+  pendingApplications(id: ChainRunId): readonly PendingApplication[] {
+    return storage(() => this.database.read(db => {
+      lookup(db, id)
+      return pending(db, id)
     }))
   }
 }

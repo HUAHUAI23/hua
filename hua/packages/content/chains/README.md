@@ -25,3 +25,5 @@ Host 加载 `@hua/chains` 时向 `huaDb` 登记 `chains` 第 1 版迁移。运�
 `ChainStore` 只供 Host 使用。provider 复核访问、快照与审批后调用 `reserve`。只有 `created` 为真时才能派发并调用 `attachJob`，重放沿用首次的发起人、会话和包摘要。空 job ID 表示尚未记录派发结果，恢复时需核对。进度和累计用量随 `progress` 一起提交，调用返回后才能用已提交的序号发通知。
 
 `settle` 仅结算运行中的请求。编译成功时传入编译器版本，同一事务写入计划和全部镜头。阻塞报告可供审阅。用 `outcome` 查询终态、候选与回执，运行中返回 `undefined`。损坏的记录或数据库异常会报 `HUA_CHAIN_OUTCOME_UNKNOWN`，须核对结果后再决定下一步。
+
+应用前用 `beginApplication` 按运行与候选项登记，工作台必须传原工作台运行 ID。返回 `applied` 时直接使用原回执。新占位返回 `pending`，目标写入在事务外执行。成功后用该占位 ID 调用 `commitApplication`，回执按提交顺序返回。目标明确拒绝且没有写入时才调用 `releaseApplication`。结果不明或重启后先查 `pendingApplications`，结合冻结的请求、候选和发起人核对目标，再补记回执或释放占位。

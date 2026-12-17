@@ -3,10 +3,11 @@ import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
-import { CHAIN_MIGRATIONS, ChainStore, newChainRunId, type ChainRequest, type PlaybookRunId } from '@hua/chains'
+import { CHAIN_MIGRATIONS, ChainStore, newChainRunId, type AssetCandidateId, type ChainRequest, type PlaybookRunId } from '@hua/chains'
 import { ModelKeySchema, PlanGraphSchema, ShotIdSchema } from '@hua/contracts'
 import { newDocumentId } from '@hua/documents'
 import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
+import { newAssetId } from '@hua/story-assets'
 import { newCanvasId, uuidv7, type ProjectId } from '@hua/ids'
 import { expect, it, onTestFinished } from 'vitest'
 
@@ -120,6 +121,7 @@ it('重启后按原顺序返回逐镜图与阻塞报告，不覆盖首个终态'
   const restored = new ChainStore(reopened)
   expect(restored.get(run.id)).toEqual(settled)
   expect(restored.outcome(run.id)).toEqual({ ...compiled, runId: run.id, receipts: [] })
+  expect(() => restored.beginApplication(run.id, { kind: 'all' }, input.initiator)).toThrow('HUA_CHAIN_PLAN_BLOCKED')
   reopened.transaction(db => db.run("UPDATE plan_items SET report_json='{}' WHERE ordinal=0"))
   expect(() => restored.outcome(run.id)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
 })
@@ -159,4 +161,89 @@ it('拒绝不同链的产物，成功后重放返回原运行和文档候选', (
   const saved = store.settle(run.id, script)
   expect(store.reserve(input, sessionId, 'CNY')).toEqual({ created: false, ...saved })
   expect(store.outcome(run.id)).toEqual({ ...script, runId: run.id, receipts: [] })
+})
+
+const all = { kind: 'all' } as const
+const script = { ...compiled, candidate: { chain: 'screenplay', content: '湖', basisRefs: [] } } as const
+
+it('工作台专属意图跨重启保留，回执失败回滚序号，补记成功后重放不重复写', () => {
+  const { database, store, path } = setup()
+  const owner = brandString<PlaybookRunId>(uuidv7())
+  const { run: { id } } = store.reserve({ ...input, playbookRunId: owner }, sessionId, 'CNY')
+  expect(() => store.beginApplication(id, all, input.initiator, owner)).toThrow('HUA_CHAIN_INVALID_INPUT')
+  store.settle(id, script)
+  expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_FORBIDDEN')
+  const intent = store.beginApplication(id, all, input.initiator, owner)
+  if (intent.state !== 'pending') throw new Error('缺少待核对的意图')
+  const receipt = { kind: 'document', runId: id, documentId: newDocumentId(), version: 1 } as const
+  database.transaction(db => db.exec(`CREATE TRIGGER refuse_receipt BEFORE UPDATE ON chain_applications
+    BEGIN SELECT RAISE(ABORT, 'receipt'); END`))
+  expect(() => store.commitApplication(intent.id, receipt)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(store.get(id).seq).toBe(2)
+  expect(store.outcome(id)?.receipts).toEqual([])
+  database.transaction(db => db.exec('DROP TRIGGER refuse_receipt'))
+  database.close()
+
+  const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
+  onTestFinished(() => { reopened.close() })
+  reopened.registerMigrations('chains', CHAIN_MIGRATIONS)
+  const restored = new ChainStore(reopened)
+  expect(restored.pendingApplications(id)).toEqual([intent])
+  expect(() => restored.beginApplication(id, all, input.initiator, owner)).toThrow('HUA_CHAIN_WRITE_CONFLICT')
+  expect(restored.commitApplication(intent.id, receipt)).toEqual(receipt)
+  expect(restored.commitApplication(intent.id, { ...receipt, version: 2 })).toEqual(receipt)
+  restored.releaseApplication(intent.id)
+  expect(restored.pendingApplications(id)).toEqual([])
+  expect(restored.get(id).seq).toBe(3)
+  expect(restored.beginApplication(id, all, input.initiator, owner)).toEqual({ state: 'applied', receipt })
+  expect(restored.outcome(id)?.receipts).toEqual([receipt])
+  expect(reopened.read(db => db.all('SELECT * FROM cloud_outbox'))).toEqual([])
+})
+
+it('资产按项确认，释放后旧凭据不可用，重入时回执按提交次序保存', () => {
+  const { store, database } = setup()
+  const assetRequest: ChainRequest<'assets_extract'> = {
+    ...request, chain: 'assets_extract', intent: { script: storyboard, assets: {} },
+  }
+  const { run: { id } } = store.reserve({ ...input, request: assetRequest }, sessionId, 'CNY')
+  const first = { kind: 'asset', itemId: brandString<AssetCandidateId>('all') } as const
+  const second = { kind: 'asset', itemId: brandString<AssetCandidateId>('house') } as const
+  store.settle(id, {
+    ...compiled, candidate: { chain: 'assets_extract', items: [first, second].map(({ itemId }) => ({
+      itemId, evidence: itemId, input: { type: 'prop', name: itemId, createOnly: true },
+    })) },
+  })
+  const start = (selection: typeof first) => {
+    const result = store.beginApplication(id, selection, input.initiator)
+    if (result.state !== 'pending') throw new Error('缺少资产占位')
+    return result.id
+  }
+  expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_INVALID_INPUT')
+  const rejected = start(first)
+  store.releaseApplication(rejected)
+  const one = start(first)
+  expect(() => start(first)).toThrow('HUA_CHAIN_WRITE_CONFLICT')
+  const two = start(second)
+  expect(() => database.transaction(db => db.run("UPDATE chain_applications SET item_key='asset:all' WHERE id=?", [two])))
+    .toThrow(/UNIQUE/)
+  const left = { ...first, assetId: newAssetId(), refKey: 'prop_boat', runId: id }
+  const right = { ...second, assetId: newAssetId(), refKey: 'prop_house', runId: id }
+  expect(() => store.commitApplication(rejected, left)).toThrow('HUA_CHAIN_WRITE_CONFLICT')
+  expect(() => store.commitApplication(one, right)).toThrow('HUA_CHAIN_WRITE_CONFLICT')
+  store.commitApplication(two, right)
+  store.commitApplication(one, left)
+  expect(store.outcome(id)?.receipts).toEqual([right, left])
+  expect(store.beginApplication(id, first, input.initiator)).toEqual({ state: 'applied', receipt: left })
+})
+
+it('只读报告可跨调用查询，禁止申请写入', () => {
+  const { store } = setup()
+  const review: ChainRequest<'review'> = {
+    ...request, chain: 'review', intent: { storyboard, shotIds, subject: { kind: 'plan', runId: newChainRunId() } },
+  }
+  const { run: { id } } = store.reserve({ ...input, request: review }, sessionId, 'CNY')
+  const report = { ...compiled, candidate: { chain: 'review', shots: [] } } as const
+  store.settle(id, report)
+  expect(store.outcome(id)).toMatchObject(report)
+  expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_FORBIDDEN')
 })
