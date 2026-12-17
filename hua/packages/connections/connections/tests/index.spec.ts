@@ -106,11 +106,14 @@ it('returns only a provider-generated mask from connection settings', async () =
 
 it('stores a submitted BYOK secret in the keychain and omits it from the remote result', async () => {
   const ctx = new Context()
-  let saved: connections.ConnectionRecord | null = null
+  const saved: { record?: connections.ConnectionRecord } = {}
   const set = vi.fn(async (_ref: string, _value: string) => {})
   ctx.provide('connections', {
-    list: () => saved ? [saved] : [],
-    upsert(input: connections.ConnectionInput) { saved = input as connections.ConnectionRecord; return saved },
+    list: () => saved.record ? [saved.record] : [],
+    upsert(input: connections.ConnectionInput) {
+      saved.record = connections.ConnectionRecordSchema.parse(input)
+      return saved.record
+    },
     setSourceFor: vi.fn(),
     sourceFor: () => 'byok',
   } as never)
@@ -123,7 +126,7 @@ it('stores a submitted BYOK secret in the keychain and omits it from the remote 
     kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',
     baseUrl: 'https://api.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'top-secret-value',
   })
-  expect(set).toHaveBeenCalledWith(saved?.secretRef, 'top-secret-value')
+  expect(set).toHaveBeenCalledWith(saved.record?.secretRef, 'top-secret-value')
   expect(result).toMatchObject({ credentialConfigured: true, maskedSecret: '••••cret' })
   expect(result).not.toHaveProperty('secretRef')
   expect(JSON.stringify(result)).not.toContain('top-secret-value')
