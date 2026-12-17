@@ -289,6 +289,12 @@ export function desktopElectronBuilderArguments(
   ]
 }
 
+function unsignedStageTimeout(args: readonly string[]): number {
+  if (args[0] === 'run' && args[1] === 'build') return 40 * 60_000
+  if (args.includes('scripts/smoke-packaged-runtime.ts')) return 5 * 60_000
+  return 15 * 60_000
+}
+
 function runPnpm(
   args: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -299,7 +305,13 @@ function runPnpm(
   if (pnpmEntry === undefined || pnpmEntry === '') {
     throw new Error('desktop package: invoke this script through a pnpm package command')
   }
-  if (run !== undefined) return run.run(args.join(' '), process.execPath, [pnpmEntry, ...args], { cwd, env })
+  if (run !== undefined) {
+    const unsignedCI = env.HUA_ROLE === 'CI' && env.DSH_DESKTOP_UNSIGNED === '1'
+    const stage = unsignedCI ? args.join(' ').replace(/ --(?:out|pack-destination) .*/u, '') : args.join(' ')
+    return run.run(stage, process.execPath, [pnpmEntry, ...args], {
+      cwd, env, ...(unsignedCI ? { timeoutMs: unsignedStageTimeout(args) } : {}),
+    })
+  }
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [pnpmEntry, ...args], {
       cwd,

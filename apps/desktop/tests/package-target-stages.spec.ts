@@ -47,6 +47,17 @@ function supervisor(failure?: string) {
   return { run, stages }
 }
 
+it.each(['mac-arm64', 'mac-x64', 'win-x64'])('bounds every unsigned CI subprocess for %s', async (target) => {
+  const { run } = supervisor()
+  const invocation = parseDesktopPackageInvocation([target, '--unsigned'], target === 'win-x64' ? 'win32' : 'darwin',
+    target === 'win-x64' ? 'x64' : 'arm64')
+  await packageTarget(invocation, { ...environment, HUA_ROLE: 'CI' }, run)
+  const calls = run.run.mock.calls
+  expect(calls[0]![3]).toMatchObject({ timeoutMs: 40 * 60_000 })
+  expect(calls.at(-1)![3]).toMatchObject({ timeoutMs: 5 * 60_000 })
+  for (const call of calls.slice(1, -1)) expect(call[3]).toMatchObject({ timeoutMs: 15 * 60_000 })
+})
+
 it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('builds %s native addons before package and runtime preparation in every signing mode', async (target) => {
   for (const mode of [undefined, '--unsigned', '--prepare-only']) {
     const { run, stages } = supervisor()
