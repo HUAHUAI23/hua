@@ -1,13 +1,20 @@
-import { expect, it } from 'vitest'
+import { existsSync } from 'node:fs'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type * as FFmpeg from '@hua/ffmpeg'
+import { afterEach, expect, it, vi } from 'vitest'
 import {
   NORMALIZE_AUDIO_CHANNELS,
   NORMALIZE_AUDIO_RATE,
   NORMALIZE_FPS,
   NORMALIZE_PIXEL_FORMAT,
+  NormalizedVideoFiles,
   normalizeArguments,
   normalizeRecipe,
   type NormalizeSource,
 } from '../src/index.ts'
+
 
 const source: NormalizeSource = {
   sha256: 'a'.repeat(64), width: 1280, height: 720, durationMs: 5000, hasAudio: true,
@@ -51,4 +58,71 @@ it('fits heterogeneous video and supplies silence for mute or missing audio', ()
   expect(quietArgs[quietArgs.indexOf('-filter_complex') + 1]).toContain('anullsrc=r=48000:cl=stereo')
   expect(() => normalizeArguments('https://example.com/input.mp4', source, recipe, '/tmp/normalized.mp4')).toThrow()
   expect(() => normalizeArguments('/media/source.mp4', source, recipe, 'https://example.com/output.mp4')).toThrow()
+})
+
+const outputProbe = {
+  format: { duration: '2' },
+  streams: [
+    { codec_type: 'video', width: 1920, height: 1080, avg_frame_rate: '30/1', pix_fmt: 'yuv420p' },
+    { codec_type: 'audio', sample_rate: '48000', channels: 2 },
+  ],
+}
+
+const temporaryDirectories: string[] = []
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
+})
+
+async function temporaryDirectory() {
+  const directory = await mkdtemp(join(tmpdir(), 'hua-normalize-test-'))
+  temporaryDirectories.push(directory)
+  return directory
+}
+
+it('publishes a validated normalized output and reuses the cache', async () => {
+  const directory = await temporaryDirectory()
+  const inputPath = join(directory, 'source.mp4')
+  await writeFile(inputPath, 'source')
+  const run = vi.fn<FFmpeg.Ffmpeg['run']>(async args => {
+    const output = args.at(-1)
+    if (!output) throw new Error('Missing output')
+    await writeFile(output, 'normalized')
+    return ''
+  })
+  const probe = vi.fn<FFmpeg.Ffmpeg['probe']>(async () => outputProbe)
+  const ffmpeg = { run, probe } as Pick<FFmpeg.Ffmpeg, 'run' | 'probe'>
+  const recipe = normalizeRecipe(source, request)
+  const files = new NormalizedVideoFiles(directory, recipe)
+  const generated = await files.generate(ffmpeg, inputPath, source, new AbortController().signal)
+  expect(generated.path).toContain(`normalized-${recipe.paramsHash}-v1.mp4`)
+  expect(existsSync(generated.path)).toBe(true)
+  expect(await files.cached(ffmpeg, new AbortController().signal)).toEqual(generated)
+  expect(run).toHaveBeenCalledOnce()
+
+  probe.mockResolvedValueOnce({ ...outputProbe, streams: [{ ...outputProbe.streams[0], width: 1280 }, outputProbe.streams[1]] })
+  expect(await files.cached(ffmpeg, new AbortController().signal)).toBeUndefined()
+})
+
+it('removes staged output when normalization is cancelled', async () => {
+  const directory = await temporaryDirectory()
+  const inputPath = join(directory, 'source.mp4')
+  await writeFile(inputPath, 'source')
+  const started = Promise.withResolvers<void>()
+  const run = vi.fn<FFmpeg.Ffmpeg['run']>(async (args, options) => {
+    const output = args.at(-1)
+    if (!output || !options?.signal) throw new Error('Missing output or signal')
+    await writeFile(output, 'partial')
+    started.resolve()
+    return new Promise<string>((_, reject) => {
+      options.signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+    })
+  })
+  const ffmpeg = { run, probe: vi.fn<FFmpeg.Ffmpeg['probe']>() } as Pick<FFmpeg.Ffmpeg, 'run' | 'probe'>
+  const files = new NormalizedVideoFiles(directory, normalizeRecipe(source, request))
+  const controller = new AbortController()
+  const pending = files.generate(ffmpeg, inputPath, source, controller.signal)
+  await started.promise
+  controller.abort()
+  await expect(pending).rejects.toThrow('cancelled')
+  expect((await readdir(directory)).filter(name => name.startsWith('.normalize-tmp-'))).toEqual([])
 })
