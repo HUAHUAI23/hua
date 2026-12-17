@@ -397,6 +397,25 @@ function reply(status: number, headers: Record<string, string>, body?: Buffer, s
   return { sent, response }
 }
 
+it.each([
+  ['text/plain; charset=utf-8', 'Access denied'],
+  ['text/markdown', '# Access denied'],
+  ['application/pdf', '%PDF-1.4'],
+])('rejects %s as a generation output before publishing', async (contentType, body) => {
+  const { home, store, database, imported } = await fixture()
+  const { sent } = reply(200, { 'content-type': contentType }, Buffer.from(body))
+  await expect(store.importUrl(remoteUrl, { purpose: 'generation_output', owner })).rejects.toMatchObject({
+    code: 'HUA_MEDIA_UNSUPPORTED_TYPE',
+  })
+  expect(sent).toHaveBeenCalledOnce()
+  await expect(readdir(join(home, 'media'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readdir(join(home, 'tmp', 'media-imports'))).toEqual([])
+  expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+  expect(database.read(db => db.all('SELECT id FROM media_refs'))).toEqual([])
+  expect(database.read(db => db.all('SELECT * FROM cloud_outbox'))).toEqual([])
+  expect(imported).not.toHaveBeenCalled()
+})
+
 function suffix(bytes: Buffer, offset: number) {
   return { 'content-range': `bytes ${offset}-${bytes.length - 1}/${bytes.length}`,
     'content-length': String(bytes.length - offset) }

@@ -48,6 +48,7 @@ export type MediaObject = Readonly<z.output<typeof objectSchema>>
 export type MediaMetadata = Pick<MediaObject, 'mime' | 'width' | 'height' | 'durationMs' | 'fps' | 'hasAudio'>
 export type MediaPurpose = MediaObject['purpose']
 export interface MediaOwnerRef { readonly kind: string; readonly id: string; readonly role: string }
+/** Generation outputs reject plain text, Markdown and PDF before publication. */
 export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal; maxDurationMs?: number }
 /** Inclusive byte offsets. */
 export interface ByteRange { start: number; end: number }

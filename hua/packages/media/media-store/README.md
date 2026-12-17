@@ -4,6 +4,8 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 调用方用 `registerOwnerKind(kind, 'local' | 'backup')` 注册引用类型，在插件释放时调用返回的 disposer。任务运行时使用 local，需备份的实体使用 backup。引用包含 kind、id 和 role。将当前 SqliteSession 传给 ref、unref 或 restore 可与领域操作同事务提交。文件导入默认复制，move 仅在提交成功后删除源文件。提交后删除失败时，可保留源文件重试，重复导入不会重复创建对象。
 
+`generation_output` 导入遇到纯文本、Markdown 或 PDF 时返回 `HUA_MEDIA_UNSUPPORTED_TYPE`，不会发布原件、写入媒体索引或发出 `hua/media/imported` 事件。对话附件仍可导入这三类文档。
+
 `open(id, { start, end }, signal)` 读取闭区间，返回 object、range 和 stream。消费者须读完或取消流。urlFor 返回同源相对路径，缩略图带有生成器版本参数。pathFor 仅供 Host 内部进程使用。读取原件时拒绝指向库外的符号链接和目录联接。
 
 导入时先检查文件头。PNG、JPEG、GIF 和 WebP 的元数据由 sharp 读取。支持的音视频容器仅凭文件头无法确定所有轨道信息，使用 [@hua/ffmpeg](../ffmpeg/README.md) 的 `ctx.ffmpeg.probe(path, signal)` 探测，未安装或资源校验失败时返回 HUA_MEDIA_UNAVAILABLE。PDF 通过 `%PDF-` 文件头识别并只记录字节和类型元数据。纯文本与 Markdown 由调用方提供 MIME 提示，导入时校验完整 UTF-8 内容、拒绝 NUL 字节和已识别的二进制文件头。`ImportOptions.maxDurationMs` 可在发布文件和写入索引前拒绝超时音视频。
