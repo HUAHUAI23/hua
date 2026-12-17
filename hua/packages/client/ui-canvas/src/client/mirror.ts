@@ -33,12 +33,37 @@ export interface Graph {
   readonly snapshot?: boolean
 }
 
+function readOwn(record: object, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? Object.getOwnPropertyDescriptor(record, key)?.value
+    : undefined
+}
+
+function parseStoredAttribution(value: unknown): AgentAttribution | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const author = readOwn(value, 'author')
+  const action = readOwn(value, 'action')
+  const seq = readOwn(value, 'seq')
+  if ((author !== 'agent' && author !== 'plan') || (action !== 'created' && action !== 'modified')) return undefined
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) return undefined
+  if (author === 'agent') {
+    const sessionId = readOwn(value, 'sessionId')
+    const callId = readOwn(value, 'callId')
+    if (typeof sessionId !== 'string' || !sessionId || typeof callId !== 'string' || !callId) return undefined
+    return { author, action, seq, sessionId, callId }
+  }
+  const planRunId = readOwn(value, 'planRunId')
+  if (typeof planRunId !== 'string' || !planRunId) return undefined
+  return { author, action, seq, planRunId }
+}
+
 /** Cache immutable React Flow projections, replacing only changed cards. */
 export class Mirror {
   readonly #doc = new Y.Doc()
   readonly #nodes = this.#doc.getMap<Y.Map<unknown>>('nodes')
   readonly #frames = this.#doc.getMap<Y.Map<unknown>>('nodeFrames')
   readonly #edges = this.#doc.getMap<Y.Map<unknown>>('edges')
+  readonly #meta = this.#doc.getMap<unknown>('meta')
   readonly #dirty = new Set<string>()
   readonly #cards = new Map<string, Card>()
   readonly #attributions = new Map<string, AgentAttribution>()
@@ -54,6 +79,18 @@ export class Mirror {
     }
     this.#nodes.observeDeep(collect)
     this.#frames.observeDeep(collect)
+    this.#meta.observeDeep(events => {
+      for (const event of events) {
+        if (event.path[0] === 'nodeAttributions') {
+          for (const id of event.changes.keys.keys()) this.#dirty.add(id)
+        } else if (event.path.length === 0 && event.changes.keys.has('nodeAttributions')) {
+          const map = this.#meta.get('nodeAttributions')
+          if (map instanceof Y.Map) {
+            for (const id of map.keys()) this.#dirty.add(id)
+          }
+        }
+      }
+    })
   }
 
   get seq() { return this.#seq }
@@ -107,6 +144,21 @@ export class Mirror {
     seq: number,
     origin?: CanvasOrigin,
   ): AgentAttribution | undefined {
+    const storedMap = this.#meta.get('nodeAttributions')
+    if (storedMap instanceof Y.Map) {
+      const stored = parseStoredAttribution(storedMap.get(id))
+      if (stored) {
+        this.#attributions.set(id, stored)
+        return stored
+      }
+      this.#attributions.delete(id)
+      if (createdBy === 'agent' || createdBy === 'plan') {
+        const fallback: AgentAttribution = { author: createdBy, action: 'created', seq }
+        this.#attributions.set(id, fallback)
+        return fallback
+      }
+      return undefined
+    }
     if (origin?.author === 'agent') {
       const next: AgentAttribution = {
         author: 'agent',

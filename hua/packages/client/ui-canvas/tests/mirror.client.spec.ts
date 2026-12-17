@@ -96,3 +96,59 @@ it('tracks agent and plan attribution across live updates and snapshots while le
     author: 'plan', action: 'created', seq: 3, planRunId: 'plan-42',
   })
 })
+
+it('restores persisted node attributions from a reopened Yjs snapshot without origin metadata', () => {
+  const host = new Y.Doc()
+  const reopened = new Mirror()
+  onTestFinished(() => { host.destroy(); reopened.dispose() })
+
+  const nodes = host.getMap<Y.Map<unknown>>('nodes')
+  const frames = host.getMap<Y.Map<unknown>>('nodeFrames')
+  const meta = host.getMap<unknown>('meta')
+  const attributions = new Y.Map<unknown>()
+  meta.set('nodeAttributions', attributions)
+
+  const writeNode = (id: string, createdBy: 'person' | 'agent' | 'plan', title: string) => {
+    const node = new Y.Map<unknown>()
+    nodes.set(id, node)
+    node.set('id', id)
+    node.set('createdBy', createdBy)
+    const data = new Y.Map<unknown>()
+    node.set('data', data)
+    data.set('nodeType', 'text')
+    data.set('title', title)
+    data.set('text', new Y.Text('Body'))
+    const frame = new Y.Map<unknown>()
+    frames.set(id, frame)
+    frame.set('position', { x: 0, y: 0 })
+  }
+
+  const personModifiedId = newNodeId()
+  const agentCreatedId = newNodeId()
+  const planCreatedId = newNodeId()
+  writeNode(personModifiedId, 'person', 'Human node refined by Agent')
+  writeNode(agentCreatedId, 'agent', 'Agent created node')
+  writeNode(planCreatedId, 'plan', 'Plan created node')
+
+  attributions.set(personModifiedId, {
+    author: 'agent', action: 'modified', seq: 2, sessionId: 'sess-reopen', callId: 'call-mod-1',
+  })
+  attributions.set(agentCreatedId, {
+    author: 'agent', action: 'created', seq: 3, sessionId: 'sess-reopen', callId: 'call-add-2',
+  })
+  attributions.set(planCreatedId, {
+    author: 'plan', action: 'created', seq: 4, planRunId: 'plan-run-9',
+  })
+
+  const snapshot = reopened.receive({ seq: 4, update: Y.encodeStateAsUpdate(host) }, true)
+  expect(snapshot.snapshot).toBe(true)
+  expect(snapshot.nodes.find(n => n.id === personModifiedId)?.data.attribution).toEqual({
+    author: 'agent', action: 'modified', seq: 2, sessionId: 'sess-reopen', callId: 'call-mod-1',
+  })
+  expect(snapshot.nodes.find(n => n.id === agentCreatedId)?.data.attribution).toEqual({
+    author: 'agent', action: 'created', seq: 3, sessionId: 'sess-reopen', callId: 'call-add-2',
+  })
+  expect(snapshot.nodes.find(n => n.id === planCreatedId)?.data.attribution).toEqual({
+    author: 'plan', action: 'created', seq: 4, planRunId: 'plan-run-9',
+  })
+})

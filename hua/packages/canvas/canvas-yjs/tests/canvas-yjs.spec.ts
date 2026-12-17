@@ -635,6 +635,47 @@ describe('@hua/canvas-yjs', () => {
     ))?.origin_json).toBe(JSON.stringify(origin))
     restored.dispose()
   })
+
+  it('persists latest agent and plan node attributions across snapshots, compaction, restart, and undo', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const canvas = provider.create({ title: 'Attribution Canvas' })
+    const sessionId = SessionId('sess-attr')
+    provider.bindSession(canvas.id, sessionId)
+
+    const personNode = createTextNodeProjection(newNodeId())
+    const agentNode = { ...createTextNodeProjection(newNodeId()), createdBy: 'agent' as const, data: { nodeType: 'text' as const, title: 'Generated', text: 'By agent' } }
+    const planNode = { ...createTextNodeProjection(newNodeId()), createdBy: 'plan' as const, data: { nodeType: 'text' as const, title: 'Planned', text: 'By plan' } }
+
+    provider.transact(canvas.id, { author: 'person', clientId: 'c1' }, [{ kind: 'write_node', node: personNode }])
+    provider.transact(canvas.id, { author: 'agent', sessionId, callId: 'call-create' }, [{ kind: 'write_node', node: agentNode }])
+    provider.transact(canvas.id, { author: 'agent', sessionId, callId: 'call-modify' }, [{
+      kind: 'write_node',
+      node: { ...personNode, data: { ...personNode.data, title: 'Refined by Agent' } },
+    }])
+    provider.transact(canvas.id, { author: 'plan', planRunId: 'plan-run-1' }, [{ kind: 'write_node', node: planNode }])
+
+    provider.compact(canvas.id)
+    provider.dispose()
+
+    const restored = createProvider(database, providers)
+    const snapshot = restored.snapshot(canvas.id)
+    const replica = new Y.Doc()
+    Y.applyUpdate(replica, snapshot.update)
+    const attributions = replica.getMap('meta').get('nodeAttributions')
+    expect(attributions).toBeInstanceOf(Y.Map)
+    expect((attributions as Y.Map<unknown>).get(agentNode.id)).toEqual({
+      author: 'agent', action: 'created', seq: 2, sessionId, callId: 'call-create',
+    })
+    expect((attributions as Y.Map<unknown>).get(personNode.id)).toEqual({
+      author: 'agent', action: 'modified', seq: 3, sessionId, callId: 'call-modify',
+    })
+    expect((attributions as Y.Map<unknown>).get(planNode.id)).toEqual({
+      author: 'plan', action: 'created', seq: 4, planRunId: 'plan-run-1',
+    })
+    replica.destroy()
+    restored.dispose()
+  })
 })
 
 function createDatabase(databases: ReturnType<typeof openTestDatabase>[]): ReturnType<typeof openTestDatabase> {

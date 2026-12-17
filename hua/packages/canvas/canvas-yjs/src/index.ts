@@ -828,13 +828,15 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       throw new CanvasError('Canvas update is invalid', 'HUA_CANVAS_OP_INVALID', { cause: error })
     }
 
-    const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
-    if (update.byteLength === 2) {
+    const initialUpdate = Y.encodeStateAsUpdate(nextDoc, beforeVector)
+    if (initialUpdate.byteLength === 2) {
       nextDoc.destroy()
       return room.seq
     }
     const seq = room.seq + 1
     const changes = deriveChanges(room.doc, writes, seq, canonicalOrigin)
+    nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin) }, canonicalOrigin)
+    const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
     const timestamp = Date.now()
     try {
       this.#database.transaction(session => {
@@ -1035,6 +1037,46 @@ function cloneDocument(doc: Y.Doc): Y.Doc {
   const clone = createDocument()
   Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc))
   return clone
+}
+
+function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], seq: number, origin: CanvasOrigin): void {
+  const meta = doc.getMap<unknown>('meta')
+  const existing = meta.get('nodeAttributions')
+  let attributions = isYMap(existing) ? existing : undefined
+  const added = new Set<string>()
+  for (const change of changes) {
+    if (change.kind === 'node_added' && change.nodeId !== undefined) added.add(change.nodeId)
+  }
+  for (const change of changes) {
+    if (change.nodeId === undefined) continue
+    if (change.kind === 'node_removed') {
+      attributions?.delete(change.nodeId)
+      continue
+    }
+    if (origin.author === 'person') continue
+    if (change.kind !== 'node_added' && change.kind !== 'field_changed') continue
+    if (!attributions) {
+      attributions = new Y.Map<unknown>()
+      meta.set('nodeAttributions', attributions)
+    }
+    const action = added.has(change.nodeId) ? 'created' : 'modified'
+    if (origin.author === 'agent') {
+      attributions.set(change.nodeId, {
+        author: 'agent',
+        action,
+        seq,
+        sessionId: origin.sessionId,
+        callId: origin.callId,
+      })
+    } else {
+      attributions.set(change.nodeId, {
+        author: 'plan',
+        action,
+        seq,
+        planRunId: origin.planRunId,
+      })
+    }
+  }
 }
 
 function applyWrites(doc: Y.Doc, writes: readonly CanvasWrite[]): void {
