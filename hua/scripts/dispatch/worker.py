@@ -28,7 +28,8 @@ def command(job):
         elif job.get("rebase_head"):
             followup = f"请原审查人 {job['reviewer']} 只确认变基结果，回复不以 /approve 或 /changes 开头。"
         elif job["kind"] == "fix":
-            followup = f"推送后在 PR 回复请 {job['reviewer']} 复审，回复不以 /approve 或 /changes 开头。"
+            followup = (f"推送修复或在原提交补齐验收证据后，在 PR 以「请 {job['reviewer']} 复审」"
+                        "开头回复，说明修复或验证结果。")
         followup += "只有 B0 在拆任务时可以添加 review/self，工程师会话不得添加或修改审查等级标签。"
     prompt = template.format(**job, followup=followup)
     if kind != "resume" and job.get("reason"):

@@ -270,6 +270,32 @@ class FixSlot(unittest.TestCase):
         self.assertEqual((self.job["state"], self.job["kind"], self.job["slot"]),
                          ("queued", "review", None))
 
+    def test_author_requests_review_after_supplying_evidence_on_same_commit(self):
+        self.pr.update(author=dict(login="team"), statusCheckRollup=[dict(name="ci", conclusion="SUCCESS")])
+        stage(self.job, self.issue, self.pr)
+        self.pr["comments"].append(dict(createdAt="3", author=self.pr["author"],
+                                        body="请 E3-codex 复审 #155。三平台验收均已通过，无新增代码改动。"))
+        self.finish_session()
+        self.assertEqual((self.job["kind"], self.job["state"], self.job["retries"]), ("review", "queued", 0))
+        self.assertEqual(self.issue["labels"], {"in-review"})
+        # 复审仍需新的审查结论，不能复用此前的 /changes。
+        self.job.update(pool="agy", slot="E3")
+        self.finish_session()
+        self.assertEqual(self.job["reason"], "缺少审查结论")
+        self.pr["comments"].append(dict(createdAt="4", body="/changes E3-codex"))
+        self.finish_session()
+        self.assertEqual((self.job["kind"], self.job["fix_for"]), ("fix", "changes"))
+
+    def test_review_request_does_not_override_b0_or_count_for_another_reviewer(self):
+        self.pr["author"] = dict(login="team")
+        for who, login, target in (("B0-test", "team", "E3-codex"), ("E3-codex", "other", "E3-codex"),
+                                   ("E3-codex", "team", "E4-other")):
+            with self.subTest(who=who, login=login, target=target):
+                self.pr["comments"] = [dict(createdAt="2", body=f"/changes {who}"),
+                                       dict(createdAt="3", author=dict(login=login), body=f"请 {target} 复审")]
+                stage(self.job, self.issue, self.pr)
+                self.assertEqual((self.job["kind"], self.job["fix_for"]), ("fix", "changes"))
+
     def test_fix_needs_commit_after_latest_return_including_b0(self):
         stage(self.job, self.issue, self.pr)
         self.pr.update(headRefOid="new", commits=[dict(committedDate="3")])
