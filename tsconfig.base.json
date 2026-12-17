@@ -793,6 +793,7 @@
       "@hua/media-derive": ["./hua/packages/media/media-derive/src"],
       "@hua/media-store": ["./hua/packages/media/media-store/src"],
       "@hua/model-catalog": ["./hua/packages/model-catalog/model-catalog/src"],
+      "@hua/playbooks": ["./hua/packages/content/playbooks/src"],
       "@hua/policy": ["./hua/packages/agent/policy/src"],
       "@hua/prompt-packs": ["./hua/packages/content/prompt-packs/src"],
       "@hua/provider-callers": ["./hua/packages/provider-callers/provider-callers/src"],
