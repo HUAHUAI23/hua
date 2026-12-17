@@ -1,0 +1,11 @@
+# @hua/tool-assets
+
+Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`asset_upsert` 和 `asset_attach_image`，并直接调用 `ctx.storyAssets`。工具从 Agent Session 解析绑定画布，将项目画布映射到项目资产作用域，独立画布使用画布作用域。
+
+读取工具是 `read` / `instant`，写入工具是 `draft` / `instant`。写入来源由 Host 根据 Session 与工具调用生成。参数、资产引用和图片引用错误返回稳定错误码及可执行的修正建议。写操作返回 `hua.asset.changed.v1` 元数据，结果正文只包含引用和简短摘要。
+
+## Model Experience
+
+调用 `asset_list` 查找当前画布或项目中的引用，再用 `asset_read` 读取资产、状态或图片。创建或更新角色、场景、道具时只使用用户提供或确认的信息。添加图片前先通过 `media_view` 检查已经导入的图片，再用 `asset_attach_image` 将媒体 ID 绑定到资产或状态。
+
+工具不生成图片、不访问文件路径，也不删除资产。未绑定画布、引用过期或服务错误时，按工具给出的错误码刷新信息或请用户打开正确的画布，不要猜测引用或重复未知结果的写操作。
