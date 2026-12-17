@@ -2,7 +2,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CanvasOrigin } from '@hua/canvas'
 import { CanvasIdSchema, GenTaskIdSchema, NodeIdSchema } from '@hua/contracts'
-import type { HuaDb, SqliteRow } from '@hua/db'
+import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type NodeId } from '@hua/ids'
 import { z } from 'zod'
 import {
@@ -59,32 +59,36 @@ function storage<T>(operation: () => T): T {
 export class SingleNodeStore {
   constructor(private readonly database: HuaDb) {}
 
+  private write<T>(callback: (db: SqliteSession) => T): T {
+    return storage(() => this.database.transaction(callback))
+  }
+
   /** Reserve the idempotency key before starting any billable work. */
   start(canvasId: CanvasId, nodeId: NodeId, origin: CanvasOrigin): FlowRunId {
     const id = newFlowRunId()
     const now = Date.now()
-    storage(() => this.database.transaction(db => {
+    this.write(db => {
       db.run(`INSERT INTO flow_runs (id, canvas_id, target_kind, target_id, status, origin_json, created_at, updated_at)
         VALUES (?, ?, 'node', ?, 'running', ?, ?, ?)`, [id, canvasId, nodeId, JSON.stringify(originSchema.parse(origin)), now, now])
       db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at)
         VALUES (?, ?, 'running', ?, ?, ?)`, [id, nodeId, now, now, now])
-    }))
+    })
     return id
   }
 
   /** A member cannot switch tasks once bound. */
   bind(id: FlowRunId, taskId: GenTaskId): void {
-    storage(() => this.database.transaction(db => {
+    this.write(db => {
       const result = db.run(`UPDATE flow_node_states SET gen_task_id = ?
         WHERE run_id = ? AND status = 'running' AND gen_task_id IS NULL`, [taskId, id])
       if (!result.changes) throw new Error('Flow task binding conflict')
-    }))
+    })
   }
 
   /** Only the first terminal transition publishes a new snapshot. */
   finish(id: FlowRunId, status: Exclude<FlowRunStatus, 'running'>, error?: FlowErrorCode): boolean {
     const now = Date.now()
-    return storage(() => this.database.transaction(db => {
+    return this.write(db => {
       const result = db.run(`UPDATE flow_runs SET status = ?, updated_at = ?, settled_at = ?
         WHERE id = ? AND target_kind = 'node' AND status = 'running'`, [status, now, now, id])
       if (!result.changes) return false
@@ -92,7 +96,7 @@ export class SingleNodeStore {
         WHERE run_id = ? AND status = 'running'`, [status, now, now, error ?? null, id])
       if (!member.changes) throw new Error('Flow member state conflict')
       return true
-    }))
+    })
   }
 
   status(id: FlowRunId): FlowRunView {

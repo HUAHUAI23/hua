@@ -33,10 +33,9 @@ it('keeps the newest invocation per canvas and ignores late terminal transitions
 it('rolls back a partial settlement and rejects corrupt durable origins', () => {
   const { database, store, start } = setup()
   const id = start()
-  database.transaction(db => db.exec("CREATE TRIGGER block BEFORE UPDATE ON flow_node_states BEGIN SELECT RAISE(ABORT, 'blocked'); END"))
-  const storageError = expect.objectContaining({ code: 'HUA_FLOW_STORAGE_FAILED' })
-  expect(() => store.finish(id, 'cancelled')).toThrow(storageError)
+  database.transaction(db => { db.exec("CREATE TRIGGER block BEFORE UPDATE ON flow_node_states BEGIN SELECT RAISE(ABORT, 'blocked'); END") })
+  expect(() => store.finish(id, 'cancelled')).toThrow(expect.objectContaining({ code: 'HUA_FLOW_STORAGE_FAILED' }))
   expect(store.status(id).status).toBe('running')
   database.transaction(db => db.run("UPDATE flow_runs SET origin_json = '{}'"))
-  expect(() => store.status(id)).toThrow(storageError)
+  expect(() => store.status(id)).toThrow(expect.objectContaining({ code: 'HUA_FLOW_STORAGE_FAILED' }))
 })

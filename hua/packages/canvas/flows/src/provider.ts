@@ -48,6 +48,11 @@ function install(ctx: Context): void {
     if (!('nodeId' in run.target) || run.canvasId !== task.origin.canvasId || run.target.nodeId !== task.origin.nodeId ||
         task.idempotencyKey !== `${run.id}:${run.target.nodeId}`) return
     switch (task.status) {
+      case 'queued':
+      case 'submitting':
+      case 'running':
+      case 'downloading':
+        return
       case 'succeeded':
         try {
           appendOutput(ctx, run, task)

@@ -132,10 +132,12 @@ it('reconciles a missed settlement and does not duplicate an already committed v
   expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([mediaId])
   await reloaded.dispose()
   const before = ctx.canvas.read(canvasId)
-  database.transaction(db => db.exec(`
-    UPDATE flow_runs SET status='running', settled_at=NULL;
-    UPDATE flow_node_states SET status='running', settled_at=NULL;
-  `))
+  database.transaction(db => {
+    db.exec(`
+      UPDATE flow_runs SET status='running', settled_at=NULL;
+      UPDATE flow_node_states SET status='running', settled_at=NULL;
+    `)
+  })
   await ctx.plugin(flows)
   expect(ctx.flows.status(id).status).toBe('succeeded')
   expect(ctx.canvas.read(canvasId)).toEqual(before)

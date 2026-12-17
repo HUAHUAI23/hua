@@ -35,7 +35,10 @@ export class FlowsRemoteController extends TypertRemoteService {
         ready.resolve()
       }
     })
+    let closed = false
     const close = () => {
+      if (closed) return
+      closed = true
       stop()
       ready.resolve()
     }
@@ -51,7 +54,7 @@ export class FlowsRemoteController extends TypertRemoteService {
       }
     } finally {
       lifetime.removeEventListener('abort', close)
-      if (!lifetime.aborted) stop()
+      close()
     }
   }
 }
