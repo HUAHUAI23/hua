@@ -35,6 +35,30 @@ function fixture(language: 'en' | 'zh' = 'en') {
   return { actions, canvasId, id, props }
 }
 
+function readCard(language: 'en' | 'zh', types: string[]) {
+  const { props, canvasId } = fixture(language)
+  const meta = {
+    schema: 'hua.canvas.read.v1', version: 1, canvasId, seq: 1, depth: 'summary', offset: 0, limit: 50,
+    totalNodes: types.length, returnedNodes: types.length,
+    nodes: types.map(type => ({ id: newNodeId(), title: 'Scene', type })),
+  }
+  const input = { ...props, toolName: 'canvas_read', block: { meta } }
+  return render(<Card {...input as ComponentProps<typeof Card>} />)
+}
+
+it.each(['en', 'zh'] as const)('labels M2 nodes in the %s canvas read card', language => {
+  const view = readCard(language, ['video_generation', 'flow_group', 'node_group', 'document_ref'])
+  fireEvent.click(view.container.querySelector('summary')!)
+  expect(Array.from(view.container.querySelectorAll('details > div small'), label => label.textContent)).toEqual(
+    language === 'en' ? ['Video generation', 'Flow group', 'Node group', 'Document reference']
+      : ['视频生成', '流程组', '节点组', '文档引用'],
+  )
+})
+
+it('falls back to the generic row when a read includes an unknown node type', () => {
+  expect(readCard('en', ['text', 'unknown']).getByText('Generic result')).toBeTruthy()
+})
+
 it('returns the supplied Harness row without querying or writing for unknown metadata', () => {
   const { actions, props } = fixture()
   props.block.meta.version = 2
