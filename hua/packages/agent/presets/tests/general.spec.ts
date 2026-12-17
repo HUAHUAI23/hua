@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import { assembleContextFor } from '@deepseek-ai/dsh-agent'
+import { agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { definition, directorDefinition, directorId, directorPersona, directorPersonaVersion, persona, personaVersion, presetId } from '../src/index.ts'
 import { generalConfig, host, registry, registryConfig, standardConfig } from './host.ts'
 
@@ -30,6 +30,14 @@ it('rejects a disabled domain plugin and duplicate scope entries', () => {
   const plugins: PresetDefinition['plugins'] = generalConfig.plugins
   expect(() => definition({ ...generalConfig, plugins: plugins.slice(1) }, [])).toThrow('@hua/facts')
   expect(() => definition(generalConfig, [{ id: 'hua-tool-assets', name: 'other' }])).toThrow('conflicting')
+  expect(() => definition(generalConfig, [{
+    id: 'nested', name: 'cordis:group', group: true,
+    config: [{ id: 'guides', name: '@hua/skills' }],
+  }])).toThrow('director skills')
+  expect(() => definition({ ...generalConfig, plugins: [{
+    id: 'nested', name: 'cordis:group', group: true,
+    config: [{ id: 'guides', name: '@hua/skills' }],
+  }, ...generalConfig.plugins] }, [])).toThrow('director skills')
 })
 
 it('declares a separate director identity and rejects missing domain plugins', () => {
@@ -83,7 +91,13 @@ it('loads only versioned director guides and stops when the skill tool is restri
   await ctx.agentPresets.select(director, directorId)
   const general = await open('general-guide')
   expect(ctx.tools.get('skill', director)).toBeDefined()
-  expect(ctx.tools.get('skill', general)).toBeUndefined()
+  expect(ctx.tools.get('skill', general)).toBeDefined()
+  expect(await ctx.skills.list({ scope: general })).toEqual([])
+  await expect(ctx.skills.get('director-board', { scope: general })).resolves.toBeUndefined()
+  await expect(executeModelToolFixture(ctx, {
+    agent: general, name: 'skill', callId: ToolCallId('general-guide'),
+    arguments: { name: 'director-board' }, signal: new AbortController().signal,
+  })).resolves.toMatchObject({ isError: true })
   const loaded = await executeModelToolFixture(ctx, {
     agent: director, name: 'skill', callId: ToolCallId('director-guide'),
     arguments: { name: 'director-board' }, signal: new AbortController().signal,
@@ -96,9 +110,56 @@ it('loads only versioned director guides and stops when the skill tool is restri
     arguments: { name: 'director-board' }, signal: new AbortController().signal,
   })
   expect(restricted.isError).toBe(true)
+  const downstream = vi.fn()
+  if (!restricted.isError) downstream()
+  expect(downstream).not.toHaveBeenCalled()
   await expect(ctx.skills.get('director-board', { scope: director })).resolves.toMatchObject({
     metadata: { version: 'director-board/v1' },
   })
+})
+
+it('rebuilds recorded guide history without loading a replacement body', async () => {
+  const { ctx, open } = await host()
+  const director = await open('director-history')
+  await ctx.agentPresets.select(director, directorId)
+  director.session.append('turn/start', { turn: 1 })
+  const decision = await agentEvents(ctx, director).waterfall(
+    'agent/pre-step',
+    { modelSelection: { provider: 'mock', model: 'recorded' }, messages: [], turn: 1, step: 1, signal: new AbortController().signal },
+    () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
+  )
+  expect(decision.kind).toBe('enter')
+  if (decision.kind !== 'enter') throw new Error('guide catalog step was rejected')
+  for (const message of decision.messages) director.session.append('user/message', message, { surfaceOp: 'append' })
+  const callId = ToolCallId('director-history-guide')
+  const loaded = await executeModelToolFixture(ctx, {
+    agent: director, name: 'skill', callId, arguments: { name: 'director-board' }, signal: new AbortController().signal,
+  })
+  expect(loaded.isError).toBe(false)
+  director.session.append('tool/result', {
+    turn: 1, step: 1,
+    message: createToolResultMessage({ callId, content: loaded.content, isError: loaded.isError }),
+  }, { surfaceOp: 'append' })
+  const events = await director.session.readEvents()
+  expect(events.some(event => event.type === 'user/message' && event.data.source.kind === 'skill-catalog')).toBe(true)
+  expect(events.some(event => event.type === 'tool/result')).toBe(true)
+  expect(JSON.stringify(events)).toContain('# director-board/v1')
+
+  const replacement = vi.spyOn(ctx.skills, 'get').mockImplementation(async () => ({
+    name: 'director-board', description: 'replacement', invocation: { modelInvocable: true, userInvocable: false },
+    source: 'bundled', provider: 'replacement', content: '# director-board/v2', metadata: { version: 'director-board/v2' },
+  }))
+  const seed = structuredClone(events)
+  const data = await ctx.sessionData.create(SessionId('director-history-restored'), { agentPreset: directorId }, { seed })
+  const restored = await ctx.agents.createFromData(data, {
+    mode: 'restore',
+    setup: async (scoped, restoredAgent) => {
+      await ctx.agentPresets.mount(scoped, ctx.agentPresets.presetForSession(restoredAgent.session) ?? directorId)
+    },
+  })
+  expect(JSON.stringify(restored.agent.session.deriveMessages())).toContain('# director-board/v1')
+  expect(JSON.stringify(restored.agent.session.deriveMessages())).not.toContain('# director-board/v2')
+  expect(replacement).not.toHaveBeenCalled()
 })
 
 it('denies spend tools when the profile approval service is absent', async () => {
@@ -126,7 +187,7 @@ it('isolates tools and services across switches and intersects Agent restriction
   expect(tools()).toEqual([
     'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes',
     'canvas_connect', 'canvas_group', 'canvas_read', 'canvas_remove_nodes',
-    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'flow_status', 'generate_image', 'generate_video', 'media_view', 'task_cancel', 'task_status', 'todo_write',
+    'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'flow_status', 'generate_image', 'generate_video', 'media_view', 'skill', 'task_cancel', 'task_status', 'todo_write',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeDefined()
@@ -138,7 +199,7 @@ it('isolates tools and services across switches and intersects Agent restriction
   expect(ctx.huaTools.get('task_cancel', agent)?.sideEffect).toBe('draft')
   expect((await ctx.systemPrompt.assemble(assembleContextFor(agent))).sections.map(row => row.text)).toContain(persona)
   await ctx.agentPresets.select(agent, 'standard')
-  expect(tools()).toEqual(['todo_write'])
+  expect(tools()).toEqual(['skill', 'todo_write'])
   await ctx.agentPresets.select(agent, presetId)
   agent.ctx.tools.restrict({ deny: ['generate_image', 'canvas_add_nodes'] })
   expect(tools()).not.toContain('generate_image')

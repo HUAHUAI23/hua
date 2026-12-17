@@ -147,7 +147,7 @@ export async function host({ missing, sessionBudget }: {
   await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(Registry, registryConfig)
   // Use one real general tool without pulling in shell, networking or the Web UI.
-  const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'persona')
+  const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'tool-skill' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([
     { ...standard, config: { id: 'standard', plugins } },
     general,

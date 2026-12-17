@@ -15,6 +15,7 @@ export const persona = '你是 Hua 创作助手。围绕用户目标直接回答
 class DirectorPreset extends AgentPreset {}
 
 type Plugins = PresetDefinition['plugins']
+type PluginRow = Plugins[number]
 interface Options {
   locale: keyof typeof copy
   plugins: Plugins
@@ -32,6 +33,15 @@ const required = [
   '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-documents', '@hua/tool-media', '@hua/tool-generate', '@hua/tool-flows',
 ]
 
+function hasPlugin(rows: Plugins, name: string): boolean {
+  for (const row of rows) {
+    if (row.name === name) return true
+    if (row.group !== true || !Array.isArray(row.config)) continue
+    if (hasPlugin(row.config as PluginRow[], name)) return true
+  }
+  return false
+}
+
 /** Compose the profile's enabled general tools, preserving group isolation and conditions.
  * @param options - Hua domain plugins and roster language.
  * @param standard - Effective standard preset plugin list from the same profile.
@@ -48,7 +58,7 @@ export function definition(options: Options, standard: Plugins): PresetDefinitio
   const { name, description } = copy[options.locale]
   const general = standard.filter(row => !['persona', 'agent-instructions', 'time-context'].includes(row.id ?? ''))
   const domain = options.plugins
-  if ([...general, ...domain].some(row => row.name === '@hua/skills')) {
+  if (hasPlugin(general, '@hua/skills') || hasPlugin(domain, '@hua/skills')) {
     throw new Error(`${presetId} cannot mount director skills`)
   }
   const ids = new Set<string>()
