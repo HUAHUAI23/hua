@@ -742,7 +742,7 @@
       "title": "接续尾帧前置为图1、首帧节点与边、以及重镜号/缺前驱/接续环校验",
       "category": "continuation_and_keyframe",
       "locale": "zh-Hans",
-      "description": "覆盖首帧 @keyframe 节点输出、显式与隐式接续 @prev 指向前镜尾帧且位于图1、无接续时忽略孤立 @prev，以及图级重复镜号、缺失前驱与接续环拒绝用例。",
+      "description": "覆盖首帧 @keyframe 节点输出、显式与隐式接续 @prev 占用 firstFrame 并回退模式、无接续时忽略孤立 @prev，以及图级重复镜号、缺失前驱与接续环拒绝用例。",
       "minaReference": "reference/mina/apps/api/src/modules/agent/compiler/compiler.test.ts#L1315-L1375; #L1690-L1724",
       "modelProfile": {
         "modelKey": "volcengine:video:doubao-seedance-2-0-260128",
@@ -907,8 +907,8 @@
             "shotId": "sh_cont_02",
             "ordinal": 2,
             "title": "显式接续前镜尾帧",
-            "rawEnvelope": "duration: 5s\n---\n@prev 里的陈尘 @char_hero 继续往前走。",
-            "sourceShotBody": "@prev 里的陈尘 @char_hero 继续往前走。",
+            "rawEnvelope": "duration: 5s\n---\n@prev 里的陈尘继续往前走。",
+            "sourceShotBody": "@prev 里的陈尘继续往前走。",
             "sourceDuration": { "kind": "seconds", "seconds": 5 },
             "continuesFromShotId": "sh_cont_01"
           },
@@ -916,38 +916,33 @@
             "identity": { "documentId": "doc_sb_05", "shotId": "sh_cont_02" },
             "status": "planned",
             "insertable": true,
-            "mode": "reference_images",
+            "mode": "first_frame",
             "durationSeconds": 5,
             "continuesFromShotId": "sh_cont_01",
             "renderedPromptContains": [
-              "(图1)里的陈尘(图2)继续往前走。"
+              "(图1)里的陈尘继续往前走。"
             ],
             "renderedPromptExcludes": [
               "@prev",
               "@char_hero"
             ],
             "promptMentions": [
-              { "slotKey": "slot-image-1", "token": "图1" },
-              { "slotKey": "slot-image-2", "token": "图2" }
+              { "slotKey": "slot-image-1", "token": "图1" }
             ],
             "mediaSlots": [
               {
                 "key": "slot-image-1",
-                "slot": "referenceImages",
+                "slot": "firstFrame",
                 "order": 0,
                 "source": { "type": "shot_output", "shotId": "sh_cont_01", "role": "last_frame" }
-              },
-              {
-                "key": "slot-image-2",
-                "slot": "referenceImages",
-                "order": 1,
-                "source": { "type": "media_object", "mediaId": "media_hero" }
               }
             ],
             "edges": [
               { "fromNodeKey": "sh_cont_01-video", "toNodeKey": "sh_cont_02-video" }
             ],
-            "adjustments": [],
+            "adjustments": [
+              { "code": "mode_fallback", "from": "reference_images", "to": "first_frame" }
+            ],
             "blockedRefs": [],
             "issues": [],
             "deterministic": true
@@ -960,8 +955,8 @@
             "shotId": "sh_cont_03",
             "ordinal": 3,
             "title": "隐式接续自动前置尾帧并补说明",
-            "rawEnvelope": "duration: 5s\n---\n陈尘 @char_hero 转身停在巷口。",
-            "sourceShotBody": "陈尘 @char_hero 转身停在巷口。",
+            "rawEnvelope": "duration: 5s\n---\n陈尘转身停在巷口。",
+            "sourceShotBody": "陈尘转身停在巷口。",
             "sourceDuration": { "kind": "seconds", "seconds": 5 },
             "continuesFromShotId": "sh_cont_02"
           },
@@ -969,38 +964,33 @@
             "identity": { "documentId": "doc_sb_05", "shotId": "sh_cont_03" },
             "status": "planned",
             "insertable": true,
-            "mode": "reference_images",
+            "mode": "first_frame",
             "durationSeconds": 5,
             "continuesFromShotId": "sh_cont_02",
             "renderedPromptContains": [
               "上一镜的最后一帧",
-              "陈尘(图2)转身停在巷口。"
+              "陈尘转身停在巷口。"
             ],
             "renderedPromptExcludes": [
               "@char_hero"
             ],
             "promptMentions": [
-              { "slotKey": "slot-image-1", "token": "图1" },
-              { "slotKey": "slot-image-2", "token": "图2" }
+              { "slotKey": "slot-image-1", "token": "图1" }
             ],
             "mediaSlots": [
               {
                 "key": "slot-image-1",
-                "slot": "referenceImages",
+                "slot": "firstFrame",
                 "order": 0,
                 "source": { "type": "shot_output", "shotId": "sh_cont_02", "role": "last_frame" }
-              },
-              {
-                "key": "slot-image-2",
-                "slot": "referenceImages",
-                "order": 1,
-                "source": { "type": "media_object", "mediaId": "media_hero" }
               }
             ],
             "edges": [
               { "fromNodeKey": "sh_cont_02-video", "toNodeKey": "sh_cont_03-video" }
             ],
-            "adjustments": [],
+            "adjustments": [
+              { "code": "mode_fallback", "from": "reference_images", "to": "first_frame" }
+            ],
             "blockedRefs": [],
             "issues": [],
             "deterministic": true

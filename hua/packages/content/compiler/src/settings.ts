@@ -29,3 +29,6 @@ export const readDuration = (value: string): ShotDuration | undefined => {
 export function stripMarks(text: string): string {
   return text.replace(/\r\n?/g, '\n').replace(/[\u200B\u200C\u2060\uFEFF]/g, '').replace(/^\u200D+|\u200D+$/gm, '')
 }
+
+/** Complete upstream frame markers outside the manifest key grammar. */
+export const frameMarker = /(?<!@)@(prev|keyframe)(?![\w-])/g
