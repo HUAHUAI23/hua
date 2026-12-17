@@ -9,3 +9,7 @@
 `poster` 从头逐帧排除黑画面，找不到非黑帧时失败。`tail_frame` 按选中帧在最后一秒内的解码序号重新取帧。两者均返回原分辨率 PNG 字节、尺寸和 SHA-256。`frames` 返回按请求排序的 frames，每项含 timeMs、bytes、sha256，整组摘要按顺序对各 PNG 的十六进制摘要再计算 SHA-256。
 
 Host 通过 @hua/ffmpeg 执行解码。调用方提供已核对的媒体目录，同一键同时只允许一个写入者。临时目录中的 PNG 须可解码、尺寸与原视频一致，整组字节数不超过 maxFrameBytes，全部通过后重命名目录发布。缓存命中前重新校验摘要。
+
+成片片段使用 `normalizeRecipe` 和 `NormalizedVideoFiles` 生成规范化派生。配方键覆盖源 SHA-256、时间裁剪、原声选项、目标尺寸和 `NORMALIZE_REV`。视频按方向等比缩放并补黑边，统一为 30 fps、`yuv420p`、48 kHz 双声道；没有原声或选择静音时补等长静音。FFmpeg 只接收绝对本地路径和 `file` 协议白名单，输出先写入私有临时目录，探测结果通过规范后再原子发布。取消或失败会清理临时目录，损坏缓存会被视为未命中并重新生成。
+
+这段规范化逻辑移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `normalizeArguments` 与对应测试，已按 hua 的 Host `@hua/ffmpeg` 服务、受控参数数组和本地派生缓存改写。
