@@ -360,15 +360,17 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
         return runPromise
       }
 
-      const runGroupFn = flows.runGroup
       return {
         run(target) {
           return runTarget(target.nodeId, () => flows.run(target))
         },
 
-        ...(runGroupFn ? {
+        ...(flows.runGroup ? {
           runGroup(target) {
-            return runTarget(target.groupId, () => runGroupFn(target))
+            return runTarget(target.groupId, () => {
+              if (!flows.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
+              return flows.runGroup(target)
+            })
           },
         } : {}),
 

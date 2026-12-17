@@ -35,7 +35,7 @@ afterEach(() => {
   cleanup()
 })
 
-const t: CanvasTranslate = (key => String(key)) as CanvasTranslate
+const t: CanvasTranslate = key => key
 
 function makeCard(
   id: NodeId,
@@ -385,7 +385,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
             }
             await new Promise<void>(resolve => {
               wake = resolve
-              signal.addEventListener('abort', () => resolve(), { once: true })
+              signal.addEventListener('abort', () => { resolve() }, { once: true })
             })
           }
         })()
@@ -444,7 +444,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
           }
           await new Promise<void>(resolve => {
             wakeRunStream = resolve
-            signal.addEventListener('abort', () => resolve(), { once: true })
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
           })
         }
       },

@@ -496,8 +496,7 @@ export function Surface({
       },
       ...(generation.runGroup ? {
         runGroup: async ({ groupId }) => {
-          const runGroupFn = generation.runGroup
-          if (!runGroupFn) throw new Error('HUA_FLOW_UNAVAILABLE')
+          if (!generation.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
           if (activeCanvasRef.current !== canvasId) {
             throw new Error('HUA_CANVAS_UNMOUNTED')
           }
@@ -514,7 +513,7 @@ export function Surface({
               ...(latestRemote.createdAt !== undefined ? { createdAt: latestRemote.createdAt } : {}),
             }
           }
-          return runGroupFn(canvasId, groupId)
+          return generation.runGroup(canvasId, groupId)
         },
       } : {}),
       cancel: runId => generation.cancelRun(runId),
@@ -588,23 +587,22 @@ export function Surface({
       return generation.validateParams(model, params)
     }
   }, [generation])
-  const hasGroupAction = Boolean(onGroupNodes || generation?.groupNodes)
-  const hasUngroupAction = Boolean(onUngroupNode || generation?.ungroupNode)
+  const hasGroupAction = Boolean(onGroupNodes) || (generation?.groupNodes ? true : false)
+  const hasUngroupAction = Boolean(onUngroupNode) || (generation?.ungroupNode ? true : false)
 
   const handleGroupSelection = useCallback(async (cards: readonly Card[], kind: CanvasGroupKind) => {
     if (!cards.length || saving) return
-    const bridgeGroup = generation?.groupNodes
-    const invoke = onGroupNodes
-      ? (ids: readonly NodeId[]) => onGroupNodes(ids, kind)
-      : bridgeGroup
-        ? (ids: readonly NodeId[]) => bridgeGroup(canvasId, ids, kind)
-        : undefined
-    if (!invoke) return
+    if (!onGroupNodes && !generation?.groupNodes) return
     setContextMenu(null)
     setSaving(true)
     setFailed(false)
     try {
-      await invoke(cards.map(card => card.data.nodeId))
+      const ids = cards.map(card => card.data.nodeId)
+      if (onGroupNodes) {
+        await onGroupNodes(ids, kind)
+      } else if (generation?.groupNodes) {
+        await generation.groupNodes(canvasId, ids, kind)
+      }
     } catch {
       setFailed(true)
     } finally {
@@ -614,18 +612,16 @@ export function Surface({
 
   const handleUngroup = useCallback(async (groupId: NodeId) => {
     if (saving) return
-    const bridgeUngroup = generation?.ungroupNode
-    const invoke = onUngroupNode
-      ? (id: NodeId) => onUngroupNode(id)
-      : bridgeUngroup
-        ? (id: NodeId) => bridgeUngroup(canvasId, id)
-        : undefined
-    if (!invoke) return
+    if (!onUngroupNode && !generation?.ungroupNode) return
     setContextMenu(null)
     setSaving(true)
     setFailed(false)
     try {
-      await invoke(groupId)
+      if (onUngroupNode) {
+        await onUngroupNode(groupId)
+      } else if (generation?.ungroupNode) {
+        await generation.ungroupNode(canvasId, groupId)
+      }
       setCollapsedGroupIds(prev => {
         if (!prev.has(groupId)) return prev
         const next = new Set(prev)
