@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import type { ComponentProps } from 'react'
+import { Suspense, type ComponentProps } from 'react'
 import type { GenTaskStatus } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import type { CardTaskSnapshot } from '../src/types.ts'
@@ -192,6 +192,37 @@ describe('GenerateImageCard', () => {
     expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
     expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('succeeded')
     expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  })
+
+  it('does not leak task ownership when a render is abandoned by Suspense before commit', async () => {
+    const { props, actions, taskId, emitSnapshot } = fixture('en')
+    const secondProps = { ...props, callId: 'gen-call-after-suspense' }
+    const pending = new Promise<never>(() => {})
+    function SuspendedSibling(): never {
+      throw pending
+    }
+
+    const view = render(
+      <Suspense fallback={<span>Loading fallback</span>}>
+        <Card key="abandoned" {...props as ComponentProps<typeof Card>} />
+        <SuspendedSibling />
+      </Suspense>,
+    )
+    await act(async () => {})
+    expect(view.getByText('Loading fallback')).toBeTruthy()
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(0)
+    expect(actions.watchTask).not.toHaveBeenCalled()
+
+    // Replace the suspended subtree with a standalone card for the same taskId
+    view.rerender(<Card key="committed" {...secondProps as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
+    expect(actions.watchTask).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      emitSnapshot({ taskId, status: 'running', statusVersion: 2, source: 'byok', media: [] })
+    })
+    expect(view.container.querySelector(`[data-task-id="${taskId}"]`)?.getAttribute('data-task-status')).toBe('running')
   })
 
   it('loads same-origin thumb, opens media viewer, recovers from thumb error, and locates canvas node', async () => {

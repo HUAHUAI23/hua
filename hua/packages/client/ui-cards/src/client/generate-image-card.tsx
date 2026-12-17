@@ -1,11 +1,11 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import type { GenerateImageEstimate, GenerateImagePresentation } from './router.ts'
-import type { ProjectedTask, TaskProjectionStore } from './task-projection.ts'
+import { initialTaskProjection, type ProjectedTask, type TaskProjectionStore } from './task-projection.ts'
 import css from './cards.module.css'
 
 /** Task-card actions injected by the client plugin. */
@@ -79,9 +79,8 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
     () => actions.tasks.isOwner(meta.taskId, ownerId),
     [actions, meta.taskId, ownerId],
   )
-  actions.tasks.claim(meta.taskId, ownerId)
   const isOwner = useSyncExternalStore(subscribeOwner, getIsOwner, getIsOwner)
-  const [task, setTask] = useState<ProjectedTask>(() => actions.tasks.seed(meta))
+  const [task, setTask] = useState<ProjectedTask>(() => actions.tasks.get(meta.taskId) ?? initialTaskProjection(meta))
   const [syncError, setSyncError] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
   const [locating, setLocating] = useState(false)
@@ -98,7 +97,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
   const generation = useRef(0)
   const watchingRef = useRef(false)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     actions.tasks.claim(meta.taskId, ownerId)
     return () => { actions.tasks.release(meta.taskId, ownerId) }
   }, [actions, meta.taskId, ownerId])
