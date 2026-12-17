@@ -1,4 +1,6 @@
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-media/client'
@@ -33,11 +35,37 @@ import {
   summarizePrompt,
   videoNodeDefinition,
 } from './video-node.tsx'
+import {
+  CANVAS_NODE_REFERENCE_SOURCE,
+  CANVAS_NODE_USER_TEXT_RULE_ID,
+  CanvasNodeReference,
+  canvasNodeReferenceRule,
+  createCanvasNodeTriggerSource,
+  extractCanvasNodeMentions,
+  formatCanvasNodeMention,
+  normalizeCanvasNodeTitle,
+  parseCanvasNodeMention,
+  toCanvasNodeReferenceInsert,
+  type CanvasNodeMentionMatch,
+  type CanvasNodeMentionTarget,
+  type CanvasNodeReferenceData,
+  type CanvasNodeTriggerSourceOptions,
+} from './node-reference.tsx'
 import type { Images } from './preview-host.ts'
 import { Surface } from './surface.tsx'
 import type { Actions } from './sync.ts'
 
 export {
+  CANVAS_NODE_REFERENCE_SOURCE,
+  CANVAS_NODE_USER_TEXT_RULE_ID,
+  CanvasNodeReference,
+  canvasNodeReferenceRule,
+  createCanvasNodeTriggerSource,
+  extractCanvasNodeMentions,
+  formatCanvasNodeMention,
+  normalizeCanvasNodeTitle,
+  parseCanvasNodeMention,
+  toCanvasNodeReferenceInsert,
   NodeUiRegistry,
   defaultMediaUrlFor,
   CanvasNodeProvider,
@@ -56,7 +84,11 @@ export type {
   CanvasInspectorProps,
   CanvasMediaVariant,
   CanvasNodeContextValue,
+  CanvasNodeMentionMatch,
+  CanvasNodeMentionTarget,
+  CanvasNodeReferenceData,
   CanvasNodeRuntimeState,
+  CanvasNodeTriggerSourceOptions,
   CanvasNodeUiProps,
   CanvasTranslate,
   HandleSpec,
@@ -83,6 +115,10 @@ const en = {
   noModelSelected: 'No model selected', videoEmpty: 'No video output yet',
   videoPromptEmpty: 'No prompt yet', videoFailed: 'Video generation failed',
   videoPosterUnavailable: 'Poster preview unavailable',
+  sendToAgent: 'Send to Agent', mentionThisOnly: 'Mention this node only',
+  nodeContextMenu: 'Node actions', selectionActions: 'Selected node actions',
+  selectedCount: 'nodes selected',
+  referenceFailed: 'Could not insert node reference into the conversation.',
 }
 const zh: Record<keyof typeof en, string> = {
   preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
@@ -104,6 +140,10 @@ const zh: Record<keyof typeof en, string> = {
   noModelSelected: '未选择模型', videoEmpty: '暂无视频输出',
   videoPromptEmpty: '暂无提示词', videoFailed: '视频生成失败',
   videoPosterUnavailable: '封面预览不可用',
+  sendToAgent: '交给 Agent', mentionThisOnly: '仅 @ 引用此节点',
+  nodeContextMenu: '节点操作', selectionActions: '选中节点操作',
+  selectedCount: '个已选节点',
+  referenceFailed: '无法将节点引用插入对话输入框。',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -213,7 +253,29 @@ function register(ctx: Context) {
       ctx.emit('hua/media/open', request)
       return false
     },
+    referenceNodes: async request => {
+      const handled = ctx.bail('hua/canvas/reference-nodes', request)
+      if (handled) return await handled
+      return { ok: false, reason: 'no-handler' }
+    },
   }
+  ctx.inject(['inputTriggers'], scope => {
+    scope.effect(
+      () => scope.inputTriggers.registerSource(createCanvasNodeTriggerSource()),
+      'ui-canvas: @ canvas node reference source',
+    )
+  })
+  ctx.inject(['uiConversation', 'slots'], scope => {
+    scope.effect(
+      () => scope.uiConversation.userText.register(canvasNodeReferenceRule),
+      'ui-canvas: userText canvasNode rule',
+    )
+    scope.slots.inject('conversation.user.text.node', () => scope.slots.register({
+      name: 'conversation.user.text.node',
+      key: CANVAS_NODE_USER_TEXT_RULE_ID,
+      priority: 100,
+    }, CanvasNodeReference))
+  })
   const registry = ctx.canvasNodeUi.registry
   ctx.slots.inject('hua.canvas.surface', () => ctx.slots.register({
     name: 'hua.canvas.surface', locale: 'huaFlow', inject: () => ({ actions, images, registry }),
