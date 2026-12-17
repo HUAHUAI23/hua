@@ -57,7 +57,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
     ctx.emit('hua/task/settled', result)
   }
   const cancel = vi.fn(async (id: GenTaskId) => { settle(id, 'cancelled') })
-  ctx.provide('genTasks', { create, get: (id: GenTaskId) => tasks.get(id), cancel, list: () => [...tasks.values()] })
+  ctx.provide('genTasks', { blockSubmission: vi.fn(), create, get: (id: GenTaskId) => tasks.get(id), cancel, list: () => [...tasks.values()] })
   const events: flows.FlowRunView[] = []
   ctx.on('hua/canvas/run-state', view => {
     expect(ctx.flows.status(view.id)).toEqual(view)
@@ -520,7 +520,7 @@ it('does not submit an unbound reservation after cancellation survives a restart
   await plugin.dispose()
   const store = new FlowStore(database)
   const id = store.start(canvasId, origin, { nodeId })
-  store.requestCancellation(id)
+  store.requestCancellation(id, ctx.genTasks)
   await ctx.plugin(flows)
   expect(ctx.flows.status(id).status).toBe('cancelled')
   expect(create).not.toHaveBeenCalled()

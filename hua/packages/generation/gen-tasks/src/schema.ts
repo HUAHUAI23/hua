@@ -62,4 +62,9 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
       ) STRICT;
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    db.exec('ALTER TABLE gen_tasks ADD COLUMN submission_blocked INTEGER NOT NULL DEFAULT 0 CHECK (submission_blocked IN (0, 1))')
+  },
 }]

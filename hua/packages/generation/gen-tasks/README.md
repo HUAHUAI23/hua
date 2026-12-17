@@ -10,7 +10,7 @@ Host 通过 ctx.genTasks 创建和查询本机生成任务。SQLite 记录提交
 
 异步任务固定提交时选定的连接，每次轮询或远端取消重新解析路由。并发轮询上限由 `globalConcurrency`（默认 4）和 `perConnectionConcurrency`（每个连接默认 2）控制。等待退避和下载期间不占用轮询名额。轮询使用 `pollBackoffMs` 配置（默认 2、4、8、16、30 秒，随后保持 30 秒），厂商给出更长的 `retryAfterMs` 时以厂商要求为准。`defaultDeadlineMs` 默认 900000。已发送但尚无回执时超时记为 unknown，running 超时记为 failed 并保留远端任务 ID。请求取消 running 任务时，厂商确认后将任务改为 cancelled。厂商不提供取消接口或明确表示当前状态不支持取消时，任务在本地转为 cancelled，停止轮询并在 `errorDetail` 提示厂商可能仍会计费。远端取消结果不明时继续轮询。
 
-Host 启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。queued 继续提交，running 沿用原轮询时间和期限，downloading 直接复用保存的结果。地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
+Host 启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。调用方可在取消事务中用 `ctx.genTasks.blockSubmission(db, idempotencyKey)` 禁止新提交，提交事务后仍需调用 `cancel` 处理活跃任务。恢复或首次调度时，已禁止提交的 queued 任务直接进入 cancelled，其余 queued 任务继续提交。running 沿用原轮询时间和期限，downloading 直接复用保存的结果。地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
 
 submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原回执。调用方使用 `context.submissionToken` 做只读查询，返回原 `ProviderStart` 或 `undefined`。不支持查询、查不到回执或查询失败时，任务进入 unknown 并记录 `HUA_TASK_SUBMISSION_UNKNOWN`。只有用户明确确认 `retry(id, { confirmUnknown: true })` 才会再次提交。
 

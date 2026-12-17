@@ -57,6 +57,7 @@ gen_tasks(
   connection_source TEXT NOT NULL,
   connection_id TEXT,
   submission_token TEXT,
+  submission_blocked INTEGER NOT NULL DEFAULT 0 CHECK (submission_blocked IN (0, 1)),
   provider_task_id TEXT,
   provider_result_json TEXT,
   status TEXT NOT NULL,

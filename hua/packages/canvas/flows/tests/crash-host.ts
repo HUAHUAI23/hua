@@ -1,4 +1,4 @@
-/** The parent kills this Host with both upstream tasks running and one remote cancellation pending. */
+/** Interrupt the Host after a durable cancellation, before dispatch or during remote cancellation. */
 import { Context } from '@deepseek-ai/cordis'
 import type { CanvasNode } from '@hua/contracts'
 import { newNodeId } from '@hua/ids'
@@ -40,6 +40,13 @@ ctx.canvasYjs.transact(canvasId, origin, nodes.map(node => ({ kind: 'write_node'
 ctx.canvas.apply(canvasId, [{
   op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' },
 }], origin)
+
+if (process.argv[3] === 'queued') {
+  const run = ctx.flows.run(canvasId, { groupId }, origin)
+  void ctx.flows.cancel(run.id)
+  // Kill synchronously before either task dispatch or async cancellation can run.
+  process.kill(process.pid, 'SIGKILL')
+}
 
 const ready = Promise.withResolvers<undefined>()
 ctx.on('hua/task/updated', task => {

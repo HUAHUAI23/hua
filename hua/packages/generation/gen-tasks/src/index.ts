@@ -143,6 +143,12 @@ export interface GenTasks {
   get(id: GenTaskId): GenTask | undefined
   list(filter?: GenTaskFilter): readonly GenTask[]
   retry(id: GenTaskId, options?: { readonly confirmUnknown?: boolean }): GenTask
+  /**
+   * Prevent new submissions without interrupting receipt reconciliation.
+   * @param db - The caller's cancellation transaction.
+   * @param idempotencyKey - Identifies the task even before the caller has bound its ID.
+   */
+  blockSubmission(db: SqliteSession, idempotencyKey: string): void
   /** Unsupported remote cancellation stops local polling and records a billing warning in errorDetail. */
   cancel(id: GenTaskId): Promise<void>
   /** Monitor a task for its initiating Session. Only an explicit kill requests task cancellation. */
@@ -339,7 +345,7 @@ export class GenTasksService implements GenTasks {
         submission_token=CASE WHEN ?='downloading' THEN submission_token ELSE NULL END,
         provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,
         provider_result_json=CASE WHEN ?='downloading' THEN provider_result_json ELSE NULL END,
-        error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
+        submission_blocked=0,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
       [target, target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       const draft = GenerationTaskDraftSchema.parse(parseJson(prior.draft_json))
@@ -352,6 +358,16 @@ export class GenTasksService implements GenTasks {
     this.#notify(task, changed.previous)
     this.#schedule(task)
     return task
+  }
+
+  blockSubmission(db: SqliteSession, idempotencyKey: string): void {
+    db.run(`UPDATE gen_tasks SET submission_blocked=1,updated_at=?
+      WHERE idempotency_key=? AND status IN ('queued','submitting') AND submission_blocked=0`, [this.#now(), idempotencyKey])
+  }
+
+  #submissionBlocked(id: GenTaskId): boolean {
+    return this.dependencies.database.read(db =>
+      db.get('SELECT submission_blocked FROM gen_tasks WHERE id=?', [id])?.submission_blocked === 1)
   }
 
   async cancel(id: GenTaskId): Promise<void> {
@@ -585,6 +601,10 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) return
     const task = this.get(id)
     if (!task || task.status !== 'queued') return
+    if (this.#submissionBlocked(id)) {
+      this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
+      return
+    }
     if (task.deadlineAt <= this.#now()) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return

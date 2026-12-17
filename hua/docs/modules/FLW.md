@@ -43,14 +43,14 @@ interface Flows {
 
 ## 4. 数据
 
-运行态仅存于本机 `hua.db`。不写 Y.Doc、Session 或云空间备份队列。迁移模块 `flows` 的 v1 创建两张 STRICT 表，v2 为已有记录补建查询索引。ID、枚举和 JSON 用 TEXT，时间用 INTEGER 毫秒。
+运行态仅存于本机 `hua.db`。不写 Y.Doc、Session 或云空间备份队列。迁移模块 `flows` 的 v1 创建两张 STRICT 表，v2 为已有记录补建查询索引，v3 保存分组依赖，v4 保存取消请求。ID、枚举和 JSON 用 TEXT，时间用 INTEGER 毫秒。
 
 | 表 | 字段与约束 | 索引用途 |
 |---|---|---|
-| `flow_runs` | `id` 主键，`canvas_id`、`target_kind`（node/group）、`target_id`、`status`、`origin_json`、`created_at`、`updated_at`、可空 `settled_at` | 按画布查最近运行，按状态查待恢复运行 |
+| `flow_runs` | `id` 主键，`canvas_id`、`target_kind`（node/group）、`target_id`、`status`、`origin_json`、可空 `plan_json`、`cancel_requested`（0 或 1，默认 0）、`created_at`、`updated_at`、可空 `settled_at` | 按画布查最近运行，按状态查待恢复运行 |
 | `flow_node_states` | `(run_id, node_id)` 联合主键，`run_id` 引用本模块运行并级联删除，`status`、`created_at`、`updated_at`，可空 `gen_task_id`、`error_code`、`error_detail`、`started_at`、`settled_at` | 按节点查所属运行，按任务定位成员 |
 
-写入在同步事务中完成。读取时校验持久化来源和 ID，生成任务仅按 ID 通过 TSK 服务访问。错误详情只保存可展示的摘要。
+写入在同步事务中完成。读取时校验持久化来源和 ID，通过 TSK 服务按任务 ID 或幂等键访问任务。取消时在同一事务中设置 `cancel_requested`、取消排队成员，并由 TSK 按幂等键禁止活跃成员的新提交。即使 TSK 先于 FLW 恢复，也会在首次派发前取消已标记的排队任务。错误详情只保存可展示的摘要。
 
 ## 5. 事件
 

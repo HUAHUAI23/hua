@@ -209,7 +209,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       if (store.status(id).status !== 'running') return
       const pending = cancelling.get(id)
       if (pending) return pending
-      const cancelled = store.requestCancellation(id)
+      const cancelled = store.requestCancellation(id, ctx.genTasks)
       // The microtask gives an in-progress synchronous submission time to bind its task ID.
       const cancellation = Promise.resolve().then(async () => {
         const active = store.status(id).nodes.filter(node => node.status === 'running')
