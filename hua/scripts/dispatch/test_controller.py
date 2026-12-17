@@ -295,5 +295,83 @@ class OverviewSchedule(unittest.TestCase):
             self.assertEqual(len(attempts), 3)
 
 
+class ReviewTier(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("rebase.read", return_value={}))
+        self.issue = dict(number=42, labels={"in-review", "review/self"}, body="")
+        self.job = new_task(self.issue, "E1", "codex", "E3-test")
+        self.job.update(pr=51, state="running", directory="checkout", id="E1-test", lower="e1")
+        author = dict(login="team")
+        self.pr = dict(number=51, state="OPEN", isDraft=False, author=author,
+                       headRefName="e1/TEST-demo", headRefOid="new", commits=[dict(committedDate="1")],
+                       comments=[dict(body="/approve self\n检查了验收项", author=author, createdAt="2")],
+                       body="Reviewed-by: E3-test\r\n", statusCheckRollup=[])
+
+    @patch("controller.store")
+    @patch("controller.pull")
+    def test_relabel_while_waiting_dispatches_cross_review(self, pull, store):
+        pull.return_value = self.pr
+        stage(self.job, self.issue, self.pr)
+        self.assertEqual((self.job["kind"], self.job["state"]), ("work", "waiting"))
+        self.issue["labels"] = {"in-review", "review/cross"}
+        reconcile(self.job, self.issue, {}, 3)
+        self.assertEqual((self.job["kind"], self.job["state"], self.job["slot"]), ("review", "queued", None))
+        self.assertEqual(self.job["original"], "codex")
+        store.assert_called_once_with(self.job)
+
+    def test_no_label_or_conflicting_labels_ignore_self_vote(self):
+        for labels in ({"in-review"}, {"in-review", "review/self", "review/cross"}):
+            with self.subTest(labels=labels):
+                job = self.job.copy()
+                stage(job, dict(self.issue, labels=labels), self.pr)
+                self.assertEqual((job["kind"], job["slot"]), ("review", None))
+
+    @patch("controller.set_label")
+    def test_missing_or_outdated_self_vote_returns_to_author(self, _):
+        self.job["author"] = "E5"
+        for comments in ([], [dict(self.pr["comments"][0], author=None)], [dict(self.pr["comments"][0], createdAt="0")],
+                         [dict(self.pr["comments"][0], author=dict(login="other"))]):
+            stage(self.job, self.issue, dict(self.pr, comments=comments))
+            self.assertEqual((self.job["kind"], self.job["slot"], self.job["state"]), ("work", "E1", "queued"))
+            self.assertIn("/approve self", self.job["reason"])
+
+    @patch("controller.set_label")
+    def test_work_resume_and_ci_fix_request_self_review(self, _):
+        prompt = command(self.job)[-1]
+        self.assertIn("开 PR 前自审", prompt)
+        self.assertIn("检查项与实际运行的检查", prompt)
+        self.assertIn("Reviewed-by: E3-test", prompt)
+        self.assertIn("/approve self", command(dict(self.job, sid="session", reason="恢复"))[-1])
+        with patch("controller.compare_main", return_value=dict(behind_by=0)):
+            stage(self.job, self.issue, dict(self.pr, baseRefName="main", mergeStateStatus="CLEAN",
+                                             statusCheckRollup=[dict(name="ci", conclusion="FAILURE")]))
+        self.assertEqual((self.job["kind"], self.job["slot"]), ("fix", "E1"))
+        self.assertIn("/approve self", command(self.job)[-1])
+        self.assertNotIn("请 E3-test 复审", command(self.job)[-1])
+        rebase = command(dict(self.job, rebase_head="new"))[-1]
+        self.assertNotIn("请原审查人", rebase)
+        self.assertIn("/approve self", rebase)
+        for text in (prompt, command(self.job)[-1], rebase, command(dict(self.job, self_review=False))[-1]):
+            self.assertIn("只有 B0 在拆任务时可以添加 review/self", text)
+            self.assertIn("不得添加或修改审查等级标签", text)
+
+    @patch("controller.set_label")
+    def test_self_fix_retry_uses_latest_return_even_when_head_already_recorded(self, _):
+        self.pr["comments"].append(dict(body="/changes E4-test", createdAt="3"))
+        stage(self.job, self.issue, self.pr)
+        self.assertEqual(self.job["fix_for"], "changes")
+        self.job.update(state="running")
+        self.pr["commits"].append(dict(committedDate="4"))
+        with (patch("controller.pull", return_value=self.pr), patch("controller.record"),
+              patch("controller.monitor", return_value=dict(code=0)), patch("controller.store"),
+              patch("controller.run", return_value="")):
+            reconcile(self.job, self.issue, {"codex": {}}, 5)
+            self.assertIn("/approve self", self.job["reason"])
+            self.job.update(state="running")
+            self.pr["comments"].append(dict(self.pr["comments"][0], createdAt="6"))
+            reconcile(self.job, self.issue, {"codex": {}}, 7)
+            self.assertEqual(self.job["state"], "waiting")
+
+
 if __name__ == "__main__":
     unittest.main()

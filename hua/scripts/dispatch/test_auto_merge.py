@@ -35,7 +35,8 @@ case "$1 $2" in
   "repo view") echo local/test ;;
   "pr list") echo 51; echo 52 ;;
   "pr view") jq --argjson n "$3" '.number=$n' "$HOME/pr.json" ;;
-  "api "*/status) echo "${GATE:-success}" ;;
+  "issue view") cat "$HOME/issue.json" ;;
+  "api "*/status) [[ "${GATE:-}" == failure ]] || echo "${GATE:-通过：E2-test}" ;;
   "api "*/check-runs*)
     if [[ "$2" == */commits/"${WAIT_SHA:-none}"/check-runs* ]]; then
       echo '{"check_runs":[{"name":"commit-check","conclusion":"success"}]}'
@@ -143,6 +144,66 @@ esac
         self.assertNotIn("pr merge", actions)
         self.assertTrue(needs_rebase(self.pr))
         self.assertEqual(self.cycle(), "")
+
+    def self_review(self, *labels):
+        self.pr.update(author=dict(login="team"), closingIssuesReferences=[dict(number=42)],
+                       comments=[dict(body="/approve self\n已验收", author=dict(login="team"), createdAt="2")])
+        self.env["GATE"] = "self PR #51 issue #42"
+        issue = dict(title="[TEST] 演练", labels=[dict(name=name) for name in labels])
+        (self.home / "issue.json").write_text(json.dumps(issue))
+
+    def test_self_merge_checks_issue_gate_and_author(self):
+        for labels in ((), ("review/cross",), ("review/self", "review/cross")):
+            self.self_review(*labels)
+            self.assertEqual(self.cycle(), "")
+        self.self_review("review/self")
+        for gate in ("self PR #52 issue #42", "self PR #51 issue #43", "通过：E2-test"):
+            self.assertEqual(self.cycle(GATE=gate), "")
+        self.assertEqual(self.cycle(WAIT_SHA="abc"), "")
+        self.assertIn("Reviewed-by: self", self.cycle())
+        self.pr["comments"].append(dict(body="/changes B0-test", createdAt="3"))
+        self.assertEqual(self.cycle(), "")
+
+    def test_conflict_without_gate_only_notifies_for_author_self_review(self):
+        self.self_review("review/self")
+        self.pr["mergeable"] = "CONFLICTING"
+        approval = self.pr["comments"][0]
+        for author in (None, dict(login="other")):
+            approval["author"] = author
+            self.assertEqual(self.cycle(GATE="failure"), "")
+        approval["author"] = self.pr["author"]
+        self.assertIn("pr comment 51", self.cycle(GATE="failure"))
+        self.assertTrue(needs_rebase(self.pr))
+        self.assertEqual(self.cycle(GATE="failure"), "")
+
+    def test_self_review_after_sync_uses_remaining_window_when_main_advances(self):
+        self.self_review("review/self")
+        head = self.advance_after_sync()
+        self.assertEqual(self.cycle(), "")
+        self.pr["comments"].append(dict(self.pr["comments"][0], createdAt="4"))
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+
+    def test_self_sync_requires_new_approval_even_for_expected_tree(self):
+        self.behind()
+        self.self_review("review/self")
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
+        head = self.git("rev-parse", "HEAD")
+        self.pr.update(mergeStateStatus="CLEAN", headRefOid=head, commits=[dict(committedDate="3")])
+        self.comparison = dict(status="ahead", behind_by=0)
+        self.assertEqual(self.cycle(), "")
+        self.assertIsNone(decision(self.pr, "self"))
+        self.pr.update(state="OPEN", headRefName="e1/TEST", statusCheckRollup=[])
+        issue = dict(number=42, labels={"in-review", "review/self"}, body="")
+        job = new_task(issue, "E5", "codex", "E2-test")
+        with patch("controller.set_label"):
+            stage(job, issue, self.pr)
+            self.assertEqual((job["kind"], job["slot"]), ("work", "E1"))
+            self.pr["statusCheckRollup"] = [dict(name="commit-check", conclusion="FAILURE")]
+            stage(job, issue, self.pr)
+            self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+        self.pr["comments"].append(dict(self.pr["comments"][0], createdAt="4"))
+        self.assertEqual(decision(self.pr, "self"), "approve")
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
 
     def test_only_one_merge_pinned_to_checked_head(self):
         actions = self.cycle(HUA_MERGE_ONLY_PR="")

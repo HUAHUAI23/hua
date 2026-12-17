@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { matchesGlob, resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
@@ -202,5 +203,90 @@ describe('Hua CI workflows', () => {
     expect(smoke).toContain("target.url === 'dsh-app://app/'")
     expect(smoke).toContain('Electron or Desktop Host did not start')
     expect(smoke).toContain('kill -TERM -- "-$launcher"')
+  })
+})
+
+describe('Hua review gate', () => {
+  const ci = workflow('.github/workflows/hua-pr-checks.yml')
+  const step = steps(ci, 'review-gate').find(s => s.uses === 'actions/github-script@v7')
+  const script = record(step?.with, 'review-gate script').script
+  const self = '/approve self\n已对照验收项，测试通过'
+  const review = '/approve E3-test'
+
+  async function gate(labels: string[], comments: string[], file = { filename: 'hua/docs/change.md' }, {
+    user = 1, author = 1, removeError, committed = '2026-12-11T00:00:00Z',
+  }: { user?: number | null; author?: number | null; removeError?: number; committed?: string } = {}) {
+    const pr = {
+      head: { sha: 'head' }, user: author === null ? null : { id: author }, changed_files: 1,
+      body: 'Closes #42\r\nTask: TEST\r\nEngineer: E2-test\r\nReviewed-by: E3-test',
+    }
+    const issue = { title: '[TEST] 示例', labels: labels.map(name => ({ name })) }
+    const changes: unknown[] = []
+    const statuses: unknown[] = []
+    const rest = {
+      pulls: { get: () => ({ data: pr }), listFiles: [file] },
+      issues: {
+        get: () => ({ data: issue }),
+        listComments: comments.map((body, i) => ({
+          body, user: user === null ? null : { id: user }, created_at: `2026-12-1${i + 2}T00:00:00Z`,
+        })),
+        addLabels: (args: unknown) => changes.push(args),
+        removeLabel: (args: unknown) => {
+          changes.push(args)
+          if (removeError) throw Object.assign(new Error('removeLabel'), { status: removeError })
+        },
+      },
+      git: { getCommit: () => ({ data: { committer: { date: committed } } }) },
+      repos: { createCommitStatus: (args: unknown) => statuses.push(args) },
+    }
+    await runInNewContext(`(async () => {\n${script}\n})()`, {
+      context: { repo: { owner: 'test', repo: 'hua' }, payload: { issue: { number: 51 } } },
+      require: () => ({ readFileSync: (path: string) => readFileSync(resolve(root, path), 'utf8') }),
+      github: { rest, paginate: (items: unknown[]) => items },
+    })
+    expect(statuses).toHaveLength(1)
+    return { status: statuses[0], changes }
+  }
+
+  it('accepts a current author self-review only on an explicitly self-labelled issue', async () => {
+    expect((await gate(['review/self'], [self])).status).toMatchObject({ state: 'success', description: 'self PR #51 issue #42' })
+    for (const options of [{ user: 2 }, { user: null }, { author: null }, { user: null, author: null }]) {
+      expect((await gate(['review/self'], [self], undefined, options)).status).toMatchObject({ state: 'failure' })
+    }
+    expect((await gate(['review/self'], [self, '/changes B0-test'])).status).toMatchObject({ state: 'failure' })
+    for (const labels of [[], ['review/cross'], ['review/self', 'review/cross']]) {
+      expect((await gate(labels, [self])).status).toMatchObject({ state: 'failure' })
+      expect((await gate(labels, [review])).status).toMatchObject({ state: 'success' })
+    }
+  })
+
+  it('requires a new author comment after a rebase', async () => {
+    const rebased = { committed: '2026-12-12T12:00:00Z' }
+    expect((await gate(['review/self'], [self], undefined, rebased)).status).toMatchObject({ state: 'failure' })
+    expect((await gate(['review/self'], [self, self], undefined, rebased)).status).toMatchObject({ state: 'success' })
+  })
+
+  it('still reports cross-review status when another writer already removed the self label', async () => {
+    const file = { filename: 'db/migration.sql' }
+    const result = await gate(['review/self'], [self], file, { removeError: 404 })
+    expect(result.status).toMatchObject({ state: 'failure' })
+    expect(result.changes[0]).toMatchObject({ labels: ['review/cross'] })
+    await expect(gate(['review/self'], [self], file, { removeError: 403 })).rejects.toThrow('removeLabel')
+  })
+
+  it('escalates migrations and protected paths, retaining the additional B0 approval for protected paths', async () => {
+    const protectedFile = { filename: 'renamed.yml', previous_filename: '.github/workflows/ci.yml' }
+    for (const file of [
+      { filename: 'cloud/api/drizzle/0002_table.sql' }, { filename: 'hua/packages/x/src/migrations.ts' },
+      { filename: 'hua/packages/x/src/index.ts', patch: '+db.exec("ALTER TABLE x ADD y TEXT")' }, protectedFile,
+    ]) {
+      const result = await gate(['review/self'], [self], file)
+      expect(result.status).toMatchObject({ state: 'failure' })
+      expect(result.changes).toMatchObject([
+        { issue_number: 42, labels: ['review/cross'] }, { issue_number: 42, name: 'review/self' },
+      ])
+    }
+    expect((await gate(['review/cross'], [review], protectedFile)).status).toMatchObject({ state: 'failure' })
+    expect((await gate(['review/cross'], [review, '/approve B0-test'], protectedFile)).status).toMatchObject({ state: 'success' })
   })
 })

@@ -4,8 +4,8 @@
 # 条件（全部满足才合并）：
 #   1. 非草稿，没有冲突，分支包含当前 main，或在本次批准下同步过且距同步不超过 24 小时；
 #   2. 最新提交上 commit-check、review-gate 和本轮 ci 汇总均成功；
-#   3. Reviewed-by 指定的审查人的 /approve 晚于最新提交（批准覆盖了最新代码）。
-#      仅自动合入 main 且文件树与预期一致时保留原批准。
+#   3. 交叉审查人的 /approve 或作者的 /approve self 晚于最新提交（批准覆盖了最新代码）。
+#      仅交叉审查在自动同步 main 且文件树与预期一致时保留原批准。
 # 最终提交信息：PR 标题 (#号) + Task、Engineer、Reviewed-by。
 set -uo pipefail
 
@@ -15,8 +15,16 @@ state="$HOME/pro/hua-mina/.hua-dispatch"
 mkdir -p "$state" || exit 1
 exec 9>"$state/auto-merge.lock" || exit 1
 flock -n 9 || exit 0
-fields=number,title,body,baseRefName,headRefOid,mergeable,mergeStateStatus,comments,commits
+fields=number,title,body,baseRefName,headRefOid,mergeable,mergeStateStatus,comments,commits,author,closingIssuesReferences
 check_base() { python3 -B "$(dirname "$0")/dispatch/rebase.py" "$reviewer" "$engineer" <<<"$pr"; }
+
+self_issue() {
+  local current
+  current=$(gh issue view "$1" --json labels,title) || return 1
+  jq -e --arg task "$task" '(.title | startswith("[" + $task + "]")) and
+    ([.labels[].name] | index("review/self") != null and index("review/cross") == null)' \
+    <<<"$current" >/dev/null
+}
 
 for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isDraft | not) | .number' 2>/dev/null); do
   if [ -n "${HUA_MERGE_ONLY_PR:-}" ] && [ "$n" != "$HUA_MERGE_ONLY_PR" ]; then continue; fi
@@ -33,14 +41,23 @@ for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isD
   task=$(field Task); engineer=$(field Engineer); reviewer=$(field Reviewed-by)
   [ -n "$task" ] && [ -n "$engineer" ] && [ -n "$reviewer" ] || continue
 
+  [ "$reviewer" != self ] && [ "$reviewer" != "$engineer" ] || continue
+  issue=$(jq -r '[.closingIssuesReferences[]?.number] | select(length == 1) | first' <<<"$pr")
   # 冲突可能阻止 pull_request 工作流启动，提醒作者不能依赖检查结果。
   case "$(jq -r '.mergeStateStatus + "/" + .mergeable' <<<"$pr")" in
-    DIRTY/*|*/CONFLICTING) check_base; continue ;;
+    DIRTY/*|*/CONFLICTING)
+      if [ -n "$issue" ] && self_issue "$issue"; then reviewer=self; fi
+      check_base
+      continue ;;
     */MERGEABLE) ;;
     *) continue ;;
   esac
-  gate=$(gh api "repos/$repo/commits/$sha/status" --jq '[.statuses[] | select(.context == "review-gate")][0].state' 2>/dev/null)
-  [ "$gate" = success ] || continue
+  gate=$(gh api "repos/$repo/commits/$sha/status" --jq '[.statuses[] | select(.context == "review-gate")][0] | select(.state == "success") | .description' 2>/dev/null) || continue
+  [ -n "$gate" ] || continue
+  if [[ "$gate" == self* ]]; then
+    [ -n "$issue" ] && [ "$gate" = "self PR #$n issue #$issue" ] && self_issue "$issue" || continue
+    reviewer=self
+  fi
   runs=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" 2>/dev/null) || continue
   latest() { jq -r --arg n "$1" '[.check_runs[] | select(.name == $n)] | sort_by(.started_at) | last | if . == null then "" else (.conclusion // .status) end' <<<"$runs"; }
   [ "$(latest commit-check)" = success ] || continue

@@ -3,7 +3,7 @@
 import re
 
 from common import POOLS, estimate
-from rebase import review_since
+from rebase import by_author, review_since
 
 LABELS = ("ready", "in-progress", "in-review", "blocked")
 EFFORTS = ("low", "medium", "high", "xhigh")
@@ -49,11 +49,16 @@ def next_reviewer(roster, author, previous):
     return next(name for name in names[offset:] + names[:offset] if name != roster[author])
 
 
+def self_review(issue):
+    labels = issue["labels"]
+    return "review/self" in labels and "review/cross" not in labels
+
+
 def new_task(issue, slot, pool, reviewer):
     effort = label(issue, "effort/", "high")
     if effort not in EFFORTS:
         raise ValueError(f"未知强度 {effort}")
-    return dict(number=issue["number"], author=slot, original=pool, reviewer=reviewer,
+    return dict(number=issue["number"], author=slot, original=pool, reviewer=reviewer, self_review=self_review(issue),
                 level=effort, days=estimate(issue["body"]), attempt=0, retries=0,
                 windows=[], kind="work", state="queued", pool=pool, slot=slot, effort=effort)
 
@@ -66,11 +71,16 @@ def next_stage(job, kind, slot, *, rebase_head=None):
                effort="low" if rebase_head else effort)
 
 
-def latest_vote(pr, reviewer):
-    """只认指定审查人的结论和 B0 的退回。"""
+def latest_vote(pr, reviewer, *, changes_only=False):
+    """自审接受作者的批准和所有退回。交叉审查认指定审查人的结论和 B0 的退回。"""
     for comment in reversed(pr["comments"]):
         vote = re.match(r"^/(approve|changes)\s+(\S+)", comment["body"])
-        if vote and (vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-"))):
+        if not vote or (changes_only and vote[1] != "changes"):
+            continue
+        if reviewer == "self":
+            if vote[1] == "changes" or (vote[2] == "self" and by_author(pr, comment)):
+                return vote[1], comment["createdAt"]
+        elif vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-")):
             return vote[1], comment["createdAt"]
     return None, None
 

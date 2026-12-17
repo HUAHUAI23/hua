@@ -28,8 +28,14 @@ def reviewed_sync(pr, reviewer):
     return {}
 
 
-def review_since(pr, reviewer):
-    return reviewed_sync(pr, reviewer).get("since", pr["commits"][-1]["committedDate"])
+def review_since(pr, reviewer, sync=None):
+    """自审必须覆盖当前提交，只有交叉审查能沿用同步前的批准。"""
+    date = pr["commits"][-1]["committedDate"]
+    if reviewer == "self":
+        return date
+    if sync is None:
+        sync = reviewed_sync(pr, reviewer)
+    return sync.get("since", date)
 
 
 def waiting_for_checks(pr, comparison):
@@ -82,17 +88,26 @@ def check_timeout(pr, engineer, record):
         print(f"#{number} 远端提交已变化，等待新提交的检查")
 
 
+def by_author(pr, comment):
+    author = (pr.get("author") or {}).get("login")
+    return bool(author) and (comment.get("author") or {}).get("login") == author
+
+
 def ready(pr, reviewer, engineer):
     """返回当前 head 是否可以合并。任何更新都必须等下一轮重新取检查结果。"""
     sync = reviewed_sync(pr, reviewer)
     since = sync.get("since", pr["commits"][-1]["committedDate"])
+    # 同步窗口和自审有效期分别计算，重新自审不延长 24 小时窗口。
+    approved_after = review_since(pr, reviewer, sync)
     approved = False
     for comment in pr["comments"]:
         body = comment["body"]
         if re.match(r"^/changes\s", body):
             approved = False
             since = max(since, comment["createdAt"])
-        elif re.match(rf"^/approve\s+{re.escape(reviewer)}(\s|$)", body) and comment["createdAt"] > since:
+        elif (re.match(rf"^/approve\s+{re.escape(reviewer)}(\s|$)", body)
+              and comment["createdAt"] > max(since, approved_after)
+              and (reviewer != "self" or by_author(pr, comment))):
             approved = True
     if not approved or needs_rebase(pr):
         return False
