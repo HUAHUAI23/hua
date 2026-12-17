@@ -3072,6 +3072,8 @@ importers:
         specifier: workspace:~
         version: link:../../../../vendor/cordis
 
+  hua/packages/content/prompt-packs: {}
+
   hua/packages/content/story-assets:
     dependencies:
       '@deepseek-ai/dsh-brand':
