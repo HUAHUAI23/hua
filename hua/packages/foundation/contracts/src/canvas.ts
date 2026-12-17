@@ -1,9 +1,8 @@
 /** 画布节点、布局、媒体槽位与边的 JSON 契约。运行态不进入画布。 */
 
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
-import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
-import { EdgeIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema, SlotItemIdSchema } from './ids.ts'
+import { DocumentIdSchema, EdgeIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema, SlotItemIdSchema } from './ids.ts'
 
 /** GEN 模型目录中的模型 key，由 GEN 校验是否存在。 */
 export type ModelKey = Branded<'HuaModelKey'>
@@ -112,7 +111,7 @@ const nodeGroup = z.strictObject({ nodeType: z.literal('node_group'), title: Nod
 const documentRef = z.strictObject({
   nodeType: z.literal('document_ref'),
   title: NodeTitleSchema,
-  documentId: z.string().regex(UUID_V7_PATTERN).transform(value => brandString<Branded<'HuaDocumentId'>>(value)),
+  documentId: DocumentIdSchema,
 })
 
 /** 节点内容（读取形式）。 */
