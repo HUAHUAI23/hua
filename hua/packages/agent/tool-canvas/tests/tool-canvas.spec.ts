@@ -151,6 +151,26 @@ describe('canvas_add_nodes', () => {
     expect(apply).not.toHaveBeenCalled()
   })
 
+  it('leaves placement to the Host and maps optional image settings without starting generation', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const canvasId = newCanvasId()
+    const created = { 0: newNodeId(), 1: newNodeId() }
+    const apply = vi.fn(() => ({ seq: 1, created }))
+    const tool = createCanvasAddNodesTool({ canvasForSession: () => canvasId, apply })
+    const image = { nodeType: 'image_generation', title: 'Cat', prompt: 'Cat\non a mat' }
+    const result = await invoke(ctx, tool, {
+      nodes: [image, { ...image, model: 'image-model', size: '1024x1024' }],
+    }, agent)
+    if (result.isError) throw new Error(result.error.message)
+    expect(apply).toHaveBeenCalledExactlyOnceWith(canvasId, [
+      { op: 'add_node', tempId: '0', node: image },
+      { op: 'add_node', tempId: '1', node: { ...image, model: 'image-model', params: { size: '1024x1024' } } },
+    ], { author: 'agent', sessionId: agent.session.id, callId: 'root-call' })
+    expect(result.value).toMatchObject({
+      nodes: Object.values(created).map(id => ({ id, type: 'image_generation', title: 'Cat', summary: 'Cat on a mat' })),
+    })
+  })
+
   it('returns a corrective error for empty or incomplete text and rejects caller identity fields', async () => {
     const { ctx, agent } = await createTestAgent()
     const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => {
@@ -161,6 +181,11 @@ describe('canvas_add_nodes', () => {
 
     for (const args of [
       { nodes: [] },
+      { nodes: [{ title: 'Note', text: 'ok' }, { title: 'Cat', nodeType: 'image_generation', prompt: ' ' }] },
+      { nodes: [{ title: 'Cat', nodeType: 'image_generation', text: 'Cat' }] },
+      { nodes: [{ title: 'Cat', nodeType: 'image_generation', prompt: 'Cat', model: ' ' }] },
+      { nodes: [{ title: 'Cat', nodeType: 'image_generation', prompt: 'Cat', size: ' ' }] },
+      { nodes: [{ title: 'Note', text: 'ok', prompt: 'Cat' }] },
       { nodes: [{ title: ' ', text: 'Text' }] },
       { nodes: [{ title: 'Title', text: '\n ' }] },
       { nodes: [{ title: 'Title', text: 'Text' }], author: 'person', sessionId: 'other', callId: 'other' },
