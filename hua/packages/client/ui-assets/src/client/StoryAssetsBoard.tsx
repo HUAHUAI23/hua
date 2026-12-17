@@ -2,10 +2,13 @@
 import { useCallback, useMemo, useState } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { CanvasMeta } from '@hua/canvas/types'
 import type { AssetInput, AssetScope, AssetType, AssetView } from '@hua/story-assets/types'
-import { AssetFormModal } from './AssetFormModal.tsx'
+import { AssetFormModal, type FormTargetStatus } from './AssetFormModal.tsx'
 import { DeleteAssetDialog } from './DeleteAssetDialog.tsx'
 import {
+  isSameAssetScope,
+  resolveCanvasAssetScope,
   useCanvasScopesQuery,
   useDeleteStoryAssetMutation,
   useReservedAssetRefsQuery,
@@ -48,6 +51,17 @@ export function StoryAssetsBoard({ actions, queryClient, scope, t }: StoryAssets
   )
 }
 
+interface LockedFormTarget {
+  readonly scope: AssetScope
+  readonly canvasId: string | null
+}
+
+interface OpenFormState {
+  readonly open: true
+  readonly asset: AssetView | null
+  readonly target: LockedFormTarget
+}
+
 function StoryAssetsBoardContent({
   actions,
   explicitScope,
@@ -60,24 +74,28 @@ function StoryAssetsBoardContent({
   const [selectedCanvasId, setSelectedCanvasId] = useState<string | null>(null)
   const [typeFilter, setTypeFilter] = useState<AssetType | 'all'>('all')
   const [search, setSearch] = useState('')
-  const [formState, setFormState] = useState<{ readonly open: true; readonly asset: AssetView | null } | null>(null)
+  const [formState, setFormState] = useState<OpenFormState | null>(null)
   const [pendingDelete, setPendingDelete] = useState<AssetView | null>(null)
 
   const scopesQuery = useCanvasScopesQuery(actions, explicitScope === undefined)
   const canvases = scopesQuery.data ?? []
 
-  const activeScope: AssetScope | null = useMemo(() => {
-    if (explicitScope) return explicitScope
+  const selectedCanvas: CanvasMeta | null = useMemo(() => {
+    if (explicitScope !== undefined) return null
     const first = canvases[0]
     if (!first) return null
     const matched = selectedCanvasId ? canvases.find(canvas => canvas.id === selectedCanvasId) : undefined
-    const chosen = matched ?? first
-    return { kind: 'canvas', id: chosen.id }
+    return matched ?? first
   }, [canvases, explicitScope, selectedCanvasId])
+
+  const activeScope: AssetScope | null = useMemo(() => {
+    if (explicitScope) return explicitScope
+    return selectedCanvas ? resolveCanvasAssetScope(selectedCanvas) : null
+  }, [explicitScope, selectedCanvas])
 
   const assetsQuery = useStoryAssetsQuery(actions, activeScope)
   const reservedRefsQuery = useReservedAssetRefsQuery(actions, activeScope)
-  const upsertMutation = useUpsertStoryAssetMutation(actions, activeScope)
+  const upsertMutation = useUpsertStoryAssetMutation(actions)
   const deleteMutation = useDeleteStoryAssetMutation(actions)
 
   const usesReservedRefs = actions.listReservedRefs !== undefined
@@ -94,29 +112,87 @@ function StoryAssetsBoardContent({
     if (usesReservedRefs && reservedRefsQuery.isError) void reservedRefsQuery.refetch()
   }, [assetsQuery, reservedRefsQuery, usesReservedRefs])
 
+  const formTargetStatus: FormTargetStatus = useMemo(() => {
+    if (!formState) return 'valid'
+    const { target } = formState
+    if (target.canvasId === null) {
+      if (explicitScope && !isSameAssetScope(explicitScope, target.scope)) return 'changed'
+      return 'valid'
+    }
+    if (scopesQuery.isError) return 'error'
+    if (scopesQuery.isPending) return 'valid'
+    const currentCanvas = canvases.find(canvas => canvas.id === target.canvasId)
+    if (!currentCanvas) return 'missing'
+    const resolvedScope = resolveCanvasAssetScope(currentCanvas)
+    if (!isSameAssetScope(resolvedScope, target.scope)) return 'changed'
+    return 'valid'
+  }, [canvases, explicitScope, formState, scopesQuery.isError, scopesQuery.isPending])
+
+  const formTargetScope = formState && formTargetStatus === 'valid' ? formState.target.scope : null
+  const formAssetsQuery = useStoryAssetsQuery(actions, formTargetScope)
+  const formReservedRefsQuery = useReservedAssetRefsQuery(actions, formTargetScope)
+  const formScopeDataState: 'ready' | 'loading' | 'error' = useMemo(() => {
+    if (formTargetScope === null) return 'loading'
+    if (formAssetsQuery.isError || (usesReservedRefs && formReservedRefsQuery.isError)) return 'error'
+    if (formAssetsQuery.isPending || (usesReservedRefs && formReservedRefsQuery.isPending)) return 'loading'
+    return 'ready'
+  }, [
+    formAssetsQuery.isError,
+    formAssetsQuery.isPending,
+    formReservedRefsQuery.isError,
+    formReservedRefsQuery.isPending,
+    formTargetScope,
+    usesReservedRefs,
+  ])
+
+  const retryFormScopeData = useCallback((): void => {
+    if (formTargetStatus === 'error') void scopesQuery.refetch()
+    if (formAssetsQuery.isError) void formAssetsQuery.refetch()
+    if (usesReservedRefs && formReservedRefsQuery.isError) void formReservedRefsQuery.refetch()
+  }, [formAssetsQuery, formReservedRefsQuery, formTargetStatus, scopesQuery, usesReservedRefs])
+
   const assets = assetsQuery.data ?? []
-  const reservedRefs = reservedRefsQuery.data ?? []
   const counts = useMemo(() => countAssetsByType(assets), [assets])
   const filteredAssets = useMemo(
     () => filterStoryAssets(assets, typeFilter, search),
     [assets, search, typeFilter],
   )
-  const takenRefKeys = useMemo(() => {
-    const keys = new Set<string>(reservedRefs)
-    for (const asset of assets) keys.add(asset.refKey)
+  const formAssets = formAssetsQuery.data ?? []
+  const formReservedRefs = formReservedRefsQuery.data ?? []
+  const formTakenRefKeys = useMemo(() => {
+    const keys = new Set<string>(formReservedRefs)
+    for (const asset of formAssets) keys.add(asset.refKey)
     return keys
-  }, [assets, reservedRefs])
+  }, [formAssets, formReservedRefs])
 
   const openCreate = (): void => {
-    if (!canCreate) return
+    if (activeScope === null || scopeDataState !== 'ready') return
     upsertMutation.reset()
-    setFormState({ open: true, asset: null })
+    setFormState({
+      open: true,
+      asset: null,
+      target: {
+        scope: activeScope,
+        canvasId: explicitScope === undefined ? (selectedCanvas?.id ?? null) : null,
+      },
+    })
   }
 
-  const openEdit = useCallback((asset: AssetView): void => {
+  const openEdit = useCallback((asset: AssetView, targetOverride?: LockedFormTarget): void => {
     upsertMutation.reset()
-    setFormState({ open: true, asset })
-  }, [upsertMutation])
+    setFormState({
+      open: true,
+      asset,
+      target: targetOverride ?? {
+        scope: asset.scope,
+        canvasId: explicitScope === undefined ? (selectedCanvas?.id ?? null) : null,
+      },
+    })
+  }, [explicitScope, selectedCanvas, upsertMutation])
+
+  const handleEditExisting = useCallback((existing: AssetView): void => {
+    openEdit(existing, formState?.target)
+  }, [formState?.target, openEdit])
 
   const openDelete = (asset: AssetView): void => {
     deleteMutation.reset()
@@ -125,10 +201,11 @@ function StoryAssetsBoardContent({
 
   const closeForm = useCallback((): void => { setFormState(null) }, [])
   const handleFormSubmit = useCallback((input: AssetInput): void => {
-    upsertMutation.mutate(input, {
+    if (!formState || formTargetStatus !== 'valid') return
+    upsertMutation.mutate({ scope: formState.target.scope, input }, {
       onSuccess: () => { setFormState(null) },
     })
-  }, [upsertMutation])
+  }, [formState, formTargetStatus, upsertMutation])
   const closeDelete = useCallback((): void => { setPendingDelete(null) }, [])
   const handleDeleteConfirm = useCallback((): void => {
     if (!pendingDelete) return
@@ -168,11 +245,13 @@ function StoryAssetsBoardContent({
                 aria-label={t('scopeLabel')}
                 className={css.scopeSelect}
                 onChange={event => { setSelectedCanvasId(event.currentTarget.value) }}
-                value={activeScope?.kind === 'canvas' ? activeScope.id : ''}
+                value={selectedCanvas?.id ?? ''}
               >
                 {canvases.map(canvas => (
                   <option key={canvas.id} value={canvas.id}>
-                    {t('scopeCanvas', { title: canvas.title })}
+                    {canvas.projectId
+                      ? t('scopeCanvasProject', { title: canvas.title })
+                      : t('scopeCanvas', { title: canvas.title })}
                   </option>
                 ))}
               </select>
@@ -368,16 +447,17 @@ function StoryAssetsBoardContent({
         <AssetFormModal
           asset={formState.asset}
           error={upsertMutation.error}
-          existingAssets={assets}
-          key={formState.asset?.id ?? 'create'}
+          existingAssets={formAssets}
+          key={formState.asset?.id ?? `create:${formState.target.scope.kind}:${formState.target.scope.id}`}
           onClose={closeForm}
-          onEditExisting={openEdit}
-          onRetryScopeData={retryScopeData}
+          onEditExisting={handleEditExisting}
+          onRetryScopeData={retryFormScopeData}
           onSubmit={handleFormSubmit}
-          scopeDataState={scopeDataState}
+          scopeDataState={formScopeDataState}
           submitting={upsertMutation.isPending}
           t={t}
-          takenRefKeys={takenRefKeys}
+          takenRefKeys={formTakenRefKeys}
+          targetStatus={formTargetStatus}
         />
       ) : null}
 

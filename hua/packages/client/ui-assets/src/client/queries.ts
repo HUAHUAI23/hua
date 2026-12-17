@@ -11,6 +11,28 @@ import type {
   StoryAssetsChange,
 } from '@hua/story-assets/types'
 
+/**
+ * Resolve the story-asset scope for a canvas: project canvases share their project scope,
+ * while standalone canvases use their own canvas scope.
+ * @param canvas - Canvas metadata returned by `canvas.list()`.
+ * @returns Project scope when `projectId` is present, otherwise canvas scope.
+ */
+export function resolveCanvasAssetScope(canvas: Pick<CanvasMeta, 'id' | 'projectId'>): AssetScope {
+  return canvas.projectId
+    ? { kind: 'project', id: canvas.projectId }
+    : { kind: 'canvas', id: canvas.id }
+}
+
+/**
+ * Compare two asset scopes for kind and id equality.
+ * @param a - First asset scope.
+ * @param b - Second asset scope.
+ * @returns `true` when both scopes target the same kind and id.
+ */
+export function isSameAssetScope(a: AssetScope, b: AssetScope): boolean {
+  return a.kind === b.kind && a.id === b.id
+}
+
 /** Query key factory for story assets and available canvas scopes. */
 export const storyAssetsKeys = {
   all: ['hua', 'story-assets'] as const,
@@ -123,19 +145,23 @@ export function useReservedAssetRefsQuery(actions: StoryAssetsActions, scope: As
   })
 }
 
+/** Variables for {@link useUpsertStoryAssetMutation}. */
+export interface UpsertStoryAssetVariables {
+  /** Explicit target scope locked when the form opened. */
+  readonly scope: AssetScope
+  /** Validated create/edit payload. */
+  readonly input: AssetInput
+}
+
 /**
- * Mutation hook for creating or editing a story asset.
+ * Mutation hook for creating or editing a story asset in an explicit target scope.
  * @param actions - Injected remote actions.
- * @param scope - Target scope for the write.
  * @returns TanStack Query mutation handle.
  */
-export function useUpsertStoryAssetMutation(actions: StoryAssetsActions, scope: AssetScope | null) {
+export function useUpsertStoryAssetMutation(actions: StoryAssetsActions) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (input: AssetInput) => {
-      if (!scope) throw new Error('No active scope')
-      return actions.upsertAsset(scope, input)
-    },
+    mutationFn: async ({ scope, input }: UpsertStoryAssetVariables) => actions.upsertAsset(scope, input),
     onSuccess: (saved) => {
       const change: StoryAssetsChange = { kind: 'upsert', scope: saved.scope, assetId: saved.id }
       invalidateStoryAssetsChange(queryClient, change)

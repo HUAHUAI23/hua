@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasMeta } from '@hua/canvas/types'
 import { openTestDatabase } from '@hua/db'
-import { newCanvasId } from '@hua/ids'
+import { newCanvasId, newProjectId } from '@hua/ids'
 import type { MediaStore } from '@hua/media-store'
 import * as storyAssetsPlugin from '@hua/story-assets'
 import { createFakeStoryAssets, type AssetFilter, type AssetId, type AssetInput, type AssetScope, type AssetView, type StoryAssetsChange } from '@hua/story-assets'
@@ -24,7 +24,9 @@ import {
   mapAssetErrorKey,
   normalizeAssetNameKey,
   previewAssetRefKey,
+  resolveCanvasAssetScope,
   StoryAssetsBoard,
+  storyAssetsKeys,
   zh,
   type StoryAssetsActions,
 } from '../src/client/index.ts'
@@ -576,6 +578,233 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
       expect(within(dialog).getByRole('alert').textContent).toContain(en.errorConflict)
     })
     expect(hostCtx.storyAssets.get(agentAlice.id).description).toBe('Agent note')
+  })
+
+  it('shares project scope across project canvases for list, reserved refs, and invalidation while isolating standalone canvases', async () => {
+    const t = createTranslator('en')
+    const hostCtx = await createRealHostStoryAssets()
+    const projectId = newProjectId()
+    const projectScope: AssetScope = { kind: 'project', id: projectId }
+    const canvasA1Id = newCanvasId()
+    const canvasA2Id = newCanvasId()
+    const standaloneId = newCanvasId()
+    const standaloneScope: AssetScope = { kind: 'canvas', id: standaloneId }
+
+    const canvasA1: CanvasMeta = { id: canvasA1Id, title: 'Episode 1', projectId, createdAt: 1, updatedAt: 3 }
+    const canvasA2: CanvasMeta = { id: canvasA2Id, title: 'Episode 2', projectId, createdAt: 2, updatedAt: 2 }
+    const standaloneCanvas: CanvasMeta = { id: standaloneId, title: 'Scratchpad', createdAt: 3, updatedAt: 1 }
+
+    expect(resolveCanvasAssetScope(canvasA1)).toEqual(projectScope)
+    expect(resolveCanvasAssetScope(canvasA2)).toEqual(projectScope)
+    expect(resolveCanvasAssetScope(standaloneCanvas)).toEqual(standaloneScope)
+
+    // Pre-populate project P with Alice and a soft-deleted tombstone OldHero, and standalone canvas with Solo.
+    hostCtx.storyAssets.upsert(projectScope, { type: 'character', name: 'Alice', description: 'Project lead' }, { author: 'person' })
+    const oldHero = hostCtx.storyAssets.upsert(projectScope, { type: 'character', name: 'OldHero', description: 'Retired' }, { author: 'person' })
+    hostCtx.storyAssets.delete(oldHero.id)
+    hostCtx.storyAssets.upsert(standaloneScope, { type: 'prop', name: 'Solo', description: 'Standalone prop' }, { author: 'person' })
+
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    const actions: StoryAssetsActions = {
+      listCanvases: vi.fn(async () => [canvasA1, canvasA2, standaloneCanvas]),
+      listAssets: vi.fn(async (s: AssetScope, filter?: AssetFilter) => hostCtx.storyAssetsRemote.list(s, filter)),
+      listReservedRefs: vi.fn(async (s: AssetScope) => hostCtx.storyAssetsRemote.reservedRefs(s)),
+      upsertAsset: vi.fn(async (s: AssetScope, input: AssetInput) => hostCtx.storyAssetsRemote.upsert(s, input)),
+      deleteAsset: vi.fn(async (id: AssetId) => { hostCtx.storyAssetsRemote.delete(id) }),
+    }
+
+    const view = render(<StoryAssetsBoard actions={actions} queryClient={queryClient} t={t} />)
+
+    // Canvas A1 is selected and shows project P's Alice, not standalone Solo.
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-char_alice')).toBeTruthy()
+    })
+    const scopeSelect = view.getByLabelText<HTMLSelectElement>(en.scopeLabel)
+    expect(scopeSelect.value).toBe(canvasA1Id)
+    expect(view.queryByTestId('hua-asset-card-prop_solo')).toBeNull()
+
+    // Creating Bob under canvas A1 writes into project P, leaving A1's standalone canvas scope empty.
+    fireEvent.click(view.getByRole('button', { name: en.newAsset }))
+    const createDialog = view.getByTestId('hua-assets-form-dialog')
+    fireEvent.change(within(createDialog).getByLabelText(en.fieldName), { target: { value: 'Bob' } })
+    fireEvent.click(within(createDialog).getByRole('button', { name: en.create }))
+    await waitFor(() => {
+      expect(view.queryByTestId('hua-assets-form-dialog')).toBeNull()
+      expect(view.getByTestId('hua-asset-card-char_bob')).toBeTruthy()
+    })
+    expect(hostCtx.storyAssets.list(projectScope).map(a => a.name)).toEqual(expect.arrayContaining(['Alice', 'Bob']))
+    expect(hostCtx.storyAssets.list({ kind: 'canvas', id: canvasA1Id })).toEqual([])
+
+    // Switching to sibling project canvas A2 shares Alice, Bob, and tombstone @char_oldhero.
+    fireEvent.change(scopeSelect, { target: { value: canvasA2Id } })
+    expect(scopeSelect.value).toBe(canvasA2Id)
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-char_alice')).toBeTruthy()
+      expect(view.getByTestId('hua-asset-card-char_bob')).toBeTruthy()
+    })
+    fireEvent.click(view.getByRole('button', { name: en.newAsset }))
+    const siblingDialog = view.getByTestId('hua-assets-form-dialog')
+    fireEvent.change(within(siblingDialog).getByLabelText(en.fieldName), { target: { value: 'OldHero' } })
+    expect(within(siblingDialog).getByTestId('hua-assets-ref-preview').textContent).toBe('@char_oldhero-2')
+    fireEvent.click(within(siblingDialog).getByRole('button', { name: en.cancel }))
+
+    // Project scope invalidation refreshes A2 (and switching back to A1 shows the same asset).
+    const carol = hostCtx.storyAssets.upsert(projectScope, { type: 'character', name: 'Carol', description: 'Added on Host' }, AGENT_ORIGIN)
+    await act(async () => {
+      invalidateStoryAssetsChange(queryClient, { kind: 'upsert', scope: projectScope, assetId: carol.id })
+    })
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-char_carol')).toBeTruthy()
+    })
+
+    // Switching to standalone canvas C isolates it from project P.
+    fireEvent.change(scopeSelect, { target: { value: standaloneId } })
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-prop_solo')).toBeTruthy()
+      expect(view.queryByTestId('hua-asset-card-char_alice')).toBeNull()
+    })
+    fireEvent.click(view.getByRole('button', { name: en.newAsset }))
+    const standaloneDialog = view.getByTestId('hua-assets-form-dialog')
+    fireEvent.change(within(standaloneDialog).getByLabelText(en.fieldName), { target: { value: 'Alice' } })
+    expect(within(standaloneDialog).getByTestId('hua-assets-ref-preview').textContent).toBe('@char_alice')
+    fireEvent.click(within(standaloneDialog).getByRole('button', { name: en.create }))
+    await waitFor(() => {
+      expect(view.queryByTestId('hua-assets-form-dialog')).toBeNull()
+      expect(view.getByTestId('hua-asset-card-char_alice')).toBeTruthy()
+    })
+    expect(hostCtx.storyAssets.list(standaloneScope).map(a => a.name)).toEqual(expect.arrayContaining(['Solo', 'Alice']))
+    expect(hostCtx.storyAssets.list(projectScope)).toHaveLength(3)
+  })
+
+  it('locks the open create modal target across canvas-list reordering on connection reset', async () => {
+    const t = createTranslator('en')
+    const hostCtx = await createRealHostStoryAssets()
+    const canvasAId = newCanvasId()
+    const canvasBId = newCanvasId()
+    const scopeA: AssetScope = { kind: 'canvas', id: canvasAId }
+    const scopeB: AssetScope = { kind: 'canvas', id: canvasBId }
+    const canvasA: CanvasMeta = { id: canvasAId, title: 'Canvas A', createdAt: 1, updatedAt: 2 }
+    const canvasB: CanvasMeta = { id: canvasBId, title: 'Canvas B', createdAt: 2, updatedAt: 1 }
+
+    // Seed A with Alice + tombstone Ghost, and B with an existing Bob.
+    hostCtx.storyAssets.upsert(scopeA, { type: 'character', name: 'Alice', description: 'In A' }, { author: 'person' })
+    const ghost = hostCtx.storyAssets.upsert(scopeA, { type: 'character', name: 'Ghost', description: 'Removed' }, { author: 'person' })
+    hostCtx.storyAssets.delete(ghost.id)
+    hostCtx.storyAssets.upsert(scopeB, { type: 'character', name: 'Bob', description: 'Existing in B' }, { author: 'person' })
+
+    let currentCanvases: readonly CanvasMeta[] = [canvasA, canvasB]
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    const actions: StoryAssetsActions = {
+      listCanvases: vi.fn(async () => currentCanvases),
+      listAssets: vi.fn(async (s: AssetScope, filter?: AssetFilter) => hostCtx.storyAssetsRemote.list(s, filter)),
+      listReservedRefs: vi.fn(async (s: AssetScope) => hostCtx.storyAssetsRemote.reservedRefs(s)),
+      upsertAsset: vi.fn(async (s: AssetScope, input: AssetInput) => hostCtx.storyAssetsRemote.upsert(s, input)),
+      deleteAsset: vi.fn(async (id: AssetId) => { hostCtx.storyAssetsRemote.delete(id) }),
+    }
+
+    const view = render(<StoryAssetsBoard actions={actions} queryClient={queryClient} t={t} />)
+    await waitFor(() => {
+      expect(view.getByTestId('hua-asset-card-char_alice')).toBeTruthy()
+    })
+
+    // Open create modal while default first canvas is A and type Bob.
+    fireEvent.click(view.getByRole('button', { name: en.newAsset }))
+    const dialog = view.getByTestId('hua-assets-form-dialog')
+    const nameInput = within(dialog).getByLabelText(en.fieldName)
+    fireEvent.change(nameInput, { target: { value: 'Bob' } })
+    expect(within(dialog).getByTestId('hua-assets-ref-preview').textContent).toBe('@char_bob')
+
+    // Reorder canvas list to [B, A] and invalidate via the connection/reset path.
+    currentCanvases = [canvasB, canvasA]
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all })
+    })
+    await waitFor(() => {
+      expect(view.getByLabelText<HTMLSelectElement>(en.scopeLabel).value).toBe(canvasBId)
+    })
+
+    // Validation and @ref preview in the open modal still use locked scope A, not B.
+    fireEvent.change(nameInput, { target: { value: 'Ghost' } })
+    expect(within(dialog).getByTestId('hua-assets-ref-preview').textContent).toBe('@char_ghost-2')
+    fireEvent.change(nameInput, { target: { value: 'Alice' } })
+    expect(within(dialog).getByTestId('hua-assets-duplicate-conflict').textContent).toContain('@char_alice')
+
+    // Submit Bob: must write to A, leaving B unchanged.
+    fireEvent.change(nameInput, { target: { value: 'Bob' } })
+    expect(within(dialog).queryByTestId('hua-assets-duplicate-conflict')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: en.create }))
+
+    await waitFor(() => {
+      expect(view.queryByTestId('hua-assets-form-dialog')).toBeNull()
+    })
+    expect(hostCtx.storyAssets.list(scopeA).map(a => a.name)).toEqual(expect.arrayContaining(['Alice', 'Bob']))
+    expect(hostCtx.storyAssets.list(scopeB).map(a => a.name)).toEqual(['Bob'])
+  })
+
+  it('stops submission and prompts to reselect when the locked target canvas disappears or changes project membership', async () => {
+    const t = createTranslator('en')
+    const hostCtx = await createRealHostStoryAssets()
+    const canvasAId = newCanvasId()
+    const canvasBId = newCanvasId()
+    const projectId = newProjectId()
+    const canvasA: CanvasMeta = { id: canvasAId, title: 'Canvas A', createdAt: 1, updatedAt: 2 }
+    const canvasB: CanvasMeta = { id: canvasBId, title: 'Canvas B', createdAt: 2, updatedAt: 1 }
+
+    let currentCanvases: readonly CanvasMeta[] = [canvasA, canvasB]
+    const upsertSpy = vi.fn(async (s: AssetScope, input: AssetInput) => hostCtx.storyAssetsRemote.upsert(s, input))
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    const actions: StoryAssetsActions = {
+      listCanvases: vi.fn(async () => currentCanvases),
+      listAssets: vi.fn(async (s: AssetScope, filter?: AssetFilter) => hostCtx.storyAssetsRemote.list(s, filter)),
+      listReservedRefs: vi.fn(async (s: AssetScope) => hostCtx.storyAssetsRemote.reservedRefs(s)),
+      upsertAsset: upsertSpy,
+      deleteAsset: vi.fn(async (id: AssetId) => { hostCtx.storyAssetsRemote.delete(id) }),
+    }
+
+    const view = render(<StoryAssetsBoard actions={actions} queryClient={queryClient} t={t} />)
+    await waitFor(() => {
+      expect(view.getAllByRole('button', { name: en.newAsset })[0]!.hasAttribute('disabled')).toBe(false)
+    })
+
+    // Case 1: Target canvas A changes membership into project P while modal is open.
+    fireEvent.click(view.getAllByRole('button', { name: en.newAsset })[0]!)
+    const changedDialog = view.getByTestId('hua-assets-form-dialog')
+    fireEvent.change(within(changedDialog).getByLabelText(en.fieldName), { target: { value: 'Bob' } })
+
+    currentCanvases = [{ ...canvasA, projectId }, canvasB]
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all })
+    })
+    await waitFor(() => {
+      expect(within(changedDialog).getByTestId('hua-assets-form-target-invalid').textContent).toContain(en.targetScopeChanged)
+    })
+    expect(within(changedDialog).getByRole('button', { name: en.create }).hasAttribute('disabled')).toBe(true)
+    expect(within(changedDialog).getByTestId('hua-assets-ref-preview').textContent).not.toContain('@char_bob')
+
+    // Dismiss via Reselect scope button.
+    fireEvent.click(within(changedDialog).getByRole('button', { name: en.reselectScope }))
+    expect(view.queryByTestId('hua-assets-form-dialog')).toBeNull()
+
+    // Case 2: Re-open on canvas A (now in project P), then canvas A disappears from list.
+    await waitFor(() => {
+      expect(view.getAllByRole('button', { name: en.newAsset })[0]!.hasAttribute('disabled')).toBe(false)
+    })
+    fireEvent.click(view.getAllByRole('button', { name: en.newAsset })[0]!)
+    const missingDialog = view.getByTestId('hua-assets-form-dialog')
+    fireEvent.change(within(missingDialog).getByLabelText(en.fieldName), { target: { value: 'Bob' } })
+
+    currentCanvases = [canvasB]
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all })
+    })
+    await waitFor(() => {
+      expect(within(missingDialog).getByTestId('hua-assets-form-target-invalid').textContent).toContain(en.targetScopeMissing)
+    })
+    expect(within(missingDialog).getByRole('button', { name: en.create }).hasAttribute('disabled')).toBe(true)
+    expect(upsertSpy).not.toHaveBeenCalled()
   })
 })
 

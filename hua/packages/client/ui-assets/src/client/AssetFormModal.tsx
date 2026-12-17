@@ -13,17 +13,22 @@ import css from './assets.module.css'
 
 type Translate = PropsLocale<'huaAssets'>['t']
 
+/** Validity of the target scope locked when the form modal opened. */
+export type FormTargetStatus = 'valid' | 'missing' | 'changed' | 'error'
+
 /** Props for {@link AssetFormModal}. */
 export interface AssetFormModalProps {
   /** Existing asset when editing, or `null` when creating a new asset. */
   readonly asset: AssetView | null
-  /** Live assets in the active scope used to block silent duplicate-name overwrites. */
+  /** Live assets in the locked target scope used to block silent duplicate-name overwrites. */
   readonly existingAssets: readonly AssetView[]
-  /** Existing `refKey` values (including soft-deleted tombstones) in the active scope for accurate collision previews. */
+  /** Existing `refKey` values (including soft-deleted tombstones) in the locked target scope for accurate collision previews. */
   readonly takenRefKeys: ReadonlySet<string>
-  /** Query readiness of the active scope's assets and reserved ref keys for create mode. */
+  /** Query readiness of the locked target scope's assets and reserved ref keys for create mode. */
   readonly scopeDataState?: 'ready' | 'loading' | 'error'
-  /** Retry callback when scope data failed to load while the create modal is open. */
+  /** Validity of the locked target scope after background canvas-list refreshes. */
+  readonly targetStatus?: FormTargetStatus
+  /** Retry callback when scope data failed to load while the modal is open. */
   readonly onRetryScopeData?: () => void
   /** Whether the save mutation is currently in flight. */
   readonly submitting: boolean
@@ -49,6 +54,7 @@ export function AssetFormModal({
   existingAssets,
   takenRefKeys,
   scopeDataState = 'ready',
+  targetStatus = 'valid',
   onRetryScopeData,
   submitting,
   error,
@@ -76,22 +82,24 @@ export function AssetFormModal({
     return () => { window.removeEventListener('keydown', onKeyDown) }
   }, [onClose, submitting])
 
+  const targetBlocked = targetStatus !== 'valid'
   const effectiveScopeState = isEdit ? 'ready' : scopeDataState
   const createBlockedByScope = !isEdit && effectiveScopeState !== 'ready'
+  const blocked = targetBlocked || createBlockedByScope
 
   const duplicateAsset = useMemo(
-    () => (createBlockedByScope ? undefined : findDuplicateStoryAsset(existingAssets, type, name, asset?.id)),
-    [asset?.id, createBlockedByScope, existingAssets, name, type],
+    () => (blocked ? undefined : findDuplicateStoryAsset(existingAssets, type, name, asset?.id)),
+    [asset?.id, blocked, existingAssets, name, type],
   )
 
   const previewRef = useMemo(() => {
     if (isEdit) return asset.refKey
-    if (createBlockedByScope || duplicateAsset) return null
+    if (blocked || duplicateAsset) return null
     return previewAssetRefKey(type, name, takenRefKeys)
-  }, [asset, createBlockedByScope, duplicateAsset, isEdit, name, takenRefKeys, type])
+  }, [asset, blocked, duplicateAsset, isEdit, name, takenRefKeys, type])
 
   const trimmedName = name.trim()
-  const canSubmit = trimmedName.length > 0 && !createBlockedByScope && duplicateAsset === undefined && !submitting
+  const canSubmit = trimmedName.length > 0 && !blocked && duplicateAsset === undefined && !submitting
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
@@ -137,7 +145,35 @@ export function AssetFormModal({
         </div>
 
         <form className={css.form} onSubmit={handleSubmit}>
-          {effectiveScopeState === 'error' ? (
+          {targetStatus === 'missing' || targetStatus === 'changed' ? (
+            <div className={css.conflictBox} data-testid="hua-assets-form-target-invalid" role="alert">
+              <p className={css.conflictText}>
+                {t(targetStatus === 'missing' ? 'targetScopeMissing' : 'targetScopeChanged')}
+              </p>
+              <button
+                className={css.secondaryButton}
+                disabled={submitting}
+                onClick={onClose}
+                type="button"
+              >
+                {t('reselectScope')}
+              </button>
+            </div>
+          ) : targetStatus === 'error' ? (
+            <div className={css.conflictBox} data-testid="hua-assets-form-scope-error" role="alert">
+              <p className={css.conflictText}>{t('scopeError')}</p>
+              {onRetryScopeData ? (
+                <button
+                  className={css.secondaryButton}
+                  disabled={submitting}
+                  onClick={onRetryScopeData}
+                  type="button"
+                >
+                  {t('retry')}
+                </button>
+              ) : null}
+            </div>
+          ) : effectiveScopeState === 'error' ? (
             <div className={css.conflictBox} data-testid="hua-assets-form-scope-error" role="alert">
               <p className={css.conflictText}>{t('scopeDataError')}</p>
               {onRetryScopeData ? (
@@ -225,11 +261,17 @@ export function AssetFormModal({
               ) : (
                 <span className={css.refPreviewPlaceholder}>
                   {t(
-                    effectiveScopeState === 'loading'
-                      ? 'scopeDataLoading'
-                      : effectiveScopeState === 'error'
-                        ? 'scopeDataError'
-                        : 'fieldRefPlaceholder',
+                    targetStatus === 'missing'
+                      ? 'targetScopeMissing'
+                      : targetStatus === 'changed'
+                        ? 'targetScopeChanged'
+                        : targetStatus === 'error'
+                          ? 'scopeError'
+                          : effectiveScopeState === 'loading'
+                            ? 'scopeDataLoading'
+                            : effectiveScopeState === 'error'
+                              ? 'scopeDataError'
+                              : 'fieldRefPlaceholder',
                   )}
                 </span>
               )}

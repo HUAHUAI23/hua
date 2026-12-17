@@ -17,12 +17,14 @@ import {
 } from './queries.ts'
 import { StoryAssetsBoard } from './StoryAssetsBoard.tsx'
 
-export { AssetFormModal, type AssetFormModalProps } from './AssetFormModal.tsx'
+export { AssetFormModal, type AssetFormModalProps, type FormTargetStatus } from './AssetFormModal.tsx'
 export { DeleteAssetDialog, type DeleteAssetDialogProps } from './DeleteAssetDialog.tsx'
 export { en, zh, type AssetsLocaleKey } from './locales.ts'
 export {
   createStoryAssetsQueryClient,
   invalidateStoryAssetsChange,
+  isSameAssetScope,
+  resolveCanvasAssetScope,
   storyAssetsKeys,
   useCanvasScopesQuery,
   useDeleteStoryAssetMutation,
@@ -30,6 +32,7 @@ export {
   useStoryAssetsQuery,
   useUpsertStoryAssetMutation,
   type StoryAssetsActions,
+  type UpsertStoryAssetVariables,
 } from './queries.ts'
 export {
   ASSET_TYPES,
