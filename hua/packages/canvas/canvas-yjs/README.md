@@ -25,3 +25,5 @@ Host 配置 `maxFrameBytes` 默认 1 MiB，限制单个未压缩的画布下行 
 Host 配置 `ackTimeoutMs` 默认 30 秒。每发送一笔更新后单独等待确认。超时会正常结束订阅，客户端以镜像状态向量重取差量。空闲画布不计时。
 
 卡片定位前调用只读 Remote 方法 `hasNode` 检查目标。画布或节点不存在时返回 `false`。
+
+`canvas.edit` 的 `add_image` 接收标题、可选模型和画布坐标，返回提交序号与 Host 分配的节点 ID。写入归属当前连接的用户撤销栈。

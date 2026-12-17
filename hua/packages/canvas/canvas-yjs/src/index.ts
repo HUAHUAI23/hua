@@ -15,7 +15,7 @@ import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, NodeIdSchema, ProjectIdSchema,
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
@@ -207,11 +207,20 @@ export class CanvasRemoteController extends TypertRemoteService {
 
   /** Apply a person gesture under the connection's identity. */
   @Remote('edit')
-  edit(target: CanvasTarget, edit: CanvasEdit): number {
+  edit(target: CanvasTarget, edit: CanvasEdit): number | { seq: number; nodeId: string } {
     const id = target.canvasId
     const peer = this.ctx.invocation?.peer
     if (!peer) throw invalidOperation('Canvas edit requires a connection')
     const origin = { author: 'person', clientId: peer.id } as const
+    if (edit.op === 'add_image') {
+      const result = this.ctx.canvas.apply(id, [{
+        op: 'add_node', tempId: 'image',
+        node: { nodeType: 'image_generation', title: edit.title,
+          ...(edit.model !== undefined && { model: ModelKeySchema.parse(edit.model) }) },
+        frame: { position: { x: edit.x, y: edit.y } },
+      }], origin)
+      return { seq: result.seq, nodeId: NodeIdSchema.parse(result.created.image) }
+    }
     if (edit.op === 'add') {
       return this.ctx.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }], origin).seq
     }
