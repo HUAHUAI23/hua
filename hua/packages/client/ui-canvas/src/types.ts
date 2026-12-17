@@ -1,4 +1,4 @@
-import type { GenTaskStatus, ModelKey } from '@hua/contracts'
+import type { GenTaskStatus, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 
 /** Primitive value accepted by dynamic ModelSpec parameter fields. */
@@ -84,12 +84,20 @@ export interface CanvasFlowRunHandle {
   readonly createdAt?: number
 }
 
-/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }) and ctx.flows.cancel(runId). */
+/** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), cancel(runId), and selectOutput. */
 export interface CanvasFlowActions {
   run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runGroup?(target: { readonly groupId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   cancel(runId: string): Promise<void> | void
   confirmUnknown?(target: { readonly nodeId: NodeId; readonly runId?: string }): void
+  selectOutput?(target: { readonly nodeId: NodeId; readonly selected: SelectedOutput | null }): Promise<void> | void
+}
+
+/** Request payload for selecting or clearing a node's effective output version via Host ctx.flows.selectOutput. */
+export interface SelectCanvasOutputRequest {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly selected: SelectedOutput | null
 }
 
 /** Group kind supported by canvas container nodes. */

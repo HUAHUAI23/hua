@@ -2416,6 +2416,9 @@ importers:
       '@hua/ui-media':
         specifier: workspace:~
         version: link:../ui-media
+      '@tanstack/react-virtual':
+        specifier: 3.14.10
+        version: 3.14.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1

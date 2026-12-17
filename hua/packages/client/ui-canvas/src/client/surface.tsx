@@ -5,7 +5,7 @@ import { ReactFlow, applyNodeChanges, getNodesBounds, getViewportForBounds, type
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasEdit } from '@hua/canvas-yjs/types'
-import type { CanvasNode, ModelKey } from '@hua/contracts'
+import type { CanvasNode, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import type {
@@ -65,6 +65,7 @@ export interface CanvasGenerationBridge {
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId): Promise<CanvasFlowRunHandle>
   cancelRun(runId: string): Promise<void>
+  selectOutput?(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null): Promise<void>
   nodeRunStates?(canvasId: CanvasId): Promise<readonly CanvasNodeRunStateUpdate[]>
   followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
 }
@@ -591,6 +592,12 @@ export function Surface({
         },
       } : {}),
       cancel: runId => generation.cancelRun(runId),
+      ...(generation.selectOutput ? {
+        selectOutput: ({ nodeId, selected }) => {
+          if (!generation.selectOutput) throw new Error('HUA_FLOW_UNAVAILABLE')
+          return generation.selectOutput(canvasId, nodeId, selected)
+        },
+      } : {}),
     } : undefined),
     [canvasId, generation, getRunnableGroupMemberIds, mirror, pendingEdits, runtimeStore],
   )
@@ -1061,6 +1068,7 @@ export function Surface({
         validateParams={bridgeValidateParams}
         flows={effectiveFlows}
         onChangeNode={resolvedOnChangeNode ? handleInspectorNodeChange : undefined}
+        {...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {})}
       />
     </div>}
     <div className={css.controls}>

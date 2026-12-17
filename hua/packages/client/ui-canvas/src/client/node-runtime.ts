@@ -427,6 +427,13 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
           flows.confirmUnknown?.(target)
           notify(target.nodeId)
         },
+
+        ...(flows.selectOutput ? {
+          selectOutput(target) {
+            if (!flows.selectOutput) throw new Error('HUA_FLOW_UNAVAILABLE')
+            return flows.selectOutput(target)
+          },
+        } : {}),
       }
     },
   }
