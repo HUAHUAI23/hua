@@ -57,6 +57,8 @@ export interface VariantInput {
 /** Omitted optional fields are retained. Null clears the corresponding value. */
 export interface AssetInput {
   readonly id?: AssetId
+  /** When true, fail with `HUA_ASSET_CONFLICT` instead of updating a same-type, same-name asset. */
+  readonly createOnly?: boolean
   readonly type: AssetType
   readonly name: string
   readonly description?: string | null
@@ -167,6 +169,11 @@ export interface StoryAssets {
    * @returns Matching live asset summaries.
    */
   list(scope: AssetScope, filter?: AssetFilter): readonly AssetView[]
+  /**
+   * @param scope - project or standalone canvas.
+   * @returns Every reserved reference key in this scope, including soft-deleted tombstones.
+   */
+  reservedRefs(scope: AssetScope): readonly string[]
   /**
    * @param id - globally unique asset ID.
    * @returns The full asset snapshot.

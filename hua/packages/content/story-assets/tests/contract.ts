@@ -230,4 +230,39 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
     expect(assets.get(a.id)).toEqual(before)
     expect(assets.list(canvas)).toHaveLength(2)
   })
+
+  it('retains soft-deleted reference keys in reservedRefs for collision-free previews', async () => {
+    const { assets, canvas, project } = await setup()
+    expect(assets.reservedRefs(canvas)).toEqual([])
+    const alice = assets.upsert(canvas, { type: 'character', name: 'Alice' }, origin)
+    expect(assets.reservedRefs(canvas)).toContain(alice.refKey)
+    expect(assets.reservedRefs(project)).toEqual([])
+    assets.delete(alice.id)
+    expect(assets.list(canvas)).toEqual([])
+    expect(assets.reservedRefs(canvas)).toContain(alice.refKey)
+    const recreated = assets.upsert(canvas, { type: 'character', name: 'Alice' }, origin)
+    expect(recreated.refKey).toBe('char_alice-2')
+    expect(assets.reservedRefs(canvas)).toEqual(expect.arrayContaining(['char_alice', 'char_alice-2']))
+  })
+
+  it('rejects duplicate names when createOnly is true while preserving default by-name upsert', async () => {
+    const { assets, canvas } = await setup()
+    const alice = assets.upsert(canvas, { type: 'character', name: 'Alice', description: 'Original' }, origin)
+
+    expect(() => assets.upsert(canvas, {
+      type: 'character', name: 'alice', description: null, createOnly: true,
+    }, origin)).toThrow(expect.objectContaining({ code: 'HUA_ASSET_CONFLICT' }))
+    expect(() => assets.upsert(canvas, {
+      type: 'character', name: ' Ａｌｉｃｅ ', description: null, createOnly: true,
+    }, origin)).toThrow(expect.objectContaining({ code: 'HUA_ASSET_CONFLICT' }))
+    expect(() => assets.upsert(canvas, {
+      id: alice.id, type: 'character', name: 'Alice', createOnly: true,
+    }, origin)).toThrow(expect.objectContaining({ code: 'HUA_ASSET_INVALID_INPUT' }))
+    expect(assets.get(alice.id).description).toBe('Original')
+
+    // Default upsert without createOnly still updates by normalized name.
+    const updated = assets.upsert(canvas, { type: 'character', name: 'alice', description: 'Updated' }, origin)
+    expect(updated.id).toBe(alice.id)
+    expect(updated.description).toBe('Updated')
+  })
 }

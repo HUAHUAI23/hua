@@ -7,3 +7,5 @@ Hua 侧栏的画布入口打开首页。打开未绑定画布时，草稿只保�
 布局收到 `hua/canvas/navigate` 后打开画布面板，向 `hua.canvas.surface` 传递已验证的画布与节点 ID。面板未挂载时保留最近一次请求。
 
 布局通过 `hua/canvas/locate-conversation`（bail 事件）响应画布角标的来源定位请求：必要时展开对话区、分页加载历史消息并逐层展开折叠容器，将来源消息滚动到可视区并短暂高亮。
+
+布局通过 `hua/canvas/reference-nodes`（bail 事件）响应画布节点的「@ 给 Agent」引用插入请求：侧栏收起时自动展开；未绑定主会话的画布先在首条草稿输入框中保留原文并追加节点引用、聚焦输入框，待首次发送时再创建主会话；已绑定主会话的画布通过 `conversation.input.for(binding.ctx).addReferences(...)` 插入引用并聚焦。
