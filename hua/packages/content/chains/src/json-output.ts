@@ -46,6 +46,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function resolveJsonPointer(pointer: string, root: JsonSchemaObject): JsonSchemaObject | undefined {
+  if (!pointer.startsWith('#/')) return undefined
+  let current: unknown = root
+  for (const rawPart of pointer.slice(2).split('/')) {
+    if (!isRecord(current)) return undefined
+    const part = rawPart.replace(/~1/g, '/').replace(/~0/g, '~')
+    if (!Object.hasOwn(current, part)) return undefined
+    current = current[part]
+  }
+  return isRecord(current) ? current : undefined
+}
+
+function resolveSchemaRef(schema: JsonSchemaObject, root: JsonSchemaObject): JsonSchemaObject | undefined {
+  let current = schema
+  const seen = new Set<string>()
+  while (typeof current.$ref === 'string') {
+    if (seen.has(current.$ref)) return undefined
+    seen.add(current.$ref)
+    const target = resolveJsonPointer(current.$ref, root)
+    if (!target) return undefined
+    current = target
+  }
+  return current
+}
+
 function unionBranches(schema: JsonSchemaObject): readonly JsonSchemaObject[] | undefined {
   const raw = Array.isArray(schema.oneOf) ? schema.oneOf : Array.isArray(schema.anyOf) ? schema.anyOf : undefined
   if (!raw?.length) return undefined
@@ -53,16 +78,22 @@ function unionBranches(schema: JsonSchemaObject): readonly JsonSchemaObject[] | 
   return branches.length ? branches : undefined
 }
 
-function rejectsNull(schema: unknown): boolean {
+function rejectsNull(schema: unknown, root: JsonSchemaObject, seen = new Set<JsonSchemaObject>()): boolean {
   if (schema === false) return true
   if (!isRecord(schema) || schema.nullable === true) return false
+  if (seen.has(schema)) return false
+  seen.add(schema)
+  if (typeof schema.$ref === 'string') {
+    const target = resolveJsonPointer(schema.$ref, root)
+    return target ? rejectsNull(target, root, seen) : false
+  }
   if ('const' in schema && schema.const !== null) return true
   if (Array.isArray(schema.enum) && !schema.enum.includes(null)) return true
   if (typeof schema.type === 'string' && schema.type !== 'null') return true
   if (Array.isArray(schema.type) && schema.type.length > 0 && !schema.type.includes('null')) return true
-  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0 && schema.oneOf.every(rejectsNull)) return true
-  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0 && schema.anyOf.every(rejectsNull)) return true
-  if (Array.isArray(schema.allOf) && schema.allOf.some(rejectsNull)) return true
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0 && schema.oneOf.every(item => rejectsNull(item, root, new Set(seen)))) return true
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0 && schema.anyOf.every(item => rejectsNull(item, root, new Set(seen)))) return true
+  if (Array.isArray(schema.allOf) && schema.allOf.some(item => rejectsNull(item, root, new Set(seen)))) return true
   if (isRecord(schema.not) && (schema.not.type === 'null' || ('const' in schema.not && schema.not.const === null))) {
     return true
   }
@@ -73,33 +104,149 @@ function isObjectBranch(branch: JsonSchemaObject): boolean {
   return isRecord(branch.properties) || branch.type === 'object'
 }
 
+function isArrayBranch(branch: JsonSchemaObject): boolean {
+  return branch.type === 'array' || isRecord(branch.items) || Array.isArray(branch.prefixItems)
+}
+
 function requiredKeys(schema: JsonSchemaObject): readonly string[] {
   return Array.isArray(schema.required) ? schema.required.filter((item): item is string => typeof item === 'string') : []
 }
 
-function branchFor(value: unknown, branches: readonly JsonSchemaObject[]): JsonSchemaObject | undefined {
+function jsonTypeOf(value: unknown): string {
+  if (value === null) return 'null'
+  if (Array.isArray(value)) return 'array'
+  return typeof value
+}
+
+function matchesJsonType(value: unknown, expected: string): boolean {
+  if (expected === 'integer') return typeof value === 'number' && Number.isInteger(value)
+  return jsonTypeOf(value) === expected
+}
+
+function acceptsType(
+  schema: unknown,
+  target: 'object' | 'array',
+  root: JsonSchemaObject,
+  seen = new Set<JsonSchemaObject>(),
+): boolean {
+  if (schema === false) return false
+  if (!isRecord(schema)) return true
+  if (seen.has(schema)) return true
+  seen.add(schema)
+  if (typeof schema.$ref === 'string') {
+    const resolved = resolveJsonPointer(schema.$ref, root)
+    return resolved ? acceptsType(resolved, target, root, seen) : true
+  }
+  if ('const' in schema) return target === 'array' ? Array.isArray(schema.const) : isRecord(schema.const)
+  if (Array.isArray(schema.enum)) {
+    return schema.enum.some(item => target === 'array' ? Array.isArray(item) : isRecord(item))
+  }
+  if (typeof schema.type === 'string') return schema.type === target
+  if (Array.isArray(schema.type) && schema.type.length > 0) return schema.type.includes(target)
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    return schema.oneOf.some(branch => acceptsType(branch, target, root, new Set(seen)))
+  }
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    return schema.anyOf.some(branch => acceptsType(branch, target, root, new Set(seen)))
+  }
+  if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
+    return schema.allOf.every(branch => acceptsType(branch, target, root, new Set(seen)))
+  }
+  return true
+}
+
+function valueFitsSchema(
+  value: unknown,
+  schema: unknown,
+  root: JsonSchemaObject,
+  seen = new Set<JsonSchemaObject>(),
+): boolean {
+  if (schema === false) return false
+  if (!isRecord(schema)) return true
+  if (seen.has(schema)) return true
+  seen.add(schema)
+  if (typeof schema.$ref === 'string') {
+    const resolved = resolveJsonPointer(schema.$ref, root)
+    return resolved ? valueFitsSchema(value, resolved, root, seen) : true
+  }
+  if (value === null) return !rejectsNull(schema, root, new Set(seen))
+  if ('const' in schema && value !== schema.const) return false
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false
+  if (typeof schema.type === 'string' && !matchesJsonType(value, schema.type)) return false
+  if (
+    Array.isArray(schema.type)
+    && schema.type.length > 0
+    && !schema.type.some(item => typeof item === 'string' && matchesJsonType(value, item))
+  ) {
+    return false
+  }
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    return schema.oneOf.some(branch => valueFitsSchema(value, branch, root, new Set(seen)))
+  }
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    return schema.anyOf.some(branch => valueFitsSchema(value, branch, root, new Set(seen)))
+  }
+  if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
+    return schema.allOf.every(branch => valueFitsSchema(value, branch, root, new Set(seen)))
+  }
+  return true
+}
+
+function canBranchFitObject(
+  value: Record<string, unknown>,
+  branch: JsonSchemaObject,
+  root: JsonSchemaObject,
+  seen = new Set<JsonSchemaObject>(),
+): boolean {
+  const resolved = resolveSchemaRef(branch, root)
+  if (!resolved || seen.has(resolved)) return true
+  if (!acceptsType(resolved, 'object', root)) return false
+  const nextSeen = new Set(seen)
+  nextSeen.add(resolved)
+  const nested = unionBranches(resolved)
+  if (nested) return nested.some(item => canBranchFitObject(value, item, root, nextSeen))
+  if (!isObjectBranch(resolved)) return true
+  const properties = isRecord(resolved.properties) ? resolved.properties : {}
+  const required = requiredKeys(resolved)
+  const closed = resolved.additionalProperties === false
+  const entries = Object.entries(value)
+  if (closed && entries.some(([key]) => !Object.hasOwn(properties, key))) return false
+  for (const [key, item] of entries) {
+    if (item === null) continue
+    const keySchema = Object.hasOwn(properties, key) ? properties[key] : resolved.additionalProperties
+    if (keySchema !== undefined && !valueFitsSchema(item, keySchema, root)) return false
+  }
+  // 区分键缺失与“必填但允许为 null”：仅在必填键缺失或必填字段明确拒绝 null 时排除该分支。
+  for (const key of required) {
+    if (!Object.hasOwn(value, key)) return false
+    if (value[key] === null) {
+      const keySchema = Object.hasOwn(properties, key)
+        ? properties[key]
+        : (closed ? false : resolved.additionalProperties)
+      if (rejectsNull(keySchema, root)) return false
+    }
+  }
+  return true
+}
+
+function branchFor(
+  value: unknown,
+  branches: readonly JsonSchemaObject[],
+  root: JsonSchemaObject,
+): JsonSchemaObject | undefined {
   if (Array.isArray(value)) {
-    const arrays = branches.filter(branch => branch.type === 'array')
-    return arrays.length === 1 ? arrays[0] : undefined
+    const arrays = branches.filter(branch => acceptsType(branch, 'array', root))
+    if (arrays.length !== 1) return undefined
+    const target = arrays[0]
+    const resolved = target ? resolveSchemaRef(target, root) : undefined
+    return resolved && (isArrayBranch(resolved) || unionBranches(resolved)) ? resolved : undefined
   }
   if (!isRecord(value)) return undefined
-  const objects = branches.filter(isObjectBranch)
-  if (objects.length === 1) return objects[0]
-  // 分支存在 const 判别字段且全部命中时直接确定目标分支。
-  const discriminated = objects.filter(branch => {
-    const properties = isRecord(branch.properties) ? branch.properties : {}
-    const consts = Object.entries(properties).filter(([, property]) => isRecord(property) && 'const' in property)
-    return consts.length > 0 && consts.every(([key, property]) => isRecord(property) && value[key] === property.const)
-  })
-  if (discriminated.length === 1) return discriminated[0]
-  const candidates = discriminated.length ? discriminated : objects
-  const fitting = candidates.filter(branch => {
-    const properties = isRecord(branch.properties) ? branch.properties : {}
-    const keys = Object.keys(value).filter(key => value[key] !== null)
-    return (branch.additionalProperties !== false || keys.every(key => key in properties))
-      && requiredKeys(branch).every(key => value[key] !== undefined && value[key] !== null)
-  })
-  return fitting.length === 1 ? fitting[0] : undefined
+  const fitting = branches.filter(branch => canBranchFitObject(value, branch, root))
+  if (fitting.length !== 1) return undefined
+  const target = fitting[0]
+  const resolved = target ? resolveSchemaRef(target, root) : undefined
+  return resolved && (isObjectBranch(resolved) || unionBranches(resolved)) ? resolved : undefined
 }
 
 /**
@@ -112,6 +259,49 @@ export function unwrapJsonFence(raw: string): string {
   return SINGLE_JSON_FENCE.exec(text)?.[1] ?? text
 }
 
+function restoreOptionalJsonFieldsAt(
+  value: unknown,
+  shape: unknown,
+  root: JsonSchemaObject,
+  seen = new Set<JsonSchemaObject>(),
+): unknown {
+  if (!isRecord(shape) || value === null || typeof value !== 'object') return value
+  const resolved = resolveSchemaRef(shape, root)
+  if (!resolved || seen.has(resolved)) return value
+  const nextSeen = new Set(seen)
+  nextSeen.add(resolved)
+  const branches = unionBranches(resolved)
+  if (branches) {
+    const branch = branchFor(value, branches, root)
+    return branch ? restoreOptionalJsonFieldsAt(value, branch, root, nextSeen) : value
+  }
+  if (Array.isArray(value)) {
+    if (Array.isArray(resolved.prefixItems)) {
+      const prefixItems = resolved.prefixItems
+      return value.map((item, index) => {
+        const itemSchema: unknown = index < prefixItems.length ? prefixItems[index] : resolved.items
+        return restoreOptionalJsonFieldsAt(item, itemSchema, root)
+      })
+    }
+    return isRecord(resolved.items) ? value.map(item => restoreOptionalJsonFieldsAt(item, resolved.items, root)) : value
+  }
+  if (!isRecord(value)) return value
+  const properties = isRecord(resolved.properties) ? resolved.properties : undefined
+  const additional = isRecord(resolved.additionalProperties) ? resolved.additionalProperties : undefined
+  if (!properties && !additional) return value
+  const propertyMap = properties ?? {}
+  const required = requiredKeys(resolved)
+  const closed = resolved.additionalProperties === false
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key, item]) => item !== null || (Object.hasOwn(propertyMap, key)
+      ? !rejectsNull(propertyMap[key], root) || required.includes(key)
+      : !closed && !(additional && rejectsNull(additional, root))))
+    .map(([key, item]) => [
+      key,
+      restoreOptionalJsonFieldsAt(item, Object.hasOwn(propertyMap, key) ? propertyMap[key] : additional, root),
+    ]))
+}
+
 /**
  * 严格 JSON Schema 下模型常将省略的可选字段写成 `null`；此函数仅在确认可选字段 schema 拒绝 `null` 时将其还原为缺省。
  * 必填字段、可空字段、未声明类型限制的宽松字段与无法唯一归属的联合分支原样保留，交由后续校验处理。
@@ -120,39 +310,7 @@ export function unwrapJsonFence(raw: string): string {
  * @returns 仅移除可安全还原的 `null` 可选键后的值。
  */
 export function restoreOptionalJsonFields(value: unknown, shape: unknown): unknown {
-  if (!isRecord(shape) || value === null || typeof value !== 'object') return value
-  const branches = unionBranches(shape)
-  if (branches) {
-    const branch = branchFor(value, branches)
-    return branch ? restoreOptionalJsonFields(value, branch) : value
-  }
-  if (Array.isArray(value)) {
-    return isRecord(shape.items) ? value.map(item => restoreOptionalJsonFields(item, shape.items)) : value
-  }
-  if (!isRecord(value)) return value
-  const properties = isRecord(shape.properties) ? shape.properties : undefined
-  const additional = isRecord(shape.additionalProperties) ? shape.additionalProperties : undefined
-  if (!properties && !additional) return value
-  const propertyMap = properties ?? {}
-  const required = requiredKeys(shape)
-  const closed = shape.additionalProperties === false
-  return Object.fromEntries(Object.entries(value)
-    .filter(([key, item]) => item !== null || (key in propertyMap
-      ? !rejectsNull(propertyMap[key]) || required.includes(key)
-      : !closed && !(additional && rejectsNull(additional))))
-    .map(([key, item]) => [key, restoreOptionalJsonFields(item, key in propertyMap ? propertyMap[key] : additional)]))
-}
-
-function resolveJsonPointer(pointer: string, root: JsonSchemaObject): JsonSchemaObject | undefined {
-  if (!pointer.startsWith('#/')) return undefined
-  let current: unknown = root
-  for (const rawPart of pointer.slice(2).split('/')) {
-    if (!isRecord(current)) return undefined
-    const part = rawPart.replace(/~1/g, '/').replace(/~0/g, '~')
-    if (!Object.hasOwn(current, part)) return undefined
-    current = current[part]
-  }
-  return isRecord(current) ? current : undefined
+  return restoreOptionalJsonFieldsAt(value, shape, isRecord(shape) ? shape : {})
 }
 
 function expandSchemaNodes(schemas: readonly JsonSchemaObject[], root: JsonSchemaObject): readonly JsonSchemaObject[] {

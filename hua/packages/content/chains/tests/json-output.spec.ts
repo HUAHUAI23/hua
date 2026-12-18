@@ -79,6 +79,89 @@ describe('json-output', () => {
       .toEqual({ title: 't', choice: { kind: 'y' } })
   })
 
+  it('还原外层可选字段时区分键缺失与必填可空，不误删联合分支中合法的 null', () => {
+    // 1. 复现场景：必填可空分支与可选非空分支并存，无法唯一判定时保留原对象，解析结果与仅省略 note 一致
+    const mixed = z.strictObject({
+      note: z.string().optional(),
+      choice: z.union([
+        z.strictObject({ value: z.string().nullable() }),
+        z.strictObject({ value: z.string().optional() }),
+      ]),
+    })
+    expect(jsonOutputParser(mixed)('{"note":null,"choice":{"value":null}}')).toEqual({
+      ok: true,
+      value: { choice: { value: null } },
+    })
+
+    // 2. 分支顺序对调后同样保留合法 null
+    const reversed = z.strictObject({
+      note: z.string().optional(),
+      choice: z.union([
+        z.strictObject({ value: z.string().optional() }),
+        z.strictObject({ value: z.string().nullable() }),
+      ]),
+    })
+    expect(jsonOutputParser(reversed)('{"note":null,"choice":{"value":null}}')).toEqual({
+      ok: true,
+      value: { choice: { value: null } },
+    })
+
+    // 3. 必填非空分支明确拒绝 null 时，仍可唯一归属到可选分支并还原 null
+    const requiredNonNull = z.strictObject({
+      note: z.string().optional(),
+      choice: z.union([
+        z.strictObject({ value: z.string() }),
+        z.strictObject({ value: z.string().optional() }),
+      ]),
+    })
+    expect(jsonOutputParser(requiredNonNull)('{"note":null,"choice":{"value":null}}')).toEqual({
+      ok: true,
+      value: { choice: {} },
+    })
+
+    // 4. 必填键真正缺失时排除第一分支，必填可空键存在时归属第一分支并只还原同分支的可选字段
+    const missingVsNullable = z.strictObject({
+      note: z.string().optional(),
+      choice: z.union([
+        z.strictObject({ a: z.string().nullable(), b: z.string().optional() }),
+        z.strictObject({ b: z.string().optional() }),
+      ]),
+    })
+    expect(jsonOutputParser(missingVsNullable)('{"note":null,"choice":{"b":null}}')).toEqual({
+      ok: true,
+      value: { choice: {} },
+    })
+    expect(jsonOutputParser(missingVsNullable)('{"note":null,"choice":{"a":null,"b":null}}')).toEqual({
+      ok: true,
+      value: { choice: { a: null } },
+    })
+
+    // 5. 含宽松分支（z.unknown）或更宽泛匹配分支时，不误把对象强行归入某个严格分支
+    const withUnknown = z.strictObject({
+      note: z.string().optional(),
+      choice: z.union([
+        z.unknown(),
+        z.strictObject({ value: z.string().optional() }),
+      ]),
+    })
+    expect(jsonOutputParser(withUnknown)('{"note":null,"choice":{"value":null}}')).toEqual({
+      ok: true,
+      value: { choice: { value: null } },
+    })
+
+    const overlappingConst = z.strictObject({
+      note: z.string().optional(),
+      choice: z.union([
+        z.strictObject({ op: z.literal('a'), value: z.string().optional() }),
+        z.strictObject({ op: z.string(), value: z.string().nullable() }),
+      ]),
+    })
+    expect(jsonOutputParser(overlappingConst)('{"note":null,"choice":{"op":"a","value":null}}')).toEqual({
+      ok: true,
+      value: { choice: { op: 'a', value: null } },
+    })
+  })
+
   it('仅在 schema 明确拒绝 null 时才移除可选字段，保留同一对象中宽松或带默认值的合法 null', () => {
     const schema = z.strictObject({
       note: z.string().optional(),
