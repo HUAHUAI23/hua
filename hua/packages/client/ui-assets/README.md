@@ -1,5 +1,7 @@
 # @hua/ui-assets
 
+画布列表通过 `@hua/ui-layout` 挂载的 `remote.canvas` 查询，插件卸载时只释放自身挂载的服务。
+
 Hua 的客户端故事资产板插件，注册为 `main` 面板（`hua-assets`）与侧栏面板入口，可通过 `ctx.layout.selectPanel('hua-assets')` 切换；同时提供 Host 侧 `AssetActionsRemote` 处理本地图片上传导入绑定与画布关联生图节点定位/创建。
 
 ## 能力

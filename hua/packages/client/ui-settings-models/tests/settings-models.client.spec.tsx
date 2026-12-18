@@ -496,21 +496,24 @@ describe('plugin apply', () => {
     const ctx = new Context()
     const mount = vi.fn(async () => vi.fn(async () => {}))
     const registerLocale = vi.fn(() => () => {})
-    const registerSlot = vi.fn(() => () => {})
+    const registerSlot = vi.fn((_entry: { id: string; inject: () => { actions: ModelsSettingsActions } }) => () => {})
+    const listModels = vi.fn(async () => ({ ok: true, value: sampleModels }))
+    const listConnections = vi.fn(async () => ({ ok: true, value: sampleConnections }))
+    const removeConnection = vi.fn(async () => ({ ok: true, value: undefined }))
 
     ctx.provide('remote', {
       $mount: mount,
       connections: {
-        list: vi.fn(async () => ({ ok: true, value: sampleConnections })),
+        list: listConnections,
         upsert: vi.fn(),
-        remove: vi.fn(),
+        removeConnection,
         test: vi.fn(async () => ({ ok: true, value: { ok: true, latencyMs: 50, message: 'ok' } })),
         sourceFor: vi.fn(async () => ({ ok: true, value: 'byok' as const })),
         setSourceFor: vi.fn(async () => ({ ok: true, value: undefined })),
         followHealth: vi.fn(async function* () {}),
       },
       generation: {
-        models: vi.fn(async () => ({ ok: true, value: sampleModels })),
+        models: listModels,
       },
       huaUsage: {
         breakdown: vi.fn(async () => ({
@@ -555,6 +558,15 @@ describe('plugin apply', () => {
       }),
       UsageSettingsSection,
     )
+
+    const entry = registerSlot.mock.calls.find(([slot]) => slot.id === HUA_MODELS_SETTINGS_SECTION_ID)![0]
+    const { actions } = entry.inject()
+    await actions.listModels()
+    await actions.listConnections()
+    await actions.removeConnection(sampleConnections[0]!.id)
+    expect(listModels).toHaveBeenCalledWith(undefined)
+    expect(listConnections).toHaveBeenCalledWith(undefined)
+    expect(removeConnection).toHaveBeenCalledWith(sampleConnections[0]!.id)
 
     await dispose()
     await ctx.fiber.dispose()

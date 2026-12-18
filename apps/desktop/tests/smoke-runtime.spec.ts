@@ -91,16 +91,18 @@ it.each([
   }))
   let smokeHome: string | undefined
   boundary.start.mockImplementation(async () => {
-    const patch = load(readFileSync(join(smokeHome!, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8'))
+    const patch = load(readFileSync(join(smokeHome!, 'profiles', 'hua', 'cordis.patch.yml'), 'utf8'))
     expect(patch).toEqual([
       { id: 'webserver', config: { host: '127.0.0.1', port: 0 } },
       ...(extendOffice ? [{ id: 'office-kit', config: { timeoutMs: 120_000 } }] : []),
     ])
     return { url: ctx.webServer.getOrigin(), injections: [], authenticationCookie: cookie }
   })
-  // Only package-manager and Office subprocess work is substituted; HTTP admission is real.
+  // Subprocesses are substituted. HTTP admission is real.
   boundary.run.mockImplementation(async (_executable, args, options) => {
-    if (options.cwd === undefined) {
+    if (args.some(arg => arg.endsWith('client-activation.mjs'))) {
+      expect(options).toMatchObject({ env: { HUA_SMOKE_URL: ctx.webServer.getOrigin(), HUA_SMOKE_COOKIE: cookie } })
+    } else if (options.cwd === undefined) {
       const home = args.at(-1)!
       for (const extension of ['docx', 'xlsx', 'pptx']) writeFileSync(join(home, `input.${extension}`), 'fixture')
     } else {
@@ -120,6 +122,8 @@ it.each([
   vi.spyOn(console, 'log').mockImplementation(() => {})
   await smokeDesktopRuntime(join(root, 'payload'), process.execPath, { ...runtime, platform, arch },
     { HUA_ROLE: role, DSH_DESKTOP_UNSIGNED: unsigned }, resources)
+  expect(boundary.run).toHaveBeenCalledWith(expect.any(String),
+    expect.arrayContaining([expect.stringContaining('client-activation.mjs')]), expect.any(Object))
   expect(requests.map(request => request.path)).toEqual([
     '/', '/desktop-smoke', '/desktop-smoke-install', '/desktop-smoke-installed', '/desktop-smoke-skills',
     '/desktop-smoke-office/docx', '/desktop-smoke-office/xlsx', '/desktop-smoke-office/pptx',
