@@ -220,6 +220,11 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
   it('拒绝不推进，重写被拒后仍能交接原稿', async () => {
     const { service, step, ready, documents, work, onCheckpoint } = setup()
     const first = await ready()
+    const next = { ...work.focus, episode: 2 }
+    const pending = service.read(work.id, next)
+    expect(pending.waiting).toEqual([work.focus])
+    expect(pending.progress.completed).toBe(0)
+    expect(pending.stages).toEqual([{ stageId, completed: 0, total: 2, batch: { index: 1, from: 1, to: 2 } }])
     const rejected = service.decide(step, first.id, 'reject')
     expect(service.decide(step, first.id, 'reject')).toEqual(rejected)
     expect(() => service.decide(step, first.id, 'adopt')).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
@@ -229,7 +234,10 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const adopted = service.decide(step, (await ready()).id, 'adopt')
     const original = service.handoff(work.id, 1)
     const rewrite = await ready(edit(adopted))
+    expect(service.handoff(work.id, 1)).toEqual(original)
+    expect(service.read(work.id, next).waiting).toEqual([])
     service.decide(edit(adopted), rewrite.id, 'reject')
+    expect(service.read(work.id).focus).toEqual(next)
     expect(service.handoff(work.id, 1)).toEqual(original)
     expect(onCheckpoint).toHaveBeenCalledTimes(1)
   })

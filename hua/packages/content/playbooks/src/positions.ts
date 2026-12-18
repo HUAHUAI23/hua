@@ -1,10 +1,11 @@
 /** 用稳定 ID 展开全剧和逐集位置，顺序门槛与实际送给 CHN 的材料分开。 */
 import { PlaybookError } from './errors.ts'
-import type { Checkpoint, EpisodeSpec, MethodDefinition, Position, StageId, StepDefinition, StepId } from './types.ts'
+import type { Checkpoint, EpisodeBatch, EpisodeSpec, MethodDefinition, Position, StageId, StageProgress, StepDefinition, StepId } from './types.ts'
 
 /** 单个位置独立绑定稿件和采纳历史。 */
 export interface Slot {
   readonly position: Position
+  readonly batch: EpisodeBatch | null
   readonly definition: StepDefinition
   readonly required: readonly Slot[]
   readonly inputs: readonly Slot[]
@@ -72,23 +73,26 @@ export function locate(slots: readonly Slot[], position: Position): Slot {
  */
 export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[]): Slot[] {
   const slots: Slot[] = []
+  const byStep = new Map<StepId, Map<number | null, Slot>>()
+  const deliveries = new Map<StageId, Map<number, Slot>>()
   let previous: Slot[] = []
   for (const { id: stageId, steps, episodic } of method.stages) {
     const stage: Slot[] = []
-    const follows = slots.filter(slot => slot.position.stageId === episodic?.follows)
-    function add(definition: StepDefinition, episode: number | null, prior: Slot | undefined): Slot {
+    const follows = episodic?.follows ? deliveries.get(episodic.follows) : undefined
+    const delivered = new Map<number, Slot>()
+
+    function add(definition: StepDefinition, episode: number | null, prior: Slot | undefined, batch: EpisodeBatch | null): Slot {
       const inputs = new Set<Slot>()
-      const followed = episode === null ? undefined : follows.findLast(s => s.position.episode === episode)
+      const followed = episode === null ? undefined : follows?.get(episode)
       for (const ref of definition.context) {
         if (ref.kind === 'step') {
-          const source = slots.find(s => s.position.stepId === ref.stepId
-            && (s.position.episode === null || s.position.episode === episode))
-          inputs.add(source ?? invalid())
+          const source = byStep.get(ref.stepId)
+          inputs.add(source?.get(episode) ?? source?.get(null) ?? invalid())
         } else if (ref.kind === 'follows_delivery') {
           inputs.add(followed ?? invalid())
         } else if (ref.kind === 'continuity' && episode !== null) {
           for (let n = Math.max(1, episode - ref.count); n < episode; n++) {
-            inputs.add(stage.findLast(s => s.position.episode === n) ?? invalid())
+            inputs.add(delivered.get(n) ?? invalid())
           }
         }
       }
@@ -97,20 +101,53 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
       else if (!episodic?.follows) for (const slot of previous) required.add(slot)
       if (followed) required.add(followed)
       const slot: Slot = {
-        position: { stageId, stepId: definition.id, episode }, definition,
+        position: { stageId, stepId: definition.id, episode }, definition, batch,
         required: [...required], inputs: [...inputs], history: [],
       }
+      const indexed = byStep.get(definition.id)
+      if (indexed) indexed.set(episode, slot)
+      else byStep.set(definition.id, new Map([[episode, slot]]))
       stage.push(slot)
       slots.push(slot)
       return slot
     }
+
+    const resume = episodic ? steps.findIndex(step => step.id === episodic.resumeStep) : steps.length
+    if (resume < 0) invalid()
+    let batch = episodic ? { index: 1, from: 1, to: Math.min(episodic.batchSize, episodes.length) } : null
     let prepared: Slot | undefined
-    for (const step of steps) if (step.scope === 'series') prepared = add(step, null, prepared)
-    for (const { episode } of episodes) {
-      let prior = prepared
-      for (const step of steps) if (step.scope === 'episode') prior = add(step, episode, prior)
+    for (const step of steps.slice(0, resume)) prepared = add(step, null, prepared, batch)
+    if (episodic && batch) {
+      const writing = steps.slice(resume)
+      for (const { episode } of episodes) {
+        if (episode > batch.to) {
+          batch = { index: batch.index + 1, from: episode, to: Math.min(batch.to + episodic.batchSize, episodes.length) }
+        }
+        let prior = prepared
+        for (const step of writing) prior = add(step, episode, prior, batch)
+        delivered.set(episode, prior ?? invalid())
+      }
+      deliveries.set(stageId, delivered)
     }
     previous = stage
   }
   return slots
+}
+
+/**
+ * @param slots - 按方法顺序展开的位置。
+ * @param valid - 仍然有效的检查点所在位置，不含待审候选。
+ * @returns 各阶段第一处缺口所在批次，以及可继续写作的最早一集。同集按阶段顺序选择。
+ */
+export function progression(slots: readonly Slot[], valid: ReadonlySet<Slot>) {
+  let next: Slot | undefined
+  const stages: StageProgress[] = []
+  for (const [stageId, group] of Map.groupBy(slots, slot => slot.position.stageId)) {
+    const first = group.find(slot => !valid.has(slot))
+    const completed = group.reduce((count, slot) => count + Number(valid.has(slot)), 0)
+    stages.push({ stageId, completed, total: group.length, batch: first?.batch ?? null })
+    if (!first || !first.required.every(input => valid.has(input))) continue
+    if (!next || (first.position.episode ?? 1) < (next.position.episode ?? 1)) next = first
+  }
+  return { stages, next }
 }

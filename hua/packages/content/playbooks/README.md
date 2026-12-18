@@ -25,3 +25,9 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
 `script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，以及作品创建、读取和列表；单步运行 provider 后续接入。
+
+## 分集推进
+
+分集阶段按 `batchSize` 从第 1 集连续分批，末批止于作品最后一集。首批先执行一次全剧准备，每集从 `resumeStep` 开始。批次只标记进度，每次授权仍限一个位置。阶段最后一步是该集的交付稿。`follows` 按集号检查上游交付稿，只有显式选择的材料才进入 CHN。承接窗口跨批次连续取前 0–5 集，遇到未采纳的位置就列出缺口。
+
+`read` 返回的 `stages[].batch` 是该阶段首个未完成位置所在的批次，含从 1 开始的序号 `index` 和首尾集号 `from`、`to`。全剧阶段或已完成阶段返回 `null`。未指定焦点且无活动运行时，工作台从各阶段首个未完成的位置中选择已就绪的最早一集，同集按阶段顺序选择。显式查看和重写不改变批次，待审或拒绝的候选不替换已采纳稿。
