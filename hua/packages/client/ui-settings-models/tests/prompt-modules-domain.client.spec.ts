@@ -46,7 +46,7 @@ describe('prompt-modules-domain', () => {
       expect(localeLabelKey(locale)).toMatch(/^promptsLocale/)
     }
     expect(PROMPT_PROTOCOL_LAYERS).toHaveLength(2)
-    expect(PROMPT_PROTOCOL_LAYERS.every(layer => layer.editable === false)).toBe(true)
+    expect(PROMPT_PROTOCOL_LAYERS.every(layer => !layer.editable)).toBe(true)
   })
 
   it('validates empty and oversized drafts matching Host limits', () => {

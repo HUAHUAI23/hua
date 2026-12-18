@@ -7,8 +7,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import connectionsRemote from '@hua/connections/remote'
 import generationRemote from '@hua/generation/remote'
+import promptPacksRemote from '@hua/prompt-packs/remote'
 import usageRemote from '@hua/usage/remote'
 import { ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
+import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
@@ -24,6 +26,33 @@ export {
   type UsageSettingsActions,
   type UsageSettingsSectionProps,
 } from './UsageSettingsSection.tsx'
+export {
+  PromptModulesSettingsSection,
+  type PromptModulesSettingsActions,
+  type PromptModulesSettingsSectionProps,
+} from './PromptModulesSettingsSection.tsx'
+export {
+  PROMPT_CHAIN_KEYS,
+  PROMPT_LOCALES,
+  PROMPT_MODULE_MAX_CONTENT_LENGTH,
+  PROMPT_PROTOCOL_LAYERS,
+  chainLabelKey,
+  createPromptModuleEditorItems,
+  draftValidationErrorKey,
+  extractPromptPackErrorCode,
+  formatRevisionText,
+  isDraftDirty,
+  isRevisionConflictError,
+  localeLabelKey,
+  mapPromptPackErrorKey,
+  mergeServerPromptModules,
+  validatePromptModuleDraft,
+  type MergePromptModulesOptions,
+  type PromptModuleConflict,
+  type PromptModuleDraft,
+  type PromptModuleDraftValidationError,
+  type PromptModuleEditorItem,
+} from './prompt-modules-domain.ts'
 export {
   USAGE_SOURCE_FILTERS,
   USAGE_TIME_RANGES,
@@ -85,6 +114,9 @@ export const HUA_MODELS_SETTINGS_SECTION_ID = 'hua-models'
 /** Settings section slot identifier registered in `settings.section` for Usage statistics. */
 export const HUA_USAGE_SETTINGS_SECTION_ID = 'hua-usage'
 
+/** Settings section slot identifier registered in `settings.section` for Chain prompt modules. */
+export const HUA_PROMPTS_SETTINGS_SECTION_ID = 'hua-prompts'
+
 const NS = 'settings.huaModels'
 
 /** Required Client services for settings slot registration, localization, and Host remotes. */
@@ -100,7 +132,8 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount the connections, generation, and usage Host remotes and register the Hua models and usage settings sections.
+ * Mount the connections, generation, usage, and prompt-packs Host remotes and register the Hua
+ * models, usage, and prompt modules settings sections.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
@@ -111,10 +144,24 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     try {
       const disposeUsage = await ctx.remote.$mount(usageRemote)
       try {
-        ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
-        ctx.inject(['remote.connections', 'remote.generation'], registerModelsSection)
-        ctx.inject(['remote.huaUsage'], registerUsageSection)
-        return async () => { await Promise.all([disposeConnections(), disposeGeneration(), disposeUsage()]) }
+        const disposePromptPacks = await ctx.remote.$mount(promptPacksRemote)
+        try {
+          ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
+          ctx.inject(['remote.connections', 'remote.generation'], registerModelsSection)
+          ctx.inject(['remote.huaUsage'], registerUsageSection)
+          ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
+          return async () => {
+            await Promise.all([
+              disposeConnections(),
+              disposeGeneration(),
+              disposeUsage(),
+              disposePromptPacks(),
+            ])
+          }
+        } catch (error) {
+          await disposePromptPacks()
+          throw error
+        }
       } catch (error) {
         await disposeUsage()
         throw error
@@ -172,4 +219,30 @@ function registerUsageSection(ctx: Context): void {
     label: () => t('usageNav'),
     inject: () => ({ actions, t }),
   }, UsageSettingsSection))
+}
+
+function registerPromptModulesSection(ctx: Context): void {
+  const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
+
+  const actions: PromptModulesSettingsActions = {
+    list: (chain, locale) => ctx.remote.promptPacks.list(chain, locale).then(unwrap),
+    save: (chain, locale, moduleKey, input, expectedRev) =>
+      ctx.remote.promptPacks.save(chain, locale, moduleKey, input, expectedRev).then(unwrap),
+    reset: (chain, locale, moduleKey, expectedRev) =>
+      ctx.remote.promptPacks.reset(chain, locale, moduleKey, expectedRev).then(unwrap),
+    watch: async function* (chain, locale, signal) {
+      const stream = ctx.remote.promptPacks.watch(chain, locale, signal)
+      for await (const snapshot of stream) {
+        yield snapshot
+      }
+    },
+  }
+
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: HUA_PROMPTS_SETTINGS_SECTION_ID,
+    order: 17,
+    label: () => t('promptsNav'),
+    inject: () => ({ actions, t }),
+  }, PromptModulesSettingsSection))
 }
