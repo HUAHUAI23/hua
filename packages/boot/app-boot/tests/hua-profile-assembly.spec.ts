@@ -6,6 +6,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { composeEntries, loadOverlayPatches } from '../src/index.ts'
 import * as connections from '../../../../hua/packages/connections/connections/src/index.ts'
 import { openTestDatabase } from '../../../../hua/packages/foundation/db/src/index.ts'
+import * as promptPacks from '../../../../hua/packages/content/prompt-packs/src/index.ts'
 import * as generation from '../../../../hua/packages/generation/generation/src/index.ts'
 import * as generationRoute from '../../../../hua/packages/generation/generation-route/src/index.ts'
 import * as usage from '../../../../hua/packages/generation/usage/src/index.ts'
@@ -41,6 +42,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-ui-tasks', '@hua/ui-tasks'],
     ['hua-ui-brand', '@hua/ui-brand'],
     ['hua-prompt-presets', '@hua/prompt-presets'],
+    ['hua-prompt-packs', '@hua/prompt-packs'],
     ['hua-agent-kit', '@hua/agent-kit'],
     ['hua-policy', '@hua/policy'],
     ['hua-documents', '@hua/documents'],
@@ -72,11 +74,25 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   await context.plugin(modelCatalog)
   await context.plugin(connections)
   await context.plugin(usage)
+  await context.plugin(promptPacks)
   context.provide('credentials', { resolve: async () => undefined })
   await context.plugin(generationRoute)
   expect(context.generationRouteResolver).toBeDefined()
   expect(context.generation).toBeDefined()
   expect(context.huaUsage.summary({})).toEqual({ groups: [] })
+  const initialModules = context.promptPacks.list('writing.screenplay', 'zh-Hans')
+  expect(initialModules.length).toBeGreaterThan(0)
+  const targetModule = initialModules[0]!
+  const savedModule = context.promptPacks.save(
+    'writing.screenplay',
+    'zh-Hans',
+    targetModule.key,
+    { content: `${targetModule.content}\n自定义补充`, isEnabled: false },
+    targetModule.rev,
+  )
+  expect(savedModule).toMatchObject({ key: targetModule.key, source: 'override', isEnabled: false, rev: 1 })
+  const resetModule = context.promptPacks.reset('writing.screenplay', 'zh-Hans', targetModule.key, savedModule.rev)
+  expect(resetModule).toMatchObject({ key: targetModule.key, source: 'default', content: targetModule.content, rev: 2 })
   for (const kind of ['image', 'video'] as const) {
     const expectedKeys = modelCatalog.BUILT_IN_CATALOG
       .filter(entry => entry.kind === kind)

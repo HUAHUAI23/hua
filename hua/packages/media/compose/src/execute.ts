@@ -6,11 +6,13 @@ import { LocalTaskError, type LocalTaskExecution, type LocalTaskOutcome } from '
 import { NormalizedVideoFiles, normalizeRecipe } from '@hua/media-derive'
 import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { ComposeError, type ComposeErrorCode, type Stage } from './contract.ts'
-import type { Cut, EditList } from './edl.ts'
+import { outputDimensions, type Cut, type EditList } from './edl.ts'
 import { joinPictures } from './join.ts'
 import { mixAudio } from './mix.ts'
+import { muxOutput, type ComposeOutputProbe } from './mux.ts'
 import type { ComposeExecutor } from './persistent.ts'
 import { preflightCompose, resolveComposeConfig, type ComposePreflightOptions } from './preflight.ts'
+import { burnSubtitles } from './subtitle.ts'
 
 /** Host 为执行器提供项目预检、原件定位和私有临时目录所在卷的实时空间。 */
 export interface ComposeRenderOptions extends Omit<ComposePreflightOptions, 'signal'> {
@@ -20,11 +22,13 @@ export interface ComposeRenderOptions extends Omit<ComposePreflightOptions, 'sig
   readonly availableBytes: () => number | Promise<number>
 }
 
-/** 下游处理期间可用的 Host 文件，normalized 与清单逐项对应且包含规范化原声。 */
+/** 下游导入期间可用的 Host 文件，output 已完成 H.264/AAC 封装及导入前探测核验。 */
 export interface ComposePictures {
   readonly directory: string
   readonly video: string
   readonly audio: string
+  readonly output: string
+  readonly probe: ComposeOutputProbe
   readonly normalized: readonly string[]
 }
 
@@ -57,9 +61,9 @@ function failureCode(cause: unknown): ComposeErrorCode {
 }
 
 /**
- * 复查入队条件，串行规范化并拼接画面，等待后续阶段结束后移除临时目录。
+ * 复查入队条件，依次完成规范化、画面拼接、混音、字幕烧录与 MP4 封装探测，等待后续阶段结束后移除临时目录。
  * @param options - 与入队共用的预检条件以及 Host 本地服务。
- * @param finish - 混音、字幕、封装和导入阶段，返回交给 TSK 裁决的结果。
+ * @param finish - 导入与终态结算阶段，返回交给 TSK 裁决的结果。
  * @returns 可交给 providePersistentCompose 的执行器。
  */
 export function createComposeExecutor(options: ComposeRenderOptions,
@@ -82,7 +86,7 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           stage = 'transcode'
           const total = edl.clips.length
           execution.reportProgress({ stage, completed: 0, total })
-          const size = edl.output.size === '1920x1080' ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 }
+          const size = outputDimensions(edl.output.size)
           const normalized: string[] = []
           const cache = new Map<string, string>()
           for (const [index, clip] of edl.clips.entries()) {
@@ -104,13 +108,23 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           }
           itemIndex = undefined
           stage = 'join'
-          const video = await joinPictures(ffmpeg, execution, edl, normalized, directory, config.videoBitrate)
+          const joined = await joinPictures(ffmpeg, execution, edl, normalized, directory, config.videoBitrate)
           signal.throwIfAborted()
           stage = 'mix'
           const trackPaths = edl.tracks.map((track, index) => audioSourceFor(mediaStore, track.mediaId, index))
           const audio = await mixAudio({ ffmpeg, execution, edl, normalized, trackPaths, directory, bitrate: config.audioBitrate })
           signal.throwIfAborted()
-          return await finish(execution, edl, { directory, video, audio, normalized })
+          stage = 'subtitle'
+          const video = await burnSubtitles({
+            ffmpeg, execution, edl, video: joined, directory, bitrate: config.videoBitrate,
+          })
+          signal.throwIfAborted()
+          stage = 'mux'
+          const muxed = await muxOutput({ ffmpeg, execution, edl, video, audio, directory })
+          signal.throwIfAborted()
+          return await finish(execution, edl, {
+            directory, video, audio, output: muxed.path, probe: muxed.probe, normalized,
+          })
         } finally {
           await rm(directory, { recursive: true, force: true })
         }

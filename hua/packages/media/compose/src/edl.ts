@@ -102,3 +102,12 @@ export const EditListSchema = z.strictObject({
 
 /** 已排序的视频片段、混音轨、字幕和输出规格。 */
 export type EditList = z.infer<typeof EditListSchema>
+
+/**
+ * 将 EDL 输出画幅规格解析为像素宽高。
+ * @param size - EDL 输出画幅规格。
+ * @returns 目标视频的宽度和高度（像素）。
+ */
+export function outputDimensions(size: EditList['output']['size']): { readonly width: number; readonly height: number } {
+  return size === '1920x1080' ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 }
+}

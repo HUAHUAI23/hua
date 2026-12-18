@@ -6,6 +6,7 @@ import { uuidv7 } from '@hua/ids'
 import { inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, locate, progression, type Slot } from './positions.ts'
+import { stableReferenceOrder } from './step-request.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
@@ -59,7 +60,7 @@ export function validateCreation(scope: DocumentScope, input: CreateScriptInput,
 /** 一个工作台作品及其位置，只有追加检查点时增加作品修订。 */
 export class ScriptState {
   readonly slots: Slot[]
-  active: { view: RunView; quote: Quote } | null = null
+  active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'> } | null = null
 
   constructor(
     readonly method: MethodSnapshot,
@@ -135,7 +136,7 @@ export class ScriptState {
     })
   }
 
-  private quoteChanges(slot: Slot, quote: Quote, versions: ReadonlyMap<BasisRef['documentId'], number>): BasisChange[] {
+  private quoteChanges(slot: Slot, quote: Pick<Quote, 'materials' | 'target'>, versions: ReadonlyMap<BasisRef['documentId'], number>): BasisChange[] {
     const { materials, target } = quote
     const refs: (BasisRef & { position: Position | null })[] = [...materials]
     if (target.kind === 'save') {
@@ -151,7 +152,7 @@ export class ScriptState {
    * @param slot - 已占用的位置。
    * @param quote - 本次派发或采纳使用的报价。
    */
-  checkQuote(slot: Slot, quote: Quote): void {
+  checkQuote(slot: Slot, quote: Pick<Quote, 'materials' | 'target'>): void {
     const { versions, valid, blocked } = this.inspect()
     const changes = this.quoteChanges(slot, quote, versions)
     if (blocked.has(slot) || changes.length || slot.required.some(input => !valid.has(input))) {
@@ -177,10 +178,12 @@ export class ScriptState {
       if (!version) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
       inputs.push({ documentId, version, position: null })
     }
+    const upstream: Material[] = []
     for (const item of slot.inputs) {
       const cp = latest(item)
-      inputs.push({ ...basis(cp), position: item.position, checkpointId: cp.id })
+      upstream.push({ ...basis(cp), position: item.position, checkpointId: cp.id })
     }
+    inputs.push(...stableReferenceOrder(upstream))
     return inputs
   }
 
@@ -194,7 +197,11 @@ export class ScriptState {
     const materials = this.materials(slot, status)
     const saved = slot.history.at(-1)
     if (saved && status.versions.get(saved.documentId) !== saved.version) {
-      throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
+      const currentVersion = status.versions.get(saved.documentId) ?? null
+      throw new PlaybookError('HUA_PLY_STALE_INPUT', {
+        positions: [slot.position],
+        changes: [{ ...basis(saved), position: slot.position, currentVersion }],
+      })
     }
     const source = materials.find(ref => ref.position === null)
     const continuity = materials.filter(ref => ref.position !== null).map(basis)

@@ -1,18 +1,17 @@
 /** 内存运行先占用作品，再通过 Host 专用入口派发和采纳。 */
-import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
-  ChainError, type ChainRequest, type ChainRun, type Chains, type DocumentReceipt, type PlaybookChains,
+  ChainError, type ChainRun, type Chains, type DocumentReceipt, type PlaybookChains,
 } from '@hua/chains'
 import type { TaskInitiator } from '@hua/contracts'
-import { DocumentError } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookRunEvent } from './contract.ts'
-import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
-import { locate, type Slot } from './positions.ts'
+import { PlaybookError } from './errors.ts'
+import type { Slot } from './positions.ts'
 import { sameBasis } from './history.ts'
 import type { ScriptState } from './script.ts'
+import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey } from './step-request.ts'
 import type { Checkpoint, Edit, Quote, QuoteId, RequestId, RunId, RunState, RunView, Step } from './types.ts'
 
 /** 查链入口没有直接应用能力。授权和发起人由 Host 提供。 */
@@ -35,33 +34,6 @@ interface Entry {
 
 type ChainIds = Pick<RunView, 'chainRunId' | 'jobId'>
 type RunUpdate = ChainIds & Pick<RunView, 'usage' | 'chainErrorCode' | 'errorCode'>
-
-function failure(cause: unknown): PlaybookError {
-  if (cause instanceof PlaybookError) return cause
-  if (cause instanceof DocumentError) {
-    const code = cause.code === 'HUA_DOC_STORAGE_FAILED' ? 'HUA_PLY_STORAGE_FAILED' : 'HUA_PLY_STALE_INPUT'
-    return new PlaybookError(code, { causeCode: cause.code }, { cause })
-  }
-  if (!(cause instanceof ChainError)) return new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', {}, { cause })
-  let code: PlaybookErrorCode
-  switch (cause.code) {
-    case 'HUA_CHAIN_FORBIDDEN':
-    case 'HUA_CHAIN_RUN_NOT_FOUND': return new PlaybookError('HUA_PLY_NOT_FOUND', {}, { cause })
-    case 'HUA_CHAIN_ESTIMATE_UNAVAILABLE':
-    case 'HUA_CHAIN_BUDGET_EXCEEDED':
-    case 'HUA_CHAIN_APPROVAL_REQUIRED': code = 'HUA_PLY_APPROVAL_REQUIRED'; break
-    case 'HUA_CHAIN_KEY_CONFLICT': code = 'HUA_PLY_REQUEST_CONFLICT'; break
-    case 'HUA_CHAIN_WRITE_CONFLICT':
-    case 'HUA_CHAIN_STALE_INPUT': code = 'HUA_PLY_STALE_INPUT'; break
-    case 'HUA_CHAIN_OUTCOME_UNKNOWN': code = 'HUA_PLY_OUTCOME_UNKNOWN'; break
-    default: code = 'HUA_PLY_CHAIN_FAILED'
-  }
-  return new PlaybookError(code, { causeCode: cause.code }, { cause })
-}
-
-function isActive(state: RunState): boolean {
-  return state === 'queued' || state === 'running' || state === 'awaiting_checkpoint' || state === 'applying' || state === 'unknown'
-}
 
 /**
  * @param options - 工作台独占的写入口与链查询服务。
@@ -93,7 +65,7 @@ export function createRuns(
     const next = { ...prior, state, ...fields }
     const changed = !isDeepStrictEqual(entry.view, next) || entry.script.active === null
     entry.view = next
-    entry.script.active = isActive(state) ? { view: next, quote: entry.quote } : null
+    entry.script.active = isActiveRunState(state) ? { view: next, quote: entry.quote } : null
     if (changed) notify({
       scriptId: next.scriptId, runId: next.id, position: next.position, state,
       ...(next.chainRunId ? { chainRunId: next.chainRunId } : {}),
@@ -110,25 +82,9 @@ export function createRuns(
   }
 
   function estimate(script: ScriptState, step: Step) {
-    script.check(step.expectedRevision)
-    const slot = locate(script.slots, step)
-    const { intent, materials } = script.prepare(slot)
-    const { scope, language: locale } = script.method
-    const request: ChainRequest<'screenplay'> = {
-      chain: 'screenplay', scope, locale, intent, idempotencyKey: `ply:estimate:${script.id}`,
-    }
-    let ceiling
-    try {
-      ceiling = chains.estimate(request)
-    } catch (cause) {
-      throw failure(cause)
-    }
-    const edit = { scriptId: script.id, expectedRevision: script.revision, ...slot.position }
-    const requestDigest = createHash('sha256').update(JSON.stringify([edit, request, materials, ceiling])).digest('hex')
-    const id = brandString<QuoteId>(requestDigest)
-    const quote: Quote = { id, step: edit, requestDigest, materials, target: intent.target, ceiling }
-    quotes.set(id, quote)
-    return { quote, request, slot }
+    const prepared = quoteStep(script, step, chains)
+    quotes.set(prepared.quote.id, prepared.quote)
+    return prepared
   }
 
   function start(script: ScriptState, step: Step, quoteId: QuoteId, requestId: RequestId): RunView {
@@ -151,7 +107,7 @@ export function createRuns(
     script.check(step.expectedRevision)
     const id = brandString<RunId>(uuidv7())
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId, requestId, state: 'queued' }
-    const entry: Entry = { script, slot, quote, key: `ply:${id}`, view, applying: false }
+    const entry: Entry = { script, slot, quote, key: runIdempotencyKey(id), view, applying: false }
     runs.set(id, entry)
     requests.set(requestKey, entry)
     transition(entry, 'queued')
@@ -161,7 +117,7 @@ export function createRuns(
       script.checkQuote(slot, quote)
       chain = playbookChains.run(id, { ...request, idempotencyKey: entry.key }, options.owner)
     } catch (cause) {
-      const error = failure(cause)
+      const error = mapRunError(cause)
       if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN') return uncertain(entry, { cause })
       transition(entry, 'failed', { errorCode: error.code })
       throw error
@@ -184,7 +140,7 @@ export function createRuns(
   function reconcile(runId: RunId, cancel = false): RunView {
     const entry = lookup(runId)
     const { script, view, quote } = entry
-    if (!isActive(view.state)) return structuredClone(view)
+    if (!isActiveRunState(view.state)) return structuredClone(view)
     if (view.state === 'queued' || view.state === 'applying' || (cancel && view.state === 'unknown')) {
       throw new PlaybookError('HUA_PLY_BUSY', { runId })
     }
@@ -199,7 +155,7 @@ export function createRuns(
       if (cancel && chain.status === 'running') chain = chains.cancel(chain.id)
       outcome = chains.outcome(chain.id)
     } catch (cause) {
-      if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_FORBIDDEN') throw failure(cause)
+      if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_FORBIDDEN') throw mapRunError(cause)
       return uncertain(entry, { ...ids, cause })
     }
     if (!outcome) {
@@ -248,7 +204,7 @@ export function createRuns(
       script.checkQuote(slot, quote)
       receipt = playbookChains.apply(runId, view.chainRunId, origin)
     } catch (cause) {
-      const error = failure(cause)
+      const error = mapRunError(cause)
       if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN' || error.code === 'HUA_PLY_STORAGE_FAILED') uncertain(entry, { cause })
       else {
         entry.applying = false

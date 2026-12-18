@@ -105,6 +105,13 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
         WHERE state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown');
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    db.exec(`
+      ALTER TABLE script_runs ADD COLUMN expected_revision INTEGER NOT NULL DEFAULT 1 CHECK (expected_revision > 0)
+    `)
+  },
 }]
 
 /** 工作台 Host 插件名。 */

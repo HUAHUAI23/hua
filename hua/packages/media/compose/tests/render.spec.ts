@@ -1,9 +1,9 @@
 /** 经 Host 受管进程生成异构原件，并在本地逐帧回读拼接结果。 */
 import { existsSync } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
-import { createComposeExecutor, type ComposePictures } from '@hua/compose'
+import { COMPOSE_CAPTION_FONT_FILE, createComposeExecutor, type ComposePictures } from '@hua/compose'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { newMediaObjectId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -51,13 +51,46 @@ async function audioRms(ffmpeg: Ffmpeg, path: string, startMs: number, endMs: nu
   return Math.sqrt(energy / (lastSample - firstSample))
 }
 
+const systemCaptionFont = [
+  '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+  '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
+].find(path => existsSync(path))
+
+async function subtitleBandMetrics(ffmpeg: Ffmpeg, videoPath: string, timeMs: number, width: number, height: number) {
+  const raw = join(dirname(videoPath), `sub-band-${timeMs}.gray`)
+  await ffmpeg.run([
+    '-protocol_whitelist', 'file', '-ss', (timeMs / 1000).toFixed(3), '-i', videoPath,
+    '-frames:v', '1', '-vf', 'format=gray', '-f', 'rawvideo', raw,
+  ])
+  const frame = await readFile(raw)
+  const startRow = Math.floor(height * 0.7)
+  let lit = 0
+  let minY = height
+  let maxY = -1
+  for (let y = startRow; y < height; y++) {
+    const rowOffset = y * width
+    for (let x = 0; x < width; x++) {
+      if ((frame[rowOffset + x] ?? 0) > 60) {
+        lit++
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+    }
+  }
+  return { lit, height: maxY >= minY ? maxY - minY + 1 : 0 }
+}
+
 describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))('受管 FFmpeg', { timeout: 60000 }, () => {
   it('横版 24 fps 有声和竖版 25 fps 无声素材叠化成 240 帧，检查转场前、中、后画面', async () => {
     const { options, execution, edl, ffmpeg, home } = await setup()
     let frames = new Uint8Array(0)
     const probes: unknown[] = []
     const executor = createComposeExecutor(options, async ({ signal }, _, pictures) => {
-      for (const path of [...pictures.normalized, pictures.video]) probes.push(await ffmpeg.probe(path, signal))
+      for (const path of [...pictures.normalized, pictures.video, pictures.output]) probes.push(await ffmpeg.probe(path, signal))
+      expect(pictures.probe).toMatchObject({
+        width: 1920, height: 1080, durationMs: 8000, videoCodec: 'h264', audioCodec: 'aac', sampleRate: 48_000, channels: 2,
+      })
+      expect(pictures.probe.bytes).toBeGreaterThan(0)
       frames = await pixels(ffmpeg, pictures)
       return { status: 'succeeded', outputMediaId: newMediaObjectId() }
     })
@@ -67,6 +100,7 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(probes).toMatchObject([
       { streams: [video, audio] }, { streams: [video, audio] },
       { streams: [video], format: { duration: '8.000000' } },
+      { streams: [{ ...video, codec_name: 'h264' }, { ...audio, codec_name: 'aac' }], format: { duration: '8.000000' } },
     ])
     expect(frames.length).toBe(240)
     expect(frames[119]).toBeLessThan(10)
@@ -146,6 +180,82 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(spawn.mock.calls.at(-1)?.[0].argv).toContain(stage === 'transcode' ? '-ss' : '-an')
     expect(await child.value.waitForExit(AbortSignal.timeout(1000))).toBe(true)
     expect(finish).not.toHaveBeenCalled()
+    expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
+  })
+
+  it('缺字体时字幕任务在预检拒绝，空字幕轨跳过烧录并封装有效 MP4', async () => {
+    const { options, execution, edl, home } = await setup()
+    const shortClip = { ...edl.clips[0]!, inMs: 0, outMs: 1000, dissolveMs: 0 }
+    const finish = vi.fn<Parameters<typeof createComposeExecutor>[1]>(async () => ({
+      status: 'succeeded', outputMediaId: newMediaObjectId(),
+    }))
+    const executor = createComposeExecutor(options, finish)
+
+    const missingFontResult = await executor.run(execution, {
+      ...edl,
+      clips: [shortClip],
+      captions: [{ startMs: 0, endMs: 800, text: '缺字体中文' }],
+    })
+    expect(missingFontResult).toEqual({ status: 'failed', error: { code: 'HUA_COMPOSE_UNSUPPORTED', stage: 'check' } })
+    expect(finish).not.toHaveBeenCalled()
+
+    const skipResult = await executor.run(execution, { ...edl, clips: [shortClip], captions: [] })
+    expect(skipResult.status).toBe('succeeded')
+    expect(execution.reportProgress.mock.calls.map(([p]) => p.stage)).not.toContain('subtitle')
+    expect(finish.mock.calls[0]![2].probe).toMatchObject({
+      width: 1920, height: 1080, durationMs: 1000, videoCodec: 'h264', audioCodec: 'aac',
+    })
+    expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
+  })
+
+  it.runIf(Boolean(systemCaptionFont))('用随包中文字体烧录中文、显式换行和转义后的 ASS 指令，并封装探测 MP4', async () => {
+    const { options, execution, edl, ffmpeg, home } = await setup()
+    await mkdir(join(home, 'fonts'), { recursive: true })
+    await copyFile(systemCaptionFont!, join(home, 'fonts', COMPOSE_CAPTION_FONT_FILE))
+
+    const shortEdl = {
+      ...edl,
+      clips: [{ ...edl.clips[0]!, inMs: 0, outMs: 2000, dissolveMs: 0 }],
+      captions: [
+        { startMs: 0, endMs: 600, text: '中文单行' },
+        { startMs: 600, endMs: 1200, text: '第一行中文\n第二行中文' },
+        { startMs: 1200, endMs: 1800, text: '{\\alpha&HFF&}可见\\N不换行' },
+      ],
+    }
+
+    let measured = {
+      singleLine: { lit: 0, height: 0 },
+      twoLines: { lit: 0, height: 0 },
+      escapedTag: { lit: 0, height: 0 },
+      blankTail: { lit: 0, height: 0 },
+    }
+    let outputProbe: ComposePictures['probe'] | undefined
+    const executor = createComposeExecutor(options, async (_, __, pictures) => {
+      outputProbe = pictures.probe
+      measured = {
+        singleLine: await subtitleBandMetrics(ffmpeg, pictures.output, 300, 1920, 1080),
+        twoLines: await subtitleBandMetrics(ffmpeg, pictures.output, 900, 1920, 1080),
+        escapedTag: await subtitleBandMetrics(ffmpeg, pictures.output, 1500, 1920, 1080),
+        blankTail: await subtitleBandMetrics(ffmpeg, pictures.output, 1900, 1920, 1080),
+      }
+      return { status: 'succeeded', outputMediaId: newMediaObjectId() }
+    })
+
+    expect(await executor.run(execution, shortEdl)).toMatchObject({ status: 'succeeded' })
+    expect(outputProbe).toMatchObject({
+      width: 1920, height: 1080, videoCodec: 'h264', audioCodec: 'aac', sampleRate: 48_000, channels: 2,
+    })
+    expect(Math.abs((outputProbe?.durationMs ?? 0) - 2000)).toBeLessThanOrEqual(34)
+    expect(execution.reportProgress.mock.calls.map(([p]) => p)).toContainEqual({ stage: 'subtitle', completed: 0, total: 1 })
+    expect(execution.reportProgress.mock.calls.map(([p]) => p)).toContainEqual({ stage: 'subtitle', completed: 1, total: 1 })
+    expect(execution.reportProgress.mock.calls.map(([p]) => p)).toContainEqual({ stage: 'mux', completed: 1, total: 1 })
+
+    expect(measured.blankTail.lit).toBe(0)
+    expect(measured.singleLine.lit).toBeGreaterThan(200)
+    expect(measured.singleLine.height).toBeGreaterThan(20)
+    expect(measured.twoLines.height).toBeGreaterThan(measured.singleLine.height * 1.6)
+    expect(measured.escapedTag.lit).toBeGreaterThan(measured.singleLine.lit)
+    expect(measured.escapedTag.height).toBeLessThan(measured.singleLine.height * 1.4)
     expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
   })
 })
