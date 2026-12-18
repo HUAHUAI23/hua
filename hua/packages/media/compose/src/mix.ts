@@ -1,4 +1,9 @@
 /** CMP-3c 音频时间线和多轨混音的 FFmpeg 图。 */
+import { stat } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
+import type { Ffmpeg } from '@hua/ffmpeg'
+import type { LocalTaskExecution } from '@hua/gen-tasks'
+import { ComposeError } from './contract.ts'
 import { timelineDurationMs, type EditList } from './edl.ts'
 
 /** CMP 音频中间格式的固定采样率。 */
@@ -68,4 +73,45 @@ export function audioGraphFor(edl: EditList): string {
     )
   }
   return graph.join(';')
+}
+
+/** 音频混音阶段所需的 Host 文件和 TSK 进度通道。 */
+export interface MixAudioOptions {
+  readonly ffmpeg: Ffmpeg
+  readonly execution: LocalTaskExecution
+  readonly edl: EditList
+  readonly normalized: readonly string[]
+  readonly trackPaths: readonly string[]
+  readonly directory: string
+  readonly bitrate: number
+}
+
+/**
+ * 将规范化片段和附加音轨混成与画面等长的 AAC 文件。
+ * @param options - FFmpeg、执行代次、输入文件和输出码率。
+ * @returns 私有执行目录内的音频文件绝对路径。
+ */
+export async function mixAudio(options: MixAudioOptions): Promise<string> {
+  const { ffmpeg, execution, edl, normalized, trackPaths, directory, bitrate } = options
+  const { signal } = execution
+  if (normalized.length !== edl.clips.length || trackPaths.length !== edl.tracks.length) {
+    throw new ComposeError('HUA_COMPOSE_INVALID_OUTPUT', { stage: 'mix' })
+  }
+  if (!normalized.every(isAbsolute) || !trackPaths.every(isAbsolute) || !isAbsolute(directory)) {
+    throw new ComposeError('HUA_COMPOSE_INVALID_OUTPUT', { stage: 'mix' })
+  }
+  const output = join(directory, 'audio.m4a')
+  execution.reportProgress({ stage: 'mix', completed: 0, total: 1 })
+  signal.throwIfAborted()
+  await ffmpeg.run([
+    ...normalized.flatMap(path => ['-protocol_whitelist', 'file', '-i', path]),
+    ...trackPaths.flatMap(path => ['-protocol_whitelist', 'file', '-i', path]),
+    '-filter_complex', audioGraphFor(edl), '-map', '[audio]', '-vn',
+    '-c:a', 'aac', '-b:a', String(bitrate), '-ar', String(COMPOSE_AUDIO_RATE), '-ac', '2',
+    '-movflags', '+faststart', output,
+  ], { signal })
+  signal.throwIfAborted()
+  if (!(await stat(output)).size) throw new ComposeError('HUA_COMPOSE_INVALID_OUTPUT', { stage: 'mix' })
+  execution.reportProgress({ stage: 'mix', completed: 1, total: 1 })
+  return output
 }

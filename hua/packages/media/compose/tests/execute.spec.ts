@@ -46,14 +46,16 @@ it('同一配方只生成一次，重复片段仍逐段报告，后续阶段结�
   const { options, execution, edl, finish, run, home } = await setup()
   const result = await createComposeExecutor(options, finish).run(execution, edl)
   expect(result.status).toBe('succeeded')
-  expect(run).toHaveBeenCalledTimes(3)
+  expect(run).toHaveBeenCalledTimes(4)
   const pictures = finish.mock.calls[0]![2]
   expect(pictures.normalized).toEqual([pictures.normalized[0], pictures.normalized[0]])
+  expect(pictures.audio).toContain('/audio.m4a')
   expect(execution.reportProgress.mock.calls.map(([p]) => p)).toEqual([
     { stage: 'check', completed: 1, total: 1 },
     { stage: 'transcode', completed: 0, total: 2 }, { stage: 'transcode', completed: 1, total: 2 },
     { stage: 'transcode', completed: 2, total: 2 },
     { stage: 'join', completed: 0, total: 1 }, { stage: 'join', completed: 1, total: 1 },
+    { stage: 'mix', completed: 0, total: 1 }, { stage: 'mix', completed: 1, total: 1 },
   ])
   expect(await readdir(home)).toEqual([])
 })
