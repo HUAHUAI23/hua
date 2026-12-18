@@ -30,7 +30,7 @@ export function apply(ctx: Context): void {
   if (!scopeOf(ctx)) throw new Error('Director skills require a preset scope')
   ctx.skills.registerProvider(() => ({
     name,
-    list: async () => catalog,
+    list: () => Promise.resolve(catalog),
     async get(candidate) {
       const guide = guides.find(row => row.name === candidate.locator)
       if (!guide) return undefined

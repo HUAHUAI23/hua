@@ -8,7 +8,9 @@ it('refuses a global mount and releases cached guides with the preset', async ()
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(SkillRegistry)
-  expect(() => skills.apply(ctx)).toThrow('preset scope')
+  expect(() => {
+    skills.apply(ctx)
+  }).toThrow('preset scope')
   const scope = {}
   const preset = createScope(ctx, scope)
   await preset.ctx.plugin(skills)

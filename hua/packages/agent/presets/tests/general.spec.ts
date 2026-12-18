@@ -34,7 +34,7 @@ it('rejects a disabled domain plugin and duplicate scope entries', () => {
   for (const name of ['cordis:group', '@deepseek-ai/cordis-plugin-group']) {
     const nested = { id: 'nested', name, config: [{ id: 'guides', name: '@hua/skills' }] }
     expect(() => definition(generalConfig, [nested])).toThrow('director skills')
-    expect(() => definition({ ...generalConfig, plugins: [nested, ...generalConfig.plugins] }, [])).toThrow('director skills')
+    expect(() => definition({ ...generalConfig, plugins: [nested, ...plugins] }, [])).toThrow('director skills')
   }
 })
 
