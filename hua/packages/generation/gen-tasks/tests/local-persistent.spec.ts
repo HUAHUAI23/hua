@@ -1,8 +1,8 @@
 /** SQLite local task service uses the same black-box contract as the fake. */
 import { Context } from '@deepseek-ai/cordis'
 import { openTestDatabase, type SqliteSession } from '@hua/db'
-import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS } from '@hua/gen-tasks'
-import { newProjectId, uuidv7 } from '@hua/ids'
+import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
+import { newMediaObjectId, newProjectId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { localTaskContract } from './local-contract.ts'
 
@@ -129,12 +129,12 @@ describe('ctx.localTasks SQLite service', () => {
     ctx.on('hua/task/local-recovered', event => { events.push(`recovered ${event.taskId} ${event.status}`) })
     const restarted = open()
     expect(restarted.get(projectId, taskId)).toEqual(pending)
-    expect(restarted.get(projectId, other.taskId)).toMatchObject({ status: 'queued', generation: 1, statusVersion: 3 })
+    expect(restarted.get(projectId, other.taskId)).toMatchObject({ status: 'running', generation: 1, statusVersion: 2 })
     const asyncHook = (): unknown => ({ then() {} })
     expect(() => restarted.registerExecutor('compose', { run, onSettled: asyncHook }))
       .toThrow(expect.objectContaining({ code: 'HUA_DB_ASYNC_CALLBACK' }))
     expect(restarted.get(projectId, taskId)).toEqual(pending)
-    expect(events).toEqual([`recovered ${other.taskId} queued`])
+    expect(events).toEqual([])
 
     const releases: string[] = []
     ctx.effect(() => restarted.registerExecutor('compose', {
@@ -143,14 +143,58 @@ describe('ctx.localTasks SQLite service', () => {
     }))
     const final = restarted.get(projectId, taskId)
     expect(final).toEqual({ ...pending, status: 'cancelled', statusVersion: 4 })
-    expect(releases).toEqual([taskId])
-    expect(events).toEqual([`recovered ${other.taskId} queued`, `settled ${taskId}`, `recovered ${taskId} cancelled`])
+    const failed = restarted.get(projectId, other.taskId)
+    expect(failed).toMatchObject({ status: 'failed', generation: 1, statusVersion: 3, error: { code: 'HUA_COMPOSE_INTERRUPTED', stage: 'check' } })
+    expect(releases).toEqual([taskId, other.taskId])
+    expect(events).toEqual([
+      `settled ${taskId}`, `recovered ${taskId} cancelled`,
+      `settled ${other.taskId}`, `recovered ${other.taskId} failed`,
+    ])
     restarted.dispose()
     events.length = 0
     const next = open()
     ctx.effect(() => next.registerExecutor('compose', { run }))
     expect(next.get(projectId, taskId)).toEqual(final)
-    expect(events).toEqual([`recovered ${other.taskId} queued`])
+    expect(next.get(projectId, other.taskId)).toEqual(failed)
+    expect(events).toEqual([])
+  })
+
+  it.each([true, false])('重启后拒绝旧执行器的进度与结果，取消意图为 %s', async cancelled => {
+    const { service, ctx, open } = setup()
+    const input = request()
+    const { projectId } = input
+    const late = Promise.withResolvers<LocalTaskOutcome>()
+    const executions: LocalTaskExecution[] = []
+    ctx.effect(() => service.registerExecutor('compose', {
+      run(execution) {
+        executions.push(execution)
+        return late.promise
+      },
+      onSettled() { throw new Error('stale execution') },
+    }))
+    const { taskId } = service.enqueue(input, () => {})
+    const running = service.run(projectId, taskId)
+    const progress = { stage: 'mix', completed: 0, total: 1 } as const
+    const old = executions[0]!
+    old.reportProgress(progress)
+    const restarted = open()
+    if (cancelled) {
+      old.signal.addEventListener('abort', () => {
+        expect(restarted.get(projectId, taskId).cancelRequested).toBe(true)
+      })
+      const results = await Promise.all(Array.from({ length: 8 }, () => service.cancel(projectId, taskId)))
+      expect(results.every(task => task.statusVersion === 4 && task.cancelRequested)).toBe(true)
+      expect(old.signal.aborted).toBe(true)
+    }
+    ctx.effect(() => restarted.registerExecutor('compose', { run: () => late.promise }))
+    const final = restarted.get(projectId, taskId)
+    expect(final).toMatchObject(cancelled
+      ? { status: 'cancelled', statusVersion: 5 }
+      : { status: 'failed', statusVersion: 4, error: { code: 'HUA_COMPOSE_INTERRUPTED', stage: 'mix' } })
+    expect(() => { old.reportProgress(progress) }).toThrow('HUA_TASK_STATE_CONFLICT')
+    late.resolve({ status: 'succeeded', outputMediaId: newMediaObjectId() })
+    await expect(running).rejects.toMatchObject({ code: 'HUA_TASK_STATE_CONFLICT' })
+    expect(restarted.get(projectId, taskId)).toEqual(final)
   })
 
   it('跨服务同键并发由 SQLite 唯一约束收敛，认领只允许一个代次', async () => {
