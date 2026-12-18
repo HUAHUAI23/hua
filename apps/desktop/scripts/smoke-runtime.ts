@@ -2,6 +2,7 @@
 
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -9,6 +10,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { dump } from 'js-yaml'
 import { readPrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
+import { createSafeStorageChannel } from '../src/safe-storage-channel.ts'
 import { DesktopHostProcess } from '../src/host-process.ts'
 import { createPluginProfile } from '../src/project-manager.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
@@ -27,7 +29,7 @@ export function assertOfficeSkillsLoadable(results: ReadonlyArray<{ readonly nam
 }
 
 /**
- * Check CLI package operations, Host startup, its frontend, external plugins, packaged Office skill loading,
+ * Check CLI package operations, Hua Host startup, renderer plugin activation, external plugins, Office skill loading,
  * and real Office rendering, conversion, and recalculation.
  * @param root - Materialized dsh resources.
  * @param node - Prepared target Electron executable.
@@ -40,23 +42,43 @@ export async function smokeDesktopRuntime(
   root: string, node: string, runtime: DesktopRuntimeDescriptor, environment: NodeJS.ProcessEnv, resourcesRuntime: string,
 ): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-smoke-'))
-  const profile = join(home, 'profiles', 'desktop')
+  const cliProfile = join(home, 'profiles', 'desktop')
+  const profile = join(home, 'profiles', 'hua')
   const hostEnvironment = {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !/^(?:npm|pnpm|corepack)_/iu.test(name))),
-    DSH_HOME: home, HOME: home, USERPROFILE: home,
+    HUA_HOME: home, DSH_HOME: home, HOME: home, USERPROFILE: home,
     XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_STATE_HOME: home,
     APPDATA: home, LOCALAPPDATA: home,
     npm_config_userconfig: join(home, 'npmrc'), npm_config_globalconfig: join(home, 'npmrc'),
     npm_config_store_dir: join(home, 'store'), npm_config_enable_global_virtual_store: 'false',
   }
   const host = new DesktopHostProcess(node, root, profile, {
+    // A fresh Hua profile asks Main for a refresh token before the renderer starts.
+    channels: [{
+      attach(child, control) {
+        return (message) => {
+          if (typeof message !== 'object' || message === null
+            || !('type' in message) || message.type !== 'hua-account-platform'
+            || !('op' in message) || message.op !== 'read'
+            || !('requestId' in message) || typeof message.requestId !== 'number') return false
+          child.send({ type: message.type, requestId: message.requestId, ok: true, value: null }, (error) => {
+            if (error !== null) control.fail(error)
+          })
+          return true
+        }
+      },
+    }, createSafeStorageChannel({
+      isEncryptionAvailable: () => false,
+      getSelectedStorageBackend: () => 'unknown',
+      encryptString: () => { throw new Error('Smoke profile has no keychain') },
+      decryptString: () => { throw new Error('Smoke profile has no keychain') },
+    }, process.platform)],
     environment: hostEnvironment, primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
     packageManager: { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     writeFileSync(join(home, 'npmrc'), '')
-    createPluginProfile(profile)
     const pluginName = 'desktop-runtime-smoke-plugin'
     const plugin = join(home, pluginName)
     mkdirSync(plugin, { recursive: true })
@@ -73,13 +95,16 @@ export function apply(ctx) {
 }
 `)
     writeFileSync(join(installedPlugin, 'bundle.yml'), `- insert:\n    - id: ${installedName}\n      name: ${installedName}\n      inject: [webServer]\n`)
-    appendFileSync(join(profile, 'pnpm-workspace.yaml'), 'offline: true\nupdateNotifier: false\n')
+    for (const dir of [cliProfile, profile]) {
+      createPluginProfile(dir)
+      appendFileSync(join(dir, 'pnpm-workspace.yaml'), 'offline: true\nupdateNotifier: false\n')
+    }
     const cli = join(root, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
     const runCli = (args: string[]) => promisify(execFile)(node,
       ['--expose-internals', cli, 'plugin', '--profile', 'desktop', ...args],
       { cwd: home, env: { ...hostEnvironment, ELECTRON_RUN_AS_NODE: '1' }, timeout: 120_000, windowsHide: true })
     await runCli(['add', `file:${installedPlugin}`, '--offline', '--ignore-scripts'])
-    const installedEntry = join(profile, 'node_modules', installedName, 'index.js')
+    const installedEntry = join(cliProfile, 'node_modules', installedName, 'index.js')
     if (readFileSync(installedEntry, 'utf8') !== readFileSync(join(installedPlugin, 'index.js'), 'utf8')) {
       throw new Error('desktop runtime: CLI did not install the local plugin')
     }
@@ -199,6 +224,16 @@ export function apply(ctx) {
     if (response.status !== 200 || !(await response.text()).includes('<html')) {
       throw new Error('desktop runtime: packaged frontend smoke failed')
     }
+    // The packaged executable always starts its own shell. Use the workspace Electron
+    // to exercise the packaged Host's actual frontend and Hua plugin roster.
+    const electron: string = createRequire(import.meta.url)('electron')
+    await promisify(execFile)(electron, [
+      '--disable-gpu', '--disable-background-networking', '--user-data-dir=' + join(home, 'renderer'),
+      fileURLToPath(new URL('../tests/fixtures/client-activation.mjs', import.meta.url)),
+    ], {
+      cwd: home, timeout: 60_000, windowsHide: true,
+      env: { ...hostEnvironment, ELECTRON_RUN_AS_NODE: undefined, HUA_SMOKE_URL: ready.url, HUA_SMOKE_COOKIE: cookie },
+    })
     const pluginResponse = await fetch(new URL('/desktop-smoke', ready.url), { headers: { cookie } })
     if (await pluginResponse.text() !== 'plugin route ready') throw new Error('desktop runtime: plugin HTTP route failed')
     const installation = await fetch(new URL('/desktop-smoke-install', ready.url), {

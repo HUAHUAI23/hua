@@ -133,10 +133,11 @@ function registerModelsSection(ctx: Context): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
   const actions: ModelsSettingsActions = {
-    listModels: () => ctx.remote.generation.models().then(unwrap),
-    listConnections: () => ctx.remote.connections.list().then(unwrap),
+    // The gateway counts positional arguments before omitting undefined fields on the wire.
+    listModels: () => ctx.remote.generation.models(undefined).then(unwrap),
+    listConnections: () => ctx.remote.connections.list(undefined).then(unwrap),
     upsertConnection: input => ctx.remote.connections.upsert(input).then(unwrap),
-    removeConnection: id => ctx.remote.connections.remove(id).then(unwrap),
+    removeConnection: id => ctx.remote.connections.removeConnection(id).then(unwrap),
     testConnection: id => ctx.remote.connections.test(id).then(unwrap),
     getCapabilitySource: kind => ctx.remote.connections.sourceFor(kind).then(unwrap),
     setCapabilitySource: (kind, source) => ctx.remote.connections.setSourceFor(kind, source).then(unwrap),
