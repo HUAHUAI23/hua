@@ -121,18 +121,21 @@ export class DesktopAccountPlatformChannel implements DesktopHostChannel {
   }
 
   async #readToken(): Promise<string | null> {
-    assertSecureStorage()
     let info
     try { info = await lstat(this.#path) } catch (error) {
       if (isErrno(error, 'ENOENT')) return null
       throw new Error('Account secure storage could not be read')
     }
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('Account secure storage record is invalid')
+    diagnostic('account token decrypt started')
+    assertSecureStorage()
     try {
       const token = safeStorage.decryptString(await readFile(this.#path))
       if (token.length < 32 || token.length > MAX_TOKEN_LENGTH) throw new Error('invalid token length')
+      diagnostic('account token decrypt completed')
       return token
     } catch (error) {
+      diagnostic('account token decrypt failed')
       throw new Error('Account secure storage record could not be decrypted', { cause: error })
     }
   }
@@ -140,6 +143,7 @@ export class DesktopAccountPlatformChannel implements DesktopHostChannel {
   private readToken(): Promise<string | null> { return this.#readToken() }
 
   private async writeToken(token: string): Promise<void> {
+    diagnostic('account token encrypt started')
     assertSecureStorage()
     const directory = dirname(this.#path)
     await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -147,7 +151,9 @@ export class DesktopAccountPlatformChannel implements DesktopHostChannel {
     try {
       await writeFile(temporary, safeStorage.encryptString(token), { flag: 'wx', mode: 0o600 })
       await rename(temporary, this.#path)
+      diagnostic('account token encrypt completed')
     } catch (error) {
+      diagnostic('account token encrypt failed')
       await rm(temporary, { force: true }).catch((_cleanupFailed: unknown) => {
         // The unique encrypted temporary file is not a readable token record.
       })
@@ -204,10 +210,16 @@ export class DesktopAccountPlatformChannel implements DesktopHostChannel {
 }
 
 function assertSecureStorage(): void {
+  diagnostic('safeStorage availability check started')
   if (!safeStorage.isEncryptionAvailable()) throw new Error('System secure storage is unavailable')
   if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') {
     throw new Error('Linux secure storage is unavailable')
   }
+  diagnostic('safeStorage availability check completed')
+}
+
+function diagnostic(message: string): void {
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') console.error(`desktop account storage: ${message}`)
 }
 
 function trustedExternalUrl(value: string): URL {
