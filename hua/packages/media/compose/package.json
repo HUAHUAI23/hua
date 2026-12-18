@@ -17,8 +17,11 @@
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:^",
     "@hua/contracts": "workspace:~",
+    "@hua/db": "workspace:~",
     "@hua/ffmpeg": "workspace:~",
+    "@hua/gen-tasks": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~",
     "zod": "4.6.6"
   },
   "devDependencies": {
