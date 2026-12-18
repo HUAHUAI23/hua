@@ -1,0 +1,767 @@
+/** 持久单步运行服务的报价冻结、方法/承接映射、审批防篡改与同键并发去重测试。 */
+import { Worker } from 'node:worker_threads'
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { JobId } from '@deepseek-ai/dsh-jobs'
+import {
+  chainDefinitions, ChainError, ChainRegistry, createFakeChains, newChainRunId, screenplayChain,
+  screenplayProtocols, type ChainCompletion, type ChainRequest, type ChainRun,
+} from '@hua/chains'
+import { openTestDatabase } from '@hua/db'
+import { createDocumentsService, DOCUMENT_MIGRATIONS, type DocumentScope } from '@hua/documents'
+import type { CostEstimate } from '@hua/generation'
+import { newCanvasId, newProjectId, uuidv7 } from '@hua/ids'
+import {
+  createPlaybookRunner, PLAYBOOK_MIGRATIONS, PlaybookError,
+  type Checkpoint, type MethodDefinition, type PlaybookRunEvent, type Position,
+  type Quote, type QuoteId, type RequestId, type ScriptId, type ScriptView, type StageId, type Step, type StepId,
+} from '@hua/playbooks'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+
+const person = { author: 'person' } as const
+const defaultCost: CostEstimate = { currency: 'CNY', amount: 2.5, metrics: { calls: 3, inputTokens: 1200 } }
+const reqId = () => brandString<RequestId>(uuidv7())
+const plyError = (code: PlaybookError['code']): unknown => expect.objectContaining({ name: 'PlaybookError', code })
+const stepOf = (view: ScriptView, focus = view.focus): Step => ({
+  scriptId: view.id,
+  expectedRevision: view.revision,
+  ...focus,
+})
+
+const outlineStage = brandString<StageId>('outline')
+const beatStep = brandString<StepId>('beat')
+const scriptStage = brandString<StageId>('screenplay')
+const prepStep = brandString<StepId>('prep')
+const draftStep = brandString<StepId>('draft')
+const polishStep = brandString<StepId>('polish')
+
+const multiStageMethod: MethodDefinition = {
+  name: '两阶段分集写作',
+  formatVersion: 1,
+  language: 'zh-Hans',
+  delivery: { stageId: scriptStage, stepId: polishStep },
+  stages: [
+    {
+      id: outlineStage,
+      title: '分集大纲',
+      episodic: { batchSize: 2, resumeStep: beatStep, continuity: 0 },
+      steps: [{
+        id: beatStep,
+        title: '节拍表',
+        instruction: '按原文写出本集大纲',
+        scope: 'episode',
+        context: [{ kind: 'source' }],
+      }],
+    },
+    {
+      id: scriptStage,
+      title: '分集剧本',
+      episodic: { batchSize: 2, resumeStep: draftStep, continuity: 2, follows: outlineStage },
+      steps: [
+        {
+          id: prepStep,
+          title: '全剧圣经',
+          instruction: '提炼全剧人物与世界观设定',
+          scope: 'series',
+          context: [{ kind: 'source' }],
+        },
+        {
+          id: draftStep,
+          title: '初稿',
+          instruction: '结合设定、大纲和前两集写本集剧本初稿',
+          scope: 'episode',
+          // 刻意把全剧 step 放在分集承接之后，验证 stableReferenceOrder 会把全剧材料置前且分集按集号升序。
+          context: [
+            { kind: 'source' },
+            { kind: 'continuity', count: 2 },
+            { kind: 'follows_delivery', stageId: outlineStage },
+            { kind: 'step', stageId: scriptStage, stepId: prepStep },
+          ],
+        },
+        {
+          id: polishStep,
+          title: '精修稿',
+          instruction: '润色初稿对白与动作描写',
+          scope: 'episode',
+          context: [{ kind: 'step', stageId: scriptStage, stepId: draftStep }],
+        },
+      ],
+    },
+  ],
+}
+
+const simpleStage = brandString<StageId>('drafts')
+const simpleStep = brandString<StepId>('write')
+const simpleMethod: MethodDefinition = {
+  name: '逐集写作',
+  formatVersion: 1,
+  language: 'zh-Hans',
+  delivery: { stageId: simpleStage, stepId: simpleStep },
+  stages: [{
+    id: simpleStage,
+    title: '初稿',
+    episodic: { batchSize: 2, resumeStep: simpleStep, continuity: 1 },
+    steps: [{
+      id: simpleStep,
+      title: '剧本',
+      instruction: '按原文写一集',
+      scope: 'episode',
+      context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }],
+    }],
+  }],
+}
+
+function unused(): never {
+  throw new Error('剧本链不得访问其他写入目标')
+}
+
+function setup(options: { method?: MethodDefinition; episodes?: readonly { episode: number; title: string }[] } = {}) {
+  const { database, path, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  database.registerMigrations('documents', DOCUMENT_MIGRATIONS)
+  database.registerMigrations('playbooks', PLAYBOOK_MIGRATIONS)
+  for (const table of ['documents', 'document_versions']) {
+    database.registerBackupTable({ table, entityType: table === 'documents' ? 'document' : 'document_version' })
+  }
+  for (const table of ['script_methods', 'scripts', 'script_checkpoints']) {
+    database.registerBackupTable({ table, entityType: table.slice(0, -1) })
+  }
+
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  const documents = createDocumentsService(ctx)
+  ctx.provide('documents', documents)
+
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const otherScope: DocumentScope = { kind: 'project', id: newProjectId() }
+  const policy = {
+    allowed: true,
+    approved: true,
+    chainApproved: true,
+    ceiling: structuredClone(defaultCost) as CostEstimate | undefined,
+  }
+  const canAccess = (candidate: DocumentScope) => policy.allowed && candidate.kind === scope.kind && candidate.id === scope.id
+
+  const execute = vi.fn(async (request: ChainRequest): Promise<ChainCompletion> => {
+    if (request.chain !== 'screenplay') return unused()
+    const { source, continuity = [] } = request.intent
+    const basisRefs = [...(source ? [source] : []), ...continuity]
+    return {
+      status: 'succeeded',
+      usage: defaultCost,
+      diagnostics: [],
+      candidate: { chain: 'screenplay', content: '# 第一场 渡口夜雨\n林舟靠岸。', basisRefs },
+    }
+  })
+
+  const registry = new ChainRegistry(chainDefinitions.map(({ key }) => (
+    key === 'screenplay'
+      ? { key, protocols: screenplayProtocols, execute }
+      : { key, protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } }, execute: unused }
+  )))
+
+  const { chains, playbooks: privileged } = createFakeChains({
+    registry,
+    canAccess,
+    quote: () => policy.ceiling,
+    approved: () => policy.chainApproved,
+    targets: {
+      documents,
+      storyAssets: { get: unused, manifest: unused, upsert: unused },
+      styleProfiles: { read: unused, save: unused },
+      insertPlan: unused,
+      generation: { spec: unused },
+      resolveBinding: unused,
+    },
+  })
+
+  const estimateSpy = vi.spyOn(chains, 'estimate')
+  const runSpy = vi.fn(privileged.run.bind(privileged))
+  const approvedSpy = vi.fn<(quote: Quote) => boolean>(() => policy.approved)
+  const onRun = vi.fn<(event: PlaybookRunEvent) => void>()
+
+  const makeRunner = () => createPlaybookRunner({
+    ctx,
+    database,
+    documents,
+    canAccess,
+    chains,
+    playbookChains: { run: runSpy },
+    approved: approvedSpy,
+    onRun,
+  })
+
+  const runner = makeRunner()
+  const method = runner.publish(scope, options.method ?? simpleMethod)
+  const sourceDoc = documents.create(scope, { kind: 'text', title: '原文', content: '雨夜渡口，灯火摇曳。', ...person })
+  const episodes = options.episodes ?? [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }]
+  const work = runner.create(scope, {
+    title: '潮汐',
+    methodId: method.id,
+    source: { documentId: sourceDoc.id, version: 1 },
+    episodes,
+  })
+
+  function seedCheckpoint(
+    scriptId: ScriptId,
+    position: Position,
+    inputs: readonly ({ documentId: typeof sourceDoc.id; version: number; position: null }
+      | { documentId: typeof sourceDoc.id; version: number; position: Position; checkpointId: Checkpoint['id']; sourceSeq: number })[],
+    title: string,
+    content: string,
+  ): Checkpoint {
+    const doc = documents.create(scope, {
+      kind: 'script',
+      title,
+      content,
+      author: 'agent',
+      basisRefs: inputs.map(({ documentId, version }) => ({ documentId, version })),
+    })
+    const existing = runner.read(scriptId, position)
+    const prior = existing.checkpoints.at(-1)
+    const id = brandString<Checkpoint['id']>(uuidv7())
+    const seq = (prior?.seq ?? 0) + 1
+    database.transaction(db => {
+      db.writeSyncable('script_checkpoints', {
+        id,
+        script_id: scriptId,
+        stage_id: position.stageId,
+        step_id: position.stepId,
+        episode_no: position.episode ?? 0,
+        seq,
+        parent_id: prior?.id ?? null,
+        document_id: doc.id,
+        version: 1,
+        inputs_json: JSON.stringify(inputs),
+        author: 'agent',
+      })
+      db.writeSyncable('scripts', { id: scriptId, revision: existing.revision + 1 })
+    })
+    return runner.read(scriptId, position).checkpoints.at(-1)!
+  }
+
+  return {
+    database, path, ctx, documents, scope, otherScope, policy, chains, privileged,
+    estimateSpy, runSpy, approvedSpy, execute, onRun, makeRunner, runner, method, sourceDoc, work, seedCheckpoint,
+  }
+}
+
+describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
+  it('把方法指令、全剧准备、跨阶段 follows 与承接窗口映射为稳定有序的 screenplay 请求并持久化运行', () => {
+    const {
+      database, documents, scope, runner, makeRunner, work, sourceDoc,
+      runSpy, approvedSpy, onRun, seedCheckpoint,
+    } = setup({
+      method: multiStageMethod,
+      episodes: [1, 2, 3, 4].map(episode => ({ episode, title: `第${episode}集` })),
+    })
+
+    // 修改原文为 v2：作品起点保持 v1，估价锁定最新原文 v2。
+    documents.save(sourceDoc.id, '新版雨夜渡口原文，机密提示词内容不得泄露。', { ...person, expectedVersion: 1 })
+    const sourceV2 = { documentId: sourceDoc.id, version: 2, position: null } as const
+
+    const prepCp = seedCheckpoint(work.id, { stageId: scriptStage, stepId: prepStep, episode: null }, [sourceV2], '全剧圣经', '人物设定')
+    const outlineCps: Checkpoint[] = []
+    for (const ep of [1, 2, 3, 4]) {
+      outlineCps.push(seedCheckpoint(work.id, { stageId: outlineStage, stepId: beatStep, episode: ep }, [sourceV2], `大纲${ep}`, `大纲内容${ep}`))
+    }
+    const polishCps: Checkpoint[] = []
+    for (const ep of [1, 2, 3]) {
+      const priorContinuity = polishCps.slice(-2).map(cp => ({
+        documentId: cp.documentId, version: cp.version, position: cp.position, checkpointId: cp.id, sourceSeq: cp.seq,
+      }))
+      const draftInputs = [
+        sourceV2,
+        { documentId: prepCp.documentId, version: prepCp.version, position: prepCp.position, checkpointId: prepCp.id, sourceSeq: prepCp.seq },
+        ...priorContinuity,
+        {
+          documentId: outlineCps[ep - 1]!.documentId, version: outlineCps[ep - 1]!.version,
+          position: outlineCps[ep - 1]!.position, checkpointId: outlineCps[ep - 1]!.id, sourceSeq: outlineCps[ep - 1]!.seq,
+        },
+      ]
+      const draftCp = seedCheckpoint(work.id, { stageId: scriptStage, stepId: draftStep, episode: ep }, draftInputs, `初稿${ep}`, `初稿${ep}`)
+      const polishCp = seedCheckpoint(work.id, { stageId: scriptStage, stepId: polishStep, episode: ep }, [{
+        documentId: draftCp.documentId, version: draftCp.version, position: draftCp.position, checkpointId: draftCp.id, sourceSeq: draftCp.seq,
+      }], `精修${ep}`, `精修${ep}`)
+      polishCps.push(polishCp)
+    }
+
+    // 第 4 集初稿：continuity=2 仅取第 2、3 集精修稿（不含第 1 集），且全剧圣经置前，分集按 2 -> 3 -> 4 升序。
+    const current = runner.read(work.id, { stageId: scriptStage, stepId: draftStep, episode: 4 })
+    expect(current.source).toEqual({ documentId: sourceDoc.id, version: 1 })
+    const step = stepOf(current)
+    const quote = runner.estimate(step)
+    expect(runner.estimate(step)).toEqual(quote)
+    expect(quote.materials).toEqual([
+      { documentId: sourceDoc.id, version: 2, position: null },
+      { documentId: prepCp.documentId, version: 1, position: prepCp.position, checkpointId: prepCp.id },
+      { documentId: polishCps[1]!.documentId, version: 1, position: polishCps[1]!.position, checkpointId: polishCps[1]!.id },
+      { documentId: polishCps[2]!.documentId, version: 1, position: polishCps[2]!.position, checkpointId: polishCps[2]!.id },
+      { documentId: outlineCps[3]!.documentId, version: 1, position: outlineCps[3]!.position, checkpointId: outlineCps[3]!.id },
+    ])
+    expect(quote.target).toEqual({ kind: 'create', title: '潮汐 4 初稿' })
+    expect(quote.ceiling).toEqual(defaultCost)
+
+    // 修改估价返回副本不得篡改内部冻结报价或审批入参。
+    Reflect.set(quote.ceiling, 'amount', 0)
+    const firstMaterial = quote.materials[0]
+    if (!firstMaterial) throw new Error('测试报价缺少原文材料')
+    Reflect.set(firstMaterial, 'version', 999)
+
+    const id = reqId()
+    const started = runner.run(step, quote.id, id)
+    expect(started).toMatchObject({
+      scriptId: work.id,
+      position: { stageId: scriptStage, stepId: draftStep, episode: 4 },
+      requestId: id,
+      quoteId: quote.id,
+      state: 'running',
+    })
+    expect(started.chainRunId).toBeDefined()
+    expect(started.jobId).toBeDefined()
+    expect(approvedSpy).toHaveBeenCalledTimes(1)
+    expect(approvedSpy.mock.calls[0]?.[0]).toMatchObject({
+      id: quote.id,
+      ceiling: defaultCost,
+    })
+    expect(approvedSpy.mock.calls[0]?.[0].materials[0]).toEqual({
+      documentId: sourceDoc.id,
+      version: 2,
+      position: null,
+    })
+
+    expect(runSpy).toHaveBeenCalledTimes(1)
+    const [playbookRunId, dispatchedRequest] = runSpy.mock.calls[0]!
+    expect(playbookRunId).toBe(started.id)
+    expect(dispatchedRequest).toEqual({
+      chain: 'screenplay',
+      scope,
+      locale: 'zh-Hans',
+      idempotencyKey: `ply:${started.id}`,
+      intent: {
+        instruction: '结合设定、大纲和前两集写本集剧本初稿',
+        target: { kind: 'create', title: '潮汐 4 初稿' },
+        source: { documentId: sourceDoc.id, version: 2 },
+        continuity: [
+          { documentId: prepCp.documentId, version: 1 },
+          { documentId: polishCps[1]!.documentId, version: 1 },
+          { documentId: polishCps[2]!.documentId, version: 1 },
+          { documentId: outlineCps[3]!.documentId, version: 1 },
+        ],
+      },
+    })
+    expect(dispatchedRequest.intent).not.toHaveProperty('draft')
+
+    // SQLite 持久行与事件载荷核对（不得泄露原文正文或提示词）。
+    const row = database.read(db => db.get('SELECT * FROM script_runs WHERE id=?', [started.id]))
+    expect(row).toMatchObject({
+      id: started.id,
+      script_id: work.id,
+      request_id: id,
+      request_hash: quote.requestDigest,
+      expected_revision: step.expectedRevision,
+      state: 'running',
+      chain_run_id: started.chainRunId,
+      error_code: null,
+    })
+    expect(JSON.parse(String(row?.position_json))).toEqual({ stageId: scriptStage, stepId: draftStep, episode: 4 })
+    expect(JSON.parse(String(row?.target_json))).toEqual({ kind: 'create', title: '潮汐 4 初稿' })
+    expect(onRun.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'running'])
+    expect(JSON.stringify(onRun.mock.calls)).not.toContain('机密提示词内容')
+
+    // 重建服务实例（模拟重启）后仍能读取持久活动运行并阻止重复估价和手改。
+    const reopened = makeRunner()
+    const viewAfterRestart = reopened.read(work.id)
+    expect(viewAfterRestart.focus).toEqual({ stageId: scriptStage, stepId: draftStep, episode: 4 })
+    expect(viewAfterRestart.activeRun).toMatchObject({
+      id: started.id,
+      requestId: id,
+      quoteId: quote.id,
+      state: 'running',
+      chainRunId: started.chainRunId,
+    })
+    expect(viewAfterRestart.actions).toEqual(['cancel', 'reconcile'])
+    expect(() => reopened.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
+    // 重启后同键同参重放返回同一运行，零派发；同键异修订报冲突。
+    expect(reopened.run(step, quote.id, id).id).toBe(started.id)
+    expect(() => reopened.run({ ...step, expectedRevision: step.expectedRevision + 1 }, quote.id, id))
+      .toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
+    expect(runSpy).toHaveBeenCalledTimes(1)
+
+    // 终态运行同样持久化原始修订，重启后同键异修订不可回放旧结果。
+    database.transaction(db => { db.run("UPDATE script_runs SET state='failed' WHERE id=?", [started.id]) })
+    const terminal = makeRunner()
+    expect(() => terminal.run({ ...step, expectedRevision: step.expectedRevision + 1 }, quote.id, id))
+      .toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
+  })
+
+  it('重写已有稿件先拦截未确认编辑，确认改稿后以 save 目标锁定 expectedVersion 且可由真实 screenplayChain 执行', async () => {
+    const { database, documents, ctx, scope, runner, work, sourceDoc, seedCheckpoint } = setup()
+    const cp = seedCheckpoint(work.id, work.focus, [{ documentId: sourceDoc.id, version: 1, position: null }], '第一集', '旧初稿')
+    const current = runner.read(work.id, work.focus)
+
+    // 手改稿件但未 amend -> estimate 报 HUA_PLY_STALE_INPUT 并附版本差异。
+    documents.save(cp.documentId, '人工修改但未确认', { ...person, expectedVersion: 1 })
+    expect(() => runner.estimate(stepOf(current, work.focus))).toThrow(expect.objectContaining({
+      code: 'HUA_PLY_STALE_INPUT',
+      details: {
+        positions: [work.focus],
+        changes: [{ documentId: cp.documentId, version: 1, position: work.focus, currentVersion: 2 }],
+      },
+    }))
+
+    // amend 确认 v2 后再 estimate，目标锁定 save expectedVersion=2。
+    const amended = runner.amend(stepOf(current, work.focus), { documentId: cp.documentId, version: 2 })
+    const rewriteStep = stepOf(amended, work.focus)
+    const quote = runner.estimate(rewriteStep)
+    expect(quote.target).toEqual({ kind: 'save', documentId: cp.documentId, expectedVersion: 2 })
+
+    // 用真实 screenplayChain 校验映射出的 ChainRequest 可直接执行。
+    const realRegistry = new ChainRegistry(chainDefinitions.map(({ key }) => (
+      key === 'screenplay'
+        ? screenplayChain
+        : { key, protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } }, execute: unused }
+    )))
+    const { chains: realChains, playbooks: realPlaybookChains } = createFakeChains({
+      registry: realRegistry,
+      canAccess: candidate => candidate.kind === scope.kind && candidate.id === scope.id,
+      quote: () => defaultCost,
+      approved: () => true,
+      targets: {
+        documents,
+        storyAssets: { get: unused, manifest: unused, upsert: unused },
+        styleProfiles: { read: unused, save: unused },
+        insertPlan: unused,
+        generation: { spec: unused },
+        resolveBinding: unused,
+      },
+    })
+    const dispatched = vi.fn(async (request: ChainRequest<'screenplay'>) => (
+      screenplayChain.execute(request, {
+        runId: newChainRunId(),
+        signal: new AbortController().signal,
+        protocols: screenplayProtocols['zh-Hans'],
+        progress: () => {},
+        model: {
+          usage: defaultCost,
+          limits: { maxRepairs: 1, maxInputTokens: 4000, maxTokens: 1000 },
+          context: () => ({ documents: [], media: [] }),
+          streamChainText: async () => '# 第一场 重写\n雨停了。',
+        },
+      })
+    ))
+    const realRunner = createPlaybookRunner({
+      ctx,
+      database,
+      documents,
+      canAccess: candidate => candidate.kind === scope.kind && candidate.id === scope.id,
+      chains: realChains,
+      playbookChains: {
+        run: (plyRunId, request) => {
+          void dispatched(request)
+          return realPlaybookChains.run(plyRunId, request)
+        },
+      },
+      approved: () => true,
+    })
+    const realQuote = realRunner.estimate(rewriteStep)
+    const started = realRunner.run(rewriteStep, realQuote.id, reqId())
+    expect(started.state).toBe('running')
+    await expect(dispatched.mock.results[0]?.value).resolves.toMatchObject({
+      status: 'succeeded',
+      candidate: {
+        chain: 'screenplay',
+        content: '# 第一场 重写\n雨停了。',
+        basisRefs: [{ documentId: sourceDoc.id, version: 1 }],
+      },
+    })
+  })
+
+  it('未授权、缺价、旧报价、价格漂移、输入变版与拒批均零派发且不写 script_runs', () => {
+    const {
+      database, documents, scope, policy, runner, method, work, sourceDoc,
+      estimateSpy, runSpy, approvedSpy, execute,
+    } = setup()
+    const step = stepOf(work)
+    const countRuns = () => database.read(db => db.all('SELECT id FROM script_runs')).length
+
+    // 1. 未授权：estimate 与 run 均报 NOT_FOUND 且零调用。
+    policy.allowed = false
+    expect(() => runner.estimate(step)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.run(step, brandString<QuoteId>('fake'), brandString<RequestId>('   ')))
+      .toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(estimateSpy).not.toHaveBeenCalled()
+    expect(runSpy).not.toHaveBeenCalled()
+    expect(countRuns()).toBe(0)
+    policy.allowed = true
+
+    // 2. 缺价或非法估价（负金额/NaN/空币种）-> HUA_PLY_APPROVAL_REQUIRED。
+    policy.ceiling = undefined
+    expect(() => runner.estimate(step)).toThrow(expect.objectContaining({
+      code: 'HUA_PLY_APPROVAL_REQUIRED',
+      details: { causeCode: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' },
+    }))
+    policy.ceiling = { currency: 'CNY', amount: -1, metrics: {} }
+    expect(() => runner.estimate(step)).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+    policy.ceiling = structuredClone(defaultCost)
+
+    // 3. 未知/伪造报价 ID 与跨作品/跨位置复用报价 -> HUA_PLY_APPROVAL_REQUIRED，零派发。
+    const quote = runner.estimate(step)
+    expect(() => runner.run(step, brandString<QuoteId>('unknown-quote'), reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+    expect(() => runner.run({ ...step, episode: 2 }, quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+    const secondWork = runner.create(scope, {
+      title: '第二部',
+      methodId: method.id,
+      source: { documentId: sourceDoc.id, version: 1 },
+      episodes: [{ episode: 1, title: '序' }],
+    })
+    expect(() => runner.run(stepOf(secondWork), quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+    expect(countRuns()).toBe(0)
+
+    // 4. 报价指标键顺序变化不改变摘要，但价格金额或币种漂移须重新审批。
+    policy.ceiling = { currency: 'CNY', amount: 2.5, metrics: { inputTokens: 1200, calls: 3 } }
+    expect(runner.estimate(step).id).toBe(quote.id)
+    policy.ceiling = { currency: 'CNY', amount: 9.9, metrics: { calls: 3 } }
+    expect(() => runner.run(step, quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+    expect(approvedSpy).not.toHaveBeenCalled()
+    expect(runSpy).not.toHaveBeenCalled()
+    expect(countRuns()).toBe(0)
+    policy.ceiling = structuredClone(defaultCost)
+
+    // 5. Host 侧未审批或审批回调抛错 -> HUA_PLY_APPROVAL_REQUIRED，零落库、零派发。
+    policy.approved = false
+    expect(() => runner.run(step, quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+    approvedSpy.mockImplementationOnce(() => { throw new Error('policy unavailable') })
+    expect(() => runner.run(step, quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+    expect(runSpy).not.toHaveBeenCalled()
+    expect(countRuns()).toBe(0)
+    policy.approved = true
+
+    // 6. 链侧拒批 -> 报 APPROVAL_REQUIRED，登记行回落 failed 释放活动名额且零执行。
+    policy.chainApproved = false
+    const deniedReq = reqId()
+    expect(() => runner.run(step, quote.id, deniedReq)).toThrow(expect.objectContaining({
+      code: 'HUA_PLY_APPROVAL_REQUIRED',
+      details: { causeCode: 'HUA_CHAIN_APPROVAL_REQUIRED' },
+    }))
+    expect(execute).not.toHaveBeenCalled()
+    expect(runner.read(work.id).activeRun).toBeNull()
+    expect(runner.run(step, quote.id, deniedReq)).toMatchObject({ state: 'failed', errorCode: 'HUA_PLY_APPROVAL_REQUIRED' })
+    policy.chainApproved = true
+
+    // 7. 原文变版（即使价格也随之变动）-> HUA_PLY_STALE_INPUT 并附变化详情，零派发。
+    documents.save(sourceDoc.id, '新版原文', { ...person, expectedVersion: 1 })
+    policy.ceiling = { currency: 'CNY', amount: 3.0, metrics: { calls: 3 } }
+    expect(() => runner.run(step, quote.id, reqId())).toThrow(expect.objectContaining({
+      code: 'HUA_PLY_STALE_INPUT',
+      details: {
+        positions: [work.focus],
+        changes: [{ documentId: sourceDoc.id, version: 1, position: null, currentVersion: 2 }],
+      },
+    }))
+    expect(execute).not.toHaveBeenCalled()
+    // 空白 requestId 报 REQUEST_CONFLICT。
+    expect(() => runner.run(step, quote.id, brandString<RequestId>('  '))).toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
+  })
+
+  it('同键同步重入仅派发一次，异参冲突、已有活动运行阻断新键且跨作品同键互不干扰', () => {
+    const { runner, method, scope, sourceDoc, work, runSpy, execute } = setup()
+    const step = stepOf(work)
+    const quote = runner.estimate(step)
+    const id = reqId()
+    const dispatch = runSpy.getMockImplementation()!
+    const reenter = vi.fn(() => runner.run(step, quote.id, id))
+    runSpy.mockImplementationOnce((...args) => {
+      reenter()
+      return dispatch(...args)
+    })
+
+    const started = runner.run(step, quote.id, id)
+    expect(reenter).toHaveReturnedWith(expect.objectContaining({ id: started.id, state: 'queued' }))
+    expect(runner.run(step, quote.id, id).id).toBe(started.id)
+    expect(runSpy).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
+
+    // 同作品同键异参（不同位置、不同修订、不同报价 ID）均报 HUA_PLY_REQUEST_CONFLICT。
+    expect(() => runner.run({ ...step, episode: 2 }, quote.id, id))
+      .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT', details: { scriptId: work.id, runId: started.id } }))
+    expect(() => runner.run({ ...step, expectedRevision: 2 }, quote.id, id))
+      .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT', details: { scriptId: work.id, runId: started.id } }))
+    expect(() => runner.run(step, brandString<QuoteId>('other-quote'), id))
+      .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT', details: { scriptId: work.id, runId: started.id } }))
+
+    // 同作品不同键受活动运行阻断。
+    expect(() => runner.run(step, quote.id, reqId()))
+      .toThrow(expect.objectContaining({ code: 'HUA_PLY_BUSY', details: { scriptId: work.id, runId: started.id } }))
+
+    // 不同作品可使用相同 requestId 独立启动。
+    const otherWork = runner.create(scope, {
+      title: '另一部作品',
+      methodId: method.id,
+      source: { documentId: sourceDoc.id, version: 1 },
+      episodes: [{ episode: 1, title: '第一集' }],
+    })
+    const otherStep = stepOf(otherWork)
+    const otherQuote = runner.estimate(otherStep)
+    const otherRun = runner.run(otherStep, otherQuote.id, id)
+    expect(otherRun.id).not.toBe(started.id)
+    expect(otherRun.state).toBe('running')
+    expect(runSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('queued 通知后若原文变版或权限撤销则中止派发；派发结果不明或落库失败时冻结名额防重复派发', () => {
+    const { database, documents, policy, runner, work, sourceDoc, runSpy, onRun } = setup()
+    const step = stepOf(work)
+
+    // 1. queued 同步监听器改动原文 -> 复核拦截，零派发，释放名额。
+    const quote1 = runner.estimate(step)
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state === 'queued') documents.save(sourceDoc.id, '监听期内改稿', { ...person, expectedVersion: 1 })
+    })
+    expect(() => runner.run(step, quote1.id, reqId())).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+    expect(runSpy).not.toHaveBeenCalled()
+    expect(runner.read(work.id).activeRun).toBeNull()
+
+    // 2. queued 同步监听器撤销权限 -> 复核拦截，零派发，释放名额。
+    const quote2 = runner.estimate(step)
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state === 'queued') policy.allowed = false
+    })
+    expect(() => runner.run(step, quote2.id, reqId())).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(runSpy).not.toHaveBeenCalled()
+    policy.allowed = true
+    expect(runner.read(work.id).activeRun).toBeNull()
+
+    // 3. CHN 同步返回 interrupted -> 落库 interrupted 并释放名额。
+    const quote3 = runner.estimate(step)
+    const interruptedChainId = newChainRunId()
+    runSpy.mockImplementationOnce((): ChainRun => ({
+      id: interruptedChainId,
+      jobId: null,
+      chain: 'screenplay',
+      scope: work.scope,
+      application: 'playbook',
+      status: 'interrupted',
+      seq: 2,
+      stage: 'queued',
+      attempt: 0,
+      progress: { completed: 0, total: 1 },
+    }))
+    const interrupted = runner.run(step, quote3.id, reqId())
+    expect(interrupted).toMatchObject({
+      state: 'interrupted',
+      chainRunId: interruptedChainId,
+      errorCode: 'HUA_PLY_CHAIN_FAILED',
+    })
+    expect(runner.read(work.id).activeRun).toBeNull()
+
+    // 4. 派发抛出未知异常或 HUA_CHAIN_OUTCOME_UNKNOWN（可能已派发）-> 冻结为 unknown，不泄露内部详情。
+    const quote4 = runner.estimate(step)
+    const lostReq = reqId()
+    runSpy.mockImplementationOnce(() => { throw new Error('secret-host-path:/tmp/key') })
+    const lost = runner.run(step, quote4.id, lostReq)
+    expect(lost).toMatchObject({ state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
+    expect(JSON.stringify(lost)).not.toContain('secret-host-path')
+    expect(runner.read(work.id).activeRun).toEqual(lost)
+    expect(runner.read(work.id).actions).toEqual(['reconcile'])
+    expect(() => runner.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(runner.run(step, quote4.id, lostReq)).toEqual(lost)
+    expect(runSpy).toHaveBeenCalledTimes(2)
+
+    database.transaction(db => { db.run("UPDATE script_runs SET state='failed' WHERE id=?", [lost.id]) })
+    const quote4b = runner.estimate(step)
+    runSpy.mockImplementationOnce(() => { throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN') })
+    const chainLost = runner.run(step, quote4b.id, reqId())
+    expect(chainLost).toMatchObject({
+      state: 'unknown',
+      errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+      chainErrorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN',
+    })
+
+    // 5. 派发成功但 UPDATE script_runs 失败 -> 仍占 queued 活动名额并报 OUTCOME_UNKNOWN。
+    database.transaction(db => { db.run("UPDATE script_runs SET state='failed' WHERE id=?", [chainLost.id]) })
+    const quote5 = runner.estimate(step)
+    runSpy.mockImplementationOnce((): ChainRun => {
+      database.transaction(db => {
+        db.exec("CREATE TRIGGER fail_run_update BEFORE UPDATE ON script_runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+      })
+      return {
+        id: newChainRunId(),
+        jobId: brandString<JobId>('job-lost-save'),
+        chain: 'screenplay',
+        scope: work.scope,
+        application: 'playbook',
+        status: 'running',
+        seq: 2,
+        stage: 'running',
+        attempt: 1,
+        progress: { completed: 0, total: 1 },
+      }
+    })
+    expect(() => runner.run(step, quote5.id, reqId())).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
+    expect(runner.read(work.id).activeRun?.state).toBe('queued')
+    expect(() => runner.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
+    database.transaction(db => { db.exec('DROP TRIGGER fail_run_update') })
+  })
+
+  it('多线程并发连接同键竞争只派发一次，异键竞争只允许一方占用活动名额', async () => {
+    const workerUrl = new URL('./runner-worker.mjs', import.meta.url)
+
+    async function raceWorkers(sameKey: boolean) {
+      const { path, scope, runner, work, runSpy } = setup()
+      const step = stepOf(work)
+      const sharedId = reqId()
+      const workerRequestId = sameKey ? sharedId : reqId()
+      const quote = runner.estimate(step)
+      const worker = new Worker(workerUrl, {
+        workerData: { path, scope, step, requestId: workerRequestId, ceiling: defaultCost },
+      })
+      onTestFinished(async () => { await worker.terminate() })
+      const ready = await new Promise<{ ready: boolean; quoteId: string }>((resolve, reject) => {
+        worker.once('message', resolve)
+        worker.once('error', reject)
+      })
+      expect(ready.quoteId).toBe(quote.id)
+
+      const workerResult = new Promise<{ ok: boolean; runId?: string; state?: string; code?: string; dispatches: number }>((resolve, reject) => {
+        worker.once('message', resolve)
+        worker.once('error', reject)
+      })
+      worker.postMessage('go')
+      let mainResult: { ok: true; runId: string } | { ok: false; code: string }
+      try {
+        const view = runner.run(step, quote.id, sharedId)
+        mainResult = { ok: true, runId: view.id }
+      } catch (error) {
+        mainResult = { ok: false, code: error instanceof PlaybookError ? error.code : 'UNKNOWN' }
+      }
+      const peer = await workerResult
+      return { mainResult, peer, mainDispatches: runSpy.mock.calls.length }
+    }
+
+    // 同键并发：双方返回同一个 RunId，总派发次数严格为 1。
+    const same = await raceWorkers(true)
+    expect(same.mainResult).toMatchObject({ ok: true })
+    expect(same.peer).toMatchObject({ ok: true })
+    if (same.mainResult.ok) expect(same.peer.runId).toBe(same.mainResult.runId)
+    expect(same.mainDispatches + same.peer.dispatches).toBe(1)
+
+    // 异键并发：严格只有一方成功派发，另一方报 HUA_PLY_BUSY 且零派发。
+    const diff = await raceWorkers(false)
+    expect(diff.mainDispatches + diff.peer.dispatches).toBe(1)
+    const outcomes = [
+      diff.mainResult.ok ? 'ok' : diff.mainResult.code,
+      diff.peer.ok ? 'ok' : diff.peer.code,
+    ].sort()
+    expect(outcomes).toEqual(['HUA_PLY_BUSY', 'ok'])
+  })
+
+  it('script_runs 持久化 JSON 损坏时明确报 HUA_PLY_STORAGE_FAILED', () => {
+    const { database, runner, work } = setup()
+    database.transaction(db => db.run(`INSERT INTO script_runs
+      (id, created_at, updated_at, script_id, request_id, request_hash, position_json, inputs_json, target_json, state)
+      VALUES (?, 1, 1, ?, ?, 'hash', ?, '[]', '{}', 'unknown')`, [uuidv7(), work.id, uuidv7(), JSON.stringify(work.focus)]))
+    expect(() => runner.read(work.id)).toThrow(plyError('HUA_PLY_STORAGE_FAILED'))
+  })
+})
