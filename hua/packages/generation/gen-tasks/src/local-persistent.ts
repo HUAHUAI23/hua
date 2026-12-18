@@ -1,0 +1,430 @@
+/** SQLite-backed local task queue with generation-guarded execution. */
+import { isDeepStrictEqual } from 'node:util'
+import type { Context } from '@deepseek-ai/cordis'
+import type { JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { TaskInitiator } from '@hua/contracts'
+import { MediaObjectIdSchema, ProjectIdSchema, TaskInitiatorSchema } from '@hua/contracts'
+import type { HuaDb, SqliteSession } from '@hua/db'
+import { uuidv7, type ProjectId } from '@hua/ids'
+import {
+  LocalTaskError,
+  type LocalTask,
+  type LocalTaskExecution,
+  type LocalTaskExecutor,
+  type LocalTaskId,
+  type LocalTaskOutcome,
+  type LocalTaskProgress,
+  type LocalTaskRequest,
+  type LocalTasks,
+} from './local.ts'
+
+/** Dependencies supplied by the Host composition. */
+export interface PersistentLocalTaskOptions {
+  readonly database: Pick<HuaDb, 'read' | 'transaction'>
+  readonly events: Pick<Context, 'emit'>
+  readonly startJob: (spec: JobSpec) => JobId
+  readonly now?: () => number
+}
+
+/** Persistent local task service with test-visible claim and recovery controls. */
+export interface PersistentLocalTasks extends LocalTasks {
+  /** Claim one queued task and advance its execution generation. */
+  claim(projectId: ProjectId, taskId: LocalTaskId): LocalTask
+  /** Run a claimed task until its terminal transaction commits. */
+  run(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask>
+  /** Reconcile a task whose previous execution may have been interrupted. */
+  recover(projectId: ProjectId, taskId: LocalTaskId): void
+  /** Release process-local execution and Job handles. */
+  dispose(): void
+}
+
+interface ActiveExecution {
+  readonly generation: number
+  readonly controller: AbortController
+  readonly executor: LocalTaskExecutor
+}
+
+interface AttachedJob {
+  readonly id: JobId
+  readonly finish: (outcome: JobOutcome) => void
+}
+
+const initialProgress: LocalTaskProgress = { stage: 'check', completed: 0, total: 1 }
+const stages = new Set<LocalTaskProgress['stage']>(['check', 'transcode', 'join', 'mix', 'subtitle', 'mux', 'import'])
+
+function initiatorFields(initiator: TaskInitiator): TaskInitiator {
+  return initiator.author === 'person'
+    ? { author: 'person' }
+    : { author: 'agent', sessionId: initiator.sessionId, callId: initiator.callId }
+}
+
+function eventFields(task: LocalTask) {
+  return { kind: task.kind, projectId: task.projectId, taskId: task.taskId, statusVersion: task.statusVersion }
+}
+
+function outcomeFields(result: LocalTaskOutcome): LocalTaskOutcome {
+  switch (result.status) {
+    case 'succeeded': return { status: result.status, outputMediaId: result.outputMediaId }
+    case 'cancelled': return { status: result.status }
+    case 'failed': {
+      const { code, stage, itemIndex } = result.error
+      return { status: result.status, error: { code, stage, ...(itemIndex === undefined ? {} : { itemIndex }) } }
+    }
+  }
+}
+
+function integer(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+  return value
+}
+
+function text(value: unknown): string {
+  if (typeof value !== 'string') throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+  return value
+}
+
+function json(value: unknown): string {
+  try { return JSON.stringify(value) } catch { throw new LocalTaskError('HUA_TASK_INVALID_INPUT') }
+}
+
+function parseJson(value: unknown): unknown {
+  if (typeof value !== 'string') throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+  try { return JSON.parse(value) } catch { throw new LocalTaskError('HUA_TASK_INVALID_INPUT') }
+}
+
+function parseProgress(value: unknown): LocalTaskProgress {
+  if (!value || typeof value !== 'object') throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+  const row = value as { stage?: unknown; completed?: unknown; total?: unknown }
+  if (typeof row.stage !== 'string' || !stages.has(row.stage as LocalTaskProgress['stage'])) throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+  const completed = integer(row.completed)
+  const total = integer(row.total)
+  if (total < 1 || completed < 0 || completed > total) throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+  return { stage: row.stage as LocalTaskProgress['stage'], completed, total }
+}
+
+function taskFromRow(row: Record<string, unknown>): LocalTask {
+  const taskId = brandString<LocalTaskId>(text(row.task_id))
+  const projectId = ProjectIdSchema.parse(text(row.project_id))
+  const initiator = TaskInitiatorSchema.parse(parseJson(row.initiator_json))
+  const progress = parseProgress(parseJson(row.progress_json))
+  const status = text(row.status)
+  const base = {
+    kind: 'compose' as const,
+    projectId,
+    initiator,
+    idempotencyKey: text(row.idempotency_key),
+    inputDigest: text(row.input_digest),
+    taskId,
+    statusVersion: integer(row.status_version),
+    generation: integer(row.generation),
+    cancelRequested: integer(row.cancel_requested) === 1,
+    progress,
+  }
+  if (status === 'queued' || status === 'running') return { ...base, status }
+  if (status === 'succeeded') {
+    if (typeof row.output_media_id !== 'string') throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+    return { ...base, status, outputMediaId: MediaObjectIdSchema.parse(row.output_media_id) }
+  }
+  if (status === 'cancelled') return { ...base, status }
+  if (status === 'failed') {
+    const value = parseJson(row.error_json)
+    if (!value || typeof value !== 'object') throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+    const error = value as { code?: unknown; stage?: unknown; itemIndex?: unknown }
+    if (typeof error.code !== 'string' || typeof error.stage !== 'string' || !stages.has(error.stage as LocalTaskProgress['stage'])) {
+      throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+    }
+    const itemIndex = error.itemIndex === undefined ? undefined : integer(error.itemIndex)
+    return { ...base, status, error: { code: error.code as `HUA_COMPOSE_${string}`, stage: error.stage as LocalTaskProgress['stage'], ...(itemIndex === undefined ? {} : { itemIndex }) } }
+  }
+  throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+}
+
+function lookup(db: SqliteSession, projectId: ProjectId, taskId: LocalTaskId): LocalTask {
+  const row = db.get('SELECT * FROM local_tasks WHERE task_id=? AND project_id=?', [taskId, projectId])
+  if (!row) throw new LocalTaskError('HUA_TASK_NOT_FOUND')
+  return taskFromRow(row)
+}
+
+function finishJob(task: LocalTask, job: AttachedJob | undefined): void {
+  if (!job) return
+  switch (task.status) {
+    case 'queued':
+    case 'running': return
+    case 'succeeded': job.finish({ status: 'completed' }); return
+    case 'cancelled': job.finish({ status: 'killed' }); return
+    case 'failed': job.finish({ status: 'failed', detail: task.error.code }); return
+  }
+}
+
+function isActive(task: LocalTask): task is Extract<LocalTask, { status: 'queued' | 'running' }> {
+  return task.status === 'queued' || task.status === 'running'
+}
+
+/**
+ * @param options - Persistent database, event emitter and Job registration dependencies.
+ * @returns A Host local task service.
+ */
+export function createPersistentLocalTasks(options: PersistentLocalTaskOptions): PersistentLocalTasks {
+  const executors = new Map<LocalTaskRequest['kind'], LocalTaskExecutor>()
+  const active = new Map<LocalTaskId, ActiveExecution>()
+  const jobs = new Map<LocalTaskId, AttachedJob>()
+  const now = options.now ?? Date.now
+  let disposed = false
+
+  function emitUpdated(task: LocalTask): void {
+    if (!isActive(task)) return
+    options.events.emit('hua/task/local-updated', { ...eventFields(task), status: task.status, progress: { ...task.progress } })
+  }
+
+  function emitSettled(task: LocalTask): void {
+    if (isActive(task)) return
+    const outcome = outcomeFields(task)
+    options.events.emit('hua/task/local-settled', { ...eventFields(task), progress: { ...task.progress }, initiator: task.initiator, ...outcome })
+    finishJob(task, jobs.get(task.taskId))
+    jobs.delete(task.taskId)
+  }
+
+  function executorFor(task: LocalTask): LocalTaskExecutor {
+    const executor = executors.get(task.kind)
+    if (!executor) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    return executor
+  }
+
+  function findByKey(request: LocalTaskRequest): LocalTask | undefined {
+    return options.database.read(db => {
+      const row = db.get('SELECT * FROM local_tasks WHERE kind=? AND project_id=? AND idempotency_key=?', [request.kind, request.projectId, request.idempotencyKey])
+      if (!row) return undefined
+      const task = taskFromRow(row)
+      if (task.inputDigest !== request.inputDigest || !isDeepStrictEqual(task.initiator, initiatorFields(request.initiator))) {
+        throw new LocalTaskError('HUA_TASK_KEY_CONFLICT')
+      }
+      return structuredClone(task)
+    })
+  }
+
+  function claim(projectId: ProjectId, taskId: LocalTaskId): LocalTask {
+    if (disposed) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    const executor = executors.get('compose')
+    if (!executor) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    const task = options.database.transaction(db => {
+      const current = lookup(db, projectId, taskId)
+      if (current.status !== 'queued') throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      const version = current.statusVersion + 1
+      const generation = current.generation + 1
+      const result = db.run(`UPDATE local_tasks SET status='running', generation=?, status_version=?, updated_at=?
+        WHERE task_id=? AND project_id=? AND status='queued' AND status_version=?`, [generation, version, now(), taskId, projectId, current.statusVersion])
+      if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      return { ...current, status: 'running' as const, generation, statusVersion: version }
+    })
+    const controller = new AbortController()
+    active.set(taskId, { generation: task.generation, controller, executor })
+    emitUpdated(task)
+    return structuredClone(task)
+  }
+
+  function progress(projectId: ProjectId, taskId: LocalTaskId, generation: number, controller: AbortController, value: LocalTaskProgress): void {
+    const current = active.get(taskId)
+    if (!current || current.generation !== generation || current.controller !== controller || controller.signal.aborted) {
+      throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    }
+    const next = options.database.transaction(db => {
+      const task = lookup(db, projectId, taskId)
+      if (task.status !== 'running' || task.generation !== generation || task.cancelRequested) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      if (!stages.has(value.stage) || !Number.isSafeInteger(value.completed) || !Number.isSafeInteger(value.total) || value.total < 1 || value.completed < 0 || value.completed > value.total) {
+        throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+      }
+      const version = task.statusVersion + 1
+      const result = db.run(`UPDATE local_tasks SET progress_json=?, status_version=?, updated_at=?
+        WHERE task_id=? AND project_id=? AND status='running' AND generation=? AND status_version=?`, [json(value), version, now(), taskId, projectId, generation, task.statusVersion])
+      if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      return { ...task, progress: value, statusVersion: version }
+    })
+    emitUpdated(next)
+  }
+
+  function settle(projectId: ProjectId, taskId: LocalTaskId, generation: number, controller: AbortController, result: LocalTaskOutcome): LocalTask {
+    const current = active.get(taskId)
+    if (!current || current.generation !== generation || current.controller !== controller) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    active.delete(taskId)
+    const executor = current.executor
+    const final = options.database.transaction(db => {
+      const task = lookup(db, projectId, taskId)
+      if (task.status !== 'running' || task.generation !== generation) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      const outcome = task.cancelRequested ? { status: 'cancelled' as const } : outcomeFields(result)
+      const progressValue = outcome.status === 'succeeded' ? { stage: 'import' as const, completed: 1, total: 1 } : task.progress
+      const candidate = { ...task, ...outcome, progress: progressValue, statusVersion: task.statusVersion + 1 }
+      executor.onSettled?.(db, structuredClone(candidate))
+      const values = [json(progressValue), candidate.statusVersion, now(), candidate.status === 'succeeded' ? candidate.outputMediaId : null,
+        candidate.status === 'failed' ? json(candidate.error) : null, taskId, projectId, generation, task.statusVersion]
+      const update = db.run(`UPDATE local_tasks SET status=?, progress_json=?, status_version=?, updated_at=?, output_media_id=?, error_json=?
+        WHERE task_id=? AND project_id=? AND status='running' AND generation=? AND status_version=?`, [candidate.status, ...values])
+      if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      return candidate
+    })
+    emitSettled(final)
+    return structuredClone(final)
+  }
+
+  async function run(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask> {
+    const claimed = claim(projectId, taskId)
+    const current = active.get(taskId)
+    if (!current) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    const execution: LocalTaskExecution = {
+      projectId,
+      taskId,
+      generation: claimed.generation,
+      signal: current.controller.signal,
+      reportProgress: value => progress(projectId, taskId, claimed.generation, current.controller, value),
+    }
+    let outcome: LocalTaskOutcome
+    try {
+      outcome = await current.executor.run(execution)
+    } catch (error) {
+      if (!active.has(taskId)) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      outcome = { status: 'failed', error: { code: 'HUA_COMPOSE_RENDER_FAILED', stage: (options.database.read(db => lookup(db, projectId, taskId))).progress.stage } }
+      if (error instanceof LocalTaskError && error.code === 'HUA_TASK_STATE_CONFLICT') throw error
+    }
+    return settle(projectId, taskId, claimed.generation, current.controller, outcome)
+  }
+
+  function recover(projectId: ProjectId, taskId: LocalTaskId): void {
+    const previous = active.get(taskId)
+    const recovered = options.database.transaction(db => {
+      const task = lookup(db, projectId, taskId)
+      if (task.status !== 'running') return task
+      const version = task.statusVersion + 1
+      const result = db.run(`UPDATE local_tasks SET status='queued', cancel_requested=0, progress_json=?, status_version=?, updated_at=?
+        WHERE task_id=? AND project_id=? AND status='running' AND generation=? AND status_version=?`, [json(initialProgress), version, now(), taskId, projectId, task.generation, task.statusVersion])
+      if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      return { ...task, status: 'queued' as const, cancelRequested: false, progress: initialProgress, statusVersion: version }
+    })
+    if (previous) {
+      previous.controller.abort()
+      active.delete(taskId)
+    }
+    options.events.emit('hua/task/local-recovered', { ...eventFields(recovered), status: recovered.status, generation: recovered.generation })
+  }
+
+  async function cancel(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask> {
+    let transitioned = false
+    const result = options.database.transaction(db => {
+      const task = lookup(db, projectId, taskId)
+      if (task.status === 'succeeded' || task.status === 'failed' || task.status === 'cancelled') return task
+      if (task.status === 'queued') {
+        const executor = executorFor(task)
+        const candidate = { ...task, status: 'cancelled' as const, cancelRequested: true, statusVersion: task.statusVersion + 1 }
+        executor.onSettled?.(db, structuredClone(candidate))
+        const update = db.run(`UPDATE local_tasks SET status='cancelled', cancel_requested=1, status_version=?, updated_at=?
+          WHERE task_id=? AND project_id=? AND status='queued' AND status_version=?`, [candidate.statusVersion, now(), taskId, projectId, task.statusVersion])
+        if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+        transitioned = true
+        return candidate
+      }
+      if (task.cancelRequested) return task
+      const update = db.run(`UPDATE local_tasks SET cancel_requested=1, status_version=?, updated_at=?
+        WHERE task_id=? AND project_id=? AND status='running' AND status_version=?`, [task.statusVersion + 1, now(), taskId, projectId, task.statusVersion])
+      if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      transitioned = true
+      return { ...task, cancelRequested: true, statusVersion: task.statusVersion + 1 }
+    })
+    if (result.status === 'running') {
+      active.get(taskId)?.controller.abort()
+      emitUpdated(result)
+    } else if (result.status === 'cancelled' && transitioned) {
+      emitSettled(result)
+    }
+    return structuredClone(result)
+  }
+
+  function attachJob(projectId: ProjectId, taskId: LocalTaskId, owner: SessionId): JobId {
+    const task = options.database.read(db => lookup(db, projectId, taskId))
+    if (task.initiator.author !== 'agent' || task.initiator.sessionId !== owner) throw new LocalTaskError('HUA_TASK_OWNER_MISMATCH')
+    const prior = jobs.get(taskId)
+    if (prior) return prior.id
+    const id = options.startJob({
+      kind: 'hua-compose', owner, label: `Compose ${taskId}`,
+      toolCall: { callId: task.initiator.callId, rootCallId: task.initiator.callId },
+      run({ id: jobId }) {
+        const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()
+        const finish = (outcome: JobOutcome) => { jobs.delete(taskId); resolve(outcome) }
+        jobs.set(taskId, { id: jobId, finish })
+        finishJob(task, jobs.get(taskId))
+        return {
+          done,
+          cancel(reason: string) {
+            if (jobs.get(taskId)?.id !== jobId) return
+            if (reason === 'owner disposed' || reason === 'jobs service disposed') finish({ status: 'failed' })
+            else void cancel(projectId, taskId)
+          },
+        }
+      },
+    })
+    return id
+  }
+
+  // Startup recovery changes only durable state. Events are emitted after its transaction.
+  const startup = options.database.transaction(db => {
+    const rows = db.all("SELECT * FROM local_tasks WHERE status IN ('queued','running')")
+    return rows.map(row => {
+      const task = taskFromRow(row)
+      if (task.status !== 'running') return task
+      const version = task.statusVersion + 1
+      db.run(`UPDATE local_tasks SET status='queued', cancel_requested=0, progress_json=?, status_version=?, updated_at=?
+        WHERE task_id=? AND status='running' AND generation=? AND status_version=?`, [json(initialProgress), version, now(), task.taskId, task.generation, task.statusVersion])
+      return { ...task, status: 'queued' as const, cancelRequested: false, progress: initialProgress, statusVersion: version }
+    })
+  })
+  for (const task of startup) options.events.emit('hua/task/local-recovered', { ...eventFields(task), status: task.status, generation: task.generation })
+
+  const service: PersistentLocalTasks = {
+    registerExecutor(kind, executor) {
+      if (executors.has(kind)) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      executors.set(kind, executor)
+      return () => { if (executors.get(kind) === executor) executors.delete(kind) }
+    },
+    findByKey,
+    enqueue(input, write: (db: SqliteSession, taskId: LocalTaskId) => unknown) {
+      if (disposed) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      const initiator = initiatorFields(input.initiator)
+      const task = options.database.transaction(db => {
+        const priorRow = db.get('SELECT * FROM local_tasks WHERE kind=? AND project_id=? AND idempotency_key=?', [input.kind, input.projectId, input.idempotencyKey])
+        if (priorRow) {
+          const prior = taskFromRow(priorRow)
+          if (prior.inputDigest !== input.inputDigest || !isDeepStrictEqual(prior.initiator, initiator)) throw new LocalTaskError('HUA_TASK_KEY_CONFLICT')
+          return prior
+        }
+        const taskId = brandString<LocalTaskId>(uuidv7())
+        const createdAt = now()
+        const result = db.run(`INSERT INTO local_tasks(task_id,kind,project_id,initiator_json,idempotency_key,input_digest,status,status_version,generation,cancel_requested,progress_json,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,'queued',1,0,0,?,?,?)`, [taskId, input.kind, input.projectId, json(initiator), input.idempotencyKey, input.inputDigest, json(initialProgress), createdAt, createdAt])
+        if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_KEY_CONFLICT')
+        write(db, taskId)
+        return lookup(db, input.projectId, taskId)
+      })
+      emitUpdated(task)
+      return structuredClone(task)
+    },
+    get(projectId, taskId) { return options.database.read(db => structuredClone(lookup(db, projectId, taskId))) },
+    list(projectId, limit) {
+      const bounded = Math.min(20, Math.max(1, limit))
+      return options.database.read(db => db.all('SELECT * FROM local_tasks WHERE project_id=? ORDER BY created_at DESC, task_id DESC LIMIT ?', [projectId, bounded]).map(row => taskFromRow(row)))
+    },
+    cancel,
+    attachJob,
+    claim,
+    run,
+    recover,
+    dispose() {
+      disposed = true
+      for (const execution of active.values()) execution.controller.abort()
+      active.clear()
+      jobs.clear()
+    },
+  }
+  return service
+}
+
+/** Alias kept short for Host composition code. */
+export const createLocalTasks = createPersistentLocalTasks
