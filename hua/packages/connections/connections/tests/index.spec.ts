@@ -181,15 +181,16 @@ it('keeps the saved key for same-origin edits and requires a new key for a diffe
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const unset = vi.fn(async (_ref: string) => {})
   await ctx.plugin(connections)
-  expect(ctx.get('connectionsRemote')).toBeUndefined()
+  const getController = (): unknown => ctx.get('connectionsRemote')
+  expect(getController()).toBeUndefined()
   ctx.provide('credentials', {
     set, unset,
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain' })),
   } as never)
-  await expect.poll(() => ctx.get('connectionsRemote')).toBeInstanceOf(ConnectionsRemoteController)
+  await expect.poll(getController).toBeInstanceOf(ConnectionsRemoteController)
   const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
   ctx.connections.upsert(existing)
-  const controller: unknown = ctx.get('connectionsRemote')
+  const controller = getController()
   if (!(controller instanceof ConnectionsRemoteController)) throw new Error('Connections controller was not installed')
   const { id, kind, source, upstream, format, models } = existing
   const input = { id, kind, source, upstream, format, models }

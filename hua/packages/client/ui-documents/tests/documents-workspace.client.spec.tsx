@@ -320,7 +320,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
       selectPanel(id: MainPanelId | null) { selectedPanel = id },
     } as never)
 
-    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
       documents: {
         list: vi.fn(async (s: DocumentScope, filter?: { readonly kind?: DocumentKind }) =>
@@ -357,7 +357,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     }, MainHost)
 
     await runtime.mount(uiDocuments)
-    expect(runtime.remote.$mount).toHaveBeenCalledTimes(1)
+    expect(mountRemote).toHaveBeenCalledTimes(1)
 
     ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
     expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
