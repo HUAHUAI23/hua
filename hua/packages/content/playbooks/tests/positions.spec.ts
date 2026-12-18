@@ -51,6 +51,20 @@ describe('内存工作台的方法和位置', () => {
     }
   })
 
+  for (const { id, method, episodes, expectedBatches } of fixtures.cases) {
+    if (!expectedBatches) continue
+    it(`${id} 首批含准备步骤，各集从 resumeStep 开始且末批不越界`, () => {
+      const slots = expand(definition(method), episodes)
+      const { steps, episodic } = method.stages[0]!
+      const resume = steps.findIndex(item => item.id === episodic?.resumeStep)
+      expect(slots.map(({ position, batch }) => [position.stepId, position.episode, batch])).toEqual([
+        ...steps.slice(0, resume).map(item => [item.id, null, expectedBatches[0]]),
+        ...episodes.flatMap(({ episode }) => steps.slice(resume).map(item =>
+          [item.id, episode, expectedBatches.find(batch => episode >= batch.from && episode <= batch.to)])),
+      ])
+    })
+  }
+
   const waitingCases = fixtures.cases.flatMap(({ method, episodes, observations }) =>
     observations.flatMap(({ label, adopted, focusPosition, expectedWaiting }) =>
       focusPosition && expectedWaiting ? [{ label, method, episodes, adopted, focusPosition, expectedWaiting }] : []))
