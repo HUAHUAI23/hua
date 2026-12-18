@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from 'playwright/test'
 
 const DOCUMENTS_SIDEBAR_PATTERN = /^(Documents|文档)$/
+const MORE_SIDEBAR_PATTERN = /^(More|更多)$/
 const SAVE_BUTTON_PATTERN = /^(Save|保存)$/
 const SAVED_STATUS_PATTERN = /^(Saved|已保存)$/
 
@@ -17,12 +18,20 @@ export interface EditDocumentOptions {
 }
 
 /**
- * Open the Documents workspace from the left sidebar and wait for the document list container.
+ * Open the Documents workspace from the left sidebar (expanding the "More" menu when collapsed)
+ * and wait for the document list container.
  * @param page - Active Electron renderer page.
  * @returns Locator for the document list container.
  */
 export async function openDocumentsPanel(page: Page): Promise<Locator> {
-  await page.getByText(DOCUMENTS_SIDEBAR_PATTERN).first().click()
+  const entry = page.getByText(DOCUMENTS_SIDEBAR_PATTERN).first()
+  if (!(await entry.isVisible().catch(() => false))) {
+    const more = page.getByText(MORE_SIDEBAR_PATTERN).first()
+    if (await more.isVisible().catch(() => false)) {
+      await more.click()
+    }
+  }
+  await entry.click()
   const list = page.getByTestId('documents-list')
   await expect(list).toBeVisible()
   return list
