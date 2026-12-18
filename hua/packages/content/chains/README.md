@@ -39,3 +39,9 @@ Host 用 `ctx.on('hua/chains/progress', listener)` 订阅 `ChainProgressEvent`�
 `cancel` 与 job 取消共用终态写入。首次提交后保留用量，迟到的结果和进度无效。Host 启动时在开放服务前将遗留运行记为 `interrupted`。已绑定 job 的中断会附 `HUA_CHAIN_OUTCOME_UNKNOWN` 诊断，账单可能包含尚未记录的用量。查询和同键重放均不会自动重发请求。
 
 若取消落库失败，Host 仍中止执行并报告 `HUA_CHAIN_OUTCOME_UNKNOWN`，不会发送已取消通知。此时本机可能仍显示上次提交的进度，可在存储恢复后重新取消或由下次启动对账。
+
+## 候选应用与回执恢复
+
+首次应用按冻结输入核对 DOC 来源和保存目标、风格修订号、AST 清单及 GEN 能力。文档依据按实际读取顺序保留 ID 与版本，区间只用于读取。提取资产时另存清单内每项的内容指纹，更新只比较选中项。计划插入前，Host 的 `resolveBinding` 按当前镜头、分集与媒体授权重新解析每个键，无法确认时返回 `undefined`。即使多个键合并到同一媒体槽，也须逐个匹配。输入过期时保留原候选供查看。
+
+持久 provider 使用 `applyStoredCandidate` 共用复核与目标写入编排。冷启动时 `recoverStoredApplications` 把目标核验交给 Host，只允许唯一证明已提交的回执补记。新建文档没有可靠 ID 时须保持 pending 并报告结果未知，不得按标题和正文重建。

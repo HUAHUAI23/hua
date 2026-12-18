@@ -21,7 +21,12 @@ export interface ChainInput {
 
 /** 业务键涵盖原请求和采纳权限，重试时不随当前提示词或会话变动。 */
 export function requestHash({ request, playbookRunId }: ChainInput): string {
-  const json = JSON.stringify([request, playbookRunId], (_, value: unknown) => {
+  return fingerprint([request, playbookRunId])
+}
+
+/** JSON 对象字段顺序不影响内容指纹。 */
+export function fingerprint(input: unknown): string {
+  const json = JSON.stringify(input, (_, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value
     const record: Record<string, unknown> = { ...value }
     return Object.fromEntries(Object.keys(record).sort().map(key => [key, record[key]]))

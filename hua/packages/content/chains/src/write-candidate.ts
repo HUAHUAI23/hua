@@ -1,7 +1,8 @@
-/** 以注入的内存服务模拟用户确认，只接受完整候选或一个资产项。 */
-import { InsertablePlanGraphSchema, type InsertPlanResult, type PlanGraph, type TaskInitiator } from '@hua/contracts'
+/** 校验通过后调用 Host 目标，回执只取目标实际返回的标识。 */
+import { type InsertPlanResult, type PlanGraph, type PlanItem, type TaskInitiator } from '@hua/contracts'
 import type { Documents } from '@hua/documents'
-import type { CanvasId } from '@hua/ids'
+import type { GenerationService } from '@hua/generation'
+import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { StoryAssets } from '@hua/story-assets'
 import type { StyleProfiles } from '@hua/style-profiles'
 import { ChainError } from './errors.ts'
@@ -11,16 +12,18 @@ import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
 /** 新建和追加稿件使用同一文档类型。 */
 export const documentKinds = { screenplay: 'script', storyboard: 'storyboard' } as const
 
-/** 测试方提供目标服务，画布只需返回插入回执。 */
-export interface FakeChainTargets {
-  readonly documents: Pick<Documents, 'list' | 'create' | 'save'>
-  readonly storyAssets: Pick<StoryAssets, 'upsert'>
-  readonly styleProfiles: Pick<StyleProfiles, 'save'>
+/** Host 复用编译器的逐镜解析，按当前文本、分集、声音和媒体授权返回绑定。 */
+export interface ChainTargets {
+  readonly documents: Pick<Documents, 'list' | 'read' | 'create' | 'save'>
+  readonly storyAssets: Pick<StoryAssets, 'upsert' | 'manifest' | 'get'>
+  readonly styleProfiles: Pick<StyleProfiles, 'read' | 'save'>
+  readonly generation: Pick<GenerationService, 'spec'>
+  readonly resolveBinding: (request: ChainRequest<'shots_compile'>, item: PlanItem, key: string) => MediaObjectId | undefined
   readonly insertPlan: (canvasId: CanvasId, graph: PlanGraph, runId: ChainRunId) => InsertPlanResult
 }
 
 /**
- * @param targets - 测试的写入目标。
+ * @param targets - 已授权的写入目标。
  * @param runId - 已授权的成功运行。
  * @param request - 登记时保存的请求。
  * @param candidate - 完整产物。
@@ -29,7 +32,7 @@ export interface FakeChainTargets {
  * @returns 目标实际写入的版本、引用键或节点映射。
  */
 export function writeCandidate(
-  targets: FakeChainTargets, runId: ChainRunId, request: ChainRequest, candidate: ChainCandidate,
+  targets: ChainTargets, runId: ChainRunId, request: ChainRequest, candidate: ChainCandidate,
   selection: Selection, origin: TaskInitiator,
 ): ApplyReceipt {
   const { scope } = request
@@ -56,13 +59,7 @@ export function writeCandidate(
     return { kind: 'style', runId, id: saved.id, rev: saved.rev }
   }
   if (request.chain === 'shots_compile' && candidate.chain === 'shots_compile') {
-    const { canvasId, storyboard, shotIds } = request.intent
-    const graph = InsertablePlanGraphSchema.safeParse(candidate.graph)
-    if (!graph.success || graph.data.items.length !== shotIds.length || graph.data.items.some(({ identity }) =>
-      identity.documentId !== storyboard.documentId || !shotIds.includes(identity.shotId))) {
-      throw new ChainError('HUA_CHAIN_PLAN_BLOCKED')
-    }
-    return { kind: 'plan', runId, result: targets.insertPlan(canvasId, graph.data, runId) }
+    return { kind: 'plan', runId, result: targets.insertPlan(request.intent.canvasId, candidate.graph, runId) }
   }
   throw new ChainError('HUA_CHAIN_INVALID_INPUT')
 }

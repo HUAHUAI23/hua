@@ -291,6 +291,27 @@ export function chainsContract(create: (setup: Setup) => Services): void {
     expect(documents.read(result.documentId)).toMatchObject({ document: { kind: 'storyboard' }, basisRefs: [source] })
   })
 
+  it('上游变版后可查看原候选，拒绝新建和覆盖人工修订', async () => {
+    const { chains, documents } = setup(async input => {
+      if (input.chain !== 'screenplay') throw new Error('需要剧本')
+      return success({ ...script, basisRefs: input.intent.source ? [input.intent.source] : [] })
+    })
+    const doc = documents.create(scope, { kind: 'script', title: '原稿', content: '原文', author: 'person' })
+    const source = { documentId: doc.id, version: 1 }
+    const candidate = { ...script, basisRefs: [source] }
+    const create = await completed(chains, { ...screenplay, intent: { ...screenplay.intent, source } }, candidate)
+    const save = await completed(chains, {
+      ...screenplay, idempotencyKey: 'append',
+      intent: { instruction: '改写', target: { kind: 'save', documentId: doc.id, expectedVersion: 1 } },
+    }, script)
+    documents.save(doc.id, '人工修改', { expectedVersion: 1, author: 'person' })
+    expect(() => chains.apply(create, all, origin)).toThrow('HUA_CHAIN_STALE_INPUT')
+    expect(() => chains.apply(save, all, origin)).toThrow('HUA_CHAIN_WRITE_CONFLICT')
+    expect(chains.outcome(create)).toMatchObject({ candidate, receipts: [] })
+    expect(documents.list(scope)).toHaveLength(1)
+    expect(documents.read(doc.id).content).toBe('人工修改')
+  })
+
   it('文档提交通知同步重入只创建一份剧本，完成后重放原回执', async () => {
     const { chains, documents, onDocumentCommit } = setup()
     const id = await completed(chains, screenplay, script)
@@ -312,10 +333,11 @@ export function chainsContract(create: (setup: Setup) => Services): void {
         { itemId: otherId, evidence: '渡口', input: { type: 'scene', name: '渡口', createOnly: true } },
       ],
     }
-    const { chains, storyAssets } = setup(async () => success(candidate))
+    const { chains, storyAssets, documents } = setup(async () => success(candidate))
+    const doc = documents.create(scope, { kind: 'script', title: '渡口', content: script.content, author: 'person' })
     const id = await completed(chains, {
       ...base, chain: 'assets_extract', idempotencyKey: 'assets',
-      intent: { script: { documentId: newDocumentId(), version: 1 }, assets: {} },
+      intent: { script: { documentId: doc.id, version: 1 }, assets: {} },
     }, candidate)
     return { chains, storyAssets, id }
   }
@@ -365,14 +387,17 @@ export function chainsContract(create: (setup: Setup) => Services): void {
   })
 
   it('含阻塞项的计划可读且零写入，完整计划只插入一次', async () => {
-    const blocked = plan(compile, true)
-    const ready = plan(compile, false)
-    const { chains, insertPlan } = setup(async input => success(input.idempotencyKey === 'compile' ? blocked : ready))
-    const first = await completed(chains, compile, blocked)
+    const { chains, insertPlan, documents } = setup(async input => {
+      if (input.chain !== 'shots_compile') throw new Error('需要分镜计划')
+      return success(plan(input, input.idempotencyKey === 'compile'))
+    })
+    const doc = documents.create(scope, { kind: 'storyboard', title: '分镜', content: '靠岸', author: 'person' })
+    const request = { ...compile, intent: { ...compile.intent, storyboard: { documentId: doc.id, version: 1 } } }
+    const first = await completed(chains, request, plan(request, true))
     expect(() => chains.apply(first, all, origin)).toThrow('HUA_CHAIN_PLAN_BLOCKED')
     expect(chains.outcome(first)?.receipts).toEqual([])
     expect(insertPlan).not.toHaveBeenCalled()
-    const second = await completed(chains, { ...compile, idempotencyKey: 'retry' }, ready)
+    const second = await completed(chains, { ...request, idempotencyKey: 'retry' }, plan(request, false))
     const receipt = chains.apply(second, all, origin)
     expect(receipt).toMatchObject({ kind: 'plan', result: { canvasId, items: [{ nodes: [{ action: 'created' }] }] } })
     expect(chains.apply(second, all, origin)).toEqual(receipt)

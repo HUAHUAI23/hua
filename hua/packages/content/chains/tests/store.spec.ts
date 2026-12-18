@@ -5,10 +5,12 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import {
   CHAIN_MIGRATIONS, ChainStore, newChainRunId,
-  type ApplyReceipt, type AssetCandidateId, type ChainRequest, type PendingApplication, type PlaybookRunId,
+  applyStoredCandidate, recoverStoredApplications, type ApplyReceipt, type AssetCandidateId, type ChainApplicationHost, type ChainRequest, type PendingApplication, type PlaybookRunId,
 } from '@hua/chains'
 import { ModelKeySchema, PlanGraphSchema, ShotIdSchema } from '@hua/contracts'
-import { newDocumentId } from '@hua/documents'
+import { createFakeDocuments, newDocumentId } from '@hua/documents'
+import { createFakeStoryAssets } from '@hua/story-assets'
+import { createFakeStyleProfiles } from '@hua/style-profiles'
 import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { newAssetId } from '@hua/story-assets'
 import { newStyleProfileId } from '@hua/style-profiles'
@@ -437,5 +439,39 @@ it('补读最后一次修复进度，中断只提交一次且区分未派发与�
   expect(store.outcome(before.id)).toMatchObject({ status: 'interrupted', diagnostics: [] })
   expect(store.outcome(active.id)).toMatchObject({
     status: 'interrupted', errorCode: 'HUA_CHAIN_INTERRUPTED', usage, diagnostics: [{ code: 'HUA_CHAIN_OUTCOME_UNKNOWN' }],
+  })
+})
+
+it('目标写入后回执中断，重启核实文档身份并补记原回执', () => {
+  const { database, store, path } = setup()
+  const { run } = store.reserve(input, sessionId, 'CNY')
+  store.settle(run.id, script)
+  const documents = createFakeDocuments()
+  const host: ChainApplicationHost = {
+    authorize: () => {},
+    targets: {
+      documents, storyAssets: createFakeStoryAssets(), styleProfiles: createFakeStyleProfiles(),
+      generation: { spec: key => ({
+        key, kind: 'video', displayName: '视频', apiFormats: [], capabilities: {}, pricing: { currency: 'CNY' },
+      }) },
+      resolveBinding: () => undefined,
+      insertPlan: () => { throw new Error('不应插入计划') },
+    },
+    context: () => ({ documents: [], media: [] }),
+    verify() { return undefined },
+
+  }
+  database.transaction(db => { db.exec("CREATE TRIGGER refuse_receipt BEFORE UPDATE OF receipt_json ON chain_applications BEGIN SELECT RAISE(ABORT, 'receipt'); END") })
+  expect(() => applyStoredCandidate(store, host, run.id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(documents.list(scope)).toHaveLength(1)
+  expect(store.pendingApplications(run.id)).toHaveLength(1)
+  database.transaction(db => { db.exec('DROP TRIGGER refuse_receipt') })
+  const restored = reopen(database, path).store
+  expect(recoverStoredApplications(restored, host, run.id)).toEqual([
+    { kind: 'document', runId: run.id, documentId: documents.list(scope)[0]?.id, version: 1 },
+  ])
+  expect(documents.list(scope)).toHaveLength(1)
+  expect(restored.beginApplication(run.id, all, input.initiator)).toMatchObject({
+    state: 'applied', receipt: { kind: 'document', version: 1 },
   })
 })

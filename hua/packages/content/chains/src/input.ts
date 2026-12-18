@@ -9,6 +9,7 @@ import { assemblePromptSnapshot, getPromptPack, type PromptPacks } from '@hua/pr
 import type { RemoteAssetManifest, StoryAssets } from '@hua/story-assets'
 import type { StyleProfile, StyleProfiles } from '@hua/style-profiles'
 import type { Chains } from './contract.ts'
+import { fingerprint } from './stored-input.ts'
 import { ChainError } from './errors.ts'
 import { chainDefinitions, type ChainExecution } from './registry.ts'
 import { chainUserMessage, freezeChainInput, type ChainAttachmentBlock, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
@@ -20,7 +21,7 @@ export type ChainMediaSource = { readonly mediaId: MediaObjectId } | WatchSegmen
 /** 仅由 Host 提供。媒体读取器须按域和区间检查权限，返回已持久化的附件块。 */
 export interface ChainInputServices {
   readonly documents: Pick<Documents, 'read'>
-  readonly storyAssets: Pick<StoryAssets, 'manifest'>
+  readonly storyAssets: Pick<StoryAssets, 'manifest' | 'get'>
   readonly styleProfiles: Pick<StyleProfiles, 'read'>
   readonly promptPacks: Pick<PromptPacks, 'list'>
   readonly generation: Pick<GenerationService, 'spec'>
@@ -34,6 +35,8 @@ export interface ChainInputServices {
 export interface ChainContext {
   readonly documents: readonly (DocumentSource & { readonly content: string })[]
   readonly assets?: RemoteAssetManifest
+  /** AST 没有修订号，按清单内资产分别记录更新前的内容指纹。 */
+  readonly assetFingerprints?: Readonly<Record<string, string>>
   readonly video?: ModelCapabilities
   readonly firstFrame?: ModelCapabilities
   readonly profile?: StyleProfile
@@ -44,10 +47,14 @@ function checkScope(actual: ChainScope, expected: ChainScope): void {
   if (actual.kind !== expected.kind || actual.id !== expected.id) throw new ChainError('HUA_CHAIN_FORBIDDEN')
 }
 
-function resolveContext(input: ChainRequest, services: ChainInputServices) {
+type Readers = Pick<ChainInputServices, 'documents' | 'storyAssets' | 'styleProfiles' | 'generation' | 'chains'>
+
+/** 内存执行器与模型请求共用同一份资源读取规则。 */
+export function resolveContext(input: ChainRequest, services: Readers) {
   const { scope } = input
   const documents: (DocumentSource & { content: string })[] = []
   let assets: RemoteAssetManifest | undefined
+  let assetFingerprints: Record<string, string> | undefined
   let profile: StyleProfile | undefined
   let media: readonly ChainMediaSource[] = []
 
@@ -70,6 +77,12 @@ function resolveContext(input: ChainRequest, services: ChainInputServices) {
   function manifest(intent: ChainIntents['assets_extract' | 'storyboard' | 'shots_compile']) {
     const { text, refs } = services.storyAssets.manifest(scope, intent.assets)
     assets = { text, refs: Object.fromEntries(refs) }
+    if (input.chain === 'assets_extract') {
+      assetFingerprints = {}
+      for (const ref of refs.values()) {
+        if (ref.kind === 'asset') assetFingerprints[ref.assetId] = fingerprint(services.storyAssets.get(ref.assetId))
+      }
+    }
     return { assets: text, style: intent.style && style(intent.style) }
   }
 
@@ -125,7 +138,7 @@ function resolveContext(input: ChainRequest, services: ChainInputServices) {
   }
 
   const text = JSON.stringify(fields())
-  const context: ChainContext = { documents, media, ...capabilities, ...(assets && { assets }), ...(profile && { profile }) }
+  const context: ChainContext = { documents, media, ...capabilities, ...(assets && { assets }), ...(assetFingerprints && { assetFingerprints }), ...(profile && { profile }) }
   return { context, text }
 }
 

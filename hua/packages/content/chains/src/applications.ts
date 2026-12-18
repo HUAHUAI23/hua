@@ -1,4 +1,5 @@
 /** 目标服务在两次本机事务之间执行。结果不明时保留待核对的应用记录。 */
+import { isDeepStrictEqual } from 'node:util'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { InsertPlanResultSchema, isPlanItemBlocked, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
 import type { SqliteRow, SqliteSession } from '@hua/db'
@@ -23,28 +24,32 @@ export interface PendingApplication {
   readonly runId: ChainRunId
   readonly selection: Selection
   readonly origin: TaskInitiator
+  readonly evidence?: ApplyReceipt
 }
 
 /** 只有 pending 结果允许首次写目标。 */
 export type ApplicationReservation = PendingApplication | { readonly state: 'applied'; readonly receipt: ApplyReceipt }
 
 const itemId = z.string().min(1).transform(value => brandString<AssetCandidateId>(value))
+const receiptSchema = z.discriminatedUnion('kind', [
+  basis.extend({ kind: z.literal('document'), runId }),
+  style.extend({ id: uuid.transform(value => brandString<StyleProfileId>(value)), kind: z.literal('style'), runId }),
+  z.strictObject({ kind: z.literal('asset'), runId, itemId, assetId: uuid.transform(value => brandString<AssetId>(value)), refKey: z.string() }),
+  z.strictObject({ kind: z.literal('plan'), runId, result: InsertPlanResultSchema }),
+])
 const target = z.strictObject({
   selection: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('all') }),
     z.strictObject({ kind: z.literal('asset'), itemId }),
   ]),
   origin: TaskInitiatorSchema,
+  evidence: receiptSchema.optional(),
 })
-const saved = z.strictObject({
-  seq: z.int().positive(),
-  receipt: z.discriminatedUnion('kind', [
-    basis.extend({ kind: z.literal('document'), runId }),
-    style.extend({ id: uuid.transform(value => brandString<StyleProfileId>(value)), kind: z.literal('style'), runId }),
-    z.strictObject({ kind: z.literal('asset'), runId, itemId, assetId: uuid.transform(value => brandString<AssetId>(value)), refKey: z.string().min(1) }),
-    z.strictObject({ kind: z.literal('plan'), runId, result: InsertPlanResultSchema }),
-  ]),
-})
+const saved = z.strictObject({ seq: z.int().positive(), receipt: receiptSchema })
+
+function isSameReceipt(left: ApplyReceipt, right: ApplyReceipt): boolean {
+  return isDeepStrictEqual(left, right)
+}
 
 function key(item: Selection | ApplyReceipt): string {
   return item.kind === 'asset' ? `asset:${item.itemId}` : 'all'
@@ -104,7 +109,14 @@ export function pending(db: SqliteSession, id: ChainRunId): PendingApplication[]
   return db.all("SELECT * FROM chain_applications WHERE run_id=? AND state='pending' ORDER BY rowid", [id]).map(row => {
     const value = target.parse(JSON.parse(z.string().parse(row.target_json)))
     if (row.item_key !== key(value.selection)) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
-    return { ...value, id: brandString<ChainApplicationId>(uuid.parse(row.id)), runId: id, state: 'pending' }
+    return {
+      selection: value.selection,
+      origin: value.origin,
+      ...(value.evidence ? { evidence: value.evidence } : {}),
+      id: brandString<ChainApplicationId>(uuid.parse(row.id)),
+      runId: id,
+      state: 'pending',
+    }
   })
 }
 
@@ -136,6 +148,22 @@ export function begin(
   return { state: 'pending', id, runId, selection, origin }
 }
 
+/** 先持久化目标服务刚返回的实际标识，供提交中断后的精确恢复。 */
+export function recordEvidence(
+  db: SqliteSession, id: ChainApplicationId, entry: StoredChainRun, candidate: ChainCandidate, receipt: ApplyReceipt,
+): void {
+  const row = db.get('SELECT * FROM chain_applications WHERE id=? AND run_id=? AND item_key=?', [id, receipt.runId, key(receipt)])
+  if (!row || row.state !== 'pending') throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
+  const value = target.parse(JSON.parse(z.string().parse(row.target_json)))
+  if (!matchesCandidate(entry.request, candidate, value.selection, receipt)
+    || (value.evidence && !isSameReceipt(value.evidence, receipt))) {
+    throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+  }
+  db.run('UPDATE chain_applications SET updated_at=?, target_json=? WHERE id=? AND state=\'pending\'', [
+    Date.now(), JSON.stringify({ ...value, evidence: receipt }), id,
+  ])
+}
+
 /** 同一意图只能完成一次，回执与运行序号一起提交。 */
 export function commit(
   db: SqliteSession, id: ChainApplicationId, entry: StoredChainRun, candidate: ChainCandidate, receipt: ApplyReceipt,
@@ -143,12 +171,15 @@ export function commit(
   const row = db.get('SELECT * FROM chain_applications WHERE id=? AND run_id=? AND item_key=?', [id, receipt.runId, key(receipt)])
   if (!row) throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
   if (row.state === 'applied') return receiptFrom(row, entry.request, candidate)
-  const { selection } = target.parse(JSON.parse(z.string().parse(row.target_json)))
-  if (!matchesCandidate(entry.request, candidate, selection, receipt)) throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+  const value = target.parse(JSON.parse(z.string().parse(row.target_json)))
+  if (!matchesCandidate(entry.request, candidate, value.selection, receipt)
+    || (value.evidence && !isSameReceipt(value.evidence, receipt))) {
+    throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+  }
   const now = Date.now()
-  const value = saved.parse({ seq: entry.seq + 1, receipt })
+  const savedReceipt = saved.parse({ seq: entry.seq + 1, receipt })
   db.run("UPDATE chain_runs SET seq=seq+1, updated_at=? WHERE id=? AND state='succeeded'", [now, receipt.runId])
   db.run(`UPDATE chain_applications SET state='applied', updated_at=?, receipt_json=?
-    WHERE id=? AND state='pending'`, [now, JSON.stringify(value), id])
+    WHERE id=? AND state='pending'`, [now, JSON.stringify(savedReceipt), id])
   return receipt
 }

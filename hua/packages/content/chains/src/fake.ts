@@ -8,7 +8,9 @@ import type { TaskInitiator } from '@hua/contracts'
 import type { CostEstimate } from '@hua/generation'
 import type { Chains, PlaybookChains, PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
-import { documentKinds, writeCandidate, type FakeChainTargets } from './fake-apply.ts'
+import { resolveContext, type ChainContext } from './input.ts'
+import { revalidate } from './revalidate.ts'
+import { documentKinds, writeCandidate, type ChainTargets } from './write-candidate.ts'
 import type { ChainRegistry } from './registry.ts'
 import { newChainRunId, type ChainRequest, type ChainRunId, type ChainScope } from './requests.ts'
 import type { ApplyReceipt, AssetCandidateId, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
@@ -16,13 +18,14 @@ import type { ApplyReceipt, AssetCandidateId, ChainCompletion, ChainOutcome, Cha
 /** 所有权限均在 Host 侧注入。canAccess 同时检查域内资源和项目下的目标画布。 */
 export interface FakeChainsOptions {
   readonly registry: ChainRegistry
-  readonly targets: FakeChainTargets
+  readonly targets: ChainTargets
   readonly canAccess: (scope: ChainScope, request?: ChainRequest) => boolean
   readonly quote: (request: ChainRequest) => CostEstimate | undefined
   readonly approved: (request: ChainRequest, estimate: CostEstimate, owner?: Agent) => boolean
 }
 
 interface Entry {
+  readonly context: ChainContext
   readonly request: ChainRequest
   readonly playbookRunId: PlaybookRunId | undefined
   readonly controller: AbortController
@@ -149,6 +152,8 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
       status: 'running', seq: 2, stage: 'running', attempt: 1, progress: { completed: 0, total },
     }
     const entry: Entry = {
+      context: chain === 'review' || chain === 'watch' ? { documents: [], media: [] }
+        : structuredClone(resolveContext(request, { ...options.targets, chains }).context),
       request, playbookRunId, run, controller: new AbortController(), pending: new Set(),
       usage: { currency: quote.currency, amount: 0, metrics: {} },
     }
@@ -168,6 +173,7 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
     if (entry.pending.has(key)) throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
     entry.pending.add(key)
     try {
+      revalidate(options.targets, entry.request, entry.context, entry.outcome.candidate, selection)
       const receipt = writeCandidate(options.targets, id, entry.request, entry.outcome.candidate, selection, origin)
       // 目标提交后的同步通知可能已采纳另一项，须追加到最新回执列表。
       entry.outcome = { ...entry.outcome, receipts: [...entry.outcome.receipts, structuredClone(receipt)] }
