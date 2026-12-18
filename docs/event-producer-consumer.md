@@ -57,7 +57,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `goal/changed` | `emit` | [`packages/goal/goal/src/domain.ts:115`](../packages/goal/goal/src/domain.ts) | [`goal`](../packages/goal/goal) (`emit`) | [`goal-round-driver`](../packages/goal/goal-round-driver) |
 | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
-| `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:172`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `tool-flows`, `ui-canvas` |
+| `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:172`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |
 | `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1129`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
 | `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:410`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
