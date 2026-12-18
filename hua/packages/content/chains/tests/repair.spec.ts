@@ -492,6 +492,40 @@ describe('shared output repair & failure classification', () => {
     assertNoSecrets(thrownBadCode, thrownBadCodeId)
   })
 
+  it('运行未取消时上游 AbortError 在首个 usage 前抛出，必须保留 unknown / HUA_CHAIN_OUTCOME_UNKNOWN 与未知用量流水', async () => {
+    const host = await setup({ maxRepairs: 2 })
+    let signalAbortedAtThrow: boolean | undefined
+    host.stream.mockImplementationOnce(async function* (request) {
+      yield { type: 'text-delta', index: 0, text: '{"shotId":"sh_1001"' }
+      signalAbortedAtThrow = request.signal?.aborted
+      throw new DOMException('upstream stopped', 'AbortError')
+    })
+
+    const { id } = host.run()
+    await host.done
+
+    expect(host.stream).toHaveBeenCalledOnce()
+    expect(signalAbortedAtThrow).toBe(false)
+    expect(host.result()).toMatchObject({
+      ok: false,
+      status: 'unknown',
+      category: 'unknown',
+      errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN',
+      repairs: 0,
+    })
+    expect(host.jobs.outcome(id)).toMatchObject({
+      status: 'unknown',
+      errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN',
+      usage: { metrics: { calls: 1, unknownCalls: 1 } },
+    })
+    expect(host.jobs.outcome(id)).not.toHaveProperty('candidate')
+    expect(host.recordUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      outcome: 'unknown',
+      quantity: 0,
+    }))
+    expect(host.recordUsage.mock.calls[0]?.[0]).not.toHaveProperty('costRef')
+  })
+
   it('覆盖全部链错误码分类与英文修复提示截断', () => {
     const categories = new Map(chains.HUA_CHAIN_ERROR_CODES.map(code => [code, chains.classifyChainErrorCode(code)]))
     expect(categories.get('HUA_CHAIN_INVALID_INPUT')).toEqual({ status: 'failed', category: 'input' })
@@ -504,7 +538,16 @@ describe('shared output repair & failure classification', () => {
     expect(categories.get('HUA_CHAIN_OUTCOME_UNKNOWN')).toEqual({ status: 'unknown', category: 'unknown' })
     expect(chains.classifyLlmFailure({ code: 'HTTP_429', message: 'too many requests' }).code).toBe('HUA_CHAIN_MODEL_UNAVAILABLE')
     expect(chains.classifyLlmFailure({ code: 'HTTP_400', message: 'bad request' }).code).toBe('HUA_CHAIN_INVALID_INPUT')
-    expect(chains.classifyChainFailure(new DOMException('aborted', 'AbortError'))).toEqual({
+    const activeSignal = new AbortController().signal
+    const abortedController = new AbortController()
+    abortedController.abort()
+    expect(chains.classifyChainFailure(new DOMException('upstream stopped', 'AbortError'))).toEqual({
+      status: 'unknown', category: 'unknown', errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN', repairable: false, diagnostics: [],
+    })
+    expect(chains.classifyChainFailure(new DOMException('upstream stopped', 'AbortError'), activeSignal)).toEqual({
+      status: 'unknown', category: 'unknown', errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN', repairable: false, diagnostics: [],
+    })
+    expect(chains.classifyChainFailure(new DOMException('aborted', 'AbortError'), abortedController.signal)).toEqual({
       status: 'cancelled', category: 'cancelled', repairable: false, diagnostics: [],
     })
 

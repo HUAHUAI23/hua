@@ -6,7 +6,7 @@ import type { TokenUsage } from '@deepseek-ai/dsh-llm/types'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
-import { classifyChainFailure, classifyLlmFailure, isAbortError } from './failure.ts'
+import { classifyChainFailure, classifyLlmFailure } from './failure.ts'
 import { prepareChainRepair } from './input.ts'
 import { checkChainApproval, checkChainTokens, type ChainLimits, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
 import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
@@ -170,7 +170,7 @@ export class ChainModelStream {
       }
       signal.throwIfAborted()
       if (!finished || !known) {
-        const diagnostics = finished && assembler.finish.kind === 'error'
+        const diagnostics = finished && (assembler.finish.kind === 'error' || assembler.finish.kind === 'aborted')
           ? classifyLlmFailure(assembler.finish.failure).diagnostics
           : []
         throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN', { diagnostics })
@@ -207,7 +207,7 @@ export class ChainModelStream {
           throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
       }
     } catch (error) {
-      if (signal.aborted || isAbortError(error)) {
+      if (signal.aborted) {
         outcome = 'cancelled'
         throw error
       }

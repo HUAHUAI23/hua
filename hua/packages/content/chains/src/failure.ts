@@ -127,15 +127,6 @@ function llmFailureCode(code: string): ChainErrorCode {
 }
 
 /**
- * 判断错误是否为中止信号引发的 `AbortError`。
- * @param error - 捕获到的任意异常值。
- * @returns 是否为中止异常。
- */
-export function isAbortError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
-}
-
-/**
  * 将业务错误码映射为终态状态与失败类别。
  * @param code - 链错误码。
  * @returns 对应的终态状态与分类。
@@ -192,13 +183,13 @@ export function classifyLlmFailure(
 }
 
 /**
- * 统一分类单链执行过程中捕获的异常；已中止的信号优先归为 `cancelled`，未识别异常归为 `HUA_CHAIN_OUTCOME_UNKNOWN`。
+ * 统一分类单链执行过程中捕获的异常；仅当运行信号已中止时归为 `cancelled`，未识别异常（含未取消时的上游 `AbortError`）归为 `HUA_CHAIN_OUTCOME_UNKNOWN`。
  * @param error - 执行器、流或模型层抛出的异常。
  * @param signal - 当前运行的中止信号。
  * @returns 不可自动修复的终态失败分类。
  */
 export function classifyChainFailure(error: unknown, signal?: AbortSignal): ChainFailureClassification {
-  if (signal?.aborted || isAbortError(error)) {
+  if (signal?.aborted) {
     return { status: 'cancelled', category: 'cancelled', repairable: false, diagnostics: [] }
   }
   if (error instanceof ChainError) {
