@@ -3251,6 +3251,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/documents':
         specifier: workspace:~
         version: link:../documents

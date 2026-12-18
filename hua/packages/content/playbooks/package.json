@@ -18,6 +18,7 @@
     "@deepseek-ai/dsh-error": "workspace:~",
     "@hua/chains": "workspace:~",
     "@hua/contracts": "workspace:~",
+    "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~"
