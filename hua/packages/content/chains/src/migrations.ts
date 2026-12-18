@@ -98,7 +98,7 @@ export const inject = ['huaDb']
 /** @param ctx - 已安装 huaDb 的 Host 上下文。 */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
-  ctx.provide('chainStore', new ChainStore(ctx.huaDb, event => ctx.emit('hua/chains/applied', event)))
+  ctx.provide('chainStore', new ChainStore(ctx.huaDb, event => { ctx.emit('hua/chains/applied', event) }))
   ctx.inject(['canvas', 'chains'], scope => { new ChainsController(scope) })
   ctx.inject(['jobs'], scope => {
     const jobs = new ChainJobs(scope)

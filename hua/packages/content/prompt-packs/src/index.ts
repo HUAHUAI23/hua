@@ -86,6 +86,7 @@ export class PromptPacksController extends TypertRemoteService implements Prompt
 
   private requireOwner(): void {
     const peer = this.ctx.invocation?.peer
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
     if (peer && (peer.principal.kind !== 'owner' || peer.signal.aborted)) {
       throw new PromptPackError('HUA_PROMPT_PACK_FORBIDDEN')
     }
