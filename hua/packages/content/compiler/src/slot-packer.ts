@@ -64,7 +64,9 @@ function pack(prompt: ResolvedPrompt, target: Target, model: ShotCapabilities, r
     if (index >= capacity[kind]) {
       const reason = `reference_${kind}_${capacity[kind] ? 'cap_exceeded' : 'unsupported'}`
       // Frame markers are not manifest keys and cannot appear in CompileReport.blockedRefs.
-      if (media) report.blockedRefs.push({ refKey, expectedKind: kind, reason })
+      if (media && !report.blockedRefs.some(ref => ref.refKey === refKey && ref.expectedKind === kind)) {
+        report.blockedRefs.push({ refKey, expectedKind: kind, reason })
+      }
       report.issues.push({ code: reason, severity: 'error', message: refKey })
       continue
     }
