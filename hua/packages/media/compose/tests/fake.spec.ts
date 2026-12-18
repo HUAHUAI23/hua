@@ -1,26 +1,11 @@
 import { Context } from '@deepseek-ai/cordis'
-import { ComposeError, ComposeTaskIdSchema, createFakeCompose, type EditList } from '@hua/compose'
-import { newMediaObjectId, newProjectId, uuidv7 } from '@hua/ids'
+import { ComposeError, ComposeTaskIdSchema, createFakeCompose } from '@hua/compose'
+import { newMediaObjectId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { composeContract } from './contract.ts'
+import { project } from './fixture.ts'
 
 const person = { author: 'person' } as const
-
-function project() {
-  const video = newMediaObjectId()
-  const audio = newMediaObjectId()
-  const edl: EditList = {
-    version: 1,
-    clips: [
-      { mediaId: video, inMs: 1000, outMs: 6000, audio: 'keep', dissolveMs: 1000 },
-      { mediaId: video, inMs: 0, outMs: 4000, audio: 'mute', dissolveMs: 0 },
-    ],
-    tracks: [{ mediaId: audio, inMs: 0, outMs: 5000, atMs: 5000, gain: 0.8 }],
-    captions: [{ startMs: 0, endMs: 8000, text: '样片' }],
-    output: { size: '1920x1080', fps: 30, format: 'mp4' },
-  }
-  return { projectId: newProjectId(), video, audio, edl }
-}
 
 function setup() {
   const primary = project()

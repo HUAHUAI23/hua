@@ -17,3 +17,7 @@
 ## 本地存储
 
 Host 在 TSK 和 MED 迁移后以模块名 `compose` 注册 `COMPOSE_MIGRATIONS`。v1 的 `compose_jobs` 以本地任务 ID 为主键，保存项目、EDL v1 快照、规范化 JSON 的 SHA-256、成片时长、可空的输出媒体 ID 和毫秒时间戳。任务状态和进度由 TSK 管理。合成记录与运行态媒体引用均不参与云空间备份。
+
+Host 插件在 `huaDb`、`localTasks`、`mediaStore` 就绪后调用 `providePersistentCompose(ctx, options, executor)`。调用方提供项目内素材读取器、预检资源和执行器。提交按对象键名排序，保留数组顺序，先以摘要和发起者查询 TSK，再对新请求预检。TSK 首次入队的写事务同时保存清单，并将视频与音轨按媒体 ID 去重后交给 MED 持有，所有者为 `compose_job`，角色为 `input`。任务查询从 TSK 取得当前版本和顺序，只补读项目内快照的时长。
+
+执行器收到经摘要和 EDL v1 校验的快照。TSK 结算时由 CMP 释放该任务实际持有的输入，清单损坏也可清理。输出导入与结果引用由执行器负责，`onSettled` 与输入释放共用终态事务。事件只由 TSK 提交后发出。
