@@ -11,6 +11,7 @@ import {
   extractPromptPackErrorCode,
   formatRevisionText,
   isDraftDirty,
+  isOlderRevision,
   isRevisionConflictError,
   localeLabelKey,
   mapPromptPackErrorKey,
@@ -113,5 +114,41 @@ describe('prompt-modules-domain', () => {
     expect(reloaded[0]?.draft).toEqual({ content: 'Server v3', isEnabled: true })
     expect(reloaded[0]?.server.rev).toBe(3)
     expect(reloaded[0]?.conflict).toBeNull()
+  })
+
+  it('prevents stale snapshots from regressing revisions or clobbering newer conflict metadata', () => {
+    expect(isOlderRevision(null, 1)).toBe(true)
+    expect(isOlderRevision(1, 2)).toBe(true)
+    expect(isOlderRevision(2, 2)).toBe(false)
+    expect(isOlderRevision(3, 2)).toBe(false)
+    expect(isOlderRevision(null, null)).toBe(false)
+
+    const rev2Items = createPromptModuleEditorItems([overriddenModule])
+    // Clean item at rev 2 ignores stale rev 1 / null snapshot
+    const afterStaleClean = mergeServerPromptModules(rev2Items, [baseModule])
+    expect(afterStaleClean[0]?.server.rev).toBe(2)
+    expect(afterStaleClean[0]?.draft.content).toBe(overriddenModule.content)
+    expect(afterStaleClean[0]?.conflict).toBeNull()
+
+    // Dirty item at rev 2 ignores stale snapshot without raising bogus conflict
+    const dirtyRev2 = [{
+      ...rev2Items[0]!,
+      draft: { content: 'Local draft on rev 2', isEnabled: true },
+    }]
+    const afterStaleDirty = mergeServerPromptModules(dirtyRev2, [baseModule])
+    expect(afterStaleDirty[0]?.server.rev).toBe(2)
+    expect(afterStaleDirty[0]?.draft.content).toBe('Local draft on rev 2')
+    expect(afterStaleDirty[0]?.conflict).toBeNull()
+
+    // Conflicted item with known rev 3 does not regress conflict.latestServer when rev 2 arrives
+    const rev3: PromptModuleState = { ...overriddenModule, content: 'Server v3', rev: 3 }
+    const conflicted = mergeServerPromptModules(dirtyRev2, [rev3])
+    const afterOlderConflict = mergeServerPromptModules(conflicted, [overriddenModule])
+    expect(afterOlderConflict[0]?.conflict?.latestServer?.rev).toBe(3)
+
+    // Force-reset with stale snapshot still adopts freshest known rev 3
+    const forceResetStale = mergeServerPromptModules(conflicted, [overriddenModule], { forceResetKey: 'role' })
+    expect(forceResetStale[0]?.server.rev).toBe(3)
+    expect(forceResetStale[0]?.draft.content).toBe('Server v3')
   })
 })

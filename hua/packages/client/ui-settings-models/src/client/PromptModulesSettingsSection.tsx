@@ -17,11 +17,13 @@ import {
   draftValidationErrorKey,
   formatRevisionText,
   isDraftDirty,
+  isOlderRevision,
   isRevisionConflictError,
   localeLabelKey,
   mapPromptPackErrorKey,
   mergeServerPromptModules,
   validatePromptModuleDraft,
+  type MergePromptModulesOptions,
   type PromptModuleEditorItem,
 } from './prompt-modules-domain.ts'
 import styles from './settings-models.module.css'
@@ -59,6 +61,18 @@ export interface PromptModulesSettingsSectionProps {
 
 type LoadPhase = 'loading' | 'ready' | 'error'
 
+interface EditorState {
+  readonly initialized: boolean
+  readonly phase: LoadPhase
+  readonly items: readonly PromptModuleEditorItem[]
+}
+
+const INITIAL_EDITOR_STATE: EditorState = {
+  initialized: false,
+  phase: 'loading',
+  items: [],
+}
+
 function ProtocolLayerCard({
   layer,
   t,
@@ -93,52 +107,67 @@ export function PromptModulesSettingsSection({
 }: PromptModulesSettingsSectionProps) {
   const [chain, setChain] = useState<PromptChainKey>(initialChain)
   const [locale, setLocale] = useState<PromptLocale>(initialLocale)
-  const [phase, setPhase] = useState<LoadPhase>('loading')
-  const [items, setItems] = useState<readonly PromptModuleEditorItem[]>([])
-  const requestSeq = useRef(0)
+  const [editor, setEditor] = useState<EditorState>(INITIAL_EDITOR_STATE)
+  const scopeEpochRef = useRef(0)
+  const readSeqRef = useRef(0)
+
+  const applySnapshot = useCallback((
+    snapshot: readonly PromptModuleState[],
+    epoch: number,
+    mergeOptions?: MergePromptModulesOptions,
+  ) => {
+    if (epoch !== scopeEpochRef.current) return
+    setEditor(prev => ({
+      initialized: true,
+      phase: 'ready',
+      items: prev.initialized
+        ? mergeServerPromptModules(prev.items, snapshot, mergeOptions)
+        : createPromptModuleEditorItems(snapshot),
+    }))
+  }, [])
 
   const loadModules = useCallback(async (
     selectedChain: PromptChainKey,
     selectedLocale: PromptLocale,
-    mode: 'replace' | 'merge',
-    mergeOptions?: { readonly forceResetKey?: string; readonly adoptRevKeepDraftKey?: string },
+    options?: {
+      readonly epoch?: number
+      readonly showLoading?: boolean
+      readonly mergeOptions?: MergePromptModulesOptions
+    },
   ) => {
-    const seq = ++requestSeq.current
-    if (mode === 'replace') {
-      setPhase('loading')
+    const epoch = options?.epoch ?? scopeEpochRef.current
+    const readSeq = ++readSeqRef.current
+    if (options?.showLoading) {
+      setEditor(prev => prev.initialized ? prev : INITIAL_EDITOR_STATE)
     }
     try {
       const next = await actions.list(selectedChain, selectedLocale)
-      if (seq !== requestSeq.current) return
-      setItems(prev => mode === 'replace'
-        ? createPromptModuleEditorItems(next)
-        : mergeServerPromptModules(prev, next, mergeOptions))
-      setPhase('ready')
+      if (epoch !== scopeEpochRef.current || readSeq !== readSeqRef.current) return
+      applySnapshot(next, epoch, options?.mergeOptions)
     } catch {
-      if (seq !== requestSeq.current) return
-      if (mode === 'replace') {
-        setPhase('error')
+      if (epoch !== scopeEpochRef.current || readSeq !== readSeqRef.current) return
+      setEditor(prev => prev.initialized ? prev : { ...prev, phase: 'error' })
+    }
+  }, [actions, applySnapshot])
+
+  useEffect(() => {
+    const epoch = ++scopeEpochRef.current
+    readSeqRef.current += 1
+    setEditor(INITIAL_EDITOR_STATE)
+    void loadModules(chain, locale, { epoch })
+
+    const watch = actions.watch
+    if (!watch) {
+      return () => {
+        scopeEpochRef.current += 1
       }
     }
-  }, [actions])
-
-  useEffect(() => {
-    void loadModules(chain, locale, 'replace')
-    return () => { requestSeq.current += 1 }
-  }, [chain, locale, loadModules])
-
-  useEffect(() => {
-    const watch = actions.watch
-    if (!watch) return undefined
     const controller = new AbortController()
     void (async () => {
       try {
         for await (const snapshot of watch(chain, locale, controller.signal)) {
-          if (controller.signal.aborted) break
-          setItems(prev => prev.length === 0
-            ? createPromptModuleEditorItems(snapshot)
-            : mergeServerPromptModules(prev, snapshot))
-          setPhase('ready')
+          if (controller.signal.aborted || epoch !== scopeEpochRef.current) break
+          applySnapshot(snapshot, epoch)
         }
       } catch (error) {
         // Subscription teardown or transient stream closure is ignored; manual refresh recovers.
@@ -146,54 +175,73 @@ export function PromptModulesSettingsSection({
       }
     })()
     return () => {
+      scopeEpochRef.current += 1
       controller.abort()
     }
-  }, [actions, chain, locale])
+  }, [actions, applySnapshot, chain, loadModules, locale])
 
   const updateDraft = useCallback((
     moduleKey: string,
     patch: Partial<{ readonly content: string; readonly isEnabled: boolean }>,
   ) => {
-    setItems(prev => prev.map(item => {
-      if (item.server.key !== moduleKey) return item
-      const nextDraft = { ...item.draft, ...patch }
-      return {
-        ...item,
-        draft: nextDraft,
-        errorKey: null,
-      }
+    setEditor(prev => ({
+      ...prev,
+      items: prev.items.map(item => {
+        if (item.server.key !== moduleKey) return item
+        const nextDraft = { ...item.draft, ...patch }
+        return {
+          ...item,
+          draft: nextDraft,
+          errorKey: null,
+        }
+      }),
     }))
   }, [])
 
-  const discardDraft = useCallback((moduleKey: string) => {
-    setItems(prev => prev.map(item => {
-      if (item.server.key !== moduleKey) return item
-      return {
-        ...item,
-        draft: { content: item.server.content, isEnabled: item.server.isEnabled },
-        conflict: null,
-        errorKey: null,
-      }
+  const discardDraft = useCallback((item: PromptModuleEditorItem) => {
+    if (item.conflict && !item.conflict.latestServer) {
+      void loadModules(chain, locale, { mergeOptions: { forceResetKey: item.server.key } })
+      return
+    }
+    setEditor(prev => ({
+      ...prev,
+      items: prev.items.map(entry => {
+        if (entry.server.key !== item.server.key) return entry
+        const nextServer = entry.conflict?.latestServer ?? entry.server
+        return {
+          ...entry,
+          server: nextServer,
+          draft: { content: nextServer.content, isEnabled: nextServer.isEnabled },
+          conflict: null,
+          errorKey: null,
+        }
+      }),
     }))
-  }, [])
+  }, [chain, loadModules, locale])
 
   const handleSave = useCallback(async (item: PromptModuleEditorItem) => {
     const validation = validatePromptModuleDraft(item.draft)
     if (validation !== null) {
-      setItems(prev => prev.map(entry =>
-        entry.server.key === item.server.key
-          ? { ...entry, errorKey: draftValidationErrorKey(validation) }
-          : entry))
+      setEditor(prev => ({
+        ...prev,
+        items: prev.items.map(entry =>
+          entry.server.key === item.server.key
+            ? { ...entry, errorKey: draftValidationErrorKey(validation) }
+            : entry),
+      }))
       return
     }
     const targetChain = chain
     const targetLocale = locale
     const targetKey = item.server.key
-    const seqAtStart = requestSeq.current
-    setItems(prev => prev.map(entry =>
-      entry.server.key === targetKey
-        ? { ...entry, saving: true, errorKey: null }
-        : entry))
+    const epochAtStart = scopeEpochRef.current
+    setEditor(prev => ({
+      ...prev,
+      items: prev.items.map(entry =>
+        entry.server.key === targetKey
+          ? { ...entry, saving: true, errorKey: null }
+          : entry),
+    }))
     try {
       const saved = await actions.save(
         targetChain,
@@ -202,31 +250,39 @@ export function PromptModulesSettingsSection({
         { content: item.draft.content, isEnabled: item.draft.isEnabled },
         item.server.rev,
       )
-      if (seqAtStart !== requestSeq.current) return
-      setItems(prev => prev.map(entry =>
-        entry.server.key === targetKey
-          ? {
-            server: saved,
-            draft: { content: saved.content, isEnabled: saved.isEnabled },
+      if (epochAtStart !== scopeEpochRef.current) return
+      setEditor(prev => ({
+        ...prev,
+        items: prev.items.map(entry => {
+          if (entry.server.key !== targetKey) return entry
+          const knownLatest = entry.conflict?.latestServer ?? entry.server
+          const finalServer = isOlderRevision(saved.rev, knownLatest.rev) ? knownLatest : saved
+          return {
+            server: finalServer,
+            draft: { content: finalServer.content, isEnabled: finalServer.isEnabled },
             conflict: null,
             errorKey: null,
             saving: false,
             resetting: false,
           }
-          : entry))
+        }),
+      }))
     } catch (error) {
-      if (seqAtStart !== requestSeq.current) return
+      if (epochAtStart !== scopeEpochRef.current) return
       const isConflict = isRevisionConflictError(error)
       const errorKey = mapPromptPackErrorKey(error)
-      setItems(prev => prev.map(entry =>
-        entry.server.key === targetKey
-          ? {
-            ...entry,
-            saving: false,
-            conflict: isConflict ? (entry.conflict ?? {}) : entry.conflict,
-            errorKey: isConflict ? null : errorKey,
-          }
-          : entry))
+      setEditor(prev => ({
+        ...prev,
+        items: prev.items.map(entry =>
+          entry.server.key === targetKey
+            ? {
+              ...entry,
+              saving: false,
+              conflict: isConflict ? (entry.conflict ?? {}) : entry.conflict,
+              errorKey: isConflict ? null : errorKey,
+            }
+            : entry),
+      }))
     }
   }, [actions, chain, locale])
 
@@ -234,48 +290,61 @@ export function PromptModulesSettingsSection({
     const targetChain = chain
     const targetLocale = locale
     const targetKey = item.server.key
-    const seqAtStart = requestSeq.current
-    setItems(prev => prev.map(entry =>
-      entry.server.key === targetKey
-        ? { ...entry, resetting: true, errorKey: null }
-        : entry))
+    const epochAtStart = scopeEpochRef.current
+    setEditor(prev => ({
+      ...prev,
+      items: prev.items.map(entry =>
+        entry.server.key === targetKey
+          ? { ...entry, resetting: true, errorKey: null }
+          : entry),
+    }))
     try {
       const resetState = await actions.reset(targetChain, targetLocale, targetKey, item.server.rev)
-      if (seqAtStart !== requestSeq.current) return
-      setItems(prev => prev.map(entry =>
-        entry.server.key === targetKey
-          ? {
-            server: resetState,
-            draft: { content: resetState.content, isEnabled: resetState.isEnabled },
+      if (epochAtStart !== scopeEpochRef.current) return
+      setEditor(prev => ({
+        ...prev,
+        items: prev.items.map(entry => {
+          if (entry.server.key !== targetKey) return entry
+          const knownLatest = entry.conflict?.latestServer ?? entry.server
+          const finalServer = isOlderRevision(resetState.rev, knownLatest.rev) ? knownLatest : resetState
+          return {
+            server: finalServer,
+            draft: { content: finalServer.content, isEnabled: finalServer.isEnabled },
             conflict: null,
             errorKey: null,
             saving: false,
             resetting: false,
           }
-          : entry))
+        }),
+      }))
     } catch (error) {
-      if (seqAtStart !== requestSeq.current) return
+      if (epochAtStart !== scopeEpochRef.current) return
       const isConflict = isRevisionConflictError(error)
       const errorKey = mapPromptPackErrorKey(error)
-      setItems(prev => prev.map(entry =>
-        entry.server.key === targetKey
-          ? {
-            ...entry,
-            resetting: false,
-            conflict: isConflict ? (entry.conflict ?? {}) : entry.conflict,
-            errorKey: isConflict ? null : errorKey,
-          }
-          : entry))
+      setEditor(prev => ({
+        ...prev,
+        items: prev.items.map(entry =>
+          entry.server.key === targetKey
+            ? {
+              ...entry,
+              resetting: false,
+              conflict: isConflict ? (entry.conflict ?? {}) : entry.conflict,
+              errorKey: isConflict ? null : errorKey,
+            }
+            : entry),
+      }))
     }
   }, [actions, chain, locale])
 
   const handleReloadKeepDraft = useCallback((moduleKey: string) => {
-    void loadModules(chain, locale, 'merge', { adoptRevKeepDraftKey: moduleKey })
+    void loadModules(chain, locale, { mergeOptions: { adoptRevKeepDraftKey: moduleKey } })
   }, [chain, locale, loadModules])
 
   const handleReloadLatest = useCallback((moduleKey: string) => {
-    void loadModules(chain, locale, 'merge', { forceResetKey: moduleKey })
+    void loadModules(chain, locale, { mergeOptions: { forceResetKey: moduleKey } })
   }, [chain, locale, loadModules])
+
+  const { phase, items } = editor
 
   const systemLayer = PROMPT_PROTOCOL_LAYERS[0]
   const outputLayer = PROMPT_PROTOCOL_LAYERS[1]
@@ -291,7 +360,7 @@ export function PromptModulesSettingsSection({
           <button
             type="button"
             className={styles.secondaryButton}
-            onClick={() => { void loadModules(chain, locale, 'merge') }}
+            onClick={() => { void loadModules(chain, locale) }}
           >
             {t('refresh')}
           </button>
@@ -344,7 +413,7 @@ export function PromptModulesSettingsSection({
           <button
             type="button"
             className={styles.primaryButton}
-            onClick={() => { void loadModules(chain, locale, 'replace') }}
+            onClick={() => { void loadModules(chain, locale, { showLoading: true }) }}
           >
             {t('retry')}
           </button>
@@ -480,7 +549,7 @@ export function PromptModulesSettingsSection({
                             type="button"
                             className={styles.secondaryButton}
                             disabled={busy}
-                            onClick={() => { discardDraft(item.server.key) }}
+                            onClick={() => { discardDraft(item) }}
                           >
                             {t('promptsModuleActionDiscard')}
                           </button>

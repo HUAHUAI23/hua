@@ -146,6 +146,15 @@ export function createPromptModuleEditorItems(modules: readonly PromptModuleStat
   }))
 }
 
+function revisionRank(rev: number | null): number {
+  return rev ?? 0
+}
+
+/** Return true when `candidate` is strictly older than `baseline`. */
+export function isOlderRevision(candidate: number | null, baseline: number | null): boolean {
+  return revisionRank(candidate) < revisionRank(baseline)
+}
+
 function serverStateChanged(previous: PromptModuleState, next: PromptModuleState): boolean {
   return previous.rev !== next.rev
     || previous.source !== next.source
@@ -183,23 +192,28 @@ export function mergeServerPromptModules(
         resetting: false,
       }
     }
+    const knownLatest = existing.conflict?.latestServer ?? existing.server
+    const isStale = isOlderRevision(nextServer.rev, knownLatest.rev)
+    const freshestServer = isStale ? knownLatest : nextServer
     if (options.forceResetKey === nextServer.key) {
       return {
-        server: nextServer,
-        draft: { content: nextServer.content, isEnabled: nextServer.isEnabled },
+        ...existing,
+        server: freshestServer,
+        draft: { content: freshestServer.content, isEnabled: freshestServer.isEnabled },
         conflict: null,
         errorKey: null,
-        saving: false,
-        resetting: false,
       }
     }
     if (options.adoptRevKeepDraftKey === nextServer.key) {
       return {
         ...existing,
-        server: nextServer,
+        server: freshestServer,
         conflict: null,
         errorKey: null,
       }
+    }
+    if (isStale) {
+      return existing
     }
     const dirty = isDraftDirty(existing.server, existing.draft)
     if (!dirty && !existing.conflict) {

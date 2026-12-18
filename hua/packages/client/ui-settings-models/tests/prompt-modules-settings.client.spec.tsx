@@ -226,10 +226,16 @@ describe('PromptModulesSettingsSection', () => {
       isEnabled: false,
       rev: 4,
     }
+    const serverRev5: PromptModuleState = {
+      ...serverRev3,
+      content: '来自其他窗口的修订 v5。',
+      isEnabled: true,
+      rev: 5,
+    }
     const list = vi.fn<() => Promise<readonly PromptModuleState[]>>()
       .mockResolvedValueOnce(screenplayZhModules)
       .mockResolvedValueOnce([screenplayZhModules[0]!, serverRev3])
-      .mockResolvedValueOnce([screenplayZhModules[0]!, serverRev3])
+      .mockResolvedValueOnce([screenplayZhModules[0]!, serverRev5])
     const conflictError = Object.assign(new Error('HUA_PROMPT_PACK_REV_CONFLICT'), {
       code: 'HUA_PROMPT_PACK_REV_CONFLICT',
     })
@@ -290,10 +296,10 @@ describe('PromptModulesSettingsSection', () => {
 
     fireEvent.click(within(secondConflict).getByRole('button', { name: en.promptsModuleConflictReloadLatest }))
     await waitFor(() => {
-      expect(textarea.value).toBe(serverRev3.content)
+      expect(textarea.value).toBe(serverRev5.content)
     })
     expect(within(pacingCard).queryByTestId('prompt-module-conflict')).toBeNull()
-    expect(within(pacingCard).getByTestId('prompt-module-rev').textContent).toBe(`${en.promptsModuleRevPrefix} 3`)
+    expect(within(pacingCard).getByTestId('prompt-module-rev').textContent).toBe(`${en.promptsModuleRevPrefix} 5`)
   })
 
   it('preserves dirty draft and raises conflict when watch stream delivers a newer server revision', async () => {
@@ -367,5 +373,182 @@ describe('PromptModulesSettingsSection', () => {
     expect(within(cards[0]!).getByText(zh.promptsErrorEmptyContent)).toBeTruthy()
     const saveBtn = within(cards[0]!).getByRole('button', { name: zh.promptsModuleActionSave }) as HTMLButtonElement
     expect(saveBtn.disabled).toBe(true)
+  })
+
+  it('clears saving and resetting busy states even when manual refresh completes while a write is in flight', async () => {
+    const rev1: PromptModuleState = {
+      ...screenplayZhModules[0]!,
+      content: '初始覆盖内容 v1。',
+      source: 'override',
+      rev: 1,
+    }
+    const rev2: PromptModuleState = {
+      ...rev1,
+      content: '保存后的内容 v2。',
+      rev: 2,
+    }
+    const rev3Reset: PromptModuleState = {
+      ...screenplayZhModules[0]!,
+      source: 'default',
+      rev: 3,
+    }
+    let resolveSave!: (value: PromptModuleState) => void
+    let rejectReset!: (error: Error) => void
+    const list = vi.fn<() => Promise<readonly PromptModuleState[]>>()
+      .mockResolvedValueOnce([rev1])
+      .mockResolvedValueOnce([rev2])
+      .mockResolvedValueOnce([rev3Reset])
+    const save = vi.fn(() => new Promise<PromptModuleState>(resolve => { resolveSave = resolve }))
+    const reset = vi.fn(() => new Promise<PromptModuleState>((_resolve, reject) => { rejectReset = reject }))
+
+    render(<PromptModulesSettingsSection actions={{ list, save, reset }} t={translateEn} />)
+
+    const card = (await screen.findAllByTestId('prompt-module-card'))[0]!
+    const textarea = within(card).getByRole('textbox') as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: rev2.content } })
+    fireEvent.click(within(card).getByRole('button', { name: en.promptsModuleActionSave }))
+
+    expect(textarea.disabled).toBe(true)
+    expect(within(card).getByRole('button', { name: en.promptsModuleActionSaving })).toBeTruthy()
+
+    // Click Refresh while save is still pending -> list returns rev 2
+    fireEvent.click(screen.getByRole('button', { name: en.refresh }))
+    await waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(2)
+    })
+
+    // Save now resolves -> card must clear busy state and adopt rev 2
+    await act(async () => {
+      resolveSave(rev2)
+    })
+    await waitFor(() => {
+      expect(textarea.disabled).toBe(false)
+    })
+    expect(within(card).getByTestId('prompt-module-rev').textContent).toBe(`${en.promptsModuleRevPrefix} 2`)
+    expect(within(card).queryByTestId('prompt-module-conflict')).toBeNull()
+
+    // Trigger reset, refresh while reset is in flight, then reject reset with conflict
+    fireEvent.click(within(card).getByRole('button', { name: en.promptsModuleActionReset }))
+    expect(within(card).getByRole('button', { name: en.promptsModuleActionResetting })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: en.refresh }))
+    await waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(3)
+    })
+
+    await act(async () => {
+      rejectReset(Object.assign(new Error('HUA_PROMPT_PACK_REV_CONFLICT'), { code: 'HUA_PROMPT_PACK_REV_CONFLICT' }))
+    })
+    await waitFor(() => {
+      expect(textarea.disabled).toBe(false)
+    })
+    expect(within(card).getByTestId('prompt-module-conflict')).toBeTruthy()
+  })
+
+  it('preserves local draft when watch initializes before initial list resolves and ignores stale snapshots', async () => {
+    const channel = createWatchChannel()
+    const rev1: PromptModuleState = {
+      ...screenplayZhModules[0]!,
+      content: '首帧修订 v1。',
+      source: 'override',
+      rev: 1,
+    }
+    let resolveInitialList!: (value: readonly PromptModuleState[]) => void
+    const list = vi.fn(() => new Promise<readonly PromptModuleState[]>(resolve => { resolveInitialList = resolve }))
+
+    const { unmount } = render(
+      <PromptModulesSettingsSection
+        actions={{ list, save: vi.fn(), reset: vi.fn(), watch: channel.watch }}
+        t={translateEn}
+      />,
+    )
+
+    // Watch first frame arrives before initial list
+    await act(async () => {
+      channel.emit([rev1])
+    })
+
+    const card = (await screen.findAllByTestId('prompt-module-card'))[0]!
+    const textarea = within(card).getByRole('textbox') as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: '用户输入的新草稿' } })
+    expect(within(card).getByText(en.promptsModuleUnsavedBadge)).toBeTruthy()
+
+    // Initial list resolves late with the same rev 1 -> must keep draft and unsaved badge
+    await act(async () => {
+      resolveInitialList([rev1])
+    })
+    expect(textarea.value).toBe('用户输入的新草稿')
+    expect(within(card).getByText(en.promptsModuleUnsavedBadge)).toBeTruthy()
+    expect(within(card).queryByTestId('prompt-module-conflict')).toBeNull()
+
+    // Stale watch frame with older rev null must not regress rev or raise conflict
+    await act(async () => {
+      channel.emit([screenplayZhModules[0]!])
+    })
+    expect(within(card).getByTestId('prompt-module-rev').textContent).toBe(`${en.promptsModuleRevPrefix} 1`)
+    expect(textarea.value).toBe('用户输入的新草稿')
+    expect(within(card).queryByTestId('prompt-module-conflict')).toBeNull()
+
+    unmount()
+  })
+
+  it('adopts known latest revision or reloads from Host when discarding draft after conflict', async () => {
+    const channel = createWatchChannel()
+    const rev1: PromptModuleState = {
+      ...screenplayZhModules[0]!,
+      content: '修订 v1。',
+      source: 'override',
+      rev: 1,
+    }
+    const rev2: PromptModuleState = {
+      ...rev1,
+      content: '远端最新修订 v2。',
+      rev: 2,
+    }
+    const rev3: PromptModuleState = {
+      ...rev1,
+      content: '远端最新修订 v3。',
+      rev: 3,
+    }
+    const list = vi.fn<() => Promise<readonly PromptModuleState[]>>()
+      .mockResolvedValueOnce([rev1])
+      .mockResolvedValueOnce([rev3])
+    const save = vi.fn().mockRejectedValueOnce(
+      Object.assign(new Error('HUA_PROMPT_PACK_REV_CONFLICT'), { code: 'HUA_PROMPT_PACK_REV_CONFLICT' }),
+    )
+
+    const { unmount } = render(
+      <PromptModulesSettingsSection
+        actions={{ list, save, reset: vi.fn(), watch: channel.watch }}
+        t={translateEn}
+      />,
+    )
+
+    const card = (await screen.findAllByTestId('prompt-module-card'))[0]!
+    const textarea = within(card).getByRole('textbox') as HTMLTextAreaElement
+
+    // Case 1: watch already delivered rev 2 -> discarding draft immediately adopts rev 2
+    fireEvent.change(textarea, { target: { value: '本地草稿 A' } })
+    await act(async () => {
+      channel.emit([rev2])
+    })
+    expect(await within(card).findByTestId('prompt-module-conflict')).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: en.promptsModuleActionDiscard }))
+    expect(textarea.value).toBe(rev2.content)
+    expect(within(card).getByTestId('prompt-module-rev').textContent).toBe(`${en.promptsModuleRevPrefix} 2`)
+    expect(within(card).queryByTestId('prompt-module-conflict')).toBeNull()
+
+    // Case 2: save rejects with conflict before watch delivers rev 3 -> discarding draft reloads rev 3 from Host
+    fireEvent.change(textarea, { target: { value: '本地草稿 B' } })
+    fireEvent.click(within(card).getByRole('button', { name: en.promptsModuleActionSave }))
+    expect(await within(card).findByTestId('prompt-module-conflict')).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: en.promptsModuleActionDiscard }))
+    await waitFor(() => {
+      expect(textarea.value).toBe(rev3.content)
+    })
+    expect(within(card).getByTestId('prompt-module-rev').textContent).toBe(`${en.promptsModuleRevPrefix} 3`)
+    expect(within(card).queryByTestId('prompt-module-conflict')).toBeNull()
+
+    unmount()
   })
 })

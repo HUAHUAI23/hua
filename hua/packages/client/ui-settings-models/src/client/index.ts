@@ -42,6 +42,7 @@ export {
   extractPromptPackErrorCode,
   formatRevisionText,
   isDraftDirty,
+  isOlderRevision,
   isRevisionConflictError,
   localeLabelKey,
   mapPromptPackErrorKey,
