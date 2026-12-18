@@ -159,7 +159,20 @@ export async function prepareChainInput(
   model: LlmResolvedModelInfo,
   options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'> = {},
 ): Promise<ChainInputSnapshot> {
-  const { runId, protocols, signal, owner } = execution
+  const material = await prepareChainMaterial(input, execution, services, session, model, options)
+  return freezeChainInput({ ...material, runId: execution.runId })
+}
+
+/** 报价先于 job 登记，此时还没有运行 ID。 */
+export async function prepareChainMaterial(
+  input: ChainRequest,
+  execution: Pick<ChainExecution, 'protocols' | 'signal' | 'owner'>,
+  services: ChainInputServices,
+  session: Session,
+  model: LlmResolvedModelInfo,
+  options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'>,
+): Promise<Omit<ChainInputSnapshot, 'runId'>> {
+  const { protocols, signal, owner } = execution
   signal.throwIfAborted()
   if (owner && owner.session !== session) throw new ChainError('HUA_CHAIN_FORBIDDEN')
   const { chain, locale, scope } = input
@@ -176,7 +189,7 @@ export async function prepareChainInput(
     temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort = model.reasoning?.defaultEffort,
   } = options
   const snapshot = snapshotJsonValue({
-    scope, chain, runId, locale, packageVersion: pack.digest, model, context,
+    scope, chain, locale, packageVersion: pack.digest, model, context,
     prompt: { protocols, modules: modules.filter(item => item.isEnabled) },
     request: {
       sessionId: session.id, provider: model.provider, model: model.id, system,
@@ -196,7 +209,7 @@ export async function prepareChainInput(
     attachments.push(structuredClone(blocks))
   }
   const messages = [chainUserMessage(text, attachments, locale)]
-  return freezeChainInput({ ...base, attempt: 1, request: { ...base.request, messages } })
+  return deepFreeze({ ...base, attempt: 1, request: { ...base.request, messages } })
 }
 
 /**
