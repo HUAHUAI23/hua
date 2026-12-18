@@ -62,14 +62,21 @@ describe('desktop macOS release signature', () => {
     expect(config.extraResources).toHaveLength(4)
     expect(config.extraResources[0]?.to).toBe('runtime')
     expect(portablePath(config.extraResources[0]?.from ?? '')).toContain('/.desktop-build/targets/mac-arm64/runtime')
-    const [dshFiles, dshNodeModules] = config.files.slice(-2)
+    const dshFiles = config.files.find(file => typeof file !== 'string' && file.to === 'dsh')
+    const dshNodeModules = config.files.find(file => typeof file !== 'string' && file.to === 'dsh/node_modules')
+    const huaBaseBundle = config.files.find(file => typeof file !== 'string' && file.to === 'node_modules/@hua/hua-base')
     if (!dshFiles || !dshNodeModules || typeof dshFiles === 'string' || typeof dshNodeModules === 'string') {
       throw new Error('desktop DSH resources must use electron-builder file mappings')
+    }
+    if (!huaBaseBundle || typeof huaBaseBundle === 'string') {
+      throw new Error('desktop Hua profile bundle must use an electron-builder file mapping')
     }
     expect(portablePath(dshFiles.from)).toContain('/.desktop-build/targets/mac-arm64/dsh')
     expect(dshFiles.to).toBe('dsh')
     expect(portablePath(dshNodeModules.from)).toContain('/.desktop-build/targets/mac-arm64/dsh/node_modules')
     expect(dshNodeModules.to).toBe('dsh/node_modules')
+    expect(huaBaseBundle.to).toBe('node_modules/@hua/hua-base')
+    expect(huaBaseBundle.filter).toEqual(['package.json', 'cordis.patch.yml'])
     expect(config.asarUnpack).toEqual(expect.arrayContaining([
       '**/*.{node,dylib,dll,so,exe}',
       '**/@vscode/ripgrep-*/bin/rg',
