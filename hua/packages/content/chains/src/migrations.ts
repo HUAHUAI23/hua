@@ -91,7 +91,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
   ctx.inject(['jobs'], scope => {
     const jobs = new ChainJobs(scope)
-    scope.effect(() => () => jobs.dispose(), 'chain jobs')
+    scope.effect(() => () => { jobs.dispose() }, 'chain jobs')
     scope.provide('chainJobs', jobs)
   })
 }

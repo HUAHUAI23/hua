@@ -72,6 +72,13 @@ interface ActiveJob {
   readonly finish: (outcome: JobOutcome) => void
 }
 
+function jobOutcome({ id, status }: ChainRun): JobOutcome {
+  return {
+    status: status === 'succeeded' ? 'completed' : status === 'cancelled' ? 'killed' : 'failed',
+    detail: `${id} ${status}`,
+  }
+}
+
 /** Host 独占的执行服务。调用方按请求和作用域复核访问权限。 */
 export class ChainJobs {
   readonly #active = new Map<ChainRunId, ActiveJob>()
@@ -80,7 +87,7 @@ export class ChainJobs {
 
   constructor(private readonly ctx: Context) {
     this.#store = new ChainStore(ctx.huaDb)
-    for (const id of this.#store.unfinished()) this.#settle(id, 'interrupted')
+    for (const id of this.#store.unfinished()) this.#stop(id, 'interrupted')
   }
 
   /** @returns 指定运行当前的已提交进度。 */
@@ -100,13 +107,21 @@ export class ChainJobs {
 
   /** 取消先提交终态，再中止流及等待中的工作项。 */
   cancel(id: ChainRunId): ChainRun {
-    return this.#settle(id, 'cancelled')
+    return this.#stop(id, 'cancelled')
   }
 
   /** 只在 Host 服务释放时停止执行，面板关闭不释放服务。 */
   dispose(): void {
     this.#disposed = true
-    for (const id of this.#active.keys()) this.#settle(id, 'interrupted')
+    const failures = []
+    for (const id of this.#active.keys()) {
+      try {
+        this.#stop(id, 'interrupted')
+      } catch (error) {
+        failures.push(error)
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, '部分链中断状态无法确认')
   }
 
   /**
@@ -131,15 +146,19 @@ export class ChainJobs {
     if (request.chain === 'shots_compile' && !binding.compilerVersion?.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
     const entry = this.#store.reserve(input, sessionId, currency)
     if (!entry.created) return entry.run
-    const { id } = entry.run
     this.#notifyProgress(entry.run)
+    return this.#dispatch(entry.run.id, module, binding)
+  }
+
+  #dispatch(id: ChainRunId, module: ReturnType<ChainRegistry['resolve']>, binding: ChainJobBinding): ChainRun {
+    const { sessionId, toolCall } = binding
     // 登记通知的同步订阅者可能已取消。
     const registered = this.get(id)
     if (registered.status !== 'running') return registered
-    if (this.#disposed) return this.#settle(id, 'interrupted')
+    if (this.#disposed) return this.#stop(id, 'interrupted')
     try {
       this.ctx.jobs.start({
-        kind: 'hua-chain', owner: sessionId, label: `${request.chain} ${id}`, ...(toolCall && { toolCall }),
+        kind: 'hua-chain', owner: sessionId, label: `${registered.chain} ${id}`, ...(toolCall && { toolCall }),
         run: handle => {
           const attached = this.#store.attachJob(id, handle.id)
           const controller = new AbortController()
@@ -149,9 +168,7 @@ export class ChainJobs {
           queueMicrotask(() => {
             if (!this.#active.has(id)) return
             void this.#execute(attached, handle, module, binding, controller.signal).catch(() => {
-              this.#active.delete(id)
-              controller.abort()
-              resolve({ status: 'failed', detail: 'HUA_CHAIN_OUTCOME_UNKNOWN' })
+              this.#release(id, { status: 'failed', detail: 'HUA_CHAIN_OUTCOME_UNKNOWN' })
               this.ctx.logger('hua-chains').warn('链终态无法确认，请核对本机记录', { id })
             })
           })
@@ -160,14 +177,14 @@ export class ChainJobs {
             cancel: reason => {
               if (!this.#active.has(id)) return
               const teardown = reason === 'owner disposed' || reason === 'jobs service disposed'
-              this.#settle(id, teardown ? 'interrupted' : 'cancelled')
+              this.#stop(id, teardown ? 'interrupted' : 'cancelled')
             },
           }
         },
       })
     } catch (cause) {
       this.ctx.logger('hua-chains').warn('链 job 派发中断', { id, cause })
-      return this.#settle(id, 'interrupted')
+      return this.#stop(id, 'interrupted')
     }
     return this.get(id)
   }
@@ -181,7 +198,11 @@ export class ChainJobs {
     const progress: ChainExecution['progress'] = (completed, usage, attempt = current.run.attempt) => {
       if (!this.#active.has(id) || completed < current.run.progress.completed || attempt < current.run.attempt) return
       const next = this.#store.progress(id, completed, usage, attempt)
-      if (next.run.status !== 'running' || next.seq <= current.seq) return
+      if (next.run.status !== 'running') {
+        this.#release(id, jobOutcome(next.run))
+        return
+      }
+      if (next.seq <= current.seq) return
       current = next
       this.#notifyProgress(next.run)
       if (!signal.aborted) handle.updateProgress(`${next.run.stage} ${completed}/${next.run.progress.total}`)
@@ -189,14 +210,14 @@ export class ChainJobs {
     let result: ChainCompletion | undefined
     try {
       progress(0, entry.usage, 1)
-      if (signal.aborted) return
+      if (!this.#active.has(id)) return
       result = await module.execute(entry.request, {
         runId: id, signal, protocols: module.protocols, progress, ...(binding.owner && { owner: binding.owner }),
       })
-      if (signal.aborted) return
+      if (!this.#active.has(id)) return
       this.#settle(id, result, binding.compilerVersion)
     } catch (error) {
-      if (signal.aborted) return
+      if (!this.#active.has(id)) return
       const errorCode = error instanceof ChainError ? error.code : 'HUA_CHAIN_OUTCOME_UNKNOWN'
       const status = errorCode === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'unknown'
         : errorCode === 'HUA_CHAIN_INTERRUPTED' ? 'interrupted' : 'failed'
@@ -208,15 +229,27 @@ export class ChainJobs {
     this.ctx.emit('hua/chains/progress', { runId: id, scope, seq, stage, ...progress, attempt })
   }
 
+  #release(id: ChainRunId, outcome: JobOutcome): void {
+    const active = this.#active.get(id)
+    if (!active) return
+    this.#active.delete(id)
+    if (outcome.status !== 'completed') active.controller.abort()
+    active.finish(outcome)
+  }
+
+  #stop(id: ChainRunId, status: 'cancelled' | 'interrupted'): ChainRun {
+    try {
+      return this.#settle(id, status)
+    } catch (error) {
+      // 即使落库失败也必须停止后续模型调用，不能发布未经确认的终态。
+      this.#release(id, { status: 'failed', detail: 'HUA_CHAIN_OUTCOME_UNKNOWN' })
+      throw error
+    }
+  }
+
   #settle(id: ChainRunId, result: ChainCompletion | 'cancelled' | 'interrupted', version?: string): ChainRun {
     const { changed, entry: { run } } = this.#store.trySettle(id, result, version)
-    const active = this.#active.get(id)
-    if (active) {
-      this.#active.delete(id)
-      if (run.status !== 'succeeded') active.controller.abort()
-      const status = run.status === 'succeeded' ? 'completed' : run.status === 'cancelled' ? 'killed' : 'failed'
-      active.finish({ status, detail: `${id} ${run.status}` })
-    }
+    this.#release(id, jobOutcome(run))
     if (changed && run.status !== 'running') {
       const resultKind = run.status === 'succeeded' && chainDefinitions.find(item => item.key === run.chain)?.resultKind
       const errorCode = result === 'interrupted' ? 'HUA_CHAIN_INTERRUPTED'

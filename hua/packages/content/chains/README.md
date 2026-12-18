@@ -35,3 +35,5 @@ Host 安装 `jobs` 后，插件提供仅供 Host 调用的 `ctx.chainJobs`。单
 登记时 `status` 为 `running`，`stage` 为 `queued`，取得 Session job 后绑定 `jobId`。派发前中断的运行保留空 ID。执行器以 `progress(completed, usage, attempt)` 提交已完成项、累计用量和从 1 开始的尝试次数，修复时递增次数。Host 用 `ctx.on('hua/chains/progress', listener)` 和 `ctx.on('hua/chains/settled', listener)` 订阅提交后的通知。转发前复核作用域，按运行忽略旧序号，首次连接、跳号或重连时用 `get` 和 `outcome` 补读。遗失运行 ID 时用 `findByKey` 找回。
 
 `cancel` 与 job 取消共用终态写入。首次提交后保留用量，迟到的结果和进度无效。Host 启动时在开放服务前将遗留运行记为 `interrupted`。已绑定 job 的中断会附 `HUA_CHAIN_OUTCOME_UNKNOWN` 诊断，账单可能包含尚未记录的用量。查询和同键重放均不会自动重发请求。
+
+若取消落库失败，Host 仍中止执行并报告 `HUA_CHAIN_OUTCOME_UNKNOWN`，不会发送已取消通知。此时本机可能仍显示上次提交的进度，可在存储恢复后重新取消或由下次启动对账。
