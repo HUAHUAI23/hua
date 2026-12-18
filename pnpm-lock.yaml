@@ -1429,6 +1429,9 @@ importers:
       '@deepseek-ai/dsh-agent-preset':
         specifier: workspace:*
         version: link:../../../packages/preset/agent-preset
+      '@deepseek-ai/dsh-tool-skill':
+        specifier: workspace:~
+        version: link:../../../packages/skill/tool-skill
       '@hua/account':
         specifier: workspace:^
         version: link:../../packages/account/account
@@ -1510,6 +1513,9 @@ importers:
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../packages/agent/prompt-presets
+      '@hua/skills':
+        specifier: workspace:~
+        version: link:../../packages/agent/skills
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../packages/content/story-assets
@@ -1922,9 +1928,15 @@ importers:
       '@deepseek-ai/dsh-persona':
         specifier: workspace:~
         version: link:../../../../packages/preset/persona
+      '@deepseek-ai/dsh-skill':
+        specifier: workspace:~
+        version: link:../../../../packages/skill/skill
       '@deepseek-ai/dsh-token-meter':
         specifier: workspace:~
         version: link:../../../../packages/llm/token-meter
+      '@deepseek-ai/dsh-tool-skill':
+        specifier: workspace:~
+        version: link:../../../../packages/skill/tool-skill
       '@deepseek-ai/dsh-tool-todo':
         specifier: workspace:~
         version: link:../../../../packages/todo/tool-todo
@@ -1961,6 +1973,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/skills':
+        specifier: workspace:~
+        version: link:../skills
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets
@@ -2003,6 +2018,19 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+
+  hua/packages/agent/skills:
+    dependencies:
+      '@deepseek-ai/dsh-scope':
+        specifier: workspace:~
+        version: link:../../../../packages/core/scope
+      '@deepseek-ai/dsh-skill':
+        specifier: workspace:~
+        version: link:../../../../packages/skill/skill
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

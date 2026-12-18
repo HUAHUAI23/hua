@@ -1,6 +1,8 @@
 # @hua/preset-general
 
-Hua profile 默认绑定 `hua-general`。并列的 `hua-director` 使用固定 `directorPersonaVersion`，其 persona、facts 和 wake 插件在独立组合中注册，不继承 standard 或通用助手的工具。选择仍由 Agent preset registry 记录，首轮开始后不可更改；恢复时按 Session 记录的 ID 绑定当前定义，缺少定义或依赖时拒绝恢复。
+Hua profile 默认绑定 `hua-general`。并列的 `hua-director` 使用固定 `directorPersonaVersion`，由 `directorPlugins` 单独挂载 facts、wake、`@hua/skills` 和 `skill` 工具，不继承 standard 或通用助手的工具。选择仍由 Agent preset registry 记录，首轮开始后不可更改；恢复时按 Session 记录的 ID 绑定当前定义，缺少定义或依赖时拒绝恢复。
+
+导演从首个缺失或过期的产物进入，先按目录读取该阶段指南，达到用户交付目标即停止。指南缺失、受限或读取失败时，导演须暂停该阶段并说明原因。目录和带版本的正文分别由 Harness 记录为 `skill-catalog` 消息和 `tool/result`。通用助手保留 standard 的技能加载器，无法读取导演作用域的指南。
 
 Host 通过 `locale` 选择通用助手的中英文名称和描述。通用助手的静态 Persona 由 `personaVersion` 标记，画布变化由 facts 在当前 Step 注入。
 

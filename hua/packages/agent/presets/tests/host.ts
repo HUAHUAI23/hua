@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Loader, { EntryTree } from '@deepseek-ai/cordis-plugin-loader'
 import Group from '@deepseek-ai/cordis-plugin-group'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentPreset from '@deepseek-ai/dsh-agent-preset'
 import Registry from '@deepseek-ai/dsh-agent-preset-registry'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
@@ -13,6 +13,8 @@ import Attachments from '@deepseek-ai/dsh-attachment-local'
 import { JobId, type JobHooks, type JobSpec } from '@deepseek-ai/dsh-jobs'
 import * as persona from '@deepseek-ai/dsh-persona'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
+import * as toolSkill from '@deepseek-ai/dsh-tool-skill'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import * as todo from '@deepseek-ai/dsh-tool-todo'
 import Approval from '@deepseek-ai/dsh-user-approval'
@@ -28,6 +30,7 @@ import { openAIImageSpec } from '@hua/generation-openai-images'
 import type { GenTasks } from '@hua/gen-tasks'
 import { newGenTaskId } from '@hua/ids'
 import * as media from '@hua/media-store'
+import * as skills from '@hua/skills'
 import * as assets from '@hua/story-assets'
 import * as toolAssets from '@hua/tool-assets'
 import * as toolCanvas from '@hua/tool-canvas'
@@ -44,6 +47,7 @@ const modules = new Map<string, unknown>([
   ['cordis:group', Group],
   ['@deepseek-ai/dsh-agent-preset', AgentPreset], ['@deepseek-ai/dsh-persona', persona],
   ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
+  ['@deepseek-ai/dsh-tool-skill', toolSkill], ['@hua/skills', skills],
   ['@hua/agent-kit', kit], ['@hua/facts', facts],
   ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
   ['@hua/tool-documents', toolDocuments], ['@hua/tool-flows', toolFlows], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
@@ -90,6 +94,8 @@ export async function host({ missing, sessionBudget }: {
   ctx.baseUrl = import.meta.url
   await ctx.plugin(Loader)
   await mountAgentLoopTestDependencies(ctx)
+  provideWorkingDirectoryFixture(ctx, home)
+  await ctx.plugin(SkillRegistry)
   await ctx.plugin(TokenMeter)
   if (missing !== 'approval') await ctx.plugin(Approval)
   await ctx.plugin(Attachments, { dshHome: home })
@@ -141,7 +147,7 @@ export async function host({ missing, sessionBudget }: {
   await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(Registry, registryConfig)
   // Use one real general tool without pulling in shell, networking or the Web UI.
-  const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'persona')
+  const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'tool-skill' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([
     { ...standard, config: { id: 'standard', plugins } },
     general,
