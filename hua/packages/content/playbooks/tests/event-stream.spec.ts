@@ -269,3 +269,33 @@ it('空闲探测仅在流游标、代际或作品修订变化时触发补读，�
 
   await stream.close()
 })
+
+it('ready 返回 false 且未显式关闭时立即停止泵循环，不阻塞事件循环定时器', async () => {
+  let readyCalls = 0
+  let readCalls = 0
+  const sent: number[] = []
+
+  const stream = new PlaybookEventStream<TestFrame>({
+    sinceSequence: 0,
+    coalesceMs: 10,
+    read: async () => {
+      readCalls++
+      return [frame(1)]
+    },
+    project: async row => row,
+    ready: async () => {
+      readyCalls++
+      return false
+    },
+    send: row => { sent.push(row.sequence) },
+    fail: error => { throw error },
+  })
+
+  stream.notify(1)
+  await new Promise<void>(resolve => { setTimeout(resolve, 60) })
+
+  expect(readyCalls).toBe(1)
+  expect(readCalls).toBe(0)
+  expect(sent).toEqual([])
+  await stream.close()
+})

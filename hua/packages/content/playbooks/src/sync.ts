@@ -20,6 +20,24 @@ export interface PlaybookSyncCursor {
   readonly replayFloor?: number
 }
 
+const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000
+const NON_RECOVERABLE_RECONNECT_CODES = new Set<string>([
+  'HUA_PLY_NOT_FOUND',
+  'HUA_PLY_INVALID_POSITION',
+  'gateway/arguments-invalid',
+  'gateway/cancelled',
+])
+
+function readErrorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
+  return typeof error.code === 'string' ? error.code : undefined
+}
+
+function isRecoverableReconnectError(error: unknown): boolean {
+  const code = readErrorCode(error)
+  return code === undefined || !NON_RECOVERABLE_RECONNECT_CODES.has(code)
+}
+
 /** PlaybookScriptSync 构造选项。 */
 export interface PlaybookScriptSyncOptions {
   readonly transport: PlaybookSyncTransport
@@ -29,8 +47,10 @@ export interface PlaybookScriptSyncOptions {
   readonly onView: (view: ScriptView) => void
   readonly onFrame?: (frame: PlaybookWatchFrame) => void
   readonly onError?: (error: unknown) => void
-  /** 断线后自动重订延迟毫秒数；省略或传 null 时仅由调用方显式调用 reconnect()。 */
+  /** 断线后自动重订初始延迟毫秒数；省略或传 null 时仅由调用方显式调用 reconnect()。 */
   readonly reconnectDelayMs?: number | null
+  /** 自动重订遇到可恢复建连失败时的最大退避毫秒数；默认不低于 reconnectDelayMs 且上限 30000ms。 */
+  readonly reconnectMaxDelayMs?: number
 }
 
 /**
@@ -47,6 +67,7 @@ export class PlaybookScriptSync {
   private readonly onFrame: ((frame: PlaybookWatchFrame) => void) | undefined
   private readonly onError: ((error: unknown) => void) | undefined
   private readonly reconnectDelayMs: number | null
+  private readonly reconnectMaxDelayMs: number
 
   private scriptId: ScriptId
   private focus: Position | undefined
@@ -63,6 +84,7 @@ export class PlaybookScriptSync {
   private watchGeneration = 0
   private watchAbort: AbortController | undefined
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  private reconnectAttempt = 0
   private refreshInFlight: Promise<ScriptView | undefined> | undefined
   private refreshQueued = false
   private pendingRevision = 0
@@ -80,6 +102,9 @@ export class PlaybookScriptSync {
     this.onFrame = options.onFrame
     this.onError = options.onError
     this.reconnectDelayMs = options.reconnectDelayMs ?? null
+    this.reconnectMaxDelayMs = this.reconnectDelayMs === null
+      ? DEFAULT_MAX_RECONNECT_DELAY_MS
+      : Math.max(this.reconnectDelayMs, options.reconnectMaxDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS)
   }
 
   /** 当前已应用的最新作品视图。 */
@@ -122,6 +147,8 @@ export class PlaybookScriptSync {
     this.pendingRunRefresh = false
     if (next.scriptId !== undefined && next.scriptId !== this.scriptId) {
       this.scriptToken++
+      this.clearReconnectTimer()
+      this.reconnectAttempt = 0
       this.scriptId = next.scriptId
       this.currentView = undefined
       this.pendingRevision = 0
@@ -145,6 +172,11 @@ export class PlaybookScriptSync {
     if (this.disposed) return
     const scriptToken = this.scriptToken
     this.clearReconnectTimer()
+    this.reconnectAttempt = 0
+    await this.runReconnect(scriptToken)
+  }
+
+  private async runReconnect(scriptToken: number): Promise<void> {
     const opened = await this.openWatch()
     if (!opened || scriptToken !== this.scriptToken) return
     await this.startRead()
@@ -291,7 +323,7 @@ export class PlaybookScriptSync {
       endedUnexpectedly = !this.disposed && generation === this.watchGeneration && scriptToken === this.scriptToken && !signal.aborted
     } catch (error) {
       if (!this.disposed && generation === this.watchGeneration && scriptToken === this.scriptToken && !signal.aborted) {
-        endedUnexpectedly = true
+        endedUnexpectedly = isRecoverableReconnectError(error)
         this.onError?.(error)
       }
     }
@@ -301,6 +333,7 @@ export class PlaybookScriptSync {
   }
 
   private handleFrame(frame: PlaybookWatchFrame): void {
+    this.reconnectAttempt = 0
     this.epoch = frame.epoch
     this.sequence = frame.sequence
     if (frame.kind === 'reset') this.replayFloor = frame.replayFloor
@@ -350,12 +383,24 @@ export class PlaybookScriptSync {
 
   private scheduleReconnect(): void {
     if (this.disposed || this.reconnectTimer !== undefined || this.reconnectDelayMs === null) return
+    const attempt = this.reconnectAttempt
+    const delay = attempt === 0
+      ? this.reconnectDelayMs
+      : Math.min(this.reconnectMaxDelayMs, Math.max(1, this.reconnectDelayMs) * 2 ** attempt)
+    const scriptToken = this.scriptToken
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
-      void this.reconnect().catch((error: unknown) => {
-        if (!this.disposed) this.onError?.(error)
+      if (this.disposed || scriptToken !== this.scriptToken) return
+      this.reconnectAttempt = attempt + 1
+      const attemptGeneration = this.watchGeneration + 1
+      void this.runReconnect(scriptToken).catch((error: unknown) => {
+        if (this.disposed || scriptToken !== this.scriptToken || this.watchGeneration !== attemptGeneration) return
+        this.onError?.(error)
+        if (isRecoverableReconnectError(error)) {
+          this.scheduleReconnect()
+        }
       })
-    }, this.reconnectDelayMs)
+    }, delay)
   }
 
   private clearReconnectTimer(): void {

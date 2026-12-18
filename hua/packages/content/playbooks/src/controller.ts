@@ -376,6 +376,7 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
     const state: { closed: boolean; error: unknown } = { closed: false, error: undefined }
     let consumerWake: (() => void) | undefined
     let readyWake: (() => void) | undefined
+    let detachListeners: (() => void) | undefined
 
     const wakeConsumer = (): void => {
       const resolve = consumerWake
@@ -392,6 +393,10 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
       state.closed = true
       queue.length = 0
       if (error !== undefined) state.error = error
+      detachListeners?.()
+      detachListeners = undefined
+      // 同步标记内部事件流关闭且不等待自身 pending Promise，避免在泵回调内死锁或反复重启。
+      void stream.close()
       wakeConsumer()
       wakeReady()
     }
@@ -464,18 +469,20 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
       if (this.disposed || state.closed || lifetime.aborted) return
       if (!remoteCtx.canAccess(scope)) {
         close()
-        void stream.close()
         return
       }
       stream.notify(sequence)
     }
     const onAbort = (): void => {
       close()
-      void stream.close()
     }
 
     log.listeners.add(onScopeEvent)
     lifetime.addEventListener('abort', onAbort, { once: true })
+    detachListeners = () => {
+      log.listeners.delete(onScopeEvent)
+      lifetime.removeEventListener('abort', onAbort)
+    }
     void stream.wake()
 
     const sanitize = (error: unknown): Error => this.sanitizeError(error, 'HUA_PLY_STORAGE_FAILED')
@@ -497,8 +504,6 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
         }
       } finally {
         close()
-        log.listeners.delete(onScopeEvent)
-        lifetime.removeEventListener('abort', onAbort)
         await stream.close()
       }
     })()

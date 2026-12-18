@@ -137,6 +137,11 @@ export class PlaybookEventStream<T extends PlaybookStreamItem> {
     if (this.#pending) return this.#pending
     this.#pending = this.#pump().catch((error: unknown) => {
       this.#closed = true
+      this.#dirty = false
+      if (this.#timer !== undefined) {
+        clearTimeout(this.#timer)
+        this.#timer = undefined
+      }
       this.options.fail(error)
     }).finally(() => {
       this.#pending = undefined
@@ -153,7 +158,10 @@ export class PlaybookEventStream<T extends PlaybookStreamItem> {
   async #pump(): Promise<void> {
     const limit = this.options.pageSize ?? DEFAULT_PAGE_SIZE
     while (this.#dirty && !this.#isClosed()) {
-      if (!await this.options.ready() || this.#isClosed()) return
+      if (!await this.options.ready() || this.#isClosed()) {
+        this.#dirty = false
+        return
+      }
       this.#dirty = false
       const page = await this.options.read(this.#sequence, limit, this.#epoch, this.#floor)
       if (this.#isClosed()) return
@@ -161,7 +169,10 @@ export class PlaybookEventStream<T extends PlaybookStreamItem> {
         if (event.kind !== 'reset' && event.sequence <= this.#sequence) {
           throw new Error('Playbook event cursor did not advance.')
         }
-        if (!await this.options.ready() || this.#isClosed()) return
+        if (!await this.options.ready() || this.#isClosed()) {
+          this.#dirty = false
+          return
+        }
         const projected = await this.options.project(event)
         if (this.#isClosed()) return
         this.options.send(projected)

@@ -951,3 +951,140 @@ it('补读失败后停止立即重试，待显式刷新或重连时恢复最新�
   expect(recovered?.revision).toBe(2)
   expect(sync.view?.revision).toBe(2)
 })
+
+it('合并等待期间撤权且消费者暂停拉取时同步停止事件流，不阻塞事件循环且后续拉取直接 done 无残帧', async () => {
+  const scopeA: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  let allowA = true
+  let accessChecksAfterRevoke = 0
+  const harness = await createHostHarness({
+    stream: { coalesceMs: 10 },
+    resolveContext: peer => (peer.principal.kind === 'owner'
+      ? {
+          scope: scopeA,
+          canAccess: scope => {
+            if (!allowA) accessChecksAfterRevoke++
+            return allowA && scope.kind === scopeA.kind && scope.id === scopeA.id
+          },
+          approved: () => true,
+        }
+      : undefined),
+  })
+  const peer = harness.makePeer()
+
+  const abort = new AbortController()
+  const stream = await harness.openWatch(peer, { scope: scopeA }, abort.signal)
+  const iter = stream[Symbol.asyncIterator]()
+  const initial = await readNextFrame(iter)
+  expect(initial).toMatchObject({ kind: 'reset', reason: 'initial', scope: scopeA })
+
+  // 暂停消费（不挂起下一次 next()），等初次读取彻底结束。
+  await new Promise<void>(resolve => { setTimeout(resolve, 30) })
+
+  // 有权限时发一条 changed 进入 10ms 合并等待，随即撤权且不再发事件。
+  harness.service.publish(scopeA, { ...METHOD_DEF, name: '合并窗口期间事件' })
+  allowA = false
+
+  // 验证 100ms 定时器能按期执行（未被无限微任务循环阻塞），且无需消费者拉取就已停止调度。
+  let timerFired = false
+  await new Promise<void>(resolve => {
+    setTimeout(() => {
+      timerFired = true
+      resolve()
+    }, 100)
+  })
+  expect(timerFired).toBe(true)
+  expect(accessChecksAfterRevoke).toBeGreaterThanOrEqual(1)
+  expect(accessChecksAfterRevoke).toBeLessThan(10)
+
+  // 随后消费者再次拉取，应直接 done 且无任何残留帧。
+  await expect(iter.next()).resolves.toEqual({ done: true, value: undefined })
+  abort.abort()
+})
+
+it('启用自动重订时对可恢复的建连失败执行退避重试，遇不可恢复的撤权错误停止重试', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const harness = await createHostHarness({ stream: { coalesceMs: 5 } })
+  const peer = harness.makePeer()
+  const { work } = harness.createScriptInScope(scope, '退避重连作品')
+
+  let watchAttempts = 0
+  let failReconnectCount = 2
+  const seenErrors: unknown[] = []
+  const sync = new PlaybookScriptSync({
+    scope,
+    scriptId: work.id,
+    reconnectDelayMs: 15,
+    reconnectMaxDelayMs: 40,
+    transport: {
+      read: (id, focus) => harness.invoke<ScriptView>(peer, 'read', { id, ...(focus ? { focus } : {}) }),
+      watch: (request, signal) => {
+        watchAttempts++
+        if (watchAttempts > 1 && failReconnectCount > 0) {
+          failReconnectCount--
+          return Promise.reject(new Error(`offline reconnect failure #${watchAttempts}`))
+        }
+        return harness.openWatch(peer, request, signal)
+      },
+    },
+    onView: () => {},
+    onError: error => { seenErrors.push(error) },
+  })
+  onTestFinished(() => { sync.dispose() })
+
+  await sync.start()
+  expect(sync.view?.revision).toBe(1)
+
+  // 卸载控制器断开旧流，离线期间推进到 revision 2，再重新挂载控制器。
+  await harness.controllerPlugin.dispose()
+  const adopted = await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 1 })
+  expect(adopted.revision).toBe(2)
+  await harness.mountController({ coalesceMs: 5 })
+
+  // 前两次自动重订失败后继续按退避重试，第三次建连成功并自动补读到 revision 2。
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(2) })
+  expect(watchAttempts).toBe(4)
+  expect(seenErrors).toHaveLength(2)
+
+  // 若后续遭遇不可恢复的撤权错误（HUA_PLY_NOT_FOUND），仅报错一次并停止继续重试。
+  const revokedErrors: unknown[] = []
+  let revokedWatchAttempts = 0
+  let allowRevoked = true
+  const revokedHarness = await createHostHarness({
+    stream: { coalesceMs: 5 },
+    resolveContext: p => (p.principal.kind === 'owner'
+      ? {
+          scope,
+          canAccess: s => allowRevoked && s.kind === scope.kind && s.id === scope.id,
+          approved: () => true,
+        }
+      : undefined),
+  })
+  const revokedPeer = revokedHarness.makePeer()
+  const { work: revokedWork } = revokedHarness.createScriptInScope(scope, '撤权止停作品')
+  const revokedSync = new PlaybookScriptSync({
+    scope,
+    scriptId: revokedWork.id,
+    reconnectDelayMs: 15,
+    reconnectMaxDelayMs: 40,
+    transport: {
+      read: (id, focus) => revokedHarness.invoke<ScriptView>(revokedPeer, 'read', { id, ...(focus ? { focus } : {}) }),
+      watch: (request, signal) => {
+        revokedWatchAttempts++
+        return revokedHarness.openWatch(revokedPeer, request, signal)
+      },
+    },
+    onView: () => {},
+    onError: error => { revokedErrors.push(error) },
+  })
+  onTestFinished(() => { revokedSync.dispose() })
+
+  await revokedSync.start()
+  expect(revokedWatchAttempts).toBe(1)
+
+  allowRevoked = false
+  revokedHarness.service.publish(scope, { ...METHOD_DEF, name: '触发撤权关闭' })
+  await vi.waitFor(() => { expect(revokedErrors.length).toBe(1) })
+  await new Promise<void>(resolve => { setTimeout(resolve, 90) })
+  expect(revokedWatchAttempts).toBe(2)
+  expect(revokedErrors).toHaveLength(1)
+})
