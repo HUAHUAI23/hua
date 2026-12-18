@@ -329,7 +329,22 @@ describe('style chain replay & revision conflict protection', () => {
     })
     expect(env.styleProfiles.read(env.scope)?.video).not.toHaveProperty('negativePrompt')
 
-    // 空差量 {} 保留原字段并附带 STYLE_NO_CHANGES 诊断
+    const beforeNoop = env.styleProfiles.read(env.scope)!
+    const outboxBeforeNoop = env.database.read(db => db.all("SELECT id FROM cloud_outbox WHERE entity_type='style_profile'")).length
+
+    // 先对同一第 2 版报价一份确实修改了摘要的候选，验证空补丁确认后不会使同版有效候选过期
+    const siblingQuote = await env.quote({
+      scope: env.scope,
+      locale: 'en',
+      idempotencyKey: 'style-sibling-valid-en',
+      chain: 'style',
+      intent: {
+        description: 'Shift summary toward warmer dusk gouache',
+        current: { id: firstReceipt.id, rev: 2 },
+      },
+    })
+
+    // 空差量 {} 保留原字段和原 sourceText、标记 unchanged 并附带 STYLE_NO_CHANGES 诊断；确认后跳过写库且不递增版本
     env.stream.mockImplementationOnce(() => reply('{}'))
     const noopId = await env.runStyle({
       scope: env.scope,
@@ -346,15 +361,26 @@ describe('style chain replay & revision conflict protection', () => {
       diagnostics: [{ code: 'STYLE_NO_CHANGES' }],
       candidate: {
         chain: 'style',
+        unchanged: true,
         profile: {
           summary: 'Hand-painted gouache with muted earth tones.',
           image: { prompt: 'gouache brushwork, matte paper grain, muted ochre', negativePrompt: 'lens flare, neon glow' },
           video: { prompt: 'gentle painterly texture, 24fps cadence' },
           referenceNotes: ['updated color board', 'soft ink edges'],
+          sourceText: 'Drop video exclusions and switch image exclusions to lens flare',
         },
       },
     })
-    // 中文语境仅传剧本且返回 {} 时保留原 sourceText 并输出中文无变更诊断
+    const saveSpy = vi.spyOn(env.targets.styleProfiles, 'save')
+    const noopReceipt = env.apply(noopId)
+    expect(noopReceipt).toEqual({ kind: 'style', runId: noopId, id: firstReceipt.id, rev: 2 })
+    expect(env.apply(noopId)).toEqual(noopReceipt)
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(env.styleProfiles.read(env.scope)).toEqual(beforeNoop)
+    expect(env.database.read(db => db.all("SELECT id FROM cloud_outbox WHERE entity_type='style_profile'")))
+      .toHaveLength(outboxBeforeNoop)
+
+    // 中文语境仅传剧本且返回 {} 时同样保留原 sourceText 并输出中文无变更诊断，确认后不写新修订
     const script = env.documents.create(env.scope, { kind: 'script', title: '尾声', content: '落日余晖。', author: 'person' })
     env.stream.mockImplementationOnce(() => reply('{}'))
     const zhNoopId = await env.runStyle({
@@ -372,11 +398,170 @@ describe('style chain replay & revision conflict protection', () => {
       diagnostics: [{ code: 'STYLE_NO_CHANGES', message: '本次调整未改变现有风格档案内容。' }],
       candidate: {
         chain: 'style',
+        unchanged: true,
         profile: {
           sourceText: 'Drop video exclusions and switch image exclusions to lens flare',
         },
       },
     })
+    expect(env.apply(zhNoopId)).toEqual({ kind: 'style', runId: zhNoopId, id: firstReceipt.id, rev: 2 })
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(env.styleProfiles.read(env.scope)).toEqual(beforeNoop)
+    saveSpy.mockRestore()
+
+    // 同一第 2 版上的有效修订候选仍可通过复核并写入第 3 版，且已确认的无变更回执仍可正常重放
+    env.stream.mockImplementationOnce(() => reply(JSON.stringify({ summary: 'Warm dusk gouache with muted earth tones.' })))
+    const siblingId = await env.runPrepared(siblingQuote)
+    expect(env.apply(siblingId)).toEqual({ kind: 'style', runId: siblingId, id: firstReceipt.id, rev: 3 })
+    expect(env.styleProfiles.read(env.scope)).toMatchObject({
+      id: firstReceipt.id,
+      rev: 3,
+      summary: 'Warm dusk gouache with muted earth tones.',
+      sourceText: 'Shift summary toward warmer dusk gouache',
+    })
+    expect(env.jobs.outcome(noopId)?.receipts).toEqual([noopReceipt])
+    expect(env.apply(noopId)).toEqual(noopReceipt)
+  })
+
+  it('无实际字段变化的中文修订（空补丁或等值字段）保留原档案与描述，同版有效候选仍可应用，并发变更拒绝确认', async () => {
+    const env = await setup()
+    const rev1 = env.styleProfiles.save(env.scope, {
+      summary: '山水水墨写意，留白克制。',
+      image: { prompt: 'ink wash landscape, rice paper texture' },
+      video: { prompt: 'slow ink diffusion, gentle drift' },
+      referenceNotes: ['宋画山水构图'],
+      sourceText: '山水水墨，疏朗留白',
+    }, null)
+
+    const noopQuote = await env.quote({
+      scope: env.scope,
+      locale: 'zh-Hans',
+      idempotencyKey: 'zh-empty-patch',
+      chain: 'style',
+      intent: { description: '保持原样', current: { id: rev1.id, rev: 1 } },
+    })
+    const identicalQuote = await env.quote({
+      scope: env.scope,
+      locale: 'zh-Hans',
+      idempotencyKey: 'zh-identical-field',
+      chain: 'style',
+      intent: { description: '重复原摘要', current: { id: rev1.id, rev: 1 } },
+    })
+    const validQuote = await env.quote({
+      scope: env.scope,
+      locale: 'zh-Hans',
+      idempotencyKey: 'zh-valid-change',
+      chain: 'style',
+      intent: { description: '摘要更突出远山雾气', current: { id: rev1.id, rev: 1 } },
+    })
+    const raceNoopQuote = await env.quote({
+      scope: env.scope,
+      locale: 'zh-Hans',
+      idempotencyKey: 'zh-race-noop',
+      chain: 'style',
+      intent: { description: '保持原样但遭遇并发更新', current: { id: rev1.id, rev: 1 } },
+    })
+
+    env.stream
+      .mockImplementationOnce(() => reply('{}'))
+      .mockImplementationOnce(() => reply(JSON.stringify({ summary: rev1.summary })))
+      .mockImplementationOnce(() => reply(JSON.stringify({ summary: '山水水墨写意，远山淡雾，留白克制。' })))
+      .mockImplementationOnce(() => reply('{}'))
+
+    const noopId = await env.runPrepared(noopQuote)
+    const identicalId = await env.runPrepared(identicalQuote)
+    const validId = await env.runPrepared(validQuote)
+    const raceNoopId = await env.runPrepared(raceNoopQuote)
+
+    // 确认空补丁与等值字段候选均保持 rev=1 与原 sourceText，不写新修订
+    expect(env.apply(noopId)).toEqual({ kind: 'style', runId: noopId, id: rev1.id, rev: 1 })
+    expect(env.apply(identicalId)).toEqual({ kind: 'style', runId: identicalId, id: rev1.id, rev: 1 })
+    expect(env.styleProfiles.read(env.scope)).toEqual(rev1)
+
+    // 同版有效候选仍可应用为第 2 版
+    expect(env.apply(validId)).toEqual({ kind: 'style', runId: validId, id: rev1.id, rev: 2 })
+    expect(env.styleProfiles.read(env.scope)).toMatchObject({
+      id: rev1.id,
+      rev: 2,
+      summary: '山水水墨写意，远山淡雾，留白克制。',
+      sourceText: '摘要更突出远山雾气',
+    })
+    // 此时基于第 1 版且尚未确认的无变更候选已过期，复核报 HUA_CHAIN_STALE_INPUT 并释放占位
+    expect(() => env.apply(raceNoopId)).toThrow('HUA_CHAIN_STALE_INPUT')
+    expect(env.store.pendingApplications(raceNoopId)).toEqual([])
+
+    // 针对当前第 2 版验证 revalidate 后、writeCandidate 前发生并发更新的原子冲突保护
+    env.stream.mockImplementationOnce(() => reply('{}'))
+    const rev2NoopId = await env.runStyle({
+      scope: env.scope,
+      locale: 'zh-Hans',
+      idempotencyKey: 'zh-rev2-race-noop',
+      chain: 'style',
+      intent: { description: '保持第 2 版不变', current: { id: rev1.id, rev: 2 } },
+    })
+    let rev2Reads = 0
+    let rev3Winner: StyleProfile | undefined
+    const rev2RacingHost = env.makeHost({
+      targets: {
+        ...env.targets,
+        styleProfiles: {
+          read(scope) {
+            rev2Reads += 1
+            if (rev2Reads === 2) {
+              rev3Winner = env.styleProfiles.save(scope, {
+                summary: '第 3 版抢先写入',
+                image: rev1.image,
+                video: rev1.video,
+                referenceNotes: rev1.referenceNotes,
+                sourceText: '第 3 版描述',
+              }, 2)
+              return rev3Winner
+            }
+            return env.styleProfiles.read(scope)
+          },
+          save: (scope, input, expectedRev) => env.styleProfiles.save(scope, input, expectedRev),
+        },
+      },
+    })
+    expect(() => env.apply(rev2NoopId, rev2RacingHost)).toThrow(expect.objectContaining({
+      name: 'ChainError',
+      code: 'HUA_CHAIN_WRITE_CONFLICT',
+    }))
+    expect(rev3Winner?.rev).toBe(3)
+    expect(env.styleProfiles.read(env.scope)).toEqual(rev3Winner)
+    expect(env.store.pendingApplications(rev2NoopId)).toEqual([])
+
+    // 若候选标记 unchanged: true 但档案内容与冻结档案不符，复核拒绝确认并释放占位
+    const rev3 = env.styleProfiles.read(env.scope)!
+    const forgedReq: chains.ChainRequest<'style'> = {
+      scope: env.scope,
+      locale: 'zh-Hans',
+      idempotencyKey: 'zh-forged-unchanged',
+      chain: 'style',
+      intent: { description: '篡改无变更候选', current: { id: rev3.id, rev: rev3.rev } },
+    }
+    const forgedQuote = await env.quote(forgedReq)
+    const { run: forgedRun } = env.store.reserve(forgedQuote.input, env.session.id, rates.currency)
+    env.store.settle(forgedRun.id, {
+      status: 'succeeded',
+      diagnostics: [],
+      usage: { currency: 'CNY', amount: 0, metrics: {} },
+      candidate: {
+        chain: 'style',
+        unchanged: true,
+        profile: {
+          summary: '篡改后的摘要',
+          image: rev3.image,
+          video: rev3.video,
+          referenceNotes: rev3.referenceNotes,
+          sourceText: rev3.sourceText,
+        },
+      },
+    })
+    const forgedHost = env.makeHost({ context: () => forgedQuote.units[0].context })
+    expect(() => env.apply(forgedRun.id, forgedHost)).toThrow('HUA_CHAIN_OUTPUT_INVALID')
+    expect(env.store.pendingApplications(forgedRun.id)).toEqual([])
+    expect(env.styleProfiles.read(env.scope)).toEqual(rev3)
   })
 
   it('格式与字段错误进入共享有限修复循环并保留冻结档案；修复耗尽后失败且零写入', async () => {

@@ -50,14 +50,17 @@ export function applyStoredCandidate(
     store.releaseApplication(reservation.id)
     throw cause
   }
-  // 目标可能在提交后抛错，进入写入后须保留占位供 Host 核实；仅已知的写前资产或风格修订冲突释放占位。
+  // 目标可能在提交后抛错，进入写入后须保留占位供 Host 核实；写前资产冲突、无变更风格候选与原子写前修订冲突均未写入，可释放占位。
   let receipt: ApplyReceipt
   try {
     receipt = writeCandidate(host.targets, runId, run.request, candidate, selection, origin)
   } catch (cause) {
-    if ((cause instanceof AssetError && cause.code === 'HUA_ASSET_CONFLICT')
+    if (
+      (cause instanceof AssetError && cause.code === 'HUA_ASSET_CONFLICT')
+      || (candidate.chain === 'style' && candidate.unchanged)
       || (cause instanceof ChainError && cause.code === 'HUA_CHAIN_WRITE_CONFLICT'
-        && cause.cause instanceof StyleProfileError && cause.cause.code === 'HUA_STYLE_PROFILE_REV_CONFLICT')) {
+        && cause.cause instanceof StyleProfileError && cause.cause.code === 'HUA_STYLE_PROFILE_REV_CONFLICT')
+    ) {
       store.releaseApplication(reservation.id)
     }
     throw cause

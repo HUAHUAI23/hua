@@ -39,14 +39,17 @@ export async function executeStyleChain(input: ChainRequest, execution: ChainExe
     applied = applyStyleBindPatch(undefined, output.value)
     outputDiagnostics = output.diagnostics
   }
+  const unchanged = current !== undefined && applied.changed.length === 0
   const description = input.intent.description?.trim()
-  const sourceText = description ? description.slice(0, MAX_SOURCE_TEXT_CHARS) : current?.sourceText
+  const sourceText = unchanged
+    ? current.sourceText
+    : description ? description.slice(0, MAX_SOURCE_TEXT_CHARS) : current?.sourceText
   const profile = parseStyleProfileInput({
     ...applied.profile,
     ...(sourceText !== undefined && { sourceText }),
   })
   const diagnostics: ChainDiagnostic[] = [...outputDiagnostics]
-  if (current && applied.changed.length === 0) {
+  if (unchanged) {
     diagnostics.push({
       code: 'STYLE_NO_CHANGES',
       message: input.locale === 'zh-Hans'
@@ -56,7 +59,7 @@ export async function executeStyleChain(input: ChainRequest, execution: ChainExe
   }
   return {
     status: 'succeeded',
-    candidate: { chain: 'style', profile },
+    candidate: { chain: 'style', profile, ...(unchanged && { unchanged: true }) },
     diagnostics,
     usage: model.usage,
   }

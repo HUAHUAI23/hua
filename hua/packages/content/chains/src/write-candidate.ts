@@ -58,6 +58,17 @@ export function writeCandidate(
     return { kind: 'document', runId, documentId: saved.documentId, version: saved.version }
   }
   if (request.chain === 'style' && candidate.chain === 'style') {
+    if (candidate.unchanged) {
+      const expected = request.intent.current
+      if (!expected) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+      const current = targets.styleProfiles.read(scope)
+      if (!current || current.id !== expected.id || current.rev !== expected.rev) {
+        throw new ChainError('HUA_CHAIN_WRITE_CONFLICT', {
+          cause: new StyleProfileError('HUA_STYLE_PROFILE_REV_CONFLICT', current?.rev ?? null),
+        })
+      }
+      return { kind: 'style', runId, id: current.id, rev: current.rev }
+    }
     try {
       const saved = targets.styleProfiles.save(scope, candidate.profile, request.intent.current?.rev ?? null)
       return { kind: 'style', runId, id: saved.id, rev: saved.rev }
