@@ -278,7 +278,7 @@ export function apply(ctx) {
               title: spec.title,
               prompt: spec.prompt,
               model: VIDEO_MODEL_KEY,
-              params: { durationSeconds: 5, returnLastFrame: true },
+              params: { durationSeconds: 5, ratio: 'adaptive', returnLastFrame: true },
             },
           })), origin)
           const shot1VideoId = added.created.shot1

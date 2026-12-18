@@ -78,19 +78,10 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // 打开故事资产板核验角色与场景资产及主参考图缩略图
         const assetsBoard = await app.openAssetsBoard()
-        await app.expectAssetVisible('林岚')
-        await app.expectAssetVisible('雨夜老港口')
-        await expect.poll(async () => {
-          const imgs = assetsBoard.locator('img')
-          const count = await imgs.count()
-          if (count < 2) return 0
-          let loaded = 0
-          for (let i = 0; i < count; i += 1) {
-            const width = await imgs.nth(i).evaluate(el => (el as HTMLImageElement).naturalWidth)
-            if (width > 0) loaded += 1
-          }
-          return loaded
-        }).toBeGreaterThanOrEqual(2)
+        const linLanItem = await app.expectAssetVisible('林岚')
+        const harborItem = await app.expectAssetVisible('雨夜老港口')
+        await expectAssetDetailHasLoadedImage(assetsBoard, linLanItem)
+        await expectAssetDetailHasLoadedImage(assetsBoard, harborItem)
         await app.page.screenshot({ path: test.info().outputPath('three-shot-step3-assets.png') })
 
         // ── 步骤 4：Agent 撰写分镜文档 + Plate 编辑器人工修改保存 ──
@@ -264,6 +255,17 @@ async function returnToCanvas(page: Page): Promise<void> {
     await canvasButton.click()
   }
   await expect(surface).toBeVisible()
+}
+
+async function expectAssetDetailHasLoadedImage(assetsBoard: Locator, assetItem: Locator): Promise<void> {
+  await assetItem.click()
+  const detailPanel = assetsBoard.getByTestId('hua-asset-detail-panel')
+  await expect(detailPanel).toBeVisible()
+  const galleryImg = detailPanel.getByTestId('hua-asset-gallery-section').locator('img').first()
+  await expect(galleryImg).toBeVisible()
+  await expect.poll(() =>
+    galleryImg.evaluate(el => (el as HTMLImageElement).naturalWidth),
+  ).toBeGreaterThan(0)
 }
 
 async function expectImageNodeCompleted(node: Locator): Promise<void> {

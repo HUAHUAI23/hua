@@ -71,7 +71,7 @@ export function prepareThreeShotVideoChain(
       title: spec.title,
       prompt: spec.prompt,
       model,
-      params: { durationSeconds: 5, returnLastFrame: true },
+      params: { durationSeconds: 5, ratio: 'adaptive', returnLastFrame: true },
     },
   }))
   const added = canvas.apply(canvasId, addOps, origin)
