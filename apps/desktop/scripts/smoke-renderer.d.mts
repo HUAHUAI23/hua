@@ -1,2 +1,2 @@
-/** Check the packaged main window's client activation in an isolated profile. */
-export function smokeRenderer(executablePath: string): Promise<void>
+/** Check the installed application's Hua canvas home and client activation. */
+export function smokeRenderer(executablePath: string, options?: { home?: string; screenshotPath?: string }): Promise<void>

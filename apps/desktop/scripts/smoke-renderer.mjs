@@ -9,11 +9,13 @@ import { scrubWindowsSigningEnvironment } from './windows-sign.mjs'
 const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright')
 
 /**
- * @param {string} executablePath Assembled Electron executable.
+ * @param {string} executablePath Installed Electron executable.
+ * @param {{ home?: string, screenshotPath?: string }} [options] Isolated application data and screenshot destination.
  * @returns {Promise<void>} Resolves after the workspace replaces its boot page and Electron exits.
  */
-export async function smokeRenderer(executablePath) {
-  const home = await mkdtemp(join(tmpdir(), 'desktop-renderer-smoke-'))
+export async function smokeRenderer(executablePath, options = {}) {
+  const ownedHome = options.home === undefined
+  const home = options.home ?? await mkdtemp(join(tmpdir(), 'desktop-renderer-smoke-'))
   try {
     const env = scrubWindowsSigningEnvironment(process.env)
     delete env.ELECTRON_RUN_AS_NODE
@@ -48,6 +50,13 @@ export async function smokeRenderer(executablePath) {
             await inspectHistory()
             await page.waitForURL('dsh-app://app/**', { timeout: 60_000 })
             await page.locator('#root > :not([data-dsh-boot])').first().waitFor({ state: 'attached', timeout: 60_000 })
+            await page.getByRole('heading', { name: /^(Your canvases|你的画布)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
+            await page.getByRole('button', { name: /^(New canvas|新建画布)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
+            const text = await page.locator('body').innerText()
+            if (/DSH local build|DSH 本地构建/u.test(text)) {
+              throw new Error('desktop runtime: baseline DSH page appeared instead of the Hua canvas home')
+            }
+            if (options.screenshotPath !== undefined) await page.screenshot({ path: options.screenshotPath })
             await inspectHistory()
           })(),
         ])
@@ -58,6 +67,6 @@ export async function smokeRenderer(executablePath) {
       await app.close()
     }
   } finally {
-    await rm(home, { recursive: true, force: true, maxRetries: 5 })
+    if (ownedHome) await rm(home, { recursive: true, force: true, maxRetries: 5 })
   }
 }

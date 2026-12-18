@@ -1,6 +1,6 @@
 /** Packaged window boot audit, including reports emitted before firstWindow resolves. */
 import { EventEmitter } from 'node:events'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { afterEach, expect, it, vi } from 'vitest'
 import { smokeRenderer } from '../scripts/smoke-renderer.mjs'
@@ -19,7 +19,11 @@ function windowFixture(history: string[], duringBoot?: string) {
   const page = Object.assign(events, {
     consoleMessages: async () => history.map(text => ({ text: () => text })),
     waitForURL: vi.fn(async () => {}),
-    locator: vi.fn(() => ({ first: () => ({ waitFor }) })),
+    locator: vi.fn((selector: string) => selector === 'body'
+      ? { innerText: async () => '你的画布 新建画布' }
+      : { first: () => ({ waitFor }) }),
+    getByRole: vi.fn(() => ({ waitFor: vi.fn(async () => {}) })),
+    screenshot: vi.fn(async () => {}),
   })
   const close = vi.fn(async () => {})
   const launch = vi.spyOn(_electron, 'launch').mockResolvedValue({ firstWindow: async () => page, close })
@@ -32,9 +36,27 @@ it('waits for the packaged workspace to replace the boot page and removes its pr
   const [options] = launch.mock.calls[0]!
   expect(options.executablePath).toBe('Hua.exe')
   expect(page.locator).toHaveBeenCalledWith('#root > :not([data-dsh-boot])')
+  expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Your canvases|你的画布)$/u })
+  expect(page.getByRole).toHaveBeenCalledWith('button', { name: /^(New canvas|新建画布)$/u })
   expect(waitFor).toHaveBeenCalledWith(expect.objectContaining({ state: 'attached' }))
   expect(close).toHaveBeenCalledOnce()
   expect(existsSync(options.env.HUA_HOME)).toBe(false)
+})
+
+it('keeps caller-owned HOME and writes a screenshot after Hua reaches its canvas home', async () => {
+  const { launch, page, close } = windowFixture([])
+  const home = `/tmp/hua-installed-smoke-home-${String(process.pid)}`
+  try {
+    mkdirSync(home, { recursive: true })
+    await smokeRenderer('Hua', { home, screenshotPath: `${home}/acceptance.png` })
+    const [options] = launch.mock.calls[0]!
+    expect(options.env.HUA_HOME).toBe(home)
+    expect(existsSync(home)).toBe(true)
+    expect(page.screenshot).toHaveBeenCalledWith({ path: `${home}/acceptance.png` })
+    expect(close).toHaveBeenCalledOnce()
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 it('reports activation failures buffered at mount before console events arrive', async () => {

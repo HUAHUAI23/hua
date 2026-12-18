@@ -81,7 +81,25 @@ jobs:
           echo "$(date -u +%FT%TZ) Loading CI environment"
           source hua/scripts/engineer-env.sh CI >/dev/null
           echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
-          pnpm run "$PACKAGE_SCRIPT"
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run "$PACKAGE_SCRIPT"
+      - name: Install and verify final package
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          EXTENSION: ${{ matrix.extension }}
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null
+          artifact="$(find "apps/desktop/.desktop-build/targets/$TARGET/unsigned-artifacts" -maxdepth 1 -type f -name "*.$EXTENSION" -print -quit)"
+          if [ -z "$artifact" ]; then echo "No final .$EXTENSION package found for $TARGET" >&2; exit 1; fi
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec tsx apps/desktop/scripts/smoke-installed-package.mjs \
+            --target "$TARGET" --artifact "$artifact" --screenshots "$GITHUB_WORKSPACE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hua-acceptance-screenshots-${{ matrix.target }}
+          path: hua-acceptance-screenshots-${{ matrix.target }}
+          retention-days: 14
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: hua-unsigned-${{ matrix.target }}
