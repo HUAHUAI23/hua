@@ -34,7 +34,7 @@ const itemId = z.string().min(1).transform(value => brandString<AssetCandidateId
 const receiptSchema = z.discriminatedUnion('kind', [
   basis.extend({ kind: z.literal('document'), runId }),
   style.extend({ id: uuid.transform(value => brandString<StyleProfileId>(value)), kind: z.literal('style'), runId }),
-  z.strictObject({ kind: z.literal('asset'), runId, itemId, assetId: uuid.transform(value => brandString<AssetId>(value)), refKey: z.string() }),
+  z.strictObject({ kind: z.literal('asset'), runId, itemId, assetId: uuid.transform(value => brandString<AssetId>(value)), refKey: z.string().min(1) }),
   z.strictObject({ kind: z.literal('plan'), runId, result: InsertPlanResultSchema }),
 ])
 const target = z.strictObject({
@@ -160,7 +160,7 @@ export function recordEvidence(
     throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
   }
   db.run('UPDATE chain_applications SET updated_at=?, target_json=? WHERE id=? AND state=\'pending\'', [
-    Date.now(), JSON.stringify({ ...value, evidence: receipt }), id,
+    Date.now(), JSON.stringify(target.parse({ ...value, evidence: receipt })), id,
   ])
 }
 

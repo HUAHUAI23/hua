@@ -36,22 +36,20 @@ export function applyStoredCandidate(
 ): ApplyReceipt {
   const run = store.get(runId)
   host.authorize(run.request, origin, owner)
-  const outcome = store.outcome(runId)
   const reservation = store.beginApplication(runId, selection, origin, owner)
   if (reservation.state === 'applied') return reservation.receipt
-  if (outcome?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+  let candidate: ChainCandidate
   try {
-    revalidate(host.targets, run.request, host.context(runId), outcome.candidate, selection)
+    const outcome = store.outcome(runId)
+    if (outcome?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    candidate = outcome.candidate
+    revalidate(host.targets, run.request, host.context(runId), candidate, selection)
   } catch (cause) {
-    if (cause instanceof ChainError && [
-      'HUA_CHAIN_INVALID_INPUT', 'HUA_CHAIN_FORBIDDEN', 'HUA_CHAIN_STALE_INPUT',
-      'HUA_CHAIN_WRITE_CONFLICT', 'HUA_CHAIN_PLAN_BLOCKED', 'HUA_CHAIN_OUTPUT_INVALID',
-    ].includes(cause.code)) store.releaseApplication(reservation.id)
+    store.releaseApplication(reservation.id)
     throw cause
   }
-  // Once a target method is called, an exception may follow a committed write.
-  // Leave the durable intent pending until Host verification can establish the result.
-  const receipt = writeCandidate(host.targets, runId, run.request, outcome.candidate, selection, origin)
+  // 目标可能在提交后抛错，进入写入后须保留占位供 Host 核实。
+  const receipt = writeCandidate(host.targets, runId, run.request, candidate, selection, origin)
   store.recordApplicationEvidence(reservation.id, receipt)
   return store.commitApplication(reservation.id, receipt)
 }
@@ -65,8 +63,9 @@ export function applyStoredCandidate(
 export function recoverStoredApplications(
   store: ChainStore, host: ChainApplicationHost, runId: ChainRunId,
 ): readonly ApplyReceipt[] {
-  const run = store.get(runId)
   const pending = store.pendingApplications(runId)
+  if (!pending.length) return []
+  const run = store.get(runId)
   for (const intent of pending) host.authorize(run.request, intent.origin, run.playbookRunId)
   const outcome = store.outcome(runId)
   if (outcome?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')

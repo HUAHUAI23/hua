@@ -15,7 +15,7 @@ import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { newAssetId } from '@hua/story-assets'
 import { newStyleProfileId } from '@hua/style-profiles'
 import { newCanvasId, newMediaObjectId, newNodeId, uuidv7, type ProjectId } from '@hua/ids'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 
 const scope = { kind: 'canvas', id: newCanvasId() } as const
 const request: ChainRequest<'screenplay'> = {
@@ -264,6 +264,10 @@ it('重启后拒绝补记或重放指向其他资产的更新回执', () => {
   const assetIntent = store.beginApplication(assetRun, { kind: 'asset', itemId }, input.initiator)
   if (assetIntent.state !== 'pending') throw new Error('缺少资产待核对意图')
   const assetReceipt = { kind: 'asset', runId: assetRun, itemId, assetId, refKey: 'prop_boat' } as const
+  const emptyKey = { ...assetReceipt, refKey: '' }
+  expect(() => store.recordApplicationEvidence(assetIntent.id, emptyKey)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(() => store.commitApplication(assetIntent.id, emptyKey)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(store.pendingApplications(assetRun)).toEqual([assetIntent])
   checkReceiptRecovery(database, path, assetIntent, assetReceipt, { ...assetReceipt, assetId: newAssetId() })
 })
 
@@ -442,12 +446,9 @@ it('补读最后一次修复进度，中断只提交一次且区分未派发与�
   })
 })
 
-it('目标写入后最终回执提交中断，重启从持久化回执补记', () => {
-  const { database, store, path } = setup()
-  const { run } = store.reserve(input, sessionId, 'CNY')
-  store.settle(run.id, script)
+function applicationHost(): ChainApplicationHost {
   const documents = createFakeDocuments()
-  const host: ChainApplicationHost = {
+  return {
     authorize: () => {},
     targets: {
       documents, storyAssets: createFakeStoryAssets(), styleProfiles: createFakeStyleProfiles(),
@@ -460,6 +461,82 @@ it('目标写入后最终回执提交中断，重启从持久化回执补记', (
     context: () => ({ documents: [], media: [] }),
     verify() { return undefined },
   }
+}
+
+it('没有占位时无需终态，准备失败时释放占位，重放只读已提交回执', () => {
+  const { store } = setup()
+  const { run: { id } } = store.reserve(input, sessionId, 'CNY')
+  const host = applicationHost()
+  expect(recoverStoredApplications(store, host, id)).toEqual([])
+  store.settle(id, script)
+  const outcome = vi.spyOn(store, 'outcome').mockImplementationOnce(() => {
+    expect(store.pendingApplications(id)).toHaveLength(1)
+    return undefined
+  })
+  const apply = () => applyStoredCandidate(store, host, id, all, input.initiator)
+  expect(apply).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(store.pendingApplications(id)).toEqual([])
+  const failure = new Error('冻结上下文暂不可用')
+  vi.spyOn(host, 'context').mockImplementationOnce(() => { throw failure })
+  expect(apply).toThrow(failure)
+  expect(store.pendingApplications(id)).toEqual([])
+  expect(host.targets.documents.list(scope)).toEqual([])
+  const receipt = apply()
+  outcome.mockClear()
+  expect(apply()).toEqual(receipt)
+  expect(outcome).not.toHaveBeenCalled()
+  expect(host.targets.documents.list(scope)).toHaveLength(1)
+})
+
+it.each(['save', 'create'] as const)('文档 %s 写入后证据未落库，重启仅补记唯一可核实的版本', kind => {
+  const { database, store, path } = setup()
+  const host = applicationHost()
+  const { documents } = host.targets
+  const target = kind === 'create' ? request.intent.target : {
+    kind, expectedVersion: 1,
+    documentId: documents.create(scope, { kind: 'script', title: '湖', content: '初稿', author: 'person' }).id,
+  }
+  const value = { ...request, intent: { ...request.intent, target } }
+  const { run: { id } } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  store.settle(id, script)
+  database.transaction(db => db.exec(`CREATE TRIGGER refuse_evidence BEFORE UPDATE OF target_json ON chain_applications
+    BEGIN SELECT RAISE(ABORT, 'evidence'); END`))
+  expect(() => applyStoredCandidate(store, host, id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  const restored = reopen(database, path).store
+  const pending = restored.pendingApplications(id)
+  expect(pending).toHaveLength(1)
+  expect(pending[0]).not.toHaveProperty('evidence')
+  const verify = vi.fn<ChainApplicationHost['verify']>((source, candidate, intent) => {
+    if (source.chain !== 'screenplay' || candidate.chain !== 'screenplay') return undefined
+    const saved = source.intent.target
+    if (saved.kind !== 'save') return undefined
+    const { documentId, version, content } = documents.read(saved.documentId)
+    if (version !== saved.expectedVersion + 1 || content !== candidate.content) return undefined
+    return { kind: 'document', runId: intent.runId, documentId, version }
+  })
+  const recovered = recoverStoredApplications(restored, { ...host, verify }, id)
+  expect(verify).toHaveBeenCalledWith(value, script.candidate, pending[0])
+  const retry = () => applyStoredCandidate(restored, host, id, all, input.initiator)
+  if (target.kind === 'save') {
+    const receipt = { kind: 'document', runId: id, documentId: target.documentId, version: 2 }
+    expect(recovered).toEqual([receipt])
+    expect(retry()).toEqual(receipt)
+    expect(restored.pendingApplications(id)).toEqual([])
+  } else {
+    expect(recovered).toEqual([])
+    expect(retry).toThrow('HUA_CHAIN_WRITE_CONFLICT')
+    expect(restored.pendingApplications(id)).toEqual(pending)
+  }
+  expect(restored.outcome(id)?.receipts).toEqual(recovered)
+  expect(documents.list(scope)).toMatchObject([{ currentVersion: kind === 'save' ? 2 : 1 }])
+})
+
+it('目标写入后最终回执提交中断，重启从持久化回执补记', () => {
+  const { database, store, path } = setup()
+  const { run } = store.reserve(input, sessionId, 'CNY')
+  store.settle(run.id, script)
+  const host = applicationHost()
+  const { documents } = host.targets
   database.transaction(db => { db.exec("CREATE TRIGGER refuse_receipt BEFORE UPDATE OF receipt_json ON chain_applications BEGIN SELECT RAISE(ABORT, 'receipt'); END") })
   expect(() => applyStoredCandidate(store, host, run.id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
   expect(documents.list(scope)).toHaveLength(1)
