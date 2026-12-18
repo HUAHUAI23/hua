@@ -1,0 +1,21 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../canvas/flows" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/db" },
+    { "path": "../../foundation/ids" },
+    { "path": "../../media/compose" },
+    { "path": "../../media/media-store" },
+    { "path": "../chains" },
+    { "path": "../documents" }
+  ]
+}

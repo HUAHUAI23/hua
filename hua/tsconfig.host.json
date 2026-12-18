@@ -49,6 +49,7 @@
     { "path": "packages/canvas/flows" },
     { "path": "packages/content/chains" },
     { "path": "packages/content/compiler" },
+    { "path": "packages/content/compose-planner" },
     { "path": "packages/content/documents" },
     { "path": "packages/content/playbooks" },
     { "path": "packages/content/prompt-packs" },
