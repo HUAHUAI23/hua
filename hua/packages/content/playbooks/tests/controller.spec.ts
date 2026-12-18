@@ -111,7 +111,14 @@ async function createHostHarness(options: HostHarnessOptions = {}) {
     },
     quote: () => COST,
     approved: () => true,
-    targets: { documents, storyAssets: { upsert: unused }, styleProfiles: { save: unused }, insertPlan: unused },
+    targets: {
+      documents,
+      storyAssets: { get: unused, manifest: unused, upsert: unused },
+      styleProfiles: { read: unused, save: unused },
+      insertPlan: unused,
+      generation: { spec: unused },
+      resolveBinding: unused,
+    },
   })
 
   const applySpy = vi.fn(privileged.apply.bind(privileged))
