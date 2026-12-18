@@ -111,9 +111,9 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     documents,
     canAccess: () => true,
     chains,
-    privileged,
+    playbookChains: privileged,
     approved: () => true,
-    initiator: () => ({ author: 'person' }),
+    origin: () => ({ author: 'person' }),
   })
 
   const openCanvas = vi.fn()
@@ -212,7 +212,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Retry Canvas' }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    const source = bench.documents.create(scope, { title: 'Novel Outline', kind: 'text', content: 'Chapter 1' })
+    const source = bench.documents.create(scope, { title: 'Novel Outline', kind: 'text', content: 'Chapter 1', author: 'person' })
 
     let failScopes = true
     let failScripts = true
@@ -317,7 +317,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Dedup Canvas' }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    const source = bench.documents.create(scope, { title: 'Treatment', kind: 'text', content: 'Act 1' })
+    const source = bench.documents.create(scope, { title: 'Treatment', kind: 'text', content: 'Act 1', author: 'person' })
 
     let resolveCreate: ((view: ScriptView) => void) | undefined
     const createSpy = vi.fn((s: DocumentScope, input: CreateScriptInput) => new Promise<ScriptView>(resolve => {
@@ -395,7 +395,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const sessionId = SessionId('sess-main-1')
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Main Canvas', sessionId }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    bench.documents.create(scope, { title: 'Source Story', kind: 'text', content: 'Once upon a time' })
+    bench.documents.create(scope, { title: 'Source Story', kind: 'text', content: 'Once upon a time', author: 'person' })
 
     const MockSessionProvider: SessionProviderComponent = ({ session, children }) => (
       <div data-session-bound={session?.sessionId ?? 'none'} data-testid="mock-session-provider">
@@ -472,7 +472,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     await runtime.sessions.add({ id: sessionId })
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Plugin Canvas', sessionId }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    const source = bench.documents.create(scope, { title: 'Plugin Source', kind: 'text', content: 'Body' })
+    const source = bench.documents.create(scope, { title: 'Plugin Source', kind: 'text', content: 'Body', author: 'person' })
     bench.playbooks.create(scope, {
       title: 'Plugin Seeded Script',
       methodId: method.id,
