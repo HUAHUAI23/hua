@@ -516,6 +516,57 @@ An asset write committed or a canvas changed its visible scope.
 
 Source: [`hua/packages/content/story-assets/src/contract.ts`](../../hua/packages/content/story-assets/src/contract.ts)
 
+<a id="huatasklocal-recovered--emit"></a>
+
+#### `hua/task/local-recovered` — emit
+
+Startup reconciliation completed for a local task.
+
+```ts cordis-catalog
+/**
+ * Startup reconciliation completed for a local task.
+ * @mode emit
+ * @param event - Reconciled status, execution generation, and status version.
+ */
+'hua/task/local-recovered'(event: LocalTaskRecovered): void
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/local.ts`](../../hua/packages/generation/gen-tasks/src/local.ts)
+
+<a id="huatasklocal-settled--emit"></a>
+
+#### `hua/task/local-settled` — emit
+
+A local task committed its final status after success, failure, or cancellation.
+
+```ts cordis-catalog
+/**
+ * A local task committed its final status after success, failure, or cancellation.
+ * @mode emit
+ * @param event - Task initiator, final progress, and outcome.
+ */
+'hua/task/local-settled'(event: LocalTaskSettled): void
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/local.ts`](../../hua/packages/generation/gen-tasks/src/local.ts)
+
+<a id="huatasklocal-updated--emit"></a>
+
+#### `hua/task/local-updated` — emit
+
+A local task entered the queue, started running, or reported progress.
+
+```ts cordis-catalog
+/**
+ * A local task entered the queue, started running, or reported progress.
+ * @mode emit
+ * @param event - Committed status, version, and progress for the current stage.
+ */
+'hua/task/local-updated'(event: LocalTaskUpdated): void
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/local.ts`](../../hua/packages/generation/gen-tasks/src/local.ts)
+
 <a id="huataskrecovered--emit"></a>
 
 #### `hua/task/recovered` — emit

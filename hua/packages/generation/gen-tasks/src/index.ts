@@ -28,6 +28,8 @@ import { GEN_TASK_MIGRATIONS } from './schema.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
 export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
+export * from './local.ts'
+export * from './local-fake.ts'
 
 /** Stable errors exposed by the generation-task service. */
 export const HUA_TASK_ERROR_CODES = [
