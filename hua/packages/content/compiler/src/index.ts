@@ -8,6 +8,7 @@ export * from './references.ts'
 export type { ShotCapabilities, ShotSettings } from './capability.ts'
 export * from './slot-packer.ts'
 export * from './token-renderer.ts'
+export * from './plan-graph.ts'
 
 /** One independently readable shot extracted from storyboard text. */
 export interface CompiledShotText {

@@ -74,6 +74,14 @@ export interface ShotReferences {
   readonly issues: readonly ReferenceIssue[]
 }
 
+/**
+ * @param shotId Stable shot identity within a document.
+ * @returns The opening still key shared by the binding and its producer.
+ */
+export function keyframeKey(shotId: ShotId): PlanNodeKey {
+  return PlanNodeKeySchema.parse(`${shotId}-keyframe`)
+}
+
 function indexManifest(snapshot: ReferenceSnapshot) {
   const variants = new Map<string, { asset: Asset; variant: Variant }>()
   const images = new Map<string, Image>()
@@ -144,7 +152,7 @@ export function resolveShotReferences(input: ShotReferenceInput, snapshot: Refer
     }
   }
   if (input.keyframe) {
-    const nodeKey = PlanNodeKeySchema.parse(`${input.shotId}-keyframe`)
+    const nodeKey = keyframeKey(input.shotId)
     leading.push({ refKey: 'keyframe', kind: 'image', source: { type: 'plan_node_output', nodeKey } })
   }
 
