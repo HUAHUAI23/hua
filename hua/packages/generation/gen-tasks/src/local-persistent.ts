@@ -299,37 +299,49 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     return settle(projectId, taskId, claimed.generation, current.controller, outcome)
   }
 
+  function settleCancellation(db: SqliteSession, task: LocalTask): LocalTask {
+    const executor = executorFor(task)
+    const candidate = { ...task, status: 'cancelled' as const, cancelRequested: true, statusVersion: task.statusVersion + 1 }
+    runSync(() => executor.onSettled?.(db, structuredClone(candidate)))
+    const update = db.run(`UPDATE local_tasks SET status='cancelled', cancel_requested=1, status_version=?, updated_at=?
+      WHERE task_id=? AND project_id=? AND status=? AND generation=? AND status_version=? AND cancel_requested=?`,
+    [candidate.statusVersion, now(), task.taskId, task.projectId, task.status, task.generation, task.statusVersion, Number(task.cancelRequested)])
+    if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    return candidate
+  }
+
+  function requeue(db: SqliteSession, task: LocalTask): LocalTask {
+    const version = task.statusVersion + 1
+    const result = db.run(`UPDATE local_tasks SET status='queued', progress_json=?, status_version=?, updated_at=?
+      WHERE task_id=? AND project_id=? AND status='running' AND cancel_requested=0 AND generation=? AND status_version=?`,
+    [json(initialProgress), version, now(), task.taskId, task.projectId, task.generation, task.statusVersion])
+    if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    return { ...task, status: 'queued', progress: initialProgress, statusVersion: version }
+  }
+
+  function emitRecovered(task: LocalTask): void {
+    options.events.emit('hua/task/local-recovered', { ...eventFields(task), status: task.status, generation: task.generation })
+  }
+
   function recover(projectId: ProjectId, taskId: LocalTaskId): void {
     const previous = active.get(taskId)
-    const recovered = options.database.transaction(db => {
-      const task = lookup(db, projectId, taskId)
-      if (task.status !== 'running') return task
-      const version = task.statusVersion + 1
-      const result = db.run(`UPDATE local_tasks SET status='queued', cancel_requested=0, progress_json=?, status_version=?, updated_at=?
-        WHERE task_id=? AND project_id=? AND status='running' AND generation=? AND status_version=?`, [json(initialProgress), version, now(), taskId, projectId, task.generation, task.statusVersion])
-      if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
-      return { ...task, status: 'queued' as const, cancelRequested: false, progress: initialProgress, statusVersion: version }
+    const { task, settled } = options.database.transaction(db => {
+      const current = lookup(db, projectId, taskId)
+      if (current.status !== 'running') return { task: current, settled: false }
+      if (current.cancelRequested) return { task: settleCancellation(db, current), settled: true }
+      return { task: requeue(db, current), settled: false }
     })
-    if (previous) {
-      previous.controller.abort()
-      active.delete(taskId)
-    }
-    options.events.emit('hua/task/local-recovered', { ...eventFields(recovered), status: recovered.status, generation: recovered.generation })
+    active.delete(taskId)
+    previous?.controller.abort()
+    if (settled) emitSettled(task)
+    emitRecovered(task)
   }
 
   function cancel(projectId: ProjectId, taskId: LocalTaskId): LocalTask {
     const { task: result, transitioned } = options.database.transaction(db => {
       const task = lookup(db, projectId, taskId)
       if (!isActive(task) || task.cancelRequested) return { task, transitioned: false }
-      if (task.status === 'queued') {
-        const executor = executorFor(task)
-        const candidate = { ...task, status: 'cancelled' as const, cancelRequested: true, statusVersion: task.statusVersion + 1 }
-        runSync(() => executor.onSettled?.(db, structuredClone(candidate)))
-        const update = db.run(`UPDATE local_tasks SET status='cancelled', cancel_requested=1, status_version=?, updated_at=?
-          WHERE task_id=? AND project_id=? AND status='queued' AND status_version=?`, [candidate.statusVersion, now(), taskId, projectId, task.statusVersion])
-        if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
-        return { task: candidate, transitioned: true }
-      }
+      if (task.status === 'queued') return { task: settleCancellation(db, task), transitioned: true }
       const update = db.run(`UPDATE local_tasks SET cancel_requested=1, status_version=?, updated_at=?
         WHERE task_id=? AND project_id=? AND status='running' AND status_version=?`, [task.statusVersion + 1, now(), taskId, projectId, task.statusVersion])
       if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
@@ -371,24 +383,33 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     return id
   }
 
-  // Startup recovery changes only durable state. Events are emitted after its transaction.
+  // 取消结算需要执行器的同事务回调，注册前保留原代次和取消标记。
+  const pendingCancellations = new Set<LocalTask>()
   const startup = options.database.transaction(db => {
-    const rows = db.all("SELECT * FROM local_tasks WHERE status IN ('queued','running')")
+    const rows = db.all("SELECT * FROM local_tasks WHERE status IN ('queued','running') ORDER BY status, created_at, task_id")
     return rows.map(row => {
       const task = taskFromRow(row)
-      if (task.status !== 'running') return task
-      const version = task.statusVersion + 1
-      db.run(`UPDATE local_tasks SET status='queued', cancel_requested=0, progress_json=?, status_version=?, updated_at=?
-        WHERE task_id=? AND status='running' AND generation=? AND status_version=?`, [json(initialProgress), version, now(), task.taskId, task.generation, task.statusVersion])
-      return { ...task, status: 'queued' as const, cancelRequested: false, progress: initialProgress, statusVersion: version }
+      return task.status === 'running' && !task.cancelRequested ? requeue(db, task) : task
     })
   })
-  for (const task of startup) options.events.emit('hua/task/local-recovered', { ...eventFields(task), status: task.status, generation: task.generation })
+  for (const task of startup) {
+    if (task.status === 'running') pendingCancellations.add(task)
+    else emitRecovered(task)
+  }
 
   const service: PersistentLocalTasks = {
     registerExecutor(kind, executor) {
       if (executors.has(kind)) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
       executors.set(kind, executor)
+      try {
+        for (const task of pendingCancellations) {
+          recover(task.projectId, task.taskId)
+          pendingCancellations.delete(task)
+        }
+      } catch (error) {
+        executors.delete(kind)
+        throw error
+      }
       return () => { if (executors.get(kind) === executor) executors.delete(kind) }
     },
     findByKey,

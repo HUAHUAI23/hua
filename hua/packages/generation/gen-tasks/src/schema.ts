@@ -97,6 +97,7 @@ export const LOCAL_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
         updated_at INTEGER NOT NULL,
         UNIQUE(kind, project_id, idempotency_key)
       ) STRICT;
+      CREATE INDEX local_tasks_status_created ON local_tasks(status, created_at);
       CREATE INDEX local_tasks_project_created ON local_tasks(project_id, created_at DESC, task_id DESC);
     `)
   },
