@@ -5,8 +5,9 @@ import { createRequire } from 'node:module'
 import { afterEach, expect, it, vi } from 'vitest'
 import { smokeRenderer } from '../scripts/smoke-renderer.mjs'
 
-const { _electron }: { _electron: { launch(options: { executablePath: string; env: { HUA_HOME: string } }): Promise<object> } }
-  = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright')
+const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright') as {
+  _electron: { launch(options: { executablePath: string; env: { HUA_HOME: string } }): Promise<object> }
+}
 
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -34,6 +35,14 @@ it('waits for the packaged workspace to replace the boot page and removes its pr
   expect(waitFor).toHaveBeenCalledWith(expect.objectContaining({ state: 'attached' }))
   expect(close).toHaveBeenCalledOnce()
   expect(existsSync(options.env.HUA_HOME)).toBe(false)
+})
+
+it('reports activation failures buffered at mount before console events arrive', async () => {
+  const history: string[] = []
+  const { waitFor } = windowFixture(history)
+  const report = '1 entry did not activate\n@hua/late: failed'
+  waitFor.mockImplementationOnce(async () => { history.push(report) })
+  await expect(smokeRenderer('Hua')).rejects.toThrow(report)
 })
 
 it.each([

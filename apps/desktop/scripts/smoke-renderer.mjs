@@ -26,7 +26,7 @@ export async function smokeRenderer(executablePath) {
         ...env, NODE_OPTIONS: '', HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
         HUA_HOME: home, DSH_HOME: join(home, 'dsh'), NARB_NATIVE_CACHE_DIR: join(home, 'native'),
         DSH_DESKTOP_USER_DATA_DIR: userData, DSH_DESKTOP_OPEN_DEVTOOLS: '0',
-        // Satisfy the BYOK welcome check without inheriting a real credential or sending a prompt.
+        // Keep real credentials out of the smoke process.
         DEEPSEEK_API_KEY: 'renderer-smoke-no-call',
       },
     })
@@ -37,14 +37,18 @@ export async function smokeRenderer(executablePath) {
         const text = message.text()
         if (/\bentr(?:y|ies) did not activate\b/u.test(text)) failure.reject(new Error(text))
       }
+      const inspectHistory = async () => {
+        for (const message of await page.consoleMessages({ filter: 'all' })) inspect(message)
+      }
       page.on('console', inspect)
       try {
         await Promise.race([
           failure.promise,
           (async () => {
-            for (const message of await page.consoleMessages({ filter: 'all' })) inspect(message)
+            await inspectHistory()
             await page.waitForURL('dsh-app://app/**', { timeout: 60_000 })
             await page.locator('#root > :not([data-dsh-boot])').first().waitFor({ state: 'attached', timeout: 60_000 })
+            await inspectHistory()
           })(),
         ])
       } finally {
