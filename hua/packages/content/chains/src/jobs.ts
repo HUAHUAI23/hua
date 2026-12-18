@@ -7,7 +7,7 @@ import type { ChainDefinition } from './contract.ts'
 import { ChainError, type ChainErrorCode } from './errors.ts'
 import { chainDefinitions, type ChainExecution, type ChainRegistry } from './registry.ts'
 import type { ChainRunId, ChainScope } from './requests.ts'
-import type { ChainCompletion, ChainRun } from './results.ts'
+import type { ChainCompletion, ChainOutcome, ChainRun } from './results.ts'
 import { ChainStore, type StoredChainRun } from './store.ts'
 import { requestHash, type ChainInput } from './stored-input.ts'
 
@@ -101,7 +101,7 @@ export class ChainJobs {
   }
 
   /** @returns 持久终态与回执，运行中为 undefined。 */
-  outcome(id: ChainRunId) {
+  outcome(id: ChainRunId): ChainOutcome | undefined {
     return this.#store.outcome(id)
   }
 
