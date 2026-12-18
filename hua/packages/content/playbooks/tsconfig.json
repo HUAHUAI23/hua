@@ -9,6 +9,7 @@
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
+    { "path": "../../foundation/db" },
     { "path": "../../generation/generation" },
     { "path": "../chains" },
     { "path": "../documents" }

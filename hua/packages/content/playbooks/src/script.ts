@@ -1,10 +1,10 @@
-/** 内存作品按 DOC 当前版本推导进度，保留每个位置的历次采纳依据。 */
+/** 作品按 DOC 当前版本推导进度，保留每个位置的历次采纳依据。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRequest } from '@hua/chains'
-import type { BasisRef, Documents } from '@hua/documents'
+import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import { PlaybookError } from './errors.ts'
-import { expand, locate, type Slot } from './fake-positions.ts'
+import { expand, locate, type Slot } from './positions.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView,
@@ -34,26 +34,51 @@ function latest(slot: Slot): Checkpoint {
   return current
 }
 
+/** @param episodes - 单集也必须从第 1 集开始，顺序与集号一致。 */
+export function validateEpisodes(episodes: CreateScriptInput['episodes']): void {
+  if (!episodes.length || episodes.some(({ episode }, index) => episode !== index + 1)) {
+    throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+  }
+}
+
+/**
+ * 仅在创建时核对当前版本，重读作品保留原文起点。
+ * @param scope - 已授权的方法作用域。
+ * @param input - 作品信息和原文起点。
+ * @param docs - Host 文档服务。
+ */
+export function validateCreation(scope: DocumentScope, input: CreateScriptInput, docs: Pick<Documents, 'read'>): void {
+  const { source, title, episodes } = input
+  let doc
+  try {
+    doc = docs.read(source.documentId, { range: { from: 0, to: 0 } }).document
+  } catch (cause) {
+    if (!(cause instanceof DocumentError)) throw cause
+    const code = cause.code === 'HUA_DOC_NOT_FOUND' ? 'HUA_PLY_NOT_FOUND' : 'HUA_PLY_STORAGE_FAILED'
+    throw new PlaybookError(code, { causeCode: cause.code }, { cause })
+  }
+  if (doc.scope.kind !== scope.kind || doc.scope.id !== scope.id) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  if (doc.kind === 'storyboard' || !title.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+  if (doc.currentVersion !== source.version) throw new PlaybookError('HUA_PLY_STALE_INPUT', {
+    changes: [{ ...basis(source), position: null, currentVersion: doc.currentVersion }],
+  })
+  validateEpisodes(episodes)
+}
+
 /** 一个工作台作品及其位置，只有追加检查点时增加作品修订。 */
-export class FakeScript {
-  readonly id = brandString<ScriptId>(uuidv7())
+export class ScriptState {
   readonly slots: Slot[]
-  revision = 1
-  updatedAt = Date.now()
   active: { view: RunView; quote: Quote } | null = null
 
-  constructor(readonly method: MethodSnapshot, readonly input: CreateScriptInput, readonly docs: Pick<Documents, 'list' | 'read'>) {
-    const { source, title, episodes } = input
-    const doc = docs.list(method.scope).find(d => d.id === source.documentId)
-    if (!doc) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-    if (doc.kind === 'storyboard' || !title.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
-    if (doc.currentVersion !== source.version) throw new PlaybookError('HUA_PLY_STALE_INPUT', {
-      changes: [{ ...basis(source), position: null, currentVersion: doc.currentVersion }],
-    })
-    if (!episodes.length || episodes.some(({ episode }, index) => episode !== index + 1)) {
-      throw new PlaybookError('HUA_PLY_INVALID_POSITION')
-    }
-    this.slots = expand(method, episodes)
+  constructor(
+    readonly method: MethodSnapshot,
+    readonly input: CreateScriptInput,
+    readonly docs: Pick<Documents, 'list'>,
+    readonly id: ScriptId,
+    public revision: number,
+    public updatedAt: number,
+  ) {
+    this.slots = expand(method, input.episodes)
   }
 
   /** @param expected - 本次编辑读取的作品修订。 */

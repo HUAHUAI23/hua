@@ -5,9 +5,9 @@ import { DocumentError, type Documents, type DocumentScope } from '@hua/document
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
-import { locate, validateMethod } from './fake-positions.ts'
+import { locate, validateMethod } from './positions.ts'
 import { createRuns, type RunOptions } from './fake-runs.ts'
-import { basis, FakeScript, sameBasis } from './fake-script.ts'
+import { basis, sameBasis, ScriptState, validateCreation } from './script.ts'
 import type { Checkpoint, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary } from './types.ts'
 
 /** Host 注入的授权、共享 DOC、CHN 服务和提交后通知。 */
@@ -49,7 +49,7 @@ function pageOf<T extends MethodSummary | ScriptSummary>(rows: T[], page?: Page)
  */
 export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
   const methods = new Map<MethodId, MethodSnapshot>()
-  const scripts = new Map<ScriptId, FakeScript>()
+  const scripts = new Map<ScriptId, ScriptState>()
 
   function notify<T>(listener: ((event: T) => void) | undefined, event: T): void {
     try {
@@ -70,14 +70,14 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     return result
   }
 
-  function script(id: ScriptId): FakeScript {
+  function script(id: ScriptId): ScriptState {
     const result = scripts.get(id)
     if (!result) throw new PlaybookError('HUA_PLY_NOT_FOUND')
     authorize(result.method.scope)
     return result
   }
 
-  function committed(work: FakeScript, cp: Checkpoint): void {
+  function committed(work: ScriptState, cp: Checkpoint): void {
     const { id: scriptId, revision, method: { id: methodId, scope } } = work
     const { position, seq } = cp
     notify(options.onChanged, { scope, methodId, scriptId, revision, position })
@@ -109,7 +109,8 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       authorize(scope)
       const snapshot = method(input.methodId)
       if (!sameScope(snapshot.scope, scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-      const work = new FakeScript(snapshot, structuredClone(input), options.documents)
+      validateCreation(scope, input, options.documents)
+      const work = new ScriptState(snapshot, structuredClone(input), options.documents, brandString<ScriptId>(uuidv7()), 1, Date.now())
       scripts.set(work.id, work)
       notify(options.onChanged, { scope, methodId: snapshot.id, scriptId: work.id, revision: work.revision })
       return work.view()

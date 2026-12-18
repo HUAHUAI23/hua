@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ContextRef, MethodDefinition, StageId, StepId } from '@hua/playbooks'
 import { describe, expect, it } from 'vitest'
-import { expand, locate, validateMethod } from '../src/fake-positions.ts'
+import { expand, locate, validateMethod } from '../src/positions.ts'
 import type { FixtureMethodDefinition, FixturePosition, ProgressionFixtureSet } from './fixtures/schema.ts'
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/progression.fixtures.json', import.meta.url), 'utf8')) as ProgressionFixtureSet

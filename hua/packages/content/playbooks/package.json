@@ -21,7 +21,8 @@
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/generation": "workspace:~",
-    "@hua/ids": "workspace:~"
+    "@hua/ids": "workspace:~",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~"

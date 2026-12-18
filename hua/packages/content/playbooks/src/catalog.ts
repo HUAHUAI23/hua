@@ -1,0 +1,193 @@
+/** Host 通过同一份授权策略访问 SQLite 中的方法与作品。 */
+import type { Logger } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
+import type { Documents, DocumentScope } from '@hua/documents'
+import { DocumentIdSchema } from '@hua/contracts'
+import { uuidv7 } from '@hua/ids'
+import type { PlaybookChanged, Playbooks } from './contract.ts'
+import { PlaybookError } from './errors.ts'
+import { expand, validateMethod } from './positions.ts'
+import { ScriptState, validateCreation, validateEpisodes } from './script.ts'
+import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
+import type {
+  CreateScriptInput, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
+} from './types.ts'
+
+/** Host 绑定已登记迁移的数据库、同一实例的 DOC 和访问策略。 */
+export interface PlaybookCatalogOptions {
+  readonly database: HuaDb
+  readonly documents: Pick<Documents, 'read' | 'list'>
+  readonly canAccess: (scope: DocumentScope) => boolean
+  readonly onChanged?: (event: PlaybookChanged) => void
+  readonly logger?: Logger
+}
+
+function storage<T>(action: () => T): T {
+  try {
+    return action()
+  } catch (cause) {
+    if (cause instanceof PlaybookError) throw cause
+    throw new PlaybookError('HUA_PLY_STORAGE_FAILED', {}, { cause })
+  }
+}
+
+function pageOf<T extends MethodSummary | ScriptSummary>(
+  db: SqliteSession, query: string, scope: DocumentScope, { limit = 20, before }: Page = {}, decode: (row: SqliteRow) => T,
+): PageOf<T> {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+  const rows = db.all(`${query}
+    WHERE s.scope_kind=? AND s.scope_id=? AND s.deleted_at IS NULL
+    ${before ? 'AND (s.updated_at, s.id) < (?, ?)' : ''}
+    ORDER BY s.updated_at DESC, s.id DESC LIMIT ?`,
+  [scope.kind, scope.id, ...(before ? [before.updatedAt, before.id] : []), limit + 1])
+  const items = rows.slice(0, limit).map(decode)
+  const last = items.at(-1)
+  return last && rows.length > limit
+    ? { items, next: { limit, before: { updatedAt: last.updatedAt, id: last.id } } }
+    : { items }
+}
+
+const methodRows = `SELECT id, scope_kind, scope_id, name, updated_at,
+  json_array_length(definition_json, '$.stages') AS stage_count FROM script_methods s`
+const scriptRows = `SELECT s.*, m.definition_json, m.fingerprint FROM scripts s
+  JOIN script_methods m ON m.id=s.method_id AND m.deleted_at IS NULL`
+
+function methodSummary(row: SqliteRow): MethodSummary {
+  return {
+    id: brandString<MethodId>(text(row.id)), scope: storedScope(row), name: text(row.name),
+    updatedAt: number(row.updated_at), stageCount: number(row.stage_count),
+  }
+}
+
+function number(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+  return value
+}
+
+function text(value: unknown): string {
+  if (typeof value !== 'string') throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+  return value
+}
+
+function episodes(json: unknown): CreateScriptInput['episodes'] {
+  const value: unknown = JSON.parse(text(json))
+  if (!Array.isArray(value)) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+  const parsed = value.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+    const row = item as Record<string, unknown>
+    if (typeof row.title !== 'string') throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+    return { episode: number(row.episode), title: row.title }
+  })
+  try {
+    validateEpisodes(parsed)
+  } catch (cause) {
+    throw new PlaybookError('HUA_PLY_STORAGE_FAILED', {}, { cause })
+  }
+  return parsed
+}
+
+/** @param row - 作品列表项。 */
+function scriptSummary(row: SqliteRow): ScriptSummary {
+  const scope = storedScope(row)
+  const methodId = brandString<MethodId>(text(row.method_id))
+  const parsed = storedDefinition(row.definition_json, row.fingerprint)
+  validateMethod(parsed)
+  const total = expand(parsed, episodes(row.episodes_json)).length
+  return {
+    id: brandString<ScriptId>(text(row.id)), scope, methodId, title: text(row.title),
+    revision: number(row.revision), updatedAt: number(row.updated_at), progress: { completed: 0, total },
+  }
+}
+
+/** @param options - 每次调用时复核权限，提交后才通知监听器。 */
+export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
+  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read'> {
+  const { database } = options
+
+  function authorize(scope: DocumentScope): void {
+    if (!options.canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  }
+
+  function notify(event: PlaybookChanged): void {
+    try {
+      options.onChanged?.(structuredClone(event))
+    } catch (error) {
+      options.logger?.warn('Playbook listener failed after commit', { error })
+    }
+  }
+
+  function method(db: SqliteSession, id: MethodId, expectedScope?: DocumentScope): MethodSnapshot {
+    const row = db.get('SELECT * FROM script_methods WHERE id=? AND deleted_at IS NULL', [id])
+    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    const scope = storedScope(row)
+    if (expectedScope && (scope.kind !== expectedScope.kind || scope.id !== expectedScope.id)) {
+      throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    }
+    authorize(scope)
+    return storedMethod(row, scope)
+  }
+
+  function script(id: ScriptId) {
+    const row = database.read(db => db.get('SELECT * FROM scripts WHERE id=? AND deleted_at IS NULL', [id]))
+    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    const scope = storedScope(row)
+    authorize(scope)
+    const snapshot = database.read(db => method(db, brandString<MethodId>(text(row.method_id)), scope))
+    const input: CreateScriptInput = {
+      title: text(row.title), methodId: snapshot.id,
+      source: { documentId: DocumentIdSchema.parse(row.source_document_id), version: number(row.source_version) },
+      episodes: episodes(row.episodes_json),
+    }
+    return new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
+      number(row.revision), number(row.updated_at))
+  }
+
+  return {
+    publish(scope, definition) {
+      authorize(scope)
+      validateMethod(definition)
+      const { name, language, formatVersion, stages, delivery } = definition
+      const json = JSON.stringify({ name, language, formatVersion, stages, delivery })
+      const id = brandString<MethodId>(uuidv7())
+      const snapshot = storage(() => database.transaction(db => {
+        db.writeSyncable('script_methods', {
+          id, scope_kind: scope.kind, scope_id: scope.id, name, definition_json: json, fingerprint: fingerprint(json),
+        })
+        return method(db, id, scope)
+      }))
+      notify({ scope, methodId: id })
+      return snapshot
+    },
+    methods(scope, page) {
+      authorize(scope)
+      return storage(() => database.read(db => pageOf(db, methodRows, scope, page, methodSummary)))
+    },
+    method: id => storage(() => database.read(db => method(db, id))),
+    create(scope, input) {
+      authorize(scope)
+      const snapshot = storage(() => database.read(db => method(db, input.methodId, scope)))
+      validateCreation(scope, input, options.documents)
+      const id = brandString<ScriptId>(uuidv7())
+      const view = storage(() => database.transaction(db => {
+        db.writeSyncable('scripts', {
+          id, scope_kind: scope.kind, scope_id: scope.id, title: input.title, method_id: snapshot.id,
+          source_document_id: input.source.documentId, source_version: input.source.version,
+          episodes_json: JSON.stringify(input.episodes), revision: 1,
+        })
+        const row = db.get('SELECT updated_at FROM scripts WHERE id=?', [id])
+        const work = new ScriptState(snapshot, structuredClone(input), options.documents, id, 1, number(row?.updated_at))
+        return work.view()
+      }))
+      notify({ scope, methodId: snapshot.id, scriptId: id, revision: 1 })
+      return view
+    },
+    list(scope, page) {
+      authorize(scope)
+      return storage(() => database.read(db => pageOf(db, scriptRows, scope, page, scriptSummary)))
+    },
+    read(id, focus) {
+      return storage(() => script(id).view(focus))
+    },
+  }
+}
