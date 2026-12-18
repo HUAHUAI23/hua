@@ -100,6 +100,10 @@ export function inspectHistory(slots: readonly Slot[], docs: Pick<Documents, 'li
 
   for (const slot of slots) {
     const saved = slot.history.at(-1)
+    if (slot.definition.context.some(ref => ref.kind === 'source')) {
+      const version = versions.get(source.documentId)
+      if (!version || !read({ documentId: source.documentId, version })) blocked.add(slot)
+    }
     if (!saved) continue
     const diffs = trace(saved)
     if (!diffs.length) valid.add(slot)

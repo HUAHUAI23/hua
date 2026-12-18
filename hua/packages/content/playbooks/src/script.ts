@@ -118,8 +118,10 @@ export class ScriptState {
       if (state === 'running' || state === 'unknown') actions.push('reconcile')
       if (state === 'awaiting_checkpoint') {
         // 重写时，待审候选和上次采纳稿可能使用不同版本的原文。
-        differences = this.quoteChanges(slot, quote, versions)
-        if (!waiting.length && !differences.length) actions.push('adopt')
+        if (!blocked.has(slot)) {
+          differences = this.quoteChanges(slot, quote, versions)
+          if (!waiting.length && !differences.length) actions.push('adopt')
+        }
         actions.push('reject')
       }
     } else if (!this.active && !waiting.length && !blocked.has(slot)) {
