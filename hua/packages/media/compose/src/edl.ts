@@ -90,7 +90,7 @@ export const EditListSchema = z.strictObject({
     }
   }
 
-  const durationMs = timelineDurationMs(clips)
+  const durationMs = placed.at(-1)?.endMs ?? 0
   let previousEnd = 0
   for (const [index, item] of captions.entries()) {
     if (item.startMs < previousEnd || item.endMs > durationMs) {

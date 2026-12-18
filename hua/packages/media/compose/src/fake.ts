@@ -3,14 +3,13 @@ import { isDeepStrictEqual } from 'node:util'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
 import { ComposeError, ComposeTaskIdSchema, type Compose, type ComposeTaskId, type ComposeView } from './contract.ts'
-import { EditListSchema, timelineDurationMs, type EditList } from './edl.ts'
+import { preflightCompose, type ComposeMediaInfo, type ComposePreflightOptions } from './preflight.ts'
+import type { EditList } from './edl.ts'
 
 /** 每次预检从当前项目读取素材和资源夹具。 */
-export interface FakeComposeOptions {
+export interface FakeComposeOptions extends Omit<ComposePreflightOptions, 'media'> {
   /** 仅返回项目内可读、已就绪的原件。 */
-  readonly media: (projectId: ProjectId, mediaId: MediaObjectId) => { kind: 'video' | 'audio'; durationMs: number } | undefined
-  /** 返回所需字节数，能力或空间不足时抛出 ComposeError。 */
-  readonly estimateBytes: (projectId: ProjectId, edl: EditList, durationMs: number) => number
+  readonly media: (projectId: ProjectId, mediaId: MediaObjectId) => ComposeMediaInfo | undefined
 }
 
 /** 模拟执行器释放资源时提交的结果。 */
@@ -45,25 +44,6 @@ interface Task {
   view: ComposeView
 }
 
-function preflight(options: FakeComposeOptions, projectId: ProjectId, edl: EditList) {
-  const parsed = EditListSchema.safeParse(edl)
-  if (!parsed.success) {
-    const index = parsed.error.issues[0]?.path[1]
-    throw new ComposeError('HUA_COMPOSE_INVALID_EDL', {
-      stage: 'check', ...(typeof index === 'number' ? { itemIndex: index } : {}), cause: parsed.error,
-    })
-  }
-  for (const [kind, items] of [['video', edl.clips], ['audio', edl.tracks]] as const) {
-    for (const [itemIndex, item] of items.entries()) {
-      const media = options.media(projectId, item.mediaId)
-      if (media?.kind !== kind) throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE', { stage: 'check', itemIndex })
-      if (item.outMs > media.durationMs) throw new ComposeError('HUA_COMPOSE_INVALID_EDL', { stage: 'check', itemIndex })
-    }
-  }
-  const durationMs = timelineDurationMs(edl.clips)
-  return { durationMs, requiredBytes: options.estimateBytes(projectId, edl, durationMs) }
-}
-
 function finish(task: Task, outcome: FakeComposeOutcome): void {
   const { view } = task
   let progress = view.progress
@@ -78,6 +58,7 @@ function finish(task: Task, outcome: FakeComposeOutcome): void {
  */
 export function createFakeCompose(options: FakeComposeOptions): FakeCompose {
   const tasks = new Map<ComposeTaskId, Task>()
+  const pending = new Map<string, { readonly edl: EditList; readonly initiator: TaskInitiator; readonly promise: Promise<ComposeView> }>()
 
   function projectTasks(projectId: ProjectId): Task[] {
     return Array.from(tasks.values()).filter(task => task.projectId === projectId)
@@ -91,27 +72,37 @@ export function createFakeCompose(options: FakeComposeOptions): FakeCompose {
 
   return {
     validate(projectId, edl) {
-      return Promise.resolve().then(() => preflight(options, projectId, edl))
+      return preflightCompose(options, projectId, edl).then(({ durationMs, requiredBytes }) => ({ durationMs, requiredBytes }))
     },
     create(projectId, edl, initiator, key) {
       const request = structuredClone({ edl, initiator })
-      return Promise.resolve().then(() => {
-        const prior = projectTasks(projectId).find(task => task.key === key)
-        if (prior) {
-          if (!isDeepStrictEqual(prior.edl, request.edl) || !isDeepStrictEqual(prior.initiator, request.initiator)) {
-            throw new ComposeError('HUA_COMPOSE_KEY_CONFLICT')
-          }
-          return structuredClone(prior.view)
+      const pendingKey = `${projectId}:${key}`
+      const prior = projectTasks(projectId).find(task => task.key === key)
+      if (prior) {
+        if (!isDeepStrictEqual(prior.edl, request.edl) || !isDeepStrictEqual(prior.initiator, request.initiator)) {
+          return Promise.reject(new ComposeError('HUA_COMPOSE_KEY_CONFLICT'))
         }
-        const { durationMs } = preflight(options, projectId, request.edl)
+        return Promise.resolve(structuredClone(prior.view))
+      }
+      const inFlight = pending.get(pendingKey)
+      if (inFlight) {
+        if (!isDeepStrictEqual(inFlight.edl, request.edl) || !isDeepStrictEqual(inFlight.initiator, request.initiator)) {
+          return Promise.reject(new ComposeError('HUA_COMPOSE_KEY_CONFLICT'))
+        }
+        return inFlight.promise.then(view => structuredClone(view))
+      }
+      const promise = Promise.resolve().then(async () => {
+        const { durationMs } = await preflightCompose(options, projectId, request.edl)
         const taskId = ComposeTaskIdSchema.parse(uuidv7())
         const view: ComposeView = {
           taskId, status: 'queued', statusVersion: 1, durationMs,
           progress: { stage: 'check', completed: 0, total: 1 },
         }
         tasks.set(taskId, { projectId, key, ...request, view, cancelRequested: false })
-        return structuredClone(view)
-      })
+        return view
+      }).finally(() => { pending.delete(pendingKey) })
+      pending.set(pendingKey, { edl: request.edl, initiator: request.initiator, promise })
+      return promise.then(view => structuredClone(view))
     },
     get(projectId, taskId) {
       return structuredClone(lookup(projectId, taskId).view)

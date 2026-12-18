@@ -1,5 +1,5 @@
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import { ComposeError, ComposeTaskIdSchema, EditListSchema, HUA_COMPOSE_ERROR_CODES, placeClips, timelineDurationMs, type EditList } from '@hua/compose'
+import { ComposeError, ComposeConfigSchema, ComposeTaskIdSchema, EditListSchema, HUA_COMPOSE_ERROR_CODES, estimateComposeBytes, placeClips, timelineDurationMs, type EditList } from '@hua/compose'
 import { newMediaObjectId, uuidv7 } from '@hua/ids'
 import { expect, it } from 'vitest'
 
@@ -88,4 +88,15 @@ it('仅接受小写 UUIDv7 任务 ID，服务错误保留机器码与诊断位�
     expect(error).toBeInstanceOf(HarnessError)
     expect(error).toMatchObject({ code, stage: 'mix', itemIndex: 0, message: code })
   }
+})
+
+it('按规范化片段、成片、导入副本和安全余量估算峰值空间', () => {
+  const config = ComposeConfigSchema.parse({ videoBitrate: 8000, audioBitrate: 2000, safetyMarginBytes: 10 })
+  expect(estimateComposeBytes({ ...edl, tracks: [], captions: [] }, 8000, config)).toEqual({
+    normalizedBytes: 11250,
+    outputBytes: 10000,
+    importCopyBytes: 10000,
+    safetyMarginBytes: 10,
+    requiredBytes: 31260,
+  })
 })
