@@ -508,13 +508,13 @@ describe('style chain replay & revision conflict protection', () => {
           read(scope) {
             rev2Reads += 1
             if (rev2Reads === 2) {
-              rev3Winner = env.styleProfiles.save(scope, {
+              rev3Winner = env.styleProfiles.save(scope, parseStyleProfileInput({
                 summary: '第 3 版抢先写入',
                 image: rev1.image,
                 video: rev1.video,
                 referenceNotes: rev1.referenceNotes,
                 sourceText: '第 3 版描述',
-              }, 2)
+              }), 2)
               return rev3Winner
             }
             return env.styleProfiles.read(scope)
@@ -549,13 +549,13 @@ describe('style chain replay & revision conflict protection', () => {
       candidate: {
         chain: 'style',
         unchanged: true,
-        profile: {
+        profile: parseStyleProfileInput({
           summary: '篡改后的摘要',
           image: rev3.image,
           video: rev3.video,
           referenceNotes: rev3.referenceNotes,
           sourceText: rev3.sourceText,
-        },
+        }),
       },
     })
     const forgedHost = env.makeHost({ context: () => forgedQuote.units[0].context })
