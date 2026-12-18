@@ -1,5 +1,5 @@
 /** Client plugin registering the Hua Story Assets board main panel and sidebar switcher. */
-import canvasRemote from '@hua/canvas-yjs/remote'
+import type {} from '@hua/canvas-yjs/remote'
 import storyAssetsRemote from '@hua/story-assets/remote'
 import assetActionsRemote from '@hua/ui-assets/remote'
 import type { Context } from '@deepseek-ai/cordis'
@@ -90,7 +90,7 @@ export const ASSETS_PANEL_ID = 'hua-assets' as MainPanelId
 const NS = 'huaAssets'
 
 /** Required Client services for main panel registration, i18n, and remote queries. */
-export const inject = ['slots', 'locale', 'remote', 'layout']
+export const inject = ['slots', 'locale', 'remote', 'layout', 'remote.canvas']
 
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) throw new Error(result.error.message)
@@ -98,22 +98,16 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount story-assets, canvas, and asset-actions remotes, then register the Story Assets main panel and sidebar entry.
+ * Mount story-assets and asset-actions remotes, then register the Story Assets main panel and sidebar entry.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeAssets = await ctx.remote.$mount(storyAssetsRemote)
   try {
-    const disposeCanvas = await ctx.remote.$mount(canvasRemote)
-    try {
-      const disposeActions = await ctx.remote.$mount(assetActionsRemote)
-      ctx.inject(['remote.storyAssets', 'remote.canvas'], registerAssets)
-      return async () => { await Promise.all([disposeAssets(), disposeCanvas(), disposeActions()]) }
-    } catch (error) {
-      await disposeCanvas()
-      throw error
-    }
+    const disposeActions = await ctx.remote.$mount(assetActionsRemote)
+    ctx.inject(['remote.storyAssets'], registerAssets)
+    return async () => { await Promise.all([disposeAssets(), disposeActions()]) }
   } catch (error) {
     await disposeAssets()
     throw error

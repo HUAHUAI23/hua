@@ -869,6 +869,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     }, MainHost)
 
     await runtime.mount(uiAssets)
+    expect(runtime.remote.$mount).toHaveBeenCalledTimes(2)
 
     ctx.layout.selectPanel(ASSETS_PANEL_ID)
     expect(selectedPanel).toBe(ASSETS_PANEL_ID)

@@ -300,7 +300,7 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
 })
 
 describe('@hua/ui-documents Cordis plugin registration', () => {
-  it('mounts remotes and registers the hua-documents main panel and sidebar entry', async () => {
+  it('mounts the documents remote and registers the hua-documents main panel and sidebar entry', async () => {
     const runtime = await SlotTestRuntime.create()
     onTestFinished(() => runtime.dispose())
     const { ctx } = runtime
@@ -357,6 +357,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     }, MainHost)
 
     await runtime.mount(uiDocuments)
+    expect(runtime.remote.$mount).toHaveBeenCalledTimes(1)
 
     ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
     expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
