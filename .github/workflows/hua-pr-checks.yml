@@ -113,6 +113,8 @@ jobs:
     env:
       PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       DSH_GATE_CONCURRENCY: 1
+      # Shared runners can take longer than the default poll budget to archive 34 Sessions.
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '10000'
     steps:
       - uses: actions/checkout@v4
         with:
