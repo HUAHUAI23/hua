@@ -45,7 +45,7 @@ async function setup(shotResources?: chains.ChainInputServices['shotResources'])
   })))
   const stream = vi.spyOn(ctx.llm, 'stream')
   const insertPlan = vi.fn<chains.ChainTargets['insertPlan']>()
-  const preview = vi.fn()
+  const preview = vi.fn<NonNullable<chains.ChainModelBinding['preview']>>()
   const canvasId = newCanvasId()
   const settings = { maxReferenceImages: 2, supportsFirstFrame: true, step: 2 }
   services.generation.spec.mockImplementation(key => ({
@@ -101,12 +101,15 @@ it('按请求顺序只生成选中镜头，保留手改并按文档顺序回放�
     '错误格式', draft('模型离船。\n--- keyframe ---\n多余首帧。'), draft('缓慢推进。\n--- keyframe ---\n模型木桥。'),
   ])
   const [opening, end] = items(result)
+  expect(opening?.nodes[0]?.prompt).toBe('手改木桥。')
+  expect(opening?.nodes[1]?.prompt).toContain('缓慢推进。')
+  expect(end?.nodes[0]?.prompt).toContain('手改离船。')
   expect(opening).toMatchObject({
-    identity: { shotId: a }, nodes: [{ prompt: '手改木桥。' }, { prompt: expect.stringContaining('缓慢推进。') }],
+    identity: { shotId: a },
     report: { durationSeconds: 6, adjustments: [{ code: 'duration_clamped', before: 7, after: 6 }] },
   })
   expect(end).toMatchObject({
-    identity: { shotId: c }, nodes: [{ prompt: expect.stringContaining('手改离船。') }],
+    identity: { shotId: c },
     edges: [{ kind: 'continuation', source: 'sh_aaaa-video' }], report: { mode: 'first_frame', durationSeconds: 8 },
   })
   expect(host.services.generation.spec).toHaveBeenCalledTimes(2)
