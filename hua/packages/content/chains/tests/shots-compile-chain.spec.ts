@@ -101,9 +101,13 @@ it('按请求顺序只生成选中镜头，保留手改并按文档顺序回放�
     '错误格式', draft('模型离船。\n--- keyframe ---\n多余首帧。'), draft('缓慢推进。\n--- keyframe ---\n模型木桥。'),
   ])
   const [opening, end] = items(result)
-  expect(opening?.nodes[0]?.prompt).toBe('手改木桥。')
-  expect(opening?.nodes[1]?.prompt).toContain('缓慢推进。')
-  expect(end?.nodes[0]?.prompt).toContain('手改离船。')
+  const promptOf = (node: NonNullable<typeof opening>['nodes'][number] | undefined): string => {
+    if (!node || node.nodeType === 'text') throw new Error('预期生成节点')
+    return node.prompt
+  }
+  expect(promptOf(opening?.nodes[0])).toBe('手改木桥。')
+  expect(promptOf(opening?.nodes[1])).toContain('缓慢推进。')
+  expect(promptOf(end?.nodes[0])).toContain('手改离船。')
   expect(opening).toMatchObject({
     identity: { shotId: a },
     report: { durationSeconds: 6, adjustments: [{ code: 'duration_clamped', before: 7, after: 6 }] },
