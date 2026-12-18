@@ -1,4 +1,5 @@
 import { CanvasError } from '@hua/canvas'
+import { PlanGraphSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { afterEach, describe, expect, it } from 'vitest'
 import { insertPlanContract } from '../../canvas/tests/insert-plan-contract.ts'
@@ -52,14 +53,14 @@ describe('CanvasService.insertPlan (Yjs Host)', () => {
     const firstProvider = new CanvasYjsProviderService(database.database, config)
     providers.push(firstProvider)
     const id = firstProvider.create({ title: 'Restore plan' }).id
-    const graph = {
+    const graph = PlanGraphSchema.parse({
       items: [{
         identity: { kind: 'shot', documentId: uuidv7(), shotId: 'shot-1' },
         inputFingerprint: 'f'.repeat(64),
         nodes: [{ key: 'text-1', nodeType: 'text', title: 'Shot', text: 'Description' }],
         edges: [], report: { adjustments: [], blockedRefs: [], issues: [] },
       }],
-    }
+    })
     const input = () => ({ scope: { kind: 'canvas' as const, id }, canvasId: id, expectedFingerprint: firstProvider.fingerprint(id), graph })
     const first = firstProvider.insertPlan(id, input(), { author: 'plan', planRunId: 'run-1' })
     const nodeId = first.items[0]?.nodes[0]?.nodeId
@@ -82,11 +83,11 @@ describe('CanvasService.insertPlan (Yjs Host)', () => {
     const id = provider.create({ title: 'Undo plan' }).id
     const input = {
       scope: { kind: 'canvas' as const, id }, canvasId: id, expectedFingerprint: provider.fingerprint(id),
-      graph: {
+      graph: PlanGraphSchema.parse({
         items: [{ identity: { kind: 'shot', documentId: uuidv7(), shotId: 'shot-undo' }, inputFingerprint: 'a'.repeat(64),
           nodes: [{ key: 'text-undo', nodeType: 'text', title: 'Shot', text: 'Description' }], edges: [],
           report: { adjustments: [], blockedRefs: [], issues: [] } }],
-      },
+      }),
     }
     const origin = { author: 'plan' as const, planRunId: 'run-undo' }
     provider.insertPlan(id, input, origin)
