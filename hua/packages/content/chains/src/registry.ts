@@ -27,7 +27,7 @@ export interface ChainExecution {
   readonly owner?: Agent
   readonly signal: AbortSignal
   /** 进度和截至当前已发生的累计用量，取消时保留。 */
-  readonly progress: (completed: number, usage: CostEstimate) => void
+  readonly progress: (completed: number, usage: CostEstimate, attempt?: number) => void
   readonly protocols: PromptProtocols
 }
 

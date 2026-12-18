@@ -43,7 +43,7 @@ it('两个线程同时登记只有一个可派发，另一个取回同一运行'
   expect(database.read(db => db.all('SELECT id FROM chain_runs'))).toEqual([{ id: first.run.id }])
   expect(() => database.transaction(db => db.run(`INSERT INTO chain_runs
     SELECT ?, created_at, updated_at, scope_kind, scope_id, chain_key, idempotency_key, request_hash,
-      session_id, job_id, input_json, state, seq, total, completed, usage_json, outcome_json, error_code
+      session_id, job_id, input_json, state, seq, total, completed, usage_json, outcome_json, error_code, stage, attempt
     FROM chain_runs`, [uuidv7()]))).toThrow(/UNIQUE/)
 })
 
@@ -78,7 +78,7 @@ it('恢复 job 和进度，拒绝替换 job 和读取损坏的请求', () => {
   store.attachJob(run.id, job)
   expect(() => store.attachJob(run.id, brandString<JobId>('other'))).toThrow('HUA_CHAIN_WRITE_CONFLICT')
   store.progress(run.id, 1, usage)
-  expect(store.get(run.id)).toMatchObject({ seq: 2, usage, run: { ...run, jobId: job, progress: { completed: 1, total: 1 } } })
+  expect(store.get(run.id)).toMatchObject({ seq: 2, usage, run: { ...run, jobId: job, seq: 2, stage: 'running', attempt: 1, progress: { completed: 1, total: 1 } } })
   database.transaction(db => db.run("UPDATE chain_runs SET input_json='{}'"))
   expect(() => store.get(run.id)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
 })
@@ -418,4 +418,24 @@ it('可插入计划保留节点映射、跳过原因和孤儿节点', () => {
   const receipt = { kind: 'plan', runId: id, result } as const
   store.commitApplication(intent.id, receipt)
   expect(store.outcome(id)).toMatchObject({ candidate, receipts: [receipt] })
+})
+
+it('补读最后一次修复进度，中断只提交一次且区分未派发与用量待核对', () => {
+  const { store } = setup()
+  const before = store.reserve(input, sessionId, 'CNY').run
+  const active = store.reserve({ ...input, request: { ...request, idempotencyKey: 'active' } }, sessionId, 'CNY').run
+  store.attachJob(active.id, brandString<JobId>('job'))
+  const repair = store.progress(active.id, 0, usage, 2)
+  expect(store.progress(active.id, 1, usage, 1)).toEqual(repair)
+  expect(store.get(active.id).run).toMatchObject({ seq: 2, stage: 'repair', attempt: 2 })
+  expect(new Set(store.unfinished())).toEqual(new Set([before.id, active.id]))
+  for (const id of store.unfinished()) {
+    expect(store.trySettle(id, 'interrupted').changed).toBe(true)
+    expect(store.trySettle(id, 'cancelled').changed).toBe(false)
+  }
+  expect(store.unfinished()).toEqual([])
+  expect(store.outcome(before.id)).toMatchObject({ status: 'interrupted', diagnostics: [] })
+  expect(store.outcome(active.id)).toMatchObject({
+    status: 'interrupted', errorCode: 'HUA_CHAIN_INTERRUPTED', usage, diagnostics: [{ code: 'HUA_CHAIN_OUTCOME_UNKNOWN' }],
+  })
 })

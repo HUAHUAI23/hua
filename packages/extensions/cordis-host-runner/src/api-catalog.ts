@@ -6524,6 +6524,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'view', description: 'committed snapshot including member states.' }],
   },
   {
+    name: 'hua/chains/progress',
+    mode: 'emit',
+    signature: '\'hua/chains/progress\'(event: ChainProgressEvent): void',
+    summary: '运行已登记或进度已提交。',
+    description: '运行已登记或进度已提交。',
+    parameters: [{ name: 'event', description: '已提交的进度。' }],
+  },
+  {
+    name: 'hua/chains/settled',
+    mode: 'emit',
+    signature: '\'hua/chains/settled\'(event: ChainSettledEvent): void',
+    summary: '运行已提交首个终态。',
+    description: '运行已提交首个终态。',
+    parameters: [{ name: 'event', description: '终态和查询标识。' }],
+  },
+  {
     name: 'hua/documents/updated',
     mode: 'emit',
     signature: '\'hua/documents/updated\'(version: import(\'./contract.ts\').DocumentVersion): void',

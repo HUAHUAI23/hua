@@ -19,7 +19,7 @@ type SessionId = Extract<TaskInitiator, { author: 'agent' }>['sessionId']
 /** 只有新建占位的调用方可以派发 job，派发前 jobId 为空。 */
 export interface StoredChainRun extends ChainInput {
   readonly sessionId: SessionId
-  readonly run: Omit<ChainRun, 'jobId'> & { readonly jobId: JobId | null }
+  readonly run: ChainRun
   readonly seq: number
   readonly usage: CostEstimate
 }
@@ -28,6 +28,7 @@ const rowSchema = z.object({
   id: runId, session_id: z.string().min(1).transform(value => brandString<SessionId>(value)),
   job_id: z.string().min(1).transform(value => brandString<JobId>(value)).nullable(),
   state: z.enum(['running', 'succeeded', 'failed', 'cancelled', 'interrupted', 'unknown']),
+  stage: z.enum(['queued', 'running', 'repair']), attempt: z.int().nonnegative(),
   seq: z.int().positive(), completed: z.int().nonnegative(), total: z.int().positive(), usage_json: z.string(),
 })
 
@@ -38,11 +39,11 @@ function snapshot(row: SqliteRow): StoredChainRun {
     || row.idempotency_key !== idempotencyKey || row.request_hash !== requestHash(input)) {
     throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
   }
-  const { id, session_id, job_id, state, seq, completed, total, usage_json } = rowSchema.parse(row)
+  const { id, session_id, job_id, state, seq, stage, attempt, completed, total, usage_json } = rowSchema.parse(row)
   return {
     ...input, sessionId: session_id, seq, usage: usageSchema.parse(JSON.parse(usage_json)),
     run: {
-      id, jobId: job_id, scope, chain, status: state, progress: { completed, total },
+      id, jobId: job_id, scope, chain, seq, stage, attempt, status: state, progress: { completed, total },
       application: chain === 'review' || chain === 'watch' ? 'none' : input.playbookRunId ? 'playbook' : 'direct',
     },
   }
@@ -60,6 +61,16 @@ function runRow(db: SqliteSession, id: ChainRunId) {
 
 function lookup(db: SqliteSession, id: ChainRunId) {
   return snapshot(runRow(db, id))
+}
+
+function stopped({ run, usage }: StoredChainRun, status: 'cancelled' | 'interrupted'): ChainCompletion {
+  if (status === 'cancelled') return { status, usage, diagnostics: [] }
+  return {
+    status, usage, errorCode: 'HUA_CHAIN_INTERRUPTED',
+    diagnostics: run.jobId === null ? [] : [{
+      code: 'HUA_CHAIN_OUTCOME_UNKNOWN', message: '仅保留已记录的用量，请核对远端账单后再决定是否重新运行。',
+    }],
+  }
 }
 
 /** 在已登记 chains 迁移的本机库中持久化运行。 */
@@ -114,20 +125,36 @@ export class ChainStore {
   }
 
   /** 已结算的运行忽略迟到进度。 */
-  progress(id: ChainRunId, completed: number, usage: CostEstimate): StoredChainRun {
+  progress(id: ChainRunId, completed: number, usage: CostEstimate, attempt = 1): StoredChainRun {
     return storage(() => this.database.transaction(db => {
-      db.run(`UPDATE chain_runs SET completed=?, usage_json=?, seq=seq+1, updated_at=?
-        WHERE id=? AND state='running' AND completed<=?`, [completed, JSON.stringify(usage), Date.now(), id, completed])
+      db.run(`UPDATE chain_runs SET completed=?, usage_json=?, stage=?, attempt=?, seq=seq+1, updated_at=?
+        WHERE id=? AND state='running' AND completed<=? AND attempt<=?`, [
+        completed, JSON.stringify(usage), attempt > 1 ? 'repair' : 'running', attempt, Date.now(), id, completed, attempt,
+      ])
       return lookup(db, id)
     }))
   }
 
   /** 整图和终态原子提交。编译成功时须提供实际编译器版本。 */
   settle(id: ChainRunId, completion: ChainCompletion, compilerVersion?: string): StoredChainRun {
+    return this.trySettle(id, completion, compilerVersion).entry
+  }
+
+  /** 只有赢得终态写入的调用方可以发送通知。取消和中断在写事务内取最后一次累计用量。 */
+  trySettle(id: ChainRunId, result: ChainCompletion | 'cancelled' | 'interrupted', compilerVersion?: string) {
     return storage(() => this.database.transaction(db => {
-      settleRun(db, lookup(db, id), completion, compilerVersion)
-      return lookup(db, id)
+      const entry = lookup(db, id)
+      if (entry.run.status !== 'running') return { changed: false, entry }
+      const completion = typeof result === 'string' ? stopped(entry, result) : result
+      settleRun(db, entry, completion, compilerVersion)
+      return { changed: true, entry: lookup(db, id) }
     }))
+  }
+
+  /** 在 Host 接受新请求前对账，已提交的终态不参与恢复。 */
+  unfinished(): readonly ChainRunId[] {
+    return storage(() => this.database.read(db =>
+      db.all("SELECT id FROM chain_runs WHERE state='running'").map(row => runId.parse(row.id))))
   }
 
   /** 运行中无终态，成功编译时按镜头顺序返回完整图和报告。 */

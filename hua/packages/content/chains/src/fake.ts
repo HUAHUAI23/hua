@@ -45,7 +45,7 @@ function settle(entry: Entry, completion: ChainCompletion): void {
   const { id, progress } = entry.run
   const completed = completion.status === 'succeeded' ? progress.total : progress.completed
   entry.outcome = { ...structuredClone(completion), runId: id, receipts: [] }
-  entry.run = { ...entry.run, status: completion.status, progress: { ...progress, completed } }
+  entry.run = { ...entry.run, seq: entry.run.seq + 1, status: completion.status, progress: { ...progress, completed } }
 }
 
 async function dispatch(entry: Entry, module: ReturnType<ChainRegistry['resolve']>, owner?: Agent): Promise<void> {
@@ -53,10 +53,13 @@ async function dispatch(entry: Entry, module: ReturnType<ChainRegistry['resolve'
     const completion = await module.execute(structuredClone(entry.request), {
       runId: entry.run.id, signal: entry.controller.signal, protocols: module.protocols,
       ...(owner ? { owner } : {}),
-      progress(completed, usage) {
-        if (entry.outcome) return
+      progress(completed, usage, attempt = entry.run.attempt) {
+        if (entry.outcome || completed < entry.run.progress.completed || attempt < entry.run.attempt) return
         entry.usage = structuredClone(usage)
-        entry.run = { ...entry.run, progress: { ...entry.run.progress, completed } }
+        entry.run = {
+          ...entry.run, seq: entry.run.seq + 1, stage: attempt > 1 ? 'repair' : 'running', attempt,
+          progress: { ...entry.run.progress, completed },
+        }
       },
     })
     if (completion.status === 'succeeded' && completion.candidate.chain !== entry.request.chain) {
@@ -143,7 +146,7 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
     const run: ChainRun = {
       id, jobId: brandString<JobId>(`chain-${id}`), chain, scope,
       application: chain === 'review' || chain === 'watch' ? 'none' : playbookRunId === undefined ? 'direct' : 'playbook',
-      status: 'running', progress: { completed: 0, total },
+      status: 'running', seq: 2, stage: 'running', attempt: 1, progress: { completed: 0, total },
     }
     const entry: Entry = {
       request, playbookRunId, run, controller: new AbortController(), pending: new Set(),
@@ -168,6 +171,7 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
       const receipt = writeCandidate(options.targets, id, entry.request, entry.outcome.candidate, selection, origin)
       // 目标提交后的同步通知可能已采纳另一项，须追加到最新回执列表。
       entry.outcome = { ...entry.outcome, receipts: [...entry.outcome.receipts, structuredClone(receipt)] }
+      entry.run = { ...entry.run, seq: entry.run.seq + 1 }
       return receipt
     } finally {
       entry.pending.delete(key)

@@ -193,8 +193,8 @@ it('各链只装配声明的资料，审阅取成功候选，看片按授权区�
   expect(JSON.stringify(watch.request.messages)).not.toContain(segment.mediaId)
   const runId = newChainRunId()
   chains.get.mockReturnValue({
-    id: runId, jobId: brandString<ChainRun['jobId']>('job'), scope, chain: 'watch',
-    status: 'succeeded', application: 'none', progress: { completed: 1, total: 1 },
+    id: runId, jobId: brandString<NonNullable<ChainRun['jobId']>>('job'), scope, chain: 'watch',
+    status: 'succeeded', seq: 3, stage: 'running', attempt: 1, application: 'none', progress: { completed: 1, total: 1 },
   })
   const review = (kind: 'watch' | 'plan') => prepare({
     ...base, chain: 'review', intent: { storyboard, shotIds, subject: { kind, runId } },

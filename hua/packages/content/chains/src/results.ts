@@ -92,7 +92,12 @@ export type ChainOutcome = ChainCompletion & {
 /** 单链 job 的只读快照，进度按镜头、媒体区间或单次写作计数。 */
 export interface ChainRun {
   readonly id: ChainRunId
-  readonly jobId: JobId
+  /** 登记后尚未取得 job 或派发中断时为空。 */
+  readonly jobId: JobId | null
+  /** 最后提交的通知序号和执行阶段，终态仍保留最后一次尝试。 */
+  readonly seq: number
+  readonly stage: 'queued' | 'running' | 'repair'
+  readonly attempt: number
   readonly scope: ChainScope
   readonly chain: ChainKey
   readonly application: 'direct' | 'playbook' | 'none'
