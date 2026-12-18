@@ -508,12 +508,13 @@ process.send({ type: 'starting', runId: randomUUID() })
     const diagnostic = "Error: startup failed\\n    at boot (lib/index.js:3:9) {\\n  code: 'ENOENT',\\n  path: '/profile/cordis.yml'\\n}"
     const failures: Error[] = []
     const host = hostProcess(projectWithHost(
-      `process.send({ type: 'fatal', message: 'startup failed', diagnostic: ${JSON.stringify(diagnostic)} }); process.disconnect()`,
+      `process.send({ type: 'fatal', message: 'startup failed', diagnostic: ${JSON.stringify(diagnostic)}, failureKind: 'hua-profile' }); process.disconnect()`,
     ), undefined, (error) => { failures.push(error) })
     await expect(host.start()).rejects.toThrow('startup failed')
     const [failure] = failures
     expect(failure).toBeInstanceOf(DesktopHostFatalError)
     expect((failure as DesktopHostFatalError).diagnostic).toBe(diagnostic)
+    expect((failure as DesktopHostFatalError).failureKind).toBe('hua-profile')
     expect(Object.keys(failure!)).not.toContain('diagnostic')
   })
 })

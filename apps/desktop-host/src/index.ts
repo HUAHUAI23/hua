@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
-import { assertHuaProfileReady } from './hua-profile.ts'
+import { assertHuaProfileReady, HuaProfileStartupError } from './hua-profile.ts'
 import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -189,7 +189,9 @@ if (import.meta.main) {
     // stderr bytes and this IPC message race, and the shell reports the first
     // failure it sees.
     const diagnostic = formatFatalDiagnostic(error)
-    if (process.connected) process.send?.({ type: 'fatal', message, diagnostic }, (error) => { if (error !== null) console.error(error) })
+    if (process.connected) process.send?.({ type: 'fatal', message, diagnostic,
+      ...(error instanceof HuaProfileStartupError ? { failureKind: error.failureKind } : {}),
+    }, (error) => { if (error !== null) console.error(error) })
     console.error(error)
     process.exitCode = 1
     if (process.connected) process.disconnect()

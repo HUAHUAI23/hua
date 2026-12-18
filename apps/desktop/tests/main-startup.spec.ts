@@ -101,6 +101,7 @@ const harness = await vi.hoisted(async () => {
       id: 42,
       setWindowOpenHandler: vi.fn(),
       insertCSS: vi.fn(async () => 'blur'),
+      executeJavaScript: vi.fn(async () => undefined),
       removeInsertedCSS: vi.fn(async () => {}),
       openDevTools: vi.fn(),
       getURL: () => this.urls.at(-1) ?? '',
@@ -3009,6 +3010,25 @@ describe('desktop main startup', () => {
       limits: { bytes: 65536, recordBytes: 4096, records: 100, outputBytes: 65536 }, journal: null,
     }, { timeoutMs: 500, cancellationGraceMs: 100 }, expect.any(AbortSignal))
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('profile has no cordis.yml')
+  })
+
+  it('shows the dedicated startup page for an unavailable Hua profile bundle', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const failure = new DesktopHostFatalError('Hua could not load @hua/hua-base', undefined, 'hua-profile')
+    host.options.onFailure!(failure)
+    host.ready.reject(failure)
+    await host.stopping.promise
+    host.exited.resolve()
+    const window = harness.windows[0]!
+    await vi.waitFor(() => { expect(window.webContents.executeJavaScript).toHaveBeenCalledOnce() })
+    expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain('data-hua-startup-failure')
+    expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain('Hua could not load @hua/hua-base')
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    await vi.waitFor(() => { expect(writeCrashReport).toHaveBeenCalledOnce() })
   })
 
   it('attaches the primary window\'s error-level console output to a running-phase Host crash report', async () => {

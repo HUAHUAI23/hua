@@ -42,6 +42,7 @@ interface FatalEvent {
   readonly message: string
   /** The Host's complete inspected error: stack, enumerable properties, cause chain. */
   readonly diagnostic?: string
+  readonly failureKind?: 'hua-profile'
 }
 
 interface PlatformSessionEvent {
@@ -128,6 +129,7 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     }
     case 'fatal':
       return typeof candidate.message === 'string' && (candidate.diagnostic === undefined || typeof candidate.diagnostic === 'string')
+        && (candidate.failureKind === undefined || candidate.failureKind === 'hua-profile')
     case 'update-tasks':
       return Number.isSafeInteger(candidate.requestId) && typeof candidate.active === 'boolean'
         && (candidate.error === undefined || typeof candidate.error === 'string')
@@ -178,14 +180,17 @@ export class DesktopHostUncleanExitError extends Error {}
  */
 export class DesktopHostFatalError extends Error {
   readonly #diagnostic: string | undefined
+  readonly failureKind: FatalEvent['failureKind']
 
   /**
    * @param message - The Host's failure message.
    * @param diagnostic - The Host's inspected error, when the Host supplied one.
+   * @param failureKind - Stable classification for a failure with a dedicated startup page.
    */
-  constructor(message: string, diagnostic: string | undefined) {
+  constructor(message: string, diagnostic: string | undefined, failureKind?: FatalEvent['failureKind']) {
     super(message)
     this.#diagnostic = diagnostic
+    this.failureKind = failureKind
   }
 
   /** The Host's inspected error; a getter so `util.inspect` of this error does not repeat it as an escaped property. */
@@ -321,7 +326,7 @@ export class DesktopHostProcess {
         if (this.stopping) this.shutdownCompleted = true
         else this.fail(new Error('dsh desktop host acknowledged an unrequested shutdown'))
       }
-      else if (message.type === 'fatal') this.fail(new DesktopHostFatalError(message.message, message.diagnostic))
+      else if (message.type === 'fatal') this.fail(new DesktopHostFatalError(message.message, message.diagnostic, message.failureKind))
       else {
         const request = this.controlRequests.get(message.requestId)
         if (message.error === undefined) request?.resolve(message)
