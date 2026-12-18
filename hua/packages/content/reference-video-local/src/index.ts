@@ -21,3 +21,6 @@ export function apply(ctx: Context): void {
 
 export type { VisionRoute, VisionBatch } from './vision-plan.ts'
 export { createReferenceVision, readVisionRequests, type VisionHost, type VisionRecord } from './vision.ts'
+export {
+  mergeVisionBatches, VisionCutSchema, type VisionBatchReply, type VisionGap, type VisionMerge,
+} from './vision-merge.ts'
