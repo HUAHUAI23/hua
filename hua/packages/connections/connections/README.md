@@ -55,7 +55,7 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 
 ## 设置 Remote API
 
-设置页通过 `connections.removeConnection(id)` 删除连接及保存的密钥，`remove` 为客户端命名空间服务保留的方法名。
+设置 Remote 随 `credentials` 服务挂载和释放。设置页通过 `connections.removeConnection(id)` 删除连接及保存的密钥，`remove` 为客户端命名空间服务保留的方法名。
 
 `connections` Typert namespace 暴露模型目录查询、掩码连接列表、增删改、连通性测试和各能力的 BYOK/cloud 来源选择。BYOK 密钥只由 Host controller 接收并写入 `ctx.credentials`。响应使用 provider 生成的掩码预览，不返回密钥值或 `secretRef`。连接配置与来源选择保存在本地 SQLite，密钥值单独保存在钥匙串。
 

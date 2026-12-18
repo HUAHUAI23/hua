@@ -655,5 +655,5 @@ export function apply(ctx: Context, config?: Config): void {
       sourceSelection.clear()
     }
   }, 'hua-connections.lifecycle')
-  new ConnectionsRemoteController(ctx)
+  ctx.inject(['credentials'], child => { new ConnectionsRemoteController(child) })
 }

@@ -180,11 +180,13 @@ it('keeps the saved key for same-origin edits and requires a new key for a diffe
   ctx.provide('huaDb', database.database)
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const unset = vi.fn(async (_ref: string) => {})
+  await ctx.plugin(connections)
+  expect(ctx.get('connectionsRemote')).toBeUndefined()
   ctx.provide('credentials', {
     set, unset,
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain' })),
   } as never)
-  await ctx.plugin(connections)
+  await expect.poll(() => ctx.get('connectionsRemote')).toBeInstanceOf(ConnectionsRemoteController)
   const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
   ctx.connections.upsert(existing)
   const controller: unknown = ctx.get('connectionsRemote')
