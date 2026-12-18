@@ -50,3 +50,24 @@ export function saveAdoption(db: SqliteSession, work: ScriptState, runId: RunId,
   if (update.changes !== 1) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
   return cp
 }
+
+/**
+ * @param db - 当前作品的读取事务。
+ * @param work - 从同一事务恢复的作品历史。
+ * @param runId - 待确认的工作台运行。
+ * @param receipt - CHN 返回的文档回执。
+ * @returns 已由同一回执采纳的检查点，或 null 表示运行仍需提交。
+ */
+export function adoptedCheckpoint(db: SqliteSession, work: ScriptState, runId: RunId, receipt: DocumentReceipt) {
+  const row = db.get(`SELECT state, chain_run_id, checkpoint_id FROM script_runs WHERE script_id=? AND id=?`, [work.id, runId])
+  if (row?.state !== 'adopted') return null
+  if (row.chain_run_id !== receipt.runId || typeof row.checkpoint_id !== 'string') {
+    throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
+  }
+  const checkpoint = work.slots.flatMap(slot => slot.history).find(item => item.id === row.checkpoint_id)
+  if (!checkpoint) throw new PlaybookError('HUA_PLY_STORAGE_FAILED', { runId })
+  if (checkpoint.documentId !== receipt.documentId || checkpoint.version !== receipt.version) {
+    throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
+  }
+  return checkpoint
+}
