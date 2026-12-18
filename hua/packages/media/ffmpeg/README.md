@@ -11,7 +11,7 @@ Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按
 
 启动时先检查文件和摘要，再执行版本检查。校验失败会记录 `HUA_FFMPEG_UNAVAILABLE`，所有服务方法均报此错。服务不会搜索系统 PATH，其他 Host 功能仍可启动。
 
-`run(args, { signal, timeoutMs, niceness })` 接受可信 Host 构造的参数数组，返回完整 UTF-8 标准输出。文件使用绝对路径，二进制输出写到调用方管理的临时文件。线程参数由服务管理。默认编解码与滤镜线程数 `threads` 为 2，优先级降低值 `niceness` 为 5（0–19）。`probe(path, signal)` 仅允许 file 协议，返回由媒体库校验的 JSON。
+`run(args, { signal, timeoutMs, niceness })` 接受可信 Host 构造的参数数组，返回完整 UTF-8 标准输出。文件使用绝对路径，二进制输出写到调用方管理的临时文件。线程参数由服务管理。默认编解码与滤镜线程数 `threads` 为 2，优先级降低值 `niceness` 为 5（0–19）。`probe(path, signal)` 仅允许 file 协议，返回由媒体库校验的 JSON。默认探测包含像素格式 `pix_fmt`、采样率 `sample_rate` 和声道数 `channels`，供规范化片段发布和缓存校验使用。
 
 `probe(path, signal, 'V:0')` 仅查询容器起点和首个非封面视频流的起点、时长及 DURATION 标签，供尾帧解码定位。
 

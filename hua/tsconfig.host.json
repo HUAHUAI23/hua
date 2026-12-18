@@ -45,9 +45,11 @@
       "path": "packages/canvas/canvas-yjs"
     },
     { "path": "packages/canvas/flows" },
+    { "path": "packages/content/chains" },
     { "path": "packages/content/compiler" },
     { "path": "packages/content/documents" },
     { "path": "packages/content/prompt-packs" },
+    { "path": "packages/content/reference-video" },
     { "path": "packages/content/story-assets" },
     { "path": "packages/content/style-profiles" },
     {

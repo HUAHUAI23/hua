@@ -5,7 +5,9 @@
   "scripts": {
     "test": "playwright test",
     "test:fixtures": "tsx --tsconfig ../../tsconfig.json --test fixtures/fixtures.test.ts",
-    "test:compose-fixtures": "tsx --tsconfig ../../tsconfig.json --test compose-fixtures/compose-fixtures.test.ts"
+    "test:compose-fixtures": "tsx --tsconfig ../../tsconfig.json --test compose-fixtures/compose-fixtures.test.ts",
+    "test:m3": "tsx --tsconfig ../../tsconfig.json --test m3/m3.test.ts",
+    "test:reference-fixtures": "tsx --tsconfig ../../tsconfig.json --test reference-fixtures/reference-fixtures.test.ts"
   },
   "devDependencies": {
     "playwright": "^1.49.0"

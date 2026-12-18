@@ -1,0 +1,44 @@
+{
+  "name": "@hua/chains",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-agent": "workspace:~",
+    "@deepseek-ai/dsh-brand": "workspace:~",
+    "@deepseek-ai/dsh-error": "workspace:~",
+    "@deepseek-ai/dsh-jobs": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
+    "@deepseek-ai/dsh-util-values": "workspace:~",
+    "@hua/contracts": "workspace:~",
+    "@hua/documents": "workspace:~",
+    "@hua/generation": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "@hua/prompt-packs": "workspace:~",
+    "@hua/story-assets": "workspace:~",
+    "@hua/style-profiles": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:~",
+    "@hua/db": "workspace:~"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "src"
+  ]
+}

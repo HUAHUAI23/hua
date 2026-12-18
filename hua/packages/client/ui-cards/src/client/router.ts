@@ -4,6 +4,7 @@ import {
   type GenTaskStatus,
 } from '@hua/contracts'
 import type { BasisRef, DocumentId, DocumentKind } from '@hua/documents'
+import type { FlowRunId, FlowRunStatus } from '@hua/flows'
 import { isUuidV7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { AssetType } from '@hua/story-assets/types'
 import {
@@ -11,15 +12,13 @@ import {
 } from '@hua/tool-canvas/types'
 import type { CardTaskSource } from '../types.ts'
 
-/** Approved cost estimate recorded in a generate_image presentation payload. */
+/** Approved cost estimate recorded in a generation or flow presentation payload. */
 export interface GenerateImageEstimate {
   readonly amount: number
   readonly currency: string
 }
 
-/** Versioned display projection for a generate_image tool result. */
-export interface GenerateImagePresentation {
-  readonly schema: 'hua.generate-image.v1'
+interface GenerationTaskPresentationBase {
   readonly version: 1
   readonly taskId: GenTaskId
   readonly jobId: string
@@ -34,30 +33,47 @@ export interface GenerateImagePresentation {
   readonly errorCode?: string
 }
 
-/**
- * Read a versioned generate_image result from direct metadata or a tool event envelope.
- * @param value - raw tool result metadata recorded in the Session.
- * @returns Parsed v1 presentation payload, or null when missing or invalid.
- */
-export function readGenerateImagePresentation(value: unknown): GenerateImagePresentation | null {
+/** Versioned display projection for a generate_image tool result. */
+export interface GenerateImagePresentation extends GenerationTaskPresentationBase {
+  readonly schema: 'hua.generate-image.v1'
+}
+
+/** Versioned display projection for a generate_video tool result. */
+export interface GenerateVideoPresentation extends GenerationTaskPresentationBase {
+  readonly schema: 'hua.generate-video.v1'
+}
+
+/** Versioned display projection for a flow_run tool result. */
+export interface FlowRunPresentation {
+  readonly schema: 'hua.flow.run.v1'
+  readonly version: 1
+  readonly runId: FlowRunId
+  readonly jobId: string
+  readonly canvasId: CanvasId
+  readonly nodeId?: NodeId
+  readonly groupId?: NodeId
+  readonly status: FlowRunStatus
+  readonly nodeCount: number
+  readonly estimate: GenerateImageEstimate
+  readonly updatedAt?: number
+}
+
+function readGenerationTaskPresentation<S extends 'hua.generate-image.v1' | 'hua.generate-video.v1'>(
+  schema: S,
+  value: unknown,
+): (GenerationTaskPresentationBase & { readonly schema: S }) | null {
   if (!isRecord(value)) return null
   const raw = 'presentationMeta' in value ? value.presentationMeta : value
-  if (!isRecord(raw) || raw.schema !== 'hua.generate-image.v1' || raw.version !== 1) return null
+  if (!isRecord(raw) || raw.schema !== schema || raw.version !== 1) return null
   const taskId = GenTaskIdSchema.safeParse(raw.taskId)
   const canvasId = CanvasIdSchema.safeParse(raw.canvasId)
   const nodeId = NodeIdSchema.safeParse(raw.nodeId)
   const status = GenTaskStatusSchema.safeParse(raw.status)
   if (!taskId.success || !canvasId.success || !nodeId.success || !status.success) return null
-  if (typeof raw.jobId !== 'string' || raw.jobId.trim().length === 0) return null
-  if (typeof raw.modelName !== 'string' || raw.modelName.trim().length === 0) return null
-  if (!isRecord(raw.estimate)
-    || typeof raw.estimate.amount !== 'number'
-    || !Number.isFinite(raw.estimate.amount)
-    || raw.estimate.amount < 0
-    || typeof raw.estimate.currency !== 'string'
-    || raw.estimate.currency.trim().length === 0) {
-    return null
-  }
+  if (!isNonEmptyString(raw.jobId)) return null
+  if (!isNonEmptyString(raw.modelName)) return null
+  const estimate = readEstimate(raw.estimate)
+  if (!estimate) return null
   if (!Array.isArray(raw.mediaIds)) return null
   const mediaIds: MediaObjectId[] = []
   for (const entry of raw.mediaIds) {
@@ -67,11 +83,11 @@ export function readGenerateImagePresentation(value: unknown): GenerateImagePres
   }
   if (raw.statusVersion !== undefined && !isNonnegativeInteger(raw.statusVersion)) return null
   if (raw.source !== undefined && raw.source !== 'byok' && raw.source !== 'cloud') return null
-  if (raw.errorCode !== undefined && (typeof raw.errorCode !== 'string' || raw.errorCode.trim().length === 0)) {
+  if (raw.errorCode !== undefined && !isNonEmptyString(raw.errorCode)) {
     return null
   }
   return {
-    schema: 'hua.generate-image.v1',
+    schema,
     version: 1,
     taskId: taskId.data,
     jobId: raw.jobId,
@@ -79,11 +95,77 @@ export function readGenerateImagePresentation(value: unknown): GenerateImagePres
     nodeId: nodeId.data,
     status: status.data,
     modelName: raw.modelName,
-    estimate: { amount: raw.estimate.amount, currency: raw.estimate.currency },
+    estimate,
     mediaIds,
     ...(raw.statusVersion === undefined ? {} : { statusVersion: raw.statusVersion }),
     ...(raw.source === undefined ? {} : { source: raw.source }),
     ...(raw.errorCode === undefined ? {} : { errorCode: raw.errorCode }),
+  }
+}
+
+/**
+ * Read a versioned generate_image result from direct metadata or a tool event envelope.
+ * @param value - raw tool result metadata recorded in the Session.
+ * @returns Parsed v1 presentation payload, or null when missing or invalid.
+ */
+export function readGenerateImagePresentation(value: unknown): GenerateImagePresentation | null {
+  return readGenerationTaskPresentation('hua.generate-image.v1', value)
+}
+
+/**
+ * Read a versioned generate_video result from direct metadata or a tool event envelope.
+ * @param value - raw tool result metadata recorded in the Session.
+ * @returns Parsed v1 presentation payload, or null when missing or invalid.
+ */
+export function readGenerateVideoPresentation(value: unknown): GenerateVideoPresentation | null {
+  return readGenerationTaskPresentation('hua.generate-video.v1', value)
+}
+
+/**
+ * Read a versioned flow_run result from direct metadata or a tool event envelope.
+ * @param value - raw tool result metadata recorded in the Session.
+ * @returns Parsed v1 presentation payload, or null when missing or invalid.
+ */
+export function readFlowRunPresentation(value: unknown): FlowRunPresentation | null {
+  if (!isRecord(value)) return null
+  const raw = 'presentationMeta' in value ? value.presentationMeta : value
+  if (!isRecord(raw) || raw.schema !== 'hua.flow.run.v1' || raw.version !== 1) return null
+  if (typeof raw.runId !== 'string' || !isUuidV7(raw.runId)) return null
+  if (!isNonEmptyString(raw.jobId)) return null
+  const canvasId = CanvasIdSchema.safeParse(raw.canvasId)
+  if (!canvasId.success) return null
+  if (!isFlowRunStatus(raw.status)) return null
+  if (!isPositiveInteger(raw.nodeCount)) return null
+  const estimate = readEstimate(raw.estimate)
+  if (!estimate) return null
+  const hasNodeId = raw.nodeId !== undefined
+  const hasGroupId = raw.groupId !== undefined
+  if (hasNodeId === hasGroupId) return null
+  let nodeId: NodeId | undefined
+  let groupId: NodeId | undefined
+  if (hasNodeId) {
+    const parsed = NodeIdSchema.safeParse(raw.nodeId)
+    if (!parsed.success) return null
+    nodeId = parsed.data
+  }
+  if (hasGroupId) {
+    const parsed = NodeIdSchema.safeParse(raw.groupId)
+    if (!parsed.success) return null
+    groupId = parsed.data
+  }
+  if (raw.updatedAt !== undefined && !isNonnegativeInteger(raw.updatedAt)) return null
+  return {
+    schema: 'hua.flow.run.v1',
+    version: 1,
+    runId: brandString<FlowRunId>(raw.runId),
+    jobId: raw.jobId,
+    canvasId: canvasId.data,
+    ...(nodeId === undefined ? {} : { nodeId }),
+    ...(groupId === undefined ? {} : { groupId }),
+    status: raw.status,
+    nodeCount: raw.nodeCount,
+    estimate,
+    ...(raw.updatedAt === undefined ? {} : { updatedAt: raw.updatedAt }),
   }
 }
 
@@ -214,6 +296,8 @@ export function routeCanvasCard(tool: string, value: unknown) {
     case 'canvas_update_node': return readCanvasUpdateNodePresentation(value)
     case 'canvas_read': return readCanvasReadPresentation(value)
     case 'generate_image': return readGenerateImagePresentation(value)
+    case 'generate_video': return readGenerateVideoPresentation(value)
+    case 'flow_run': return readFlowRunPresentation(value)
     case 'asset_upsert': {
       const parsed = readAssetChangedPresentation(value)
       return parsed?.action === 'upsert' ? parsed : null
@@ -258,4 +342,23 @@ function isAssetType(value: unknown): value is AssetType {
 
 function isDocumentKind(value: unknown): value is DocumentKind {
   return value === 'script' || value === 'storyboard' || value === 'text'
+}
+
+function isFlowRunStatus(value: unknown): value is FlowRunStatus {
+  return value === 'running'
+    || value === 'succeeded'
+    || value === 'failed'
+    || value === 'cancelled'
+    || value === 'unknown'
+}
+
+function readEstimate(value: unknown): GenerateImageEstimate | null {
+  if (!isRecord(value)
+    || typeof value.amount !== 'number'
+    || !Number.isFinite(value.amount)
+    || value.amount < 0
+    || !isNonEmptyString(value.currency)) {
+    return null
+  }
+  return { amount: value.amount, currency: value.currency }
 }
