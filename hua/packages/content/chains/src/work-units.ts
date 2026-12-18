@@ -8,6 +8,16 @@ export function workUnits(input: ChainRequest): number {
   if (input.chain === 'shots_compile' || input.chain === 'review') {
     const { shotIds } = input.intent
     if (!shotIds.length || new Set(shotIds).size !== shotIds.length) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    if (input.chain === 'shots_compile' && input.intent.edits) {
+      const edited = new Set<string>()
+      for (const { shotId, body, firstFrame } of input.intent.edits) {
+        if (!shotIds.includes(shotId) || edited.has(shotId) || (body === undefined && firstFrame === undefined)
+          || (body !== undefined && !body.trim()) || (typeof firstFrame === 'string' && !firstFrame.trim())) {
+          throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+        }
+        edited.add(shotId)
+      }
+    }
     return shotIds.length
   }
   if (input.chain === 'watch') {

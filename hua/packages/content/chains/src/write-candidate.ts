@@ -6,6 +6,7 @@ import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { StoryAssets } from '@hua/story-assets'
 import { StyleProfileError, type StyleProfiles } from '@hua/style-profiles'
 import { ChainError } from './errors.ts'
+import type { ChainInputServices } from './input.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
 
@@ -13,7 +14,7 @@ import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
 export const documentKinds = { screenplay: 'script', storyboard: 'storyboard' } as const
 
 /** Host 复用编译器的逐镜解析，按当前文本、分集、声音和媒体授权返回绑定。 */
-export interface ChainTargets {
+export interface ChainTargets extends Pick<ChainInputServices, 'shotResources'> {
   readonly documents: Pick<Documents, 'list' | 'read' | 'create' | 'save'>
   readonly storyAssets: Pick<StoryAssets, 'upsert' | 'manifest' | 'get'>
   readonly styleProfiles: Pick<StyleProfiles, 'read' | 'save'>

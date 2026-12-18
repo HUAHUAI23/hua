@@ -17,6 +17,7 @@
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
     { "path": "../../generation/generation" },
+    { "path": "../compiler" },
     { "path": "../documents" },
     { "path": "../prompt-packs" },
     { "path": "../story-assets" },

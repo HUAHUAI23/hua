@@ -35,6 +35,7 @@
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@deepseek-ai/dsh-util-values": "workspace:~",
     "@hua/canvas": "workspace:~",
+    "@hua/compiler": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
@@ -52,8 +53,7 @@
     "@deepseek-ai/dsh-api-remote-access": "workspace:^",
     "@deepseek-ai/dsh-client-connection": "workspace:^",
     "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:~",
-    "@deepseek-ai/dsh-typert-registry": "workspace:^",
-    "@hua/compiler": "workspace:~"
+    "@deepseek-ai/dsh-typert-registry": "workspace:^"
   },
   "files": [
     "lib/index.js",

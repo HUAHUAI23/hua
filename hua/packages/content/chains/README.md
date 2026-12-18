@@ -95,6 +95,12 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 
 ## 内置链模块
 
+### `shots_compile`
+
+`shotsCompileChain` 按报价拆出的单个 `shotId` 请求读取冻结的 storyboard 版本。模型只返回该镜头的制作协议，执行器保留源分镜的显式首帧和时长，然后将生成正文交给 `@hua/compiler` 的 `compilePlanGraph`。编译器只使用输入快照中的资产、上传引用、风格和模型参数，返回带逐镜报告、输入指纹和阻塞项的 `PlanGraph`。该链不会写入画布，计划确认由 CNV 负责。
+
+请求可用 `edits` 按选中镜号锁定 `body` 或 `firstFrame`，其中 `firstFrame: null` 表示移除首帧。接续镜头须一同选中前驱。整组选镜共用一次冻结的分镜、资产、媒体、风格和模型配置。每次模型调用只附当前镜号的手改描述，按请求顺序计费和报告进度，计划按文档顺序生成。Host 可通过 `ChainInputServices.shotResources` 提供已授权的声音、分集绑定、上传类型与按模型配置限制的模式和时长。应用时通过同一读取器复核模型组合限制。未提供时按 GEN 公开能力和时长参数编译，仅将媒体读取器返回的图片作为上传图片。
+
 ### `assets_extract`
 
 `assetsExtractChain` 导出可直接装配到 `ChainRegistry` 的资产抽取模块，内置双语系统协议与输出协议（`assetsExtractProtocols`），结合 `@hua/prompt-packs` 的 `assets.extract` 模块完成三层提示词组装。执行器从冻结的 `ChainContext` 读取剧本正文与当前域 AST 清单摘要（`assetInventory`），通过 `runChainOutput` 校验 JSON 结构、身份唯一性、类别与名称冲突、状态继承无环性与原文依据，过滤未变化的已有资产，仅输出新增（`createOnly: true`）或变更（带真实 `AssetId` 与已有父变体 `VariantId`）的 `AssetCandidate` 列表及 `ASSET_UNRESOLVED` 诊断，不提前推测新资产的引用键，也不在执行阶段写入 AST。
