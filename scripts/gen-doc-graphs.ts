@@ -1495,15 +1495,9 @@ export class EventRelationCollector {
               this.addDispatcher(name, source.pkg, 'emitAgentEvent')
             }
           }
-        } else if (ts.isIdentifier(node.expression) && node.expression.text === 'notify') {
-          const callback = node.arguments[0]
-          if (callback && ts.isPropertyAccessExpression(callback)
-            && (callback.name.text === 'changed' || callback.name.text === 'progress')) {
-            this.addDispatcher(`hua/reference/${callback.name.text}`, source.pkg, 'callback')
-          }
         } else if (ts.isPropertyAccessExpression(node.expression) && EVENT_API_METHODS.has(node.expression.name.text)) {
-          const receiverKind = this.receiverKind(node.expression.expression)
           const method = node.expression.name.text
+          const receiverKind = this.receiverKind(node.expression.expression, method)
           if (receiverKind === 'events-service' && method === 'dispatch') {
             const argumentList = node.arguments[1]
             if (argumentList) {
@@ -1542,14 +1536,18 @@ export class EventRelationCollector {
     })
   }
 
-  /** Classify a receiver using assignability to the repository's actual event API types. */
-  private receiverKind(receiver: ts.Expression): EventReceiverKind | undefined {
+  /** Classify event receivers by API declarations, including mapped Context picks. */
+  private receiverKind(receiver: ts.Expression, method: string) {
     const type = this.project.checker.getTypeAtLocation(receiver)
     if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) return undefined
-    if (this.project.checker.isTypeAssignableTo(type, this.eventsServiceType)) return 'events-service'
-    if (this.project.checker.isTypeAssignableTo(type, this.contextType)) return 'context'
-    if (this.project.checker.isTypeAssignableTo(type, this.agentDispatchType)) return 'agent-dispatch'
-    if (this.project.checker.getPropertyOfType(type, 'emit')) return 'context'
+    const symbol = type.getSymbol()
+    if (symbol === this.eventsServiceType.getSymbol()) return 'events-service'
+    if (symbol === this.contextType.getSymbol()) return 'context'
+    if (symbol === this.agentDispatchType.getSymbol()) return 'agent-dispatch'
+    const member = this.project.checker.getPropertyOfType(type, method)
+    if (member?.declarations?.some((declaration) => {
+      return this.project.relativePath(declaration.getSourceFile()) === 'vendor/cordis/src/events.ts'
+    })) return 'context'
     return undefined
   }
 

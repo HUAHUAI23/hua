@@ -38,7 +38,13 @@ const FIXTURE: Record<string, string> = {
   ].join('\n'),
   'vendor/cordis/src/events.ts': [
     'export class EventsService {',
+    '  emit(...args: unknown[]): void {}',
+    '  on(...args: unknown[]): void {}',
+    '  once(...args: unknown[]): void {}',
     '  dispatch(type: string, args: unknown[]): unknown[] { return [type, args] }',
+    '}',
+    "declare module './context.ts' {",
+    '  interface Context { emit(...args: unknown[]): void }',
     '}',
     '',
   ].join('\n'),
@@ -91,6 +97,20 @@ const FIXTURE: Record<string, string> = {
     '// An untyped receiver cannot establish event API ownership.',
     'declare const untyped: any',
     "untyped.bail('bail/untyped')",
+    '',
+  ].join('\n'),
+  'packages/fix/emitcalls/src/index.ts': [
+    "import type { Context } from '../../../../vendor/cordis/src/context.ts'",
+    "declare const events: Pick<Context, 'emit'>",
+    "events.emit('local-task/recovered')",
+    "events.emit('local-task/settled')",
+    "events.emit('local-task/updated')",
+    'const unrelated = { emit(name: string) { return name } }',
+    "unrelated.emit('hua/project/canvas-moved')",
+    'const ui = { changed: 123, progress: 456 }',
+    'function notify(value: number) { return value }',
+    'notify(ui.changed)',
+    'notify(ui.progress)',
     '',
   ].join('\n'),
 }
@@ -154,6 +174,20 @@ describe('type-aware bail dispatch', () => {
     expect([...collectBailRelations().keys()].sort()).toEqual([
       'bail/direct', 'bail/scoped', 'bail/union-a', 'bail/union-b',
     ])
+  })
+})
+
+describe('Cordis emit receiver recognition', () => {
+  it('recognizes Pick<Context, emit> and ignores unrelated emit and callback names', () => {
+    const source = project.sourceFile('packages/fix/emitcalls/src/index.ts')
+    expect(project.program.getSemanticDiagnostics(source)).toEqual([])
+    const relations = new EventRelationCollector(project, sources.filter(source => source.pkg === 'emitcalls')).collect()
+    for (const event of ['local-task/recovered', 'local-task/settled', 'local-task/updated']) {
+      expect(relations.get(event)?.dispatchers).toEqual(new Map([['emitcalls', new Set(['emit'])]]))
+    }
+    expect(relations.has('hua/project/canvas-moved')).toBe(false)
+    expect(relations.has('hua/reference/changed')).toBe(false)
+    expect(relations.has('hua/reference/progress')).toBe(false)
   })
 })
 
