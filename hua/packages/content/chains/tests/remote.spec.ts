@@ -102,6 +102,21 @@ it('只按已绑定的界面会话估价、审批和恢复运行，拒绝伪造�
   await expect(invoke('cancel', { runId })).resolves.toMatchObject({ status: 'cancelled' })
 })
 
+it('估价、运行和恢复均拒绝全空白幂等键，保留有效键的首尾空格', async () => {
+  const { invoke, service } = await setup()
+  const idempotencyKey = ' \t\n'
+  for (const method of ['estimate', 'run']) {
+    await expect(invoke(method, { input: { ...input, idempotencyKey } })).rejects.toMatchObject({ code: 'HUA_CHAIN_INVALID_INPUT' })
+  }
+  await expect(invoke('findByKey', { idempotencyKey })).rejects.toMatchObject({ code: 'HUA_CHAIN_INVALID_INPUT' })
+  expect(service.estimate).not.toHaveBeenCalled()
+  expect(service.run).not.toHaveBeenCalled()
+  const key = ' first '
+  const run = await invoke('run', { input: { ...input, idempotencyKey: key } })
+  await expect(invoke('findByKey', { idempotencyKey: key })).resolves.toEqual(run)
+  await expect(invoke('findByKey', { idempotencyKey: key.trim() })).resolves.toBeNull()
+})
+
 it('跨域和同项目其他画布均不能代为应用计划', async () => {
   const { invoke, service, watch } = await setup()
   const runId = chains.newChainRunId()

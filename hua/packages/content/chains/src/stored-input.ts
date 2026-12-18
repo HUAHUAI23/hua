@@ -86,6 +86,7 @@ const inputSchema = z.strictObject({
 })
 
 const remoteRequest = inputSchema.shape.request.omit({ scope: true })
+  .refine(request => request.idempotencyKey.trim().length > 0)
 
 /** Remote 不接受作用域或审批等 Host 字段。 */
 export function validateRemoteRequest(value: unknown): void {
