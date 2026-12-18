@@ -193,6 +193,8 @@
             name: '@hua/tool-generate'
           - id: hua-tool-assets
             name: '@hua/tool-assets'
+          - id: hua-tool-chains
+            name: '@hua/tool-chains'
           - id: hua-tool-documents
             name: '@hua/tool-documents'
 
