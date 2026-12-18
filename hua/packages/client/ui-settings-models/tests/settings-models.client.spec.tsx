@@ -497,12 +497,14 @@ describe('plugin apply', () => {
     const mount = vi.fn(async () => vi.fn(async () => {}))
     const registerLocale = vi.fn(() => () => {})
     const registerSlot = vi.fn((_entry: { id: string; inject: () => { actions: ModelsSettingsActions } }) => () => {})
+    const listModels = vi.fn(async () => ({ ok: true, value: sampleModels }))
+    const listConnections = vi.fn(async () => ({ ok: true, value: sampleConnections }))
     const removeConnection = vi.fn(async () => ({ ok: true, value: undefined }))
 
     ctx.provide('remote', {
       $mount: mount,
       connections: {
-        list: vi.fn(async () => ({ ok: true, value: sampleConnections })),
+        list: listConnections,
         upsert: vi.fn(),
         removeConnection,
         test: vi.fn(async () => ({ ok: true, value: { ok: true, latencyMs: 50, message: 'ok' } })),
@@ -511,7 +513,7 @@ describe('plugin apply', () => {
         followHealth: vi.fn(async function* () {}),
       },
       generation: {
-        models: vi.fn(async () => ({ ok: true, value: sampleModels })),
+        models: listModels,
       },
       huaUsage: {
         breakdown: vi.fn(async () => ({
@@ -562,8 +564,8 @@ describe('plugin apply', () => {
     await actions.listModels()
     await actions.listConnections()
     await actions.removeConnection(sampleConnections[0]!.id)
-    expect(ctx.remote.generation.models).toHaveBeenCalledWith(undefined)
-    expect(ctx.remote.connections.list).toHaveBeenCalledWith(undefined)
+    expect(listModels).toHaveBeenCalledWith(undefined)
+    expect(listConnections).toHaveBeenCalledWith(undefined)
     expect(removeConnection).toHaveBeenCalledWith(sampleConnections[0]!.id)
 
     await dispose()
