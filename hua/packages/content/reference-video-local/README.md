@@ -26,6 +26,8 @@ Host 通过 `currentSample(id, sampleId)` 鉴权并读取当前绑定和采样�
 
 相邻批共享一帧，报价按实际发送次数计图文和每批最大输出，逐批向上取到币种小数点后六位。指纹绑定原件、选段、采样、逐批时间与摘要、模型路由、价格、输出上限和完整提示词。侧重按集合处理。
 
+模型按批返回 `cuts` JSON，每项描述 `timeMs` 起始的镜头。`mergeVisionBatches` 校验 JSON 字段、批内采样时间与升序，跨批共享帧上的相同切点按时间去重，并生成连续的半开镜头区间。模型无法输出采样列表以外的时间。短于 400 毫秒的相邻切点附快切检查提示。失败批次以时间缺口保留在预览结果中，任何缺口都会令 `adoptable` 为 `false`，不能整批采纳。
+
 ## 审批、派发与回放
 
 `createReferenceVision(ctx, storage, resolve)` 复用同一 Host 的 `attachments`、`llm`、`sessions` 和 `huaPolicy`。同步的 `resolve(modelKey)` 返回当前 `VisionRoute` 快照。图片数受模型和附件服务两处上限约束，`estimate(input)` 只读取采样摘要和快照。
