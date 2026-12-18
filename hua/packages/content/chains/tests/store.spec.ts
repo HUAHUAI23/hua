@@ -16,6 +16,7 @@ import { newAssetId } from '@hua/story-assets'
 import { newStyleProfileId } from '@hua/style-profiles'
 import { newCanvasId, newMediaObjectId, newNodeId, uuidv7, type ProjectId } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { resolveContext } from '../src/input.ts'
 
 const scope = { kind: 'canvas', id: newCanvasId() } as const
 const request: ChainRequest<'screenplay'> = {
@@ -550,4 +551,56 @@ it('目标写入后最终回执提交中断，重启从持久化回执补记', (
   expect(restored.beginApplication(run.id, all, input.initiator)).toMatchObject({
     state: 'applied', receipt: { kind: 'document', version: 1 },
   })
+})
+
+function freezeContext(host: ChainApplicationHost, value: ChainRequest): ChainApplicationHost {
+  const { context } = resolveContext(value, { ...host.targets, chains: { get: vi.fn(), outcome: vi.fn() } })
+  return { ...host, context: () => context }
+}
+
+it('风格档案修订后仍可查看原候选，拒绝覆盖新修订', () => {
+  const { store } = setup()
+  const host = applicationHost()
+  const { styleProfiles } = host.targets
+  const profile = { summary: '暮色', image: { prompt: '低光' }, video: { prompt: '推镜' } }
+  const { id, rev } = styleProfiles.save(scope, profile, null)
+  const value: ChainRequest<'style'> = {
+    ...request, chain: 'style', intent: { description: '日出', current: { id, rev } },
+  }
+  const frozen = freezeContext(host, value)
+  const { run } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  const candidate = { chain: 'style', profile: { ...profile, summary: '日出' } } as const
+  store.settle(run.id, { ...compiled, candidate })
+  const edited = styleProfiles.save(scope, { ...profile, summary: '夜景' }, rev)
+  expect(() => applyStoredCandidate(store, frozen, run.id, all, input.initiator)).toThrow('HUA_CHAIN_STALE_INPUT')
+  expect(styleProfiles.read(scope)).toEqual(edited)
+  expect(store.pendingApplications(run.id)).toEqual([])
+  expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
+})
+
+it.each(['修改', '删除'])('选中资产被%s后拒绝更新，释放占位并保留原候选', action => {
+  const { store } = setup()
+  const host = applicationHost()
+  const storyAssets = createFakeStoryAssets()
+  const doc = host.targets.documents.create(scope, { kind: 'script', title: '湖', content: '小船', author: 'person' })
+  const asset = { type: 'prop', name: '小船' } as const
+  const { id } = storyAssets.upsert(scope, asset, input.initiator)
+  const value: ChainRequest<'assets_extract'> = {
+    ...request, chain: 'assets_extract', intent: { script: { documentId: doc.id, version: 1 }, assets: {} },
+  }
+  const frozen = freezeContext({ ...host, targets: { ...host.targets, storyAssets } }, value)
+  const { run } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  const itemId = brandString<AssetCandidateId>('boat')
+  const candidate = {
+    chain: 'assets_extract', items: [{ itemId, evidence: '小船', input: { ...asset, id, description: '木船' } }],
+  } as const
+  store.settle(run.id, { ...compiled, candidate })
+  if (action === '删除') storyAssets.delete(id)
+  else storyAssets.upsert(scope, { ...asset, id, description: '帆船' }, input.initiator)
+  const upsert = vi.spyOn(storyAssets, 'upsert')
+  expect(() => applyStoredCandidate(store, frozen, run.id, { kind: 'asset', itemId }, input.initiator))
+    .toThrow(expect.objectContaining({ name: 'ChainError', code: 'HUA_CHAIN_STALE_INPUT' }))
+  expect(upsert).not.toHaveBeenCalled()
+  expect(store.pendingApplications(run.id)).toEqual([])
+  expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
 })

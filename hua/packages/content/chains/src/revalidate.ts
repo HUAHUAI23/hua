@@ -1,6 +1,7 @@
 /** 只在首次确认前复核。已提交的回执不依赖上游当前版本。 */
 import { isDeepStrictEqual } from 'node:util'
 import { InsertablePlanGraphSchema, type PlanGraph } from '@hua/contracts'
+import { AssetError } from '@hua/story-assets'
 import { ChainError } from './errors.ts'
 import type { ChainContext } from './input.ts'
 import type { ChainRequest, DocumentSource } from './requests.ts'
@@ -53,6 +54,19 @@ function checkPlan(targets: ChainTargets, request: ChainRequest<'shots_compile'>
 
 /** 对照 Session 中实际读取的材料，拒绝过期输入、越域目标及错误的文档依据。 */
 export function revalidate(
+  targets: ChainTargets, request: ChainRequest, context: ChainContext, candidate: ChainCandidate, selection: Selection,
+): void {
+  try {
+    checkInputs(targets, request, context, candidate, selection)
+  } catch (cause) {
+    if (cause instanceof AssetError && cause.code === 'HUA_ASSET_NOT_FOUND') {
+      throw new ChainError('HUA_CHAIN_STALE_INPUT', { cause })
+    }
+    throw cause
+  }
+}
+
+function checkInputs(
   targets: ChainTargets, request: ChainRequest, context: ChainContext, candidate: ChainCandidate, selection: Selection,
 ): void {
   const { scope, intent } = request
