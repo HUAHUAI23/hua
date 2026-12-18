@@ -413,7 +413,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     get(projectId, taskId) { return options.database.read(db => structuredClone(lookup(db, projectId, taskId))) },
     list(projectId, limit) {
       const bounded = Math.min(20, Math.max(1, limit))
-      return options.database.read(db => db.all('SELECT * FROM local_tasks WHERE project_id=? ORDER BY created_at DESC, task_id DESC LIMIT ?', [projectId, bounded]).map(row => taskFromRow(row)))
+      return options.database.read(db => db.all('SELECT * FROM local_tasks WHERE project_id=? ORDER BY created_at DESC, task_id DESC LIMIT ?', [projectId, bounded]).map(row => structuredClone(taskFromRow(row))))
     },
     cancel,
     attachJob,
