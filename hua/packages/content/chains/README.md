@@ -48,6 +48,8 @@ Host 用 `ctx.on('hua/chains/progress', listener)` 订阅 `ChainProgressEvent`�
 
 持久 provider 使用 `applyStoredCandidate` 共用复核与目标写入编排。读取终态、加载冻结上下文或复核失败时释放本次占位。进入目标写入后如有异常，保留占位供核实。资产回执的引用键不能为空。冷启动时 `recoverStoredApplications` 把目标核验交给 Host，只允许唯一证明已提交的回执补记。新建文档没有可靠 ID 时须保持 pending 并报告结果未知，不得按标题和正文重建。
 
+Host 的候选应用与重启补记共用插件提供的 `ctx.chainStore`。首次提交回执后发送 `hua/chains/applied`，携带作用域、运行 ID、提交序号、候选项键、目标 ID 和计划警告。回滚或重放不重复通知。
+
 ## 模型报价与审批
 
 Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区间各计一次初始请求和至多 `maxRepairs` 次修复，其他链计一项。每次按 `maxInputTokens` 与 `maxTokens` 预留，输入取普通、缓存读写三者的最高价。Host 按模型路由提供每百万 token 单价，缺价报 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`。

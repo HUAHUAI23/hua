@@ -5,7 +5,7 @@ import type { TaskInitiator } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { z } from 'zod'
-import { begin, commit, pending, receipts, recordEvidence, type ApplicationReservation, type ChainApplicationId, type PendingApplication } from './applications.ts'
+import { begin, commit, pending, receipts, recordEvidence, type ApplicationReservation, type ChainAppliedEvent, type ChainApplicationId, type PendingApplication } from './applications.ts'
 import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import { newChainRunId, type ChainRunId, type ChainScope } from './requests.ts'
@@ -75,7 +75,7 @@ function stopped({ run, usage }: StoredChainRun, status: 'cancelled' | 'interrup
 
 /** 在已登记 chains 迁移的本机库中持久化运行。 */
 export class ChainStore {
-  constructor(private readonly database: HuaDb) {}
+  constructor(private readonly database: HuaDb, private readonly onApplied?: (event: ChainAppliedEvent) => void) {}
 
   /** 同域同键重放返回首个快照，只有 created 为 true 时可以派发。 */
   reserve(input: ChainInput, sessionId: SessionId, currency: string) {
@@ -193,13 +193,15 @@ export class ChainStore {
 
   /** 目标成功后补记实际回执。 */
   commitApplication(id: ChainApplicationId, receipt: ApplyReceipt): ApplyReceipt {
-    return storage(() => this.database.transaction(db => {
+    const saved = storage(() => this.database.transaction(db => {
       const row = runRow(db, receipt.runId)
       const entry = snapshot(row)
       const result = readCompletion(db, entry, row)
       if (result?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
       return commit(db, id, entry, result.candidate, receipt)
     }))
+    if (saved.event) this.onApplied?.(saved.event)
+    return saved.receipt
   }
 
   /** 只有目标明确拒绝、未产生写入时才允许重试。 */
