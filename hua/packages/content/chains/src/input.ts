@@ -11,6 +11,7 @@ import type { StyleProfile, StyleProfiles } from '@hua/style-profiles'
 import type { Chains } from './contract.ts'
 import { fingerprint } from './stored-input.ts'
 import { ChainError } from './errors.ts'
+import { preflightWatchModalities, validateWatchSegments } from './production/watch/preflight.ts'
 import { chainDefinitions, type ChainExecution } from './registry.ts'
 import { chainUserMessage, freezeChainInput, type ChainAttachmentBlock, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
 import type { ChainIntents, ChainRequest, ChainScope, DocumentSource, StyleSource, WatchSegment } from './requests.ts'
@@ -170,6 +171,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
         }
       }
       case 'watch':
+        validateWatchSegments(intent.segments)
         media = intent.segments
         return { segments: intent.segments.map(({ fromMs, toMs }) => ({ fromMs, toMs })), referenceText: intent.referenceText }
       default:
@@ -249,11 +251,17 @@ export async function prepareChainMaterial(
   })
   if (!snapshot) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   const { scope: boundScope, ...base } = deepFreeze(snapshot)
+  if (chain === 'watch') preflightWatchModalities(base.model.inputModalities)
   const attachments: (readonly ChainAttachmentBlock[])[] = []
   for (const source of base.context.media) {
     const blocks = await services.readMedia(boundScope, source, base.model.inputModalities, signal)
     signal.throwIfAborted()
     if (!blocks.length) throw new ChainError('HUA_CHAIN_MEDIA_UNAVAILABLE')
+    if (chain === 'watch' && !blocks.some(block => block.type === 'image')) {
+      throw new ChainError('HUA_CHAIN_MEDIA_UNAVAILABLE', {
+        diagnostics: [{ code: 'MISSING_VISUAL_ATTACHMENT', message: '未获取到可发送给模型的画面帧，无法看片。' }],
+      })
+    }
     attachments.push(structuredClone(blocks))
   }
   const messages = [chainUserMessage(text, attachments, locale)]
