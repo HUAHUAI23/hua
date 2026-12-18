@@ -15,8 +15,9 @@ function setup() {
   })
   database.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS)
   ctx.provide('huaDb', database)
+  let clock = 0
   function open() {
-    const tasks = createPersistentLocalTasks({ database, events: ctx, startJob: spec => ctx.jobs.start(spec) })
+    const tasks = createPersistentLocalTasks({ database, events: ctx, now: () => ++clock, startJob: spec => ctx.jobs.start(spec) })
     onTestFinished(() => { tasks.dispose() })
     return tasks
   }
@@ -205,11 +206,11 @@ describe('ctx.localTasks SQLite service', () => {
     const input = { ...request(), initiator }
     const { projectId } = input
     const success = { status: 'succeeded', outputMediaId: newMediaObjectId() } as const
-    huaDb.transaction(db => db.exec(`
+    huaDb.transaction(db => { db.exec(`
       CREATE TABLE released(id TEXT PRIMARY KEY);
       CREATE TRIGGER reject_receipt BEFORE INSERT ON local_task_deliveries
         BEGIN SELECT RAISE(ABORT, 'receipt rejected'); END;
-    `))
+    `) })
     const visible: string[] = []
     const receipts = () => huaDb.read(db => db.all('SELECT * FROM local_task_deliveries ORDER BY task_id'))
     ctx.on('hua/task/local-settled', event => {
@@ -224,7 +225,7 @@ describe('ctx.localTasks SQLite service', () => {
     expect(service.get(projectId, queued.taskId)).toEqual(queued)
     expect(huaDb.read(db => db.all('SELECT * FROM released'))).toEqual([])
     expect(receipts()).toEqual([])
-    huaDb.transaction(db => db.exec('DROP TRIGGER reject_receipt'))
+    huaDb.transaction(db => { db.exec('DROP TRIGGER reject_receipt') })
     const cancelled = await service.cancel(projectId, queued.taskId)
     const enqueue = () => service.enqueue({ ...input, idempotencyKey: uuidv7() }, () => {}).taskId
     const running = enqueue()
@@ -240,9 +241,13 @@ describe('ctx.localTasks SQLite service', () => {
     service.dispose()
     open()
     expect(visible).toEqual(['cancelled', 'cancelled', 'succeeded'])
-    expect(receipts()).toEqual([cancelled, lost, won].map(task => expect.objectContaining({
-      task_id: task.taskId, status_version: task.statusVersion, session_id: 'original', state: 'pending',
-    })))
+    const rows = receipts()
+    expect(rows).toHaveLength(3)
+    for (const task of [cancelled, lost, won]) {
+      expect(rows.find(row => row.task_id === task.taskId)).toMatchObject({
+        status_version: task.statusVersion, session_id: 'original', state: 'pending',
+      })
+    }
   })
 
   it('从 v1 升级仅补建已结束的 Agent 任务收据，重新加载保留送达标记', () => {
@@ -268,6 +273,22 @@ describe('ctx.localTasks SQLite service', () => {
     database.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS)
     expect(database.read(db => db.all('SELECT task_id,status_version,session_id,state FROM local_task_deliveries')))
       .toEqual([{ task_id: id, status_version: 2, session_id: 'original', state: 'delivered' }])
+  })
+
+  it('启动扫描后、执行器注册前提交的成功终态保持不变', async () => {
+    const { service, ctx, open } = setup()
+    const input = request()
+    const { projectId } = input
+    const success = { status: 'succeeded', outputMediaId: newMediaObjectId() } as const
+    ctx.effect(() => service.registerExecutor('compose', { run: async () => success }))
+    const { taskId } = service.enqueue(input, () => {})
+    const committing = service.run(projectId, taskId)
+    const restarted = open()
+    const final = await committing
+    const onSettled = vi.fn()
+    ctx.effect(() => restarted.registerExecutor('compose', { run: async () => success, onSettled }))
+    expect(restarted.get(projectId, taskId)).toEqual(final)
+    expect(onSettled).not.toHaveBeenCalled()
   })
 
   it('Host 注册执行器后继续排队任务，跳过中断、取消和已完成项', async () => {

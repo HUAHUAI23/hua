@@ -4,11 +4,12 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
-import { TaskOriginSchema } from '@hua/contracts'
+import { TaskInitiatorSchema, TaskOriginSchema } from '@hua/contracts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import * as tasks from '@hua/gen-tasks'
+import { newMediaObjectId, newProjectId } from '@hua/ids'
 import { createTestEnvironment, type TestEnvironment } from '@hua/test-support'
 import { expect, it, vi } from 'vitest'
 import { createSessionTestController } from '../../../../../packages/api/session-controller/tests/test-remote.ts'
@@ -221,3 +222,114 @@ it.each(['before', 'after'])('delivers one settlement for a job attached %s plug
     await env.cleanup()
   }
 }, 30_000)
+
+function composeRequest(): tasks.LocalTaskRequest {
+  return {
+    kind: 'compose', projectId: newProjectId(), idempotencyKey: 'original:call', inputDigest: 'private-edl',
+    initiator: TaskInitiatorSchema.parse({ author: 'agent', sessionId: session, callId: 'compose' }),
+  }
+}
+
+function localState(ctx: Context) {
+  return ctx.huaDb.read(db => db.get('SELECT state FROM local_task_deliveries')?.state)
+}
+
+it('显式中止合成 Job 后等到执行器释放资源，原会话只收到一次取消通知', async () => {
+  const env = await createTestEnvironment()
+  env.database.close()
+  try {
+    await withHost(env, async (ctx, adapter) => {
+      await ctx.plugin(wake)
+      const handle = await ctx.agents.create({
+        sessionId: session, meta: { cwd: env.home }, agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        const started = Promise.withResolvers<tasks.LocalTaskExecution>()
+        const release = Promise.withResolvers<tasks.LocalTaskOutcome>()
+        ctx.effect(() => ctx.localTasks.registerExecutor('compose', {
+          run(execution) {
+            started.resolve(execution)
+            return release.promise
+          },
+        }))
+        const { taskId, projectId } = ctx.localTasks.enqueue(composeRequest(), () => {})
+        const job = ctx.localTasks.attachJob(projectId, taskId, session)
+        const execution = await started.promise
+        expect(ctx.jobs.kill(job, session)).toBe('requested')
+        expect(execution.signal.aborted).toBe(true)
+        expect(localState(ctx)).toBeUndefined()
+        expect(ctx.localTasks.get(projectId, taskId)).toMatchObject({ status: 'running', cancelRequested: true })
+        release.resolve({ status: 'succeeded', outputMediaId: newMediaObjectId() })
+        await vi.waitFor(() => { expect(localState(ctx)).toBe('delivered') })
+        await waitForIdle(ctx, adapter)
+        expect(ctx.jobs.get(job, session).status).toBe('killed')
+        const sources = (await handle.agent.session.readEvents())
+          .flatMap(event => event.type === 'user/message' ? [event.data.source] : [])
+          .filter(source => source.kind === 'hua-task-notice' || source.kind === 'tool-jobs')
+        expect(sources).toEqual([{
+          kind: 'hua-task-notice', notices: [{ kind: 'compose', projectId, taskId, statusVersion: 4 }],
+        }])
+        expect(JSON.stringify(adapter.requests[0]!.messages)).toContain('成片合成已取消')
+      } finally {
+        await handle.dispose()
+      }
+    })
+  } finally {
+    await env.cleanup()
+  }
+}, 30_000)
+
+it('合成成功后离线积压，重启接管过期租约，刷盘未确认再重启只补收据', async () => {
+  const env = await createTestEnvironment()
+  env.database.close()
+  const input = composeRequest()
+  const outputMediaId = newMediaObjectId()
+  const execute = vi.fn(async () => ({ status: 'succeeded' as const, outputMediaId }))
+  try {
+    await withHost(env, async ctx => {
+      const handle = await ctx.agents.create({
+        sessionId: session, meta: { cwd: env.home }, agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      expect(await ctx.sessions.flush(handle.agent.session)).toBe(true)
+      await handle.dispose()
+      ctx.effect(() => ctx.localTasks.registerExecutor('compose', { run: execute }))
+      ctx.localTasks.enqueue(input, () => {})
+      await vi.waitFor(() => { expect(localState(ctx)).toBe('pending') })
+      const lease = ctx.genTasks.deliveryReceipts(10).claim(session, 0)
+      expect(lease?.notices).toHaveLength(1)
+      expect(localState(ctx)).toBe('delivering')
+    })
+
+    await withHost(env, async (ctx, adapter) => {
+      ctx.effect(() => ctx.localTasks.registerExecutor('compose', { run: execute }))
+      const flush = ctx.sessions.flush.bind(ctx.sessions)
+      vi.spyOn(ctx.sessions, 'flush').mockImplementation(async current => {
+        await flush(current)
+        return false
+      })
+      await ctx.plugin(wake)
+      await waitForIdle(ctx, adapter)
+      await vi.waitFor(() => { expect(localState(ctx)).toBe('unknown') })
+      const messages = JSON.stringify(adapter.requests[0]!.messages)
+      expect(messages).toContain(outputMediaId)
+      expect(messages).not.toContain(input.inputDigest)
+    })
+
+    await withHost(env, async (ctx, adapter) => {
+      ctx.effect(() => ctx.localTasks.registerExecutor('compose', { run: execute }))
+      await ctx.plugin(wake)
+      await vi.waitFor(() => { expect(localState(ctx)).toBe('delivered') }, { timeout: 10_000 })
+      const events = await ctx.agents.get(session)!.session.readEvents()
+      const notices = events.flatMap(event => event.type === 'agent/inbox/spliced'
+        ? event.data.inserted.flatMap(message => message.source.kind === 'hua-task-notice' ? message.source.notices : [])
+        : [])
+      const task = ctx.localTasks.findByKey(input)!
+      expect(task).toMatchObject({ status: 'succeeded', outputMediaId })
+      expect(notices).toEqual([{ kind: 'compose', taskId: task.taskId, projectId: input.projectId, statusVersion: task.statusVersion }])
+      expect(adapter.requests).toHaveLength(0)
+      expect(execute).toHaveBeenCalledOnce()
+    })
+  } finally {
+    await env.cleanup()
+  }
+}, 45_000)
