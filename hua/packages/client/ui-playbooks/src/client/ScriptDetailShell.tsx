@@ -1,0 +1,258 @@
+/** Opened script workbench shell preserving title/skeleton on load and syncing via PlaybookScriptSync. */
+import { useEffect, useMemo, useState } from 'react'
+import type { DocumentScope } from '@hua/documents/types'
+import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
+import { mapPlaybookErrorKey } from './domain.ts'
+import { formatMessage, type TranslateFn } from './locales.ts'
+import { useScriptViewQuery, type PlaybooksActions } from './queries.ts'
+import styles from './playbooks.module.css'
+
+/** Props for `ScriptDetailShell`. */
+export interface ScriptDetailShellProps {
+  readonly actions: PlaybooksActions
+  readonly scope: DocumentScope
+  readonly scriptId: ScriptId
+  readonly initialTitle?: string | undefined
+  readonly initialView?: ScriptView | undefined
+  readonly onBackToList: () => void
+  readonly onOpenMethodLibrary: (methodId?: MethodId) => void
+  readonly t: TranslateFn
+}
+
+/**
+ * Displays an opened script in the 3-column workbench layout shell (`PLY.md` §7),
+ * keeping live sync via `PlaybookScriptSync` when the remote watch stream is available.
+ * @param props - Script identity, initial snapshot, and navigation callbacks.
+ * @returns Script detail shell element.
+ */
+export function ScriptDetailShell({
+  actions,
+  scope,
+  scriptId,
+  initialTitle,
+  initialView,
+  onBackToList,
+  onOpenMethodLibrary,
+  t,
+}: ScriptDetailShellProps) {
+  const [focus, setFocus] = useState<Position | undefined>(initialView?.focus)
+  const [syncedView, setSyncedView] = useState<ScriptView | undefined>(initialView)
+  const [syncError, setSyncError] = useState<unknown>(undefined)
+
+  useEffect(() => {
+    setSyncedView(initialView?.id === scriptId ? initialView : undefined)
+    setFocus(initialView?.id === scriptId ? initialView.focus : undefined)
+    setSyncError(undefined)
+  }, [initialView, scriptId])
+
+  const query = useScriptViewQuery(actions, scriptId, focus)
+
+  useEffect(() => {
+    if (!actions.watchScript) return
+    const controller = new AbortController()
+    const isAborted = () => controller.signal.aborted
+    const runWatch = async () => {
+      try {
+        const stream = actions.watchScript?.({ scope, scriptId }, controller.signal)
+        if (!stream) return
+        for await (const _frame of stream) {
+          if (isAborted()) break
+          const latest = await actions.readScript(scriptId, focus)
+          if (!isAborted()) {
+            setSyncedView(latest)
+            setSyncError(undefined)
+          }
+        }
+      } catch (error) {
+        if (!isAborted()) {
+          setSyncError(error)
+        }
+      }
+    }
+    void runWatch()
+    return () => {
+      controller.abort()
+    }
+  }, [actions, focus, scope, scriptId])
+
+  const view = syncedView ?? query.data
+  const displayTitle = view?.title ?? initialTitle ?? ''
+  const activeFocus = view?.focus ?? focus
+
+  const focusedStage = useMemo(
+    () => view?.method.stages.find(stage => stage.id === activeFocus?.stageId),
+    [activeFocus?.stageId, view?.method.stages],
+  )
+  const focusedStep = useMemo(
+    () => focusedStage?.steps.find(step => step.id === activeFocus?.stepId),
+    [activeFocus?.stepId, focusedStage?.steps],
+  )
+
+  const handleEpisodeChange = (raw: string) => {
+    if (!view || !activeFocus) return
+    const episode = raw === 'series' ? null : Number.parseInt(raw, 10)
+    setFocus({
+      stageId: activeFocus.stageId,
+      stepId: activeFocus.stepId,
+      episode: Number.isNaN(episode) ? null : episode,
+    })
+  }
+
+  const handleReload = () => {
+    setSyncError(undefined)
+    void query.refetch()
+  }
+
+  const hasError = !view && (query.isError || syncError !== undefined)
+  const activeError = query.error ?? syncError
+
+  return (
+    <div className={styles.detailShell} data-testid="playbook-script-detail">
+      <header className={styles.detailHeader}>
+        <div className={styles.detailBreadcrumb}>
+          <button
+            className={styles.secondaryButton}
+            data-testid="script-detail-back"
+            onClick={onBackToList}
+            type="button"
+          >
+            ← {t('detailBackToList')}
+          </button>
+          <h2 className={styles.detailTitle} data-testid="script-detail-title">{displayTitle}</h2>
+          {view ? (
+            <>
+              <button
+                className={styles.methodChipButton}
+                onClick={() => { onOpenMethodLibrary(view.method.id) }}
+                type="button"
+              >
+                {formatMessage(t('detailMethodLabel'), { name: view.method.name })}
+              </button>
+              <span className={styles.countChip}>
+                {formatMessage(t('scriptRevision'), { revision: view.revision })}
+              </span>
+            </>
+          ) : null}
+        </div>
+        {view ? (
+          <div className={styles.detailHeaderControls}>
+            <label className={styles.scopeLabel}>
+              <span>{t('detailEpisodeLabel')}</span>
+              <select
+                aria-label={t('detailEpisodeLabel')}
+                className={styles.scopeSelect}
+                onChange={event => { handleEpisodeChange(event.target.value) }}
+                value={activeFocus?.episode === null || activeFocus?.episode === undefined ? 'series' : String(activeFocus.episode)}
+              >
+                <option value="series">{t('detailSeriesEpisode')}</option>
+                {view.episodes.map(ep => (
+                  <option key={ep.episode} value={String(ep.episode)}>
+                    {formatMessage(t('episodeNumberLabel'), { episode: ep.episode })} · {ep.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : null}
+      </header>
+
+      {hasError ? (
+        <div className={styles.stateBox} data-testid="script-detail-error" role="alert">
+          <p className={styles.stateTitle}>{t('detailError')}</p>
+          <p className={styles.stateDesc}>{t(mapPlaybookErrorKey(activeError))}</p>
+          <button className={styles.secondaryButton} onClick={handleReload} type="button">
+            {t('detailReload')}
+          </button>
+        </div>
+      ) : !view ? (
+        <div className={styles.detailSkeletonGrid} data-testid="script-detail-loading" role="status">
+          <div className={styles.skeletonColumn}>{t('detailLoading')}</div>
+          <div className={styles.skeletonColumn} />
+          <div className={styles.skeletonColumn} />
+        </div>
+      ) : (
+        <div className={styles.detailThreeColumn}>
+          <nav aria-label={t('detailStagesHeading')} className={styles.detailColumn}>
+            <h3 className={styles.detailColumnTitle}>{t('detailStagesHeading')}</h3>
+            <ul className={styles.detailStageList}>
+              {view.method.stages.map(stage => {
+                const progress = view.stages.find(item => item.stageId === stage.id)
+                return (
+                  <li key={stage.id} className={styles.detailStageItem}>
+                    <div className={styles.detailStageRow}>
+                      <strong>{stage.title}</strong>
+                      {progress ? (
+                        <span className={styles.countChip}>
+                          {progress.completed}/{progress.total}
+                        </span>
+                      ) : null}
+                    </div>
+                    <ul className={styles.detailStepList}>
+                      {stage.steps.map(step => {
+                        const isFocused = activeFocus?.stageId === stage.id && activeFocus.stepId === step.id
+                        const nextEpisode = step.scope === 'series'
+                          ? null
+                          : (activeFocus?.episode ?? view.episodes[0]?.episode ?? 1)
+                        return (
+                          <li key={step.id}>
+                            <button
+                              aria-current={isFocused ? 'step' : undefined}
+                              className={isFocused ? `${styles.detailStepButton} ${styles.detailStepButtonActive}` : styles.detailStepButton}
+                              onClick={() => {
+                                setFocus({ stageId: stage.id, stepId: step.id, episode: nextEpisode })
+                              }}
+                              type="button"
+                            >
+                              {step.title}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </li>
+                )
+              })}
+            </ul>
+          </nav>
+
+          <section aria-label={t('detailWorkspaceHeading')} className={styles.detailColumn}>
+            <h3 className={styles.detailColumnTitle}>{t('detailWorkspaceHeading')}</h3>
+            <p className={styles.detailFocusSummary}>
+              {formatMessage(t('detailFocusPosition'), {
+                stage: focusedStage?.title ?? view.focus.stageId,
+                step: focusedStep?.title ?? view.focus.stepId,
+              })}
+            </p>
+            {view.activeRun ? (
+              <p className={styles.detailStatusBanner} role="status">
+                {formatMessage(t('detailActiveRun'), { state: view.activeRun.state })}
+              </p>
+            ) : null}
+            <p className={styles.stateDesc}>
+              {view.checkpoints.length > 0
+                ? formatMessage(t('detailCheckpointsCount'), { count: view.checkpoints.length })
+                : t('detailNoCheckpoints')}
+            </p>
+          </section>
+
+          <aside aria-label={t('detailBasisHeading')} className={styles.detailColumn}>
+            <h3 className={styles.detailColumnTitle}>{t('detailBasisHeading')}</h3>
+            <p className={styles.detailBasisItem}>
+              {formatMessage(t('detailSourceRef'), { version: view.source.version })}
+            </p>
+            {view.changes.length > 0 ? (
+              <p className={styles.warningBanner} role="status">
+                {formatMessage(t('detailStaleWarning'), { count: view.changes.length })}
+              </p>
+            ) : null}
+            {view.waiting.length > 0 ? (
+              <p className={styles.detailBasisItem}>
+                {formatMessage(t('detailWaitingWarning'), { count: view.waiting.length })}
+              </p>
+            ) : null}
+          </aside>
+        </div>
+      )}
+    </div>
+  )
+}

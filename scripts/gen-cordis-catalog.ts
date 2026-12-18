@@ -346,6 +346,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'hua/documents/request-agent-sync': 'client-face stale document Agent sync request — hua/packages/client/ui-documents/README.md owns the API',
   'hua/media/close': 'client-face media viewer close signal — hua/packages/client/ui-media/README.md owns the API',
   'hua/media/open': 'client-face media viewer open request — hua/packages/client/ui-media/README.md owns the API',
+  'hua/playbooks/navigate': 'client-face playbooks workbench navigation signal — hua/packages/client/ui-playbooks/README.md owns the API',
   'locale/change': 'client-face locale switch signal — packages/client/locale/README.md owns the API',
   'slash/input-begin-command': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
   'slash/input-consume-token': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',

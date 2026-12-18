@@ -1,0 +1,540 @@
+// @vitest-environment jsdom
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { PropsRenderSlots, SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
+import { createFakeDocuments, type DocumentScope } from '@hua/documents'
+import { newCanvasId, type CanvasId } from '@hua/ids'
+import {
+  createFakePlaybooks,
+  type CreateScriptInput,
+  type MethodDefinition,
+  type MethodId,
+  type Page,
+  type Position,
+  type ScriptId,
+  type ScriptView,
+  type StageId,
+  type StepId,
+} from '@hua/playbooks'
+import * as uiPlaybooks from '../src/client/index.ts'
+import {
+  createPlaybooksQueryClient,
+  en,
+  PLAYBOOKS_PANEL_ID,
+  PlaybooksWorkspace,
+  zh,
+  type PlaybookCanvasSummary,
+  type PlaybookNavigateTarget,
+  type PlaybooksActions,
+} from '../src/client/index.ts'
+
+afterEach(cleanup)
+
+const stageId = brandString<StageId>('drafting')
+const stepId = brandString<StepId>('episode-script')
+
+const SAMPLE_METHOD_DEF: MethodDefinition = {
+  name: 'Short Episodic Method',
+  formatVersion: 1,
+  language: 'zh-Hans',
+  delivery: { stageId, stepId },
+  stages: [{
+    id: stageId,
+    title: 'Episode Drafting',
+    episodic: { batchSize: 2, resumeStep: stepId, continuity: 1 },
+    steps: [{
+      id: stepId,
+      title: 'Script Draft',
+      instruction: 'Write one episode from the source text.',
+      scope: 'episode',
+      context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }],
+    }],
+  }],
+}
+
+function createTranslator(language: 'en' | 'zh' = 'en') {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaPlaybooks', { en, zh }), 'test: playbooks dictionaries')
+  locale.setLocale(language)
+  return locale.bind('huaPlaybooks')
+}
+
+function createFakeSessionRef(sessionId: SessionId) {
+  const release = vi.fn()
+  const ref = {
+    sessionId,
+    ready: Promise.resolve({ sessionId }),
+    release,
+  } as unknown as SessionReference
+  return { ref, release }
+}
+
+function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
+  const documents = createFakeDocuments()
+  const unused = (): never => { throw new Error('unused') }
+  const execute = vi.fn(async (_request: ChainRequest): Promise<ChainCompletion> => ({
+    status: 'succeeded',
+    usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } },
+    diagnostics: [],
+    candidate: { chain: 'screenplay', content: 'draft', basisRefs: [] },
+  }))
+  const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
+    key,
+    execute,
+    protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
+  })))
+  const { chains, playbooks: privileged } = createFakeChains({
+    registry,
+    canAccess: () => true,
+    quote: () => ({ currency: 'CNY', amount: 1, metrics: { calls: 1 } }),
+    approved: () => true,
+    targets: {
+      documents,
+      storyAssets: { get: unused, manifest: unused, upsert: unused },
+      styleProfiles: { read: unused, save: unused },
+      insertPlan: unused,
+      generation: { spec: unused },
+      resolveBinding: unused,
+    },
+  })
+  const playbooks = createFakePlaybooks({
+    documents,
+    canAccess: () => true,
+    chains,
+    privileged,
+    approved: () => true,
+    initiator: () => ({ author: 'person' }),
+  })
+
+  const openCanvas = vi.fn()
+  const openDocuments = vi.fn()
+  const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
+  const ensureMainSession = vi.fn(async (canvasId: CanvasId) => ({
+    sessionId: SessionId(`sess-${canvasId}`),
+  }))
+
+  let navigateListener: ((target: PlaybookNavigateTarget) => void) | undefined
+
+  const actions: PlaybooksActions = {
+    listCanvases: vi.fn(async () => canvases),
+    listScripts: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.list(scope, page)),
+    readScript: vi.fn(async (id: ScriptId, focus?: Position) => playbooks.read(id, focus)),
+    createScript: vi.fn(async (scope: DocumentScope, input: CreateScriptInput) => playbooks.create(scope, input)),
+    listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.methods(scope, page)),
+    readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
+    listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
+    ensureMainSession,
+    retainSession,
+    openCanvas,
+    openDocuments,
+    onNavigate: listener => {
+      navigateListener = listener
+      return () => {
+        if (navigateListener === listener) navigateListener = undefined
+      }
+    },
+  }
+
+  return {
+    documents,
+    playbooks,
+    actions,
+    openCanvas,
+    openDocuments,
+    retainSession,
+    ensureMainSession,
+    emitNavigate: (target: PlaybookNavigateTarget) => { navigateListener?.(target) },
+  }
+}
+
+describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-trip flows', () => {
+  it('renders empty states (no scope, empty scripts, empty methods, no source doc -> open DOC)', async () => {
+    const t = createTranslator('en')
+    const emptyCanvasBench = createFakeWorkbench([])
+
+    render(
+      <PlaybooksWorkspace
+        actions={emptyCanvasBench.actions}
+        queryClient={createPlaybooksQueryClient()}
+        t={t}
+      />,
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('playbooks-no-scope')).toBeTruthy()
+    })
+    fireEvent.click(within(screen.getByTestId('playbooks-no-scope')).getByRole('button', { name: 'Back to canvas' }))
+    expect(emptyCanvasBench.openCanvas).toHaveBeenCalledTimes(1)
+    cleanup()
+
+    const canvasId = newCanvasId()
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Story Canvas', sessionId: SessionId('sess-1') }])
+
+    render(
+      <PlaybooksWorkspace
+        actions={bench.actions}
+        queryClient={createPlaybooksQueryClient()}
+        t={t}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
+    })
+
+    // Switch to method library -> empty state
+    fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
+    await waitFor(() => {
+      expect(screen.getByTestId('methods-empty')).toBeTruthy()
+    })
+
+    // Open creation wizard with no source documents -> shows DOC navigation CTA
+    fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
+    await waitFor(() => {
+      expect(screen.getByTestId('create-script-no-source')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Documents' }))
+    expect(bench.openDocuments).toHaveBeenCalledWith({ kind: 'canvas', id: canvasId })
+  })
+
+  it('recovers from scope, script list, method library, create, and script detail failures', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Retry Canvas' }])
+    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const source = bench.documents.create(scope, { title: 'Novel Outline', kind: 'text', content: 'Chapter 1' })
+
+    let failScopes = true
+    let failScripts = true
+    let failCreate = true
+    let failRead = true
+
+    const flakyActions: PlaybooksActions = {
+      ...bench.actions,
+      listCanvases: vi.fn(async () => {
+        if (failScopes) throw new Error('HUA_PLY_STORAGE_FAILED')
+        return [{ id: canvasId, title: 'Retry Canvas' }]
+      }),
+      listScripts: vi.fn(async (s: DocumentScope, page?: Page) => {
+        if (failScripts) throw new Error('HUA_PLY_STORAGE_FAILED')
+        return bench.playbooks.list(s, page)
+      }),
+      createScript: vi.fn(async (s: DocumentScope, input: CreateScriptInput) => {
+        if (failCreate) throw Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' })
+        return bench.playbooks.create(s, input)
+      }),
+      readScript: vi.fn(async (id: ScriptId, focus?: Position) => {
+        if (failRead) throw new Error('HUA_PLY_STORAGE_FAILED')
+        return bench.playbooks.read(id, focus)
+      }),
+    }
+
+    const queryClient = createPlaybooksQueryClient()
+    render(
+      <PlaybooksWorkspace
+        actions={flakyActions}
+        queryClient={queryClient}
+        t={t}
+      />,
+    )
+
+    // 1. Scope load failure -> retry
+    await waitFor(() => {
+      expect(screen.getByTestId('playbooks-scope-error')).toBeTruthy()
+    })
+    failScopes = false
+    fireEvent.click(within(screen.getByTestId('playbooks-scope-error')).getByRole('button', { name: 'Retry' }))
+
+    // 2. Script list failure -> retry
+    await waitFor(() => {
+      expect(screen.getByTestId('playbooks-scripts-error')).toBeTruthy()
+    })
+    failScripts = false
+    fireEvent.click(within(screen.getByTestId('playbooks-scripts-error')).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
+    })
+
+    // 3. Create script failure -> safe localized alert, modal stays open
+    fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
+    const modal = await screen.findByTestId('create-script-modal')
+    fireEvent.change(within(modal).getByLabelText('Script title'), { target: { value: 'Rainy Night' } })
+    fireEvent.click(within(modal).getByTestId('playbook-method-picker-trigger'))
+    const popover = await screen.findByTestId('playbook-method-picker-popover')
+    fireEvent.click(await within(popover).findByRole('button', { name: new RegExp(method.name) }))
+    await waitFor(() => {
+      expect(within(modal).getByLabelText<HTMLSelectElement>('Source document').value).toBe(source.id)
+    })
+    fireEvent.click(within(modal).getByTestId('create-script-submit'))
+    await waitFor(() => {
+      expect(screen.getByTestId('create-script-error').textContent).toContain('Failed to save or load workbench data.')
+    })
+
+    // 4. Create succeeds -> navigate to script detail; also verify detail error + reload on an uncached script
+    failCreate = false
+    fireEvent.click(within(modal).getByTestId('create-script-submit'))
+    await waitFor(() => {
+      expect(screen.getByTestId('script-detail-title').textContent).toBe('Rainy Night')
+    })
+
+    // Seed a second script directly in fake store (not cached in QueryClient) and open it while readScript fails
+    bench.playbooks.create(scope, {
+      title: 'Uncached Script',
+      methodId: method.id,
+      source: { documentId: source.id, version: source.currentVersion },
+      episodes: [{ episode: 1, title: 'Ep 1' }],
+    })
+    fireEvent.click(screen.getByTestId('script-detail-back'))
+    await act(async () => {
+      await queryClient.invalidateQueries()
+    })
+    const uncachedCard = await screen.findByRole('button', { name: /Continue writing: Uncached Script/ })
+    fireEvent.click(uncachedCard)
+    await waitFor(() => {
+      expect(screen.getByTestId('script-detail-error')).toBeTruthy()
+    })
+    failRead = false
+    fireEvent.click(within(screen.getByTestId('script-detail-error')).getByRole('button', { name: 'Reload' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('script-detail-title').textContent).toBe('Uncached Script')
+      expect(screen.getByText(/Focused step:/)).toBeTruthy()
+    })
+  })
+
+  it('prevents duplicate script submissions while a creation request is in flight', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Dedup Canvas' }])
+    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const source = bench.documents.create(scope, { title: 'Treatment', kind: 'text', content: 'Act 1' })
+
+    let resolveCreate: ((view: ScriptView) => void) | undefined
+    const createSpy = vi.fn((s: DocumentScope, input: CreateScriptInput) => new Promise<ScriptView>(resolve => {
+      resolveCreate = resolve
+      void s
+      void input
+    }))
+
+    const actions: PlaybooksActions = {
+      ...bench.actions,
+      createScript: createSpy,
+    }
+
+    render(
+      <PlaybooksWorkspace
+        actions={actions}
+        queryClient={createPlaybooksQueryClient()}
+        t={t}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
+    })
+
+    fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
+    const modal = await screen.findByTestId('create-script-modal')
+    fireEvent.change(within(modal).getByLabelText('Script title'), { target: { value: 'Double Click Test' } })
+    fireEvent.click(within(modal).getByTestId('playbook-method-picker-trigger'))
+    const popover = await screen.findByTestId('playbook-method-picker-popover')
+    fireEvent.click(await within(popover).findByRole('button', { name: new RegExp(method.name) }))
+    await waitFor(() => {
+      expect(within(modal).getByLabelText<HTMLSelectElement>('Source document').value).toBe(source.id)
+    })
+
+    // Configure 2 episodes
+    fireEvent.change(within(modal).getByLabelText('Episode count'), { target: { value: '2' } })
+
+    const submitButton = within(modal).getByTestId('create-script-submit') as HTMLButtonElement
+    const form = modal.querySelector('form')!
+
+    // Fire rapid double-submit before the first request settles
+    fireEvent.click(submitButton)
+    fireEvent.submit(form)
+    fireEvent.click(submitButton)
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledTimes(1)
+      expect(submitButton.disabled).toBe(true)
+    })
+
+    const actualCreated = bench.playbooks.create(scope, {
+      title: 'Double Click Test',
+      methodId: method.id,
+      source: { documentId: source.id, version: source.currentVersion },
+      episodes: [
+        { episode: 1, title: 'Episode 1' },
+        { episode: 2, title: 'Episode 2' },
+      ],
+    })
+
+    await act(async () => {
+      resolveCreate?.(actualCreated)
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('script-detail-title').textContent).toBe('Double Click Test')
+    })
+  })
+
+  it('supports method library inspection, using a method to create, and canvas round-trip with retained right-hand conversation', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const sessionId = SessionId('sess-main-1')
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Main Canvas', sessionId }])
+    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    bench.documents.create(scope, { title: 'Source Story', kind: 'text', content: 'Once upon a time' })
+
+    const MockSessionProvider: SessionProviderComponent = ({ session, children }) => (
+      <div data-session-bound={session?.sessionId ?? 'none'} data-testid="mock-session-provider">
+        {children}
+      </div>
+    )
+    const mockRenderSlot: PropsRenderSlots<'hua.playbooks.conversation'>['renderSlot'] = () => (
+      <div data-testid="embedded-conversation">Active conversation stream</div>
+    )
+
+    render(
+      <PlaybooksWorkspace
+        SessionProvider={MockSessionProvider}
+        actions={bench.actions}
+        queryClient={createPlaybooksQueryClient()}
+        renderSlot={mockRenderSlot}
+        t={t}
+      />,
+    )
+
+    // Right-hand conversation is bound to the active canvas session immediately
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(sessionId)
+      expect(screen.getByTestId('embedded-conversation')).toBeTruthy()
+    })
+    expect(bench.retainSession).toHaveBeenCalledWith(sessionId)
+
+    // Browse method library, inspect snapshot, click "Use this method"
+    fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
+    await waitFor(() => {
+      expect(screen.getByTestId('method-snapshot-detail')).toBeTruthy()
+      expect(screen.getByText('Episode Drafting')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId('method-use-to-create'))
+
+    const modal = await screen.findByTestId('create-script-modal')
+    expect(within(modal).getByTestId('playbook-method-picker-trigger').textContent).toContain(method.name)
+    fireEvent.change(within(modal).getByLabelText('Script title'), { target: { value: 'Midnight Train' } })
+    fireEvent.click(within(modal).getByTestId('create-script-submit'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('script-detail-title').textContent).toBe('Midnight Train')
+    })
+
+    // Right-hand conversation remains bound across method library -> wizard -> opened script
+    expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(sessionId)
+
+    // Round-trip to canvas and back via navigate event
+    fireEvent.click(screen.getByTestId('playbooks-back-to-canvas'))
+    expect(bench.openCanvas).toHaveBeenCalledWith(canvasId)
+
+    await act(async () => {
+      bench.emitNavigate({ view: 'methods', methodId: method.id })
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('method-library-view')).toBeTruthy()
+    })
+    expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(sessionId)
+  })
+})
+
+describe('ui-playbooks Cordis client plugin registration', () => {
+  it('mounts playbooks remote, registers main panel + sidebar entry + conversation slot, and handles canvas round-trip', async () => {
+    const runtime = await SlotTestRuntime.create()
+    onTestFinished(async () => { await runtime.dispose() })
+    const { ctx } = runtime
+    const locale = new LocaleRuntime(ctx)
+    ctx.provide('locale', locale)
+    runtime.slots.installLocale(locale)
+
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const sessionId = SessionId('sess-plugin-1')
+    await runtime.sessions.add({ id: sessionId })
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Plugin Canvas', sessionId }])
+    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const source = bench.documents.create(scope, { title: 'Plugin Source', kind: 'text', content: 'Body' })
+    bench.playbooks.create(scope, {
+      title: 'Plugin Seeded Script',
+      methodId: method.id,
+      source: { documentId: source.id, version: source.currentVersion },
+      episodes: [{ episode: 1, title: 'Episode 1' }],
+    })
+
+    const selectedPanels: (MainPanelId | null)[] = []
+    ctx.provide('layout', {
+      selectPanel(id: MainPanelId | null) { selectedPanels.push(id) },
+    } as never)
+
+    const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    runtime.remote.provideNamespaces({
+      playbooks: {
+        list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),
+        read: vi.fn(async (id: ScriptId, focus?: Position) => ({ ok: true as const, value: bench.playbooks.read(id, focus) })),
+        create: vi.fn(async (s: DocumentScope | null, input: CreateScriptInput) => ({ ok: true as const, value: bench.playbooks.create(s ?? scope, input) })),
+        methods: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.methods(s ?? scope, page) })),
+        method: vi.fn(async (id: MethodId) => ({ ok: true as const, value: bench.playbooks.method(id) })),
+        watch: vi.fn(() => (async function* () {})()),
+      },
+      canvas: {
+        list: vi.fn(async () => ({
+          ok: true as const,
+          value: { items: [{ id: canvasId, title: 'Plugin Canvas', sessionId }], views: [] },
+        })),
+      },
+      documents: {
+        list: vi.fn(async (s: DocumentScope) => ({ ok: true as const, value: bench.documents.list(s) })),
+      },
+      canvasLayout: {
+        ensureMainSession: vi.fn(async () => ({ ok: true as const, value: { sessionId } })),
+      },
+    })
+
+    function MainHost({ renderSlot }: PropsRenderSlots<'main'>) {
+      return <div data-testid="main-host">{renderSlot('main', {}, { entryKey: PLAYBOOKS_PANEL_ID })}</div>
+    }
+
+    await runtime.root.declare({
+      main: { kind: 'keyed', scope: 'root' },
+      'sidebar.panellist': { kind: 'list', scope: 'root' },
+    }, MainHost)
+
+    await runtime.mount(uiPlaybooks)
+
+    // Only playbooksRemote is mounted (never re-mounting canvasRemote or documentsRemote)
+    expect(mountRemote).toHaveBeenCalledTimes(1)
+
+    // Emit hua/playbooks/navigate -> selects PLAYBOOKS_PANEL_ID
+    ctx.emit('hua/playbooks/navigate', { view: 'scripts' })
+    expect(selectedPanels).toEqual([PLAYBOOKS_PANEL_ID])
+
+    const view = runtime.renderRoot()
+    await waitFor(() => {
+      expect(view.getByText('Plugin Seeded Script')).toBeTruthy()
+      expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0)
+    })
+
+    // Round-trip back to canvas selects hua-canvas
+    fireEvent.click(view.getByTestId('playbooks-back-to-canvas'))
+    expect(selectedPanels).toEqual([PLAYBOOKS_PANEL_ID, 'hua-canvas' as MainPanelId])
+  })
+})
