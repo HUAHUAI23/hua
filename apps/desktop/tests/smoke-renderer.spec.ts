@@ -1,0 +1,56 @@
+/** Packaged window boot audit, including reports emitted before firstWindow resolves. */
+import { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { afterEach, expect, it, vi } from 'vitest'
+import { smokeRenderer } from '../scripts/smoke-renderer.mjs'
+
+const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright') as {
+  _electron: { launch(options: { executablePath: string; env: { HUA_HOME: string } }): Promise<object> }
+}
+
+afterEach(() => { vi.restoreAllMocks() })
+
+function windowFixture(history: string[], duringBoot?: string) {
+  const events = new EventEmitter()
+  const waitFor = vi.fn(async () => {
+    if (duringBoot) events.emit('console', { text: () => duringBoot })
+  })
+  const page = Object.assign(events, {
+    consoleMessages: async () => history.map(text => ({ text: () => text })),
+    waitForURL: vi.fn(async () => {}),
+    locator: vi.fn(() => ({ first: () => ({ waitFor }) })),
+  })
+  const close = vi.fn(async () => {})
+  const launch = vi.spyOn(_electron, 'launch').mockResolvedValue({ firstWindow: async () => page, close })
+  return { launch, page, close, waitFor }
+}
+
+it('waits for the packaged workspace to replace the boot page and removes its profile', async () => {
+  const { launch, page, close, waitFor } = windowFixture(['unrelated warning'])
+  await smokeRenderer('Hua.exe')
+  const [options] = launch.mock.calls[0]!
+  expect(options.executablePath).toBe('Hua.exe')
+  expect(page.locator).toHaveBeenCalledWith('#root > :not([data-dsh-boot])')
+  expect(waitFor).toHaveBeenCalledWith(expect.objectContaining({ state: 'attached' }))
+  expect(close).toHaveBeenCalledOnce()
+  expect(existsSync(options.env.HUA_HOME)).toBe(false)
+})
+
+it('reports activation failures buffered at mount before console events arrive', async () => {
+  const history: string[] = []
+  const { waitFor } = windowFixture(history)
+  const report = '1 entry did not activate\n@hua/late: failed'
+  waitFor.mockImplementationOnce(async () => { history.push(report) })
+  await expect(smokeRenderer('Hua')).rejects.toThrow(report)
+})
+
+it.each([
+  { timing: 'before firstWindow', report: '1 entry did not activate\n@hua/example: failed' },
+  { timing: 'during boot', report: '2 entries did not activate\n@hua/a: failed\n@hua/b: pending' },
+])('reports plugin names for activation failures $timing', async ({ timing, report }) => {
+  const { page, close } = timing === 'during boot' ? windowFixture([], report) : windowFixture([report])
+  await expect(smokeRenderer('Hua')).rejects.toThrow(report)
+  expect(page.listenerCount('console')).toBe(0)
+  expect(close).toHaveBeenCalledOnce()
+})

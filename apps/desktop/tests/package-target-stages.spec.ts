@@ -54,7 +54,7 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'])('bounds every unsigned CI subproces
   await packageTarget(invocation, { ...environment, HUA_ROLE: 'CI' }, run)
   const calls = run.run.mock.calls
   expect(calls[0]![3]).toMatchObject({ timeoutMs: 40 * 60_000 })
-  expect(calls.at(-1)![3]).toMatchObject({ timeoutMs: 5 * 60_000 })
+  expect(calls.at(-1)![3]).toMatchObject({ timeoutMs: 7 * 60_000 })
   for (const call of calls.slice(1, -1)) expect(call[3]).toMatchObject({ timeoutMs: 15 * 60_000 })
 })
 
