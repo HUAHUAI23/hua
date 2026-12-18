@@ -18,4 +18,4 @@
 
 本包提供 `ctx.promptPacks` Host 服务。用户覆盖保存在 `prompt_modules`，按链、语言和模块键隔离，并使用预期修订号检查并发写入。`list` 按内置顺序返回覆盖或默认内容，`reset` 写墓碑后恢复对应默认模块。`assemble` 只把系统协议、启用的中间层模块和输出协议按固定顺序拼接，协议两端不进入用户可编辑数据。
 
-迁移和 Host 服务由 `hua-prompt-packs` 插件注册。客户端通过同名 Remote 服务调用 `list`、`save`、`reset` 和 `assemble`。内置包随应用发布，数据库只保存用户覆盖。
+迁移和 Host 服务由 `hua-prompt-packs` 插件注册。本机所有者通过 `promptPacks` Remote 调用 `list`、`save` 和 `reset`，保存时仅接收正文与启用状态。`watch(chain, locale)` 在首次连接、重连和该清单修订后返回当前模块，连续修改可合并。`assemble` 仅供 Host 使用。内置包随应用发布，数据库只保存用户覆盖。

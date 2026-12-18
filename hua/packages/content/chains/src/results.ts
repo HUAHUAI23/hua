@@ -4,6 +4,7 @@ import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { InsertPlanResult, PlanGraph, ShotId } from '@hua/contracts'
 import type { BasisRef } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
+import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetInput } from '@hua/story-assets'
 import type { StyleProfileInput } from '@hua/style-profiles'
 import type { ChainErrorCode } from './errors.ts'
@@ -100,6 +101,8 @@ export interface ChainRun {
   readonly attempt: number
   readonly scope: ChainScope
   readonly chain: ChainKey
+  /** 编译计划只能在冻结请求指定的画布上应用。 */
+  readonly targetCanvasId?: CanvasId
   readonly application: 'direct' | 'playbook' | 'none'
   readonly status: 'running' | ChainCompletion['status']
   readonly progress: { readonly completed: number; readonly total: number }

@@ -196,11 +196,16 @@ it('工作台专属意图跨重启保留，回执失败回滚序号，补记成�
   const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
   onTestFinished(() => { reopened.close() })
   reopened.registerMigrations('chains', CHAIN_MIGRATIONS)
-  const restored = new ChainStore(reopened)
+  const applied = vi.fn(() => reopened.read(db => db.get('SELECT seq FROM chain_runs WHERE id=?', [id])?.seq))
+  const restored = new ChainStore(reopened, applied)
   expect(restored.pendingApplications(id)).toEqual([intent])
   expect(() => restored.beginApplication(id, all, input.initiator, owner)).toThrow('HUA_CHAIN_WRITE_CONFLICT')
   expect(restored.commitApplication(intent.id, receipt)).toEqual(receipt)
   expect(restored.commitApplication(intent.id, { ...receipt, version: 2 })).toEqual(receipt)
+  expect(applied).toHaveBeenCalledExactlyOnceWith({
+    scope, runId: id, seq: 3, itemKey: 'all', targetIds: [receipt.documentId], warnings: [],
+  })
+  expect(applied).toHaveReturnedWith(3)
   restored.releaseApplication(intent.id)
   expect(restored.pendingApplications(id)).toEqual([])
   expect(restored.get(id).seq).toBe(3)

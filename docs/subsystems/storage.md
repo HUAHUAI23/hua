@@ -295,6 +295,23 @@ A run was created, its execution changed, or a member’s output freshness chang
 
 Source: [`hua/packages/canvas/flows/src/contract.ts`](../../hua/packages/canvas/flows/src/contract.ts)
 
+<a id="huachainsapplied--emit"></a>
+
+#### `hua/chains/applied` — emit
+
+目标回执与运行序号已提交。
+
+```ts cordis-catalog
+/**
+ * 目标回执与运行序号已提交。
+ * @mode emit
+ * @param event - 可由 get 和 outcome 补读的应用通知。
+ */
+'hua/chains/applied'(event: ChainAppliedEvent): void
+```
+
+Source: [`hua/packages/content/chains/src/applications.ts`](../../hua/packages/content/chains/src/applications.ts)
+
 <a id="huachainsprogress--emit"></a>
 
 #### `hua/chains/progress` — emit

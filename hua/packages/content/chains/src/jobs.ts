@@ -11,7 +11,7 @@ import { ChainError, type ChainErrorCode } from './errors.ts'
 import { chainDefinitions, type ChainExecution, type ChainRegistry } from './registry.ts'
 import type { ChainRunId, ChainScope } from './requests.ts'
 import type { ChainCompletion, ChainOutcome, ChainRun } from './results.ts'
-import { ChainStore, type StoredChainRun } from './store.ts'
+import type { ChainStore, StoredChainRun } from './store.ts'
 import { requestHash, type ChainInput } from './stored-input.ts'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -90,7 +90,7 @@ export class ChainJobs {
   #disposed = false
 
   constructor(private readonly ctx: Context) {
-    this.#store = new ChainStore(ctx.huaDb)
+    this.#store = ctx.chainStore
     for (const id of this.#store.unfinished()) this.#stop(id, 'interrupted')
   }
 
