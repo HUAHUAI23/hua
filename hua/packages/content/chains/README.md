@@ -92,3 +92,11 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 `assetsExtractChain` 导出可直接装配到 `ChainRegistry` 的资产抽取模块，内置双语系统协议与输出协议（`assetsExtractProtocols`），结合 `@hua/prompt-packs` 的 `assets.extract` 模块完成三层提示词组装。执行器从冻结的 `ChainContext` 读取剧本正文与当前域 AST 清单摘要（`assetInventory`），通过 `runChainOutput` 校验 JSON 结构、身份唯一性、类别与名称冲突、状态继承无环性与原文依据，过滤未变化的已有资产，仅输出新增（`createOnly: true`）或变更（带真实 `AssetId` 与已有父变体 `VariantId`）的 `AssetCandidate` 列表及 `ASSET_UNRESOLVED` 诊断，不提前推测新资产的引用键，也不在执行阶段写入 AST。
 
 确认阶段只允许按 `{ kind: 'asset', itemId }` 逐项应用：仅确认项经 `storyAssets.upsert` 写入并返回 AST 实际分配的 `refKey`，未确认项保持未写入，同项重放直接返回原回执且不重复创建。若新增项在确认前与域内已有同类同名资产冲突，`storyAssets.upsert` 抛出 `HUA_ASSET_CONFLICT` 且 `applyStoredCandidate` 释放本次占位，消除冲突后可重试同项。
+
+## watch 链
+
+`watchChain` / `createWatchChain`（位于 `src/production/watch/`，内置协议见 `watchProtocols`）移植 mina `production.watch` 的直接视觉观察与有序并发逻辑，可经 `ChainRegistry` 与 `@hua/prompt-packs` 的 `production.watch` 模块完成三层提示词组装。
+
+预检在派发前执行：`prepareChainInput`、`prepareChainQuote` 与 `createWatchMediaReader` 按顺序校验模型视觉模态（缺 `image` 模态报 `HUA_CHAIN_MODEL_UNAVAILABLE`，禁止按对照文本臆测画面）、区间语法与时长预算、作用域媒体授权（先于读取媒体库，未授权报 `HUA_CHAIN_FORBIDDEN` 不泄露跨作用域存在性）、媒体就绪状态及实际时长边界（越界报 `HUA_CHAIN_INVALID_INPUT`，不静默截断到末帧），并将采样帧持久化为可经 Session 冷恢复的图片附件块；若 `readMedia` 未返回任何图片块则报 `HUA_CHAIN_MEDIA_UNAVAILABLE`。
+
+执行器通过 `inOrder` 按 Host 配置的分段并发度（默认 `WATCH_CONCURRENCY = 3`）并发执行各区间的 `runChainOutput` 校验与修复，始终按输入区间顺序产出 `WatchObservation`（携带媒体 ID、毫秒区间、观察、匹配、差异与未知项）；识别 `NO_MEDIA_RECEIVED` / `NO_VIDEO_RECEIVED` 为不可修复的 `HUA_CHAIN_MEDIA_UNAVAILABLE` 并停止派发后续分段，取消信号同样中止在途分段并阻止新段派发。看片报告只读（`application: 'none'`），`apply` 与 `beginApplication` 均拒绝写入。
