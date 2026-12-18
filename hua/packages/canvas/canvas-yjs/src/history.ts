@@ -1,8 +1,9 @@
-/** Validate a complete gesture or Agent call before consuming any Yjs stack items. */
+/** Validate a complete gesture, Agent call or plan run before consuming any Yjs stack items. */
 import { isDeepStrictEqual } from 'node:util'
 import type { CanvasChange, CanvasSnapshot } from '@hua/canvas'
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
+import type { PlanChange, PlanProjectionRecord } from './plan.ts'
 import { validateCanvas } from './validate.ts'
 
 type Graph = Pick<CanvasSnapshot, 'nodes' | 'edges'>
@@ -14,6 +15,7 @@ interface Selection {
 
 /** Only the affected records are retained for the lifetime of a stack item. */
 export interface HistoryStep {
+  readonly planChanges: readonly PlanChange[]
   readonly changes: readonly CanvasChange[]
   readonly previousVersions: ReadonlyMap<string, number>
   readonly before: Selection
@@ -46,10 +48,11 @@ export function recordWrites(versions: Map<string, number>, changes: readonly Ca
  * @param previousVersions - Write sequences before this transaction.
  * @param before - Committed projection.
  * @param after - Validated write result.
+ * @param planChanges - Projection rows changed by this transaction.
  * @param merged - Previous input in the same text capture window.
  * @returns The first input's starting values and the latest ending values.
  */
-export function captureStep(changes: readonly CanvasChange[], previousVersions: ReadonlyMap<string, number>, before: Graph, after: Graph, merged?: HistoryStep): HistoryStep {
+export function captureStep(changes: readonly CanvasChange[], previousVersions: ReadonlyMap<string, number>, before: Graph, after: Graph, planChanges: readonly PlanChange[], merged?: HistoryStep): HistoryStep {
   const nodes = new Set(changes.map(change => change.nodeId))
   const edges = new Set(changes.filter(change => change.kind === 'edge_changed').map(change => change.field))
   const select = (graph: Graph): Selection => ({
@@ -58,7 +61,33 @@ export function captureStep(changes: readonly CanvasChange[], previousVersions: 
   })
   // A mediaView write can emit both output_selected and field_changed.
   const writes = new Map(changes.map(change => [writeKey(change), change]))
-  return { changes: [...writes.values()], previousVersions: merged?.previousVersions ?? previousVersions, before: merged?.before ?? select(before), after: select(after) }
+  return { planChanges, changes: [...writes.values()], previousVersions: merged?.previousVersions ?? previousVersions, before: merged?.before ?? select(before), after: select(after) }
+}
+
+/** Replay only the changed parts of each mapping. A later output can outlive a recompile. */
+export function previewPlanHistory(records: ReadonlyMap<string, PlanProjectionRecord>, steps: readonly HistoryStep[], action: 'undo' | 'redo'): PlanChange[] | null {
+  const pending = new Map<string, PlanChange>()
+  for (const step of steps) {
+    for (const { key, before, after } of step.planChanges) {
+      const from = action === 'undo' ? after : before
+      const to = action === 'undo' ? before : after
+      const original = records.get(key)
+      const current = pending.has(key) ? pending.get(key)?.after : original
+      if (current?.nodeId !== from?.nodeId) return null
+      let next = to
+      if (current && from && to) {
+        const inputFingerprint = from.inputFingerprint === to.inputFingerprint ? current.inputFingerprint : to.inputFingerprint
+        const projectedPrompt = from.projectedPrompt === to.projectedPrompt ? current.projectedPrompt : to.projectedPrompt
+        const output = isDeepStrictEqual(from.output, to.output) ? current.output : to.output
+        next = {
+          key, nodeId: current.nodeId, documentId: current.documentId, inputFingerprint,
+          ...(projectedPrompt === undefined ? {} : { projectedPrompt }), ...(output ? { output } : {}),
+        }
+      }
+      pending.set(key, { key, before: original, after: next })
+    }
+  }
+  return [...pending.values()]
 }
 
 /**
