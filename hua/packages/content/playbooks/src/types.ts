@@ -194,12 +194,25 @@ export interface BasisChange extends BasisRef {
 /** 可从焦点位置发起的操作。 */
 export type PlaybookAction = 'estimate' | 'cancel' | 'reconcile' | 'adopt' | 'reject' | 'amend' | 'handoff'
 
+/** 从 1 开始编号，首尾集均在批次内。 */
+export interface EpisodeBatch {
+  readonly index: number
+  readonly from: number
+  readonly to: number
+}
+
+/** batch 标记首个未完成位置所属批次。全剧阶段或阶段已完成时为 null。 */
+export interface StageProgress extends Progress {
+  readonly stageId: StageId
+  readonly batch: EpisodeBatch | null
+}
+
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
 export interface ScriptView extends ScriptSummary {
   readonly method: MethodSnapshot
   readonly source: BasisRef
   readonly episodes: readonly EpisodeSpec[]
-  readonly stages: readonly (Progress & { readonly stageId: StageId })[]
+  readonly stages: readonly StageProgress[]
   readonly focus: Position
   readonly checkpoints: readonly Checkpoint[]
   readonly activeRun: RunView | null

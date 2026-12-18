@@ -1,13 +1,6 @@
 /** 用稳定 ID 展开全剧和逐集位置，顺序门槛与实际送给 CHN 的材料分开。 */
 import { PlaybookError } from './errors.ts'
-import type { Checkpoint, EpisodeSpec, MethodDefinition, Position, StageId, StepDefinition, StepId } from './types.ts'
-
-/** 从 1 开始编号，首尾集均在批次内。 */
-export interface EpisodeBatch {
-  readonly index: number
-  readonly from: number
-  readonly to: number
-}
+import type { Checkpoint, EpisodeBatch, EpisodeSpec, MethodDefinition, Position, StageId, StageProgress, StepDefinition, StepId } from './types.ts'
 
 /** 单个位置独立绑定稿件和采纳历史。 */
 export interface Slot {
@@ -139,4 +132,22 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
     previous = stage
   }
   return slots
+}
+
+/**
+ * @param slots - 按方法顺序展开的位置。
+ * @param valid - 仍然有效的检查点所在位置，不含待审候选。
+ * @returns 各阶段第一处缺口所在批次，以及可继续写作的最早一集。同集按阶段顺序选择。
+ */
+export function progression(slots: readonly Slot[], valid: ReadonlySet<Slot>) {
+  let next: Slot | undefined
+  const stages: StageProgress[] = []
+  for (const [stageId, group] of Map.groupBy(slots, slot => slot.position.stageId)) {
+    const first = group.find(slot => !valid.has(slot))
+    const completed = group.reduce((count, slot) => count + Number(valid.has(slot)), 0)
+    stages.push({ stageId, completed, total: group.length, batch: first?.batch ?? null })
+    if (!first || !first.required.every(input => valid.has(input))) continue
+    if (!next || (first.position.episode ?? 1) < (next.position.episode ?? 1)) next = first
+  }
+  return { stages, next }
 }

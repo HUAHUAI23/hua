@@ -4,7 +4,7 @@ import type { ChainRequest } from '@hua/chains'
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import { PlaybookError } from './errors.ts'
-import { expand, locate, type Slot } from './positions.ts'
+import { expand, locate, progression, type Slot } from './positions.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView,
@@ -129,8 +129,9 @@ export class ScriptState {
    */
   view(focus?: Position): ScriptView {
     const { valid, changes, versions } = this.inspect()
+    const { stages, next } = progression(this.slots, valid)
     const selected = focus ?? this.active?.view.position
-    const slot = selected ? locate(this.slots, selected) : this.slots.find(s => !valid.has(s))
+    const slot = selected ? locate(this.slots, selected) : next
       ?? this.slots.find(s => s.position.stepId === this.method.delivery.stepId)
     if (!slot) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const waiting = slot.required.filter(s => !valid.has(s)).map(s => s.position)
@@ -152,10 +153,6 @@ export class ScriptState {
       if (saved && versions.get(saved.documentId) !== saved.version) actions.push('amend')
       else actions.push('estimate')
     }
-    const stages = this.method.stages.map(({ id: stageId }) => {
-      const group = this.slots.filter(s => s.position.stageId === stageId)
-      return { stageId, completed: group.filter(s => valid.has(s)).length, total: group.length }
-    })
     return structuredClone({
       ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes,
       stages, focus: slot.position, checkpoints: slot.history, activeRun: this.active?.view ?? null, waiting,

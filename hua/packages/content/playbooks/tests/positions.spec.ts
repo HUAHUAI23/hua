@@ -1,9 +1,12 @@
 /** 将 PLY-0 的样本映射到已发布的方法类型。 */
 import { readFileSync } from 'node:fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ContextRef, MethodDefinition, StageId, StepId } from '@hua/playbooks'
+import type { DocumentId, DocumentView } from '@hua/documents'
+import { newCanvasId } from '@hua/ids'
+import type { ContextRef, MethodDefinition, MethodId, RunId, ScriptId, StageId, StepId } from '@hua/playbooks'
 import { describe, expect, it } from 'vitest'
 import { expand, locate, validateMethod } from '../src/positions.ts'
+import { ScriptState } from '../src/script.ts'
 import type { FixtureMethodDefinition, FixturePosition, ProgressionFixtureSet } from './fixtures/schema.ts'
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/progression.fixtures.json', import.meta.url), 'utf8')) as ProgressionFixtureSet
@@ -65,17 +68,56 @@ describe('内存工作台的方法和位置', () => {
     })
   }
 
-  const waitingCases = fixtures.cases.flatMap(({ method, episodes, observations }) =>
-    observations.flatMap(({ label, adopted, focusPosition, expectedWaiting }) =>
-      focusPosition && expectedWaiting ? [{ label, method, episodes, adopted, focusPosition, expectedWaiting }] : []))
+  const scenarios = fixtures.cases.flatMap(({ method, episodes, observations }) =>
+    observations.map(observation => ({ method, episodes, ...observation })))
 
-  it.each(waitingCases)('$label 只等待尚未采纳的必需位置', ({ method, episodes, adopted, focusPosition, expectedWaiting }) => {
-    const slots = expand(definition(method), episodes)
+  it.each(scenarios)('$label 按有效采纳稿计算批次、焦点和实际输入', scenario => {
+    const { method, episodes, adopted, focusPosition, expectedNextPosition, expectedBatch, expectedStageCompleted,
+      expectedContinuityEpisodes, expectedWaiting, expectedPreservedAdoptedVersion } = scenario
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const id = brandString<MethodId>(method.id)
+    const source = { documentId: brandString<DocumentId>('source'), version: 1 }
+    const base = { scope, title: method.name, createdAt: 0, updatedAt: 0 }
+    const docs: DocumentView[] = [{ ...base, id: source.documentId, kind: 'text', currentVersion: 1 }]
+    const work = new ScriptState(
+      { ...definition(method), id, scope, stageCount: method.stages.length, updatedAt: 0 },
+      { methodId: id, title: method.name, source, episodes }, { list: () => docs }, brandString<ScriptId>('work'), 1, 0,
+    )
     const slotAt = ({ stageId, stepId, episode }: FixturePosition) =>
-      locate(slots, { stageId: stage(stageId), stepId: step(stepId), episode })
-    const ready = new Set(adopted.map(item => slotAt(item.position)))
-    const waiting = slotAt(focusPosition).required.filter(slot => !ready.has(slot))
-    expect(waiting.map(slot => slot.position)).toEqual(expectedWaiting.map(item => item.requiredPosition))
+      locate(work.slots, { stageId: stage(stageId), stepId: step(stepId), episode })
+    for (const record of adopted) {
+      const documentId = brandString<DocumentId>(record.documentId)
+      docs.push({ ...base, id: documentId, kind: 'script', currentVersion: record.version })
+      work.append(slotAt(record.position), { documentId, version: record.version }, [], brandString<RunId>(record.documentId))
+    }
+
+    const view = work.view()
+    const complete = view.progress.completed === view.progress.total
+    expect(complete ? null : view.focus).toEqual(expectedNextPosition)
+    if (expectedBatch !== undefined) expect(view.stages[0]?.batch).toEqual(expectedBatch)
+    if (expectedStageCompleted !== undefined) expect(complete).toBe(expectedStageCompleted)
+
+    const target = focusPosition ? slotAt(focusPosition) : locate(work.slots, view.focus)
+    const focused = work.view(target.position)
+    if (expectedWaiting) {
+      expect(focused.waiting).toEqual(expectedWaiting.map(item => item.requiredPosition))
+      if (expectedWaiting.length) {
+        expect(focused.actions).not.toContain('estimate')
+        expect(() => work.prepare(target)).toThrow(expect.objectContaining({ code: 'HUA_PLY_MISSING_INPUT' }))
+      }
+    }
+    if (expectedContinuityEpisodes) {
+      const { materials } = work.prepare(target)
+      expect(materials.flatMap(({ position }) =>
+        position?.stageId === target.position.stageId && position.episode !== null ? [position.episode] : []))
+        .toEqual(expectedContinuityEpisodes)
+    }
+    if (expectedPreservedAdoptedVersion !== undefined) {
+      expect(work.handoff(target.position.episode).version).toBe(expectedPreservedAdoptedVersion)
+      expect(work.prepare(target).intent.target).toMatchObject({
+        kind: 'save', documentId: focused.checkpoints.at(-1)?.documentId, expectedVersion: expectedPreservedAdoptedVersion,
+      })
+    }
   })
 
   it('无 follows 时每集从前一阶段或本阶段的全剧准备开始，集内仍按步骤推进', () => {
