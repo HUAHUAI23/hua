@@ -8,7 +8,7 @@ import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, validateMethod } from './positions.ts'
-import { ScriptState, validateCreation } from './script.ts'
+import { ScriptState, validateCreation, validateEpisodes } from './script.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
   CreateScriptInput, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
@@ -73,12 +73,18 @@ function text(value: unknown): string {
 function episodes(json: unknown): CreateScriptInput['episodes'] {
   const value: unknown = JSON.parse(text(json))
   if (!Array.isArray(value)) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
-  return value.map(item => {
+  const parsed = value.map(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
     const row = item as Record<string, unknown>
     if (typeof row.title !== 'string') throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
     return { episode: number(row.episode), title: row.title }
   })
+  try {
+    validateEpisodes(parsed)
+  } catch (cause) {
+    throw new PlaybookError('HUA_PLY_STORAGE_FAILED', {}, { cause })
+  }
+  return parsed
 }
 
 /** @param row - 作品列表项。 */
@@ -163,14 +169,16 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
       const snapshot = storage(() => database.read(db => method(db, input.methodId, scope)))
       validateCreation(scope, input, options.documents)
       const id = brandString<ScriptId>(uuidv7())
-      const now = Date.now()
-      const work = new ScriptState(snapshot, structuredClone(input), options.documents, id, 1, now)
-      const view = work.view()
-      storage(() => database.transaction(db => db.writeSyncable('scripts', {
-        id, scope_kind: scope.kind, scope_id: scope.id, title: input.title, method_id: snapshot.id,
-        source_document_id: input.source.documentId, source_version: input.source.version,
-        episodes_json: JSON.stringify(input.episodes), revision: 1,
-      })))
+      const view = storage(() => database.transaction(db => {
+        db.writeSyncable('scripts', {
+          id, scope_kind: scope.kind, scope_id: scope.id, title: input.title, method_id: snapshot.id,
+          source_document_id: input.source.documentId, source_version: input.source.version,
+          episodes_json: JSON.stringify(input.episodes), revision: 1,
+        })
+        const row = db.get('SELECT updated_at FROM scripts WHERE id=?', [id])
+        const work = new ScriptState(snapshot, structuredClone(input), options.documents, id, 1, number(row?.updated_at))
+        return work.view()
+      }))
       notify({ scope, methodId: snapshot.id, scriptId: id, revision: 1 })
       return view
     },

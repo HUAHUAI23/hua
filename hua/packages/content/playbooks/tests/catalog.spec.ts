@@ -44,14 +44,31 @@ describe('持久化方法与作品目录', () => {
     expect(() => service.publish(other, definition)).toThrow(expect.objectContaining({ code: 'HUA_PLY_NOT_FOUND' }))
     const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '初稿', author: 'person' })
     const input = { title: '作品', methodId: method.id, source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '第一集' }] }
+    let clock = 2000
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => ++clock)
     const work = service.create(scope, input)
-    expect(work).toMatchObject({ id: expect.any(String), revision: 1, method, source: input.source })
+    now.mockRestore()
+    expect(work).toMatchObject({ revision: 1, method, source: input.source })
+    expect(work.updatedAt).toBe(service.read(work.id).updatedAt)
+    expect(work.updatedAt).toBe(service.list(scope).items.find(item => item.id === work.id)?.updatedAt)
     expect(service.list(scope).items).toMatchObject([{ id: work.id, title: '作品', progress: { completed: 0, total: 1 } }])
     expect(service.read(work.id).source).toEqual(input.source)
     expect(() => service.methods(other)).toThrow(expect.objectContaining({ code: 'HUA_PLY_NOT_FOUND' }))
     expect(() => service.create(other, input)).toThrow(expect.objectContaining({ code: 'HUA_PLY_NOT_FOUND' }))
     expect(() => service.create(scope, { ...input, episodes: [{ episode: 2, title: '跳号' }] }))
       .toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_POSITION' }))
+
+    const multiEpisode = service.create(scope, {
+      ...input, title: '两集作品', episodes: [{ episode: 1, title: '第一集' }, { episode: 2, title: '第二集' }],
+    })
+    database.transaction(db => {
+      db.run('UPDATE scripts SET episodes_json=? WHERE id=?', [JSON.stringify([
+        { episode: 1, title: '第一集' }, { episode: 1, title: '第二集' },
+      ]), multiEpisode.id])
+    })
+    expect(() => service.read(multiEpisode.id)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
+    expect(() => service.list(scope)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
+
     ctx.documents.save(source.id, '新版原文', { author: 'person', expectedVersion: 1 })
     expect(() => service.create(scope, input)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STALE_INPUT' }))
 
@@ -73,7 +90,7 @@ describe('持久化方法与作品目录', () => {
     } finally {
       vi.restoreAllMocks()
     }
-    expect(changed).toHaveBeenCalledTimes(5)
+    expect(changed).toHaveBeenCalledTimes(6)
     expect(changed.mock.calls[0]?.[0]).toMatchObject({ scope, methodId: method.id })
     expect(database.read(db => db.all('SELECT id FROM script_methods ORDER BY updated_at DESC, id DESC'))).toHaveLength(4)
   })
