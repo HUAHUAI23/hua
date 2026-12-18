@@ -68,6 +68,16 @@ export const CHAIN_MIGRATIONS: readonly ModuleMigration[] = [{
       ) STRICT;
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    db.exec(`
+      ALTER TABLE chain_runs ADD COLUMN stage TEXT NOT NULL DEFAULT 'queued'
+        CHECK (stage IN ('queued', 'running', 'repair'));
+      ALTER TABLE chain_runs ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0);
+      UPDATE chain_runs SET stage='running', attempt=1 WHERE job_id IS NOT NULL OR completed>0;
+    `)
+  },
 }]
 
 /** Host 通过 Cordis 管理迁移登记的生命周期。 */
