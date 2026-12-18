@@ -174,4 +174,72 @@ describe('json-output', () => {
       issues: [{ code: 'MODALITY_MISSING', message: '无法查看视频画面' }],
     })
   })
+
+  it('结构与语法报错将修复所需原文与可持久化诊断分开，不回显动态键名或敏感内容', () => {
+    const signedUrl = 'https://signed.example.com/media/clip.mp4?X-Amz-Signature=deadbeef&token=secret-tok-123'
+
+    // 1. 严格对象未允许键：修复消息保留 Zod 原文，持久化诊断只输出受控文案
+    const strictParse = jsonOutputParser(z.strictObject({ content: z.string() }))
+    const extraKey = strictParse(JSON.stringify({ content: 'ok', [signedUrl]: 'extra' }))
+    expect(extraKey.ok).toBe(false)
+    if (!extraKey.ok) {
+      expect(extraKey.issues[0]).toMatchObject({
+        code: 'SCHEMA_INVALID',
+        path: '$',
+        message: '输出包含未允许的字段。',
+      })
+      expect(extraKey.issues[0].repairMessage).toContain(signedUrl)
+      const persisted = formatChainOutputDiagnostic(extraKey.issues[0])
+      expect(persisted).toEqual({ code: 'SCHEMA_INVALID', message: '$: 输出包含未允许的字段。' })
+      expect(JSON.stringify(persisted)).not.toContain('signed.example.com')
+      expect(JSON.stringify(persisted)).not.toContain('X-Amz-Signature')
+    }
+
+    // 2. 动态 record 键名：安全路径保留静态段并用 <key> 脱敏动态键，repairPath 保留原路径
+    const recordParse = jsonOutputParser(z.strictObject({
+      meta: z.record(z.string(), z.strictObject({ count: z.number() })),
+    }))
+    const badRecord = recordParse(JSON.stringify({ meta: { [signedUrl]: { count: 'bad' } } }))
+    expect(badRecord.ok).toBe(false)
+    if (!badRecord.ok) {
+      expect(badRecord.issues[0]).toMatchObject({
+        code: 'SCHEMA_INVALID',
+        path: 'meta.<key>.count',
+        message: '输出字段类型不符合协议要求。',
+        repairPath: `meta.${signedUrl}.count`,
+      })
+      const persisted = formatChainOutputDiagnostic(badRecord.issues[0])
+      expect(persisted).toEqual({ code: 'SCHEMA_INVALID', message: 'meta.<key>.count: 输出字段类型不符合协议要求。' })
+      expect(JSON.stringify(persisted)).not.toContain('signed.example.com')
+    }
+
+    // 3. custom superRefine 报错回显敏感值时，持久化诊断仍保持受控文案
+    const customParse = jsonOutputParser(z.strictObject({ url: z.string() }).superRefine((val, ctx) => {
+      ctx.addIssue({ code: 'custom', path: ['url'], message: `bad value: ${val.url}` })
+    }))
+    const badCustom = customParse(JSON.stringify({ url: signedUrl }))
+    expect(badCustom.ok).toBe(false)
+    if (!badCustom.ok) {
+      expect(badCustom.issues[0].repairMessage).toContain(signedUrl)
+      const persisted = formatChainOutputDiagnostic(badCustom.issues[0])
+      expect(persisted).toEqual({ code: 'SCHEMA_INVALID', message: 'url: 输出未通过结构校验规则。' })
+      expect(JSON.stringify(persisted)).not.toContain('signed.example.com')
+    }
+
+    // 4. JSON 语法报错不回显原始输入片段，修复原文仍保留 V8 语法详情
+    const badJson = parseJsonValue(signedUrl)
+    expect(badJson.ok).toBe(false)
+    if (!badJson.ok) {
+      expect(badJson.issues[0]).toMatchObject({
+        code: 'JSON_SYNTAX',
+        path: '$',
+        message: '输出不是合法的单段 JSON。',
+      })
+      expect(badJson.issues[0].repairMessage).toBeTruthy()
+      const persisted = formatChainOutputDiagnostic(badJson.issues[0])
+      expect(persisted).toEqual({ code: 'JSON_SYNTAX', message: '$: 输出不是合法的单段 JSON。' })
+      expect(JSON.stringify(persisted)).not.toContain('https://')
+      expect(JSON.stringify(persisted)).not.toContain('signed.example.com')
+    }
+  })
 })

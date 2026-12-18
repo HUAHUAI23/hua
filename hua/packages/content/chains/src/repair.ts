@@ -89,9 +89,10 @@ export interface RunChainOutputOptions<T> {
 function formatIssueLine(issue: ChainOutputIssue): string {
   const parts: string[] = []
   if (issue.shotId) parts.push(`shot=${issue.shotId}`)
-  if (issue.path) parts.push(`path=${issue.path}`)
+  const path = issue.repairPath ?? issue.path
+  if (path) parts.push(`path=${path}`)
   parts.push(`code=${issue.code}`)
-  const message = issue.message.trim().slice(0, MAX_ISSUE_LINE_CHARS)
+  const message = (issue.repairMessage ?? issue.message).trim().slice(0, MAX_ISSUE_LINE_CHARS)
   return `- [${parts.join(', ')}] ${message}`
 }
 

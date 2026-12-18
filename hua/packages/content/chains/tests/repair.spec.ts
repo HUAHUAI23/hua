@@ -42,11 +42,11 @@ const parseScript = chains.jsonOutputParser(scriptSchema, value => {
   return { ok: true, value }
 })
 
-async function setup(options: {
+async function setup<T extends { readonly content: string } = z.infer<typeof scriptSchema>>(options: {
   maxRepairs?: number
   locale?: 'zh-Hans' | 'en'
   onAttempt?: (record: chains.ChainOutputAttemptRecord, runId: chains.ChainRunId) => void
-  parse?: chains.ChainOutputParser<z.infer<typeof scriptSchema>>
+  parse?: chains.ChainOutputParser<T>
   overrideMaxRepairs?: number
 } = {}) {
   const { database, open, execution, services, model } = fixture()
@@ -77,14 +77,15 @@ async function setup(options: {
   const stream = vi.spyOn(ctx.llm, 'stream')
   const progressEvents: chains.ChainProgressEvent[] = []
   ctx.on('hua/chains/progress', event => { progressEvents.push(event) })
-  let lastResult: chains.ChainOutputResult<z.infer<typeof scriptSchema>> | undefined
+  let lastResult: chains.ChainOutputResult<T> | undefined
+  const parse = (options.parse ?? parseScript) as chains.ChainOutputParser<T>
   const execute: chains.ChainExecutor = async (_, job) => {
     const output = await chains.runChainOutput({
       unit: 0,
       model: job.model!,
       signal: job.signal,
       locale,
-      parse: options.parse ?? parseScript,
+      parse,
       ...(options.overrideMaxRepairs !== undefined && { maxRepairs: options.overrideMaxRepairs }),
       ...(options.onAttempt && { onAttempt: record => { options.onAttempt!(record, job.runId) } }),
     })
@@ -490,6 +491,94 @@ describe('shared output repair & failure classification', () => {
       diagnostics: [{ code: 'UNKNOWN', message: '模型调用超时或结果未确认，请核对远端状态与账单后再决定是否重新运行。' }],
     })
     assertNoSecrets(thrownBadCode, thrownBadCodeId)
+  })
+
+  it('结构校验与语法报错中的动态键名和临时签名链接不会写入 chain_runs.outcome_json 或读回结果，修复提示仍保留排错详情', async () => {
+    const signedUrl = 'https://signed.example.com/media/clip.mp4?X-Amz-Signature=deadbeef&token=secret-tok-123'
+    const assertNoSecrets = (host: { database: ReturnType<typeof fixture>['database']; jobs: chains.ChainJobs }, id: chains.ChainRunId) => {
+      const row = host.database.read(db => db.get('SELECT outcome_json, error_code FROM chain_runs WHERE id=?', [id]))
+      const persisted = String(row?.outcome_json ?? '')
+      const readBack = JSON.stringify(host.jobs.outcome(id))
+      for (const serialized of [persisted, readBack]) {
+        expect(serialized).not.toContain('signed.example.com')
+        expect(serialized).not.toContain('X-Amz-Signature')
+        expect(serialized).not.toContain('secret-tok-123')
+        expect(serialized).not.toContain('https://')
+      }
+    }
+
+    // 1. strictObject 未允许键带模拟签名链接，maxRepairs=0 直接落库
+    const strictParse = chains.jsonOutputParser(z.strictObject({ content: z.string() }))
+    const strictHost = await setup({ maxRepairs: 0, parse: strictParse })
+    strictHost.stream.mockImplementationOnce(() => reply(JSON.stringify({ content: 'ok', [signedUrl]: 'extra' })))
+    const strictId = strictHost.run().id
+    await strictHost.done
+    expect(strictHost.jobs.outcome(strictId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
+      diagnostics: [
+        { code: 'SCHEMA_INVALID', message: '$: 输出包含未允许的字段。' },
+        { code: 'REPAIR_EXHAUSTED' },
+      ],
+    })
+    assertNoSecrets(strictHost, strictId)
+
+    // 2. 允许修复时，修复提示仍携带原始 Zod 详情帮助模型修正，成功后无泄露
+    const observed: chains.ChainOutputAttemptRecord[] = []
+    const repairHost = await setup({
+      maxRepairs: 1,
+      parse: strictParse,
+      onAttempt: record => { observed.push(record) },
+    })
+    repairHost.stream
+      .mockImplementationOnce(() => reply(JSON.stringify({ content: 'ok', [signedUrl]: 'extra' })))
+      .mockImplementationOnce(() => reply(JSON.stringify({ content: 'ok' })))
+    const repairId = repairHost.run().id
+    await repairHost.done
+    expect(observed[0]?.repairRequest).toContain(signedUrl)
+    expect(repairHost.jobs.outcome(repairId)).toMatchObject({
+      status: 'succeeded',
+      candidate: { chain: 'screenplay', content: 'ok' },
+      diagnostics: [],
+    })
+    assertNoSecrets(repairHost, repairId)
+
+    // 3. 动态 record 键路径带模拟签名链接，落库路径脱敏为 meta.<key>.count
+    const recordParse = chains.jsonOutputParser(z.strictObject({
+      content: z.string(),
+      meta: z.record(z.string(), z.strictObject({ count: z.number() })),
+    }))
+    const recordHost = await setup({ maxRepairs: 0, parse: recordParse })
+    recordHost.stream.mockImplementationOnce(() => reply(JSON.stringify({
+      content: 'ok',
+      meta: { [signedUrl]: { count: 'bad' } },
+    })))
+    const recordId = recordHost.run().id
+    await recordHost.done
+    expect(recordHost.jobs.outcome(recordId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
+      diagnostics: [
+        { code: 'SCHEMA_INVALID', message: 'meta.<key>.count: 输出字段类型不符合协议要求。' },
+        { code: 'REPAIR_EXHAUSTED' },
+      ],
+    })
+    assertNoSecrets(recordHost, recordId)
+
+    // 4. 原始输出本身含签名链接导致 JSON_SYNTAX，落库也不回显链接片段
+    const syntaxHost = await setup({ maxRepairs: 0, parse: strictParse })
+    syntaxHost.stream.mockImplementationOnce(() => reply(signedUrl))
+    const syntaxId = syntaxHost.run().id
+    await syntaxHost.done
+    expect(syntaxHost.jobs.outcome(syntaxId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
+      diagnostics: [
+        { code: 'JSON_SYNTAX', message: '$: 输出不是合法的单段 JSON。' },
+        { code: 'REPAIR_EXHAUSTED' },
+      ],
+    })
+    assertNoSecrets(syntaxHost, syntaxId)
   })
 
   it('运行未取消时上游 AbortError 在首个 usage 前抛出，必须保留 unknown / HUA_CHAIN_OUTCOME_UNKNOWN 与未知用量流水', async () => {

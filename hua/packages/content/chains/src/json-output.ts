@@ -3,11 +3,17 @@ import type { ShotId } from '@hua/contracts'
 import { z } from 'zod'
 import type { ChainDiagnostic, ChainErrorCode } from './errors.ts'
 
-/** 输出校验产生的单条问题，保留定位路径与可选镜号。 */
+/**
+ * 输出校验产生的单条问题，区分可持久化的安全诊断字段与仅用于模型修复的原文详情。
+ * `path` 与 `message` 会经 `formatChainOutputDiagnostic` 写入业务表，不得包含动态键名、密钥或临时签名链接；
+ * `repairPath` 与 `repairMessage` 仅用于构造单轮修复提示，不会落库。
+ */
 export interface ChainOutputIssue {
   readonly code: string
   readonly message: string
   readonly path?: string
+  readonly repairMessage?: string
+  readonly repairPath?: string
   readonly shotId?: ShotId
 }
 
@@ -137,8 +143,135 @@ export function restoreOptionalJsonFields(value: unknown, shape: unknown): unkno
     .map(([key, item]) => [key, restoreOptionalJsonFields(item, key in propertyMap ? propertyMap[key] : additional)]))
 }
 
+function resolveJsonPointer(pointer: string, root: JsonSchemaObject): JsonSchemaObject | undefined {
+  if (!pointer.startsWith('#/')) return undefined
+  let current: unknown = root
+  for (const rawPart of pointer.slice(2).split('/')) {
+    if (!isRecord(current)) return undefined
+    const part = rawPart.replace(/~1/g, '/').replace(/~0/g, '~')
+    if (!Object.hasOwn(current, part)) return undefined
+    current = current[part]
+  }
+  return isRecord(current) ? current : undefined
+}
+
+function expandSchemaNodes(schemas: readonly JsonSchemaObject[], root: JsonSchemaObject): readonly JsonSchemaObject[] {
+  const result: JsonSchemaObject[] = []
+  const visited = new Set<JsonSchemaObject>()
+  const stack = [...schemas]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (!node || visited.has(node)) continue
+    visited.add(node)
+    result.push(node)
+    if (typeof node.$ref === 'string') {
+      const target = resolveJsonPointer(node.$ref, root)
+      if (target) stack.push(target)
+    }
+    for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
+      const list = node[key]
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (isRecord(item)) stack.push(item)
+        }
+      }
+    }
+  }
+  return result
+}
+
+function formatRawPath(path: readonly PropertyKey[]): string {
+  if (path.length === 0) return '$'
+  return path.map(segment => typeof segment === 'symbol' ? '<symbol>' : String(segment)).join('.') || '$'
+}
+
+function safeSchemaPath(path: readonly PropertyKey[], rootSchema: JsonSchemaObject | null): string {
+  if (path.length === 0) return '$'
+  let current: readonly JsonSchemaObject[] = rootSchema ? [rootSchema] : []
+  const segments: string[] = []
+  for (const segment of path) {
+    if (typeof segment === 'number' && Number.isSafeInteger(segment) && segment >= 0) {
+      segments.push(String(segment))
+      if (rootSchema && current.length > 0) {
+        const expanded = expandSchemaNodes(current, rootSchema)
+        const next: JsonSchemaObject[] = []
+        for (const node of expanded) {
+          if (Array.isArray(node.prefixItems) && segment < node.prefixItems.length) {
+            const tupleItem: unknown = node.prefixItems[segment]
+            if (isRecord(tupleItem)) next.push(tupleItem)
+          } else if (isRecord(node.items)) {
+            next.push(node.items)
+          }
+        }
+        current = next
+      }
+      continue
+    }
+    if (typeof segment === 'string' && rootSchema && current.length > 0) {
+      const expanded = expandSchemaNodes(current, rootSchema)
+      const matched: JsonSchemaObject[] = []
+      let declared = false
+      for (const node of expanded) {
+        if (isRecord(node.properties) && Object.hasOwn(node.properties, segment)) {
+          declared = true
+          const prop = node.properties[segment]
+          if (isRecord(prop)) matched.push(prop)
+        }
+      }
+      if (declared) {
+        segments.push(segment)
+        current = matched
+        continue
+      }
+      segments.push('<key>')
+      const dynamic: JsonSchemaObject[] = []
+      for (const node of expanded) {
+        if (isRecord(node.additionalProperties)) dynamic.push(node.additionalProperties)
+        if (isRecord(node.patternProperties)) {
+          for (const patternSchema of Object.values(node.patternProperties)) {
+            if (isRecord(patternSchema)) dynamic.push(patternSchema)
+          }
+        }
+      }
+      current = dynamic
+      continue
+    }
+    segments.push('<key>')
+    current = []
+  }
+  return segments.join('.') || '$'
+}
+
+function controlledSchemaMessage(code: string): string {
+  switch (code) {
+    case 'unrecognized_keys':
+      return '输出包含未允许的字段。'
+    case 'invalid_type':
+      return '输出字段类型不符合协议要求。'
+    case 'invalid_value':
+      return '输出字段取值不在协议允许范围内。'
+    case 'invalid_format':
+      return '输出字段格式不符合协议要求。'
+    case 'too_small':
+    case 'too_big':
+    case 'not_multiple_of':
+      return '输出字段长度或数值超出协议允许范围。'
+    case 'invalid_union':
+      return '输出不符合协议允许的任一结构分支。'
+    case 'invalid_key':
+      return '输出包含不符合协议要求的键名。'
+    case 'invalid_element':
+      return '输出集合元素不符合协议要求。'
+    case 'custom':
+      return '输出未通过结构校验规则。'
+    default:
+      return '输出结构不符合协议要求。'
+  }
+}
+
 /**
  * 解析单段 JSON 文本。截断、尾逗号、夹杂说明文字或多个代码块均判为格式错误。
+ * 原始解析异常仅放入 `repairMessage` 供单轮修复使用，可持久化 `message` 保持受控文案。
  * @param raw - 模型返回的原始文本。
  * @returns 解析出的 JSON 值或格式错误诊断。
  */
@@ -146,8 +279,17 @@ export function parseJsonValue(raw: string): ChainOutputParseResult<unknown> {
   try {
     return { ok: true, value: JSON.parse(unwrapJsonFence(raw)) }
   } catch (error) {
-    const message = error instanceof Error && error.message.trim() ? error.message.trim() : 'Invalid JSON.'
-    return { ok: false, kind: 'format', issues: [{ code: 'JSON_SYNTAX', path: '$', message }] }
+    const repairMessage = error instanceof Error && error.message.trim() ? error.message.trim() : 'Invalid JSON.'
+    return {
+      ok: false,
+      kind: 'format',
+      issues: [{
+        code: 'JSON_SYNTAX',
+        path: '$',
+        message: '输出不是合法的单段 JSON。',
+        repairMessage,
+      }],
+    }
   }
 }
 
@@ -163,7 +305,7 @@ function toJsonSchemaOrNull(schema: z.ZodType): Record<string, unknown> | null {
 }
 
 /**
- * 将输出校验条目归一化为可持久化的 `ChainDiagnostic`，附带定位路径并截断超长消息。
+ * 将输出校验条目归一化为可持久化的 `ChainDiagnostic`，仅使用安全定位路径和受控文案，忽略 `repairPath` 与 `repairMessage`。
  * @param issue - 解析或语义校验产出的单条问题。
  * @returns 可写入终态记录的诊断对象。
  */
@@ -203,16 +345,23 @@ export function jsonOutputParser<Schema extends z.ZodType, Output>(
       if (cachedJsonSchema) result = schema.safeParse(restoreOptionalJsonFields(json.value, cachedJsonSchema))
     }
     if (!result.success) {
-      const mapped: ChainOutputIssue[] = result.error.issues.map(issue => ({
-        code: 'SCHEMA_INVALID',
-        path: issue.path.join('.') || '$',
-        message: issue.message,
-      }))
+      const mapped: ChainOutputIssue[] = result.error.issues.map(issue => {
+        const path = safeSchemaPath(issue.path, cachedJsonSchema ?? null)
+        const rawPath = formatRawPath(issue.path)
+        const repairMessage = issue.message.trim() || undefined
+        return {
+          code: 'SCHEMA_INVALID',
+          path,
+          message: controlledSchemaMessage(issue.code),
+          ...(rawPath !== path && { repairPath: rawPath }),
+          ...(repairMessage && { repairMessage }),
+        }
+      })
       const [first, ...rest] = mapped
       return {
         ok: false,
         kind: 'format',
-        issues: first ? [first, ...rest] : [{ code: 'SCHEMA_INVALID', path: '$', message: 'Invalid output schema.' }],
+        issues: first ? [first, ...rest] : [{ code: 'SCHEMA_INVALID', path: '$', message: '输出结构不符合协议要求。' }],
       }
     }
     if (validate) return validate(result.data)
