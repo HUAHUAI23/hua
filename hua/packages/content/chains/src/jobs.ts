@@ -8,6 +8,7 @@ import type { JobHandle, JobOutcome, JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ChainDefinition } from './contract.ts'
 import { ChainError, type ChainErrorCode } from './errors.ts'
+import { classifyChainFailure } from './failure.ts'
 import { chainDefinitions, type ChainExecution, type ChainRegistry } from './registry.ts'
 import type { ChainRunId, ChainScope } from './requests.ts'
 import type { ChainCompletion, ChainOutcome, ChainRun } from './results.ts'
@@ -240,10 +241,15 @@ export class ChainJobs {
       this.#settle(id, model ? { ...result, usage: model.usage } : result, binding.compilerVersion)
     } catch (error) {
       if (!this.#active.has(id)) return
-      const errorCode = error instanceof ChainError ? error.code : 'HUA_CHAIN_OUTCOME_UNKNOWN'
-      const status = errorCode === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'unknown'
-        : errorCode === 'HUA_CHAIN_INTERRUPTED' ? 'interrupted' : 'failed'
-      this.#settle(id, { status, errorCode, usage: model?.usage ?? result?.usage ?? current.usage, diagnostics: [] })
+      const classified = classifyChainFailure(error, signal)
+      const usage = model?.usage ?? result?.usage ?? current.usage
+      if (classified.status === 'cancelled') {
+        this.#settle(id, { status: 'cancelled', usage, diagnostics: classified.diagnostics })
+      } else {
+        this.#settle(id, {
+          status: classified.status, errorCode: classified.errorCode, usage, diagnostics: classified.diagnostics,
+        })
+      }
     }
   }
 
