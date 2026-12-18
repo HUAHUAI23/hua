@@ -3018,6 +3018,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
+      '@hua/prompt-packs':
+        specifier: workspace:~
+        version: link:../../content/prompt-packs
       '@hua/usage':
         specifier: workspace:~
         version: link:../../generation/usage

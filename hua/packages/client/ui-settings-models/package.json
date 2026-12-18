@@ -31,6 +31,7 @@
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/connections": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/prompt-packs": "workspace:~",
     "@hua/usage": "workspace:~"
   },
   "devDependencies": {
