@@ -9,6 +9,7 @@
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/jobs/jobs" },
+    { "path": "../../../../packages/llm/llm" },
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
     { "path": "../documents" },

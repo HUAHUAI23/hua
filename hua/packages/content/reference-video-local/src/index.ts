@@ -18,3 +18,5 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'reference_videos', entityType: 'reference_video' }), 'reference videos')
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('reference_video', 'backup'), 'reference video originals')
 }
+
+export type { VisionRoute, VisionBatch } from './vision-plan.ts'

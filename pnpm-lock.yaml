@@ -3329,6 +3329,9 @@ importers:
       '@deepseek-ai/dsh-jobs':
         specifier: workspace:^
         version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -3344,6 +3347,9 @@ importers:
       '@hua/reference-video':
         specifier: workspace:~
         version: link:../reference-video
+      big.js:
+        specifier: ^7.0.1
+        version: 7.0.1
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -3354,6 +3360,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@types/big.js':
+        specifier: ^6.2.2
+        version: 6.2.2
 
   hua/packages/content/story-assets:
     dependencies:

@@ -108,5 +108,12 @@ export function createSampling(ctx: Context, resolve: (id: ReferenceId) => Local
     return Buffer.from(image.bytes)
   }
 
-  return { sample, preview, forget: (id: ReferenceId) => selections.delete(id) }
+  function currentSample(id: ReferenceId, sampleId: SampleId) {
+    const selection = selections.get(id)
+    const ref = source(id, selection?.rev)
+    if (!selection || selection.sample.sampleId !== sampleId) throw new ReferenceVideoError('HUA_REF_NOT_FOUND')
+    return { reference: ref, sample: structuredClone(selection.sample) }
+  }
+
+  return { sample, preview, currentSample, forget: (id: ReferenceId) => selections.delete(id) }
 }
