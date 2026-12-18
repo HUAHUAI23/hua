@@ -1,7 +1,10 @@
 /** Exercise packing with resolved manifests, actual shared report validation and model snapshots. */
-import { CompileReportSchema, isPlanItemBlocked, MediaObjectIdSchema, PlanBindingSchema, ShotIdSchema } from '@hua/contracts'
+import {
+  CompileReportSchema, DocumentIdSchema, InsertablePlanGraphSchema, isPlanItemBlocked, MediaObjectIdSchema,
+  ModelKeySchema, PlanBindingSchema, PlanGraphSchema, ShotIdSchema,
+} from '@hua/contracts'
 import { expect, it } from 'vitest'
-import { packShotSlots, renderShotPrompts, resolveShotReferences, type ShotCapabilities } from '../src/index.ts'
+import { compilePlanGraph, packShotSlots, renderShotPrompts, resolveShotReferences, type ShotCapabilities } from '../src/index.ts'
 import { loadCompilerFixtureDataset } from './fixtures/loader.ts'
 import { fixtureShot, snapshot } from './fixtures/snapshot.ts'
 import type { FixtureModelProfile } from './fixtures/types.ts'
@@ -26,6 +29,52 @@ function capabilities({ capabilities: caps, defaultDurationSeconds, modelKey }: 
 
 for (const file of ['slots-and-capabilities.fixtures.json', 'references.fixtures.json'] as const) {
   for (const fixture of loadCompilerFixtureDataset(file).cases) {
+    it(`${fixture.id} / whole graph`, () => {
+      const shots = fixture.shots.map(({ input }, index) => ({
+        ...fixtureShot(fixture, index), ordinal: input.ordinal, title: input.title,
+        ...(input.sourceDuration && { sourceDuration: input.sourceDuration }),
+      }))
+      const first = fixture.shots[0]
+      if (!first) throw new Error(fixture.id)
+      const manifest = snapshot(fixture, first.input)
+      const episodeVariantBindings = fixture.shots.flatMap(({ input }) =>
+        snapshot(fixture, input).episodeVariantBindings?.map(item => ({
+          ...item, shotId: item.shotId ?? ShotIdSchema.parse(input.shotId),
+        })) ?? [])
+      // The fixture's symbolic media IDs must retain aliases when mapped to contract UUIDs.
+      const ids = new Map<string, typeof mediaId>()
+      function identify<T extends { mediaId: typeof mediaId }>(item: T) {
+        const id = ids.get(item.mediaId) ?? MediaObjectIdSchema.parse(`019181fc-23ae-7c2a-8b89-${String(ids.size).padStart(12, '0')}`)
+        ids.set(item.mediaId, id)
+        return { ...item, mediaId: id }
+      }
+      const request = {
+        shots, locale: fixture.locale, compilerVersion: '1',
+        documentId: DocumentIdSchema.parse('019181fc-23ae-7c2a-8b89-2653af02bc3a'),
+        video: { model: ModelKeySchema.parse(fixture.modelProfile.modelKey), params: {} },
+        firstFrame: { model: ModelKeySchema.parse('still'), params: {} },
+        capabilities: capabilities(fixture.modelProfile),
+        snapshot: {
+          assets: manifest.assets.map(asset => ({ ...asset, images: asset.images.map(identify) })),
+          voices: manifest.voices.map(identify), uploads: manifest.uploads.map(identify), episodeVariantBindings,
+        },
+      }
+      const result = compilePlanGraph(request)
+      if (!result.ok) throw new Error(result.code)
+      expect(JSON.stringify(compilePlanGraph(request))).toBe(JSON.stringify(result))
+      expect(PlanGraphSchema.parse(result.graph)).toEqual(result.graph)
+      expect(InsertablePlanGraphSchema.safeParse(result.graph).success).toBe(fixture.graphInsertable)
+      expect(result.insertable).toBe(fixture.graphInsertable)
+      for (const [index, item] of result.graph.items.entries()) {
+        const expected = fixture.shots[index]?.expected
+        if (!expected) throw new Error(item.identity.shotId)
+        expect(item.identity).toEqual({ kind: 'shot', documentId: request.documentId, shotId: expected.identity.shotId })
+        expect(isPlanItemBlocked(item)).toBe(!expected.insertable)
+        expect(item.edges.map(({ source, target }) => ({ fromNodeKey: source, toNodeKey: target }))).toEqual(expected.edges)
+        expect(item.group?.containerType).toBe(expected.keyframeNode ? 'flow_group' : undefined)
+      }
+    })
+
     for (const [ordinal, { input, expected }] of fixture.shots.entries()) {
       it(`${fixture.id} / ${input.shotId}`, () => {
         const shot = fixtureShot(fixture, ordinal)

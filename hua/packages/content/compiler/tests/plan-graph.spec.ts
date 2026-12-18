@@ -2,6 +2,7 @@
 import {
   DocumentIdSchema, InsertablePlanGraphSchema, MediaObjectIdSchema, ModelKeySchema, PlanGraphSchema, ShotIdSchema,
 } from '@hua/contracts'
+import type { AssetId, VariantId } from '@hua/story-assets/types'
 import { expect, it } from 'vitest'
 import { compilePlanGraph, type CompilePlanInput } from '../src/index.ts'
 
@@ -91,4 +92,68 @@ it('reports a shared blocked reference once and blocks insertion of the whole gr
   ])
   expect(result.graph.items[0]?.report.issues.map(issue => issue.code)).toContain('reference_image_unsupported')
   expect(result.graph.items[1]?.report.issues).toEqual([])
+})
+
+it('invalidates only the changed primary image consumers and their continuation chain', () => {
+  const variantId = 'base' as VariantId
+  const alternative = MediaObjectIdSchema.parse('019181fc-23ae-7c2a-8b89-2653af02bc3d')
+  const third = { shotId: ShotIdSchema.parse('sh_other'), ordinal: 3, title: '远景', body: '@img_old' }
+  function withPrimary(changed: boolean) {
+    return compile({
+      ...input, shots: [
+        { ...opening, keyframe: { prompt: '@char_lin' } },
+        { shotId: next, ordinal: 2, title: '转身', body: '@prev 转身', continuesFromShotId: shotId },
+        third,
+      ],
+      snapshot: {
+        ...input.snapshot,
+        assets: [{
+          id: 'lin' as AssetId, refKey: 'char_lin', defaultVariantId: variantId,
+          variants: [{ id: variantId, refKey: 'var_lin', stateKey: 'base', title: '默认' }],
+          images: [
+            { variantId, refKey: 'img_old', mediaId, isPrimary: !changed },
+            { variantId, refKey: 'img_new', mediaId: alternative, isPrimary: changed },
+          ],
+        }],
+      },
+    }).graph.items
+  }
+  const original = withPrimary(false)
+  const changed = withPrimary(true)
+  expect(original.map(item => item.identity)).toEqual(changed.map(item => item.identity))
+  expect(original.map(item => item.nodes.map(node => node.key))).toEqual(changed.map(item => item.nodes.map(node => node.key)))
+  expect(changed.map((item, i) => item.inputFingerprint !== original[i]?.inputFingerprint)).toEqual([true, true, false])
+  expect(changed[2]).toEqual(original[2])
+})
+
+it('normalizes nested parameter keys but preserves array order', () => {
+  const withParams = (params: CompilePlanInput['video']['params']) =>
+    JSON.stringify(compile({ ...input, video: { ...input.video, params } }))
+  const original = withParams({ seed: 7, options: [{ b: true, a: null }, 2] })
+  expect(withParams({ options: [{ a: null, b: true }, 2], seed: 7 })).toBe(original)
+  expect(withParams({ seed: 7, options: [2, { b: true, a: null }] })).not.toBe(original)
+})
+
+it('tracks compilation inputs even when rendering masks the difference', () => {
+  const base = { ...input, shots: [opening], style: { id: 'ink', rev: 1 } }
+  const fingerprint = (overrides: Partial<CompilePlanInput>) =>
+    compile({ ...base, ...overrides }).graph.items[0]?.inputFingerprint
+  const original = fingerprint({})
+  expect(fingerprint({ shots: [{ ...opening, ordinal: 5, title: '新标题' }] })).toBe(original)
+  for (const change of [
+    { locale: 'en' },
+    { compilerVersion: '2' },
+    { style: { id: 'ink', rev: 2 } },
+    { video: { ...input.video, params: { ratio: '4:3' } } },
+    { video: { ...input.video, model: ModelKeySchema.parse('another') } },
+    { firstFrame: { model: ModelKeySchema.parse('still'), params: { seed: 43 } } },
+    { capabilities: { ...input.capabilities, maxReferenceImages: 3 } },
+    { shots: [{ ...opening, body: '@keyframe 停下。' }] },
+    { shots: [{ ...opening, sourceShotBody: '雨巷' }] },
+    { shots: [{ ...opening, sourceDuration: { kind: 'seconds', seconds: 6 } }] },
+    { shots: [{ ...opening, aspect: '1:1' }] },
+    { shots: [{ ...opening, keyframe: { prompt: '@upload_a' } }] },
+  ] satisfies Partial<CompilePlanInput>[]) {
+    expect(fingerprint(change)).not.toBe(original)
+  }
 })
