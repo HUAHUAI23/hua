@@ -113,6 +113,9 @@
     - id: hua-prompt-presets
       name: '@hua/prompt-presets'
 
+    - id: hua-prompt-packs
+      name: '@hua/prompt-packs'
+
     - id: hua-agent-kit
       name: '@hua/agent-kit'
 
