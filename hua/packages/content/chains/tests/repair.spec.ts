@@ -72,8 +72,8 @@ async function setup(options: {
   })
   const grant = { digest: quote.digest, ...quote.estimate }
   const approval = vi.fn<chains.ChainSpendPolicy['approval']>(() => grant)
-  const preview = vi.fn()
-  const recordUsage = vi.fn()
+  const preview = vi.fn<NonNullable<chains.ChainModelBinding['preview']>>()
+  const recordUsage = vi.fn<chains.ChainModelBinding['recordUsage']>()
   const stream = vi.spyOn(ctx.llm, 'stream')
   const progressEvents: chains.ChainProgressEvent[] = []
   ctx.on('hua/chains/progress', event => { progressEvents.push(event) })
@@ -226,16 +226,18 @@ describe('shared output repair & failure classification', () => {
       [3, raw3, false],
     ])
     expect(host.jobs.get(id)).toMatchObject({ status: 'failed', stage: 'repair', attempt: 3 })
-    expect(host.jobs.outcome(id)).toMatchObject({
+    const exhaustedOutcome = host.jobs.outcome(id)
+    expect(exhaustedOutcome).toMatchObject({
       status: 'failed',
       errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
       usage: { metrics: { calls: 3, unknownCalls: 0 } },
-      diagnostics: [
-        { code: 'UNKNOWN_REF', shotId, message: 'content: 未授权引用 @char_ghost' },
-        { code: 'REPAIR_EXHAUSTED', message: expect.stringContaining('2/2') },
-      ],
     })
-    expect(host.jobs.outcome(id)).not.toHaveProperty('candidate')
+    expect(exhaustedOutcome?.diagnostics[0]).toEqual({
+      code: 'UNKNOWN_REF', shotId, message: 'content: 未授权引用 @char_ghost',
+    })
+    expect(exhaustedOutcome?.diagnostics[1]).toMatchObject({ code: 'REPAIR_EXHAUSTED' })
+    expect(exhaustedOutcome?.diagnostics[1]?.message).toContain('2/2')
+    expect(exhaustedOutcome).not.toHaveProperty('candidate')
   })
 
   it('允许向下限制 maxRepairs 为 0，拒绝超过报价上限的 maxRepairs', async () => {
@@ -244,13 +246,11 @@ describe('shared output repair & failure classification', () => {
     const zeroId = zero.run().id
     await zero.done
     expect(zero.stream).toHaveBeenCalledOnce()
-    expect(zero.jobs.outcome(zeroId)).toMatchObject({
-      status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
-      diagnostics: [
-        { code: 'JSON_SYNTAX' },
-        { code: 'REPAIR_EXHAUSTED', message: expect.stringContaining('0/0') },
-      ],
-    })
+    const zeroOutcome = zero.jobs.outcome(zeroId)
+    expect(zeroOutcome).toMatchObject({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
+    expect(zeroOutcome?.diagnostics[0]).toMatchObject({ code: 'JSON_SYNTAX' })
+    expect(zeroOutcome?.diagnostics[1]).toMatchObject({ code: 'REPAIR_EXHAUSTED' })
+    expect(zeroOutcome?.diagnostics[1]?.message).toContain('0/0')
 
     const exceeded = await setup({ maxRepairs: 1, overrideMaxRepairs: 2 })
     const exceededId = exceeded.run().id
@@ -291,13 +291,14 @@ describe('shared output repair & failure classification', () => {
         expect(host.result()?.attempts[0]?.raw).toBe(raw1)
         expect(host.result()?.attempts[0]?.repairRequest).toContain('@char_ghost')
       }
-      expect(host.jobs.outcome(id)).toMatchObject({
+      const budgetOutcome = host.jobs.outcome(id)
+      expect(budgetOutcome).toMatchObject({
         status: 'failed',
         errorCode: expectedCode,
         usage: { metrics: { calls: 1, unknownCalls: 0 } },
-        diagnostics: expect.arrayContaining([expect.objectContaining({ code: expectedCode })]),
       })
-      expect(host.jobs.outcome(id)).not.toHaveProperty('candidate')
+      expect(budgetOutcome?.diagnostics.some(item => item.code === expectedCode)).toBe(true)
+      expect(budgetOutcome).not.toHaveProperty('candidate')
     },
   )
 

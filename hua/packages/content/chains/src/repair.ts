@@ -124,6 +124,10 @@ function stopDiagnostic(errorCode: ChainErrorCode, locale: PromptLocale): ChainD
   return undefined
 }
 
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted
+}
+
 function resolveMaxRepairs(quoted: number, override: number | undefined): number {
   if (!Number.isSafeInteger(quoted) || quoted < 0) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   if (override === undefined) return quoted
@@ -189,7 +193,7 @@ export async function runChainOutput<T>(options: RunChainOutputOptions<T>): Prom
   const buildPrompt = options.buildRepairPrompt ?? buildChainRepairPrompt
   const attempts: ChainOutputAttemptRecord[] = []
 
-  if (signal.aborted) {
+  if (isAborted(signal)) {
     return { ok: false, status: 'cancelled', category: 'cancelled', attempts, repairs: 0, diagnostics: [] }
   }
 
@@ -215,7 +219,7 @@ export async function runChainOutput<T>(options: RunChainOutputOptions<T>): Prom
   let attempt = 1
   let repairs = 0
   for (;;) {
-    if (signal.aborted) {
+    if (isAborted(signal)) {
       return { ok: false, status: 'cancelled', category: 'cancelled', attempts, repairs, diagnostics: [] }
     }
     const parsed = parse(raw)
@@ -252,7 +256,7 @@ export async function runChainOutput<T>(options: RunChainOutputOptions<T>): Prom
       }
     }
 
-    if (signal.aborted) {
+    if (isAborted(signal)) {
       const record: ChainOutputAttemptRecord = { unit, attempt, raw, outcome: parsed.kind, issues }
       attempts.push(record)
       onAttempt?.(record)
@@ -283,7 +287,7 @@ export async function runChainOutput<T>(options: RunChainOutputOptions<T>): Prom
     attempts.push(record)
     onAttempt?.(record)
 
-    if (signal.aborted) {
+    if (isAborted(signal)) {
       return { ok: false, status: 'cancelled', category: 'cancelled', attempts, repairs, diagnostics: [] }
     }
 
