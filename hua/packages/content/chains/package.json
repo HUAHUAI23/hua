@@ -34,8 +34,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
-    "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:~",
-    "@hua/db": "workspace:~"
+    "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:~"
   },
   "files": [
     "lib/index.js",
