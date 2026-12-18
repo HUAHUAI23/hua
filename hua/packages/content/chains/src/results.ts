@@ -7,7 +7,7 @@ import type { CostEstimate } from '@hua/generation'
 import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetInput } from '@hua/story-assets'
 import type { StyleProfileInput } from '@hua/style-profiles'
-import type { ChainErrorCode } from './errors.ts'
+import type { ChainDiagnostic, ChainErrorCode } from './errors.ts'
 import type { ChainKey, ChainRunId, ChainScope, StyleSource, WatchSegment } from './requests.ts'
 
 /** 运行内稳定的资产候选项，独立于 AST 最终分配的引用键。 */
@@ -74,7 +74,7 @@ export type ApplyReceipt =
 /** 各次尝试合计的用量和可定位的诊断。 */
 export interface ChainAccounting {
   readonly usage: CostEstimate
-  readonly diagnostics: readonly { readonly code: string; readonly message: string; readonly shotId?: ShotId }[]
+  readonly diagnostics: readonly ChainDiagnostic[]
 }
 
 /** 执行器只产生候选和用量，应用回执由 Host 单独追加。 */
