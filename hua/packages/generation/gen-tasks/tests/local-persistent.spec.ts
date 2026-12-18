@@ -1,5 +1,6 @@
 /** SQLite local task service uses the same black-box contract as the fake. */
 import { Context } from '@deepseek-ai/cordis'
+import { TaskInitiatorSchema } from '@hua/contracts'
 import { openTestDatabase, type SqliteSession } from '@hua/db'
 import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
 import { newMediaObjectId, newProjectId, uuidv7 } from '@hua/ids'
@@ -195,6 +196,78 @@ describe('ctx.localTasks SQLite service', () => {
     late.resolve({ status: 'succeeded', outputMediaId: newMediaObjectId() })
     await expect(running).rejects.toMatchObject({ code: 'HUA_TASK_STATE_CONFLICT' })
     expect(restarted.get(projectId, taskId)).toEqual(final)
+  })
+
+  it('取消和成功按提交顺序裁决，收据写入失败回滚整个终态事务', async () => {
+    const { service, ctx, open } = setup()
+    const { huaDb } = ctx
+    const initiator = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'original', callId: 'call' })
+    const input = { ...request(), initiator }
+    const { projectId } = input
+    const success = { status: 'succeeded', outputMediaId: newMediaObjectId() } as const
+    huaDb.transaction(db => db.exec(`
+      CREATE TABLE released(id TEXT PRIMARY KEY);
+      CREATE TRIGGER reject_receipt BEFORE INSERT ON local_task_deliveries
+        BEGIN SELECT RAISE(ABORT, 'receipt rejected'); END;
+    `))
+    const visible: string[] = []
+    const receipts = () => huaDb.read(db => db.all('SELECT * FROM local_task_deliveries ORDER BY task_id'))
+    ctx.on('hua/task/local-settled', event => {
+      if (receipts().some(row => row.task_id === event.taskId)) visible.push(event.status)
+    })
+    ctx.effect(() => service.registerExecutor('compose', {
+      run: async () => success,
+      onSettled(db, task) { db.run('INSERT INTO released VALUES (?)', [task.taskId]) },
+    }))
+    const queued = service.enqueue(input, () => {})
+    await expect(service.cancel(projectId, queued.taskId)).rejects.toThrow('receipt rejected')
+    expect(service.get(projectId, queued.taskId)).toEqual(queued)
+    expect(huaDb.read(db => db.all('SELECT * FROM released'))).toEqual([])
+    expect(receipts()).toEqual([])
+    huaDb.transaction(db => db.exec('DROP TRIGGER reject_receipt'))
+    const cancelled = await service.cancel(projectId, queued.taskId)
+    const enqueue = () => service.enqueue({ ...input, idempotencyKey: uuidv7() }, () => {}).taskId
+    const running = enqueue()
+    const late = service.run(projectId, running)
+    await service.cancel(projectId, running)
+    const lost = await late
+    expect(lost.status).toBe('cancelled')
+    expect(lost).not.toHaveProperty('outputMediaId')
+    const won = await service.run(projectId, enqueue())
+    expect(await service.cancel(projectId, won.taskId)).toEqual(won)
+    const person = service.enqueue(request(), () => {})
+    await service.run(person.projectId, person.taskId)
+    service.dispose()
+    open()
+    expect(visible).toEqual(['cancelled', 'cancelled', 'succeeded'])
+    expect(receipts()).toEqual([cancelled, lost, won].map(task => expect.objectContaining({
+      task_id: task.taskId, status_version: task.statusVersion, session_id: 'original', state: 'pending',
+    })))
+  })
+
+  it('从 v1 升级仅补建已结束的 Agent 任务收据，重新加载保留送达标记', () => {
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(cleanup)
+    const unregister = database.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS.slice(0, 1))
+    const agent = { author: 'agent', sessionId: 'original', callId: 'call' }
+    const id = uuidv7()
+    database.transaction(db => {
+      function insert(taskId: string, status: string, initiator: object) {
+        db.run(`INSERT INTO local_tasks(task_id,kind,project_id,initiator_json,idempotency_key,input_digest,
+          status,status_version,generation,progress_json,created_at,updated_at)
+          VALUES(?,'compose',?,?,?,'edl',?,2,0,'{"stage":"check","completed":0,"total":1}',1,1)`,
+        [taskId, newProjectId(), JSON.stringify(initiator), taskId, status])
+      }
+      insert(id, 'cancelled', agent)
+      insert(uuidv7(), 'queued', agent)
+      insert(uuidv7(), 'cancelled', { author: 'person' })
+    })
+    unregister()
+    database.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS)()
+    database.transaction(db => db.run("UPDATE local_task_deliveries SET state='delivered'"))
+    database.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS)
+    expect(database.read(db => db.all('SELECT task_id,status_version,session_id,state FROM local_task_deliveries')))
+      .toEqual([{ task_id: id, status_version: 2, session_id: 'original', state: 'delivered' }])
   })
 
   it('跨服务同键并发由 SQLite 唯一约束收敛，认领只允许一个代次', async () => {

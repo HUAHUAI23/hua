@@ -267,6 +267,10 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
       candidate.status === 'succeeded' ? candidate.outputMediaId : null, candidate.status === 'failed' ? json(candidate.error) : null,
       task.taskId, task.projectId, task.status, task.generation, task.statusVersion, Number(task.cancelRequested)])
     if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+    if (task.initiator.author === 'agent') {
+      db.run("INSERT INTO local_task_deliveries(task_id,status_version,session_id,state) VALUES(?,?,?,'pending')",
+        [task.taskId, candidate.statusVersion, task.initiator.sessionId])
+    }
     return candidate
   }
 
