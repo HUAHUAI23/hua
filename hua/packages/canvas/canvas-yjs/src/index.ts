@@ -591,8 +591,6 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
 
 /** SQLite-backed room collection, also usable with a temporary database in tests. */
 export class CanvasYjsProviderService implements CanvasYjsProvider {
-  /** Plan origins committed by this provider, exposed for focused contract fixtures. */
-  readonly planOrigins: PlanOrigin[] = []
   readonly #database: HuaDb
   readonly #config: Config
   readonly #steps = new WeakMap<Y.UndoManager['undoStack'][number], HistoryStep>()
@@ -691,18 +689,12 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     for (const node of projected.nodes) {
       if (!isDeepStrictEqual(currentNodes.get(node.id), node)) writes.push({ kind: 'write_node', node })
     }
-    for (const node of before.nodes) {
-      if (node.createdBy === 'plan' && projected.records.every(record => record.nodeId !== node.id) && !projected.orphanNodeIds.includes(node.id)) {
-        writes.push({ kind: 'remove_node', nodeId: node.id })
-      }
-    }
     for (const edge of projected.edges) {
       if (!isDeepStrictEqual(currentEdges.get(edge.id), edge)) writes.push({ kind: 'write_edge', edge })
     }
     for (const edge of before.edges) if (!projected.edges.some(candidate => candidate.id === edge.id)) writes.push({ kind: 'remove_edge', edgeId: edge.id })
     const seq = writes.length === 0 ? room.seq : this.transact(id, origin, writes, projected.records)
     if (writes.length === 0) this.persistPlanState(id, projected.records)
-    if (writes.length > 0) this.planOrigins.push({ ...origin })
     room.plan = new Map(projected.records.map(record => [record.key, record]))
     return planResult(id, seq, projected)
   }
