@@ -499,8 +499,8 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   }
 
   /** Remove a connection and its stored keychain value. */
-  @Remote('remove')
-  async remove(id: string): Promise<void> {
+  @Remote('removeConnection')
+  async removeConnection(id: string): Promise<void> {
     const connectionId = ConnectionIdSchema.parse(id)
     const record = this.ctx.connections.list().find(item => item.id === connectionId)
     this.ctx.connections.remove(connectionId)

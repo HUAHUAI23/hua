@@ -503,7 +503,7 @@ describe('plugin apply', () => {
       connections: {
         list: vi.fn(async () => ({ ok: true, value: sampleConnections })),
         upsert: vi.fn(),
-        remove: vi.fn(),
+        removeConnection: vi.fn(),
         test: vi.fn(async () => ({ ok: true, value: { ok: true, latencyMs: 50, message: 'ok' } })),
         sourceFor: vi.fn(async () => ({ ok: true, value: 'byok' as const })),
         setSourceFor: vi.fn(async () => ({ ok: true, value: undefined })),

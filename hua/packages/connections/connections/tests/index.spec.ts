@@ -141,6 +141,20 @@ it('stores a submitted BYOK secret in the keychain and omits it from the remote 
   await ctx.fiber.dispose()
 })
 
+it('removes the selected connection and its credential via removeConnection', async () => {
+  const ctx = new Context()
+  const saved = new ConnectionSelector()
+  const unset = vi.fn(async () => {})
+  saved.register(connection('011', 'byok', { secretRef: 'HUA_CONNECTION_OLD' }))
+  ctx.provide('connections', saved as never)
+  ctx.provide('credentials', { unset } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  await controller.removeConnection(id('011'))
+  expect(saved.list()).toEqual([])
+  expect(unset).toHaveBeenCalledWith('HUA_CONNECTION_OLD')
+  await ctx.fiber.dispose()
+})
+
 it('rejects an unsupported LLM update before changing the stored credential', async () => {
   const ctx = new Context()
   const existing = connection('011', 'byok', { kind: 'llm', format: 'openai-compatible', secretRef: 'HUA_CONNECTION_OLD' })
