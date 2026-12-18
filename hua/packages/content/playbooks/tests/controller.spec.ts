@@ -10,10 +10,13 @@ import {
   chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest,
 } from '@hua/chains'
 import { TaskInitiatorSchema } from '@hua/contracts'
+import { openTestDatabase } from '@hua/db'
 import { createFakeDocuments, type DocumentScope } from '@hua/documents'
 import { newCanvasId, uuidv7, type ProjectId } from '@hua/ids'
 import {
   createFakePlaybooks,
+  createPlaybookCatalog,
+  PLAYBOOK_MIGRATIONS,
   getPlaybookRemoteContext,
   PlaybooksController,
   PlaybookScriptSync,
@@ -1180,4 +1183,68 @@ it('在线订阅超窗收到同修订 cursor_expired 时无需重连或手动刷
     expect(sync.view?.activeRun?.state).toBe('awaiting_checkpoint')
   })
   expect(sync.view?.revision).toBe(2)
+})
+
+it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重放不产生重复帧', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const harness = await createHostHarness({
+    resolveContext: () => ({ scope, canAccess: item => item.id === scope.id, approved: () => true }),
+  })
+  const { ctx, documents } = harness
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  database.registerMigrations('playbooks', PLAYBOOK_MIGRATIONS)
+  for (const table of ['script_methods', 'scripts', 'script_checkpoints']) {
+    database.registerBackupTable({ table, entityType: table.slice(0, -1) })
+  }
+  const catalog = createPlaybookCatalog({ ctx, database, documents, canAccess: item => item.id === scope.id })
+  Object.assign(harness.service, catalog)
+  const abort = new AbortController()
+  onTestFinished(() => { abort.abort() })
+  const stream = await harness.openWatch(harness.makePeer(), { scope }, abort.signal)
+  const iterator = stream[Symbol.asyncIterator]()
+  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'reset' })
+  const { work, method } = harness.createScriptInScope(scope)
+  const scriptId = work.id
+  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { methodId: method.id } })
+  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 1 } })
+  const runId = brandString<RunView['id']>(uuidv7())
+  const chainRunId = brandString<NonNullable<RunView['chainRunId']>>(uuidv7())
+  const draft = documents.create(scope, {
+    kind: 'text', title: '初稿', content: '重逢', basisRefs: [{ documentId: work.source.documentId, version: work.source.version }],
+    ...PERSON_ORIGIN,
+  })
+  database.transaction(db => {
+    db.run(`INSERT INTO script_runs (id, created_at, updated_at, script_id, request_id, request_hash,
+      position_json, inputs_json, target_json, state, chain_run_id)
+      VALUES (?, 1, 1, ?, ?, 'digest', ?, ?, ?, 'applying', ?)`, [
+      runId, scriptId, nextRequestId(), JSON.stringify(work.focus), JSON.stringify([{ ...work.source, position: null }]),
+      JSON.stringify({ kind: 'create', title: '初稿' }), chainRunId,
+    ])
+    db.exec(`CREATE TRIGGER fail_adoption BEFORE UPDATE ON script_runs
+      BEGIN SELECT RAISE(ABORT, 'rollback'); END`)
+  })
+  const commit = () => {
+    catalog.commitAdoption({ scriptId, expectedRevision: 1 }, runId, {
+      kind: 'document', runId: chainRunId, documentId: draft.id, version: 1,
+    })
+  }
+  expect(commit).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
+  expect(catalog.read(scriptId)).toMatchObject({ revision: 1, checkpoints: [] })
+  database.transaction(db => {
+    db.exec('DROP TRIGGER fail_adoption')
+  })
+  commit()
+  expect(catalog.read(scriptId, work.focus)).toMatchObject({
+    revision: 2, checkpoints: [{ kind: 'adopt', runId, documentId: draft.id }],
+  })
+  expect(catalog.list(scope).items[0]?.progress.completed).toBe(1)
+  expect(commit).toThrow(expect.objectContaining({ code: 'HUA_PLY_REVISION_CONFLICT' }))
+  const after = catalog.publish(scope, METHOD_DEF)
+  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 2 } })
+  expect(await readNextFrame(iterator)).toMatchObject({
+    kind: 'checkpoint', event: { scriptId, revision: 2, seq: 1, documentId: draft.id, version: 1 },
+  })
+  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'run', event: { runId, chainRunId, state: 'adopted' } })
+  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { methodId: after.id } })
 })

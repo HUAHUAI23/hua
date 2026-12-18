@@ -28,7 +28,7 @@ const profile = StyleProfileInputSchema.extend({
 }).strict()
 const candidateSchema = z.discriminatedUnion('chain', [
   z.strictObject({ chain: z.literal('screenplay'), ...document }),
-  z.strictObject({ chain: z.literal('style'), profile }),
+  z.strictObject({ chain: z.literal('style'), profile, unchanged: z.literal(true).optional() }),
   z.strictObject({ chain: z.literal('assets_extract'), items }),
   z.strictObject({
     chain: z.literal('storyboard'), ...document, shots: z.array(z.strictObject({
@@ -58,7 +58,9 @@ export function settleRun(db: SqliteSession, entry: StoredChainRun, result: Chai
   const { status, diagnostics, usage } = result
   const candidate = result.status === 'succeeded' ? result.candidate : undefined
   const outcome = { diagnostics, candidate: candidate?.chain === 'shots_compile' ? { chain: candidate.chain } : candidate }
-  if ((candidate && candidate.chain !== entry.run.chain) || !outcomeSchema.safeParse(outcome).success) {
+  if ((candidate && candidate.chain !== entry.run.chain)
+    || (candidate?.chain === 'style' && candidate.unchanged && entry.request.chain === 'style' && !entry.request.intent.current)
+    || !outcomeSchema.safeParse(outcome).success) {
     throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
   }
   const now = Date.now()
@@ -81,6 +83,9 @@ export function readCompletion(db: SqliteSession, entry: StoredChainRun, row: Sq
   const diagnostics = parsed.diagnostics as ChainCompletion['diagnostics']
   if (status === 'succeeded') {
     if (candidate?.chain !== request.chain) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    if (candidate.chain === 'style' && candidate.unchanged && request.chain === 'style' && !request.intent.current) {
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    }
     const value: ChainCandidate = request.chain === 'shots_compile'
       ? { chain: request.chain, graph: readPlan(db, id, request.intent) }
       : candidate as ChainCandidate

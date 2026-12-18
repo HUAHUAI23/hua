@@ -70,6 +70,14 @@ Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区�
 
 `unrepairable` 错误、修复次数耗尽、超出预算或审批失效、流截断、模型不可用和取消均不继续修复。`classifyChainFailure` 与 `classifyLlmFailure` 将链错误、LLM 失败码和运行中止信号归类到终态状态、失败类别和可持久化诊断：仅以运行 `AbortSignal` 确认主动取消，且仅持久化白名单错误码和受控文案（不落盘原始供应商报错文本）；缺少用量确认的已派发调用始终保持 `HUA_CHAIN_OUTCOME_UNKNOWN`。失败时用 `toChainFailureCompletion` 返回终态，保留安全定位诊断、尝试次数和实际累计用量。
 
+## style 链
+
+`styleChain` 实现 `style`（对应 `style.bind` 提示词包）的单链提炼与局部修订，内置中英文系统协议和输出协议（`styleProtocols`），并复用 `runChainOutput` 做确定性 JSON 校验与有限修复。
+
+- **空档案首次提炼**：请求不带 `current` 时，冻结输入阶段若域内已存在风格档案即提前报 `HUA_CHAIN_STALE_INPUT`；模型必须返回完整档案（`summary`、`image.prompt`、`video.prompt`，以及可选的 `image.negativePrompt`、`video.negativePrompt`、`referenceNotes`）。确认应用后以 `expectedRev: null` 保存为第 1 版。
+- **已有档案局部修订**：请求携带 `current: { id, rev }` 时，执行器只读取报价时通过 `model.context(0)` 冻结的 `StyleProfile`，用 `parseStyleBindPatch` 解析差量并经 `applyStyleBindPatch` 按字段覆盖；省略字段原样保留，`negativePrompt: null` 显式清空避用元素，`referenceNotes` 整体替换；无实际字段变化（如返回 `{}` 或字段值均未变化）时保留原 `sourceText`、标记 `candidate.unchanged: true` 并附 `STYLE_NO_CHANGES` 诊断，确认应用时跳过写库并返回原 `{ id, rev }` 回执，不递增修订号也不使基于同版的其他有效候选过期。
+- **冲突保护**：候选确认前 `revalidate` 核对当前域档案的 `id` 与 `rev`；若并发写入已产生新版本则报 `HUA_CHAIN_STALE_INPUT` 并释放占位。若并发修改恰好发生在 `revalidate` 与 `styleProfiles.save` 之间，原子修订冲突 `HUA_STYLE_PROFILE_REV_CONFLICT` 映射为 `HUA_CHAIN_WRITE_CONFLICT` 并释放占位，禁止覆盖新版本，原候选仍可通过 `outcome` 查看。
+
 ## 界面 Remote
 
 Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅本机所有者可访问。每次调用的第一个参数是当前 `sessionId`，Host 用画布服务双向核对绑定并确定项目或独立画布。编译请求和计划应用另核对目标画布。服务提供方用传入的 UI 会话复核报价、审批并记录模型输入，继续负责域内资源授权。
@@ -84,3 +92,19 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 `screenplayChain`（位于 `src/writing/screenplay/`，内置协议见 `screenplayProtocols`）从创作意图与可选原文、上一稿、承接稿生成纯 Markdown 剧本候选，可经 `ChainRegistry` 与 `@hua/prompt-packs` 的 `writing.screenplay` 模块完成三层提示词组装。
 
 输出经 `parseScreenplayOutput` 确定性校验并接入 `runChainOutput` 有限修复循环：仅剥离首尾不可见字符与单个外层 Markdown 代码围栏，拒绝空文本、未闭合或非协议围栏、JSON/XML 结构化包装、超过 `MAX_SCREENPLAY_CHARS`（50 万字符）的超长正文以及正文中的 `@ref` 标记。命中 `@ref` 时，持久化诊断仅保留受控文案，具体标记仅写入单轮修复提示。候选按与冻结输入和应用复核一致的顺序（原文、上一稿、承接稿）携带不含区间的 `basisRefs`，确认应用后经 DOC 新建或追加 `script` 版本；上游或目标文档版本变化时拒绝写入并保留原候选。
+
+## 内置链模块
+
+### `assets_extract`
+
+`assetsExtractChain` 导出可直接装配到 `ChainRegistry` 的资产抽取模块，内置双语系统协议与输出协议（`assetsExtractProtocols`），结合 `@hua/prompt-packs` 的 `assets.extract` 模块完成三层提示词组装。执行器从冻结的 `ChainContext` 读取剧本正文与当前域 AST 清单摘要（`assetInventory`），通过 `runChainOutput` 校验 JSON 结构、身份唯一性、类别与名称冲突、状态继承无环性与原文依据，过滤未变化的已有资产，仅输出新增（`createOnly: true`）或变更（带真实 `AssetId` 与已有父变体 `VariantId`）的 `AssetCandidate` 列表及 `ASSET_UNRESOLVED` 诊断，不提前推测新资产的引用键，也不在执行阶段写入 AST。
+
+确认阶段只允许按 `{ kind: 'asset', itemId }` 逐项应用：仅确认项经 `storyAssets.upsert` 写入并返回 AST 实际分配的 `refKey`，未确认项保持未写入，同项重放直接返回原回执且不重复创建。若新增项在确认前与域内已有同类同名资产冲突，`storyAssets.upsert` 抛出 `HUA_ASSET_CONFLICT` 且 `applyStoredCandidate` 释放本次占位，消除冲突后可重试同项。
+
+## 分镜链与固定读写格式
+
+`storyboardChain` 对应 `writing.storyboard`，提供中英文内置协议 `storyboardProtocols` 与执行器 `executeStoryboardChain`。固定分镜格式按块组织：`#shot <正整数序号> [sh_xxxx]`（可选 `- <标题>`）、`duration: <n>s`、可选 `continues: sh_xxxx | <接续依据>`、可选 `source: <来源>`、`---`、正文提示词及可选 `--- keyframe ---` 首帧提示词分段。
+
+`parseStoryboardDocument` 与 `formatStoryboardDocument` 负责分镜文档的解析与规范化写回，保留镜号、时长、接续、来源与提示词，输出可被 `@hua/compiler` 的 `parseShotText` 直接消费。手改稿往返通过 `repairStoryboardShotIds`、`ensureStoryboardShotIds`、`renumberStoryboardShots`、`replaceStoryboardShot`、`insertStoryboardShot`、`removeStoryboardShots` 和 `mergeStoryboardByShotId` 维护稳定镜号与位置顺序。
+
+执行期 `parseStoryboardOutput` 严格拒绝空正文、非协议包装、重复显示镜号、重复稳定镜号、缺失或非正整数秒时长、缺失/后向/成环接续及资产清单外的 `@ref`，可纠正问题交由 `runChainOutput` 有限修复循环处理。成功候选携带规范化文本、结构化镜头列表与按请求顺序冻结的 `basisRefs`（剧本及可选草稿），应用前复核上游版本、资产清单、风格修订号与目标文档预期版本，确认后写入 DOC 的 `storyboard` 文档版本。

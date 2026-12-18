@@ -171,7 +171,7 @@
 | REF-3 | 实现视频区间采样与本地预览 [#414](https://github.com/HUAHUAI23/hua/issues/414) | 0.75 | REF-2、REF-0、MED-3a、MED-3b |
 | REF-4 | 绑定外发帧、视觉报价、审批和请求日志 [#415](https://github.com/HUAHUAI23/hua/issues/415) | 1 | REF-3、POL-1c、PLT-ATTACHd、GEN-POOLc |
 | REF-5 | 执行视觉分批分析并合并切点 [#416](https://github.com/HUAHUAI23/hua/issues/416) | 1 | REF-4 |
-| REF-6 | 接入分析 job、取消、防重和启动对账 [#417](https://github.com/HUAHUAI23/hua/issues/417) | 1 | REF-2、REF-5、TSK-2b |
+| REF-6 | 接入分析 job、取消、防重、进度事件和启动对账 [#417](https://github.com/HUAHUAI23/hua/issues/417) | 1 | REF-2、REF-5、TSK-2b |
 | REF-7 | 实现逐镜拆合、资产替换与 DOC 差异保存 [#418](https://github.com/HUAHUAI23/hua/issues/418) | 1 | REF-2、REF-5、AST-1b、DOC-1b、CHN-5d |
 | REF-8 | 接入参考片工具、授权和卡片回放 [#419](https://github.com/HUAHUAI23/hua/issues/419) | 1 | REF-6、REF-7、TOOL-GENa、UI-CARDS-2b、UI-CARDS-2c |
 | REF-9 | 接入参考片 Controller、导入采样和分析面板 [#420](https://github.com/HUAHUAI23/hua/issues/420) | 1 | REF-6、UI-LAYOUT、UI-CANVAS-4a、UI-CARDS-2c |

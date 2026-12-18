@@ -13,7 +13,7 @@ import {
 /** Host 提供的事务、事件和 Job 注册入口。 */
 export interface FakeLocalTaskOptions {
   readonly database: Pick<HuaDb, 'transaction'>
-  readonly events: Pick<Context, 'emit'>
+  readonly events: Context
   readonly startJob: (spec: JobSpec) => JobId
 }
 
