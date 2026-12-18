@@ -38,7 +38,7 @@ Host 通过 `currentSample(id, sampleId)` 鉴权并读取当前绑定和采样�
 
 ## 运行编排、取消、防重与启动对账
 
-`createReferenceAnalysis(host, storage, access, resolve, options)` 提供视觉分析的运行编排入口（`estimate`、`analyze`、`cancel`、`getRun`、`findRunByKey`、`reconcile`、`dispose`）。启动时自动对账 `reference_runs` 中无进程内可接管 job 的未终结运行：一律标为 `interrupted`，若 `pending_batch` 非空（请求已发出而响应未落库）同时标出 `HUA_REF_OUTCOME_UNKNOWN` 与 `unknownSpend: true`，不自动重发。
+`createReferenceAnalysis(ctx, host, storage, access, resolve, options)` 提供视觉分析的运行编排入口（`estimate`、`analyze`、`cancel`、`getRun`、`findRunByKey`、`reconcile`、`dispose`）。启动时自动对账 `reference_runs` 中无进程内可接管 job 的未终结运行：一律标为 `interrupted`，若 `pending_batch` 非空（请求已发出而响应未落库）同时标出 `HUA_REF_OUTCOME_UNKNOWN` 与 `unknownSpend: true`，不自动重发。
 
 `analyze(input, key, approval)` 在当前可信作用域内按 `(scope_kind, scope_id, request_key)` 去重：等价侧重且审批与原会话一致时返回原运行，异参报 `HUA_REF_KEY_CONFLICT`（优先于 `HUA_REF_BUSY`）。新请求先完成审批与预算校验，再于 SQLite 登记 `queued`，随后通过 `ctx.jobs.start`（`kind: 'hua-reference'`）登记并异步串行派发各批。
 

@@ -1,6 +1,6 @@
 /** 视觉分析运行编排：SQLite 登记、ctx.jobs 派发、幂等取消、防重、候选持久化与启动对账。 */
 import { createHash } from 'node:crypto'
-import type { Logger } from '@deepseek-ai/cordis'
+import type { Context, Logger } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { JobId, type JobHandle, type JobOutcome, type JobRegistry, type JobToolCall } from '@deepseek-ai/dsh-jobs'
 import { BlockAssembler } from '@deepseek-ai/dsh-llm'
@@ -31,7 +31,6 @@ declare module '@deepseek-ai/dsh-jobs' {
 export interface ReferenceAnalysisHost extends VisionHost {
   readonly huaDb: Pick<HuaDb, 'read' | 'transaction'>
   readonly jobs: Pick<JobRegistry, 'start' | 'kill'>
-  readonly emit: (event: 'hua/reference/progress', payload: RefProgress) => void
   readonly logger: Pick<Logger, 'warn'>
 }
 
@@ -343,6 +342,7 @@ function dbStorage<T>(operation: () => T): T {
 
 /**
  * 创建参考片视觉分析运行编排服务，并在启动时自动对账历史未终结运行。
+ * @param ctx - 注册进度事件的 Cordis 上下文。
  * @param host - 共享同一 Host 生命周期的数据库、作业、LLM、附件、Session 与策略服务。
  * @param storage - 来自同一 Host 的绑定存储与采样预览。
  * @param access - 每次调用解析可信作用域与所属会话。
@@ -351,6 +351,7 @@ function dbStorage<T>(operation: () => T): T {
  * @returns 估价、登记派发、幂等取消、运行查询、启动对账和释放方法。
  */
 export function createReferenceAnalysis(
+  ctx: Context,
   host: ReferenceAnalysisHost,
   storage: StorageSource,
   access: ReferenceAnalysisAccess,
@@ -364,7 +365,7 @@ export function createReferenceAnalysis(
 
   function emitProgress(run: LocalRefRun): void {
     try {
-      host.emit('hua/reference/progress', toProgress(run))
+      ctx.emit('hua/reference/progress', toProgress(run))
     } catch (error) {
       host.logger.warn('Reference video progress listener failed after commit', { runId: run.runId, error })
     }

@@ -15,6 +15,7 @@ import { Config, HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
 import * as documents from '@hua/documents'
 import { newCanvasId, newProjectId, uuidv7, type MediaObjectId } from '@hua/ids'
 import * as media from '@hua/media-store'
+import { z } from 'zod'
 import {
   ReferenceVideoError, type AnalysisInput, type Approval, type ReferenceVideo, type RefProgress, type RefRunId, type RequestId,
 } from '@hua/reference-video'
@@ -218,14 +219,18 @@ async function createHostFixture(options: {
   vi.spyOn(ctx.mediaDerive, 'probe').mockImplementation(async () => ({
     mime: 'video/mp4', width: 64, height: 32, durationMs, fps: null, hasAudio: false,
   }))
-  const deriveFrames: typeof ctx.mediaDerive.derive = async (id, request) => {
-    if (request.kind !== 'frames' || !request.timesMs) throw new Error('unexpected derive kind')
+  function deriveFrames<R extends media.DeriveRequest>(
+    id: MediaObjectId,
+    request: R,
+  ): Promise<Extract<media.MediaDerivative, { kind: R['kind'] }>>
+  function deriveFrames(id: MediaObjectId, request: media.DeriveRequest): Promise<media.MediaDerivative> {
+    if (request.kind !== 'frames' || !('timesMs' in request)) throw new Error('unexpected derive kind')
     const frames = request.timesMs.map(timeMs => {
       const bytes = Buffer.from(`png-frame-${timeMs}`)
       return { timeMs, bytes, sha256: createHash('sha256').update(bytes).digest('hex') }
     })
-    return {
-      id: brandString<media.DerivationId>('derivation-test'),
+    return Promise.resolve({
+      id: z.uuidv7().brand<'DerivationId'>().parse(uuidv7()),
       mediaId: id,
       width: 64,
       height: 32,
@@ -233,7 +238,7 @@ async function createHostFixture(options: {
       kind: 'frames' as const,
       frames,
       sha256: createHash('sha256').update(frames.map(frame => frame.sha256).join('')).digest('hex'),
-    }
+    })
   }
   vi.spyOn(ctx.mediaDerive, 'derive').mockImplementation(deriveFrames)
 
@@ -263,6 +268,7 @@ async function createHostFixture(options: {
 
   const activeRoute = options.visionRoute ?? route
   const analysis = local.createReferenceAnalysis(
+    ctx,
     {
       huaDb: ctx.huaDb,
       jobs: stubJobs.jobs,
@@ -270,7 +276,6 @@ async function createHostFixture(options: {
       sessions: ctx.sessions,
       attachments,
       huaPolicy: { evaluate },
-      emit: (event, payload) => { ctx.emit(event, payload) },
       logger: ctx.logger,
     },
     storage,
@@ -798,6 +803,7 @@ describe('referenceVideoContract（本地存储 + 分析编排）', () => {
     }
 
     const scopedAnalysis = local.createReferenceAnalysis(
+      host.ctx,
       {
         huaDb: host.ctx.huaDb,
         jobs: host.stubJobs.jobs,
@@ -805,7 +811,6 @@ describe('referenceVideoContract（本地存储 + 分析编排）', () => {
         sessions: host.ctx.sessions,
         attachments,
         huaPolicy: { evaluate: () => ({ kind: 'allow' }) },
-        emit: (event, payload) => { host.ctx.emit(event, payload) },
         logger: host.ctx.logger,
       },
       scopedStorage,
