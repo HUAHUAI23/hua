@@ -31,14 +31,15 @@ export function planSampling(input: RangeMs, durationMs: number, config: z.outpu
  * MED 的 frames 时间是请求值。另读解码 PTS，避免用平均帧率推算变帧率视频。
  * @param path - MED 校验过的本地原件路径。
  * @param range - 以原片为基准的选段。
- * @returns 仅输出相对选段起点的帧元数据，Host 限制输出大小与超时。
+ * @returns 仅输出相对原片起点的帧元数据，Host 限制输出大小与超时。
  */
 export function timingArgs(path: string, range: RangeMs): string[] {
-  const end = (range.endMs - range.startMs) * 1000
+  const trim = `trim=start_pts=${range.startMs * 1000}:end_pts=${range.endMs * 1000}`
   return [
-    '-v', 'error', '-protocol_whitelist', 'file', '-ss', (range.startMs / 1000).toFixed(3),
+    '-v', 'error', '-protocol_whitelist', 'file', '-copyts', '-start_at_zero',
+    '-ss', (range.startMs / 1000).toFixed(3),
     '-noautorotate', '-i', path, '-map', '0:V:0', '-an', '-sn', '-dn',
-    '-vf', `settb=AVTB,trim=end_pts=${end},metadata=mode=add:key=ref:value=1,metadata=mode=print:key=ref:file=-`,
+    '-vf', `settb=AVTB,${trim},metadata=mode=add:key=ref:value=1,metadata=mode=print:key=ref:file=-`,
     '-fps_mode', 'passthrough', '-f', 'null', '-',
   ]
 }
@@ -57,8 +58,8 @@ export function displayTimes(output: string, plan: ReturnType<typeof planSamplin
     const pts = Number(match?.[1])
     if (!Number.isSafeInteger(pts)) throw new ReferenceVideoError('HUA_REF_SAMPLE_FAILED')
     // 向上取整到第一毫秒，向下取整会让 MED 解出上一帧。
-    const ms = range.startMs + Math.ceil(pts / 1000)
-    if (pts >= 0 && ms < range.endMs) times.add(ms)
+    const ms = Math.ceil(pts / 1000)
+    if (pts >= range.startMs * 1000 && ms < range.endMs) times.add(ms)
   }
   const sorted = [...times].sort((a, b) => a - b)
   const first = sorted[0]

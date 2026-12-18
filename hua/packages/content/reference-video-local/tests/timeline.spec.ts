@@ -26,10 +26,10 @@ it('按选段长度等距取点，包含首尾并遵守帧数与时长预算', (
 
 it('变帧率按实际显示帧排序去重，保留区间内首帧与末帧，排除越界帧', () => {
   const plan = planSampling(range, 2100, defaults)
-  const output = metadata(2_000_000, 1_990_001, -1, 40_000, 80_001, 80_001, 1_800_000)
+  const output = metadata(2_100_000, 2_090_001, 99_999, 140_000, 180_001, 180_001, 1_900_000)
   expect(displayTimes(output, plan)).toEqual([140, 181, 2091])
-  expect(displayTimes(metadata(0), plan)).toEqual([100])
-  for (const bad of ['', 'frame:0 pts:NOPTS', metadata(-1000, 2_000_000)]) {
+  expect(displayTimes(metadata(100_000), plan)).toEqual([100])
+  for (const bad of ['', 'frame:0 pts:NOPTS', metadata(-1000, 2_100_000)]) {
     expect(() => displayTimes(bad, plan)).toThrow(expect.objectContaining({ code: 'HUA_REF_SAMPLE_FAILED' }))
   }
 })

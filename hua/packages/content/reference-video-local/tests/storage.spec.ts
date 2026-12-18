@@ -264,3 +264,20 @@ it('相同 DOC 版本的不同绑定不能串用游标，数据库拒绝重复�
   service.detach(first.referenceId)
   expect(service.list(scope)).toEqual([second])
 })
+
+it('拒绝越界、空区间、小数和跨域采样，未通过校验时不启动解码', async () => {
+  const { ctx, service, attach, select } = await setup()
+  const { referenceId } = attach()
+  const probe = vi.spyOn(ctx.mediaDerive, 'probe')
+  for (const [startMs, endMs] of [[-1, 2], [1, 1], [2, 1], [0.5, 2], [0, 2001]] as const) {
+    await expect(service.sample(referenceId, { startMs, endMs })).rejects.toMatchObject(invalidRange)
+  }
+  const range = { startMs: 0, endMs: 2000 }
+  select(other)
+  await expect(service.sample(referenceId, range)).rejects.toMatchObject(notFound)
+  expect(probe).not.toHaveBeenCalled()
+  select(scope)
+  probe.mockRejectedValueOnce(new media.MediaError('HUA_MEDIA_UNAVAILABLE'))
+  await expect(service.sample(referenceId, range)).rejects.toMatchObject({ code: 'HUA_REF_SAMPLE_FAILED' })
+  expect(ctx.ffmpeg.run).not.toHaveBeenCalled()
+})
