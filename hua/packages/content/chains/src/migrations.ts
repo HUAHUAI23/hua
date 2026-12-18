@@ -1,6 +1,7 @@
 /** CHN 本机运行记录。提示词覆盖与风格档案由各自插件登记备份。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import { ChainJobs } from './jobs.ts'
 
 const hex = '[0-9a-f]'
 const uuid = `${hex.repeat(8)}-${hex.repeat(4)}-7${hex.repeat(3)}-[89ab]${hex.repeat(3)}-${hex.repeat(12)}`
@@ -88,4 +89,9 @@ export const inject = ['huaDb']
 /** @param ctx - 已安装 huaDb 的 Host 上下文。 */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
+  ctx.inject(['jobs'], scope => {
+    const jobs = new ChainJobs(scope)
+    scope.effect(() => () => jobs.dispose(), 'chain jobs')
+    scope.provide('chainJobs', jobs)
+  })
 }
