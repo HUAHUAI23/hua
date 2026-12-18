@@ -12,7 +12,7 @@ import * as chains from '@hua/chains'
 import { openTestDatabase } from '@hua/db'
 import * as documentsPlugin from '@hua/documents'
 import { newProjectId } from '@hua/ids'
-import { assemblePromptSnapshot, createPromptPacksService, getPromptPack, PROMPT_PACK_MIGRATIONS, type PromptLocale } from '@hua/prompt-packs'
+import { assemblePromptSnapshot, createPromptPacksService, getPromptPack, PROMPT_PACK_MIGRATIONS, type PromptLocale, type PromptModuleState } from '@hua/prompt-packs'
 import { createFakeStoryAssets } from '@hua/story-assets'
 import { createFakeStyleProfiles } from '@hua/style-profiles'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -171,11 +171,10 @@ describe('screenplay chain unit behavior', () => {
       expect(execute).toBe(chains.executeScreenplayChain)
       expect(protocols).toEqual(chains.screenplayProtocols[locale])
       const pack = getPromptPack('writing.screenplay', locale)
-      const modules = pack.order.map(key => ({
+      const modules: readonly PromptModuleState[] = pack.order.map(key => ({
         ...pack.byKey[key]!,
-        isEnabled: true,
-        isOverridden: false,
-        rev: 0,
+        source: 'default',
+        rev: null,
       }))
       const assembled = assemblePromptSnapshot(locale, modules, protocols)
       expect(assembled).toContain(protocols.system)
