@@ -111,27 +111,43 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       return structuredClone(prepared.quote)
     },
     run(step, quoteId, requestId) {
-      const existing = storage(() => database.read(db => {
-        const { revision } = scriptMeta(db, step.scriptId)
-        if (typeof requestId !== 'string' || !requestId.trim()) {
-          throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: step.scriptId })
-        }
-        const prior = findRunByRequest(db, step.scriptId, requestId)
-        return prior ? { prior, revision } : undefined
-      }))
-      if (existing) {
-        if (!matchesRequest(existing.prior, step, quoteId, existing.revision)) {
-          throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: step.scriptId, runId: existing.prior.id })
-        }
-        return toRunView(existing.prior, runMeta.get(existing.prior.id))
+      function findExisting() {
+        return storage(() => database.read(db => {
+          const { revision } = scriptMeta(db, step.scriptId)
+          if (typeof requestId !== 'string' || !requestId.trim()) {
+            throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: step.scriptId })
+          }
+          const prior = findRunByRequest(db, step.scriptId, requestId)
+          return prior ? { prior, revision } : undefined
+        }))
       }
+
+      function resolveExisting(found: { readonly prior: StoredScriptRun; readonly revision: number }) {
+        if (!matchesRequest(found.prior, step, quoteId, found.revision)) {
+          throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: step.scriptId, runId: found.prior.id })
+        }
+        return toRunView(found.prior, runMeta.get(found.prior.id))
+      }
+
+      const existing = findExisting()
+      if (existing) return resolveExisting(existing)
 
       const approvedQuote = quotes.get(quoteId)
       if (!approvedQuote || !isDeepStrictEqual(approvedQuote.step, step)) {
         throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
       }
 
-      const { quote, request, slot } = prepareStep(step)
+      let prepared: ReturnType<typeof prepareStep>
+      try {
+        prepared = prepareStep(step)
+      } catch (cause) {
+        if (cause instanceof PlaybookError && (cause.code === 'HUA_PLY_BUSY' || cause.code === 'HUA_PLY_REVISION_CONFLICT')) {
+          const raced = findExisting()
+          if (raced) return resolveExisting(raced)
+        }
+        throw cause
+      }
+      const { quote, request, slot } = prepared
       if (quote.id !== quoteId) {
         const inputDrifted = !isDeepStrictEqual(approvedQuote.materials, quote.materials)
           || !isDeepStrictEqual(approvedQuote.target, quote.target)
@@ -145,7 +161,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
 
       let granted = false
       try {
-        granted = Boolean(options.approved(structuredClone(quote)))
+        granted = options.approved(structuredClone(quote))
       } catch (cause) {
         if (cause instanceof PlaybookError) throw cause
         throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', {}, { cause })
