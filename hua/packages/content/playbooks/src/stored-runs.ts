@@ -44,6 +44,7 @@ const rowSchema = z.strictObject({
   script_id: scriptIdSchema,
   request_id: requestIdSchema,
   request_hash: quoteIdSchema,
+  expected_revision: z.int().positive(),
   position_json: z.string(),
   inputs_json: z.string(),
   target_json: z.string(),
@@ -59,6 +60,7 @@ export interface StoredScriptRun {
   readonly scriptId: ScriptId
   readonly requestId: RequestId
   readonly quoteId: QuoteId
+  readonly expectedRevision: number
   readonly position: Position
   readonly materials: readonly Material[]
   readonly target: DocumentTarget
@@ -93,6 +95,7 @@ export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
     scriptId: row.script_id,
     requestId: row.request_id,
     quoteId: row.request_hash,
+    expectedRevision: row.expected_revision,
     position,
     materials,
     target,
@@ -175,10 +178,11 @@ export function insertQueuedRun(
     readonly scriptId: ScriptId
     readonly requestId: RequestId
     readonly quote: Quote
+    readonly expectedRevision: number
     readonly now: number
   },
 ): StoredScriptRun {
-  const { id, scriptId, requestId, quote, now } = entry
+  const { id, scriptId, requestId, quote, expectedRevision, now } = entry
   const positionJson = JSON.stringify({
     stageId: quote.step.stageId,
     stepId: quote.step.stepId,
@@ -187,10 +191,10 @@ export function insertQueuedRun(
   const inputsJson = JSON.stringify(materialsSchema.parse(quote.materials))
   const targetJson = JSON.stringify(targetSchema.parse(quote.target))
   db.run(`INSERT INTO script_runs (
-    id, created_at, updated_at, script_id, request_id, request_hash,
+    id, created_at, updated_at, script_id, request_id, request_hash, expected_revision,
     position_json, inputs_json, target_json, state
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`, [
-    id, now, now, scriptId, requestId, quote.requestDigest,
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`, [
+    id, now, now, scriptId, requestId, quote.requestDigest, expectedRevision,
     positionJson, inputsJson, targetJson,
   ])
   const inserted = findRunById(db, id)

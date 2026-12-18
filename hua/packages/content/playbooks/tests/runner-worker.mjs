@@ -19,6 +19,7 @@ const documents = createDocumentsService(ctx)
 
 let dispatches = 0
 const runner = createPlaybookRunner({
+  ctx,
   database,
   documents,
   canAccess: item => item.kind === scope.kind && item.id === scope.id,

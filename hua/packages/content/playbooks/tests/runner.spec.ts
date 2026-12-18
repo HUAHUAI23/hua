@@ -182,6 +182,7 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
   const onRun = vi.fn<(event: PlaybookRunEvent) => void>()
 
   const makeRunner = () => createPlaybookRunner({
+    ctx,
     database,
     documents,
     canAccess,
@@ -303,9 +304,8 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
     expect(quote.ceiling).toEqual(defaultCost)
 
     // 修改估价返回副本不得篡改内部冻结报价或审批入参。
-    const mutated = quote as { ceiling: { amount: number }; materials: { version: number }[] }
-    mutated.ceiling.amount = 0
-    mutated.materials[0]!.version = 999
+    Reflect.set(quote.ceiling, 'amount', 0)
+    Reflect.set(quote.materials[0], 'version', 999)
 
     const id = reqId()
     const started = runner.run(step, quote.id, id)
@@ -358,6 +358,7 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
       script_id: work.id,
       request_id: id,
       request_hash: quote.requestDigest,
+      expected_revision: step.expectedRevision,
       state: 'running',
       chain_run_id: started.chainRunId,
       error_code: null,
@@ -385,10 +386,16 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
     expect(() => reopened.run({ ...step, expectedRevision: step.expectedRevision + 1 }, quote.id, id))
       .toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
     expect(runSpy).toHaveBeenCalledTimes(1)
+
+    // 终态运行同样持久化原始修订，重启后同键异修订不可回放旧结果。
+    database.transaction(db => { db.run("UPDATE script_runs SET state='failed' WHERE id=?", [started.id]) })
+    const terminal = makeRunner()
+    expect(() => terminal.run({ ...step, expectedRevision: step.expectedRevision + 1 }, quote.id, id))
+      .toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
   })
 
   it('重写已有稿件先拦截未确认编辑，确认改稿后以 save 目标锁定 expectedVersion 且可由真实 screenplayChain 执行', async () => {
-    const { database, documents, scope, runner, work, sourceDoc, seedCheckpoint } = setup()
+    const { database, documents, ctx, scope, runner, work, sourceDoc, seedCheckpoint } = setup()
     const cp = seedCheckpoint(work.id, work.focus, [{ documentId: sourceDoc.id, version: 1, position: null }], '第一集', '旧初稿')
     const current = runner.read(work.id, work.focus)
 
@@ -442,6 +449,7 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
       })
     ))
     const realRunner = createPlaybookRunner({
+      ctx,
       database,
       documents,
       canAccess: candidate => candidate.kind === scope.kind && candidate.id === scope.id,

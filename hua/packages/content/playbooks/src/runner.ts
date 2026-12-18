@@ -7,7 +7,7 @@ import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalo
 import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { locate } from './positions.ts'
-import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
+import { mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
   findActiveRun, findRunByRequest, insertQueuedRun, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
@@ -62,7 +62,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
-  const { catalog, storage, notify, script, scriptMeta } = createPlaybookCatalogCore(options, (db, work) => {
+  const { catalog, storage, script, scriptMeta } = createPlaybookCatalogCore(options, (db, work) => {
     const active = findActiveRun(db, work.id)
     if (!active) return
     work.active = {
@@ -72,22 +72,28 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   })
 
   function emitRun(stored: StoredScriptRun): void {
-    notify(options.onRun, {
+    const event: PlaybookRunEvent = {
       scriptId: stored.scriptId,
       runId: stored.id,
       position: stored.position,
       state: stored.state,
       ...(stored.chainRunId ? { chainRunId: stored.chainRunId } : {}),
       ...(stored.errorCode ? { errorCode: stored.errorCode } : {}),
-    })
+    }
+    options.ctx.emit('hua/playbooks/run', structuredClone(event))
+    try {
+      options.onRun?.(structuredClone(event))
+    } catch (error) {
+      options.logger?.warn('Playbook run listener failed after commit', { error })
+    }
   }
 
-  function matchesRequest(prior: StoredScriptRun, step: Step, quoteId: QuoteId, scriptRevision: number): boolean {
+  function matchesRequest(prior: StoredScriptRun, step: Step, quoteId: QuoteId): boolean {
     if (prior.quoteId !== quoteId || !samePosition(prior.position, step)) return false
     if (!Number.isSafeInteger(step.expectedRevision) || step.expectedRevision < 1) return false
+    if (prior.expectedRevision !== step.expectedRevision) return false
     const knownStep = runMeta.get(prior.id)?.step ?? quotes.get(quoteId)?.step
     if (knownStep) return isDeepStrictEqual(knownStep, step)
-    if (isActiveRunState(prior.state)) return step.expectedRevision === scriptRevision
     return true
   }
 
@@ -123,7 +129,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
 
       function resolveExisting(found: { readonly prior: StoredScriptRun; readonly revision: number }) {
-        if (!matchesRequest(found.prior, step, quoteId, found.revision)) {
+        if (!matchesRequest(found.prior, step, quoteId)) {
           throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: step.scriptId, runId: found.prior.id })
         }
         return toRunView(found.prior, runMeta.get(found.prior.id))
@@ -172,7 +178,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         const work = script(db, step.scriptId)
         const prior = findRunByRequest(db, step.scriptId, requestId)
         if (prior) {
-          if (!matchesRequest(prior, step, quoteId, work.revision)) {
+          if (!matchesRequest(prior, step, quoteId)) {
             throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: step.scriptId, runId: prior.id })
           }
           return { created: false as const, stored: prior, scope: work.method.scope }
@@ -181,7 +187,9 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         const currentSlot = locate(work.slots, step)
         work.checkQuote(currentSlot, quote)
         const id = brandString<RunId>(uuidv7())
-        const stored = insertQueuedRun(db, { id, scriptId: work.id, requestId, quote, now: Date.now() })
+        const stored = insertQueuedRun(db, {
+          id, scriptId: work.id, requestId, quote, expectedRevision: step.expectedRevision, now: Date.now(),
+        })
         return { created: true as const, stored, scope: work.method.scope }
       }))
 
