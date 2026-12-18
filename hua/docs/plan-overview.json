@@ -38,10 +38,11 @@
     "画布与流程剩余任务优先移植 mina 的纯逻辑与测试"
   ],
   "risks": [
+    "夜间全量检查（含 E2E）一直未能跑完：推送触发被反复取消、定时运行失败，#498 修复中",
     "aiproxy 今日两次间歇 502/503，已恢复，持续观察"
   ],
   "downloads": {
-    "note": "M1 完成版三平台测试包（main d613e6d7）：「画一只猫」八步全部可用，含撤销与重做",
-    "url": "https://github.com/HUAHUAI23/hua/actions/runs/50176171800"
+    "note": "最新三平台包（main 8a0caf5a，含资产、文档、模型设置插件修复 #482）；自动化界面验证待 #498、#497 完成",
+    "url": "https://github.com/HUAHUAI23/hua/actions/runs/50212406501"
   }
 }
