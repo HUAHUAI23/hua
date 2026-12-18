@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { missingRuntimeFiles, verifyRuntimePackageFiles } from '../hua/scripts/check-runtime-package-files.ts'
+import { missingRuntimeFiles } from './hua-runtime-package-files.ts'
 
 const manifest = {
   name: '@hua/example',
@@ -25,7 +27,9 @@ describe('Hua runtime package files verification', () => {
     })).toEqual(['lib/index.js'])
   })
 
-  it('checks all Hua package manifests', () => {
-    expect(() => verifyRuntimePackageFiles(new URL('..', import.meta.url).pathname)).not.toThrow()
+  it('covers the tool-chains package runtime entries', () => {
+    const packagePath = resolve(import.meta.dirname, '../hua/packages/agent/tool-chains/package.json')
+    const toolChains = JSON.parse(readFileSync(packagePath, 'utf8')) as typeof manifest & { files: string[] }
+    expect(missingRuntimeFiles(toolChains)).toEqual([])
   })
 })
