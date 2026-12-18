@@ -55,6 +55,12 @@ export {
 } from './writing/storyboard/chain.ts'
 export { storyboardProtocols } from './writing/storyboard/prompt.ts'
 export {
+  shotsCompileChain,
+  executeShotsCompileChain,
+  parseShotsCompileOutput,
+} from './chains/shots-compile/chain.ts'
+export { shotsCompileProtocols } from './chains/shots-compile/prompt.ts'
+export {
   STORYBOARD_SHOT_ID_PATTERN,
   stripInvisibleMarks,
   readStoryboardDuration,

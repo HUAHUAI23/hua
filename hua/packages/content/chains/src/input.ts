@@ -2,12 +2,14 @@
 import { createAssistantMessage, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { assertNever, deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
+import type { ReferenceSnapshot, ShotCapabilities } from '@hua/compiler'
 import type { Documents } from '@hua/documents'
 import type { GenerationService, ModelCapabilities } from '@hua/generation'
 import type { MediaObjectId } from '@hua/ids'
 import { assemblePromptSnapshot, getPromptPack, type PromptPacks } from '@hua/prompt-packs'
 import type { AssetId, AssetType, RemoteAssetManifest, StoryAssets, VariantId } from '@hua/story-assets'
 import type { StyleProfile, StyleProfiles } from '@hua/style-profiles'
+import { shotAssets, videoTiming } from './chains/shots-compile/snapshot.ts'
 import type { Chains } from './contract.ts'
 import { fingerprint } from './stored-input.ts'
 import { ChainError } from './errors.ts'
@@ -25,6 +27,12 @@ export interface ChainInputServices {
   readonly styleProfiles: Pick<StyleProfiles, 'read'>
   readonly promptPacks: Pick<PromptPacks, 'list'>
   readonly generation: Pick<GenerationService, 'spec'>
+  /** Host 按当前域给出的声音、分集绑定及可选的模型组合限制。 */
+  readonly shotResources?: (scope: ChainScope, intent: ChainIntents['shots_compile']) =>
+    Pick<ReferenceSnapshot, 'voices' | 'episodeVariantBindings'> & {
+      readonly capabilities?: ShotCapabilities
+      readonly uploadKinds?: readonly ReferenceSnapshot['uploads'][number]['kind'][]
+    }
   readonly chains: Pick<Chains, 'get' | 'outcome'>
   readonly readMedia: (
     scope: ChainScope, source: ChainMediaSource, modalities: LlmResolvedModelInfo['inputModalities'], signal: AbortSignal,
@@ -58,6 +66,9 @@ export interface ChainContext {
   readonly assetFingerprints?: Readonly<Record<string, string>>
   /** `assets_extract` 冻结的清单内资产摘要，用于差异对比与真实 ID 绑定。 */
   readonly assetInventory?: readonly AssetInventoryEntry[]
+  readonly shotReferences?: ReferenceSnapshot
+  readonly shotCapabilities?: ShotCapabilities
+  readonly timing?: ReturnType<typeof videoTiming>
   readonly video?: ModelCapabilities
   readonly firstFrame?: ModelCapabilities
   readonly profile?: StyleProfile
@@ -68,7 +79,7 @@ function checkScope(actual: ChainScope, expected: ChainScope): void {
   if (actual.kind !== expected.kind || actual.id !== expected.id) throw new ChainError('HUA_CHAIN_FORBIDDEN')
 }
 
-type Readers = Pick<ChainInputServices, 'documents' | 'storyAssets' | 'styleProfiles' | 'generation' | 'chains'>
+type Readers = Pick<ChainInputServices, 'documents' | 'storyAssets' | 'styleProfiles' | 'generation' | 'chains' | 'shotResources'>
 
 /** 内存执行器与模型请求共用同一份资源读取规则。 */
 export function resolveContext(input: ChainRequest, services: Readers) {
@@ -77,6 +88,9 @@ export function resolveContext(input: ChainRequest, services: Readers) {
   let assets: RemoteAssetManifest | undefined
   let assetFingerprints: Record<string, string> | undefined
   let assetInventory: AssetInventoryEntry[] | undefined
+  let shotReferences: ReferenceSnapshot | undefined
+  let shotCapabilities: ShotCapabilities | undefined
+  let timing: ReturnType<typeof videoTiming> | undefined
   let profile: StyleProfile | undefined
   let media: readonly ChainMediaSource[] = []
 
@@ -97,7 +111,20 @@ export function resolveContext(input: ChainRequest, services: Readers) {
   }
 
   function manifest(intent: ChainIntents['assets_extract' | 'storyboard' | 'shots_compile']) {
-    const { text, refs } = services.storyAssets.manifest(scope, intent.assets)
+    const manifest = services.storyAssets.manifest(scope, intent.assets)
+    const { text, refs } = manifest
+    if (input.chain === 'shots_compile') {
+      const extra = services.shotResources?.(scope, input.intent)
+      shotCapabilities = extra?.capabilities
+      shotReferences = {
+        assets: shotAssets(scope, manifest, services.storyAssets), voices: extra?.voices ?? [],
+        ...(extra?.episodeVariantBindings && { episodeVariantBindings: extra.episodeVariantBindings }),
+        uploads: media.flatMap(({ mediaId }, index) => {
+          const kind = extra?.uploadKinds?.[index]
+          return kind ? [{ refKey: `upload_${index + 1}`, mediaId, kind, authorized: true }] : []
+        }),
+      }
+    }
     assets = { text, refs: Object.fromEntries(refs) }
     if (input.chain === 'assets_extract') {
       assetFingerprints = {}
@@ -128,7 +155,9 @@ export function resolveContext(input: ChainRequest, services: Readers) {
 
   const capabilities: { video?: ModelCapabilities; firstFrame?: ModelCapabilities } = {}
   function model(slot: 'video' | 'firstFrame', { model, params }: ChainIntents['shots_compile']['video']) {
-    capabilities[slot] = services.generation.spec(model).capabilities
+    const spec = services.generation.spec(model)
+    if (slot === 'video') timing = videoTiming(spec)
+    capabilities[slot] = spec.capabilities
     return { model, params, capabilities: capabilities[slot] }
   }
 
@@ -154,7 +183,9 @@ export function resolveContext(input: ChainRequest, services: Readers) {
         media = intent.uploads?.map(mediaId => ({ mediaId })) ?? []
         return {
           storyboard: read(intent.storyboard), shotIds: intent.shotIds, script: intent.script && read(intent.script),
-          ...manifest(intent), video: model('video', intent.video), firstFrame: intent.firstFrame && model('firstFrame', intent.firstFrame),
+          edits: intent.edits,
+          ...manifest(intent), voices: shotReferences?.voices.filter(item => item.authorized).map(item => item.refKey),
+          video: model('video', intent.video), firstFrame: intent.firstFrame && model('firstFrame', intent.firstFrame),
         }
       case 'review': {
         const { runId, kind } = intent.subject
@@ -178,17 +209,20 @@ export function resolveContext(input: ChainRequest, services: Readers) {
     }
   }
 
-  const text = JSON.stringify(fields())
+  const data = fields()
   const context: ChainContext = {
     documents,
     media,
     ...capabilities,
+    ...(timing && { timing }),
+    ...(shotReferences && { shotReferences }),
+    ...(shotCapabilities && { shotCapabilities }),
     ...(assets && { assets }),
     ...(assetFingerprints && { assetFingerprints }),
     ...(assetInventory && { assetInventory }),
     ...(profile && { profile }),
   }
-  return { context, text }
+  return { context, data }
 }
 
 /**
@@ -208,19 +242,21 @@ export async function prepareChainInput(
   model: LlmResolvedModelInfo,
   options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'> = {},
 ): Promise<ChainInputSnapshot> {
-  const material = await prepareChainMaterial(input, execution, services, session, model, options)
+  const [material] = await prepareChainMaterials(input, execution, services, session, model, options, false)
+  if (!material) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   return freezeChainInput({ ...material, runId: execution.runId })
 }
 
 /** 报价先于 job 登记，此时还没有运行 ID。 */
-export async function prepareChainMaterial(
+export async function prepareChainMaterials(
   input: ChainRequest,
   execution: Pick<ChainExecution, 'protocols' | 'signal' | 'owner'>,
   services: ChainInputServices,
   session: Session,
   model: LlmResolvedModelInfo,
   options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'>,
-): Promise<Omit<ChainInputSnapshot, 'runId'>> {
+  splitShots: boolean,
+): Promise<readonly Omit<ChainInputSnapshot, 'runId'>[]> {
   const { protocols, signal, owner } = execution
   signal.throwIfAborted()
   if (owner && owner.session !== session) throw new ChainError('HUA_CHAIN_FORBIDDEN')
@@ -233,7 +269,12 @@ export async function prepareChainMaterial(
     throw new ChainError('HUA_CHAIN_PACK_INVALID')
   }
   const system = assemblePromptSnapshot(locale, modules, protocols)
-  const { context, text } = resolveContext(input, services)
+  const { context, data } = resolveContext(input, services)
+  const texts = splitShots && input.chain === 'shots_compile'
+    ? input.intent.shotIds.map(shotId => JSON.stringify({
+        ...data, shotIds: [shotId], edits: input.intent.edits?.filter(item => item.shotId === shotId),
+      }))
+    : [JSON.stringify(data)]
   const {
     temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort = model.reasoning?.defaultEffort,
   } = options
@@ -257,8 +298,19 @@ export async function prepareChainMaterial(
     if (!blocks.length) throw new ChainError('HUA_CHAIN_MEDIA_UNAVAILABLE')
     attachments.push(structuredClone(blocks))
   }
-  const messages = [chainUserMessage(text, attachments, locale)]
-  return deepFreeze({ ...base, attempt: 1, request: { ...base.request, messages } })
+  const refs = base.context.shotReferences
+  const resolved = refs && !refs.uploads.length ? {
+    ...base.context,
+    shotReferences: {
+      ...refs,
+      uploads: base.context.media.flatMap(({ mediaId }, index) => attachments[index]?.some(block => block.type === 'image')
+        ? [{ refKey: `upload_${index + 1}`, mediaId, kind: 'image' as const, authorized: true }] : []),
+    },
+  } : base.context
+  return texts.map(text => {
+    const messages = [chainUserMessage(text, attachments, locale)]
+    return deepFreeze({ ...base, context: resolved, attempt: 1, request: { ...base.request, messages } })
+  })
 }
 
 /**
