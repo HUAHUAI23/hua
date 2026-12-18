@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { smokeRenderer } from '../scripts/smoke-renderer.mjs'
 
 const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright') as {
-  _electron: { launch(options: { executablePath: string; env: { HUA_HOME: string } }): Promise<object> }
+  _electron: { launch(options: { executablePath: string; env: NodeJS.ProcessEnv & { HUA_HOME: string } }): Promise<object> }
 }
 
 afterEach(() => { vi.restoreAllMocks() })
