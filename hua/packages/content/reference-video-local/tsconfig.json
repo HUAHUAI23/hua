@@ -7,6 +7,9 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/attachment/attachment" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../agent/policy" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/jobs/jobs" },
     { "path": "../../../../packages/llm/llm" },

@@ -25,3 +25,11 @@ Host 每个绑定仅保留最近一次成功采样的时间、摘要与凭据。
 Host 通过 `currentSample(id, sampleId)` 鉴权并读取当前绑定和采样的独立副本。`VisionRoute` 由 Host 按模型键提供，包含已解析的连接和模型能力、单批图片数、输出上限、单图与消息开销的 token 上界、币种和每百万输入与输出 token 的单价。文字按 UTF-8 字节数保守计入，消息开销应覆盖提供方附加格式。未知能力、未声明上下文或价格不可用时停止。
 
 相邻批共享一帧，报价按实际发送次数计图文和每批最大输出，逐批向上取到币种小数点后六位。指纹绑定原件、选段、采样、逐批时间与摘要、模型路由、价格、输出上限和完整提示词。侧重按集合处理。
+
+## 审批、派发与回放
+
+`createReferenceVision(ctx, storage, resolve)` 复用同一 Host 的 `attachments`、`llm`、`sessions` 和 `huaPolicy`。同步的 `resolve(modelKey)` 返回当前 `VisionRoute` 快照。图片数受模型和附件服务两处上限约束，`estimate(input)` 只读取采样摘要和快照。
+
+运行层完成请求键去重后，对新运行调用 `prepare(session, input, key, approval)`。只传入可信 Host 审批流程签发的单次批准，拒绝传 `null`，不能接受客户端自报的批准。会话、请求键、输入指纹与预算必须匹配，且会话策略仍有余额。返回的 `total` 是批数，逐次消费 `sendNext(signal)` 返回的模型流。禁止并发消费，同一批一经派发即扣除该批上限，流中断也不重发。
+
+每批重新核对当前采样、指纹和可用额度，借助 `llm.prepareCall` 把实时视觉能力、上下文和派发锁定到同一连接。只把通过 SHA-256 校验的 PNG 交给 `attachments.saveImages`。Session 事件 `hua/reference-request` 保存审批、从零开始的批号、逐帧时间与摘要、模型配置、完整文字和持久附件引用。刷盘后再次检查授权与预算才派发，日志失败报 `HUA_REF_LOG_FAILED`。记录表示准备发送，不能单凭它判定已计费。冷启动通过 `readVisionRequests(session)` 和 `attachments.readImage` 回放，不依赖抽帧缓存，不重发请求。

@@ -14,19 +14,25 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-attachment": "workspace:~",
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-jobs": "workspace:^",
     "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
+    "@hua/policy": "workspace:~",
     "@hua/reference-video": "workspace:~",
     "big.js": "^7.0.1",
     "zod": "4.6.6"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:~",
+    "@hua/attachments-media": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@types/big.js": "^6.2.2"
   }

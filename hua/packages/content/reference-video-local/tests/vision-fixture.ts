@@ -13,18 +13,18 @@ export const route: VisionRoute = {
 }
 
 export const input: AnalysisInput = {
-  referenceId: brandString('reference'), sampleId: brandString('sample'), model: ModelKeySchema.parse('mock/vision'),
+  referenceId: brandString<AnalysisInput['referenceId']>('reference'), sampleId: brandString<AnalysisInput['sampleId']>('sample'), model: ModelKeySchema.parse('mock/vision'),
   focus: ['camera', 'style'], instructions: '保留原镜头节奏\n换成海边',
 }
 
 export const reference: Reference = {
   referenceId: input.referenceId, scope: { kind: 'project', id: newProjectId() }, mediaId: newMediaObjectId(),
-  sha256: 'a'.repeat(64), documentId: brandString('document'), durationMs: 5000, rev: 1,
+  sha256: 'a'.repeat(64), documentId: brandString<Reference['documentId']>('document'), durationMs: 5000, rev: 1,
 }
 
 export const sample: Sample = {
   referenceId: input.referenceId, sampleId: input.sampleId, range: { startMs: 0, endMs: 5000 }, limitations: [],
   frames: [0, 1000, 2000, 3000].map(timeMs => ({
-    timeMs, preview: brandString(String(timeMs)), sha256: createHash('sha256').update(String(timeMs)).digest('hex'),
+    timeMs, preview: brandString<Sample['frames'][number]['preview']>(String(timeMs)), sha256: createHash('sha256').update(String(timeMs)).digest('hex'),
   })),
 }
