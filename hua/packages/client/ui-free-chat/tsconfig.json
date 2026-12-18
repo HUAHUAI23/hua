@@ -1,0 +1,23 @@
+{
+  "extends": "../../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/client/locale/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-renderer" },
+    { "path": "../../../../packages/client/ui-session" },
+    { "path": "../../../../packages/client/ui-slots" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../agent/free-chat" },
+    { "path": "../../agent/knowledge" },
+    { "path": "../../agent/prompt-presets" }
+  ]
+}

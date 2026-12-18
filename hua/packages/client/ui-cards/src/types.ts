@@ -1,5 +1,6 @@
 import type { GenTaskStatus } from '@hua/contracts'
 import type { DocumentId, DocumentKind, DocumentScope } from '@hua/documents'
+import type { FlowErrorCode, FlowRunId, FlowRunStatus, NodeRunStatus } from '@hua/flows'
 import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 import type { AssetId, AssetScope, AssetType } from '@hua/story-assets/types'
 
@@ -72,4 +73,30 @@ export interface DocumentNavigateTarget {
   readonly documentId: DocumentId
   readonly scope: DocumentScope
   readonly version?: number
+}
+
+/** Target identifying a persisted canvas flow run recorded in a Session card. */
+export interface CardFlowRunTarget {
+  readonly canvasId: CanvasId
+  readonly runId: FlowRunId
+}
+
+/** Safe per-node execution state projected for a flow run card. */
+export interface CardFlowNodeSnapshot {
+  readonly nodeId: NodeId
+  readonly title?: string
+  readonly status: NodeRunStatus
+  readonly stale?: boolean
+  readonly errorCode?: FlowErrorCode
+  readonly updatedAt: number
+}
+
+/** Safe persistent flow run projection delivered to the Client card. */
+export interface CardFlowRunSnapshot {
+  readonly runId: FlowRunId
+  readonly canvasId: CanvasId
+  readonly status: FlowRunStatus
+  readonly updatedAt: number
+  readonly settledAt?: number
+  readonly nodes: readonly CardFlowNodeSnapshot[]
 }

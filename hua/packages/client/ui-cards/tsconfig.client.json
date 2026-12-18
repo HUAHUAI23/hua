@@ -14,6 +14,7 @@
   "references": [
     { "path": "../../canvas/canvas-yjs" },
     { "path": "../../canvas/canvas" },
+    { "path": "../../canvas/flows" },
     { "path": "../../content/documents" },
     { "path": "../../content/story-assets" },
     { "path": "../../agent/tool-canvas/tsconfig.client.json" },

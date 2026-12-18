@@ -4,6 +4,7 @@ import {
   type PlanBinding, type PlanNodeKey, type ShotId,
 } from '@hua/contracts'
 import type { AssetDetail, AssetId, AssetImage, AssetVariant, VariantId } from '@hua/story-assets/types'
+import { frameMarker } from './settings.ts'
 import type { ShotEnvelope } from './envelope.ts'
 
 type MediaId = PlanBinding['mediaObjectId']
@@ -112,8 +113,6 @@ function selectImage(asset: Asset, explicit: readonly string[], text: string, ep
   }
   return (episode && primary(asset, episode)) ?? primary(asset, asset.defaultVariantId)
 }
-
-const frameMarker = /(?<!@)@(prev|keyframe)(?![\w-])/g
 
 function stateText(text: string, refs: readonly ExtractedReference[]): string {
   let start = 0
