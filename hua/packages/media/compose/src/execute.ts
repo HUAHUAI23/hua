@@ -1,0 +1,114 @@
+/** CMP 的本地任务执行器。MED 规范化文件与拼接画面仅在本次执行期间有效。 */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
+import type { Ffmpeg } from '@hua/ffmpeg'
+import { LocalTaskError, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
+import { NormalizedVideoFiles, normalizeRecipe } from '@hua/media-derive'
+import { MediaError, type MediaStoreHost } from '@hua/media-store'
+import { ComposeError, type ComposeErrorCode, type Stage } from './contract.ts'
+import type { Cut, EditList } from './edl.ts'
+import { joinPictures } from './join.ts'
+import type { ComposeExecutor } from './persistent.ts'
+import { preflightCompose, resolveComposeConfig, type ComposePreflightOptions } from './preflight.ts'
+
+/** Host 为执行器提供项目预检、原件定位和私有临时目录所在卷的实时空间。 */
+export interface ComposeRenderOptions extends Omit<ComposePreflightOptions, 'signal'> {
+  readonly ffmpeg: Ffmpeg
+  readonly mediaStore: Pick<MediaStoreHost, 'get' | 'pathFor'>
+  readonly workRoot: string
+  readonly availableBytes: () => number | Promise<number>
+}
+
+/** 下游处理期间可用的 Host 文件，normalized 与清单逐项对应且包含规范化原声。 */
+export interface ComposePictures {
+  readonly directory: string
+  readonly video: string
+  readonly normalized: readonly string[]
+}
+
+function sourceFor(store: ComposeRenderOptions['mediaStore'], clip: Cut, itemIndex: number) {
+  const object = store.get(clip.mediaId)
+  if (!object || object.status !== 'ready' || !object.mime.startsWith('video/')
+    || !object.width || !object.height || !object.durationMs || object.hasAudio === null) {
+    throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE', { stage: 'transcode', itemIndex })
+  }
+  return {
+    sha256: object.sha256, width: object.width, height: object.height,
+    durationMs: object.durationMs, hasAudio: object.hasAudio,
+  }
+}
+
+function failureCode(cause: unknown): ComposeErrorCode {
+  if (cause instanceof ComposeError) return cause.code
+  if (cause instanceof MediaError) return 'HUA_COMPOSE_MEDIA_UNAVAILABLE'
+  if (cause instanceof DOMException && cause.name === 'TimeoutError') return 'HUA_COMPOSE_TIMEOUT'
+  if (cause instanceof Error && 'code' in cause && cause.code === 'ENOSPC') return 'HUA_COMPOSE_NO_SPACE'
+  return 'HUA_COMPOSE_RENDER_FAILED'
+}
+
+/**
+ * 复查入队条件，串行规范化并拼接画面，等待后续阶段结束后移除临时目录。
+ * @param options - 与入队共用的预检条件以及 Host 本地服务。
+ * @param finish - 混音、字幕、封装和导入阶段，返回交给 TSK 裁决的结果。
+ * @returns 可交给 providePersistentCompose 的执行器。
+ */
+export function createComposeExecutor(options: ComposeRenderOptions,
+  finish: (execution: LocalTaskExecution, edl: EditList, pictures: ComposePictures) => Promise<LocalTaskOutcome>): ComposeExecutor {
+  const { workRoot, mediaStore, ffmpeg } = options
+  if (!isAbsolute(workRoot) || /^[/\\]{2}/.test(workRoot)) throw new RangeError('Expected an absolute local compose directory')
+  const config = resolveComposeConfig(options.config)
+  return {
+    async run(execution, edl) {
+      const { projectId, signal } = execution
+      let stage: Stage = 'check'
+      let itemIndex: number | undefined
+      try {
+        signal.throwIfAborted()
+        await preflightCompose({ ...options, config, signal }, projectId, edl)
+        signal.throwIfAborted()
+        execution.reportProgress({ stage, completed: 1, total: 1 })
+        const directory = await mkdtemp(join(workRoot, 'compose-'))
+        try {
+          stage = 'transcode'
+          const total = edl.clips.length
+          execution.reportProgress({ stage, completed: 0, total })
+          const size = edl.output.size === '1920x1080' ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 }
+          const normalized: string[] = []
+          const cache = new Map<string, string>()
+          for (const [index, clip] of edl.clips.entries()) {
+            signal.throwIfAborted()
+            itemIndex = index
+            const source = sourceFor(mediaStore, clip, index)
+            const { inMs, outMs, audio } = clip
+            const recipe = normalizeRecipe(source, { crop: { inMs, outMs }, audio, size })
+            let path = cache.get(recipe.paramsHash)
+            if (!path) {
+              const files = new NormalizedVideoFiles(directory, recipe)
+              const output = await files.generate(ffmpeg, mediaStore.pathFor(clip.mediaId), source, signal)
+              path = output.path
+              cache.set(recipe.paramsHash, path)
+            }
+            signal.throwIfAborted()
+            normalized.push(path)
+            execution.reportProgress({ stage, completed: normalized.length, total })
+          }
+          itemIndex = undefined
+          stage = 'join'
+          const video = await joinPictures(ffmpeg, execution, edl, normalized, directory, config.videoBitrate)
+          signal.throwIfAborted()
+          return await finish(execution, edl, { directory, video, normalized })
+        } finally {
+          await rm(directory, { recursive: true, force: true })
+        }
+      } catch (cause) {
+        if (cause instanceof LocalTaskError) throw cause
+        if (signal.aborted) return { status: 'cancelled' }
+        if (cause instanceof ComposeError) {
+          stage = cause.stage ?? stage
+          itemIndex = cause.itemIndex ?? itemIndex
+        }
+        return { status: 'failed', error: { code: failureCode(cause), stage, ...(itemIndex === undefined ? {} : { itemIndex }) } }
+      }
+    },
+  }
+}

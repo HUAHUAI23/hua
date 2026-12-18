@@ -3836,6 +3836,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-derive':
+        specifier: workspace:~
+        version: link:../media-derive
       '@hua/media-store':
         specifier: workspace:~
         version: link:../media-store
@@ -3846,6 +3849,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-subprocess-local':
+        specifier: workspace:^
+        version: link:../../../../packages/subprocess/subprocess-local
 
   hua/packages/media/ffmpeg:
     dependencies:

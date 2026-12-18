@@ -21,10 +21,12 @@
     "@hua/ffmpeg": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/media-derive": "workspace:~",
     "@hua/media-store": "workspace:~",
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-subprocess-local": "workspace:^"
   }
 }
