@@ -154,7 +154,7 @@ export function taskApprovalDigest(draft: GenerationTaskDraft, validated: Valida
 
 /** Persistent generation task operations implemented by the Host. */
 export interface GenTasks {
-  /** 按指定的毫秒租期操作生成任务的通知收据。 */
+  /** 按指定的毫秒租期操作生成和本地任务的通知收据。 */
   deliveryReceipts(leaseMs: number): DeliveryReceipts
   create(input: { readonly draft: GenerationTaskDraft; readonly origin: TaskOrigin; readonly source: ConnectionSource; readonly idempotencyKey: string; readonly approvalDigest?: string }): GenTask
   get(id: GenTaskId): GenTask | undefined

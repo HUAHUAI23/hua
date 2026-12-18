@@ -1,4 +1,4 @@
-/** 从持久收据恢复生成任务通知，Session 日志负责跨重启去重。 */
+/** 从持久收据恢复生成和合成任务通知，Session 日志负责跨重启去重。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -6,7 +6,7 @@ import type { JobView } from '@deepseek-ai/dsh-jobs'
 import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
-import type { GenTasks, TaskNotice as Notice } from '@hua/gen-tasks'
+import type { TaskNotice as Notice } from '@hua/gen-tasks'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -16,7 +16,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 /** Host 插件依赖。genTasks 可用时，任务表迁移已完成。 */
 export const name = 'hua-agent-wake'
-export const inject = ['genTasks', 'jobs', 'agents', 'sessionController', 'sessions']
+export const inject = ['genTasks', 'localTasks', 'jobs', 'agents', 'sessionController', 'sessions']
 
 /** 投递租约和写入方占用时的重查间隔，单位为毫秒。 */
 export const Config = Schema.object({
@@ -24,8 +24,8 @@ export const Config = Schema.object({
   retryMs: Schema.natural().min(1).max(2_147_483_647).default(30_000),
 })
 
-function key({ taskId, statusVersion }: Notice): string {
-  return `${taskId}:${statusVersion}`
+function key({ kind, taskId, statusVersion }: Notice): string {
+  return `${kind ?? 'generation'}:${taskId}:${statusVersion}`
 }
 
 async function missing(session: Session, notices: readonly Notice[]) {
@@ -46,8 +46,20 @@ async function missing(session: Session, notices: readonly Notice[]) {
   return notices.filter(notice => !seen.has(key(notice)))
 }
 
-function describe(tasks: GenTasks, session: SessionId, notice: Notice): string {
-  const task = tasks.get(notice.taskId)
+function describe(ctx: Context, session: SessionId, notice: Notice): string {
+  if (notice.kind === 'compose') {
+    const task = ctx.localTasks.get(notice.projectId, notice.taskId)
+    if (task.initiator.author !== 'agent' || task.initiator.sessionId !== session || task.statusVersion !== notice.statusVersion) {
+      throw new Error('Local task delivery does not match its session or version')
+    }
+    switch (task.status) {
+      case 'cancelled': return '成片合成已取消。'
+      case 'failed': return `成片合成失败（${task.error.code}，阶段 ${task.error.stage}）。`
+      case 'succeeded': return `成片合成成功。媒体 ID：${task.outputMediaId}`
+      default: throw new Error('Local task delivery has no settled result')
+    }
+  }
+  const task = ctx.genTasks.get(notice.taskId)
   if (task?.origin.initiator.author !== 'agent' || task.origin.initiator.sessionId !== session) {
     throw new Error('Task delivery does not match its initiating session')
   }
@@ -107,7 +119,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         schedule(Date.now() + config.retryMs)
         return
       }
-      const text = notices.map(notice => describe(ctx.genTasks, id, notice)).join('\n')
+      const text = notices.map(notice => describe(ctx, id, notice)).join('\n')
       if (!receipts.renew(lease, Date.now())) {
         schedule(Date.now())
         return
@@ -166,16 +178,16 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     }
   }
 
-  // ToolJobs 只为无人等待的 Job 发送通用通知。生成任务的结果由持久收据投递。
+  // ToolJobs 只为无人等待的 Job 发送通用通知。生成和合成任务的结果由持久收据投递。
   const controller = new AbortController()
   async function collect(job: JobView) {
-    if (job.kind !== 'hua-generation' || !job.owner) return
+    if ((job.kind !== 'hua-generation' && job.kind !== 'hua-compose') || !job.owner) return
     try {
       while (job.status === 'running' || job.status === 'stopping') {
         job = await ctx.jobs.wait(job.id, 2_147_483_647, job.owner, controller.signal)
       }
     } catch (error) {
-      if (!controller.signal.aborted) ctx.logger.warn('hua-agent-wake: 等待生成 Job 结算失败', job.id, error)
+      if (!controller.signal.aborted) ctx.logger.warn('hua-agent-wake: 等待任务 Job 结算失败', job.id, error)
     }
   }
 
@@ -193,5 +205,6 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   }
   scan()
   ctx.on('hua/task/settled', rescan)
+  ctx.on('hua/task/local-settled', rescan)
   scan()
 }
