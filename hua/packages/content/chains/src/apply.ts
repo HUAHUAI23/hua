@@ -1,5 +1,7 @@
 /** 持久应用编排。未知写入保留占位，恢复只接受 Host 唯一核实的回执。 */
 import type { TaskInitiator } from '@hua/contracts'
+import { AssetError } from '@hua/story-assets'
+import { StyleProfileError } from '@hua/style-profiles'
 import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import type { ChainContext } from './input.ts'
@@ -48,8 +50,21 @@ export function applyStoredCandidate(
     store.releaseApplication(reservation.id)
     throw cause
   }
-  // 目标可能在提交后抛错，进入写入后须保留占位供 Host 核实。
-  const receipt = writeCandidate(host.targets, runId, run.request, candidate, selection, origin)
+  // 目标可能在提交后抛错，进入写入后须保留占位供 Host 核实；写前资产冲突、无变更风格候选与原子写前修订冲突均未写入，可释放占位。
+  let receipt: ApplyReceipt
+  try {
+    receipt = writeCandidate(host.targets, runId, run.request, candidate, selection, origin)
+  } catch (cause) {
+    if (
+      (cause instanceof AssetError && cause.code === 'HUA_ASSET_CONFLICT')
+      || (candidate.chain === 'style' && candidate.unchanged)
+      || (cause instanceof ChainError && cause.code === 'HUA_CHAIN_WRITE_CONFLICT'
+        && cause.cause instanceof StyleProfileError && cause.cause.code === 'HUA_STYLE_PROFILE_REV_CONFLICT')
+    ) {
+      store.releaseApplication(reservation.id)
+    }
+    throw cause
+  }
   store.recordApplicationEvidence(reservation.id, receipt)
   return store.commitApplication(reservation.id, receipt)
 }

@@ -1,0 +1,12 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@hua/playbooks": ["./lib/types/index.d.ts"]
+    }
+  },
+  "include": ["tests/contract.ts"]
+}

@@ -75,6 +75,7 @@ function matchesCandidate(
   }
   if (receipt.kind === 'style' && candidate.chain === 'style' && request.chain === 'style') {
     const current = request.intent.current
+    if (candidate.unchanged) return current !== undefined && receipt.id === current.id && receipt.rev === current.rev
     return current ? receipt.id === current.id && receipt.rev === current.rev + 1 : receipt.rev === 1
   }
   if (receipt.kind === 'plan' && candidate.chain === 'shots_compile' && request.chain === 'shots_compile'

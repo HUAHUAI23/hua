@@ -78,6 +78,8 @@ export interface ChainIntents {
     readonly video: ShotModel
     readonly firstFrame?: ShotModel
     readonly script?: DocumentSource
+    /** 按稳定镜号锁定人工描述。首帧为 null 时明确移除首帧。 */
+    readonly edits?: readonly { readonly shotId: ShotId; readonly body?: string; readonly firstFrame?: string | null }[]
     readonly uploads?: readonly MediaObjectId[]
   }
   readonly review: ShotSelection & {

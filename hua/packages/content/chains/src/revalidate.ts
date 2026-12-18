@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { InsertablePlanGraphSchema, type PlanGraph } from '@hua/contracts'
 import { GenerationError } from '@hua/generation'
 import { AssetError } from '@hua/story-assets'
+import { parseStyleProfileInput } from '@hua/style-profiles'
+import { videoTiming } from './chains/shots-compile/snapshot.ts'
 import { ChainError } from './errors.ts'
 import type { ChainContext } from './input.ts'
 import type { ChainRequest, DocumentSource } from './requests.ts'
@@ -33,7 +35,10 @@ function checkPlan(targets: ChainTargets, request: ChainRequest<'shots_compile'>
     || graph.items.some(({ identity }) => identity.documentId !== storyboard.documentId || !shotIds.includes(identity.shotId))) {
     throw new ChainError('HUA_CHAIN_PLAN_BLOCKED')
   }
-  if (!isDeepStrictEqual(context.video, targets.generation.spec(video.model).capabilities)
+  const spec = targets.generation.spec(video.model)
+  if (!isDeepStrictEqual(context.video, spec.capabilities)
+    || !isDeepStrictEqual(context.shotCapabilities, targets.shotResources?.(request.scope, request.intent).capabilities)
+    || (context.timing && !isDeepStrictEqual(context.timing, videoTiming(spec)))
     || !isDeepStrictEqual(context.firstFrame, firstFrame && targets.generation.spec(firstFrame.model).capabilities)
     || !isDeepStrictEqual(context.media, uploads.map(mediaId => ({ mediaId })))) stale()
   for (const item of graph.items) {
@@ -106,6 +111,19 @@ function checkInputs(
   if (style || request.chain === 'style') {
     const current = targets.styleProfiles.read(scope)
     if (current?.id !== style?.id || current?.rev !== style?.rev || !isDeepStrictEqual(context.profile, current)) stale()
+  }
+  if (request.chain === 'style' && candidate.chain === 'style' && candidate.unchanged) {
+    if (!request.intent.current || !context.profile) throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+    const expected = parseStyleProfileInput({
+      summary: context.profile.summary,
+      image: context.profile.image,
+      video: context.profile.video,
+      referenceNotes: context.profile.referenceNotes,
+      ...(context.profile.sourceText !== undefined && { sourceText: context.profile.sourceText }),
+    })
+    if (!isDeepStrictEqual(parseStyleProfileInput(candidate.profile), expected)) {
+      throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+    }
   }
   if (candidate.chain === 'assets_extract') {
     const item = selection.kind === 'asset' && candidate.items.find(value => value.itemId === selection.itemId)

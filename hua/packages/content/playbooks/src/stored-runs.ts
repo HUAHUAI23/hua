@@ -1,0 +1,248 @@
+/** 读写本机 script_runs 表，确保同作品同请求 ID 幂等且至多存在一个活动运行。 */
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ChainErrorCode, ChainRun, ChainRunId, DocumentTarget } from '@hua/chains'
+import { DocumentIdSchema } from '@hua/contracts'
+import type { SqliteRow, SqliteSession } from '@hua/db'
+import type { CostEstimate } from '@hua/generation'
+import { UUID_V7_PATTERN } from '@hua/ids'
+import { z } from 'zod'
+import { HUA_PLY_ERROR_CODES, PlaybookError, type PlaybookErrorCode } from './errors.ts'
+import type {
+  CheckpointId, Material, Position, Quote, QuoteId, RequestId, RunId, RunState, RunView, ScriptId, StageId, Step, StepId,
+} from './types.ts'
+
+const uuid = z.string().regex(UUID_V7_PATTERN)
+const runIdSchema = uuid.transform(id => brandString<RunId>(id))
+const scriptIdSchema = uuid.transform(id => brandString<ScriptId>(id))
+const chainRunIdSchema = uuid.transform(id => brandString<ChainRunId>(id))
+const checkpointIdSchema = uuid.transform(id => brandString<CheckpointId>(id))
+const stageIdSchema = z.string().min(1).transform(id => brandString<StageId>(id))
+const stepIdSchema = z.string().min(1).transform(id => brandString<StepId>(id))
+const requestIdSchema = z.string().refine(value => value.trim().length > 0).transform(id => brandString<RequestId>(id))
+const quoteIdSchema = z.string().min(1).transform(id => brandString<QuoteId>(id))
+const positive = z.int().positive()
+const positionSchema = z.strictObject({ stageId: stageIdSchema, stepId: stepIdSchema, episode: positive.nullable() })
+const basisSchema = z.strictObject({ documentId: DocumentIdSchema, version: positive })
+const materialsSchema = z.array(z.union([
+  basisSchema.extend({ position: z.null() }),
+  basisSchema.extend({ position: positionSchema, checkpointId: checkpointIdSchema }),
+]))
+const targetSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('create'), title: z.string() }),
+  z.strictObject({ kind: z.literal('save'), documentId: DocumentIdSchema, expectedVersion: positive }),
+])
+const stateSchema = z.enum([
+  'queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown',
+  'adopted', 'rejected', 'failed', 'cancelled', 'interrupted',
+])
+const errorCodeSchema = z.enum(HUA_PLY_ERROR_CODES)
+
+const rowSchema = z.strictObject({
+  id: runIdSchema,
+  created_at: z.int(),
+  updated_at: z.int(),
+  script_id: scriptIdSchema,
+  request_id: requestIdSchema,
+  request_hash: quoteIdSchema,
+  expected_revision: z.int().positive(),
+  position_json: z.string(),
+  inputs_json: z.string(),
+  target_json: z.string(),
+  state: stateSchema,
+  chain_run_id: chainRunIdSchema.nullable(),
+  checkpoint_id: checkpointIdSchema.nullable(),
+  error_code: errorCodeSchema.nullable(),
+})
+
+/** 本机 script_runs 表中已解码的单步运行记录。 */
+export interface StoredScriptRun {
+  readonly id: RunId
+  readonly scriptId: ScriptId
+  readonly requestId: RequestId
+  readonly quoteId: QuoteId
+  readonly expectedRevision: number
+  readonly position: Position
+  readonly materials: readonly Material[]
+  readonly target: DocumentTarget
+  readonly state: RunState
+  readonly chainRunId: ChainRunId | null
+  readonly checkpointId: CheckpointId | null
+  readonly errorCode: PlaybookErrorCode | null
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+/** 仅在本进程内存保留的运行期补充信息，重启后可经 CHN 对账恢复。 */
+export interface RunRuntimeMeta {
+  readonly step?: Step
+  readonly jobId?: ChainRun['jobId']
+  readonly usage?: CostEstimate
+  readonly chainErrorCode?: ChainErrorCode
+}
+
+/**
+ * 解析并校验单条 `script_runs` 记录。
+ * @param raw - 数据库原始行。
+ * @returns 类型安全且已恢复品牌类型的运行记录。
+ */
+export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
+  const row = rowSchema.parse(raw)
+  const position = positionSchema.parse(JSON.parse(row.position_json))
+  const materials = materialsSchema.parse(JSON.parse(row.inputs_json))
+  const target = targetSchema.parse(JSON.parse(row.target_json))
+  return {
+    id: row.id,
+    scriptId: row.script_id,
+    requestId: row.request_id,
+    quoteId: row.request_hash,
+    expectedRevision: row.expected_revision,
+    position,
+    materials,
+    target,
+    state: row.state,
+    chainRunId: row.chain_run_id,
+    checkpointId: row.checkpoint_id,
+    errorCode: row.error_code,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+/**
+ * 将持久记录与可选进程内元数据组装为对外 `RunView`。
+ * @param stored - 已落库的运行记录。
+ * @param meta - 可选的进程内补充字段。
+ * @returns 独立克隆的 `RunView`。
+ */
+export function toRunView(stored: StoredScriptRun, meta?: RunRuntimeMeta): RunView {
+  return structuredClone({
+    id: stored.id,
+    scriptId: stored.scriptId,
+    position: stored.position,
+    requestId: stored.requestId,
+    quoteId: stored.quoteId,
+    state: stored.state,
+    ...(stored.chainRunId ? { chainRunId: stored.chainRunId } : {}),
+    ...(meta?.jobId !== undefined ? { jobId: meta.jobId } : {}),
+    ...(meta?.usage ? { usage: meta.usage } : {}),
+    ...(stored.errorCode ? { errorCode: stored.errorCode } : {}),
+    ...(meta?.chainErrorCode ? { chainErrorCode: meta.chainErrorCode } : {}),
+  })
+}
+
+/**
+ * 按运行标识查询单条 `script_runs` 记录。
+ * @param db - 当前 SQLite 会话。
+ * @param runId - 工作台运行标识。
+ * @returns 已解码的运行记录；不存在时返回 undefined。
+ */
+export function findRunById(db: SqliteSession, runId: RunId): StoredScriptRun | undefined {
+  const row = db.get('SELECT * FROM script_runs WHERE id=?', [runId])
+  return row ? parseStoredRun(row) : undefined
+}
+
+/**
+ * 按作品与请求标识查询已登记的幂等运行记录。
+ * @param db - 当前 SQLite 会话。
+ * @param scriptId - 作品标识。
+ * @param requestId - 调用方分配的请求标识。
+ * @returns 已解码的运行记录；不存在时返回 undefined。
+ */
+export function findRunByRequest(db: SqliteSession, scriptId: ScriptId, requestId: RequestId): StoredScriptRun | undefined {
+  const row = db.get('SELECT * FROM script_runs WHERE script_id=? AND request_id=?', [scriptId, requestId])
+  return row ? parseStoredRun(row) : undefined
+}
+
+/**
+ * 查询作品当前处于活动状态的运行记录。
+ * @param db - 当前 SQLite 会话。
+ * @param scriptId - 作品标识。
+ * @returns 活动运行记录；无活动运行时返回 undefined。
+ */
+export function findActiveRun(db: SqliteSession, scriptId: ScriptId): StoredScriptRun | undefined {
+  const row = db.get(`SELECT * FROM script_runs WHERE script_id=?
+    AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [scriptId])
+  return row ? parseStoredRun(row) : undefined
+}
+
+/**
+ * 在事务内以 `queued` 状态登记一条新运行记录，锁定输入材料、目标和请求摘要。
+ * @param db - 已持有写锁的 SQLite 事务会话。
+ * @param entry - 待落库的新运行标识、作品、请求键、冻结报价与时间戳。
+ * @returns 刚写入并经读取核验的运行记录。
+ */
+export function insertQueuedRun(
+  db: SqliteSession,
+  entry: {
+    readonly id: RunId
+    readonly scriptId: ScriptId
+    readonly requestId: RequestId
+    readonly quote: Quote
+    readonly expectedRevision: number
+    readonly now: number
+  },
+): StoredScriptRun {
+  const { id, scriptId, requestId, quote, expectedRevision, now } = entry
+  const positionJson = JSON.stringify({
+    stageId: quote.step.stageId,
+    stepId: quote.step.stepId,
+    episode: quote.step.episode,
+  })
+  const inputsJson = JSON.stringify(materialsSchema.parse(quote.materials))
+  const targetJson = JSON.stringify(targetSchema.parse(quote.target))
+  db.run(`INSERT INTO script_runs (
+    id, created_at, updated_at, script_id, request_id, request_hash, expected_revision,
+    position_json, inputs_json, target_json, state
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`, [
+    id, now, now, scriptId, requestId, quote.requestDigest, expectedRevision,
+    positionJson, inputsJson, targetJson,
+  ])
+  const inserted = findRunById(db, id)
+  if (!inserted) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+  return inserted
+}
+
+/** 更新 `script_runs` 状态及可选回执字段时的参数。 */
+export interface RunStatePatch {
+  readonly fromStates?: readonly RunState[]
+  readonly state: RunState
+  readonly chainRunId?: ChainRunId | null
+  readonly checkpointId?: CheckpointId | null
+  readonly errorCode?: PlaybookErrorCode | null
+  readonly now: number
+}
+
+/**
+ * 按预期前置状态更新单步运行状态，防止并发覆盖或非法回退。
+ * @param db - 已持有写锁的 SQLite 事务会话。
+ * @param id - 运行标识。
+ * @param patch - 目标状态及需要更新的可选列。
+ * @returns 更新后的运行记录。
+ */
+export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatch): StoredScriptRun {
+  const sets = ['state=?', 'updated_at=?']
+  const params: (string | number | null)[] = [patch.state, patch.now]
+  if (patch.chainRunId !== undefined) {
+    sets.push('chain_run_id=?')
+    params.push(patch.chainRunId)
+  }
+  if (patch.checkpointId !== undefined) {
+    sets.push('checkpoint_id=?')
+    params.push(patch.checkpointId)
+  }
+  if (patch.errorCode !== undefined) {
+    sets.push('error_code=?')
+    params.push(patch.errorCode)
+  }
+  const where = ['id=?']
+  params.push(id)
+  if (patch.fromStates?.length) {
+    where.push(`state IN (${patch.fromStates.map(() => '?').join(', ')})`)
+    params.push(...patch.fromStates)
+  }
+  const result = db.run(`UPDATE script_runs SET ${sets.join(', ')} WHERE ${where.join(' AND ')}`, params)
+  if (Number(result.changes) !== 1) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+  const updated = findRunById(db, id)
+  if (!updated) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+  return updated
+}

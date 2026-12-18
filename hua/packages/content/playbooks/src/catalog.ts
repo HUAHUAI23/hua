@@ -1,25 +1,30 @@
 /** Host 通过同一份授权策略访问 SQLite 中的方法与作品。 */
-import type { Logger } from '@deepseek-ai/cordis'
+import type { Context, Logger } from '@deepseek-ai/cordis'
+import type { DocumentReceipt } from '@hua/chains'
+import { saveAdoption } from './adoption.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { Documents, DocumentScope } from '@hua/documents'
 import { DocumentIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
-import type { PlaybookChanged, Playbooks } from './contract.ts'
+import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, validateMethod } from './positions.ts'
-import { ScriptState, validateCreation, validateEpisodes } from './script.ts'
+import { basis, ScriptState, validateCreation, validateEpisodes } from './script.ts'
+import { loadCheckpoints, saveCheckpoint } from './stored-checkpoints.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
-  CreateScriptInput, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
+  CreateScriptInput, Edit, RunId, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
 } from './types.ts'
 
 /** Host 绑定已登记迁移的数据库、同一实例的 DOC 和访问策略。 */
 export interface PlaybookCatalogOptions {
+  readonly ctx: Context
   readonly database: HuaDb
   readonly documents: Pick<Documents, 'read' | 'list'>
   readonly canAccess: (scope: DocumentScope) => boolean
   readonly onChanged?: (event: PlaybookChanged) => void
+  readonly onCheckpoint?: (event: PlaybookCheckpointEvent) => void
   readonly logger?: Logger
 }
 
@@ -101,19 +106,31 @@ function scriptSummary(row: SqliteRow): ScriptSummary {
 }
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
-export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read'> {
-  const { database } = options
+export function createPlaybookCatalogCore(
+  options: PlaybookCatalogOptions,
+  hydrateActive?: (db: SqliteSession, work: ScriptState) => void,
+) {
+  const { database, ctx } = options
 
   function authorize(scope: DocumentScope): void {
     if (!options.canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
   }
 
   function notify(event: PlaybookChanged): void {
+    ctx.emit('hua/playbooks/changed', structuredClone(event))
     try {
       options.onChanged?.(structuredClone(event))
     } catch (error) {
       options.logger?.warn('Playbook listener failed after commit', { error })
+    }
+  }
+
+  function notifyCheckpoint(event: PlaybookCheckpointEvent): void {
+    ctx.emit('hua/playbooks/checkpoint', structuredClone(event))
+    try {
+      options.onCheckpoint?.(structuredClone(event))
+    } catch (error) {
+      options.logger?.warn('Playbook checkpoint listener failed after commit', { error })
     }
   }
 
@@ -128,22 +145,43 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
     return storedMethod(row, scope)
   }
 
-  function script(id: ScriptId) {
-    const row = database.read(db => db.get('SELECT * FROM scripts WHERE id=? AND deleted_at IS NULL', [id]))
-    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  function load(db: SqliteSession, row: SqliteRow, includeActive = false): ScriptState {
     const scope = storedScope(row)
     authorize(scope)
-    const snapshot = database.read(db => method(db, brandString<MethodId>(text(row.method_id)), scope))
+    const snapshot = method(db, brandString<MethodId>(text(row.method_id)), scope)
     const input: CreateScriptInput = {
       title: text(row.title), methodId: snapshot.id,
       source: { documentId: DocumentIdSchema.parse(row.source_document_id), version: number(row.source_version) },
       episodes: episodes(row.episodes_json),
     }
-    return new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
+    const work = new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
       number(row.revision), number(row.updated_at))
+    loadCheckpoints(db, work)
+    if (includeActive) hydrateActive?.(db, work)
+    return work
   }
 
-  return {
+  function scriptRow(db: SqliteSession, id: ScriptId): SqliteRow {
+    const row = db.get('SELECT * FROM scripts WHERE id=? AND deleted_at IS NULL', [id])
+    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    authorize(storedScope(row))
+    return row
+  }
+
+  function scriptMeta(db: SqliteSession, id: ScriptId): { readonly scope: DocumentScope; readonly revision: number } {
+    const row = scriptRow(db, id)
+    return { scope: storedScope(row), revision: number(row.revision) }
+  }
+
+  function script(db: SqliteSession, id: ScriptId): ScriptState {
+    return load(db, scriptRow(db, id), true)
+  }
+
+  const catalog: Pick<Playbooks,
+    'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
+      /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
+      commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
+    } = {
     publish(scope, definition) {
       authorize(scope)
       validateMethod(definition)
@@ -184,10 +222,59 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
     },
     list(scope, page) {
       authorize(scope)
-      return storage(() => database.read(db => pageOf(db, scriptRows, scope, page, scriptSummary)))
+      return storage(() => database.read(db => pageOf(db, scriptRows, scope, page, row =>
+        row.revision === 1 ? scriptSummary(row) : script(db, brandString<ScriptId>(text(row.id))).listItem())))
     },
     read(id, focus) {
-      return storage(() => script(id).view(focus))
+      return storage(() => database.read(db => script(db, id)).view(focus))
+    },
+    handoff(id, episode) {
+      return storage(() => database.read(db => script(db, id).handoff(episode)))
+    },
+    amend(step, draft) {
+      const { cp, view } = storage(() => database.transaction(db => {
+        const work = script(db, step.scriptId)
+        const active = db.get(`SELECT id FROM script_runs WHERE script_id=?
+          AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [work.id])
+        if (active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: brandString<RunId>(text(active.id)) })
+        const cp = work.amend(step, draft)
+        if (cp) {
+          saveCheckpoint(db, work, cp)
+          work.updatedAt = number(db.get('SELECT updated_at FROM scripts WHERE id=?', [work.id])?.updated_at)
+        }
+        return { cp, view: work.view(step) }
+      }))
+      if (cp) {
+        const { id: scriptId, methodId, revision, scope } = view
+        const { position, seq } = cp
+        notify({ scope, methodId, scriptId, revision, position })
+        notifyCheckpoint({ scriptId, revision, position, seq, ...basis(cp) })
+      }
+      return view
+    },
+    commitAdoption({ scriptId, expectedRevision }, runId, receipt) {
+      const { work, cp } = storage(() => database.transaction(db => {
+        const work = script(db, scriptId)
+        work.check(expectedRevision)
+        const cp = saveAdoption(db, work, runId, receipt)
+        return { work, cp }
+      }))
+      const { revision, method: { scope, id: methodId } } = work
+      const { position, seq, documentId, version } = cp
+      notify({ scope, methodId, scriptId, revision, position })
+      notifyCheckpoint({ scriptId, revision, position, seq, documentId, version })
+      ctx.emit('hua/playbooks/run', { scriptId, runId, position, state: 'adopted', chainRunId: receipt.runId })
     },
   }
+
+  return { catalog, storage, authorize, notify, script, scriptMeta }
+}
+
+/** @param options - 每次调用时复核权限，提交后才通知监听器。 */
+export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
+  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
+    /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
+    commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
+  } {
+  return createPlaybookCatalogCore(options).catalog
 }

@@ -26,12 +26,20 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 ## 本机存储
 
-Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
+Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1 和迁移 2。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
-`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，以及作品创建、读取和列表；单步运行 provider 后续接入。
+`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录，运行记录在迁移 2 中持久化原始 `expectedRevision`。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接；使用 `createPlaybookRunner` 在其上接入单步 `estimate` 与 `run`，并在 `read` 中恢复本机活动运行。估价将方法指令、按全剧优先再按集号升序排列的承接材料（移植自 `reference/mina/apps/api/src/modules/screenwriting/engine/step-runner.ts` 的 `stableReferenceOrder`）、写入目标与 `chains.estimate` 费用上限冻结为规范摘要；启动先核对作用域、同键幂等记录、未漂移报价与 Host 审批，在 SQLite `BEGIN IMMEDIATE` 事务中登记 `queued` 占位并发出通知复核后再调用 `PlaybookChains.run`，同键并发只派发一次，异参、旧报价、输入漂移与未授权零调用，结果不明或落库失败时保持活动名额冻结等待核对。候选确认与对账后续接入。
+
+Host 为目录传入与 Controller 共用的 Cordis 上下文 `ctx`。方法发布和作品创建提交后发出 `hua/playbooks/changed`。Host 收到 CHN 的文档回执后调用目录的 `commitAdoption`，核对作品修订、运行归属、链运行 ID 和 `applying` 状态。事务提交后依次发出 `hua/playbooks/changed`、`hua/playbooks/checkpoint` 和 `hua/playbooks/run`，运行状态为 `adopted`。修订冲突和事务回滚均不通知。
 
 ## 分集推进
 
 分集阶段按 `batchSize` 从第 1 集连续分批，末批止于作品最后一集。首批先执行一次全剧准备，每集从 `resumeStep` 开始。批次只标记进度，每次授权仍限一个位置。阶段最后一步是该集的交付稿。`follows` 按集号检查上游交付稿，只有显式选择的材料才进入 CHN。承接窗口跨批次连续取前 0–5 集，遇到未采纳的位置就列出缺口。
 
 `read` 返回的 `stages[].batch` 是该阶段首个未完成位置所在的批次，含从 1 开始的序号 `index` 和首尾集号 `from`、`to`。全剧阶段或已完成阶段返回 `null`。未指定焦点且无活动运行时，工作台从各阶段首个未完成的位置中选择已就绪的最早一集，同集按阶段顺序选择。显式查看和重写不改变批次，待审或拒绝的候选不替换已采纳稿。
+
+## 检查点追溯
+
+工作台按检查点保存的来源位置和检查点 ID 回看历史版本，用 DOC 的指定版本核对直接依据。原文按读取时的版本比较。同一次检查按文档与版本去重，顺序门槛和未读取的邻集不传播过期。新草稿、替换采纳稿及上游变版会使引用该稿的位置失效。缺失记录、循环或版本依据不一致时禁止推进和交接，受阻引用的 `currentVersion` 为 `null`。手改和恢复只确认已绑定稿件的当前版本，且 DOC 依据须与当前选材一致。
+
+SQLite 中 `inputs_json` 为直接材料数组。原文保存 `documentId`、`version` 和 `position: null`，其余材料另存来源位置、`checkpointId` 和该位置的 `sourceSeq`。检查点的 `author` 为 `agent`（链采纳）或 `person`（手改确认）。`adopt` 检查点的 `runId` 只从本机采纳回执补充，备份恢复后可能缺省。历史与交接均不依赖它。手改事务核对作品修订、活动运行和 DOC 版本，提交后才发出作品与检查点通知。同一有效版本重放不写入也不通知。

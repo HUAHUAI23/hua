@@ -1,39 +1,18 @@
 /** 将 PLY-0 的样本映射到已发布的方法类型。 */
 import { readFileSync } from 'node:fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { DocumentId, DocumentView } from '@hua/documents'
+import { createFakeDocuments } from '@hua/documents'
 import { newCanvasId } from '@hua/ids'
-import type { ContextRef, MethodDefinition, MethodId, QuoteId, RequestId, RunId, ScriptId, StageId, StepId } from '@hua/playbooks'
+import type { MethodDefinition, MethodId, QuoteId, RequestId, RunId, ScriptId, StageId, StepId } from '@hua/playbooks'
 import { describe, expect, it } from 'vitest'
 import { expand, locate, validateMethod } from '../src/positions.ts'
 import { ScriptState } from '../src/script.ts'
-import type { FixtureMethodDefinition, FixturePosition, ProgressionFixtureSet } from './fixtures/schema.ts'
+import { definition } from './fixture-method.ts'
+import type { FixturePosition, ProgressionFixtureSet } from './fixtures/schema.ts'
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/progression.fixtures.json', import.meta.url), 'utf8')) as ProgressionFixtureSet
 const stage = brandString<StageId>
 const step = brandString<StepId>
-
-function definition(method: FixtureMethodDefinition): MethodDefinition {
-  return {
-    name: method.name, language: 'zh-Hans', formatVersion: method.formatVersion,
-    delivery: { stageId: stage(method.delivery.stageId), stepId: step(method.delivery.stepId) },
-    stages: method.stages.map(({ id, title, steps, episodic }) => ({
-      id: stage(id), title,
-      ...(episodic ? { episodic: {
-        batchSize: episodic.batchSize, resumeStep: step(episodic.resumeStep), continuity: episodic.continuity,
-        ...(episodic.follows ? { follows: stage(episodic.follows) } : {}),
-      } } : {}),
-      steps: steps.map(s => ({
-        ...s, id: step(s.id), instruction: s.title,
-        context: s.context.map((ref): ContextRef => {
-          if (ref.kind === 'step') return { kind: ref.kind, stageId: stage(ref.stageId), stepId: step(ref.stepId) }
-          if (ref.kind === 'follows_delivery') return { kind: ref.kind, stageId: stage(ref.stageId) }
-          return ref
-        }),
-      })),
-    })),
-  }
-}
 
 describe('内存工作台的方法和位置', () => {
   it.each(fixtures.methodValidationCases)('$id', ({ method, expectedValid, expectedErrorCode }) => {
@@ -76,18 +55,18 @@ describe('内存工作台的方法和位置', () => {
       expectedContinuityEpisodes, expectedWaiting, expectedPreservedAdoptedVersion } = scenario
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const id = brandString<MethodId>(method.id)
-    const source = { documentId: brandString<DocumentId>('source'), version: 1 }
-    const base = { scope, title: method.name, createdAt: 0, updatedAt: 0 }
-    const docs: DocumentView[] = [{ ...base, id: source.documentId, kind: 'text', currentVersion: 1 }]
+    const docs = createFakeDocuments()
+    const base = { title: method.name, content: '', author: 'person' } as const
+    const source = { documentId: docs.create(scope, { ...base, kind: 'text' }).id, version: 1 }
     const work = new ScriptState(
       { ...definition(method), id, scope, stageCount: method.stages.length, updatedAt: 0 },
-      { methodId: id, title: method.name, source, episodes }, { list: () => docs }, brandString<ScriptId>('work'), 1, 0,
+      { methodId: id, title: method.name, source, episodes }, docs, brandString<ScriptId>('work'), 1, 0,
     )
     const slotAt = ({ stageId, stepId, episode }: FixturePosition) =>
       locate(work.slots, { stageId: stage(stageId), stepId: step(stepId), episode })
     for (const record of adopted) {
-      const documentId = brandString<DocumentId>(record.documentId)
-      docs.push({ ...base, id: documentId, kind: 'script', currentVersion: record.version })
+      const documentId = docs.create(scope, { ...base, kind: 'script' }).id
+      for (let v = 1; v < record.version; v++) docs.save(documentId, '', { expectedVersion: v, author: 'person' })
       work.append(slotAt(record.position), { documentId, version: record.version }, [], brandString<RunId>(record.documentId))
     }
 
@@ -102,8 +81,7 @@ describe('内存工作台的方法和位置', () => {
           scriptId: work.id, requestId: brandString<RequestId>(candidate.runId), quoteId,
         },
         quote: {
-          id: quoteId, step: { ...slot.position, scriptId: work.id, expectedRevision: work.revision },
-          requestDigest: candidate.runId, ceiling: { currency: 'CNY', amount: 0, metrics: {} }, materials, target: intent.target,
+          materials, target: intent.target,
         },
       }
     }

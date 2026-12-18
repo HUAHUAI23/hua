@@ -1,12 +1,14 @@
 /** 一次 job 共用一份调用预算。模型只交付待校验的原文，预览不进入候选。 */
 import type { Context } from '@deepseek-ai/cordis'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { BlockAssembler } from '@deepseek-ai/dsh-llm'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm/types'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
-import { prepareChainRepair } from './input.ts'
-import { checkChainApproval, checkChainTokens, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
+import { classifyChainFailure, classifyLlmFailure } from './failure.ts'
+import { prepareChainRepair, type ChainContext } from './input.ts'
+import { checkChainApproval, checkChainTokens, type ChainLimits, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
 import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
 import type { ChainRunId } from './requests.ts'
 
@@ -74,6 +76,21 @@ export class ChainModelStream {
     private readonly signal: AbortSignal,
     private readonly progress: (usage: CostEstimate, attempt: number) => void,
   ) {}
+
+  /** @returns 报价冻结的修复与 token 硬上限。 */
+  get limits(): ChainLimits {
+    return this.binding.quote.limits
+  }
+
+  /**
+   * @param unit - 报价中从零开始的工作项序号。
+   * @returns 报价时冻结的该工作项只读上下文。
+   */
+  context(unit: number): ChainContext {
+    const item = this.binding.quote.units[unit]
+    if (!item) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    return item.context
+  }
 
   /** @returns 所有实际派发的累计用量，不把未知用量当成已确认的零费用。 */
   get usage(): CostEstimate {
@@ -162,7 +179,12 @@ export class ChainModelStream {
         }
       }
       signal.throwIfAborted()
-      if (!finished || !known) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      if (!finished || !known) {
+        const diagnostics = finished && (assembler.finish.kind === 'error' || assembler.finish.kind === 'aborted')
+          ? classifyLlmFailure(assembler.finish.failure).diagnostics
+          : []
+        throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN', { diagnostics })
+      }
       if (this.#blocked) throw this.#blocked
       switch (assembler.finish.kind) {
         case 'stop':
@@ -170,15 +192,48 @@ export class ChainModelStream {
           return assembler.blocks().map(block => block.type === 'text' ? block.text : '').join('')
         case 'aborted':
           outcome = 'cancelled'
-          throw new ChainError('HUA_CHAIN_INTERRUPTED')
-        case 'error':
+          throw new ChainError('HUA_CHAIN_INTERRUPTED', {
+            diagnostics: classifyLlmFailure(assembler.finish.failure).diagnostics,
+          })
+        case 'error': {
+          const classified = classifyLlmFailure(assembler.finish.failure)
+          outcome = classified.code === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'unknown'
+            : classified.code === 'HUA_CHAIN_INTERRUPTED' ? 'cancelled' : 'failed'
+          throw new ChainError(classified.code, { diagnostics: classified.diagnostics })
+        }
+        case 'max-tokens':
           outcome = 'failed'
-          throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
+          throw new ChainError('HUA_CHAIN_OUTPUT_INVALID', {
+            diagnostics: [{ code: 'STREAM_TRUNCATED', message: '模型输出达到上限被截断，无法作为完整结果。' }],
+          })
+        case 'tool-calls':
+          outcome = 'failed'
+          throw new ChainError('HUA_CHAIN_OUTPUT_INVALID', {
+            diagnostics: [{ code: 'UNEXPECTED_TOOL_CALL', message: '单链输出不允许发起工具调用。' }],
+          })
         default:
-          // 截断、工具请求和未知结束类型均不能作为完整文本。
+          // 未知结束类型均不能作为完整文本。
           outcome = 'failed'
           throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
       }
+    } catch (error) {
+      if (signal.aborted) {
+        outcome = 'cancelled'
+        throw error
+      }
+      if (error instanceof ChainError) throw error
+      if (!known) {
+        const diagnostics = error instanceof HarnessError
+          ? classifyLlmFailure({ code: error.code }).diagnostics
+          : []
+        throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN', { cause: error, diagnostics })
+      }
+      const classified = classifyChainFailure(error, signal)
+      outcome = classified.status === 'unknown' ? 'unknown'
+        : classified.status === 'interrupted' ? 'cancelled' : 'failed'
+      throw new ChainError(classified.errorCode ?? 'HUA_CHAIN_OUTCOME_UNKNOWN', {
+        cause: error, diagnostics: classified.diagnostics,
+      })
     } finally {
       if (!known) this.#blocked = new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
       this.binding.recordUsage({

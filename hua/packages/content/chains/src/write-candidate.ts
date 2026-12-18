@@ -4,8 +4,9 @@ import type { Documents } from '@hua/documents'
 import type { GenerationService } from '@hua/generation'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { StoryAssets } from '@hua/story-assets'
-import type { StyleProfiles } from '@hua/style-profiles'
+import { StyleProfileError, type StyleProfiles } from '@hua/style-profiles'
 import { ChainError } from './errors.ts'
+import type { ChainInputServices } from './input.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
 
@@ -13,7 +14,7 @@ import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
 export const documentKinds = { screenplay: 'script', storyboard: 'storyboard' } as const
 
 /** Host 复用编译器的逐镜解析，按当前文本、分集、声音和媒体授权返回绑定。 */
-export interface ChainTargets {
+export interface ChainTargets extends Pick<ChainInputServices, 'shotResources'> {
   readonly documents: Pick<Documents, 'list' | 'read' | 'create' | 'save'>
   readonly storyAssets: Pick<StoryAssets, 'upsert' | 'manifest' | 'get'>
   readonly styleProfiles: Pick<StyleProfiles, 'read' | 'save'>
@@ -58,8 +59,26 @@ export function writeCandidate(
     return { kind: 'document', runId, documentId: saved.documentId, version: saved.version }
   }
   if (request.chain === 'style' && candidate.chain === 'style') {
-    const saved = targets.styleProfiles.save(scope, candidate.profile, request.intent.current?.rev ?? null)
-    return { kind: 'style', runId, id: saved.id, rev: saved.rev }
+    if (candidate.unchanged) {
+      const expected = request.intent.current
+      if (!expected) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+      const current = targets.styleProfiles.read(scope)
+      if (!current || current.id !== expected.id || current.rev !== expected.rev) {
+        throw new ChainError('HUA_CHAIN_WRITE_CONFLICT', {
+          cause: new StyleProfileError('HUA_STYLE_PROFILE_REV_CONFLICT', current?.rev ?? null),
+        })
+      }
+      return { kind: 'style', runId, id: current.id, rev: current.rev }
+    }
+    try {
+      const saved = targets.styleProfiles.save(scope, candidate.profile, request.intent.current?.rev ?? null)
+      return { kind: 'style', runId, id: saved.id, rev: saved.rev }
+    } catch (cause) {
+      if (cause instanceof StyleProfileError && cause.code === 'HUA_STYLE_PROFILE_REV_CONFLICT') {
+        throw new ChainError('HUA_CHAIN_WRITE_CONFLICT', { cause })
+      }
+      throw cause
+    }
   }
   if (request.chain === 'shots_compile' && candidate.chain === 'shots_compile') {
     return { kind: 'plan', runId, result: targets.insertPlan(request.intent.canvasId, candidate.graph, runId) }
