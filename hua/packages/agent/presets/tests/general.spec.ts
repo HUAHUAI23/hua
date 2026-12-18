@@ -7,7 +7,8 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { ModelKeySchema } from '@hua/contracts'
 import type { ModelSpec } from '@hua/generation'
-import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
+import type { DerivationId } from '@hua/media-store'
 import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Playback, replay } from '../../../../evals/run.ts'
@@ -346,7 +347,15 @@ it('quotes a continuation video node in hua-base assembly using sibling media se
     },
   ])
   const derive = vi.spyOn(ctx.mediaDerive, 'derive').mockResolvedValue({
-    id: videoId, kind: 'tail_frame', mime: 'image/png', bytes: ONE_PIXEL_PNG,
+    id: uuidv7() as DerivationId,
+    mediaId: videoId,
+    kind: 'tail_frame',
+    tailEndsFlat: false,
+    bytes: ONE_PIXEL_PNG,
+    sha256: createHash('sha256').update(ONE_PIXEL_PNG).digest('hex'),
+    width: 1,
+    height: 1,
+    durationMs: 5000,
   })
   const approvalRequests: unknown[] = []
   agent.ctx.on('approval/request', request => {
