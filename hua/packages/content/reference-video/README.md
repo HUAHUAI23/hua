@@ -13,7 +13,6 @@
 ## 事件
 
 - 绑定或解除提交后，`hua/reference/changed` 发送 `ReferenceChanged`，包含作用域、绑定 ID、文档 ID、操作和修订号。按绑定的 `rev` 去重。
-- 状态变化或一批结果提交后，`hua/reference/progress` 发送 `RefProgress`，包含作用域、绑定 ID、运行 ID、序号、状态、已完成批数、总批数和可选错误码。按运行的 `seq` 去重。
 
 断线或跳号后用 `read` 重读。事件用于同步视图，不直接进入模型输入。
 

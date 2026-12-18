@@ -582,22 +582,6 @@ Source: [`hua/packages/content/story-assets/src/contract.ts`](../../hua/packages
 
 Source: [`hua/packages/content/reference-video/src/contract.ts`](../../hua/packages/content/reference-video/src/contract.ts)
 
-<a id="huareferenceprogress--emit"></a>
-
-#### `hua/reference/progress` — emit
-
-状态变化或一批结果已提交。
-
-```ts cordis-catalog
-/** 状态变化或一批结果已提交。
- * @mode emit
- * @param progress - 当前运行进度，含终态。
- */
-'hua/reference/progress'(progress: RefProgress): void
-```
-
-Source: [`hua/packages/content/reference-video/src/contract.ts`](../../hua/packages/content/reference-video/src/contract.ts)
-
 <a id="huastory-assetschanged--emit"></a>
 
 #### `hua/story-assets/changed` — emit

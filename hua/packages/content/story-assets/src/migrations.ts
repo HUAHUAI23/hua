@@ -126,10 +126,4 @@ export function apply(ctx: Context): void {
   const assets = createStoryAssets(ctx.huaDb, ctx.mediaStore, publish)
   ctx.provide('storyAssets', assets)
   new StoryAssetsController(ctx, assets)
-  ctx.on('hua/project/canvas-moved', ({ canvasId, from, to }) => {
-    if (from.kind === to.kind && from.id === to.id) return
-    // Ownership and conflict resolution for shared project rows belong to the future migration.
-    publish({ kind: 'scope', canvasId, scope: from })
-    publish({ kind: 'scope', canvasId, scope: to })
-  })
 }
