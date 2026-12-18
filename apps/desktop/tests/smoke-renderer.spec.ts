@@ -11,7 +11,7 @@ const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', imp
 
 afterEach(() => { vi.restoreAllMocks() })
 
-function windowFixture(history: string[], duringBoot?: string) {
+function windowFixture(history: string[], duringBoot?: string, startupFailure = false) {
   const events = new EventEmitter()
   const waitFor = vi.fn(async () => {
     if (duringBoot) events.emit('console', { text: () => duringBoot })
@@ -21,7 +21,9 @@ function windowFixture(history: string[], duringBoot?: string) {
     waitForURL: vi.fn(async () => {}),
     locator: vi.fn((selector: string) => selector === 'body'
       ? { innerText: async () => '你的画布 新建画布' }
-      : { first: () => ({ waitFor }) }),
+      : selector === '[data-hua-startup-failure]'
+        ? { waitFor: vi.fn(async () => { if (!startupFailure) await new Promise(() => {}) }) }
+        : { first: () => ({ waitFor }) }),
     getByRole: vi.fn(() => ({ waitFor: vi.fn(async () => {}) })),
     screenshot: vi.fn(async () => {}),
   })
@@ -57,6 +59,18 @@ it('keeps caller-owned HOME and writes a screenshot after Hua reaches its canvas
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+it('rejects the canvas check and captures the dedicated startup failure page', async () => {
+  const { launch, page, close } = windowFixture([], undefined, true)
+  await expect(smokeRenderer('Hua', {
+    screenshotPath: '/tmp/hua-startup-failure.png', hideHuaBundlePreload: '/tmp/hide-hua-bundle.cjs',
+  }))
+    .rejects.toMatchObject({ code: 'HUA_PROFILE_STARTUP_PAGE' })
+  const [options] = launch.mock.calls[0]!
+  expect(options.env.NODE_OPTIONS).toContain('--require=')
+  expect(page.screenshot).toHaveBeenCalledWith({ path: '/tmp/hua-startup-failure.png' })
+  expect(close).toHaveBeenCalledOnce()
 })
 
 it('reports activation failures buffered at mount before console events arrive', async () => {

@@ -10,8 +10,8 @@ const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', imp
 
 /**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, screenshotPath?: string }} [options] Isolated application data and screenshot destination.
- * @returns {Promise<void>} Resolves after the workspace replaces its boot page and Electron exits.
+ * @param {{ home?: string, screenshotPath?: string, hideHuaBundlePreload?: string }} [options] Isolated application data, screenshot destination, and optional missing-bundle fault injection.
+ * @returns {Promise<void>} Resolves after the canvas home is visible; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
   const ownedHome = options.home === undefined
@@ -25,7 +25,9 @@ export async function smokeRenderer(executablePath, options = {}) {
       executablePath,
       args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData],
       env: {
-        ...env, NODE_OPTIONS: '', HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+        ...env, NODE_OPTIONS: options.hideHuaBundlePreload === undefined
+          ? '' : `--require="${options.hideHuaBundlePreload.replaceAll('\\', '/').replaceAll('"', '\\"')}"`,
+        HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
         HUA_HOME: home, DSH_HOME: join(home, 'dsh'), NARB_NATIVE_CACHE_DIR: join(home, 'native'),
         DSH_DESKTOP_USER_DATA_DIR: userData, DSH_DESKTOP_OPEN_DEVTOOLS: '0',
         // Keep real credentials out of the smoke process.
@@ -48,8 +50,25 @@ export async function smokeRenderer(executablePath, options = {}) {
           failure.promise,
           (async () => {
             await inspectHistory()
-            await page.waitForURL('dsh-app://app/**', { timeout: 60_000 })
-            await page.locator('#root > :not([data-dsh-boot])').first().waitFor({ state: 'attached', timeout: 60_000 })
+            const failurePage = page.locator('[data-hua-startup-failure]')
+            const outcome = await Promise.race([
+              (async () => {
+                await page.waitForURL('dsh-app://app/**', { timeout: 60_000 })
+                await page.locator('#root > :not([data-dsh-boot])').first().waitFor({ state: 'attached', timeout: 60_000 })
+                return 'application'
+              })(),
+              failurePage.waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'startup-failure'),
+            ])
+            if (outcome === 'startup-failure') {
+              if (options.screenshotPath !== undefined) await page.screenshot({ path: options.screenshotPath })
+              const text = await page.locator('body').innerText()
+              if (/DSH local build|DSH 本地构建/u.test(text)) {
+                throw new Error('desktop runtime: baseline DSH page appeared after a Hua startup failure')
+              }
+              throw Object.assign(new Error('desktop runtime: Hua startup failure page replaced the canvas home'), {
+                code: 'HUA_PROFILE_STARTUP_PAGE',
+              })
+            }
             await page.getByRole('heading', { name: /^(Your canvases|你的画布)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
             await page.getByRole('button', { name: /^(New canvas|新建画布)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
             const text = await page.locator('body').innerText()

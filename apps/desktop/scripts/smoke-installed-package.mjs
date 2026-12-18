@@ -2,6 +2,7 @@
 
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -28,7 +29,7 @@ function run(file, args) {
   execFileSync(file, args, { stdio: 'inherit', timeout: 120_000, windowsHide: true })
 }
 
-function installedApplicationPath() {
+function installedApplication() {
   if (values.target.startsWith('mac-')) {
     run('hdiutil', ['attach', values.artifact, '-readonly', '-nobrowse', '-mountpoint', mount])
     mounted = true
@@ -36,13 +37,28 @@ function installedApplicationPath() {
     if (!appName) throw new Error('desktop acceptance: final DMG contains no .app')
     const appPath = join(installation, appName)
     cpSync(join(mount, appName), appPath, { recursive: true, dereference: false, preserveTimestamps: true })
-    return join(appPath, 'Contents', 'MacOS', brand.productName)
+    return {
+      executable: join(appPath, 'Contents', 'MacOS', brand.productName),
+      archive: join(appPath, 'Contents', 'Resources', 'app.asar'),
+    }
   }
   if (values.target === 'win-x64') {
     run(values.artifact, ['/S', `/D=${installation}`])
-    return join(installation, `${brand.productName}.exe`)
+    return { executable: join(installation, `${brand.productName}.exe`), archive: join(installation, 'resources', 'app.asar') }
   }
   throw new Error(`desktop acceptance: unsupported target ${values.target}`)
+}
+
+async function verifyHuaBundle(archivePath) {
+  const archive = await readAsar(archivePath)
+  let manifest
+  try { manifest = await archive.readJson('node_modules/@hua/hua-base/package.json') }
+  catch (error) { throw new Error(`desktop acceptance: final application archive omits @hua/hua-base: ${String(error)}`) }
+  if (manifest.name !== '@hua/hua-base') throw new Error('desktop acceptance: final application archive has an invalid @hua/hua-base manifest')
+  const patch = manifest.dsh?.bundle?.patch
+  if (typeof patch !== 'string' || patch === '') throw new Error('desktop acceptance: final @hua/hua-base manifest has no profile patch')
+  try { await archive.readFile(`node_modules/@hua/hua-base/${patch}`) }
+  catch (error) { throw new Error(`desktop acceptance: final application archive omits the Hua profile patch: ${String(error)}`) }
 }
 
 function seedPreviousProfile(home) {
@@ -56,20 +72,44 @@ function seedPreviousProfile(home) {
 }
 
 try {
-  const executable = installedApplicationPath()
+  const application = installedApplication()
+  await verifyHuaBundle(application.archive)
+  console.log(`desktop acceptance: ${values.target} final application archive contains @hua/hua-base`)
   const freshHome = join(temporary, 'fresh-home')
   mkdirSync(freshHome)
-  await smokeRenderer(executable, {
+  await smokeRenderer(application.executable, {
     home: freshHome, screenshotPath: join(screenshotRoot, 'canvas-home.png'),
   })
   console.log(`desktop acceptance: ${values.target} final installer opened the Hua canvas home with a fresh HOME`)
 
-  if (values.target === 'mac-arm64') {
-    const previousHome = join(temporary, 'previous-profile-home')
-    mkdirSync(previousHome)
-    seedPreviousProfile(previousHome)
-    await smokeRenderer(executable, { home: previousHome })
-    console.log('desktop acceptance: existing M1 Hua profile opened the Hua canvas home')
+  const previousHome = join(temporary, 'previous-profile-home')
+  mkdirSync(previousHome)
+  seedPreviousProfile(previousHome)
+  await smokeRenderer(application.executable, { home: previousHome })
+  console.log(`desktop acceptance: ${values.target} opened the Hua canvas home with the existing M1 profile HOME`)
+
+  const missingBundleHome = join(temporary, 'missing-bundle-home')
+  mkdirSync(missingBundleHome)
+  const hideBundlePreload = join(temporary, 'hide-hua-bundle.cjs')
+  writeFileSync(hideBundlePreload, `
+const fs = require('node:fs')
+const { syncBuiltinESMExports } = require('node:module')
+const existsSync = fs.existsSync
+fs.existsSync = function (path) {
+  if (String(path).replaceAll('\\\\', '/').endsWith('/node_modules/@hua/hua-base/package.json')) return false
+  return existsSync.call(this, path)
+}
+syncBuiltinESMExports()
+`)
+  const missingBundleScreenshot = join(screenshotRoot, 'missing-hua-base-startup-failure.png')
+  try {
+    await smokeRenderer(application.executable, {
+      home: missingBundleHome, screenshotPath: missingBundleScreenshot, hideHuaBundlePreload,
+    })
+    throw new Error('desktop acceptance: missing @hua/hua-base unexpectedly passed the canvas check')
+  } catch (error) {
+    if (error?.code !== 'HUA_PROFILE_STARTUP_PAGE') throw error
+    console.log(`desktop acceptance: missing @hua/hua-base was rejected with the startup failure page; screenshot ${missingBundleScreenshot}`)
   }
 } finally {
   if (mounted) {

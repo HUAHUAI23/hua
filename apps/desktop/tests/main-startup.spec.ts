@@ -101,7 +101,7 @@ const harness = await vi.hoisted(async () => {
       id: 42,
       setWindowOpenHandler: vi.fn(),
       insertCSS: vi.fn(async () => 'blur'),
-      executeJavaScript: vi.fn(async () => undefined),
+      executeJavaScript: vi.fn(async (_script: string) => undefined),
       removeInsertedCSS: vi.fn(async () => {}),
       openDevTools: vi.fn(),
       getURL: () => this.urls.at(-1) ?? '',
@@ -3026,7 +3026,9 @@ describe('desktop main startup', () => {
     const window = harness.windows[0]!
     await vi.waitFor(() => { expect(window.webContents.executeJavaScript).toHaveBeenCalledOnce() })
     expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain('data-hua-startup-failure')
-    expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain('Hua could not load @hua/hua-base')
+    expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain(en.startupHuaBundleUnavailable)
+    expect(window.webContents.executeJavaScript.mock.calls[0]![0]).not.toContain(failure.message)
+    expect(window.show).toHaveBeenCalledOnce()
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
     await vi.waitFor(() => { expect(writeCrashReport).toHaveBeenCalledOnce() })
   })

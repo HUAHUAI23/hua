@@ -5,6 +5,14 @@ const HUA_BUNDLE = '@hua/hua-base'
 /** Stable Host-to-Desktop classification for an unavailable Hua profile bundle. */
 export class HuaProfileStartupError extends Error {
   readonly failureKind = 'hua-profile' as const
+
+  /**
+   * @param bundleName - Unavailable built-in Hua profile bundle.
+   * @param reason - Resolver diagnostic retained for the crash report.
+   */
+  constructor(bundleName: string, reason: string) {
+    super(`HUA_PROFILE_BUNDLE_UNAVAILABLE: ${bundleName}: ${reason}`)
+  }
 }
 
 /** A loaded profile and the bundles that could not contribute to it. */
@@ -18,7 +26,6 @@ export function assertHuaProfileReady(profile: DesktopLoadedProfile): void {
   if (profile.name !== 'hua') return
   const skipped = profile.skippedBundles.find(bundle => bundle.packageName === HUA_BUNDLE)
   if (skipped !== undefined) {
-    throw new HuaProfileStartupError(`Hua could not load its application bundle ${HUA_BUNDLE}: ${skipped.reason}. `
-      + 'Restart Hua. If it remains unavailable, reinstall the latest Hua package. Your local projects are stored separately.')
+    throw new HuaProfileStartupError(HUA_BUNDLE, skipped.reason)
   }
 }

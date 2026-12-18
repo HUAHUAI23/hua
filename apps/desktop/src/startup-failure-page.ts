@@ -13,7 +13,7 @@ export function desktopStartupFailureScript(copy: DesktopStartupFailureCopy): st
   const payload = JSON.stringify(copy).replaceAll('<', '\\u003c')
   return `(() => {
     const copy = ${payload}
-    const root = document.getElementById('root')
+    const root = document.getElementById('root') ?? document.body
     if (!root) throw new Error('desktop startup failure: application root is unavailable')
     const page = document.createElement('main')
     page.setAttribute('role', 'alert')

@@ -17,4 +17,11 @@ describe('Desktop startup failure page', () => {
     expect(document.querySelector('#root [data-dsh-boot]')).toBeNull()
     expect(document.querySelector('#root pre')?.textContent).toBe(copy.detail)
   })
+
+  it('renders into the blank primary document before the client app loads', () => {
+    document.body.innerHTML = ''
+    runInNewContext(desktopStartupFailureScript({ title: 'Hua unavailable', summary: 'The app could not start.',
+      detail: 'The built-in profile could not be loaded.', nextStep: 'Reinstall Hua.' }), { document })
+    expect(document.body.querySelector('[data-hua-startup-failure]')?.textContent).toContain('Reinstall Hua.')
+  })
 })

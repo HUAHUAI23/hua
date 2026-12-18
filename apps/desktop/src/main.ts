@@ -216,10 +216,14 @@ function presentStartupFailure(error: unknown, source: CrashReportSource, window
   if (startupFailurePresented || shuttingDown) return
   startupFailurePresented = true
   const messages = currentDesktopLocale().messages
-  const failure = desktopErrorState(error).message
+  const failure = error instanceof DesktopHostFatalError && error.failureKind === 'hua-profile'
+    ? messages.startupHuaBundleUnavailable
+    : desktopErrorState(error).message
   const script = desktopStartupFailureScript({ title: messages.startupFailed, summary: messages.fatalSummary,
     detail: failure, nextStep: messages.startupReinstallAdvice })
   if (window !== null && !window.isDestroyed()) {
+    window.show()
+    window.focus()
     void window.webContents.executeJavaScript(script).catch((presentationError: unknown) => {
       startupFailurePresented = false
       console.error('desktop: startup failure page could not be rendered', presentationError)
