@@ -171,11 +171,12 @@ it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加�
   expect(service.read(id).focus.episode).toBe(3)
   const restoredVersion = docs.restoreVersion(second.documentId, 1, { author: 'person', expectedVersion: 2 })
   const latest = { ...second, version: restoredVersion.version }
-  service.amend({ ...step, expectedRevision: 5 }, latest)
+  const latestAmended = service.amend({ ...step, expectedRevision: 5 }, latest)
+  expect(service.read(id, step)).toEqual(latestAmended)
   expect(service.read(id, step).checkpoints).toEqual([
     original,
     { ...original, ...draft, kind: 'amend', id: amended.checkpoints[1]!.id, seq: 2, parentId: original.id },
-    { ...original, ...latest, kind: 'amend', id: expect.any(String), seq: 3, parentId: amended.checkpoints[1]!.id },
+    { ...original, ...latest, kind: 'amend', id: latestAmended.checkpoints[2]!.id, seq: 3, parentId: amended.checkpoints[1]!.id },
   ])
   expect(service.handoff(id, 1)).toEqual(first)
   expect(service.handoff(id, 2)).toEqual(latest)
