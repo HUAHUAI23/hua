@@ -1210,7 +1210,10 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 1 } })
   const runId = brandString<RunView['id']>(uuidv7())
   const chainRunId = brandString<NonNullable<RunView['chainRunId']>>(uuidv7())
-  const draft = documents.create(scope, { kind: 'text', title: '初稿', content: '重逢', ...PERSON_ORIGIN })
+  const draft = documents.create(scope, {
+    kind: 'text', title: '初稿', content: '重逢', basisRefs: [{ documentId: work.source.documentId, version: work.source.version }],
+    ...PERSON_ORIGIN,
+  })
   database.transaction(db => {
     db.run(`INSERT INTO script_runs (id, created_at, updated_at, script_id, request_id, request_hash,
       position_json, inputs_json, target_json, state, chain_run_id)
@@ -1224,7 +1227,7 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
   const commit = () => {
     catalog.commitAdoption({ scriptId, expectedRevision: 1 }, runId, {
       kind: 'document', runId: chainRunId, documentId: draft.id, version: 1,
-    }, 'person')
+    })
   }
   expect(commit).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
   expect(catalog.read(scriptId)).toMatchObject({ revision: 1, checkpoints: [] })

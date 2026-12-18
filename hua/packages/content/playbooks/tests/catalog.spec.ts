@@ -26,9 +26,11 @@ function setup() {
   const other = { kind: 'canvas', id: newCanvasId() } as const
   const changed = vi.fn()
   const checkpoint = vi.fn()
+  const onCheckpoint = vi.fn()
   ctx.on('hua/playbooks/checkpoint', checkpoint)
   const service = playbooks.createPlaybookCatalog({
-    ctx, database, documents: ctx.documents, canAccess: item => item.kind === scope.kind && item.id === scope.id, onChanged: changed,
+    ctx, database, documents: ctx.documents, canAccess: item => item.kind === scope.kind && item.id === scope.id,
+    onChanged: changed, onCheckpoint,
   })
   const stageId = brandString<playbooks.StageId>('draft')
   const stepId = brandString<playbooks.StepId>('write')
@@ -38,7 +40,7 @@ function setup() {
       id: stepId, title: '剧本', instruction: '按原文写全剧', scope: 'series', context: [{ kind: 'source' }],
     }] }],
   }
-  return { database, ctx, scope, other, changed, checkpoint, service, definition }
+  return { database, ctx, scope, other, changed, checkpoint, onCheckpoint, service, definition }
 }
 
 describe('持久化方法与作品目录', () => {
@@ -148,7 +150,7 @@ function restored() {
 }
 
 it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加版本，第三集仍引用旧稿', () => {
-  const { docs, service, scope, database, id, step, second, draft, checkpoint, changed } = restored()
+  const { docs, service, scope, database, id, step, second, draft, checkpoint, onCheckpoint, changed } = restored()
   const first = service.handoff(id, 1)
   const original = service.read(id, step).checkpoints[0]!
   expect(original).toMatchObject({ ...second, kind: 'adopt' })
@@ -165,7 +167,9 @@ it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加�
   expect(service.read(id, step)).toEqual(amended)
   expect(outbox().slice(before)).toEqual([{ entity_type: 'script_checkpoint' }, { entity_type: 'script' }])
   expect(changed).toHaveBeenCalledTimes(1)
-  expect(checkpoint).toHaveBeenCalledExactlyOnceWith({ ...draft, scriptId: id, revision: 5, position: original.position, seq: 2 })
+  const event = { ...draft, scriptId: id, revision: 5, position: original.position, seq: 2 }
+  expect(checkpoint).toHaveBeenCalledExactlyOnceWith(event)
+  expect(onCheckpoint).toHaveBeenCalledExactlyOnceWith(event)
   expect(service.handoff(id, 2)).toEqual(draft)
   expect(service.list(scope).items[0]?.progress.completed).toBe(2)
   expect(service.read(id).focus.episode).toBe(3)
