@@ -35,6 +35,7 @@ export interface HuaApprovalEventData {
   readonly target?: string
   readonly model?: string
   readonly estimate: SpendApprovalEstimate
+  readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource: SpendQuotaSource
   readonly budgetDecision: SpendBudgetDecision
   readonly userConclusion?: SpendUserConclusion
@@ -46,6 +47,7 @@ export interface ParsedSpendApprovalReason {
   readonly target?: string
   readonly model?: string
   readonly estimate: SpendApprovalEstimate
+  readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource: SpendQuotaSource
 }
 
@@ -68,6 +70,7 @@ export interface HuaApprovalChatData {
   readonly target?: string
   readonly model?: string
   readonly estimate: SpendApprovalEstimate
+  readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource: SpendQuotaSource
   readonly budgetDecision: SpendBudgetDecision
   readonly userConclusion?: SpendUserConclusion
@@ -88,13 +91,14 @@ interface HuaApprovalState {
   readonly target?: string
   readonly model?: string
   readonly estimate: SpendApprovalEstimate
+  readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource: SpendQuotaSource
   readonly budgetDecision: SpendBudgetDecision
   readonly userConclusion?: SpendUserConclusion
 }
 
 const SPEND_REASON_PATTERN =
-  /^([^，]+?)(?:，目标\s+(.+?))?(?:，模型\s+(.+?))?，估算\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+)，额度来源：(byok|cloud)。?$/
+  /^([^，]+?)(?:，目标\s+(.+?))?(?:，模型\s+(.+?))?，估算\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+)(?:，本会话已用\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+))?，额度来源：(byok|cloud)。?$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -150,10 +154,20 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
   const stage = raw.stage === 'request' || raw.stage === 'result' ? raw.stage : null
   const action = readNonEmptyString(raw.action)
   const estimate = parseEstimate(raw.estimate)
+  const sessionSpent = raw.sessionSpent === undefined ? undefined : parseEstimate(raw.sessionSpent)
   const quotaSource = parseQuotaSource(raw.quotaSource)
   const budgetDecision = parseBudgetDecision(raw.budgetDecision)
   const userConclusion = parseUserConclusion(raw.userConclusion)
-  if (!callId || !stage || !action || !estimate || !quotaSource || !budgetDecision || userConclusion === null) {
+  if (
+    !callId
+    || !stage
+    || !action
+    || !estimate
+    || (raw.sessionSpent !== undefined && !sessionSpent)
+    || !quotaSource
+    || !budgetDecision
+    || userConclusion === null
+  ) {
     return null
   }
   const target = readNonEmptyString(raw.target)
@@ -165,6 +179,7 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
     ...(target ? { target } : {}),
     ...(model ? { model } : {}),
     estimate,
+    ...(sessionSpent ? { sessionSpent } : {}),
     quotaSource,
     budgetDecision,
     ...(userConclusion ? { userConclusion } : {}),
@@ -174,7 +189,7 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
 /**
  * Parse the structured spend summary formatted by `@hua/policy` in `approval/request` reasons.
  * @param reason - Reason string carried by a pending approval request.
- * @returns Parsed action, optional target/model, estimate, and quota source, or null when unrelated.
+ * @returns Parsed action, optional target/model/sessionSpent, estimate, and quota source, or null when unrelated.
  */
 export function parseSpendApprovalReason(reason: string | undefined): ParsedSpendApprovalReason | null {
   if (!reason) return null
@@ -185,15 +200,24 @@ export function parseSpendApprovalReason(reason: string | undefined): ParsedSpen
   const model = match[3]?.trim()
   const amount = Number(match[4])
   const currency = match[5]?.trim()
-  const quotaSource = match[6] === 'byok' || match[6] === 'cloud' ? match[6] : null
+  const spentAmountText = match[6]
+  const spentCurrency = match[7]?.trim()
+  const quotaSource = match[8] === 'byok' || match[8] === 'cloud' ? match[8] : null
   if (!action || !Number.isFinite(amount) || amount < 0 || !currency || !quotaSource) {
     return null
+  }
+  let sessionSpent: SpendApprovalEstimate | undefined
+  if (spentAmountText !== undefined || spentCurrency !== undefined) {
+    const spentAmount = Number(spentAmountText)
+    if (!Number.isFinite(spentAmount) || spentAmount < 0 || !spentCurrency) return null
+    sessionSpent = { amount: spentAmount, currency: spentCurrency }
   }
   return {
     action,
     ...(target ? { target } : {}),
     ...(model ? { model } : {}),
     estimate: { amount, currency },
+    ...(sessionSpent ? { sessionSpent } : {}),
     quotaSource,
   }
 }
@@ -264,6 +288,7 @@ function projectApproval(
     ...(state.target ? { target: state.target } : {}),
     ...(state.model ? { model: state.model } : {}),
     estimate: state.estimate,
+    ...(state.sessionSpent ? { sessionSpent: state.sessionSpent } : {}),
     quotaSource: state.quotaSource,
     budgetDecision: state.budgetDecision,
     ...(state.userConclusion ? { userConclusion: state.userConclusion } : {}),
@@ -303,6 +328,9 @@ export const huaApprovalDefinition: ConversationNodeDefinition<HuaApprovalState>
       ...parsed,
       ...(parsed.target ?? context.state.target ? { target: parsed.target ?? context.state.target } : {}),
       ...(parsed.model ?? context.state.model ? { model: parsed.model ?? context.state.model } : {}),
+      ...(parsed.sessionSpent ?? context.state.sessionSpent
+        ? { sessionSpent: parsed.sessionSpent ?? context.state.sessionSpent }
+        : {}),
     }
   },
   buildViewNode(context): ChatConversationViewNode | null {

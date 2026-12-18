@@ -51,6 +51,7 @@ export interface SpendApprovalCardProps {
   readonly target?: string
   readonly model?: string
   readonly estimate?: SpendApprovalEstimate
+  readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource?: SpendQuotaSource
   readonly status?: InteractiveApprovalStatus
   readonly canAnswer: () => boolean
@@ -165,11 +166,12 @@ interface ApprovalMetaProps {
   readonly target?: string | undefined
   readonly model?: string | undefined
   readonly estimate?: SpendApprovalEstimate | undefined
+  readonly sessionSpent?: SpendApprovalEstimate | undefined
   readonly quotaSource?: SpendQuotaSource | undefined
   readonly t: PropsLocale<'huaCards'>['t']
 }
 
-function ApprovalDetails({ action, target, model, estimate, quotaSource, t }: ApprovalMetaProps) {
+function ApprovalDetails({ action, target, model, estimate, sessionSpent, quotaSource, t }: ApprovalMetaProps) {
   const sourceLabel = quotaSource === 'cloud' ? t('sourceCloud') : quotaSource === 'byok' ? t('sourceByok') : undefined
   const estimateText = estimate
     ? quotaSource === 'cloud'
@@ -201,6 +203,12 @@ function ApprovalDetails({ action, target, model, estimate, quotaSource, t }: Ap
         <dt>{t('approvalFieldEstimate')}</dt>
         <dd className={css.approvalCost}>{estimateText}</dd>
       </div>
+      {sessionSpent !== undefined && (
+        <div className={css.approvalField}>
+          <dt>{t('approvalFieldSessionSpent')}</dt>
+          <dd className={css.approvalCost}>{formatApprovalEstimate(sessionSpent)}</dd>
+        </div>
+      )}
       {sourceLabel !== undefined && (
         <div className={css.approvalField}>
           <dt>{t('approvalFieldSource')}</dt>
@@ -227,6 +235,7 @@ function SpendApprovalFlow({
   target,
   model,
   estimate,
+  sessionSpent,
   quotaSource,
   status = 'pending',
   canAnswer,
@@ -324,6 +333,7 @@ function SpendApprovalFlow({
         target={target}
         model={model}
         estimate={estimate}
+        sessionSpent={sessionSpent}
         quotaSource={quotaSource}
         t={t}
       />
@@ -415,6 +425,7 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
   const target = durable?.target ?? parsedReason?.target
   const model = durable?.model ?? parsedReason?.model
   const estimate = durable?.estimate ?? parsedReason?.estimate
+  const sessionSpent = durable?.sessionSpent ?? parsedReason?.sessionSpent
   const quotaSource = durable?.quotaSource ?? parsedReason?.quotaSource
   const derivedStatus = durable ? mapDurableStatus(durable.status) : 'pending'
 
@@ -431,6 +442,7 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
       {...(target ? { target } : {})}
       {...(model ? { model } : {})}
       {...(estimate ? { estimate } : {})}
+      {...(sessionSpent ? { sessionSpent } : {})}
       {...(quotaSource ? { quotaSource } : {})}
       status={derivedStatus}
       canAnswer={canAnswer}
@@ -488,6 +500,7 @@ export function SpendApprovalHistoryView({
         target={data.target}
         model={data.model}
         estimate={data.estimate}
+        sessionSpent={data.sessionSpent}
         quotaSource={data.quotaSource}
         t={t}
       />
