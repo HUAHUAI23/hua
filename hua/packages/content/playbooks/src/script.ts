@@ -3,11 +3,12 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRequest } from '@hua/chains'
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
+import { inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, locate, progression, type Slot } from './positions.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
-  Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView,
+  Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
 
 /**
@@ -16,16 +17,6 @@ import type {
  */
 export function basis({ documentId, version }: BasisRef): BasisRef {
   return { documentId, version }
-}
-
-/**
- * @param inputs - 实际读取的文档版本。
- * @param expected - 估价时锁定的版本。
- * @returns 两组文档版本是否一致。
- */
-export function sameBasis(inputs: readonly BasisRef[], expected: readonly BasisRef[]): boolean {
-  return inputs.length === expected.length && expected.every(ref =>
-    inputs.some(item => item.documentId === ref.documentId && item.version === ref.version))
 }
 
 function latest(slot: Slot): Checkpoint {
@@ -73,7 +64,7 @@ export class ScriptState {
   constructor(
     readonly method: MethodSnapshot,
     readonly input: CreateScriptInput,
-    readonly docs: Pick<Documents, 'list'>,
+    readonly docs: Pick<Documents, 'list' | 'read'>,
     readonly id: ScriptId,
     public revision: number,
     public updatedAt: number,
@@ -90,25 +81,7 @@ export class ScriptState {
   }
 
   private inspect() {
-    const versions = new Map(this.docs.list(this.method.scope).map(d => [d.id, d.currentVersion]))
-    const changes = new Map<Slot, BasisChange[]>()
-    const valid = new Set<Slot>()
-    for (const slot of this.slots) {
-      const saved = slot.history.at(-1)
-      const diffs = new Map<BasisRef['documentId'], BasisChange>()
-      if (saved) {
-        for (const ref of [saved, ...saved.inputs]) {
-          const currentVersion = versions.get(ref.documentId) ?? null
-          if (currentVersion !== ref.version) diffs.set(ref.documentId, { ...basis(ref), position: ref.position, currentVersion })
-        }
-        for (const input of slot.inputs) {
-          for (const diff of changes.get(input) ?? []) diffs.set(diff.documentId, diff)
-        }
-        if (!diffs.size) valid.add(slot)
-      }
-      changes.set(slot, [...diffs.values()])
-    }
-    return { versions, valid, changes }
+    return inspectHistory(this.slots, this.docs, this.method.scope, this.input.source)
   }
 
   private summary(valid: ReadonlySet<Slot>): ScriptSummary {
@@ -128,7 +101,7 @@ export class ScriptState {
    * @returns 按当前 DOC 版本计算的独立视图。
    */
   view(focus?: Position): ScriptView {
-    const { valid, changes, versions } = this.inspect()
+    const { valid, changes, versions, blocked } = this.inspect()
     const { stages, next } = progression(this.slots, valid)
     const selected = focus ?? this.active?.view.position
     const slot = selected ? locate(this.slots, selected) : next
@@ -149,7 +122,7 @@ export class ScriptState {
         if (!waiting.length && !differences.length) actions.push('adopt')
         actions.push('reject')
       }
-    } else if (!this.active && !waiting.length) {
+    } else if (!this.active && !waiting.length && !blocked.has(slot)) {
       if (saved && versions.get(saved.documentId) !== saved.version) actions.push('amend')
       else actions.push('estimate')
     }
@@ -177,9 +150,9 @@ export class ScriptState {
    * @param quote - 本次派发或采纳使用的报价。
    */
   checkQuote(slot: Slot, quote: Quote): void {
-    const { versions, valid } = this.inspect()
+    const { versions, valid, blocked } = this.inspect()
     const changes = this.quoteChanges(slot, quote, versions)
-    if (changes.length || slot.required.some(input => !valid.has(input))) {
+    if (blocked.has(slot) || changes.length || slot.required.some(input => !valid.has(input))) {
       throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position], changes })
     }
   }
@@ -215,6 +188,7 @@ export class ScriptState {
    */
   prepare(slot: Slot) {
     const status = this.inspect()
+    if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
     const materials = this.materials(slot, status)
     const saved = slot.history.at(-1)
     if (saved && status.versions.get(saved.documentId) !== saved.version) {
@@ -242,7 +216,7 @@ export class ScriptState {
    */
   append(slot: Slot, ref: BasisRef, inputs: readonly Material[], runId?: RunId): Checkpoint {
     const cp: Checkpoint = {
-      id: brandString<CheckpointId>(uuidv7()), position: slot.position, seq: slot.history.length + 1,
+      id: brandString<CheckpointId>(uuidv7()), position: slot.position, seq: (slot.history.at(-1)?.seq ?? 0) + 1,
       parentId: slot.history.at(-1)?.id ?? null, ...basis(ref), inputs,
       ...(runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
     }
@@ -250,6 +224,40 @@ export class ScriptState {
     this.revision++
     this.updatedAt = Date.now()
     return cp
+  }
+
+  /**
+   * @param step - 绑定稿件的位置和修订。
+   * @param draft - 手改或恢复后待确认的当前版本。
+   * @returns 新检查点，重放同一有效版本时不追加。
+   */
+  amend(step: Step, draft: BasisRef): Checkpoint | undefined {
+    const slot = locate(this.slots, step)
+    const prior = slot.history.at(-1)
+    if (!prior) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
+    if (draft.documentId !== prior.documentId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    let doc
+    try {
+      doc = this.docs.read(draft.documentId, { range: { from: 0, to: 0 } })
+    } catch (cause) {
+      if (!(cause instanceof DocumentError)) throw cause
+      let code: PlaybookError['code'] = 'HUA_PLY_STALE_INPUT'
+      if (cause.code === 'HUA_DOC_NOT_FOUND') code = 'HUA_PLY_NOT_FOUND'
+      if (cause.code === 'HUA_DOC_STORAGE_FAILED') code = 'HUA_PLY_STORAGE_FAILED'
+      throw new PlaybookError(code, { causeCode: cause.code }, { cause })
+    }
+    const status = this.inspect()
+    if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
+    const inputs = this.materials(slot, status)
+    if (!status.versions.has(draft.documentId)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    if (doc.version !== draft.version || !sameBasis(doc.basisRefs, inputs)) {
+      throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
+    }
+    if (prior.version !== draft.version) {
+      this.check(step.expectedRevision)
+      return this.append(slot, draft, inputs)
+    }
+    return undefined
   }
 
   /**
