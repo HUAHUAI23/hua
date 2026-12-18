@@ -58,7 +58,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:172`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `tool-flows`, `ui-canvas`, `ui-cards` |
-| `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:187`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains` |
+| `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:65`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:71`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |
