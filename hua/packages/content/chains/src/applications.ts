@@ -9,7 +9,7 @@ import { z } from 'zod'
 import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
-import type { ApplyReceipt, AssetCandidateId, ChainCompletion, Selection } from './results.ts'
+import type { ApplyReceipt, AssetCandidateId, ChainCandidate, ChainCompletion, Selection } from './results.ts'
 import type { StoredChainRun } from './store.ts'
 import { basis, runId, style, uuid } from './stored-input.ts'
 
@@ -50,26 +50,53 @@ function key(item: Selection | ApplyReceipt): string {
   return item.kind === 'asset' ? `asset:${item.itemId}` : 'all'
 }
 
-function matchesTarget(request: ChainRequest, receipt: ApplyReceipt): boolean {
-  return (receipt.kind === 'document' && (request.chain === 'screenplay' || request.chain === 'storyboard')
-    && (request.intent.target.kind === 'create' || request.intent.target.documentId === receipt.documentId))
-    || (receipt.kind === 'style' && request.chain === 'style' && (!request.intent.current || request.intent.current.id === receipt.id))
-    || (receipt.kind === 'asset' && request.chain === 'assets_extract')
-    || (receipt.kind === 'plan' && request.chain === 'shots_compile' && receipt.result.canvasId === request.intent.canvasId)
+function matchesCandidate(
+  request: ChainRequest, candidate: ChainCandidate, selection: Selection, receipt: ApplyReceipt,
+): boolean {
+  if (selection.kind === 'asset') {
+    if (candidate.chain !== 'assets_extract' || receipt.kind !== 'asset') return false
+    const item = candidate.items.find(value => value.itemId === selection.itemId)
+    return item?.itemId === receipt.itemId && (item.input.id === undefined || item.input.id === receipt.assetId)
+  }
+  if (receipt.kind === 'document' && candidate.chain === request.chain
+    && (request.chain === 'screenplay' || request.chain === 'storyboard')) {
+    const target = request.intent.target
+    return target.kind === 'create'
+      ? receipt.version === 1
+      : receipt.documentId === target.documentId && receipt.version === target.expectedVersion + 1
+  }
+  if (receipt.kind === 'style' && candidate.chain === 'style' && request.chain === 'style') {
+    const current = request.intent.current
+    return current ? receipt.id === current.id && receipt.rev === current.rev + 1 : receipt.rev === 1
+  }
+  if (receipt.kind === 'plan' && candidate.chain === 'shots_compile' && request.chain === 'shots_compile'
+    && receipt.result.canvasId === request.intent.canvasId
+    && receipt.result.items.length === candidate.graph.items.length) {
+    return candidate.graph.items.every((item, index) => {
+      const applied = receipt.result.items[index]
+      return applied !== undefined
+        && applied.identity.documentId === item.identity.documentId
+        && applied.identity.shotId === item.identity.shotId
+        && applied.inputFingerprint === item.inputFingerprint
+    })
+  }
+  return false
 }
 
-function receiptFrom(row: SqliteRow, request: ChainRequest): ApplyReceipt {
+function receiptFrom(row: SqliteRow, request: ChainRequest, candidate: ChainCandidate): ApplyReceipt {
   const { receipt } = saved.parse(JSON.parse(z.string().parse(row.receipt_json)))
-  if (row.run_id !== receipt.runId || row.item_key !== key(receipt) || !matchesTarget(request, receipt)) {
+  const { selection } = target.parse(JSON.parse(z.string().parse(row.target_json)))
+  if (row.run_id !== receipt.runId || row.item_key !== key(receipt) || !matchesCandidate(request, candidate, selection, receipt)) {
     throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
   }
   return receipt
 }
 
 /** 回执按实际提交顺序排列，与申请顺序无关。 */
-export function receipts(db: SqliteSession, entry: StoredChainRun): ApplyReceipt[] {
-  return db.all(`SELECT run_id, item_key, receipt_json FROM chain_applications
-    WHERE run_id=? AND state='applied' ORDER BY json_extract(receipt_json, '$.seq')`, [entry.run.id]).map(row => receiptFrom(row, entry.request))
+export function receipts(db: SqliteSession, entry: StoredChainRun, candidate: ChainCandidate): ApplyReceipt[] {
+  return db.all(`SELECT run_id, item_key, target_json, receipt_json FROM chain_applications
+    WHERE run_id=? AND state='applied' ORDER BY json_extract(receipt_json, '$.seq')`, [entry.run.id])
+    .map(row => receiptFrom(row, entry.request, candidate))
 }
 
 /** 核对目标后可补记回执，只有确认未写入才能释放。 */
@@ -98,7 +125,9 @@ export function begin(
   const runId = entry.run.id
   const item = key(selection)
   const prior = db.get('SELECT * FROM chain_applications WHERE run_id=? AND item_key=?', [runId, item])
-  if (prior?.state === 'applied') return { state: 'applied', receipt: receiptFrom(prior, entry.request) }
+  if (prior?.state === 'applied') {
+    return { state: 'applied', receipt: receiptFrom(prior, entry.request, candidate) }
+  }
   if (prior) throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
   const id = brandString<ChainApplicationId>(uuidv7())
   const now = Date.now()
@@ -108,11 +137,14 @@ export function begin(
 }
 
 /** 同一意图只能完成一次，回执与运行序号一起提交。 */
-export function commit(db: SqliteSession, id: ChainApplicationId, entry: StoredChainRun, receipt: ApplyReceipt): ApplyReceipt {
+export function commit(
+  db: SqliteSession, id: ChainApplicationId, entry: StoredChainRun, candidate: ChainCandidate, receipt: ApplyReceipt,
+): ApplyReceipt {
   const row = db.get('SELECT * FROM chain_applications WHERE id=? AND run_id=? AND item_key=?', [id, receipt.runId, key(receipt)])
   if (!row) throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
-  if (row.state === 'applied') return receiptFrom(row, entry.request)
-  if (!matchesTarget(entry.request, receipt)) throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+  if (row.state === 'applied') return receiptFrom(row, entry.request, candidate)
+  const { selection } = target.parse(JSON.parse(z.string().parse(row.target_json)))
+  if (!matchesCandidate(entry.request, candidate, selection, receipt)) throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
   const now = Date.now()
   const value = saved.parse({ seq: entry.seq + 1, receipt })
   db.run("UPDATE chain_runs SET seq=seq+1, updated_at=? WHERE id=? AND state='succeeded'", [now, receipt.runId])

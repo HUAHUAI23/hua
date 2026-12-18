@@ -136,7 +136,9 @@ export class ChainStore {
       const row = runRow(db, id)
       const entry = snapshot(row)
       const result = readCompletion(db, entry, row)
-      return result && { ...result, runId: id, receipts: receipts(db, entry) }
+      return result && result.status === 'succeeded'
+        ? { ...result, runId: id, receipts: receipts(db, entry, result.candidate) }
+        : result && { ...result, runId: id, receipts: [] }
     }))
   }
 
@@ -151,7 +153,13 @@ export class ChainStore {
 
   /** 目标成功后补记实际回执。 */
   commitApplication(id: ChainApplicationId, receipt: ApplyReceipt): ApplyReceipt {
-    return storage(() => this.database.transaction(db => commit(db, id, lookup(db, receipt.runId), receipt)))
+    return storage(() => this.database.transaction(db => {
+      const row = runRow(db, receipt.runId)
+      const entry = snapshot(row)
+      const result = readCompletion(db, entry, row)
+      if (result?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      return commit(db, id, entry, result.candidate, receipt)
+    }))
   }
 
   /** 只有目标明确拒绝、未产生写入时才允许重试。 */

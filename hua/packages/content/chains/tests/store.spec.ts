@@ -3,7 +3,10 @@ import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
-import { CHAIN_MIGRATIONS, ChainStore, newChainRunId, type AssetCandidateId, type ChainRequest, type PlaybookRunId } from '@hua/chains'
+import {
+  CHAIN_MIGRATIONS, ChainStore, newChainRunId,
+  type ApplyReceipt, type AssetCandidateId, type ChainRequest, type PendingApplication, type PlaybookRunId,
+} from '@hua/chains'
 import { ModelKeySchema, PlanGraphSchema, ShotIdSchema } from '@hua/contracts'
 import { newDocumentId } from '@hua/documents'
 import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
@@ -198,6 +201,99 @@ it('工作台专属意图跨重启保留，回执失败回滚序号，补记成�
   expect(restored.beginApplication(id, all, input.initiator, owner)).toEqual({ state: 'applied', receipt })
   expect(restored.outcome(id)?.receipts).toEqual([receipt])
   expect(reopened.read(db => db.all('SELECT * FROM cloud_outbox'))).toEqual([])
+})
+
+function reopen(database: HuaDatabase, path: string) {
+  database.close()
+  const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
+  onTestFinished(() => { reopened.close() })
+  reopened.registerMigrations('chains', CHAIN_MIGRATIONS)
+  return { database: reopened, store: new ChainStore(reopened) }
+}
+
+function checkReceiptRecovery(
+  database: HuaDatabase, path: string, intent: PendingApplication, receipt: ApplyReceipt, conflicting: ApplyReceipt,
+) {
+  const { runId, selection, origin } = intent
+  const recovered = reopen(database, path)
+  expect(() => recovered.store.commitApplication(intent.id, conflicting)).toThrow('HUA_CHAIN_OUTPUT_INVALID')
+  expect(recovered.store.get(runId).seq).toBe(2)
+  expect(recovered.store.pendingApplications(runId)).toEqual([intent])
+  expect(recovered.store.outcome(runId)?.receipts).toEqual([])
+  expect(recovered.store.commitApplication(intent.id, receipt)).toEqual(receipt)
+  expect(recovered.store.get(runId).seq).toBe(3)
+  expect(recovered.store.outcome(runId)?.receipts).toEqual([receipt])
+
+  recovered.database.transaction(db => db.run(
+    "UPDATE chain_applications SET receipt_json=json_set(receipt_json, '$.receipt', json(?)) WHERE id=?",
+    [JSON.stringify(conflicting), intent.id],
+  ))
+  const { store } = reopen(recovered.database, path)
+  expect(() => store.outcome(runId)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(() => store.beginApplication(runId, selection, origin)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(() => store.commitApplication(intent.id, receipt)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+}
+
+it('文档保存回执必须追加预期版本，错误补记保留占位，损坏回执重启后不可重放', () => {
+  const { database, store, path } = setup()
+  const documentId = newDocumentId()
+  const saveRequest: ChainRequest<'screenplay'> = {
+    ...request, intent: { instruction: '续写', target: { kind: 'save', documentId, expectedVersion: 4 } },
+  }
+  const { run: { id } } = store.reserve({ ...input, request: saveRequest }, sessionId, 'CNY')
+  store.settle(id, script)
+  const intent = store.beginApplication(id, all, input.initiator)
+  if (intent.state !== 'pending') throw new Error('缺少待核对的意图')
+  const receipt = { kind: 'document', runId: id, documentId, version: 5 } as const
+  checkReceiptRecovery(database, path, intent, receipt, { ...receipt, version: 4 })
+})
+
+it('重启后拒绝补记或重放指向其他资产的更新回执', () => {
+  const { store, database, path } = setup()
+  const assets: ChainRequest<'assets_extract'> = {
+    ...request, chain: 'assets_extract', idempotencyKey: 'asset-update', intent: { script: storyboard, assets: {} },
+  }
+  const { run: { id: assetRun } } = store.reserve({ ...input, request: assets }, sessionId, 'CNY')
+  const itemId = brandString<AssetCandidateId>('existing')
+  const assetId = newAssetId()
+  store.settle(assetRun, {
+    ...compiled, candidate: { chain: 'assets_extract', items: [{ itemId, evidence: '已有资产', input: { id: assetId, type: 'prop', name: '船' } }] },
+  })
+  const assetIntent = store.beginApplication(assetRun, { kind: 'asset', itemId }, input.initiator)
+  if (assetIntent.state !== 'pending') throw new Error('缺少资产待核对意图')
+  const assetReceipt = { kind: 'asset', runId: assetRun, itemId, assetId, refKey: 'prop_boat' } as const
+  checkReceiptRecovery(database, path, assetIntent, assetReceipt, { ...assetReceipt, assetId: newAssetId() })
+})
+
+it.each(['镜号', '文档 ID', '输入指纹'])('重启后拒绝补记或重放第二镜%s不符的计划回执', field => {
+  const { store, database, path } = setup()
+  const { run: { id: planRun } } = store.reserve({ ...input, request: { ...compile, idempotencyKey: 'plan-receipt' } }, sessionId, 'CNY')
+  const candidateGraph = PlanGraphSchema.parse({
+    ...graph,
+    items: graph.items.map((item, index) => ({
+      ...item,
+      nodes: index === 1 ? [{ key: 'title2', nodeType: 'text' as const, title: '续', text: '湖面' }] : item.nodes,
+      report: { ...item.report, issues: item.report.issues.map(issue => ({ ...issue, severity: 'warning' as const })) },
+    })),
+  })
+  store.settle(planRun, { ...compiled, candidate: { chain: 'shots_compile', graph: candidateGraph } }, 'v1')
+  const planIntent = store.beginApplication(planRun, all, input.initiator)
+  if (planIntent.state !== 'pending') throw new Error('缺少计划待核对意图')
+  const result = {
+    canvasId: scope.id, seq: 1, orphanNodeIds: [],
+    items: candidateGraph.items.map(item => ({
+      identity: item.identity, inputFingerprint: item.inputFingerprint,
+      nodes: item.nodes.map(({ key }) => ({ key, action: 'created' as const, nodeId: newNodeId() })),
+    })),
+  }
+  const planReceipt = { kind: 'plan', runId: planRun, result } as const
+  const items = result.items.map((item, index) => {
+    if (index !== 1) return item
+    if (field === '输入指纹') return { ...item, inputFingerprint: 'f'.repeat(64) }
+    const changed = field === '镜号' ? { shotId: ShotIdSchema.parse('other') } : { documentId: newDocumentId() }
+    return { ...item, identity: { ...item.identity, ...changed } }
+  })
+  checkReceiptRecovery(database, path, planIntent, planReceipt, { ...planReceipt, result: { ...result, items } })
 })
 
 it('资产按项确认，释放后旧凭据不可用，重入时回执按提交次序保存', () => {
