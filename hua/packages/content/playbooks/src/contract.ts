@@ -75,6 +75,7 @@ export interface Playbooks {
    * @param step - 绑定稿件的位置与作品修订。
    * @param draft - 已手改或恢复的 DOC 当前版本。
    * @returns 确认后的作品，同一有效版本不重复追加。
+   * @throws PlaybookError 读取稿件失败时保留 details.causeCode，不追加检查点。
    */
   amend(step: Step, draft: BasisRef): ScriptView
   /**

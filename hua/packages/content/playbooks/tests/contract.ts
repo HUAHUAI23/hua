@@ -4,7 +4,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import {
   chainDefinitions, ChainError, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest,
 } from '@hua/chains'
-import { createFakeDocuments, type DocumentScope } from '@hua/documents'
+import { createFakeDocuments, DocumentError, type DocumentScope } from '@hua/documents'
 import { newCanvasId, uuidv7, type ProjectId } from '@hua/ids'
 import {
   PlaybookError, type FakePlaybooksOptions, type MethodDefinition, type PlaybookChanged, type PlaybookCheckpointEvent,
@@ -315,6 +315,27 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(() => service.decide(step, pending.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
     expect(service.read(step.scriptId).actions).toEqual(['reject'])
     expect(apply).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['HUA_DOC_NOT_FOUND', 'HUA_PLY_NOT_FOUND'],
+    ['HUA_DOC_VERSION_NOT_FOUND', 'HUA_PLY_STALE_INPUT'],
+    ['HUA_DOC_STORAGE_FAILED', 'HUA_PLY_STORAGE_FAILED'],
+  ] as const)('手改读取遇到 %s 时保留原因，作品和检查点不变', async (causeCode, code) => {
+    const { service, step, ready, documents, onChanged, onCheckpoint } = setup()
+    const adopted = service.decide(step, (await ready()).id, 'adopt')
+    const { documentId, version } = service.handoff(adopted.id, 1)
+    documents.save(documentId, '手改稿', { ...person, expectedVersion: version })
+    const before = service.read(adopted.id)
+    const cause = new DocumentError(causeCode)
+    vi.spyOn(documents, 'read').mockImplementationOnce(() => { throw cause })
+    onChanged.mockClear()
+    onCheckpoint.mockClear()
+    expect(() => service.amend(edit(adopted), { documentId, version: version + 1 }))
+      .toThrow(expect.objectContaining({ name: 'PlaybookError', code, details: { causeCode }, cause }))
+    expect(service.read(adopted.id)).toEqual(before)
+    expect(onChanged).not.toHaveBeenCalled()
+    expect(onCheckpoint).not.toHaveBeenCalled()
   })
 
   it('手改只确认绑定的当前稿，原检查点保留，依据旧稿的下一集须重做', async () => {

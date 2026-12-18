@@ -1,7 +1,7 @@
 /** 独立内存工作台。绑定权限、链入口和文档服务后可注入 ctx.playbooks。 */
 import type { Logger } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Documents, DocumentScope } from '@hua/documents'
+import { DocumentError, type Documents, type DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
@@ -124,8 +124,17 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       const prior = slot.history.at(-1)
       if (!prior) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
       if (draft.documentId !== prior.documentId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-      const inputs = work.materials(slot)
-      const doc = options.documents.read(draft.documentId)
+      let inputs, doc
+      try {
+        inputs = work.materials(slot)
+        doc = options.documents.read(draft.documentId)
+      } catch (cause) {
+        if (!(cause instanceof DocumentError)) throw cause
+        let code: PlaybookError['code'] = 'HUA_PLY_STALE_INPUT'
+        if (cause.code === 'HUA_DOC_NOT_FOUND') code = 'HUA_PLY_NOT_FOUND'
+        if (cause.code === 'HUA_DOC_STORAGE_FAILED') code = 'HUA_PLY_STORAGE_FAILED'
+        throw new PlaybookError(code, { causeCode: cause.code }, { cause })
+      }
       if (doc.version !== draft.version || !sameBasis(doc.basisRefs, inputs)) {
         throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
       }
