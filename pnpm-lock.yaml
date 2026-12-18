@@ -3821,12 +3821,21 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@hua/ffmpeg':
         specifier: workspace:~
         version: link:../ffmpeg
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../media-store
       zod:
         specifier: 4.6.6
         version: 4.6.6

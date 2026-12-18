@@ -13,3 +13,7 @@
 `createFakeCompose({ media, estimateBytes })` 创建独立的内存服务。夹具通过 `media` 提供项目内可读原件的类型和时长，通过 `estimateBytes` 提供空间估算或抛出能力、空间错误。fake 不读取真实文件，也不执行编码或持久化。
 
 `tests/contract.ts` 导出 `composeContract`。每个用例需要两个素材互不可见的项目、各自的清单和可控执行器。参见 `tests/fake.spec.ts`，用 `start` 控制出队，用 `finish` 控制资源释放与结果提交，以复现取消和成功提交的两种顺序。
+
+## 本地存储
+
+Host 在 TSK 和 MED 迁移后以模块名 `compose` 注册 `COMPOSE_MIGRATIONS`。v1 的 `compose_jobs` 以本地任务 ID 为主键，保存项目、EDL v1 快照、规范化 JSON 的 SHA-256、成片时长、可空的输出媒体 ID 和毫秒时间戳。任务状态和进度由 TSK 管理。合成记录与运行态媒体引用均不参与云空间备份。
