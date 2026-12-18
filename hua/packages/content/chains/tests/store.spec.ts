@@ -452,7 +452,7 @@ it('目标写入后最终回执提交中断，重启从持久化回执补记', (
     targets: {
       documents, storyAssets: createFakeStoryAssets(), styleProfiles: createFakeStyleProfiles(),
       generation: { spec: key => ({
-        key, kind: 'video', displayName: '视频', apiFormats: [], capabilities: {}, pricing: { currency: 'CNY' },
+        key, kind: 'video', displayName: '视频', apiFormats: [], capabilities: { outputKind: 'video' }, pricing: { currency: 'CNY' },
       }) },
       resolveBinding: () => undefined,
       insertPlan: () => { throw new Error('不应插入计划') },
