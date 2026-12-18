@@ -336,7 +336,7 @@ function dbStorage<T>(operation: () => T): T {
   try {
     return operation()
   } catch (cause) {
-    if (cause instanceof ReferenceVideoError) throw cause
+    if (cause instanceof ReferenceVideoError || cause instanceof RunStoppedBeforeSend) throw cause
     throw new ReferenceVideoError('HUA_REF_STORAGE_FAILED', { cause })
   }
 }

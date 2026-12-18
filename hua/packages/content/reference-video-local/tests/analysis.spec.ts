@@ -216,19 +216,26 @@ async function createHostFixture(options: {
   await ctx.plugin(local)
 
   vi.spyOn(ctx.mediaDerive, 'probe').mockImplementation(async () => ({
-    mime: 'video/mp4', width: 64, height: 32, durationMs,
+    mime: 'video/mp4', width: 64, height: 32, durationMs, fps: null, hasAudio: false,
   }))
-  const deriveFrames = async (_id: MediaObjectId, request: { readonly kind: string; readonly timesMs?: readonly number[] }) => {
+  const deriveFrames: typeof ctx.mediaDerive.derive = async (id, request) => {
     if (request.kind !== 'frames' || !request.timesMs) throw new Error('unexpected derive kind')
+    const frames = request.timesMs.map(timeMs => {
+      const bytes = Buffer.from(`png-frame-${timeMs}`)
+      return { timeMs, bytes, sha256: createHash('sha256').update(bytes).digest('hex') }
+    })
     return {
+      id: brandString<media.DerivationId>('derivation-test'),
+      mediaId: id,
+      width: 64,
+      height: 32,
+      durationMs,
       kind: 'frames' as const,
-      frames: request.timesMs.map(timeMs => {
-        const bytes = Buffer.from(`png-frame-${timeMs}`)
-        return { timeMs, bytes, sha256: createHash('sha256').update(bytes).digest('hex'), mediaType: 'image/png' as const }
-      }),
+      frames,
+      sha256: createHash('sha256').update(frames.map(frame => frame.sha256).join('')).digest('hex'),
     }
   }
-  vi.spyOn(ctx.mediaDerive, 'derive').mockImplementation(deriveFrames as typeof ctx.mediaDerive.derive)
+  vi.spyOn(ctx.mediaDerive, 'derive').mockImplementation(deriveFrames)
 
   const scope = { kind: 'project', id: newProjectId() } as const
   let currentScope: documents.DocumentScope = scope
