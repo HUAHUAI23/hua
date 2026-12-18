@@ -106,11 +106,10 @@ function scriptSummary(row: SqliteRow): ScriptSummary {
 }
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
-export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
-    /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
-    commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
-  } {
+export function createPlaybookCatalogCore(
+  options: PlaybookCatalogOptions,
+  hydrateActive?: (db: SqliteSession, work: ScriptState) => void,
+) {
   const { database, ctx } = options
 
   function authorize(scope: DocumentScope): void {
@@ -146,9 +145,7 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
     return storedMethod(row, scope)
   }
 
-  function script(db: SqliteSession, id: ScriptId) {
-    const row = db.get('SELECT * FROM scripts WHERE id=? AND deleted_at IS NULL', [id])
-    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  function load(db: SqliteSession, row: SqliteRow, includeActive = false): ScriptState {
     const scope = storedScope(row)
     authorize(scope)
     const snapshot = method(db, brandString<MethodId>(text(row.method_id)), scope)
@@ -160,10 +157,31 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
     const work = new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
       number(row.revision), number(row.updated_at))
     loadCheckpoints(db, work)
+    if (includeActive) hydrateActive?.(db, work)
     return work
   }
 
-  return {
+  function scriptRow(db: SqliteSession, id: ScriptId): SqliteRow {
+    const row = db.get('SELECT * FROM scripts WHERE id=? AND deleted_at IS NULL', [id])
+    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    authorize(storedScope(row))
+    return row
+  }
+
+  function scriptMeta(db: SqliteSession, id: ScriptId): { readonly scope: DocumentScope; readonly revision: number } {
+    const row = scriptRow(db, id)
+    return { scope: storedScope(row), revision: number(row.revision) }
+  }
+
+  function script(db: SqliteSession, id: ScriptId): ScriptState {
+    return load(db, scriptRow(db, id), true)
+  }
+
+  const catalog: Pick<Playbooks,
+    'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
+      /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
+      commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
+    } = {
     publish(scope, definition) {
       authorize(scope)
       validateMethod(definition)
@@ -248,4 +266,15 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
       ctx.emit('hua/playbooks/run', { scriptId, runId, position, state: 'adopted', chainRunId: receipt.runId })
     },
   }
+
+  return { catalog, storage, authorize, notify, script, scriptMeta }
+}
+
+/** @param options - 每次调用时复核权限，提交后才通知监听器。 */
+export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
+  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
+    /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
+    commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
+  } {
+  return createPlaybookCatalogCore(options).catalog
 }

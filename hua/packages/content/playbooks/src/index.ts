@@ -5,6 +5,7 @@ export * from './errors.ts'
 export { createFakePlaybooks, type FakePlaybooksOptions } from './fake.ts'
 export * from './migrations.ts'
 export { createPlaybookCatalog, type PlaybookCatalogOptions } from './catalog.ts'
+export { createPlaybookRunner, type PlaybookRunner, type PlaybookRunnerOptions } from './runner.ts'
 export {
   PlaybooksController,
   type PlaybooksControllerOptions,
