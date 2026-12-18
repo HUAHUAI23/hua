@@ -17,6 +17,7 @@
     { "path": "packages/agent/tool-flows" },
     { "path": "packages/agent/tool-generate" },
     { "path": "packages/agent/tool-assets" },
+    { "path": "packages/agent/tool-chains" },
     { "path": "packages/agent/agent-wake" },
     { "path": "packages/agent/tool-documents" },
     { "path": "packages/agent/tool-media" },

@@ -1,0 +1,11 @@
+# @hua/tool-chains
+
+在当前 Agent 会话绑定的画布或项目作用域内，通过 `@hua/agent-kit` 的 `defineHuaTool` 注册五类单链工具，并与 UI 共用 Host 的 `ctx.chains` 服务与花费审批门控：
+
+- `chain_list`（`instant` / `read`）：按注册顺序返回七链目录、所需输入、结果类别与可用状态。
+- `chain_run`（`job` / `spend`）：复用 `ctx.chains.estimate` 报价，经 `@hua/agent-kit` 与 `@hua/policy` 预算及审批门控放行后，再调用 `ctx.chains.run` 启动后台运行；看片链审批前明确列出待发送媒体与区间，拒批、超预算或审批期间输入/报价变化时零调用。
+- `chain_read`（`instant` / `read`）：默认返回紧凑状态与结果摘要（稳定键、版本、进度、用量与诊断）；长正文、资产列表、编译报告、审阅报告与看片观察通过 `itemKey`、`offset`、`limit` 分页读取。
+- `chain_apply`（`instant` / `draft`）：本地确认整份候选或单个资产项，不重新调用模型、不走付费审批；报告类链、工作台候选及跨画布编译计划禁止直接应用。
+- `chain_cancel`（`instant` / `draft`）：显式停止当前作用域内尚未完成的运行，终态保持不变。
+
+插件仅依赖 `huaTools` 与 `canvas`，在 Host 装配 `ctx.chains` 后自动挂载上述五类工具。每次调用均从当前会话双向核对画布绑定与作用域归属，拒绝模型自报作用域、审批状态或跨画布/跨项目访问。
