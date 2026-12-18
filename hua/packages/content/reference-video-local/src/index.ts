@@ -1,9 +1,9 @@
 /** Host 参考片持久化插件。 */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@hua/media-store'
 import { REFERENCE_VIDEO_MIGRATIONS } from './migrations.ts'
 
 export { REFERENCE_VIDEO_MIGRATIONS }
+export { createReferenceStorage, type LocalReference, type ReferenceAccess } from './storage.ts'
 
 /** 本地参考片插件名。 */
 export const name = 'hua-reference-video-local'
