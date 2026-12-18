@@ -214,7 +214,7 @@ export class ChainModelStream {
       if (error instanceof ChainError) throw error
       if (!known) {
         const diagnostics = error instanceof HarnessError
-          ? classifyLlmFailure({ code: error.code, message: error.message }).diagnostics
+          ? classifyLlmFailure({ code: error.code }).diagnostics
           : []
         throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN', { cause: error, diagnostics })
       }

@@ -33,7 +33,7 @@ export type ChainFailureClassification =
     readonly diagnostics: readonly ChainDiagnostic[]
   }
 
-const MAX_FAILURE_DIAGNOSTIC_CHARS = 500
+const HTTP_FAILURE_CODE = /^HTTP_([1-5]\d{2})$/
 
 const LLM_MEDIA_CODES = new Set(['UNSUPPORTED_CONTENT', 'IMAGE_OFFLOAD_REQUIRED', 'FILES_API'])
 const LLM_OUTPUT_CODES = new Set([
@@ -44,19 +44,67 @@ const LLM_INPUT_CODES = new Set([
   'INVALID_MODEL_CONTEXT', 'INVALID_MODEL_REASONING', 'INVALID_PREPARED_CALL', 'INVALID_REPLAY_STATE',
 ])
 const LLM_UNKNOWN_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'UNKNOWN'])
+const LLM_AUTH_CODES = new Set([
+  'AUTH', 'ACCOUNT_SIGN_IN_REQUIRED', 'ACCOUNT_TOKEN_INVALID',
+  'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL', 'NO_CREDENTIAL_STORE',
+])
+const LLM_QUOTA_CODES = new Set(['ACCOUNT_QUOTA', 'QUOTA', 'RATE_LIMIT'])
 const LLM_UNAVAILABLE_CODES = new Set([
-  'AUTH', 'ACCOUNT_SIGN_IN_REQUIRED', 'ACCOUNT_TOKEN_INVALID', 'ACCOUNT_QUOTA', 'QUOTA', 'RATE_LIMIT',
-  'SERVER', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL', 'NO_CREDENTIAL_STORE', 'NO_ADAPTER',
+  ...LLM_AUTH_CODES,
+  ...LLM_QUOTA_CODES,
+  'SERVER', 'NO_ADAPTER', 'NO_DISCOVERY', 'INVALID_MODEL_INFO',
   'UNKNOWN_MODEL', 'MODEL_UNSUPPORTED', 'CLIENT_UPGRADE_REQUIRED', 'DISCOVERY_FAILED', 'DISCOVERY_UNSUPPORTED',
   'PI_AI_ERROR', 'REGISTRATION_DISPOSED', 'INVALID_ADAPTER', 'INVALID_CATALOG', 'INVALID_CONFIG',
   'INVALID_DIRECTORY', 'INVALID_DISCOVERY', 'DUPLICATE_ADAPTER', 'DUPLICATE_DIRECTORY', 'DUPLICATE_DISCOVERY',
   'REQUEST_EXTENSION', 'REQUEST_HEADERS', 'UNSTORABLE_PROVIDER_ID', 'MODEL_SWITCH_COMPACTION_FAILED',
 ])
 
-function diagnosticFromFailure(code: string, message: string): ChainDiagnostic {
-  const safeCode = code.trim() || 'UNKNOWN'
-  const safeMessage = (message.trim() || safeCode).slice(0, MAX_FAILURE_DIAGNOSTIC_CHARS)
-  return { code: safeCode, message: safeMessage }
+function normalizeLlmCode(rawCode: string): string {
+  const code = rawCode.trim()
+  if (
+    code === 'ABORTED'
+    || code === 'CONTEXT_WINDOW_EXCEEDED'
+    || LLM_MEDIA_CODES.has(code)
+    || LLM_OUTPUT_CODES.has(code)
+    || LLM_INPUT_CODES.has(code)
+    || LLM_UNAVAILABLE_CODES.has(code)
+    || LLM_UNKNOWN_CODES.has(code)
+    || HTTP_FAILURE_CODE.test(code)
+  ) {
+    return code
+  }
+  return 'UNKNOWN'
+}
+
+function controlledLlmMessage(llmCode: string, chainCode: ChainErrorCode): string {
+  switch (chainCode) {
+    case 'HUA_CHAIN_INTERRUPTED':
+      return '模型调用已中断，请确认状态后再决定是否重新运行。'
+    case 'HUA_CHAIN_BUDGET_EXCEEDED':
+      return '模型请求超出上下文或预算上限，请调整输入或预算后重新运行。'
+    case 'HUA_CHAIN_MEDIA_UNAVAILABLE':
+      return '所选模型不支持当前媒体或内容形态，请检查媒体授权与模型能力。'
+    case 'HUA_CHAIN_OUTPUT_INVALID':
+      return llmCode === 'CONTENT_REFUSED'
+        ? '模型拒绝生成本次内容，未产出可用结果。'
+        : '模型返回空响应或格式异常，未产出可用结果。'
+    case 'HUA_CHAIN_INVALID_INPUT':
+      return '模型请求参数或输入不被支持，请检查配置与输入后重试。'
+    case 'HUA_CHAIN_MODEL_UNAVAILABLE':
+      if (LLM_AUTH_CODES.has(llmCode) || llmCode === 'HTTP_401' || llmCode === 'HTTP_403') {
+        return '模型凭证缺失或鉴权失败，请检查模型配置。'
+      }
+      if (LLM_QUOTA_CODES.has(llmCode) || llmCode === 'HTTP_429') {
+        return '模型额度不足或触发限流，请稍后再试。'
+      }
+      return '模型服务当前不可用，请检查模型配置或稍后再试。'
+    default:
+      return '模型调用超时或结果未确认，请核对远端状态与账单后再决定是否重新运行。'
+  }
+}
+
+function diagnosticFromFailure(llmCode: string, chainCode: ChainErrorCode): ChainDiagnostic {
+  return { code: llmCode, message: controlledLlmMessage(llmCode, chainCode) }
 }
 
 function llmFailureCode(code: string): ChainErrorCode {
@@ -67,7 +115,7 @@ function llmFailureCode(code: string): ChainErrorCode {
   if (LLM_INPUT_CODES.has(code)) return 'HUA_CHAIN_INVALID_INPUT'
   if (LLM_UNAVAILABLE_CODES.has(code)) return 'HUA_CHAIN_MODEL_UNAVAILABLE'
   if (LLM_UNKNOWN_CODES.has(code)) return 'HUA_CHAIN_OUTCOME_UNKNOWN'
-  const http = /^HTTP_(\d{3})$/.exec(code)
+  const http = HTTP_FAILURE_CODE.exec(code)
   if (http) {
     const status = Number(http[1])
     if (status === 400 || status === 422) return 'HUA_CHAIN_INVALID_INPUT'
@@ -127,16 +175,19 @@ export function classifyChainErrorCode(
 }
 
 /**
- * 将 `dsh-llm` 的提供商中立失败事实归类为链错误码与单条诊断。
- * @param failure - LLM 流终态或异常携带的失败码与说明。
- * @returns 链错误码及截断后的诊断条目。
+ * 将 `dsh-llm` 的提供商中立失败事实归类为链错误码与可持久化诊断。
+ * 仅保留白名单错误码和受控文案，不持久化原始供应商报错文本，避免密钥或临时签名链接落库。
+ * @param failure - LLM 流终态或异常携带的失败码（原始消息不会落盘）。
+ * @returns 链错误码及受控诊断条目。
  */
 export function classifyLlmFailure(
-  failure: Pick<LlmFailure, 'code' | 'message'>,
+  failure: Pick<LlmFailure, 'code'> & { readonly message?: string },
 ): { readonly code: ChainErrorCode; readonly diagnostics: readonly [ChainDiagnostic] } {
+  const safeCode = normalizeLlmCode(failure.code)
+  const chainCode = llmFailureCode(safeCode)
   return {
-    code: llmFailureCode(failure.code),
-    diagnostics: [diagnosticFromFailure(failure.code, failure.message)],
+    code: chainCode,
+    diagnostics: [diagnosticFromFailure(safeCode, chainCode)],
   }
 }
 
@@ -159,7 +210,7 @@ export function classifyChainFailure(error: unknown, signal?: AbortSignal): Chai
     }
   }
   if (error instanceof HarnessError) {
-    const { code, diagnostics } = classifyLlmFailure({ code: error.code, message: error.message })
+    const { code, diagnostics } = classifyLlmFailure({ code: error.code })
     return {
       ...classifyChainErrorCode(code),
       errorCode: code,

@@ -106,7 +106,7 @@ async function setup(options: {
   }
   const jobs = ctx.chainJobs
   return {
-    jobs, session, stream, preview, recordUsage, approval, grant, inputTokens, quote,
+    database, jobs, session, stream, preview, recordUsage, approval, grant, inputTokens, quote,
     done: done.promise, progressEvents,
     run: () => jobs.run(quote.input, binding),
     result: () => lastResult,
@@ -375,7 +375,7 @@ describe('shared output repair & failure classification', () => {
     })
   })
 
-  it('LLM 流终态与异常按失败码准确分类，无用量异常维持 HUA_CHAIN_OUTCOME_UNKNOWN', async () => {
+  it('LLM 流终态与异常按失败码准确分类，仅持久化白名单错误码和受控文案，无用量异常维持 HUA_CHAIN_OUTCOME_UNKNOWN', async () => {
     const cases = [
       ['CONTENT_REFUSED', 'failed', 'HUA_CHAIN_OUTPUT_INVALID'],
       ['CONTEXT_WINDOW_EXCEEDED', 'failed', 'HUA_CHAIN_BUDGET_EXCEEDED'],
@@ -388,28 +388,108 @@ describe('shared output repair & failure classification', () => {
       const host = await setup({ maxRepairs: 2 })
       host.stream.mockImplementationOnce(async function* () {
         yield { type: 'usage', usage: tokens }
-        yield { type: 'finish', reason: { kind: 'error', failure: { code: llmCode, message: `reason:${llmCode}` } } }
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: llmCode, message: `raw-provider-detail:${llmCode}` } } }
       })
       const { id } = host.run()
       await host.done
       expect(host.stream).toHaveBeenCalledOnce()
-      expect(host.jobs.outcome(id)).toMatchObject({
-        status, errorCode, diagnostics: [{ code: llmCode, message: `reason:${llmCode}` }],
+      const outcome = host.jobs.outcome(id)
+      expect(outcome).toMatchObject({
+        status, errorCode, diagnostics: [{ code: llmCode }],
       })
+      expect(outcome?.diagnostics[0]?.message).not.toContain('raw-provider-detail')
     }
 
-    // 派发后直接抛错且没有用量快照，必须维持 HUA_CHAIN_OUTCOME_UNKNOWN 与 unknownCalls=1。
+    // 派发后直接抛错且没有用量快照，必须维持 HUA_CHAIN_OUTCOME_UNKNOWN 与 unknownCalls=1，且不落盘原始报错消息。
     const thrown = await setup({ maxRepairs: 2 })
-    thrown.stream.mockImplementationOnce(() => { throw new HarnessError('upstream reset', 'SERVER') })
+    thrown.stream.mockImplementationOnce(() => { throw new HarnessError('upstream reset secret-echo', 'SERVER') })
     const thrownId = thrown.run().id
     await thrown.done
     expect(thrown.stream).toHaveBeenCalledOnce()
-    expect(thrown.jobs.outcome(thrownId)).toMatchObject({
+    const thrownOutcome = thrown.jobs.outcome(thrownId)
+    expect(thrownOutcome).toMatchObject({
       status: 'unknown',
       errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN',
       usage: { metrics: { calls: 1, unknownCalls: 1 } },
-      diagnostics: [{ code: 'SERVER', message: 'upstream reset' }],
+      diagnostics: [{ code: 'SERVER' }],
     })
+    expect(thrownOutcome?.diagnostics[0]?.message).not.toContain('secret-echo')
+  })
+
+  it('供应商报错中的临时签名链接和密钥不会写入 chain_runs.outcome_json 或读回结果', async () => {
+    const signedUrl = 'https://signed.example.com/media/clip.mp4?X-Amz-Signature=deadbeef&token=secret-tok-123'
+    const sensitiveMessage = `upstream 502 while fetching ${signedUrl} with Authorization: Bearer sk-live-secret-999`
+    const assertNoSecrets = (host: Awaited<ReturnType<typeof setup>>, id: chains.ChainRunId) => {
+      const row = host.database.read(db => db.get('SELECT outcome_json, error_code FROM chain_runs WHERE id=?', [id]))
+      const persisted = String(row?.outcome_json ?? '')
+      const readBack = JSON.stringify(host.jobs.outcome(id))
+      for (const serialized of [persisted, readBack]) {
+        expect(serialized).not.toContain('signed.example.com')
+        expect(serialized).not.toContain('X-Amz-Signature')
+        expect(serialized).not.toContain('secret-tok-123')
+        expect(serialized).not.toContain('sk-live-secret-999')
+      }
+    }
+
+    // 1. 流终态 SERVER（有用量）
+    const streamWithUsage = await setup({ maxRepairs: 2 })
+    streamWithUsage.stream.mockImplementationOnce(async function* () {
+      yield { type: 'usage', usage: tokens }
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message: sensitiveMessage } } }
+    })
+    const streamWithUsageId = streamWithUsage.run().id
+    await streamWithUsage.done
+    expect(streamWithUsage.jobs.outcome(streamWithUsageId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'HUA_CHAIN_MODEL_UNAVAILABLE',
+      diagnostics: [{ code: 'SERVER', message: '模型服务当前不可用，请检查模型配置或稍后再试。' }],
+    })
+    assertNoSecrets(streamWithUsage, streamWithUsageId)
+
+    // 2. 流终态 SERVER（无用量）
+    const streamNoUsage = await setup({ maxRepairs: 2 })
+    streamNoUsage.stream.mockImplementationOnce(async function* () {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message: sensitiveMessage } } }
+    })
+    const streamNoUsageId = streamNoUsage.run().id
+    await streamNoUsage.done
+    expect(streamNoUsage.jobs.outcome(streamNoUsageId)).toMatchObject({
+      status: 'unknown',
+      errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN',
+      usage: { metrics: { calls: 1, unknownCalls: 1 } },
+      diagnostics: [{ code: 'SERVER', message: '模型服务当前不可用，请检查模型配置或稍后再试。' }],
+    })
+    assertNoSecrets(streamNoUsage, streamNoUsageId)
+
+    // 3. 抛出的 HarnessError（含敏感消息，且用量已确认）
+    const thrownAfterUsage = await setup({ maxRepairs: 2 })
+    thrownAfterUsage.stream.mockImplementationOnce(async function* () {
+      yield { type: 'usage', usage: tokens }
+      throw new HarnessError(sensitiveMessage, 'AUTH')
+    })
+    const thrownAfterUsageId = thrownAfterUsage.run().id
+    await thrownAfterUsage.done
+    expect(thrownAfterUsage.jobs.outcome(thrownAfterUsageId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'HUA_CHAIN_MODEL_UNAVAILABLE',
+      diagnostics: [{ code: 'AUTH', message: '模型凭证缺失或鉴权失败，请检查模型配置。' }],
+    })
+    assertNoSecrets(thrownAfterUsage, thrownAfterUsageId)
+
+    // 4. 抛出的 HarnessError 带非白名单敏感错误码（派发后无用量）
+    const thrownBadCode = await setup({ maxRepairs: 2 })
+    thrownBadCode.stream.mockImplementationOnce(() => {
+      throw new HarnessError(sensitiveMessage, signedUrl)
+    })
+    const thrownBadCodeId = thrownBadCode.run().id
+    await thrownBadCode.done
+    expect(thrownBadCode.jobs.outcome(thrownBadCodeId)).toMatchObject({
+      status: 'unknown',
+      errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN',
+      usage: { metrics: { calls: 1, unknownCalls: 1 } },
+      diagnostics: [{ code: 'UNKNOWN', message: '模型调用超时或结果未确认，请核对远端状态与账单后再决定是否重新运行。' }],
+    })
+    assertNoSecrets(thrownBadCode, thrownBadCodeId)
   })
 
   it('覆盖全部链错误码分类与英文修复提示截断', () => {
