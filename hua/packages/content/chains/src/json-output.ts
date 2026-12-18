@@ -144,7 +144,8 @@ export function parseJsonValue(raw: string): ChainOutputParseResult<unknown> {
 
 function toJsonSchemaOrNull(schema: z.ZodType): Record<string, unknown> | null {
   try {
-    const converted = z.toJSONSchema(schema)
+    // 品牌 ID 等字段含 transform，必须按输入态导出 JSON Schema 以便还原可选 null 字段。
+    const converted = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' })
     return isRecord(converted) ? converted : null
   } catch (error) {
     void error

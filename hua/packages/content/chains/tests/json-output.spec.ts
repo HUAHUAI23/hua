@@ -107,6 +107,9 @@ describe('json-output', () => {
         code: 'UNKNOWN_REF', shotId, message: 'text: 未授权引用 @ghost',
       })
     }
+    expect(parse(`{"shotId":"sh_1001","text":"正常文本","refused":null}`)).toEqual({
+      ok: true, value: { shotId, text: '正常文本' },
+    })
     expect(parse(`{"shotId":"sh_1001","text":"无法看到","refused":true}`)).toEqual({
       ok: false, kind: 'unrepairable', errorCode: 'HUA_CHAIN_MEDIA_UNAVAILABLE',
       issues: [{ code: 'MODALITY_MISSING', message: '无法查看视频画面' }],
