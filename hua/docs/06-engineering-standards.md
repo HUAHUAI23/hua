@@ -78,7 +78,7 @@
 <a id="ci"></a>
 ## 4. CI 检查
 
-保留：typecheck、lint、单元测试、build:artifacts + build:check、Session 快照回放、`hua/scripts/verify-*`（品牌、依赖方向、迁移只能前进、Session 事件登记）。
+保留：typecheck、lint、单元测试、build:artifacts + build:check、Session 快照回放、`hua/scripts/verify-*`（品牌、依赖方向、迁移只能前进、Session 事件登记）。PR 快速检查在构建前验证桌面运行时闭包中每个包的 `files` 覆盖其 `exports` / `main` 的 `lib` 文件。
 
 不作用于 `hua/` 的 harness 检查：每个文件 100% 覆盖率、README 契约与字数预算、双语配对、导出 JSDoc 完整性、website 构建。上游 `packages/` 中保留的包，在 M1 结束前再评估哪些 harness 检查需要继续保留。
 

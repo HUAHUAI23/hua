@@ -64,6 +64,9 @@ describe('Hua CI workflows', () => {
     expect(buildText).toContain('find native/system/packages -type d -name bin')
     expect(buildText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(build['timeout-minutes']).toBe(30)
+    const packageFilesCheck = steps(ci, 'ci-build').find(step => step.name === 'Check Hua runtime package files')
+    expect(packageFilesCheck?.run).toContain('source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec tsx hua/scripts/check-runtime-package-files.ts')
+    expect(buildText.indexOf('check-runtime-package-files.ts')).toBeLessThan(buildText.indexOf('build:artifacts'))
     expect(steps(ci, 'ci-build').some(step => step.uses === 'actions/checkout@v4'
       && record(step.with, 'checkout settings')['fetch-depth'] === 0)).toBe(true)
 
