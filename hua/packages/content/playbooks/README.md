@@ -28,7 +28,9 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
-`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接。单步运行 provider 后续接入。
+`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，以及作品创建、读取和列表；单步运行的派发与对账仍由后续 provider 接入。检查点恢复用于历史追溯、手改确认与交接校验。
+
+Host 为目录传入与 Controller 共用的 Cordis 上下文 `ctx`。方法发布和作品创建提交后发出 `hua/playbooks/changed`。Host 收到 CHN 的文档回执后调用目录的 `commitAdoption`，核对作品修订、运行归属、链运行 ID 和 `applying` 状态。事务提交后依次发出 `hua/playbooks/changed`、`hua/playbooks/checkpoint` 和 `hua/playbooks/run`，运行状态为 `adopted`。修订冲突和事务回滚均不通知。
 
 ## 分集推进
 

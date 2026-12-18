@@ -23,7 +23,7 @@ import {
 /** Dependencies supplied by the Host composition. */
 export interface PersistentLocalTaskOptions {
   readonly database: Pick<HuaDb, 'read' | 'transaction'>
-  readonly events: Pick<Context, 'emit'>
+  readonly events: Context
   readonly startJob: (spec: JobSpec) => JobId
   readonly now?: () => number
   /** Host 开启串行调度并负责报告存储异常。省略时由调用方手动认领。 */

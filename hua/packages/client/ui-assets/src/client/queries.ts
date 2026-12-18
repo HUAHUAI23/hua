@@ -120,10 +120,6 @@ export function createStoryAssetsQueryClient(): QueryClient {
 export function invalidateStoryAssetsChange(queryClient: QueryClient, change: StoryAssetsChange): void {
   void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.scopeLists(change.scope) })
   void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.reservedRefs(change.scope) })
-  if (change.kind === 'scope') {
-    void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.scopes() })
-    return
-  }
   if (change.kind === 'delete') {
     queryClient.removeQueries({ queryKey: storyAssetsKeys.detail(change.assetId) })
     return
