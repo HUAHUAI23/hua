@@ -44,7 +44,7 @@ Host 用 `ctx.on('hua/chains/progress', listener)` 订阅 `ChainProgressEvent`�
 
 首次应用按冻结输入核对 DOC 来源和保存目标、风格修订号、AST 清单及 GEN 能力。文档依据按实际读取顺序保留 ID 与版本，区间只用于读取。提取资产时另存清单内每项的内容指纹，更新只比较选中项。选中资产被修改或删除时返回 `HUA_CHAIN_STALE_INPUT`。输入过期时保留原候选供查看。
 
-计划插入前，视频参数按编译器的优先级核对。请求画幅优先于镜头画幅，报告时长优先于请求时长。模型下架时返回 `HUA_CHAIN_MODEL_UNAVAILABLE`。Host 的 `resolveBinding` 按当前镜头、生成节点、分集与媒体授权重新解析每个键，无法确认时返回 `undefined`。即使多个键合并到同一媒体槽，也须逐个匹配。
+计划插入前，Host 复核分镜文档版本、视频参数、媒体绑定及目标画布授权。请求画幅优先于镜头画幅，报告时长优先于请求时长。模型下架时返回 `HUA_CHAIN_MODEL_UNAVAILABLE`。Host 的 `resolveBinding` 按当前镜头、生成节点、分集与媒体授权重新解析每个键，无法确认时返回 `undefined`。即使多个键合并到同一媒体槽，也须逐个匹配。有效计划只有在显式 `apply` 时交给 `insertPlan`，其节点映射和输入指纹随应用回执保存；重放返回原回执。目标写入后回执提交中断时，Host 只能依据唯一的镜头身份和输入指纹补记，无法唯一确认时保留待核对状态，不得重复插入。
 
 持久 provider 使用 `applyStoredCandidate` 共用复核与目标写入编排。读取终态、加载冻结上下文或复核失败时释放本次占位。进入目标写入后如有异常，保留占位供核实。资产回执的引用键不能为空。冷启动时 `recoverStoredApplications` 把目标核验交给 Host，只允许唯一证明已提交的回执补记。新建文档没有可靠 ID 时须保持 pending 并报告结果未知，不得按标题和正文重建。
 
