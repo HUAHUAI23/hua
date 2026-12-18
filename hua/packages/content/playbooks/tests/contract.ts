@@ -60,6 +60,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
       targets: {
         documents, storyAssets: { get: unused, manifest: unused, upsert: unused },
         styleProfiles: { read: unused, save: unused }, insertPlan: unused,
+        generation: { spec: unused }, resolveBinding: unused,
       },
     })
     const onChanged = vi.fn<(event: PlaybookChanged) => void>()
