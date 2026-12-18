@@ -1,13 +1,12 @@
 /** 校验分批视觉回复，并将成功区间合并为供预览的半开分镜。 */
 import { ShotSchema, ReferenceVideoError, type RangeMs, type Sample, type Shot } from '@hua/reference-video'
-import type { ShotId } from '@hua/contracts'
 import { z } from 'zod'
 
 /** 模型对一个切点之后镜头的描述。切点必须来自对应批次的实际采样时间。 */
 export const VisionCutSchema = z.strictObject({
   timeMs: z.number().int().nonnegative(),
   framing: z.string(), camera: z.string(), action: z.string(), transition: z.string(),
-  refs: z.array(z.string()), imagePrompt: z.string().optional(), videoPrompt: z.string().min(1), limitations: z.array(z.string()),
+  refs: z.array(z.string()), imagePrompt: z.string().optional(), videoPrompt: z.string().min(1).refine(value => value.trim().length > 0), limitations: z.array(z.string()),
 })
 
 /** 单批结果保留解析失败状态，成功输出按切点时间排序。 */
@@ -43,7 +42,7 @@ export function mergeVisionBatches(
   sample: Sample,
   batches: readonly (readonly Sample['frames'][number][])[],
   replies: readonly VisionBatchReply[],
-  newShotId: () => ShotId,
+  newShotId: () => Shot['shotId'],
 ): VisionMerge {
   if (batches.length !== replies.length || batches.length === 0) throw new ReferenceVideoError('HUA_REF_INVALID_OUTPUT')
   const frameTimes = new Set(sample.frames.map(frame => frame.timeMs))
@@ -55,17 +54,11 @@ export function mergeVisionBatches(
     const frames = batches[index]
     const reply = replies[index]
     if (!frames || !reply) throw new ReferenceVideoError('HUA_REF_INVALID_OUTPUT', { batch: index })
-    const previousFrames = batches[index - 1]
-    const nextFrames = batches[index + 1]
     const firstFrame = frames[0]
     const lastFrame = frames.at(-1)
     if (!firstFrame || !lastFrame) throw new ReferenceVideoError('HUA_REF_INVALID_OUTPUT', { batch: index })
-    const overlapsPrevious = previousFrames?.at(-1)?.timeMs === firstFrame.timeMs
-    const overlapsNext = nextFrames?.[0]?.timeMs === lastFrame.timeMs
-    const uniqueStart = frames[overlapsPrevious ? 1 : 0]
-    const startMs = Math.max(range.startMs, uniqueStart?.timeMs ?? range.startMs)
-    const nextStart = nextFrames?.[overlapsNext ? 1 : 0]?.timeMs
-    const endMs = Math.min(range.endMs, nextStart ?? range.endMs)
+    const startMs = index === 0 ? range.startMs : firstFrame.timeMs
+    const endMs = index === batches.length - 1 ? range.endMs : lastFrame.timeMs
     if (startMs >= endMs || frames.some((frame, at) => !frameTimes.has(frame.timeMs)
       || (at > 0 && frame.timeMs <= (frames[at - 1]?.timeMs ?? -1)))) {
       throw new ReferenceVideoError('HUA_REF_INVALID_OUTPUT', { batch: index })
@@ -79,16 +72,16 @@ export function mergeVisionBatches(
     let previous = -1
     for (const raw of reply.cuts) {
       const parsed = VisionCutSchema.safeParse(raw)
-      const earliest = overlapsPrevious ? firstFrame.timeMs : startMs
-      if (!parsed.success || !allowed.has(raw.timeMs) || raw.timeMs < earliest || raw.timeMs >= range.endMs
+      if (!parsed.success || !allowed.has(raw.timeMs) || raw.timeMs < firstFrame.timeMs || raw.timeMs >= range.endMs
         || raw.timeMs <= previous) {
         throw new ReferenceVideoError('HUA_REF_INVALID_OUTPUT', { batch: index })
       }
       previous = raw.timeMs
-      const existing = merged.get(raw.timeMs)
-      if (!existing || existing.batch < index) merged.set(raw.timeMs, { cut: parsed.data, batch: index })
+      const pointMs = index === 0 && raw.timeMs === firstFrame.timeMs ? range.startMs : raw.timeMs
+      const existing = merged.get(pointMs)
+      if (!existing || existing.batch < index) merged.set(pointMs, { cut: parsed.data, batch: index })
     }
-    if (index === 0 && reply.cuts[0]?.timeMs !== range.startMs) {
+    if (index === 0 && reply.cuts[0]?.timeMs !== firstFrame.timeMs) {
       throw new ReferenceVideoError('HUA_REF_INVALID_OUTPUT', { batch: index })
     }
   }
@@ -97,9 +90,11 @@ export function mergeVisionBatches(
   const shots: Shot[] = []
   for (const [index, point] of cutPoints.entries()) {
     const [startMs, { cut, batch }] = point
-    const next = cutPoints[index + 1]?.[0] ?? range.endMs
-    const gap = gaps.some(item => startMs < item.endMs && next > item.startMs)
-    if (gap || startMs < range.startMs || next > range.endMs || next <= startMs) continue
+    const nextCut = cutPoints[index + 1]?.[0] ?? range.endMs
+    const nextGap = gaps.find(item => item.startMs > startMs)
+    const next = Math.min(nextCut, nextGap?.startMs ?? range.endMs)
+    if (gaps.some(item => startMs >= item.startMs && startMs < item.endMs)
+      || startMs < range.startMs || next > range.endMs || next <= startMs) continue
     const limitationsForShot = [...cut.limitations]
     if (next - startMs < MIN_SHOT_MS) {
       limitationsForShot.push('镜头短于 400 毫秒，可能是快切或采样误差')
