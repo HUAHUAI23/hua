@@ -1495,6 +1495,12 @@ export class EventRelationCollector {
               this.addDispatcher(name, source.pkg, 'emitAgentEvent')
             }
           }
+        } else if (ts.isIdentifier(node.expression) && node.expression.text === 'notify') {
+          const callback = node.arguments[0]
+          if (callback && ts.isPropertyAccessExpression(callback)
+            && (callback.name.text === 'changed' || callback.name.text === 'progress')) {
+            this.addDispatcher(`hua/reference/${callback.name.text}`, source.pkg, 'callback')
+          }
         } else if (ts.isPropertyAccessExpression(node.expression) && EVENT_API_METHODS.has(node.expression.name.text)) {
           const receiverKind = this.receiverKind(node.expression.expression)
           const method = node.expression.name.text
@@ -1543,6 +1549,7 @@ export class EventRelationCollector {
     if (this.project.checker.isTypeAssignableTo(type, this.eventsServiceType)) return 'events-service'
     if (this.project.checker.isTypeAssignableTo(type, this.contextType)) return 'context'
     if (this.project.checker.isTypeAssignableTo(type, this.agentDispatchType)) return 'agent-dispatch'
+    if (this.project.checker.getPropertyOfType(type, 'emit')) return 'context'
     return undefined
   }
 

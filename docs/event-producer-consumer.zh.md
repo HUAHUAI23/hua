@@ -61,7 +61,7 @@
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:172`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |
-| `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1129`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
+| `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1131`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
 | `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:410`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:63`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/derived` | `emit` | [`hua/packages/media/media-store/src/index.ts:50`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
@@ -69,10 +69,15 @@
 | `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:38`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:44`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:31`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
+| `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:204`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video` (`callback`) | - |
+| `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:209`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video` (`callback`) | - |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:249`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
-| `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1109`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
-| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1123`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `ui-canvas`, `ui-cards`, `ui-tasks` |
-| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1116`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:172`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | - |
+| `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:166`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | - |
+| `hua/task/local-updated` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:160`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | - |
+| `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1111`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
+| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1125`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1118`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows`, `ui-canvas`, `ui-cards`, `ui-tasks` |
 | `im/activity` | `emit` | [`packages/experimental/im/src/api.ts:271`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | [`im`](../packages/experimental/im) |
 | `im/before-send` | `waterfall` | [`packages/experimental/im/src/api.ts:240`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`waterfall`) | - |
 | `im/button` | `emit` | [`packages/experimental/im/src/api.ts:246`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | - |
@@ -145,8 +150,26 @@
 <!-- BEGIN GENERATED event-producer-consumer:undeclared -->
 | Event string | Dispatchers | Listeners |
 | --- | --- | --- |
+| `SIGHUP` | - | [`environment`](../packages/experimental/environment) |
+| `SIGINT` | - | [`environment`](../packages/experimental/environment), [`llm-mock-server`](../packages/test-support/llm-mock-server) |
+| `SIGTERM` | - | [`environment`](../packages/experimental/environment), [`llm-mock-server`](../packages/test-support/llm-mock-server) |
+| `add` | - | [`hmr`](../packages/boot/hmr), [`skill-filesystem`](../packages/skill/skill-filesystem) |
+| `addDir` | - | [`skill-filesystem`](../packages/skill/skill-filesystem) |
 | `agent/request` | [`agent-loop`](../packages/core/agent-loop) (`waterfall`) | [`timeline`](../packages/experimental/timeline) |
+| `all` | - | [`credentials-local`](../packages/credentials/credentials-local), [`fs-local`](../packages/fs/fs-local) |
+| `change` | - | [`hmr`](../packages/boot/hmr), [`skill-filesystem`](../packages/skill/skill-filesystem) |
+| `close` | - | `authentication-token`, `browser-use-stagehand-native`, `client`, [`cua`](../packages/experimental/cua), [`cua-macos`](../packages/experimental/cua-macos), [`cua-windows`](../packages/experimental/cua-windows), [`environment`](../packages/experimental/environment), `gateway`, `inspector`, `liveshare`, [`llm-mock-server`](../packages/test-support/llm-mock-server), [`office-kit`](../packages/document/office-kit), `product-analytics`, [`ptc-runtime-node`](../packages/ptc-runtime/ptc-runtime-node), `remote-connection`, [`session-snapshot`](../packages/test-support/session-snapshot), [`subprocess-local`](../packages/subprocess/subprocess-local), [`web-app`](../packages/bundle/web-app), `webserver` |
+| `connect` | - | [`cua-macos`](../packages/experimental/cua-macos), [`cua-windows`](../packages/experimental/cua-windows), `inspector` |
+| `connection` | - | `webserver` |
 | `connection/reset` | `gateway` (`emit`) | `terminal-controller`, `ui-settings` |
+| `data` | - | `client`, [`cua`](../packages/experimental/cua), [`cua-macos`](../packages/experimental/cua-macos), [`cua-windows`](../packages/experimental/cua-windows), [`environment`](../packages/experimental/environment), [`lsp-stdio`](../packages/lsp/lsp-stdio), `protocol`, [`ptc-runtime-node`](../packages/ptc-runtime/ptc-runtime-node), `remote-connection`, [`session-snapshot`](../packages/test-support/session-snapshot), `speech-to-text-sensevoice`, [`subprocess-local`](../packages/subprocess/subprocess-local), [`terminal-bash`](../packages/terminal/terminal-bash), [`upstream-skills`](../packages/connector/upstream-skills) |
+| `delta` | [`im`](../packages/experimental/im) (`emit`) | - |
+| `disconnect` | - | `credentials-keychain`, `directory-picker-native`, `liveshare`, [`subprocess-local`](../packages/subprocess/subprocess-local) |
+| `drain` | - | [`office-kit`](../packages/document/office-kit), [`subprocess-local`](../packages/subprocess/subprocess-local), `webserver` |
+| `end` | [`im`](../packages/experimental/im) (`emit`) | [`cua`](../packages/experimental/cua), [`cua-macos`](../packages/experimental/cua-macos), [`cua-windows`](../packages/experimental/cua-windows), `protocol`, [`ptc-runtime-node`](../packages/ptc-runtime/ptc-runtime-node), `remote-connection`, `server`, [`session-snapshot`](../packages/test-support/session-snapshot), [`subagent-codex`](../packages/subagent/subagent-codex), [`subprocess-local`](../packages/subprocess/subprocess-local), [`terminal-bash`](../packages/terminal/terminal-bash), [`upstream-skills`](../packages/connector/upstream-skills) |
+| `error` | [`subagent-claude-code`](../packages/subagent/subagent-claude-code) (`emit`) | `authentication-token`, `browser-use-stagehand-native`, `client`, [`credentials-local`](../packages/credentials/credentials-local), [`cua`](../packages/experimental/cua), [`cua-macos`](../packages/experimental/cua-macos), [`cua-windows`](../packages/experimental/cua-windows), [`environment`](../packages/experimental/environment), [`environment-ssh-config`](../packages/experimental/environment-ssh-config), [`fs-local`](../packages/fs/fs-local), `gateway`, `generator`, [`hmr`](../packages/boot/hmr), `inspector`, `liveshare`, [`llm-mock-server`](../packages/test-support/llm-mock-server), [`lsp-stdio`](../packages/lsp/lsp-stdio), `media-store`, [`office-kit`](../packages/document/office-kit), `open-in-app`, [`plugin-market`](../packages/boot/plugin-market), `protocol`, [`ptc-runtime-node`](../packages/ptc-runtime/ptc-runtime-node), `remote-connection`, [`session-persistence-jsonl`](../packages/session/session-persistence-jsonl), [`session-persistence-sqlite`](../packages/session/session-persistence-sqlite), [`session-snapshot`](../packages/test-support/session-snapshot), [`skill-filesystem`](../packages/skill/skill-filesystem), `speech-to-text-sensevoice`, [`subagent-claude-code`](../packages/subagent/subagent-claude-code), [`subagent-codex`](../packages/subagent/subagent-codex), [`subprocess-local`](../packages/subprocess/subprocess-local), [`terminal-bash`](../packages/terminal/terminal-bash), `test-support`, [`web-app`](../packages/bundle/web-app), `webserver` |
+| `exit` | [`subagent-claude-code`](../packages/subagent/subagent-claude-code) (`emit`) | `browser-use-stagehand-native`, `client`, [`environment`](../packages/experimental/environment), `generator`, `inspector`, `liveshare`, `open-in-app`, [`plugin-market`](../packages/boot/plugin-market), [`session-persistence-jsonl`](../packages/session/session-persistence-jsonl), [`session-persistence-sqlite`](../packages/session/session-persistence-sqlite), [`session-snapshot`](../packages/test-support/session-snapshot), [`subagent-claude-code`](../packages/subagent/subagent-claude-code), [`subprocess-local`](../packages/subprocess/subprocess-local) |
+| `finish` | - | `webserver` |
 | `interaction/button` | - | [`im`](../packages/experimental/im) |
 | `interaction/check` | - | [`im`](../packages/experimental/im) |
 | `interaction/select` | - | [`im`](../packages/experimental/im) |
@@ -155,14 +178,29 @@
 | `internal/plugin` | - | `computer-use-cua-driver-native`, `inspector`, `loader`, [`lsp-stdio`](../packages/lsp/lsp-stdio), [`mcp-client`](../packages/mcp/mcp-client), [`mcp-manager`](../packages/mcp/mcp-manager), `modules` |
 | `internal/service` | - | `client-ui-forge`, `gateway`, [`speech-to-text-deepseek`](../packages/experimental/speech-to-text-deepseek), [`text-to-speech-deepseek`](../packages/experimental/text-to-speech-deepseek) |
 | `internal/status` | - | [`agent`](../packages/core/agent), `claude-code-mods`, `inspector`, `modules`, `server`, `translator` |
+| `listening` | - | `inspector`, `test-support` |
 | `loader/volatile-update` | - | [`action-cards`](../packages/interaction/action-cards), [`cua`](../packages/experimental/cua), `forge-github`, [`forge-gitlab`](../packages/experimental/forge-gitlab), [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-deepseek-api-key`](../packages/llm/llm-deepseek-api-key), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`mcp-manager`](../packages/mcp/mcp-manager), `modules`, [`plugin-market`](../packages/boot/plugin-market), `product-analytics`, `speech-to-text`, [`text-to-speech`](../packages/experimental/text-to-speech), [`timeline`](../packages/experimental/timeline) |
 | `locale/change` | `locale` (`emit`) | `locale` |
+| `message` | - | `account-platform`, `browser-use-stagehand-native`, `credentials-keychain`, [`environment`](../packages/experimental/environment), `gateway`, `generator`, `inspector`, `liveshare`, [`plugin-market`](../packages/boot/plugin-market), [`session-persistence-jsonl`](../packages/session/session-persistence-jsonl), [`session-persistence-sqlite`](../packages/session/session-persistence-sqlite), [`subprocess-local`](../packages/subprocess/subprocess-local) |
+| `messageerror` | - | `browser-use-stagehand-native`, `generator` |
+| `open` | - | `liveshare` |
+| `pong` | - | `gateway`, `liveshare` |
 | `reaction-added` | - | [`im`](../packages/experimental/im) |
 | `reaction-removed` | - | [`im`](../packages/experimental/im) |
+| `ready` | - | [`credentials-local`](../packages/credentials/credentials-local), [`hmr`](../packages/boot/hmr), [`skill-filesystem`](../packages/skill/skill-filesystem) |
 | `satori/receive` | - | [`im`](../packages/experimental/im) |
 | `send` | - | [`im`](../packages/experimental/im) |
 | `slots/changed` | `ui-renderer` (`emit`) | - |
+| `spawn` | - | `liveshare`, [`session-snapshot`](../packages/test-support/session-snapshot), [`subprocess-local`](../packages/subprocess/subprocess-local) |
+| `start` | [`im`](../packages/experimental/im) (`emit`) | - |
 | `theme/change` | `ui-theme` (`emit`) | `ui-layout`, `ui-theme` |
+| `tool` | [`im`](../packages/experimental/im) (`emit`) | - |
+| `unexpected-response` | - | `liveshare` |
+| `unhandledRejection` | - | [`environment`](../packages/experimental/environment) |
+| `unlink` | - | [`hmr`](../packages/boot/hmr), [`skill-filesystem`](../packages/skill/skill-filesystem) |
+| `unlinkDir` | - | [`skill-filesystem`](../packages/skill/skill-filesystem) |
+| `update` | - | `canvas-yjs` |
+| `upgrade` | - | `inspector`, `webserver` |
 <!-- END GENERATED event-producer-consumer:undeclared -->
 
 Maintenance mode: generated: Cordis event declarations and producer/listener edges are resolved from the repository TypeScript Program.
