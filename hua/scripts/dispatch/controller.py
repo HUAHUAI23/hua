@@ -470,16 +470,18 @@ def cycle(only=None):
 
 
 def check_nightly():
-    """按运行 ID 提醒，连续两晚失败也各自保留链接。"""
+    """遍历所有已完成的定时运行，按运行 ID 补报错过的失败。"""
     try:
-        runs = gh("api", "repos/{owner}/{repo}/actions/workflows/hua-full-checks.yml/runs"
-                  "?event=schedule&status=completed&per_page=1")["workflow_runs"]
+        pages = gh("api", "--paginate", "--slurp",
+                   "repos/{owner}/{repo}/actions/workflows/hua-full-checks.yml/runs"
+                   "?event=schedule&status=completed&per_page=100")
     except (OSError, subprocess.SubprocessError, ValueError):
         traceback.print_exc()
         return
-    for item in runs:
-        if item["conclusion"] in ("failure", "timed_out", "startup_failure"):
-            alert(f"nightly#{item['id']}", f"夜间全量检查失败 {item['html_url']}")
+    for page in pages:
+        for item in page["workflow_runs"]:
+            if item["conclusion"] in ("failure", "timed_out", "startup_failure"):
+                alert(f"nightly#{item['id']}", f"夜间全量检查失败 {item['html_url']}")
 
 
 def maintenance(only=None):
