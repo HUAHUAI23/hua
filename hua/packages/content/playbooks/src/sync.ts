@@ -56,7 +56,8 @@ export class PlaybookScriptSync {
   private replayFloor: number | undefined
 
   private disposed = false
-  private selectionToken = 0
+  private focusToken = 0
+  private scriptToken = 0
   private requestCounter = 0
   private appliedRequest = 0
   private watchGeneration = 0
@@ -101,31 +102,35 @@ export class PlaybookScriptSync {
    */
   async start(): Promise<ScriptView> {
     if (this.disposed) throw new Error('PlaybookScriptSync has been disposed')
-    await this.openWatch()
+    const opened = await this.openWatch()
+    if (!opened) throw new Error('PlaybookScriptSync stopped before initial read completed')
     const view = await this.refresh()
     if (!view) throw new Error('PlaybookScriptSync stopped before initial read completed')
     return view
   }
 
   /**
-   * 切换焦点位置或作品；递增选择代次以丢弃旧选择的在途响应。
+   * 切换焦点位置或作品；焦点切换保留当前作品订阅，作品切换重开订阅，均递增读取代次丢弃旧响应。
    * @param next - 新的作品标识或焦点位置。
    * @returns 新选择对应的作品视图（若在途被再次切换或释放则返回 undefined）。
    */
   async select(next: { readonly scriptId?: ScriptId; readonly focus?: Position }): Promise<ScriptView | undefined> {
     if (this.disposed) return undefined
-    this.selectionToken++
+    const focusToken = ++this.focusToken
     this.appliedRequest = 0
-    this.pendingRevision = 0
+    this.refreshQueued = false
     this.pendingRunRefresh = false
     if (next.scriptId !== undefined && next.scriptId !== this.scriptId) {
+      this.scriptToken++
       this.scriptId = next.scriptId
       this.currentView = undefined
+      this.pendingRevision = 0
       this.epoch = undefined
       this.sequence = undefined
       this.replayFloor = undefined
       this.focus = next.focus
-      await this.openWatch()
+      const opened = await this.openWatch()
+      if (!opened || focusToken !== this.focusToken) return undefined
     } else {
       this.focus = next.focus
     }
@@ -133,13 +138,16 @@ export class PlaybookScriptSync {
   }
 
   /**
-   * 主动断线重订，携带上次游标、代际与已知修订号以续传或触发按修订补读。
-   * @returns 新订阅流建立完成后解析。
+   * 主动断线重订，携带上次游标、代际与已知修订号；重订成功后主动回查当前作品以补齐同修订运行状态变化。
+   * @returns 新订阅流建立且回查完成后解析。
    */
   async reconnect(): Promise<void> {
     if (this.disposed) return
+    const scriptToken = this.scriptToken
     this.clearReconnectTimer()
-    await this.openWatch()
+    const opened = await this.openWatch()
+    if (!opened || scriptToken !== this.scriptToken) return
+    await this.startRead()
   }
 
   /**
@@ -156,11 +164,25 @@ export class PlaybookScriptSync {
   }
 
   private startRead(): Promise<ScriptView | undefined> {
-    const task = this.runRead().finally(() => {
+    const startRevision = this.currentView?.revision
+    const observedPendingRevision = this.pendingRevision
+    let readFailed = false
+    let appliedView: ScriptView | undefined
+    const task = this.runRead().then(result => {
+      readFailed = result.failed
+      appliedView = result.view
+      return result.view
+    }).finally(() => {
       if (this.refreshInFlight === task) {
         this.refreshInFlight = undefined
-        if (!this.disposed && (this.refreshQueued || this.needsCatchupAfterRead())) {
+        if (this.disposed) return
+        if (readFailed) {
           this.refreshQueued = false
+          return
+        }
+        const queued = this.refreshQueued
+        this.refreshQueued = false
+        if (queued || this.needsCatchupAfterRead(appliedView, startRevision, observedPendingRevision)) {
           void this.refresh()
         }
       }
@@ -173,20 +195,28 @@ export class PlaybookScriptSync {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.selectionToken++
+    this.focusToken++
+    this.scriptToken++
     this.clearReconnectTimer()
     this.watchAbort?.abort()
     this.watchAbort = undefined
   }
 
-  private needsCatchupAfterRead(): boolean {
+  private needsCatchupAfterRead(
+    appliedView: ScriptView | undefined,
+    startRevision: number | undefined,
+    observedPendingRevision: number,
+  ): boolean {
     if (this.pendingRunRefresh) return true
-    if (this.currentView !== undefined && this.pendingRevision > this.currentView.revision) return true
-    return false
+    if (appliedView === undefined || this.currentView === undefined) return false
+    if (this.pendingRevision <= this.currentView.revision) return false
+    const pendingAdvanced = this.pendingRevision > observedPendingRevision
+    const revisionAdvanced = startRevision === undefined || appliedView.revision > startRevision
+    return pendingAdvanced || revisionAdvanced
   }
 
-  private async runRead(): Promise<ScriptView | undefined> {
-    const selection = this.selectionToken
+  private async runRead(): Promise<{ readonly failed: boolean; readonly view: ScriptView | undefined }> {
+    const focusToken = this.focusToken
     const requestToken = ++this.requestCounter
     const targetId = this.scriptId
     const targetFocus = this.focus
@@ -195,25 +225,25 @@ export class PlaybookScriptSync {
     try {
       view = await this.transport.read(targetId, targetFocus)
     } catch (error) {
-      if (!this.disposed && selection === this.selectionToken) {
+      if (!this.disposed && focusToken === this.focusToken) {
         this.onError?.(error)
       }
-      return undefined
+      return { failed: true, view: undefined }
     }
-    if (this.disposed || selection !== this.selectionToken || targetId !== this.scriptId) {
-      return undefined
+    if (this.disposed || focusToken !== this.focusToken || targetId !== this.scriptId) {
+      return { failed: false, view: undefined }
     }
     if (requestToken < this.appliedRequest) {
-      return undefined
+      return { failed: false, view: undefined }
     }
     if (this.currentView !== undefined && this.currentView.id === view.id && view.revision < this.currentView.revision) {
-      return undefined
+      return { failed: false, view: undefined }
     }
     this.appliedRequest = requestToken
     this.currentView = view
     if (view.revision >= this.pendingRevision) this.pendingRevision = view.revision
     this.onView(view)
-    return view
+    return { failed: false, view }
   }
 
   private buildWatchRequest(): PlaybookWatchRequest {
@@ -229,37 +259,38 @@ export class PlaybookScriptSync {
     }
   }
 
-  private async openWatch(): Promise<void> {
+  private async openWatch(): Promise<boolean> {
     this.watchAbort?.abort()
     const controller = new AbortController()
     this.watchAbort = controller
     const generation = ++this.watchGeneration
-    const selection = this.selectionToken
+    const scriptToken = this.scriptToken
     const request = this.buildWatchRequest()
     const iterable = await this.transport.watch(request, controller.signal)
-    if (this.disposed || generation !== this.watchGeneration || controller.signal.aborted) {
-      return
+    if (this.disposed || generation !== this.watchGeneration || scriptToken !== this.scriptToken || controller.signal.aborted) {
+      return false
     }
-    void this.consumeWatch(iterable, generation, selection, controller.signal)
+    void this.consumeWatch(iterable, generation, scriptToken, controller.signal)
+    return true
   }
 
   private async consumeWatch(
     iterable: AsyncIterable<PlaybookWatchFrame>,
     generation: number,
-    selection: number,
+    scriptToken: number,
     signal: AbortSignal,
   ): Promise<void> {
     let endedUnexpectedly = false
     try {
       for await (const frame of iterable) {
-        if (this.disposed || generation !== this.watchGeneration || selection !== this.selectionToken || signal.aborted) {
+        if (this.disposed || generation !== this.watchGeneration || scriptToken !== this.scriptToken || signal.aborted) {
           return
         }
         this.handleFrame(frame)
       }
-      endedUnexpectedly = !this.disposed && generation === this.watchGeneration && !signal.aborted
+      endedUnexpectedly = !this.disposed && generation === this.watchGeneration && scriptToken === this.scriptToken && !signal.aborted
     } catch (error) {
-      if (!this.disposed && generation === this.watchGeneration && !signal.aborted) {
+      if (!this.disposed && generation === this.watchGeneration && scriptToken === this.scriptToken && !signal.aborted) {
         endedUnexpectedly = true
         this.onError?.(error)
       }

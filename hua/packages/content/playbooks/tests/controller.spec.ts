@@ -296,7 +296,6 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
     status: 'cancelled',
     usage: COST,
     diagnostics: [],
-    candidate: { chain: 'screenplay', content: '已取消', basisRefs: [] },
   })
 
   const started = await harness.invoke<RunView>(peer, 'run', {
@@ -615,7 +614,7 @@ it('遗漏事件后按修订补读收敛到最新视图，且乱序旧响应不�
   // 客户端重连时仍持有 revision=1 和旧游标 -> Host 检出 revision_mismatch，触发按修订补读到 revision 3。
   await sync.reconnect()
   await vi.waitFor(() => { expect(sync.view?.revision).toBe(3) })
-  expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'revision_mismatch')).toBe(true)
+  await vi.waitFor(() => { expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'revision_mismatch')).toBe(true) })
   expect(seenViews.at(-1)?.progress).toEqual({ completed: 2, total: 2 })
 
   // 验证乱序旧响应不会覆盖新选择与新修订。
@@ -709,4 +708,246 @@ it('在线修订跳跃按修订补读，控制器卸载时关闭活动订阅并�
 
   await vi.waitFor(() => { expect(sync.view?.revision).toBe(4) })
   probeAbort.abort()
+})
+
+it('撤权或卸载控制器时丢弃队列中未交付帧并在交付前复核权限', async () => {
+  const scopeA: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  let allowA = true
+  const harness = await createHostHarness({
+    stream: { coalesceMs: 1 },
+    resolveContext: peer => (peer.principal.kind === 'owner'
+      ? {
+          scope: scopeA,
+          canAccess: scope => allowA && scope.kind === scopeA.kind && scope.id === scopeA.id,
+          approved: () => true,
+        }
+      : undefined),
+  })
+  const peer = harness.makePeer()
+
+  // 场景 1：队列中已有两条 changed，取走第一条后撤权并再发事件，不得交付第二条。
+  const abort1 = new AbortController()
+  const stream1 = await harness.openWatch(peer, { scope: scopeA }, abort1.signal)
+  const iter1 = stream1[Symbol.asyncIterator]()
+  expect((await readNextFrame(iter1)).kind).toBe('reset')
+
+  const m1 = harness.service.publish(scopeA, { ...METHOD_DEF, name: '队列帧1' })
+  const m2 = harness.service.publish(scopeA, { ...METHOD_DEF, name: '队列帧2' })
+  // 等待合并窗结束，确保两条 changed 均已进入订阅队列。
+  await new Promise(resolve => { setTimeout(resolve, 25) })
+  const first = await readNextFrame(iter1)
+  expect(first.kind).toBe('changed')
+  if (first.kind === 'changed') expect(first.event.methodId).toBe(m1.id)
+
+  allowA = false
+  harness.service.publish(scopeA, { ...METHOD_DEF, name: '撤权触发关闭' })
+  await expect(iter1.next()).resolves.toEqual({ done: true, value: undefined })
+  abort1.abort()
+
+  // 场景 2：撤权后无新事件触发，仅在 yield 前复核权限也必须丢弃未交付帧并干净关闭。
+  allowA = true
+  const abort2 = new AbortController()
+  const stream2 = await harness.openWatch(peer, { scope: scopeA }, abort2.signal)
+  const iter2 = stream2[Symbol.asyncIterator]()
+  expect((await readNextFrame(iter2)).kind).toBe('reset')
+
+  const m3 = harness.service.publish(scopeA, { ...METHOD_DEF, name: '静默撤权帧1' })
+  harness.service.publish(scopeA, { ...METHOD_DEF, name: '静默撤权帧2' })
+  await new Promise(resolve => { setTimeout(resolve, 25) })
+  const delivered3 = await readNextFrame(iter2)
+  expect(delivered3.kind).toBe('changed')
+  if (delivered3.kind === 'changed') expect(delivered3.event.methodId).toBe(m3.id)
+
+  allowA = false
+  await expect(iter2.next()).resolves.toEqual({ done: true, value: undefined })
+  abort2.abort()
+
+  // 场景 3：控制器卸载时同样丢弃队列中未交付帧。
+  allowA = true
+  const abort3 = new AbortController()
+  const stream3 = await harness.openWatch(peer, { scope: scopeA }, abort3.signal)
+  const iter3 = stream3[Symbol.asyncIterator]()
+  expect((await readNextFrame(iter3)).kind).toBe('reset')
+
+  const m4 = harness.service.publish(scopeA, { ...METHOD_DEF, name: '卸载前帧1' })
+  harness.service.publish(scopeA, { ...METHOD_DEF, name: '卸载前帧2' })
+  await new Promise(resolve => { setTimeout(resolve, 25) })
+  const delivered4 = await readNextFrame(iter3)
+  expect(delivered4.kind).toBe('changed')
+  if (delivered4.kind === 'changed') expect(delivered4.event.methodId).toBe(m4.id)
+  expect(m2.id).not.toBe(m1.id)
+
+  await harness.controllerPlugin.dispose()
+  await expect(iter3.next()).resolves.toEqual({ done: true, value: undefined })
+  abort3.abort()
+})
+
+it('同一作品切换分集后保持订阅并按新焦点补读，切换作品则重订', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const harness = await createHostHarness({ stream: { coalesceMs: 5 } })
+  const peer = harness.makePeer()
+  const { work } = harness.createScriptInScope(scope, '切集作品')
+  const { work: otherWork } = harness.createScriptInScope(scope, '另一部作品')
+
+  let watchOpenCount = 0
+  const sync = new PlaybookScriptSync({
+    scope,
+    scriptId: work.id,
+    focus: { stageId, stepId, episode: 1 },
+    transport: {
+      read: (id, focus) => harness.invoke<ScriptView>(peer, 'read', { id, ...(focus ? { focus } : {}) }),
+      watch: (request, signal) => {
+        watchOpenCount++
+        return harness.openWatch(peer, request, signal)
+      },
+    },
+    onView: () => {},
+  })
+  onTestFinished(() => { sync.dispose() })
+
+  await sync.start()
+  expect(watchOpenCount).toBe(1)
+  expect(sync.view?.focus.episode).toBe(1)
+  expect(sync.view?.revision).toBe(1)
+
+  // 同一作品切换焦点到第 2 集：不重建订阅，且订阅保持活跃。
+  const ep2Selected = await sync.select({ focus: { stageId, stepId, episode: 2 } })
+  expect(ep2Selected?.focus.episode).toBe(2)
+  expect(watchOpenCount).toBe(1)
+
+  // Host 采纳第 1 集（revision 1 -> 2），客户端仍收到失效通知并按第 2 集焦点补读。
+  const adopted = await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 1 })
+  expect(adopted.revision).toBe(2)
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(2) })
+  expect(sync.view?.focus.episode).toBe(2)
+  expect(sync.view?.progress).toEqual({ completed: 1, total: 2 })
+
+  // 切换到另一部作品会重订新作品，并收到新作品的后续修订更新。
+  const switched = await sync.select({ scriptId: otherWork.id, focus: { stageId, stepId, episode: 1 } })
+  expect(switched?.id).toBe(otherWork.id)
+  expect(watchOpenCount).toBe(2)
+
+  await harness.adoptEpisodeViaHost(otherWork.id, { stageId, stepId, episode: 1 })
+  await vi.waitFor(() => { expect(sync.view?.id).toBe(otherWork.id); expect(sync.view?.revision).toBe(2) })
+})
+
+it('漏掉同修订运行变化后重连主动回查当前作品，并阻止重连前旧响应覆盖', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const suppress = { current: false }
+  const harness = await createHostHarness({
+    suppressEvents: suppress,
+    stream: { coalesceMs: 5 },
+  })
+  const peer = harness.makePeer()
+  const { work } = harness.createScriptInScope(scope, '同修订运行作品')
+
+  const staleReadGate = Promise.withResolvers<ScriptView>()
+  let interceptNextRead = false
+  const sync = new PlaybookScriptSync({
+    scope,
+    scriptId: work.id,
+    transport: {
+      read: (id, focus) => {
+        if (interceptNextRead) {
+          interceptNextRead = false
+          return staleReadGate.promise
+        }
+        return harness.invoke<ScriptView>(peer, 'read', { id, ...(focus ? { focus } : {}) })
+      },
+      watch: (request, signal) => harness.openWatch(peer, request, signal),
+    },
+    onView: () => {},
+  })
+  onTestFinished(() => { sync.dispose() })
+
+  const initial = await sync.start()
+  expect(initial.revision).toBe(1)
+  expect(initial.activeRun).toBeNull()
+
+  // 屏蔽运行通知，在 Host 启动单步并核对到 awaiting_checkpoint（作品修订仍为 1）。
+  suppress.current = true
+  const step = stepOf(harness.service.read(work.id))
+  const quote = harness.service.estimate(step)
+  const started = harness.service.run(step, quote.id, nextRequestId())
+  await vi.waitFor(() => { expect(harness.service.reconcile(started.id).state).toBe('awaiting_checkpoint') })
+  suppress.current = false
+  expect(harness.service.read(work.id).revision).toBe(1)
+  expect(sync.view?.activeRun).toBeNull()
+
+  // 在重连前发起一个慢读（模拟旧响应），随后重连主动回查并先完成。
+  interceptNextRead = true
+  const staleRefresh = sync.refresh()
+  await sync.reconnect()
+  expect(sync.view?.revision).toBe(1)
+  expect(sync.view?.activeRun?.id).toBe(started.id)
+  expect(sync.view?.activeRun?.state).toBe('awaiting_checkpoint')
+
+  // 重连前的旧响应晚到时不得把 activeRun 覆盖回 null。
+  staleReadGate.resolve(initial)
+  await staleRefresh
+  expect(sync.view?.activeRun?.id).toBe(started.id)
+  expect(sync.view?.activeRun?.state).toBe('awaiting_checkpoint')
+})
+
+it('补读失败后停止立即重试，待显式刷新或重连时恢复最新修订', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const suppress = { current: false }
+  const harness = await createHostHarness({
+    suppressEvents: suppress,
+    stream: { coalesceMs: 5 },
+  })
+  const peer = harness.makePeer()
+  const { work } = harness.createScriptInScope(scope, '补读失败作品')
+
+  let failReads = false
+  let failedAttempts = 0
+  const seenErrors: unknown[] = []
+  const sync = new PlaybookScriptSync({
+    scope,
+    scriptId: work.id,
+    transport: {
+      read: (id, focus) => {
+        if (failReads) {
+          failedAttempts++
+          return Promise.reject(new Error(`transient read failure #${failedAttempts}`))
+        }
+        return harness.invoke<ScriptView>(peer, 'read', { id, ...(focus ? { focus } : {}) })
+      },
+      watch: (request, signal) => harness.openWatch(peer, request, signal),
+    },
+    onView: () => {},
+    onError: error => { seenErrors.push(error) },
+  })
+  onTestFinished(() => { sync.dispose() })
+
+  await sync.start()
+  expect(sync.view?.revision).toBe(1)
+
+  // 推进 Host 到 revision 2，再送达 revision 2 的 changed 帧并让 read 持续失败。
+  suppress.current = true
+  const adopted = await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 1 })
+  expect(adopted.revision).toBe(2)
+  suppress.current = false
+
+  failReads = true
+  harness.ctx.emit('hua/playbooks/changed', {
+    scope,
+    methodId: adopted.methodId,
+    scriptId: work.id,
+    revision: 2,
+    position: { stageId, stepId, episode: 1 },
+  })
+
+  await vi.waitFor(() => { expect(seenErrors.length).toBeGreaterThanOrEqual(1) })
+  // 等待一段时间，确认不会在 finally 中无限立即重试。
+  await new Promise(resolve => { setTimeout(resolve, 60) })
+  expect(failedAttempts).toBe(1)
+  expect(seenErrors).toHaveLength(1)
+  expect(sync.view?.revision).toBe(1)
+
+  // 传输恢复后，显式 refresh 立即补读到 revision 2。
+  failReads = false
+  const recovered = await sync.refresh()
+  expect(recovered?.revision).toBe(2)
+  expect(sync.view?.revision).toBe(2)
 })

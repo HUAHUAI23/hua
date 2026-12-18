@@ -390,10 +390,14 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
     const close = (error?: unknown): void => {
       if (state.closed) return
       state.closed = true
+      queue.length = 0
       if (error !== undefined) state.error = error
       wakeConsumer()
       wakeReady()
     }
+    const isActive = (): boolean => (
+      !this.disposed && !state.closed && !lifetime.aborted && remoteCtx.canAccess(scope)
+    )
 
     const stream = new PlaybookEventStream<PlaybookWatchFrame>({
       sinceSequence: initialSequence,
@@ -402,13 +406,17 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
       pageSize,
       coalesceMs,
       ready: async () => {
-        while (queue.length >= maxQueueSize && !state.closed && !lifetime.aborted) {
+        while (queue.length >= maxQueueSize && isActive()) {
           await new Promise<void>(resolve => { readyWake = resolve })
         }
-        return !state.closed && !lifetime.aborted
+        if (!isActive()) {
+          close()
+          return false
+        }
+        return true
       },
       read: (after, limit, epoch) => {
-        if (this.disposed || state.closed || lifetime.aborted || !remoteCtx.canAccess(scope)) {
+        if (!isActive()) {
           close()
           return []
         }
@@ -433,14 +441,14 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
         return matched
       },
       project: frame => {
-        if (this.disposed || state.closed || lifetime.aborted || !remoteCtx.canAccess(scope)) {
+        if (!isActive()) {
           close()
           return frame
         }
         return structuredClone(frame)
       },
       send: frame => {
-        if (this.disposed || state.closed || lifetime.aborted || !remoteCtx.canAccess(scope)) {
+        if (!isActive()) {
           close()
           return
         }
@@ -463,6 +471,7 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
     }
     const onAbort = (): void => {
       close()
+      void stream.close()
     }
 
     log.listeners.add(onScopeEvent)
@@ -473,21 +482,23 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
     return (async function* () {
       try {
         while (true) {
+          if (state.error !== undefined) throw sanitize(state.error)
+          if (!isActive()) {
+            close()
+            break
+          }
           const next = queue.shift()
           if (next !== undefined) {
             wakeReady()
             yield next
             continue
           }
-          if (state.error !== undefined) throw sanitize(state.error)
-          if (state.closed || lifetime.aborted) break
           await new Promise<void>(resolve => { consumerWake = resolve })
         }
       } finally {
-        state.closed = true
+        close()
         log.listeners.delete(onScopeEvent)
         lifetime.removeEventListener('abort', onAbort)
-        wakeReady()
         await stream.close()
       }
     })()
