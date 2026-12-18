@@ -3248,6 +3248,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:~
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/chains':
         specifier: workspace:~
         version: link:../chains
@@ -3273,6 +3276,18 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:^
+        version: link:../../../../packages/api/gateway
+      '@deepseek-ai/dsh-api-remote-access':
+        specifier: workspace:^
+        version: link:../../../../packages/api/remote-access
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../../../packages/client/connection
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/registry
 
   hua/packages/content/prompt-packs:
     dependencies:

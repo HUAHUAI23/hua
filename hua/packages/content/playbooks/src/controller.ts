@@ -1,0 +1,710 @@
+/** 剧本工作台的 Host Remote 控制器：解析连接作者与作用域，转发按域隔离的失效通知流。 */
+import type { Context } from '@deepseek-ai/cordis'
+import { Remote, TypertRemoteService, remoteErrorOf, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
+import type { BasisRef, DocumentScope } from '@hua/documents'
+import { uuidv7 } from '@hua/ids'
+import type { Playbooks } from './contract.ts'
+import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
+import { PlaybookEventStream } from './event-stream.ts'
+import {
+  PERSON_INITIATOR,
+  runWithPlaybookRemoteContext,
+  type PlaybookRemoteContext,
+  type ResolvedPlaybookAccess,
+} from './remote-context.ts'
+import type {
+  CreateScriptInput, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf,
+  PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
+  PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
+  PlaybookWatchRequest, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+} from './types.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** 经由 Typert Gateway 暴露给桌面端 UI 的剧本工作台 Remote 控制器。 */
+    playbooksRemote: PlaybooksController
+  }
+}
+
+/** 订阅流的内存缓冲容量与背压参数。 */
+export interface PlaybooksControllerStreamOptions {
+  readonly maxBufferedEvents?: number
+  readonly pageSize?: number
+  readonly coalesceMs?: number
+  readonly maxQueueSize?: number
+}
+
+/** 构造 PlaybooksController 时的可选依赖与权限解析器。 */
+export interface PlaybooksControllerOptions {
+  /** 可选：显式绑定的底层工作台服务；省略时使用 `ctx.playbooks`。 */
+  readonly service?: Playbooks
+  /** 可选：从已连接的 Peer 解析 Host 绑定作用域、域权限与报价审批检查。 */
+  readonly resolveContext?: (peer: PeerScope) => ResolvedPlaybookAccess | undefined
+  /** 可选：附加的同步上下文包装器。 */
+  readonly runWithContext?: <T>(context: PlaybookRemoteContext, fn: () => T) => T
+  /** 可选：订阅流缓冲、分页和背压配置。 */
+  readonly stream?: PlaybooksControllerStreamOptions
+}
+
+type BufferedWatchFrame = PlaybookChangedFrame | PlaybookRunFrame | PlaybookCheckpointFrame
+
+interface ScopeLogEntry {
+  readonly sequence: number
+  readonly scriptId?: ScriptId
+  readonly revision?: number
+  readonly frame: BufferedWatchFrame
+}
+
+interface ScopeLog {
+  sequence: number
+  replayFloor: number
+  readonly entries: ScopeLogEntry[]
+  readonly listeners: Set<(sequence: number) => void>
+}
+
+const DEFAULT_MAX_BUFFERED_EVENTS = 256
+const DEFAULT_STREAM_PAGE_SIZE = 50
+const DEFAULT_STREAM_COALESCE_MS = 20
+const DEFAULT_MAX_QUEUE_SIZE = 64
+const LIST_PAGE_LIMIT = 100
+
+function scopeKey(scope: DocumentScope): string {
+  return `${scope.kind}:${scope.id}`
+}
+
+function sameScope(left: DocumentScope, right: DocumentScope): boolean {
+  return left.kind === right.kind && left.id === right.id
+}
+
+function isOwnerPrincipal(principal: { readonly kind: string }): boolean {
+  return principal.kind === 'owner'
+}
+
+function isValidScope(value: unknown): value is DocumentScope {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as { kind?: unknown; id?: unknown }
+  return (record.kind === 'project' || record.kind === 'canvas')
+    && typeof record.id === 'string'
+    && record.id.length > 0
+}
+
+function validateWatchRequest(request: PlaybookWatchRequest): void {
+  if (request.sinceSequence !== undefined && (!Number.isSafeInteger(request.sinceSequence) || request.sinceSequence < 0)) {
+    throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+  }
+  if (request.replayFloor !== undefined && (!Number.isSafeInteger(request.replayFloor) || request.replayFloor < 0)) {
+    throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+  }
+  if (request.knownRevisions !== undefined) {
+    for (const marker of request.knownRevisions) {
+      if (typeof marker.scriptId !== 'string' || marker.scriptId.length === 0
+        || !Number.isSafeInteger(marker.revision) || marker.revision < 1) {
+        throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+      }
+    }
+  }
+}
+
+/**
+ * 适配剧本工作台 Remote 查询、命令与重连订阅。
+ * Host 按连接解析发起人与作用域，拒绝越权访问，并仅推送不含正文的失效帧。
+ */
+export class PlaybooksController extends TypertRemoteService implements Playbooks {
+  /** 本次 Host 控制器生命周期的唯一流代际，重启后变化。 */
+  readonly epoch: string
+
+  private readonly hostCtx: Context
+  private readonly lifetime = new AbortController()
+  private readonly logs = new Map<string, ScopeLog>()
+  private readonly scriptScopes = new Map<ScriptId, DocumentScope>()
+  private disposed = false
+
+  /**
+   * @param ctx - Host Cordis 上下文。
+   * @param options - 可选的服务实例、Peer 权限解析器和流参数。
+   */
+  constructor(ctx: Context, private readonly options: PlaybooksControllerOptions = {}) {
+    super(ctx, 'playbooksRemote', { namespace: 'playbooks' })
+    this.hostCtx = ctx
+    this.epoch = uuidv7()
+
+    ctx.on('hua/playbooks/changed', event => { this.recordChanged(event) })
+    ctx.on('hua/playbooks/run', event => { this.recordRun(event) })
+    ctx.on('hua/playbooks/checkpoint', event => { this.recordCheckpoint(event) })
+
+    ctx.effect(() => () => {
+      this.disposed = true
+      this.lifetime.abort()
+      for (const log of this.logs.values()) log.listeners.clear()
+      this.logs.clear()
+      this.scriptScopes.clear()
+    }, 'playbooks: remote watchers')
+  }
+
+  /**
+   * 列出当前可访问作用域下已发布的方法摘要。
+   * @param scope - 目标作用域；省略时采用 Host 解析的绑定作用域。
+   * @param page - 可选分页条件。
+   * @returns 按更新时间和 ID 降序排列的方法摘要页。
+   */
+  @Remote
+  methods(scope?: DocumentScope, page?: Page): PageOf<MethodSummary> {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.methods(target, page))
+  }
+
+  /**
+   * 读取单个已发布的方法快照。
+   * @param id - 方法标识。
+   * @returns 归属校验通过的方法快照。
+   */
+  @Remote
+  method(id: MethodId): MethodSnapshot {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      const snapshot = this.service.method(id)
+      if (!remoteCtx.canAccess(snapshot.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      return snapshot
+    })
+  }
+
+  /**
+   * 在已授权作用域内发布不可变方法快照。
+   * @param scope - 目标作用域；传 null 时采用 Host 解析的绑定作用域。
+   * @param definition - 待校验的方法定义。
+   * @returns 新发布的方法快照。
+   */
+  @Remote
+  publish(scope: DocumentScope | null, definition: MethodDefinition): MethodSnapshot {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.publish(target, definition))
+  }
+
+  /**
+   * 在已授权作用域内创建剧本作品。
+   * @param scope - 目标作用域；传 null 时采用 Host 解析的绑定作用域。
+   * @param input - 标题、方法、原文起点和集目录。
+   * @returns 修订 1 的作品视图。
+   */
+  @Remote
+  create(scope: DocumentScope | null, input: CreateScriptInput): ScriptView {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      const created = this.service.create(target, input)
+      this.scriptScopes.set(created.id, created.scope)
+      return created
+    })
+  }
+
+  /**
+   * 列出当前可访问作用域下的剧本作品摘要。
+   * @param scope - 目标作用域；省略时采用 Host 解析的绑定作用域。
+   * @param page - 可选分页条件。
+   * @returns 按更新时间和 ID 降序排列的作品摘要页。
+   */
+  @Remote
+  list(scope?: DocumentScope, page?: Page): PageOf<ScriptSummary> {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      const result = this.service.list(target, page)
+      for (const item of result.items) this.scriptScopes.set(item.id, item.scope)
+      return result
+    })
+  }
+
+  /**
+   * 读取指定作品及焦点位置的独立快照。
+   * @param id - 作品标识。
+   * @param focus - 可选焦点位置。
+   * @returns 归属校验通过的作品视图。
+   */
+  @Remote
+  read(id: ScriptId, focus?: Position): ScriptView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      const view = this.service.read(id, focus)
+      if (!remoteCtx.canAccess(view.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      this.scriptScopes.set(view.id, view.scope)
+      return view
+    })
+  }
+
+  /**
+   * 估算单个就绪位置的输入材料与费用上限。
+   * @param step - 作品修订及单步位置。
+   * @returns 锁定输入和费用上限的报价。
+   */
+  @Remote
+  estimate(step: Step): Quote {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      this.assertScriptAccessible(remoteCtx, step.scriptId)
+      return this.service.estimate(step)
+    })
+  }
+
+  /**
+   * 复核 Host 审批与作用域后启动单步生成运行。
+   * @param step - 报价覆盖的作品修订与位置。
+   * @param quoteId - 报价标识。
+   * @param requestId - 幂等请求标识。
+   * @returns 已登记的运行视图。
+   */
+  @Remote
+  run(step: Step, quoteId: QuoteId, requestId: RequestId): RunView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
+      this.assertScriptAccessible(remoteCtx, step.scriptId)
+      return this.service.run(step, quoteId, requestId)
+    })
+  }
+
+  /**
+   * 请求取消指定工作台运行。
+   * @param runId - 工作台运行标识。
+   * @returns 取消或终态保留后的运行视图。
+   */
+  @Remote
+  cancel(runId: RunId): RunView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
+      const view = this.service.cancel(runId)
+      this.assertScriptAccessible(remoteCtx, view.scriptId)
+      return view
+    })
+  }
+
+  /**
+   * 只读核对工作台运行在 CHN 的持久状态。
+   * @param runId - 工作台运行标识。
+   * @returns 核对后的运行视图。
+   */
+  @Remote
+  reconcile(runId: RunId): RunView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
+      const view = this.service.reconcile(runId)
+      this.assertScriptAccessible(remoteCtx, view.scriptId)
+      return view
+    })
+  }
+
+  /**
+   * 以 Host 解析的人工发起人身份采纳或拒绝当前待审候选。
+   * @param edit - 作品及预期并发修订。
+   * @param runId - 当前待审运行标识。
+   * @param action - 采纳或拒绝。
+   * @returns 处理后的作品视图。
+   */
+  @Remote
+  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): ScriptView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
+      this.assertScriptAccessible(remoteCtx, edit.scriptId)
+      return this.service.decide(edit, runId, action)
+    })
+  }
+
+  /**
+   * 确认该位置已绑定稿件的手改或恢复版本。
+   * @param step - 作品修订与单步位置。
+   * @param draft - 已提交的 DOC 当前版本引用。
+   * @returns 确认后的作品视图。
+   */
+  @Remote
+  amend(step: Step, draft: BasisRef): ScriptView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      this.assertScriptAccessible(remoteCtx, step.scriptId)
+      return this.service.amend(step, draft)
+    })
+  }
+
+  /**
+   * 获取指定分集或全剧的有效交付稿版本引用。
+   * @param id - 作品标识。
+   * @param episode - 分集编号或全剧的 null。
+   * @returns 确切的 DOC 版本引用。
+   */
+  @Remote
+  handoff(id: ScriptId, episode: number | null): BasisRef {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      this.assertScriptAccessible(remoteCtx, id)
+      return this.service.handoff(id, episode)
+    })
+  }
+
+  /**
+   * 订阅作用域（或单部作品）的失效通知流，支持断线按游标续传、超窗/重启 reset 以及遗漏事件按修订补读。
+   * @param request - 作用域、可选作品筛选、断线游标及客户端已知修订。
+   * @param signal - 断开或取消订阅时中止的信号。
+   * @returns 不含文档正文的失效通知帧异步流。
+   */
+  @Remote({ mode: 'stream' })
+  watch(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame> {
+    const remoteCtx = this.resolveRemoteContext()
+    validateWatchRequest(request)
+    const scope = this.resolveScope(remoteCtx, request.scope)
+    const targetScriptId = request.scriptId
+    if (targetScriptId !== undefined) {
+      this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+        this.assertScriptAccessible(remoteCtx, targetScriptId, scope)
+      })
+    }
+
+    const lifetime = AbortSignal.any([signal, this.lifetime.signal])
+    if (this.disposed || lifetime.aborted) {
+      return (async function* () {})()
+    }
+
+    const log = this.getOrCreateLog(scope)
+    let pendingResetReason = this.planInitialResetReason(remoteCtx, scope, log, request)
+    const initialSequence = pendingResetReason !== undefined ? 0 : (request.sinceSequence ?? log.sequence)
+    const initialEpoch = pendingResetReason !== undefined ? undefined : this.epoch
+    const initialFloor = pendingResetReason !== undefined ? 0 : log.replayFloor
+
+    const maxQueueSize = this.options.stream?.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE
+    const pageSize = this.options.stream?.pageSize ?? DEFAULT_STREAM_PAGE_SIZE
+    const coalesceMs = this.options.stream?.coalesceMs ?? DEFAULT_STREAM_COALESCE_MS
+
+    const queue: PlaybookWatchFrame[] = []
+    const state: { closed: boolean; error: unknown } = { closed: false, error: undefined }
+    let consumerWake: (() => void) | undefined
+    let readyWake: (() => void) | undefined
+
+    const wakeConsumer = (): void => {
+      const resolve = consumerWake
+      consumerWake = undefined
+      resolve?.()
+    }
+    const wakeReady = (): void => {
+      const resolve = readyWake
+      readyWake = undefined
+      resolve?.()
+    }
+    const close = (error?: unknown): void => {
+      if (state.closed) return
+      state.closed = true
+      if (error !== undefined) state.error = error
+      wakeConsumer()
+      wakeReady()
+    }
+
+    const stream = new PlaybookEventStream<PlaybookWatchFrame>({
+      sinceSequence: initialSequence,
+      ...(initialEpoch !== undefined ? { streamEpoch: initialEpoch } : {}),
+      replayFloor: initialFloor,
+      pageSize,
+      coalesceMs,
+      ready: async () => {
+        while (queue.length >= maxQueueSize && !state.closed && !lifetime.aborted) {
+          await new Promise<void>(resolve => { readyWake = resolve })
+        }
+        return !state.closed && !lifetime.aborted
+      },
+      read: (after, limit, epoch) => {
+        if (this.disposed || state.closed || lifetime.aborted || !remoteCtx.canAccess(scope)) {
+          close()
+          return []
+        }
+        if (pendingResetReason !== undefined) {
+          const reason = pendingResetReason
+          pendingResetReason = undefined
+          return [this.buildResetFrame(remoteCtx, scope, log, reason, request.scriptId, request.knownRevisions)]
+        }
+        if (epoch !== undefined && epoch !== this.epoch) {
+          return [this.buildResetFrame(remoteCtx, scope, log, 'epoch_changed', request.scriptId, request.knownRevisions)]
+        }
+        if (after < log.replayFloor || after > log.sequence) {
+          return [this.buildResetFrame(remoteCtx, scope, log, 'cursor_expired', request.scriptId, request.knownRevisions)]
+        }
+        const matched: PlaybookWatchFrame[] = []
+        for (const entry of log.entries) {
+          if (entry.sequence <= after) continue
+          if (request.scriptId !== undefined && entry.scriptId !== request.scriptId) continue
+          matched.push(entry.frame)
+          if (matched.length >= limit) break
+        }
+        return matched
+      },
+      project: frame => {
+        if (this.disposed || state.closed || lifetime.aborted || !remoteCtx.canAccess(scope)) {
+          close()
+          return frame
+        }
+        return structuredClone(frame)
+      },
+      send: frame => {
+        if (this.disposed || state.closed || lifetime.aborted || !remoteCtx.canAccess(scope)) {
+          close()
+          return
+        }
+        queue.push(frame)
+        wakeConsumer()
+      },
+      fail: error => {
+        close(error)
+      },
+    })
+
+    const onScopeEvent = (sequence: number): void => {
+      if (this.disposed || state.closed || lifetime.aborted) return
+      if (!remoteCtx.canAccess(scope)) {
+        close()
+        void stream.close()
+        return
+      }
+      stream.notify(sequence)
+    }
+    const onAbort = (): void => {
+      close()
+    }
+
+    log.listeners.add(onScopeEvent)
+    lifetime.addEventListener('abort', onAbort, { once: true })
+    void stream.wake()
+
+    const sanitize = (error: unknown): Error => this.sanitizeError(error, 'HUA_PLY_STORAGE_FAILED')
+    return (async function* () {
+      try {
+        while (true) {
+          const next = queue.shift()
+          if (next !== undefined) {
+            wakeReady()
+            yield next
+            continue
+          }
+          if (state.error !== undefined) throw sanitize(state.error)
+          if (state.closed || lifetime.aborted) break
+          await new Promise<void>(resolve => { consumerWake = resolve })
+        }
+      } finally {
+        state.closed = true
+        log.listeners.delete(onScopeEvent)
+        lifetime.removeEventListener('abort', onAbort)
+        wakeReady()
+        await stream.close()
+      }
+    })()
+  }
+
+  private get service(): Playbooks {
+    return this.options.service ?? this.hostCtx.playbooks
+  }
+
+  private resolveRemoteContext(): PlaybookRemoteContext {
+    if (this.disposed) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    const peer = this.ctx.invocation?.peer
+    if (!peer) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    if (this.options.resolveContext) {
+      const resolved = this.options.resolveContext(peer)
+      if (!resolved) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      return {
+        ...(resolved.scope ? { scope: resolved.scope } : {}),
+        canAccess: resolved.canAccess,
+        ...(resolved.approved ? { approved: resolved.approved } : {}),
+        author: PERSON_INITIATOR,
+        peerId: peer.id,
+      }
+    }
+    const isOwner = isOwnerPrincipal(peer.principal)
+    return {
+      canAccess: () => isOwner,
+      author: PERSON_INITIATOR,
+      peerId: peer.id,
+    }
+  }
+
+  private resolveScope(remoteCtx: PlaybookRemoteContext, requested?: DocumentScope | null): DocumentScope {
+    const candidate = requested ?? remoteCtx.scope
+    if (!isValidScope(candidate) || !remoteCtx.canAccess(candidate)) {
+      throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    }
+    return candidate
+  }
+
+  private assertScriptAccessible(remoteCtx: PlaybookRemoteContext, scriptId: ScriptId, expectedScope?: DocumentScope): ScriptView {
+    const view = this.service.read(scriptId)
+    if (!remoteCtx.canAccess(view.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    if (expectedScope !== undefined && !sameScope(view.scope, expectedScope)) {
+      throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    }
+    this.scriptScopes.set(view.id, view.scope)
+    return view
+  }
+
+  private execute<T>(remoteCtx: PlaybookRemoteContext, fallbackCode: PlaybookErrorCode, fn: () => T): T {
+    try {
+      const run = (): T => runWithPlaybookRemoteContext(remoteCtx, fn)
+      return this.options.runWithContext ? this.options.runWithContext(remoteCtx, run) : run()
+    } catch (error) {
+      throw this.sanitizeError(error, fallbackCode)
+    }
+  }
+
+  private sanitizeError(error: unknown, fallbackCode: PlaybookErrorCode): Error {
+    if (error instanceof PlaybookError) return error
+    if (remoteErrorOf(error) !== undefined && error instanceof Error) return error
+    return new PlaybookError(fallbackCode, {}, { cause: error })
+  }
+
+  private getOrCreateLog(scope: DocumentScope): ScopeLog {
+    const key = scopeKey(scope)
+    let log = this.logs.get(key)
+    if (!log) {
+      log = { sequence: 0, replayFloor: 0, entries: [], listeners: new Set() }
+      this.logs.set(key, log)
+    }
+    return log
+  }
+
+  private appendEntry(scope: DocumentScope, build: (sequence: number) => ScopeLogEntry): void {
+    if (this.disposed) return
+    const log = this.getOrCreateLog(scope)
+    const sequence = ++log.sequence
+    const entry = build(sequence)
+    log.entries.push(entry)
+    const maxBuffered = this.options.stream?.maxBufferedEvents ?? DEFAULT_MAX_BUFFERED_EVENTS
+    while (log.entries.length > maxBuffered) {
+      const dropped = log.entries.shift()
+      if (dropped) log.replayFloor = dropped.sequence
+    }
+    for (const notify of [...log.listeners]) notify(sequence)
+  }
+
+  private resolveScriptScopeForEvent(scriptId: ScriptId): DocumentScope | undefined {
+    const cached = this.scriptScopes.get(scriptId)
+    if (cached) return cached
+    try {
+      const view = this.service.read(scriptId)
+      this.scriptScopes.set(view.id, view.scope)
+      return view.scope
+    } catch (_error) {
+      // 无法解析归属作用域时丢弃通知，避免跨域泄露。
+      return undefined
+    }
+  }
+
+  private recordChanged(event: PlaybookChanged): void {
+    if (event.scriptId !== undefined) this.scriptScopes.set(event.scriptId, event.scope)
+    this.appendEntry(event.scope, sequence => ({
+      sequence,
+      ...(event.scriptId !== undefined ? { scriptId: event.scriptId } : {}),
+      ...(event.revision !== undefined ? { revision: event.revision } : {}),
+      frame: { kind: 'changed', sequence, epoch: this.epoch, event: structuredClone(event) },
+    }))
+  }
+
+  private recordRun(event: PlaybookRunEvent): void {
+    const scope = this.resolveScriptScopeForEvent(event.scriptId)
+    if (!scope) return
+    this.appendEntry(scope, sequence => ({
+      sequence,
+      scriptId: event.scriptId,
+      frame: { kind: 'run', sequence, epoch: this.epoch, event: structuredClone(event) },
+    }))
+  }
+
+  private recordCheckpoint(event: PlaybookCheckpointEvent): void {
+    const scope = this.resolveScriptScopeForEvent(event.scriptId)
+    if (!scope) return
+    this.appendEntry(scope, sequence => ({
+      sequence,
+      scriptId: event.scriptId,
+      revision: event.revision,
+      frame: { kind: 'checkpoint', sequence, epoch: this.epoch, event: structuredClone(event) },
+    }))
+  }
+
+  private collectCurrentRevisions(
+    remoteCtx: PlaybookRemoteContext,
+    scope: DocumentScope,
+    scriptId?: ScriptId,
+  ): PlaybookRevisionCursor[] {
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      if (scriptId !== undefined) {
+        const view = this.assertScriptAccessible(remoteCtx, scriptId, scope)
+        return [{ scriptId: view.id, revision: view.revision }]
+      }
+      const items: PlaybookRevisionCursor[] = []
+      let page: Page | undefined = { limit: LIST_PAGE_LIMIT }
+      while (page !== undefined) {
+        const batch = this.service.list(scope, page)
+        for (const summary of batch.items) {
+          this.scriptScopes.set(summary.id, summary.scope)
+          items.push({ scriptId: summary.id, revision: summary.revision })
+        }
+        page = batch.next
+      }
+      return items
+    })
+  }
+
+  private computeStaleScripts(
+    remoteCtx: PlaybookRemoteContext,
+    scope: DocumentScope,
+    scriptId?: ScriptId,
+    knownRevisions?: readonly PlaybookRevisionCursor[],
+  ): PlaybookRevisionCursor[] {
+    const current = this.collectCurrentRevisions(remoteCtx, scope, scriptId)
+    if (knownRevisions === undefined) return current
+    const known = new Map<ScriptId, number>(knownRevisions.map(item => [item.scriptId, item.revision]))
+    return current.filter(item => known.get(item.scriptId) !== item.revision)
+  }
+
+  private buildResetFrame(
+    remoteCtx: PlaybookRemoteContext,
+    scope: DocumentScope,
+    log: ScopeLog,
+    reason: PlaybookResetReason,
+    scriptId?: ScriptId,
+    knownRevisions?: readonly PlaybookRevisionCursor[],
+  ): PlaybookResetFrame {
+    return {
+      kind: 'reset',
+      scope,
+      epoch: this.epoch,
+      sequence: log.sequence,
+      replayFloor: log.replayFloor,
+      reason,
+      staleScripts: this.computeStaleScripts(remoteCtx, scope, scriptId, knownRevisions),
+    }
+  }
+
+  private planInitialResetReason(
+    remoteCtx: PlaybookRemoteContext,
+    scope: DocumentScope,
+    log: ScopeLog,
+    request: PlaybookWatchRequest,
+  ): PlaybookResetReason | undefined {
+    if (request.epoch === undefined || request.sinceSequence === undefined) {
+      if (request.knownRevisions !== undefined) {
+        const stale = this.computeStaleScripts(remoteCtx, scope, request.scriptId, request.knownRevisions)
+        if (stale.length > 0) return 'revision_mismatch'
+      }
+      return 'initial'
+    }
+    if (request.epoch !== this.epoch) return 'epoch_changed'
+    if (request.sinceSequence < log.replayFloor || request.sinceSequence > log.sequence) return 'cursor_expired'
+    if (request.knownRevisions !== undefined) {
+      const stale = this.computeStaleScripts(remoteCtx, scope, request.scriptId, request.knownRevisions)
+      if (stale.length > 0) {
+        const covered = new Map<ScriptId, number>()
+        for (const entry of log.entries) {
+          if (entry.sequence <= request.sinceSequence || entry.scriptId === undefined || entry.revision === undefined) continue
+          const prev = covered.get(entry.scriptId) ?? 0
+          if (entry.revision > prev) covered.set(entry.scriptId, entry.revision)
+        }
+        if (stale.some(item => (covered.get(item.scriptId) ?? 0) < item.revision)) {
+          return 'revision_mismatch'
+        }
+      }
+    }
+    return undefined
+  }
+}

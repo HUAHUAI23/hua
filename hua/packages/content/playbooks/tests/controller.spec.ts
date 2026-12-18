@@ -1,0 +1,712 @@
+/** PlaybooksController Remote 适配、Host 作者/域解析、越权拦截、断线重订与按修订补读测试。 */
+import { Context } from '@deepseek-ai/cordis'
+import TypertGateway from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
+import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { remoteMethods, type PeerScope, type Principal } from '@deepseek-ai/dsh-typert-protocol'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import {
+  chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest,
+} from '@hua/chains'
+import { TaskInitiatorSchema } from '@hua/contracts'
+import { createFakeDocuments, type DocumentScope } from '@hua/documents'
+import { newCanvasId, uuidv7, type ProjectId } from '@hua/ids'
+import {
+  createFakePlaybooks,
+  getPlaybookRemoteContext,
+  PlaybooksController,
+  PlaybookScriptSync,
+  type MethodDefinition,
+  type PlaybookChanged,
+  type PlaybookCheckpointEvent,
+  type PlaybookRunEvent,
+  type Playbooks,
+  type PlaybooksControllerStreamOptions,
+  type PlaybookWatchFrame,
+  type PlaybookWatchRequest,
+  type Position,
+  type Quote,
+  type RequestId,
+  type ResolvedPlaybookAccess,
+  type RunView,
+  type ScriptId,
+  type ScriptView,
+  type StageId,
+  type Step,
+  type StepId,
+} from '@hua/playbooks'
+import { expect, it, onTestFinished, vi } from 'vitest'
+
+const stageId = brandString<StageId>('drafts')
+const stepId = brandString<StepId>('write')
+const METHOD_DEF: MethodDefinition = {
+  name: '逐集写作',
+  formatVersion: 1,
+  language: 'zh-Hans',
+  delivery: { stageId, stepId },
+  stages: [{
+    id: stageId,
+    title: '初稿',
+    episodic: { batchSize: 2, resumeStep: stepId, continuity: 1 },
+    steps: [{
+      id: stepId,
+      title: '剧本',
+      instruction: '按原文写一集',
+      scope: 'episode',
+      context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }],
+    }],
+  }],
+}
+const EPISODES = [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }] as const
+const COST = { currency: 'CNY', amount: 2, metrics: { calls: 1 } } as const
+const AGENT_ORIGIN = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'sess-1', callId: 'call-1' })
+const PERSON_ORIGIN = TaskInitiatorSchema.parse({ author: 'person' })
+
+const nextRequestId = () => brandString<RequestId>(uuidv7())
+const stepOf = (view: ScriptView): Step => ({
+  scriptId: view.id,
+  expectedRevision: view.revision,
+  ...view.focus,
+})
+
+function unused(): never {
+  throw new Error('剧本链不得调用其他写入目标')
+}
+
+interface HostHarnessOptions {
+  readonly resolveContext?: (peer: PeerScope) => ResolvedPlaybookAccess | undefined
+  readonly stream?: PlaybooksControllerStreamOptions
+  readonly suppressEvents?: { current: boolean }
+}
+
+async function createHostHarness(options: HostHarnessOptions = {}) {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+
+  const policy = { allowed: true, approved: true }
+  const documents = createFakeDocuments()
+  const secretContent = '机密正文：夜雨车站第一场'
+  const execute = vi.fn(async (request: ChainRequest): Promise<ChainCompletion> => {
+    if (request.chain !== 'screenplay') return unused()
+    const { source, continuity = [] } = request.intent
+    const basisRefs = [...(source ? [source] : []), ...continuity]
+    return {
+      status: 'succeeded',
+      usage: COST,
+      diagnostics: [],
+      candidate: { chain: 'screenplay', content: secretContent, basisRefs },
+    }
+  })
+  const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
+    key,
+    execute,
+    protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
+  })))
+  const { chains, playbooks: privileged } = createFakeChains({
+    registry,
+    canAccess: scope => {
+      const remote = getPlaybookRemoteContext()
+      return remote ? remote.canAccess(scope) : policy.allowed
+    },
+    quote: () => COST,
+    approved: () => true,
+    targets: { documents, storyAssets: { upsert: unused }, styleProfiles: { save: unused }, insertPlan: unused },
+  })
+
+  const applySpy = vi.fn(privileged.apply.bind(privileged))
+  const runSpy = vi.fn(privileged.run.bind(privileged))
+  const suppress = options.suppressEvents ?? { current: false }
+
+  const service: Playbooks = createFakePlaybooks({
+    documents,
+    chains,
+    playbookChains: { run: runSpy, apply: applySpy },
+    canAccess: scope => {
+      const remote = getPlaybookRemoteContext()
+      return remote ? remote.canAccess(scope) : policy.allowed
+    },
+    approved: (quote: Quote) => {
+      const remote = getPlaybookRemoteContext()
+      return remote?.approved ? remote.approved(quote) : policy.approved
+    },
+    origin: () => getPlaybookRemoteContext()?.author ?? AGENT_ORIGIN,
+    onChanged: (event: PlaybookChanged) => {
+      if (!suppress.current) ctx.emit('hua/playbooks/changed', event)
+    },
+    onRun: (event: PlaybookRunEvent) => {
+      if (!suppress.current) ctx.emit('hua/playbooks/run', event)
+    },
+    onCheckpoint: (event: PlaybookCheckpointEvent) => {
+      if (!suppress.current) ctx.emit('hua/playbooks/checkpoint', event)
+    },
+  })
+
+  ctx.provide('playbooks', service)
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccess)
+  await ctx.plugin(TypertGateway)
+
+  const mountController = (streamOpts?: PlaybooksControllerStreamOptions) => {
+    const fork = ctx.plugin(pluginCtx => {
+      new PlaybooksController(pluginCtx, {
+        service,
+        ...(options.resolveContext ? { resolveContext: options.resolveContext } : {}),
+        ...(streamOpts ?? options.stream ? { stream: streamOpts ?? options.stream } : {}),
+      })
+    })
+    return fork
+  }
+
+  const controllerPlugin = await mountController()
+
+  const makePeer = (principal: Principal = { kind: 'owner' }) => new Peer(ctx, { principal })
+  const invoke = <T = unknown>(peer: PeerScope, method: string, args: Record<string, unknown> = {}) =>
+    ctx.typertGateway.invoke({ namespace: 'playbooks', method, args, peer }) as Promise<T>
+  const openWatch = (peer: PeerScope, request: PlaybookWatchRequest, signal: AbortSignal) =>
+    ctx.typertGateway.stream({
+      namespace: 'playbooks',
+      method: 'watch',
+      args: { request },
+      peer,
+      signal,
+    }) as Promise<AsyncIterable<PlaybookWatchFrame>>
+
+  const createScriptInScope = (scope: DocumentScope, title = '潮汐') => {
+    const method = service.publish(scope, METHOD_DEF)
+    const sourceDoc = documents.create(scope, { kind: 'text', title: '原文', content: '海上。', ...PERSON_ORIGIN })
+    const work = service.create(scope, {
+      title,
+      methodId: method.id,
+      source: { documentId: sourceDoc.id, version: 1 },
+      episodes: [...EPISODES],
+    })
+    return { method, sourceDoc, work }
+  }
+
+  const adoptEpisodeViaHost = async (workId: ScriptId, focus?: Position) => {
+    const current = service.read(workId, focus)
+    const step = stepOf(current)
+    const quote = service.estimate(step)
+    const started = service.run(step, quote.id, nextRequestId())
+    await vi.waitFor(() => { expect(service.reconcile(started.id).state).toBe('awaiting_checkpoint') })
+    return service.decide({ scriptId: current.id, expectedRevision: current.revision }, started.id, 'adopt')
+  }
+
+  return {
+    ctx,
+    service,
+    documents,
+    policy,
+    applySpy,
+    runSpy,
+    execute,
+    secretContent,
+    suppress,
+    controllerPlugin,
+    mountController,
+    makePeer,
+    invoke,
+    openWatch,
+    createScriptInScope,
+    adoptEpisodeViaHost,
+  }
+}
+
+async function readNextFrame(iterator: AsyncIterator<PlaybookWatchFrame>): Promise<PlaybookWatchFrame> {
+  const result = await iterator.next()
+  if (result.done) throw new Error('Expected watch frame before stream closed')
+  return result.value
+}
+
+it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用域与审批，拒绝客户端伪造参数', async () => {
+  const scopeA: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const approval = { granted: false }
+  const harness = await createHostHarness({
+    resolveContext: peer => (peer.principal.kind === 'owner'
+      ? {
+          scope: scopeA,
+          canAccess: scope => scope.kind === scopeA.kind && scope.id === scopeA.id,
+          approved: () => approval.granted,
+        }
+      : undefined),
+  })
+  const peer = harness.makePeer()
+
+  expect(remoteMethods(harness.ctx.playbooksRemote).map(m => m.exportName ?? m.method).sort()).toEqual([
+    'amend', 'cancel', 'create', 'decide', 'estimate', 'handoff', 'list',
+    'method', 'methods', 'publish', 'read', 'reconcile', 'run', 'watch',
+  ])
+
+  // 客户端尝试伪造 author/origin/approved 时被 Gateway 参数校验直接拒绝。
+  await expect(harness.invoke(peer, 'publish', {
+    scope: null,
+    definition: METHOD_DEF,
+    author: 'agent',
+  })).rejects.toMatchObject({ code: 'gateway/arguments-invalid' })
+
+  // 传 null / 省略 scope 时，Host 自动解析到该 Peer 绑定的作用域 scopeA。
+  const published = await harness.invoke<ReturnType<Playbooks['publish']>>(peer, 'publish', {
+    scope: null,
+    definition: METHOD_DEF,
+  })
+  expect(published.scope).toEqual(scopeA)
+  expect((await harness.invoke<ReturnType<Playbooks['methods']>>(peer, 'methods', {})).items.map(m => m.id))
+    .toEqual([published.id])
+  expect(await harness.invoke(peer, 'method', { id: published.id })).toEqual(published)
+
+  const sourceDoc = harness.documents.create(scopeA, { kind: 'text', title: '原文', content: '海风。', ...PERSON_ORIGIN })
+  const created = await harness.invoke<ScriptView>(peer, 'create', {
+    scope: null,
+    input: {
+      title: '夜航',
+      methodId: published.id,
+      source: { documentId: sourceDoc.id, version: 1 },
+      episodes: [...EPISODES],
+    },
+  })
+  expect(created.scope).toEqual(scopeA)
+  expect((await harness.invoke<ReturnType<Playbooks['list']>>(peer, 'list', {})).items.map(s => s.id))
+    .toEqual([created.id])
+
+  const readBack = await harness.invoke<ScriptView>(peer, 'read', { id: created.id })
+  const step = stepOf(readBack)
+  const quote = await harness.invoke<Quote>(peer, 'estimate', { step })
+
+  // Host 审批未通过时拒绝派发，链执行器零调用。
+  await expect(harness.invoke(peer, 'run', {
+    step,
+    quoteId: quote.id,
+    requestId: nextRequestId(),
+  })).rejects.toMatchObject({ code: 'HUA_PLY_APPROVAL_REQUIRED' })
+  expect(harness.execute).not.toHaveBeenCalled()
+
+  // Host 审批通过后执行，并测试 cancel（在途运行取消）与重新派发采纳。
+  approval.granted = true
+  const holdRun = Promise.withResolvers<ChainCompletion>()
+  harness.execute.mockImplementationOnce(() => holdRun.promise)
+  const cancelledRun = await harness.invoke<RunView>(peer, 'run', {
+    step,
+    quoteId: quote.id,
+    requestId: nextRequestId(),
+  })
+  const cancelled = await harness.invoke<RunView>(peer, 'cancel', { runId: cancelledRun.id })
+  expect(cancelled.state).toBe('cancelled')
+  holdRun.resolve({
+    status: 'cancelled',
+    usage: COST,
+    diagnostics: [],
+    candidate: { chain: 'screenplay', content: '已取消', basisRefs: [] },
+  })
+
+  const started = await harness.invoke<RunView>(peer, 'run', {
+    step,
+    quoteId: quote.id,
+    requestId: nextRequestId(),
+  })
+  await vi.waitFor(async () => {
+    const view = await harness.invoke<RunView>(peer, 'reconcile', { runId: started.id })
+    expect(view.state).toBe('awaiting_checkpoint')
+  })
+
+  // 客户端尝试在 decide 中传入 origin 被拒；正常调用由 Host 解析为 person（而非默认 agent）。
+  await expect(harness.invoke(peer, 'decide', {
+    edit: { scriptId: created.id, expectedRevision: created.revision },
+    runId: started.id,
+    action: 'adopt',
+    origin: AGENT_ORIGIN,
+  })).rejects.toMatchObject({ code: 'gateway/arguments-invalid' })
+
+  const adopted = await harness.invoke<ScriptView>(peer, 'decide', {
+    edit: { scriptId: created.id, expectedRevision: created.revision },
+    runId: started.id,
+    action: 'adopt',
+  })
+  expect(adopted.revision).toBe(2)
+  expect(harness.applySpy).toHaveBeenCalledWith(started.id, started.chainRunId, PERSON_ORIGIN)
+
+  const delivered = await harness.invoke<ReturnType<Playbooks['handoff']>>(peer, 'handoff', {
+    id: created.id,
+    episode: 1,
+  })
+  harness.documents.save(delivered.documentId, '手改稿', { expectedVersion: delivered.version, author: 'person' })
+  const amended = await harness.invoke<ScriptView>(peer, 'amend', {
+    step: stepOf(adopted),
+    draft: { documentId: delivered.documentId, version: delivered.version + 1 },
+  })
+  expect(amended.revision).toBe(3)
+
+  // 验证跨进程错误编码只透传 code 和 details，不泄露原始 cause/路径。
+  harness.documents.save(delivered.documentId, '再次手改稿', { expectedVersion: delivered.version + 1, author: 'person' })
+  const conflictErr = await harness.invoke(peer, 'amend', {
+    step: { ...stepOf(adopted), expectedRevision: 1 },
+    draft: { documentId: delivered.documentId, version: delivered.version + 2 },
+  }).catch((error: unknown) => error)
+  const wireErr = harness.ctx.typertGateway.wireStream.failure(conflictErr)
+  expect(wireErr).toMatchObject({
+    code: 'HUA_PLY_REVISION_CONFLICT',
+    message: 'HUA_PLY_REVISION_CONFLICT',
+    details: { scriptId: created.id, revision: 3 },
+  })
+
+  // 非 PlaybookError 内部异常经过 Controller 后不泄露路径、提示词或堆栈。
+  vi.spyOn(harness.service, 'list').mockImplementationOnce(() => {
+    throw new Error('/private/home/secret.db sqlite busy')
+  })
+  const internalErr = await harness.invoke(peer, 'list', {}).catch((error: unknown) => error)
+  const sanitizedWire = harness.ctx.typertGateway.wireStream.failure(internalErr)
+  expect(sanitizedWire).toEqual({
+    code: 'HUA_PLY_STORAGE_FAILED',
+    message: 'HUA_PLY_STORAGE_FAILED',
+    details: {},
+  })
+  expect(JSON.stringify(sanitizedWire)).not.toContain('secret.db')
+
+  await harness.controllerPlugin.dispose()
+  await expect(harness.invoke(peer, 'list', {})).rejects.toMatchObject({
+    code: 'gateway/invocation-unavailable',
+  })
+})
+
+it('拦截越权访问、同 ID 跨类型作用域、非授权 Peer，且订阅流严格按域隔离并在撤权后立即关闭', async () => {
+  const sharedId = newCanvasId()
+  const scopeA: DocumentScope = { kind: 'canvas', id: sharedId }
+  const scopeB: DocumentScope = { kind: 'project', id: brandString<ProjectId>(sharedId) }
+  let allowA = true
+
+  const peerScopeMap = new WeakMap<PeerScope, DocumentScope>()
+  const harness = await createHostHarness({
+    resolveContext: peer => {
+      const bound = peerScopeMap.get(peer)
+      if (!bound) return undefined
+      return {
+        scope: bound,
+        canAccess: scope => {
+          if (bound.kind === scopeA.kind && bound.id === scopeA.id) {
+            return allowA && scope.kind === scopeA.kind && scope.id === scopeA.id
+          }
+          return scope.kind === bound.kind && scope.id === bound.id
+        },
+        approved: () => true,
+      }
+    },
+  })
+
+  const peerA = harness.makePeer()
+  const peerB = harness.makePeer()
+  const unboundPeer = harness.makePeer()
+  peerScopeMap.set(peerA, scopeA)
+  peerScopeMap.set(peerB, scopeB)
+
+  const inA = harness.createScriptInScope(scopeA, '画布作品')
+  const inB = harness.createScriptInScope(scopeB, '项目作品')
+  await expect(harness.invoke(peerA, 'read', { id: inA.work.id })).resolves.toMatchObject({ id: inA.work.id })
+  const stepB = stepOf(inB.work)
+  const quoteB = harness.service.estimate(stepB)
+  const runB = harness.service.run(stepB, quoteB.id, nextRequestId())
+  await vi.waitFor(() => { expect(harness.service.reconcile(runB.id).state).toBe('awaiting_checkpoint') })
+
+  // 未授权 Peer 与跨作用域调用全部统一返回 HUA_PLY_NOT_FOUND，且不修改 scopeB 状态。
+  for (const call of [
+    () => harness.invoke(unboundPeer, 'list', { scope: scopeA }),
+    () => harness.invoke(peerA, 'methods', { scope: scopeB }),
+    () => harness.invoke(peerA, 'list', { scope: scopeB }),
+    () => harness.invoke(peerA, 'publish', { scope: scopeB, definition: METHOD_DEF }),
+    () => harness.invoke(peerA, 'create', {
+      scope: scopeB,
+      input: {
+        title: '越权作品',
+        methodId: inB.method.id,
+        source: { documentId: inB.sourceDoc.id, version: 1 },
+        episodes: [...EPISODES],
+      },
+    }),
+    () => harness.invoke(peerA, 'method', { id: inB.method.id }),
+    () => harness.invoke(peerA, 'read', { id: inB.work.id }),
+    () => harness.invoke(peerA, 'estimate', { step: stepB }),
+    () => harness.invoke(peerA, 'run', { step: stepB, quoteId: quoteB.id, requestId: nextRequestId() }),
+    () => harness.invoke(peerA, 'cancel', { runId: runB.id }),
+    () => harness.invoke(peerA, 'reconcile', { runId: runB.id }),
+    () => harness.invoke(peerA, 'decide', {
+      edit: { scriptId: inB.work.id, expectedRevision: inB.work.revision },
+      runId: runB.id,
+      action: 'reject',
+    }),
+    () => harness.invoke(peerA, 'amend', {
+      step: stepB,
+      draft: { documentId: inB.sourceDoc.id, version: 1 },
+    }),
+    () => harness.invoke(peerA, 'handoff', { id: inB.work.id, episode: 1 }),
+  ]) {
+    await expect(call()).rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
+  }
+  expect(harness.service.reconcile(runB.id).state).toBe('awaiting_checkpoint')
+
+  // 订阅越权：访问其他作用域或跨作用域 scriptId 立即拒绝。
+  const badAbort = new AbortController()
+  await expect(harness.openWatch(peerA, { scope: scopeB }, badAbort.signal))
+    .rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
+  await expect(harness.openWatch(peerA, { scope: scopeA, scriptId: inB.work.id }, badAbort.signal))
+    .rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
+
+  // Peer A 订阅 scopeA：scopeB 的 run/changed/checkpoint 事件绝不泄露到 Peer A。
+  const watchAbort = new AbortController()
+  const streamA = await harness.openWatch(peerA, { scope: scopeA }, watchAbort.signal)
+  const iteratorA = streamA[Symbol.asyncIterator]()
+  const initial = await readNextFrame(iteratorA)
+  expect(initial).toMatchObject({ kind: 'reset', reason: 'initial', scope: scopeA })
+
+  // 在 scopeB 中采纳一集（产生 changed、run、checkpoint），随后在 scopeA 中发布方法。
+  harness.service.decide({ scriptId: inB.work.id, expectedRevision: inB.work.revision }, runB.id, 'adopt')
+  const methodA2 = harness.service.publish(scopeA, { ...METHOD_DEF, name: '新方法A' })
+
+  const nextForA = await readNextFrame(iteratorA)
+  expect(nextForA.kind).toBe('changed')
+  if (nextForA.kind === 'changed') {
+    expect(nextForA.event.scope).toEqual(scopeA)
+    expect(nextForA.event.methodId).toBe(methodA2.id)
+  }
+  expect(JSON.stringify(nextForA)).not.toContain(harness.secretContent)
+
+  // 中途撤权后，后续事件不再投递且流干净关闭。
+  allowA = false
+  harness.service.publish(scopeA, { ...METHOD_DEF, name: '撤权后不可见方法' })
+  await expect(iteratorA.next()).resolves.toEqual({ done: true, value: undefined })
+  watchAbort.abort()
+})
+
+it('断线重订在缓冲窗内无缝回放遗漏事件，超窗和 Host 重启触发 reset 并按修订补读', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const harness = await createHostHarness({
+    stream: { maxBufferedEvents: 4, pageSize: 2, coalesceMs: 5 },
+  })
+  const peer = harness.makePeer()
+  const { work } = harness.createScriptInScope(scope, '重连作品')
+
+  // 1. 首次订阅建立基线，随后断开。
+  const abort1 = new AbortController()
+  const stream1 = await harness.openWatch(peer, { scope, scriptId: work.id }, abort1.signal)
+  const iter1 = stream1[Symbol.asyncIterator]()
+  const baseline = await readNextFrame(iter1)
+  expect(baseline).toMatchObject({
+    kind: 'reset',
+    reason: 'initial',
+    staleScripts: [{ scriptId: work.id, revision: 1 }],
+  })
+  abort1.abort()
+  await expect(iter1.next()).rejects.toMatchObject({ code: 'gateway/cancelled' })
+
+  // 2. 离线期间发生 2 条事件（仍在缓冲窗 4 内）：发起运行并取消（queued, running, cancelled -> 3 条）。
+  const step1 = stepOf(harness.service.read(work.id))
+  const quote1 = harness.service.estimate(step1)
+  const cancelledRun = harness.service.run(step1, quote1.id, nextRequestId())
+  harness.service.cancel(cancelledRun.id)
+
+  // 3. 携上次游标与代际重订：无需 reset，按序回放全部 3 条运行事件，无重复。
+  const abort2 = new AbortController()
+  const stream2 = await harness.openWatch(peer, {
+    scope,
+    scriptId: work.id,
+    sinceSequence: baseline.sequence,
+    epoch: baseline.epoch,
+    replayFloor: baseline.kind === 'reset' ? baseline.replayFloor : 0,
+    knownRevisions: [{ scriptId: work.id, revision: 1 }],
+  }, abort2.signal)
+  const iter2 = stream2[Symbol.asyncIterator]()
+  const replayed: PlaybookWatchFrame[] = [
+    await readNextFrame(iter2),
+    await readNextFrame(iter2),
+    await readNextFrame(iter2),
+  ]
+  expect(replayed.map(frame => (frame.kind === 'run' ? frame.event.state : frame.kind)))
+    .toEqual(['queued', 'running', 'cancelled'])
+  expect(replayed.map(frame => frame.sequence)).toEqual([
+    baseline.sequence + 1,
+    baseline.sequence + 2,
+    baseline.sequence + 3,
+  ])
+  const lastReplayed = replayed.at(-1)!
+  abort2.abort()
+  await expect(iter2.next()).rejects.toMatchObject({ code: 'gateway/cancelled' })
+
+  // 4. 再次离线期间发生大量事件导致缓冲淘汰（采纳第 1 集产生 > 4 条事件，revision 1 -> 2）。
+  const afterAdopt1 = await harness.adoptEpisodeViaHost(work.id)
+  expect(afterAdopt1.revision).toBe(2)
+
+  // 5. 携过期游标重订：Host 发出 cursor_expired reset，携带最新 revision=2，不推正文。
+  const abort3 = new AbortController()
+  const stream3 = await harness.openWatch(peer, {
+    scope,
+    scriptId: work.id,
+    sinceSequence: lastReplayed.sequence,
+    epoch: lastReplayed.epoch,
+    knownRevisions: [{ scriptId: work.id, revision: 1 }],
+  }, abort3.signal)
+  const iter3 = stream3[Symbol.asyncIterator]()
+  const expiredReset = await readNextFrame(iter3)
+  expect(expiredReset).toMatchObject({
+    kind: 'reset',
+    reason: 'cursor_expired',
+    staleScripts: [{ scriptId: work.id, revision: 2 }],
+  })
+  expect(JSON.stringify(expiredReset)).not.toContain(harness.secretContent)
+  abort3.abort()
+  await expect(iter3.next()).rejects.toMatchObject({ code: 'gateway/cancelled' })
+
+  // 6. 模拟 Host 重启（卸载旧控制器并挂载新控制器，epoch 变化），同时采纳第 2 集（revision -> 3）。
+  await harness.controllerPlugin.dispose()
+  await harness.mountController({ maxBufferedEvents: 4, pageSize: 2, coalesceMs: 5 })
+  const afterAdopt2 = await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 2 })
+  expect(afterAdopt2.revision).toBe(3)
+
+  const abort4 = new AbortController()
+  const stream4 = await harness.openWatch(peer, {
+    scope,
+    scriptId: work.id,
+    sinceSequence: expiredReset.sequence,
+    epoch: expiredReset.epoch,
+    knownRevisions: [{ scriptId: work.id, revision: 2 }],
+  }, abort4.signal)
+  const iter4 = stream4[Symbol.asyncIterator]()
+  const restartedReset = await readNextFrame(iter4)
+  expect(restartedReset).toMatchObject({
+    kind: 'reset',
+    reason: 'epoch_changed',
+    staleScripts: [{ scriptId: work.id, revision: 3 }],
+  })
+  expect(restartedReset.epoch).not.toBe(expiredReset.epoch)
+  abort4.abort()
+})
+
+it('遗漏事件后按修订补读收敛到最新视图，且乱序旧响应不会覆盖新选择或新修订', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const suppress = { current: false }
+  const harness = await createHostHarness({
+    suppressEvents: suppress,
+    stream: { maxBufferedEvents: 16, coalesceMs: 5 },
+  })
+  const peer = harness.makePeer()
+  const { work } = harness.createScriptInScope(scope, '补读作品')
+
+  const seenViews: ScriptView[] = []
+  const seenFrames: PlaybookWatchFrame[] = []
+  const sync = new PlaybookScriptSync({
+    scope,
+    scriptId: work.id,
+    transport: {
+      read: (id, focus) => harness.invoke<ScriptView>(peer, 'read', { id, ...(focus ? { focus } : {}) }),
+      watch: (request, signal) => harness.openWatch(peer, request, signal),
+    },
+    onView: view => { seenViews.push(view) },
+    onFrame: frame => { seenFrames.push(frame) },
+  })
+  onTestFinished(() => { sync.dispose() })
+
+  const initial = await sync.start()
+  expect(initial.revision).toBe(1)
+  await vi.waitFor(() => { expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'initial')).toBe(true) })
+
+  // 模拟静默遗漏事件：Host 上推进到 revision 2 和 revision 3，期间事件未送达控制器。
+  suppress.current = true
+  await harness.adoptEpisodeViaHost(work.id)
+  await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 2 })
+  suppress.current = false
+
+  // 客户端重连时仍持有 revision=1 和旧游标 -> Host 检出 revision_mismatch，触发按修订补读到 revision 3。
+  await sync.reconnect()
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(3) })
+  expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'revision_mismatch')).toBe(true)
+  expect(seenViews.at(-1)?.progress).toEqual({ completed: 2, total: 2 })
+
+  // 验证乱序旧响应不会覆盖新选择与新修订。
+  const slowEpisode1 = Promise.withResolvers<ScriptView>()
+  const fastEpisode2 = Promise.withResolvers<ScriptView>()
+  const guardedViews: ScriptView[] = []
+  let readCall = 0
+  const guarded = new PlaybookScriptSync({
+    scope,
+    scriptId: work.id,
+    focus: { stageId, stepId, episode: 1 },
+    transport: {
+      read: (_id, focus) => {
+        readCall++
+        if (readCall === 1) return Promise.resolve(harness.service.read(work.id, focus))
+        if (focus?.episode === 1) return slowEpisode1.promise
+        return fastEpisode2.promise
+      },
+      watch: (request, signal) => harness.openWatch(peer, request, signal),
+    },
+    onView: view => { guardedViews.push(view) },
+  })
+  onTestFinished(() => { guarded.dispose() })
+
+  await guarded.start()
+  expect(guarded.view?.focus.episode).toBe(1)
+
+  const staleSelect = guarded.select({ focus: { stageId, stepId, episode: 1 } })
+  const freshSelect = guarded.select({ focus: { stageId, stepId, episode: 2 } })
+  const ep2View = harness.service.read(work.id, { stageId, stepId, episode: 2 })
+  const ep1StaleView = { ...harness.service.read(work.id, { stageId, stepId, episode: 1 }), revision: 1 }
+  fastEpisode2.resolve(ep2View)
+  await freshSelect
+  slowEpisode1.resolve(ep1StaleView)
+  await staleSelect
+
+  expect(guarded.view?.focus.episode).toBe(2)
+  expect(guarded.view?.revision).toBe(3)
+  expect(guardedViews.at(-1)?.focus.episode).toBe(2)
+})
+
+it('在线修订跳跃按修订补读，控制器卸载时关闭活动订阅并在重连后自动恢复', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const suppress = { current: false }
+  const harness = await createHostHarness({
+    suppressEvents: suppress,
+    stream: { maxBufferedEvents: 16, coalesceMs: 5 },
+  })
+  const peer = harness.makePeer()
+  const { work } = harness.createScriptInScope(scope, '自动重连作品')
+
+  const sync = new PlaybookScriptSync({
+    scope,
+    scriptId: work.id,
+    reconnectDelayMs: 25,
+    transport: {
+      read: (id, focus) => harness.invoke<ScriptView>(peer, 'read', { id, ...(focus ? { focus } : {}) }),
+      watch: (request, signal) => harness.openWatch(peer, request, signal),
+    },
+    onView: () => {},
+  })
+  onTestFinished(() => { sync.dispose() })
+
+  await sync.start()
+  expect(sync.view?.revision).toBe(1)
+
+  // 跳过 revision 2 的通知，仅发出 revision 3 的提交事件，验证在线跳跃触发按修订补读。
+  suppress.current = true
+  await harness.adoptEpisodeViaHost(work.id)
+  suppress.current = false
+  await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 2 })
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(3) })
+
+  // 卸载控制器会干净结束所有活动订阅流；新控制器就绪后 auto-reconnect 接管并同步新修订。
+  const probeAbort = new AbortController()
+  const probeStream = await harness.openWatch(peer, { scope, scriptId: work.id }, probeAbort.signal)
+  const probeIter = probeStream[Symbol.asyncIterator]()
+  await readNextFrame(probeIter)
+  const pendingDone = probeIter.next()
+
+  await harness.controllerPlugin.dispose()
+  await expect(pendingDone).resolves.toEqual({ done: true, value: undefined })
+
+  const delivered = harness.service.handoff(work.id, 1)
+  harness.documents.save(delivered.documentId, '重启期间手改', { expectedVersion: delivered.version, author: 'person' })
+  harness.service.amend(
+    { scriptId: work.id, expectedRevision: 3, stageId, stepId, episode: 1 },
+    { documentId: delivered.documentId, version: delivered.version + 1 },
+  )
+  await harness.mountController({ maxBufferedEvents: 16, coalesceMs: 5 })
+
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(4) })
+  probeAbort.abort()
+})
