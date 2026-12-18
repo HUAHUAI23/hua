@@ -3,7 +3,7 @@ import { type InsertPlanResult, type PlanGraph, type PlanItem, type PlanNode, ty
 import type { Documents } from '@hua/documents'
 import type { GenerationService } from '@hua/generation'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
-import { AssetError, type StoryAssets } from '@hua/story-assets'
+import type { StoryAssets } from '@hua/story-assets'
 import type { StyleProfiles } from '@hua/style-profiles'
 import { ChainError } from './errors.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
@@ -42,15 +42,8 @@ export function writeCandidate(
   if (selection.kind === 'asset') {
     const item = candidate.chain === 'assets_extract' && candidate.items.find(entry => entry.itemId === selection.itemId)
     if (!item) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-    try {
-      const asset = targets.storyAssets.upsert(scope, item.input, origin)
-      return { kind: 'asset', runId, itemId: item.itemId, assetId: asset.id, refKey: asset.refKey }
-    } catch (cause) {
-      if (cause instanceof AssetError && cause.code === 'HUA_ASSET_CONFLICT') {
-        throw new ChainError('HUA_CHAIN_WRITE_CONFLICT', { cause })
-      }
-      throw cause
-    }
+    const asset = targets.storyAssets.upsert(scope, item.input, origin)
+    return { kind: 'asset', runId, itemId: item.itemId, assetId: asset.id, refKey: asset.refKey }
   }
   if ((request.chain === 'screenplay' || request.chain === 'storyboard') && candidate.chain === request.chain) {
     const { target } = request.intent

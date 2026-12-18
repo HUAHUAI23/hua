@@ -54,8 +54,7 @@ export function applyStoredCandidate(
   try {
     receipt = writeCandidate(host.targets, runId, run.request, candidate, selection, origin)
   } catch (cause) {
-    if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_WRITE_CONFLICT'
-      && cause.cause instanceof AssetError && cause.cause.code === 'HUA_ASSET_CONFLICT') {
+    if (cause instanceof AssetError && cause.code === 'HUA_ASSET_CONFLICT') {
       store.releaseApplication(reservation.id)
     }
     throw cause

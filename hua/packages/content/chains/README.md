@@ -84,3 +84,11 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 `screenplayChain`（位于 `src/writing/screenplay/`，内置协议见 `screenplayProtocols`）从创作意图与可选原文、上一稿、承接稿生成纯 Markdown 剧本候选，可经 `ChainRegistry` 与 `@hua/prompt-packs` 的 `writing.screenplay` 模块完成三层提示词组装。
 
 输出经 `parseScreenplayOutput` 确定性校验并接入 `runChainOutput` 有限修复循环：仅剥离首尾不可见字符与单个外层 Markdown 代码围栏，拒绝空文本、未闭合或非协议围栏、JSON/XML 结构化包装、超过 `MAX_SCREENPLAY_CHARS`（50 万字符）的超长正文以及正文中的 `@ref` 标记。命中 `@ref` 时，持久化诊断仅保留受控文案，具体标记仅写入单轮修复提示。候选按与冻结输入和应用复核一致的顺序（原文、上一稿、承接稿）携带不含区间的 `basisRefs`，确认应用后经 DOC 新建或追加 `script` 版本；上游或目标文档版本变化时拒绝写入并保留原候选。
+
+## 内置链模块
+
+### `assets_extract`
+
+`assetsExtractChain` 导出可直接装配到 `ChainRegistry` 的资产抽取模块，内置双语系统协议与输出协议（`assetsExtractProtocols`），结合 `@hua/prompt-packs` 的 `assets.extract` 模块完成三层提示词组装。执行器从冻结的 `ChainContext` 读取剧本正文与当前域 AST 清单摘要（`assetInventory`），通过 `runChainOutput` 校验 JSON 结构、身份唯一性、类别与名称冲突、状态继承无环性与原文依据，过滤未变化的已有资产，仅输出新增（`createOnly: true`）或变更（带真实 `AssetId` 与已有父变体 `VariantId`）的 `AssetCandidate` 列表及 `ASSET_UNRESOLVED` 诊断，不提前推测新资产的引用键，也不在执行阶段写入 AST。
+
+确认阶段只允许按 `{ kind: 'asset', itemId }` 逐项应用：仅确认项经 `storyAssets.upsert` 写入并返回 AST 实际分配的 `refKey`，未确认项保持未写入，同项重放直接返回原回执且不重复创建。若新增项在确认前与域内已有同类同名资产冲突，`storyAssets.upsert` 抛出 `HUA_ASSET_CONFLICT` 且 `applyStoredCandidate` 释放本次占位，消除冲突后可重试同项。
