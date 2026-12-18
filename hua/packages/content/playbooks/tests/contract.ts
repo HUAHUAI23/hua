@@ -114,12 +114,19 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
 
   it('发布产生新快照，作品固定引用原方法，分页不丢失同一时间的记录', () => {
     const { service, input, method, work } = setup()
-    const next = service.publish(scope, { ...definition, name: '修订方法' })
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(method.updatedAt)
+    let next
+    try {
+      next = service.publish(scope, { ...definition, name: '修订方法' })
+    } finally {
+      clock.mockRestore()
+    }
+    expect(next.updatedAt).toBe(method.updatedAt)
     expect(next.id).not.toBe(method.id)
     expect(service.read(work.id).method).toEqual(method)
     const first = service.methods(scope, { limit: 1 })
     const second = service.methods(scope, first.next)
-    expect(new Set([...first.items, ...second.items].map(m => m.id))).toEqual(new Set([method.id, next.id]))
+    expect([...first.items, ...second.items].map(m => m.id)).toEqual([method.id, next.id].sort().reverse())
     expect(second.next).toBeUndefined()
     const publishEmpty = () => service.publish(scope, { ...definition, stages: [] })
     expect(publishEmpty).toThrow(HarnessError)

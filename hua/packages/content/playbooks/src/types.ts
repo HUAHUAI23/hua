@@ -126,7 +126,7 @@ export interface ScriptSummary {
   readonly updatedAt: number
 }
 
-/** 按更新时间、ID 降序继续查询，不重复上一页末项。 */
+/** 按更新时间降序，同毫秒按 ID 码元降序，不重复上一页末项。 */
 export interface Page {
   readonly limit?: number
   readonly before?: Pick<MethodSummary | ScriptSummary, 'updatedAt' | 'id'>

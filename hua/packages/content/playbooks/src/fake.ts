@@ -24,12 +24,18 @@ function sameScope(a: DocumentScope, b: DocumentScope): boolean {
   return a.kind === b.kind && a.id === b.id
 }
 
+type PageKey = NonNullable<Page['before']>
+
+function compareRows(a: PageKey, b: PageKey): number {
+  if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
+  if (a.id === b.id) return 0
+  return a.id < b.id ? 1 : -1
+}
+
 function pageOf<T extends MethodSummary | ScriptSummary>(rows: T[], page?: Page): PageOf<T> {
   const { before, limit = 20 } = page ?? {}
   if (!Number.isSafeInteger(limit) || limit < 1) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
-  const sorted = rows.filter(row => !before || row.updatedAt < before.updatedAt
-    || (row.updatedAt === before.updatedAt && row.id < before.id))
-    .sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id))
+  const sorted = rows.filter(row => !before || compareRows(row, before) > 0).sort(compareRows)
   const items = sorted.slice(0, limit)
   const last = items.at(-1)
   return structuredClone(last && sorted.length > items.length
