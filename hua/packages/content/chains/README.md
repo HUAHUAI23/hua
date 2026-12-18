@@ -53,3 +53,7 @@ Host 用 `ctx.on('hua/chains/progress', listener)` 订阅 `ChainProgressEvent`�
 Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区间各计一次初始请求和至多 `maxRepairs` 次修复，其他链计一项。每次按 `maxInputTokens` 与 `maxTokens` 预留，输入取普通、缓存读写三者的最高价。Host 按模型路由提供每百万 token 单价，缺价报 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`。
 
 审批前用 `prepareChainQuote` 装配各项实际请求。Host 的 `inputTokens` 须覆盖协议、消息、附件和修复历史。审批展示 `estimate`、所选模型和待发送媒体区间，完整快照仅留在 Host。批准后保存 `digest`、币种和金额，`checkChainApproval` 复核当前授权与单价。摘要包括发起人、目标、会话、模型、实际材料和预算。报价时还没有 job，登记后只补运行 ID。
+
+新请求以 `quote.input` 登记，`ChainJobBinding.model` 提供报价、Session、审批策略、用量记录和可选预览。传入的 `ctx` 来自已注入 `llm` 与 `sessions` 的 Host provider。登记前、写入 Session 前和确认落盘后均复核审批。已有运行仍按原键查询，不重发。Host 用 `recordUsage` 将单次实际调用交给 `@hua/usage`，同次调用的多条用量快照只取最后一条，推理 token 单列且不重复计费。缺少用量时累计 `unknownCalls` 并停止。
+
+执行器对每项调用 `execution.model.streamChainText(unit)`，序号从零开始。返回正常结束的原文，执行器校验后才可提交候选。可修复时传入第二个参数作为诊断，调用会追加上一轮原文并重新核对输入上限。预览只携带运行 ID、工作项序号、尝试次数、可见增量和本次累计文本。模型 job 用实际累计用量提交进度与终态，执行器返回的估算不会覆盖账目。
