@@ -62,6 +62,14 @@ Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区�
 
 派发时先将本次尝试计入 `unknownCalls`，收到用量后更新为已知费用。取消保留最后提交的计数并丢弃迟到的预览。每项必须取得完整输出后，模型 job 才能提交成功候选。已结束的 job 不能再发起修复。
 
+## 输出解析、有限修复与失败分类
+
+执行器使用 `jsonOutputParser` 做确定性输出校验：先剥离单个外层 JSON 代码块围栏与首尾不可见字符，再按 Zod 结构校验；必要时按 JSON Schema 将非空可选字段上的 `null` 还原为缺省，必填字段、可空字段和无法唯一归属的联合分支原样保留。可选语义校验器可将问题区分为可纠正语义（`semantic`）或不可修复错误（`unrepairable`）。
+
+`runChainOutput` 编排单工作项的生成、解析与有限修复循环，默认遵循报价冻结的 `model.limits.maxRepairs`（允许向下覆写，禁止超过报价上限）。仅 `format` 和 `semantic` 错误会经 `buildChainRepairPrompt` 构造定位明确的聚焦修复提示，并通过 `streamChainText(unit, repairRequest)` 追加原输出与修复指令写入 Session 后再派发，其余冻结输入不变。每次尝试均记录原输出、诊断和发起的修复请求。
+
+`unrepairable` 错误、修复次数耗尽、超出预算或审批失效、流截断、模型不可用和取消均不继续修复。`classifyChainFailure` 与 `classifyLlmFailure` 将链错误、LLM 失败码和中止信号归类到终态状态、失败类别和可持久化诊断；缺少用量确认的已派发调用始终保持 `HUA_CHAIN_OUTCOME_UNKNOWN`。失败时用 `toChainFailureCompletion` 返回终态，保留定位诊断、尝试次数和实际累计用量。
+
 ## 界面 Remote
 
 Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅本机所有者可访问。每次调用的第一个参数是当前 `sessionId`，Host 用画布服务双向核对绑定并确定项目或独立画布。编译请求和计划应用另核对目标画布。服务提供方用传入的 UI 会话复核报价、审批并记录模型输入，继续负责域内资源授权。
