@@ -1,14 +1,13 @@
 /** style 链执行器与模块注册定义，复用共享输出修复循环与冻结风格上下文。 */
 import { parseStyleProfileInput } from '@hua/style-profiles'
 import { ChainError, type ChainDiagnostic } from '../../errors.ts'
-import type { ChainOutputParser } from '../../json-output.ts'
 import type { ChainExecution, ChainModule } from '../../registry.ts'
 import { runChainOutput, toChainFailureCompletion } from '../../repair.ts'
 import type { ChainRequest } from '../../requests.ts'
 import type { ChainCompletion } from '../../results.ts'
-import { applyStyleBindPatch } from './patch.ts'
+import { applyStyleBindPatch, type AppliedStylePatch } from './patch.ts'
 import { styleProtocols } from './prompt.ts'
-import { parseStyleBindPatch, parseStyleBindResult, type StyleBindPatch } from './schema.ts'
+import { parseStyleBindPatch, parseStyleBindResult } from './schema.ts'
 
 const MAX_SOURCE_TEXT_CHARS = 20_000
 
@@ -27,31 +26,18 @@ export async function executeStyleChain(input: ChainRequest, execution: ChainExe
   if (expected ? !current || current.id !== expected.id || current.rev !== expected.rev : current !== undefined) {
     throw new ChainError('HUA_CHAIN_STALE_INPUT')
   }
-  const parse: ChainOutputParser<StyleBindPatch> = current ? parseStyleBindPatch : parseStyleBindResult
-  const output = await runChainOutput({
-    unit: 0,
-    model,
-    signal: execution.signal,
-    locale: input.locale,
-    parse,
-  })
-  if (!output.ok) return toChainFailureCompletion(output, model.usage)
-  const applied = applyStyleBindPatch(current, output.value)
-  if (!applied) {
-    return {
-      status: 'failed',
-      errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
-      usage: model.usage,
-      diagnostics: [
-        ...output.diagnostics,
-        {
-          code: 'STYLE_PROFILE_INCOMPLETE',
-          message: input.locale === 'zh-Hans'
-            ? '风格输出缺少必填字段，无法构成完整的风格档案。'
-            : 'Style output is missing required fields to form a complete style profile.',
-        },
-      ],
-    }
+  let applied: AppliedStylePatch
+  let outputDiagnostics: readonly ChainDiagnostic[]
+  if (current) {
+    const output = await runChainOutput({ unit: 0, model, signal: execution.signal, locale: input.locale, parse: parseStyleBindPatch })
+    if (!output.ok) return toChainFailureCompletion(output, model.usage)
+    applied = applyStyleBindPatch(current, output.value)
+    outputDiagnostics = output.diagnostics
+  } else {
+    const output = await runChainOutput({ unit: 0, model, signal: execution.signal, locale: input.locale, parse: parseStyleBindResult })
+    if (!output.ok) return toChainFailureCompletion(output, model.usage)
+    applied = applyStyleBindPatch(undefined, output.value)
+    outputDiagnostics = output.diagnostics
   }
   const description = input.intent.description?.trim()
   const sourceText = description ? description.slice(0, MAX_SOURCE_TEXT_CHARS) : current?.sourceText
@@ -59,7 +45,7 @@ export async function executeStyleChain(input: ChainRequest, execution: ChainExe
     ...applied.profile,
     ...(sourceText !== undefined && { sourceText }),
   })
-  const diagnostics: ChainDiagnostic[] = [...output.diagnostics]
+  const diagnostics: ChainDiagnostic[] = [...outputDiagnostics]
   if (current && applied.changed.length === 0) {
     diagnostics.push({
       code: 'STYLE_NO_CHANGES',
