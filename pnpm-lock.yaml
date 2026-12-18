@@ -3237,6 +3237,34 @@ importers:
         specifier: workspace:~
         version: link:../../../../vendor/cordis
 
+  hua/packages/content/playbooks:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:~
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../chains
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../documents
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+
   hua/packages/content/prompt-packs:
     dependencies:
       '@deepseek-ai/dsh-error':

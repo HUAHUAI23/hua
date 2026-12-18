@@ -1,0 +1,116 @@
+/** 内存服务用稳定 ID 展开全剧和逐集位置，顺序门槛与实际送给 CHN 的材料分开。 */
+import { PlaybookError } from './errors.ts'
+import type { Checkpoint, EpisodeSpec, MethodDefinition, Position, StageId, StepDefinition, StepId } from './types.ts'
+
+/** 单个位置独立绑定稿件和采纳历史。 */
+export interface Slot {
+  readonly position: Position
+  readonly definition: StepDefinition
+  readonly required: readonly Slot[]
+  readonly inputs: readonly Slot[]
+  readonly history: Checkpoint[]
+}
+
+function invalid(): never {
+  throw new PlaybookError('HUA_PLY_INVALID_METHOD')
+}
+
+function inRange(n: number, min: number, max: number): boolean {
+  return Number.isInteger(n) && n >= min && n <= max
+}
+
+/**
+ * @param method - 发布前检查步骤次序、输入来源与交付位置。
+ */
+export function validateMethod(method: MethodDefinition): void {
+  const stages = new Map<StageId, boolean>()
+  const steps = new Map<StepId, { stageId: StageId; scope: StepDefinition['scope'] }>()
+  if (!method.name.trim() || !Number.isSafeInteger(method.formatVersion) || method.formatVersion < 1) invalid()
+  for (const { id, title, episodic, steps: sequence } of method.stages) {
+    if (!id.trim() || !title.trim() || stages.has(id) || !sequence.length) invalid()
+    const first = sequence.find(step => step.scope === 'episode')
+    if (episodic) {
+      if (!inRange(episodic.batchSize, 1, 20) || !inRange(episodic.continuity, 0, 5)
+        || first?.id !== episodic.resumeStep || (episodic.follows !== undefined && !stages.get(episodic.follows))) invalid()
+    } else if (first) invalid()
+    let perEpisode = false
+    for (const step of sequence) {
+      if (!step.id.trim() || !step.title.trim() || !step.instruction.trim() || steps.has(step.id)) invalid()
+      if (step.scope === 'episode') perEpisode = true
+      else if (perEpisode) invalid()
+      for (const ref of step.context) {
+        if (ref.kind === 'step') {
+          const other = steps.get(ref.stepId)
+          if (other?.stageId !== ref.stageId || (other.scope === 'episode' && !perEpisode)) invalid()
+        }
+        if (ref.kind === 'follows_delivery' && (!perEpisode || ref.stageId !== episodic?.follows)) invalid()
+        if (ref.kind === 'continuity' && (!perEpisode || ref.count !== episodic?.continuity)) invalid()
+      }
+      steps.set(step.id, { stageId: id, scope: step.scope })
+    }
+    stages.set(id, !!episodic)
+  }
+  if (steps.get(method.delivery.stepId)?.stageId !== method.delivery.stageId) invalid()
+}
+
+/**
+ * @param slots - 本作品全部位置。
+ * @param position - 调用方选中的坐标。
+ * @returns 同时匹配三个坐标的位置。
+ */
+export function locate(slots: readonly Slot[], position: Position): Slot {
+  const match = slots.find(({ position: p }) =>
+    p.stageId === position.stageId && p.stepId === position.stepId && p.episode === position.episode)
+  if (!match) throw new PlaybookError('HUA_PLY_INVALID_POSITION', { positions: [position] })
+  return match
+}
+
+/**
+ * @param method - 已发布的方法。
+ * @param episodes - 从 1 连续编号的分集目录。
+ * @returns 按阶段、集、步骤顺序排列的可寻址位置。
+ */
+export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[]): Slot[] {
+  const slots: Slot[] = []
+  let previous: Slot[] = []
+  for (const { id: stageId, steps, episodic } of method.stages) {
+    const stage: Slot[] = []
+    const follows = slots.filter(slot => slot.position.stageId === episodic?.follows)
+    function add(definition: StepDefinition, episode: number | null, prior: Slot | undefined): Slot {
+      const inputs = new Set<Slot>()
+      const followed = episode === null ? undefined : follows.findLast(s => s.position.episode === episode)
+      for (const ref of definition.context) {
+        if (ref.kind === 'step') {
+          const source = slots.find(s => s.position.stepId === ref.stepId
+            && (s.position.episode === null || s.position.episode === episode))
+          inputs.add(source ?? invalid())
+        } else if (ref.kind === 'follows_delivery') {
+          inputs.add(followed ?? invalid())
+        } else if (ref.kind === 'continuity' && episode !== null) {
+          for (let n = Math.max(1, episode - ref.count); n < episode; n++) {
+            inputs.add(stage.findLast(s => s.position.episode === n) ?? invalid())
+          }
+        }
+      }
+      const required = new Set(inputs)
+      if (prior) required.add(prior)
+      else if (!episodic?.follows) for (const slot of previous) required.add(slot)
+      if (followed) required.add(followed)
+      const slot: Slot = {
+        position: { stageId, stepId: definition.id, episode }, definition,
+        required: [...required], inputs: [...inputs], history: [],
+      }
+      stage.push(slot)
+      slots.push(slot)
+      return slot
+    }
+    let prepared: Slot | undefined
+    for (const step of steps) if (step.scope === 'series') prepared = add(step, null, prepared)
+    for (const { episode } of episodes) {
+      let prior = prepared
+      for (const step of steps) if (step.scope === 'episode') prior = add(step, episode, prior)
+    }
+    previous = stage
+  }
+  return slots
+}

@@ -1,0 +1,395 @@
+/** PLY fake 和持久 provider 共用的单步工作台契约。 */
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import {
+  chainDefinitions, ChainError, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest,
+} from '@hua/chains'
+import { createFakeDocuments, DocumentError, type DocumentScope } from '@hua/documents'
+import { newCanvasId, uuidv7, type ProjectId } from '@hua/ids'
+import {
+  PlaybookError, type FakePlaybooksOptions, type MethodDefinition, type PlaybookChanged, type PlaybookCheckpointEvent,
+  type PlaybookRunEvent, type Playbooks, type RequestId, type ScriptView, type StageId, type Step, type StepId,
+} from '@hua/playbooks'
+import { expect, it, vi } from 'vitest'
+
+const scope = { kind: 'canvas', id: newCanvasId() } as const
+const other = { kind: 'project', id: brandString<ProjectId>(scope.id) } as const
+const stageId = brandString<StageId>('drafts')
+const stepId = brandString<StepId>('write')
+const definition: MethodDefinition = {
+  name: '逐集写作', formatVersion: 1, language: 'zh-Hans', delivery: { stageId, stepId },
+  stages: [{
+    id: stageId, title: '初稿', episodic: { batchSize: 2, resumeStep: stepId, continuity: 1 },
+    steps: [{
+      id: stepId, title: '剧本', instruction: '按原文写一集', scope: 'episode',
+      context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }],
+    }],
+  }],
+}
+const episodes = [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }]
+const person = { author: 'person' } as const
+const cost = { currency: 'CNY', amount: 2, metrics: { calls: 1 } }
+const requestId = () => brandString<RequestId>(uuidv7())
+const error = (code: PlaybookError['code']): unknown => expect.objectContaining({ name: 'PlaybookError', code })
+const edit = (view: ScriptView): Step => ({ scriptId: view.id, expectedRevision: view.revision, ...view.focus })
+
+function unused(): never {
+  throw new Error('剧本链不得调用其他写入目标')
+}
+
+/**
+ * @param create - 用指定的 DOC、CHN 入口、权限和事件监听器创建空工作台。
+ */
+export function playbooksContract(create: (options: FakePlaybooksOptions) => Playbooks): void {
+  function setup() {
+    const policy = { allowed: true, approved: true, priced: true, chainApproved: true }
+    const canAccess = (s: DocumentScope) => policy.allowed || s.kind !== scope.kind
+    const onCommit = vi.fn<() => void>()
+    const documents = createFakeDocuments({ emit: onCommit })
+    const execute = vi.fn(async (request: ChainRequest): Promise<ChainCompletion> => {
+      if (request.chain !== 'screenplay') return unused()
+      const { source, continuity = [] } = request.intent
+      const basisRefs = [...(source ? [source] : []), ...continuity]
+      return { status: 'succeeded', usage: cost, diagnostics: [], candidate: { chain: 'screenplay', content: '海上日出。', basisRefs } }
+    })
+    const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
+      key, execute, protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
+    })))
+    const { chains, playbooks: privileged } = createFakeChains({
+      registry, canAccess, quote: () => policy.priced ? cost : undefined, approved: () => policy.chainApproved,
+      targets: { documents, storyAssets: { upsert: unused }, styleProfiles: { save: unused }, insertPlan: unused },
+    })
+    const onChanged = vi.fn<(event: PlaybookChanged) => void>()
+    const onCheckpoint = vi.fn<(event: PlaybookCheckpointEvent) => void>()
+    const onRun = vi.fn<(event: PlaybookRunEvent) => void>()
+    const find = vi.spyOn(chains, 'findByKey')
+    const run = vi.fn(privileged.run.bind(privileged))
+    const apply = vi.fn(privileged.apply.bind(privileged))
+    const service = create({
+      documents, chains, playbookChains: { run, apply }, canAccess, approved: () => policy.approved, origin: () => person,
+      onChanged, onRun, onCheckpoint,
+    })
+    const method = service.publish(scope, definition)
+    const sourceDoc = documents.create(scope, { kind: 'text', title: '原文', content: '海上。', ...person })
+    const source = { documentId: sourceDoc.id, version: 1 }
+    const input = { methodId: method.id, title: '潮汐', source, episodes }
+    const work = service.create(scope, input)
+    const step = edit(work)
+
+    function start(position = step) {
+      return service.run(position, service.estimate(position).id, requestId())
+    }
+    function loseDispatchResponse() {
+      run.mockImplementationOnce((...args) => {
+        privileged.run(...args)
+        throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      })
+      return start()
+    }
+    async function ready(position = step) {
+      const started = start(position)
+      await vi.waitFor(() => { expect(service.reconcile(started.id).state).toBe('awaiting_checkpoint') })
+      return started
+    }
+    return {
+      service, method, input, work, step, documents, source, chains, policy, start, ready, execute, run, apply, find,
+      onChanged, onRun, onCheckpoint, onCommit, loseDispatchResponse,
+    }
+  }
+
+  it('隔离同 ID 的项目与画布，撤销权限后已有作品和运行不可见', () => {
+    const { service, documents, method, input, work, policy, start, step } = setup()
+    const alt = service.publish(other, definition)
+    expect(service.methods(other).items.map(m => m.id)).toEqual([alt.id])
+    expect(service.list(other).items).toEqual([])
+    expect(() => service.create(other, input)).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => service.create(other, { ...input, methodId: alt.id })).toThrow(error('HUA_PLY_NOT_FOUND'))
+    const foreign = documents.create(other, { title: '其他稿', content: '', kind: 'text', ...person })
+    expect(() => service.create(scope, { ...input, source: { documentId: foreign.id, version: 1 } }))
+      .toThrow(error('HUA_PLY_NOT_FOUND'))
+    const id = start().id
+    const another = service.create(scope, input)
+    expect(() => service.decide(edit(another), id, 'reject')).toThrow(error('HUA_PLY_NOT_FOUND'))
+    policy.allowed = false
+    for (const call of [
+      () => service.methods(scope), () => service.method(method.id), () => service.read(work.id),
+      () => service.list(scope), () => service.cancel(id), () => service.reconcile(id),
+      () => service.decide(step, id, 'adopt'), () => service.handoff(work.id, 1),
+    ]) expect(call).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(service.method(alt.id)).toEqual(alt)
+  })
+
+  it('发布产生新快照，作品固定引用原方法，分页不丢失同一时间的记录', () => {
+    const { service, input, method, work } = setup()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(method.updatedAt)
+    let next
+    try {
+      next = service.publish(scope, { ...definition, name: '修订方法' })
+    } finally {
+      clock.mockRestore()
+    }
+    expect(next.updatedAt).toBe(method.updatedAt)
+    expect(next.id).not.toBe(method.id)
+    expect(service.read(work.id).method).toEqual(method)
+    const first = service.methods(scope, { limit: 1 })
+    const second = service.methods(scope, first.next)
+    expect([...first.items, ...second.items].map(m => m.id)).toEqual([method.id, next.id].sort().reverse())
+    expect(second.next).toBeUndefined()
+    const publishEmpty = () => service.publish(scope, { ...definition, stages: [] })
+    expect(publishEmpty).toThrow(HarnessError)
+    expect(publishEmpty).toThrow(error('HUA_PLY_INVALID_METHOD'))
+    expect(() => service.create(scope, { ...input, episodes: [] })).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    expect(() => service.read(work.id, { ...work.focus, episode: null })).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    expect(() => service.estimate({ ...edit(work), episode: 2 })).toThrow(error('HUA_PLY_MISSING_INPUT'))
+  })
+
+  it('缺价、未批、链侧拒批和原文变版都不启动执行器', () => {
+    const { service, step, policy, documents, source, execute, run } = setup()
+    policy.priced = false
+    expect(() => service.estimate(step)).toThrow(expect.objectContaining({
+      code: 'HUA_PLY_APPROVAL_REQUIRED', details: { causeCode: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' },
+    }))
+    policy.priced = true
+    const quote = service.estimate(step)
+    expect(service.estimate(step)).toEqual(quote)
+    expect(quote).toMatchObject({ ceiling: cost, materials: [{ ...source, position: null }] })
+    policy.approved = false
+    expect(() => service.run(step, quote.id, requestId())).toThrow(error('HUA_PLY_APPROVAL_REQUIRED'))
+    expect(run).not.toHaveBeenCalled()
+    policy.approved = true
+    policy.chainApproved = false
+    expect(() => service.run(step, quote.id, requestId())).toThrow(error('HUA_PLY_APPROVAL_REQUIRED'))
+    policy.chainApproved = true
+    documents.save(source.documentId, '新版原文', { ...person, expectedVersion: 1 })
+    expect(() => service.run(step, quote.id, requestId())).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('同请求并发重入只派发一次，异参冲突，已有活动运行阻止新请求', () => {
+    const { service, step, execute, run } = setup()
+    const id = requestId()
+    const quote = service.estimate(step)
+    const submit = () => service.run(step, quote.id, id)
+    const reenter = vi.fn(submit)
+    const dispatch = run.getMockImplementation()
+    if (!dispatch) throw new Error('未绑定 CHN')
+    run.mockImplementationOnce((...args) => {
+      reenter()
+      return dispatch(...args)
+    })
+    const started = submit()
+    expect(reenter).toHaveReturnedWith(expect.objectContaining({ id: started.id }))
+    expect(submit().id).toBe(started.id)
+    expect(() => service.run({ ...step, episode: 2 }, quote.id, id)).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
+    expect(() => service.run(step, quote.id, requestId())).toThrow(error('HUA_PLY_BUSY'))
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(service.cancel(started.id).state).toBe('cancelled')
+    expect(service.cancel(started.id).state).toBe('cancelled')
+  })
+
+  it('只有 PLY 可应用，旧修订不能采纳，重复决定只产生一份稿件和一次检查点事件', async () => {
+    const { service, step, ready, work, documents, chains, apply, onRun, onChanged, onCheckpoint, source } = setup()
+    const run = await ready()
+    const { chainRunId } = run
+    if (!chainRunId) throw new Error('缺少链 ID')
+    expect(() => chains.apply(chainRunId, { kind: 'all' }, person)).toThrow(expect.objectContaining({ code: 'HUA_CHAIN_FORBIDDEN' }))
+    expect(() => service.decide({ ...step, expectedRevision: 0 }, run.id, 'adopt')).toThrow(error('HUA_PLY_REVISION_CONFLICT'))
+    expect(apply).not.toHaveBeenCalled()
+    const adopted = service.decide(step, run.id, 'adopt')
+    expect(adopted).toMatchObject({ revision: 2, progress: { completed: 1, total: 2 }, activeRun: null })
+    expect(service.decide(step, run.id, 'adopt')).toEqual(adopted)
+    expect(() => service.decide(step, run.id, 'reject')).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
+    expect(service.run(step, run.quoteId, run.requestId).state).toBe('adopted')
+    expect(() => service.estimate(step)).toThrow(error('HUA_PLY_REVISION_CONFLICT'))
+    expect(service.reconcile(run.id).state).toBe('adopted')
+    const ref = service.handoff(work.id, 1)
+    expect(documents.read(ref.documentId).basisRefs).toEqual([source])
+    expect(documents.list(scope, { kind: 'script' })).toHaveLength(1)
+    expect(apply).toHaveBeenCalledExactlyOnceWith(run.id, run.chainRunId, person)
+    expect(onCheckpoint).toHaveBeenCalledExactlyOnceWith({ ...ref, position: work.focus, seq: 1, revision: 2, scriptId: work.id })
+    expect(onChanged).toHaveBeenLastCalledWith({ scope, methodId: work.methodId, scriptId: work.id, position: work.focus, revision: 2 })
+    expect(onRun.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'running', 'awaiting_checkpoint', 'applying', 'adopted'])
+    expect(JSON.stringify(onRun.mock.calls)).not.toContain('海上日出')
+  })
+
+  it('拒绝不推进，重写被拒后仍能交接原稿', async () => {
+    const { service, step, ready, documents, work, onCheckpoint } = setup()
+    const first = await ready()
+    const rejected = service.decide(step, first.id, 'reject')
+    expect(service.decide(step, first.id, 'reject')).toEqual(rejected)
+    expect(() => service.decide(step, first.id, 'adopt')).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
+    expect(rejected.progress.completed).toBe(0)
+    expect(documents.list(scope, { kind: 'script' })).toEqual([])
+    expect(() => service.handoff(work.id, 1)).toThrow(error('HUA_PLY_MISSING_INPUT'))
+    const adopted = service.decide(step, (await ready()).id, 'adopt')
+    const original = service.handoff(work.id, 1)
+    const rewrite = await ready(edit(adopted))
+    service.decide(edit(adopted), rewrite.id, 'reject')
+    expect(service.handoff(work.id, 1)).toEqual(original)
+    expect(onCheckpoint).toHaveBeenCalledTimes(1)
+  })
+
+  it('派发后丢失响应时用原域和原键找回链运行，不重新派发', async () => {
+    const { loseDispatchResponse, service, step, execute, find, run, chains } = setup()
+    const lost = loseDispatchResponse()
+    expect(lost).toMatchObject({ state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
+    expect(lost.chainRunId).toBeUndefined()
+    expect(() => service.estimate(step)).toThrow(error('HUA_PLY_BUSY'))
+    const request = run.mock.calls[0]?.[1]
+    if (!request) throw new Error('未派发')
+    expect(chains.findByKey(other, request.idempotencyKey)).toBeUndefined()
+    find.mockClear()
+    find.mockReturnValueOnce(undefined)
+    expect(service.reconcile(lost.id).state).toBe('unknown')
+    expect(find).toHaveBeenCalledExactlyOnceWith(scope, request.idempotencyKey)
+    await vi.waitFor(() => { expect(service.reconcile(lost.id).state).toBe('awaiting_checkpoint') })
+    expect(service.reconcile(lost.id).chainRunId).toBeDefined()
+    expect(find).toHaveBeenCalledTimes(2)
+    expect(service.run(step, lost.quoteId, lost.requestId).id).toBe(lost.id)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('按键找回链 ID 后结果仍未知时通知一次，重复核对不重发', () => {
+    const { service, loseDispatchResponse, chains, run, find, onRun, work } = setup()
+    const lost = loseDispatchResponse()
+    vi.spyOn(chains, 'outcome').mockImplementation(() => { throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN') })
+    onRun.mockClear()
+    const recovered = service.reconcile(lost.id)
+    expect(recovered).toMatchObject(lost)
+    expect(recovered.chainRunId).toBeDefined()
+    expect(recovered.jobId).toBeDefined()
+    expect(service.read(work.id).activeRun).toEqual(recovered)
+    expect(service.reconcile(lost.id)).toEqual(recovered)
+    expect(onRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      runId: lost.id, state: 'unknown', chainRunId: recovered.chainRunId, errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+    }))
+    expect(find).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('DOC 提交后丢失采纳回执时只读恢复，核对前禁止取消、改稿和再次应用', async () => {
+    const { service, work, step, ready, documents, onCommit, apply, onCheckpoint, find, execute } = setup()
+    const run = await ready()
+    const write = apply.getMockImplementation()
+    if (!write) throw new Error('缺少采纳入口')
+    const reenter = vi.fn(() => {
+      expect(service.read(work.id).activeRun?.state).toBe('applying')
+      expect(() => service.cancel(run.id)).toThrow(error('HUA_PLY_BUSY'))
+      expect(() => service.decide(step, run.id, 'reject')).toThrow(error('HUA_PLY_BUSY'))
+    })
+    onCommit.mockImplementationOnce(reenter)
+    apply.mockImplementationOnce((...args) => {
+      write(...args)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_OUTCOME_UNKNOWN'))
+    expect(reenter).toHaveReturnedTimes(1)
+    expect(service.read(work.id).activeRun?.state).toBe('unknown')
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_BUSY'))
+    expect(() => service.cancel(run.id)).toThrow(error('HUA_PLY_BUSY'))
+    expect(onCheckpoint).not.toHaveBeenCalled()
+    expect(service.reconcile(run.id).state).toBe('adopted')
+    expect(service.reconcile(run.id).state).toBe('adopted')
+    expect(service.decide(step, run.id, 'adopt').checkpoints).toHaveLength(1)
+    expect(documents.list(scope, { kind: 'script' })).toHaveLength(1)
+    expect(onCheckpoint).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(find).not.toHaveBeenCalled()
+  })
+
+  it('缺少应用回执时成功候选不能证明写入结果，保持未知', async () => {
+    const { service, step, ready, apply, onCheckpoint } = setup()
+    const run = await ready()
+    apply.mockImplementationOnce(() => { throw new Error('private detail') })
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_OUTCOME_UNKNOWN'))
+    const uncertain = service.reconcile(run.id)
+    expect(uncertain.state).toBe('unknown')
+    expect(JSON.stringify(uncertain)).not.toContain('private detail')
+    expect(() => service.decide(step, run.id, 'reject')).toThrow(error('HUA_PLY_BUSY'))
+    expect(onCheckpoint).not.toHaveBeenCalled()
+    expect(apply).toHaveBeenCalledTimes(1)
+  })
+
+  it('上游在待审期间变版时保留候选供拒绝，禁止写入', async () => {
+    const { service, step, ready, documents, source, apply } = setup()
+    const run = await ready()
+    documents.save(source.documentId, '编辑原文', { ...person, expectedVersion: 1 })
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(service.read(step.scriptId)).toMatchObject({
+      activeRun: { state: 'awaiting_checkpoint' }, actions: ['reject'],
+      changes: [{ ...source, position: null, currentVersion: 2 }],
+    })
+    service.decide(step, run.id, 'reject')
+    expect(service.estimate(step).materials).toEqual([{ ...source, position: null, version: 2 }])
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('提交状态的同步监听器改动原文后，派发和采纳都重新核对报价', async () => {
+    const { service, start, ready, documents, onRun, run, apply, step, source } = setup()
+    onRun.mockImplementation(({ state }) => {
+      if (state === 'queued') documents.save(source.documentId, '变版', { ...person, expectedVersion: 1 })
+    })
+    expect(start).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(run).not.toHaveBeenCalled()
+    onRun.mockImplementation(({ state }) => {
+      if (state === 'applying') documents.save(source.documentId, '再次变版', { ...person, expectedVersion: 2 })
+    })
+    const pending = await ready()
+    expect(() => service.decide(step, pending.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(service.read(step.scriptId).actions).toEqual(['reject'])
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['HUA_DOC_NOT_FOUND', 'HUA_PLY_NOT_FOUND'],
+    ['HUA_DOC_VERSION_NOT_FOUND', 'HUA_PLY_STALE_INPUT'],
+    ['HUA_DOC_STORAGE_FAILED', 'HUA_PLY_STORAGE_FAILED'],
+  ] as const)('手改读取遇到 %s 时保留原因，作品和检查点不变', async (causeCode, code) => {
+    const { service, step, ready, documents, onChanged, onCheckpoint } = setup()
+    const adopted = service.decide(step, (await ready()).id, 'adopt')
+    const { documentId, version } = service.handoff(adopted.id, 1)
+    documents.save(documentId, '手改稿', { ...person, expectedVersion: version })
+    const before = service.read(adopted.id)
+    const cause = new DocumentError(causeCode)
+    vi.spyOn(documents, 'read').mockImplementationOnce(() => { throw cause })
+    onChanged.mockClear()
+    onCheckpoint.mockClear()
+    expect(() => service.amend(edit(adopted), { documentId, version: version + 1 }))
+      .toThrow(expect.objectContaining({ name: 'PlaybookError', code, details: { causeCode }, cause }))
+    expect(service.read(adopted.id)).toEqual(before)
+    expect(onChanged).not.toHaveBeenCalled()
+    expect(onCheckpoint).not.toHaveBeenCalled()
+  })
+
+  it('手改只确认绑定的当前稿，原检查点保留，依据旧稿的下一集须重做', async () => {
+    const { service, step, ready, documents, work, onCheckpoint, source } = setup()
+    const one = service.decide(step, (await ready()).id, 'adopt')
+    const first = service.handoff(work.id, 1)
+    const next = { ...edit(one), episode: 2 }
+    const two = service.decide(next, (await ready(next)).id, 'adopt')
+    const second = service.handoff(work.id, 2)
+    expect(documents.read(second.documentId).basisRefs).toEqual([source, first])
+    const rewrite = { ...edit(two), episode: 1 }
+    const pending = await ready(rewrite)
+    const draft = { documentId: first.documentId, version: 2 }
+    documents.save(first.documentId, '第 1 集修改稿', { expectedVersion: 1, ...person })
+    expect(() => service.handoff(work.id, 1)).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(() => service.decide(rewrite, pending.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(() => service.amend(rewrite, draft)).toThrow(error('HUA_PLY_BUSY'))
+    service.decide(rewrite, pending.id, 'reject')
+    expect(() => service.amend(rewrite, second)).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => service.amend(step, draft)).toThrow(error('HUA_PLY_REVISION_CONFLICT'))
+    const amended = service.amend(rewrite, draft)
+    expect(service.amend(rewrite, draft)).toEqual(amended)
+    expect(amended.checkpoints).toMatchObject([
+      { ...first, kind: 'adopt' }, { ...draft, kind: 'amend', parentId: one.checkpoints[0]?.id, seq: 2 },
+    ])
+    expect(service.handoff(work.id, 1)).toEqual(draft)
+    expect(() => service.handoff(work.id, 2)).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(service.read(work.id, next).changes).toContainEqual({ ...first, position: work.focus, currentVersion: 2 })
+    expect(onCheckpoint).toHaveBeenCalledTimes(3)
+  })
+}

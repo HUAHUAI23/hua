@@ -1,0 +1,209 @@
+/** 工作台的不可变方法、作品进度、单步授权和稿件历史。 */
+import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { ChainErrorCode, ChainRequest, ChainRun, DocumentTarget, PlaybookRunId } from '@hua/chains'
+import type { BasisRef, DocumentScope } from '@hua/documents'
+import type { CostEstimate } from '@hua/generation'
+import type { PlaybookErrorCode } from './errors.ts'
+
+/** 一次方法发布的快照标识。 */
+export type MethodId = Branded<'HuaMethodId'>
+/** 作品标识。 */
+export type ScriptId = Branded<'HuaScriptId'>
+/** 阶段改名或调序后保留的标识。 */
+export type StageId = Branded<'HuaStageId'>
+/** 步骤在方法内的稳定标识。 */
+export type StepId = Branded<'HuaStepId'>
+/** 由工作台分配，CHN 用同一标识限制应用权限。 */
+export type RunId = PlaybookRunId
+/** 一次授权所覆盖的报价。 */
+export type QuoteId = Branded<'HuaPlaybookQuoteId'>
+/** 调用方为一次有意启动分配，重试沿用。 */
+export type RequestId = Branded<'HuaPlaybookRequestId'>
+/** 检查点标识，独立于稿件的 DOC 版本号。 */
+export type CheckpointId = Branded<'HuaCheckpointId'>
+
+/** 方法中的固定步骤。 */
+export interface StepRef {
+  readonly stageId: StageId
+  readonly stepId: StepId
+}
+
+/** 全剧稿的集号为 null，逐集稿从 1 开始。 */
+export interface Position extends StepRef {
+  readonly episode: number | null
+}
+
+/** 工作台对已打开作品的并发写入条件。 */
+export interface Edit {
+  readonly scriptId: ScriptId
+  readonly expectedRevision: number
+}
+
+/** 一次操作只指向一个位置。 */
+export type Step = Edit & Position
+
+/** 步骤只读取显式选择的材料，逐集依赖取同集的已采纳稿。 */
+export type ContextRef =
+  | { readonly kind: 'source' }
+  | ({ readonly kind: 'step' } & StepRef)
+  | { readonly kind: 'follows_delivery'; readonly stageId: StageId }
+  | { readonly kind: 'continuity'; readonly count: number }
+
+/** 每步只生成一份待人工确认的剧本。 */
+export interface StepDefinition {
+  readonly id: StepId
+  readonly title: string
+  readonly instruction: string
+  readonly scope: 'series' | 'episode'
+  readonly context: readonly ContextRef[]
+}
+
+/** 首批包含准备步骤，之后从 resumeStep 逐集执行。 */
+export interface EpisodicConfig {
+  readonly batchSize: number
+  readonly resumeStep: StepId
+  readonly continuity: number
+  readonly follows?: StageId
+}
+
+/** 有序步骤与可选的分集规则。 */
+export interface StageDefinition {
+  readonly id: StageId
+  readonly title: string
+  readonly steps: readonly StepDefinition[]
+  readonly episodic?: EpisodicConfig
+}
+
+/** 发布后修改方法须创建新快照。 */
+export interface MethodDefinition {
+  readonly name: string
+  readonly language: ChainRequest['locale']
+  readonly formatVersion: number
+  readonly stages: readonly StageDefinition[]
+  readonly delivery: StepRef
+}
+
+/** 列表只公开名称和阶段数量，时间为 Unix 毫秒。 */
+export interface MethodSummary {
+  readonly id: MethodId
+  readonly scope: DocumentScope
+  readonly name: string
+  readonly stageCount: number
+  readonly updatedAt: number
+}
+
+/** 已发布并可被作品永久引用的方法。 */
+export interface MethodSnapshot extends MethodDefinition, MethodSummary {}
+
+/** 单集作品也有第 1 集。 */
+export interface EpisodeSpec {
+  readonly episode: number
+  readonly title: string
+}
+
+/** source 记录创作起点，估价时锁定所选原文的当前版本。 */
+export interface CreateScriptInput {
+  readonly title: string
+  readonly methodId: MethodId
+  readonly source: BasisRef
+  readonly episodes: readonly EpisodeSpec[]
+}
+
+/** 完成数只计仍然有效的采纳稿。 */
+export interface Progress {
+  readonly completed: number
+  readonly total: number
+}
+
+/** 作品修订从 1 开始，独立于 DOC 的版本。 */
+export interface ScriptSummary {
+  readonly id: ScriptId
+  readonly scope: DocumentScope
+  readonly title: string
+  readonly methodId: MethodId
+  readonly revision: number
+  readonly progress: Progress
+  readonly updatedAt: number
+}
+
+/** 按更新时间降序，同毫秒按 ID 码元降序，不重复上一页末项。 */
+export interface Page {
+  readonly limit?: number
+  readonly before?: Pick<MethodSummary | ScriptSummary, 'updatedAt' | 'id'>
+}
+
+/** 到末页时省略 next。 */
+export interface PageOf<T> {
+  readonly items: readonly T[]
+  readonly next?: Page
+}
+
+/** 原文无上游位置，其余材料指向使用时的确切检查点。 */
+export type Material = BasisRef & (
+  | { readonly position: null }
+  | { readonly position: Position; readonly checkpointId: CheckpointId }
+)
+
+/** 费用上限、版本和写入目标均受请求摘要约束。 */
+export interface Quote {
+  readonly id: QuoteId
+  readonly step: Step
+  readonly requestDigest: string
+  readonly ceiling: CostEstimate
+  readonly materials: readonly Material[]
+  readonly target: DocumentTarget
+}
+
+/** unknown 仍占用活动名额，只允许核对。 */
+export type RunState = 'queued' | 'running' | 'awaiting_checkpoint' | 'applying' | 'adopted' | 'rejected'
+  | 'failed' | 'cancelled' | 'interrupted' | 'unknown'
+
+/** 候选正文由有权访问的调用方从 CHN 查询。 */
+export interface RunView {
+  readonly id: RunId
+  readonly scriptId: ScriptId
+  readonly position: Position
+  readonly requestId: RequestId
+  readonly quoteId: QuoteId
+  readonly state: RunState
+  readonly chainRunId?: ChainRun['id']
+  readonly jobId?: ChainRun['jobId']
+  readonly usage?: CostEstimate
+  readonly errorCode?: PlaybookErrorCode
+  readonly chainErrorCode?: ChainErrorCode
+}
+
+/** 采纳关联唯一的 CHN 回执，手改只确认已存在的 DOC 版本。 */
+export type Checkpoint = BasisRef & {
+  readonly id: CheckpointId
+  readonly seq: number
+  readonly position: Position
+  readonly parentId: CheckpointId | null
+  readonly inputs: readonly Material[]
+} & (
+  | { readonly kind: 'adopt'; readonly runId: RunId }
+  | { readonly kind: 'amend' }
+)
+
+/** 读时发现的稿件或依据变化，无法取得当前版本时为 null。 */
+export interface BasisChange extends BasisRef {
+  readonly position: Position | null
+  readonly currentVersion: number | null
+}
+
+/** 可从焦点位置发起的操作。 */
+export type PlaybookAction = 'estimate' | 'cancel' | 'reconcile' | 'adopt' | 'reject' | 'amend' | 'handoff'
+
+/** 作品及所选位置的独立快照，历史按检查点序号升序。 */
+export interface ScriptView extends ScriptSummary {
+  readonly method: MethodSnapshot
+  readonly source: BasisRef
+  readonly episodes: readonly EpisodeSpec[]
+  readonly stages: readonly (Progress & { readonly stageId: StageId })[]
+  readonly focus: Position
+  readonly checkpoints: readonly Checkpoint[]
+  readonly activeRun: RunView | null
+  readonly waiting: readonly Position[]
+  readonly changes: readonly BasisChange[]
+  readonly actions: readonly PlaybookAction[]
+}

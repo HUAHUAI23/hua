@@ -1,0 +1,21 @@
+# @hua/playbooks
+
+`ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。方法发布总是产生新 ID。作品固定引用创建时的方法快照和原文起点，估价按所选材料的当前版本、目标和费用上限生成请求摘要。位置用阶段 ID、步骤 ID 和集号定位，全剧稿使用 `null`。
+
+只有工作台 provider 持有 CHN 的 `PlaybookChains`。派发和采纳必须使用同一个 PLY 运行 ID。普通 `ctx.chains.apply` 无权采纳工作台候选。拒绝不写文档。采纳以唯一的文档回执建立检查点，手改通过 `amend` 确认已绑定的 DOC 版本。读取时找不到稿件或存储失败分别返回 `HUA_PLY_NOT_FOUND` 或 `HUA_PLY_STORAGE_FAILED`，`details.causeCode` 保留 DOC 错误码，作品修订和检查点不变。交接只返回仍然有效的交付稿版本。
+
+同作品同请求 ID 重试先核对参数。同决定重放不重复写入。结果不明时运行继续占用名额，只用 `get`、`outcome` 或原作用域与幂等键的 `findByKey` 核对。跨进程只传递 `PlaybookError.code` 和 `details`。
+
+Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
+
+| 事件 | 载荷 | 通知内容 |
+| --- | --- | --- |
+| `hua/playbooks/changed` | `PlaybookChanged` | 方法发布、作品创建或修订涉及的作用域和记录 |
+| `hua/playbooks/run` | `PlaybookRunEvent` | 单步运行的位置、状态、链运行 ID 和错误码。首次找回链运行 ID 时即使仍为 `unknown` 也通知一次 |
+| `hua/playbooks/checkpoint` | `PlaybookCheckpointEvent` | 采纳或手改后的作品修订、位置、检查点序号和文档版本 |
+
+`createFakePlaybooks` 接收同一个 DOC 服务、`createFakeChains` 的 `chains` 和 `playbooks`（传给 `playbookChains`），以及 Host 绑定的 `canAccess`、`approved` 和 `origin`。每个实例独立保存记录。测试可通过 `onChanged`、`onRun`、`onCheckpoint` 接收通知，使用 `reconcile` 模拟 Host 收到链终态后的回查。内存服务不建表、不启动真实 job，也不持久化记录。
+
+fake 在追加检查点时增加作品修订。请求重放与决定重放先核对已有记录。采纳中或结果不明的运行仍占用活动名额。工作台位置沿用 PLY-0 样本的稳定步骤 ID。全剧准备只展开一次，各集从准备完成处按集内顺序推进。`continuity` 为 0 时不等待前几集。阶段默认等待上一阶段完成，指定 `follows` 后按同集交付稿就绪情况开放。语言使用 CHN 的 `zh-Hans` 或 `en`。材料只传所选原文和上游版本，检查点另存对应位置和父检查点。
+
+`tests/contract.ts` 导出 `playbooksContract(create)`，每例向工厂提供独立的离线 CHN、DOC、访问与审批条件，以及同步事件监听器。持久 provider 可按 `tests/fake.spec.ts` 的方式绑定，覆盖跨域、旧修订、重复派发与决定、响应丢失后的核对、拒绝和手改交接。

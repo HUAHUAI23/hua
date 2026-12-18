@@ -1,0 +1,133 @@
+/** Host 向工作台、工具和事实摘要提供的同步服务。 */
+import type { BasisRef, DocumentScope } from '@hua/documents'
+import type {
+  CreateScriptInput, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, Position,
+  Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+} from './types.ts'
+
+/** 每次访问均检查 Host 授权，越域和不存在统一报 HUA_PLY_NOT_FOUND。 */
+export interface Playbooks {
+  /**
+   * @param scope - 项目或独立画布。
+   * @param page - 可选的分页条件。
+   * @returns 域内已发布的方法摘要。
+   */
+  methods(scope: DocumentScope, page?: Page): PageOf<MethodSummary>
+  /**
+   * @param id - 发布时分配的标识。
+   * @returns 只读方法快照。
+   */
+  method(id: MethodId): MethodSnapshot
+  /**
+   * @param scope - 方法所属域。
+   * @param definition - 有序阶段、步骤及其引用。
+   * @returns 通过校验的新快照，已有作品继续引用原方法。
+   */
+  publish(scope: DocumentScope, definition: MethodDefinition): MethodSnapshot
+  /**
+   * @param scope - 作品、方法和原文的共同作用域。
+   * @param input - 非空标题、方法、当前原文及连续分集目录。
+   * @returns 修订 1 的作品。
+   */
+  create(scope: DocumentScope, input: CreateScriptInput): ScriptView
+  /**
+   * @param scope - 作品所属域。
+   * @param page - 可选的分页条件。
+   * @returns 域内作品及进度。
+   */
+  list(scope: DocumentScope, page?: Page): PageOf<ScriptSummary>
+  /**
+   * @param id - 作品标识。
+   * @param focus - 省略时定位活动运行或下一步。
+   * @returns 含所选位置的历史、依据变化及操作的视图。
+   */
+  read(id: ScriptId, focus?: Position): ScriptView
+  /**
+   * @param step - 已就绪的单个位置及作品修订。
+   * @returns 锁定输入、目标和费用上限的报价。不会启动 job。
+   */
+  estimate(step: Step): Quote
+  /**
+   * @param step - 报价覆盖的位置和作品修订。
+   * @param quoteId - 已经 Host 授权的报价。
+   * @param requestId - 同作品同键同参返回原运行，异参冲突。
+   * @returns 已登记的单步运行。仅新运行可能计费。
+   */
+  run(step: Step, quoteId: QuoteId, requestId: RequestId): RunView
+  /**
+   * @param runId - 需停止的工作台运行。
+   * @returns 请求停止后的状态，保留 CHN 已有终态。
+   */
+  cancel(runId: RunId): RunView
+  /**
+   * @param runId - 已登记的工作台运行。
+   * @returns 通过链 ID 或同域幂等键只读核对后的状态。绝不重新派发或应用。
+   */
+  reconcile(runId: RunId): RunView
+  /**
+   * @param edit - 当前作品与预期修订。
+   * @param runId - 本作品的待审运行。
+   * @param action - 仅 PLY 可通过 PlaybookChains 应用，拒绝不写文档。
+   * @returns 处理后的作品。同决定重放不追加检查点，反向决定冲突。
+   */
+  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): ScriptView
+  /**
+   * @param step - 绑定稿件的位置与作品修订。
+   * @param draft - 已手改或恢复的 DOC 当前版本。
+   * @returns 确认后的作品，同一有效版本不重复追加。
+   * @throws PlaybookError 读取稿件失败时保留 details.causeCode，不追加检查点。
+   */
+  amend(step: Step, draft: BasisRef): ScriptView
+  /**
+   * @param id - 作品标识。
+   * @param episode - 分集编号或全剧的 null。
+   * @returns 有效交付稿的确切版本，缺失或过期时报告阻塞位置。
+   */
+  handoff(id: ScriptId, episode: number | null): BasisRef
+}
+
+/** 方法或作品提交后的失效通知。 */
+export interface PlaybookChanged {
+  readonly scope: DocumentScope
+  readonly methodId: MethodId
+  readonly scriptId?: ScriptId
+  readonly revision?: number
+  readonly position?: Position
+}
+
+/** 按键找回链运行 ID 时即使状态不变也发送一次，接收方回查运行。 */
+export type PlaybookRunEvent = Pick<RunView, 'scriptId' | 'position' | 'state' | 'chainRunId' | 'errorCode'>
+  & { readonly runId: RunId }
+
+/** 每个新提交的检查点只通知一次。 */
+export interface PlaybookCheckpointEvent extends BasisRef {
+  readonly scriptId: ScriptId
+  readonly revision: number
+  readonly position: Position
+  readonly seq: number
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** 剧本工作台，Host 私有的链应用凭据不会暴露给消费者。 */
+    playbooks: Playbooks
+  }
+
+  interface Events {
+    /** 方法发布、作品创建或修订已提交。
+     * @mode emit
+     * @param event - 需刷新的域和记录。
+     */
+    'hua/playbooks/changed'(event: PlaybookChanged): void
+    /** 单步运行已登记、状态已变更或已找回链运行 ID。
+     * @mode emit
+     * @param event - 运行标识与已提交状态。
+     */
+    'hua/playbooks/run'(event: PlaybookRunEvent): void
+    /** 采纳或手改产生新检查点。
+     * @mode emit
+     * @param event - 位置、序号与文档版本。
+     */
+    'hua/playbooks/checkpoint'(event: PlaybookCheckpointEvent): void
+  }
+}
