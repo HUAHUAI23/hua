@@ -79,6 +79,13 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     function start(position = step) {
       return service.run(position, service.estimate(position).id, requestId())
     }
+    function loseDispatchResponse() {
+      run.mockImplementationOnce((...args) => {
+        privileged.run(...args)
+        throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      })
+      return start()
+    }
     async function ready(position = step) {
       const started = start(position)
       await vi.waitFor(() => { expect(service.reconcile(started.id).state).toBe('awaiting_checkpoint') })
@@ -86,7 +93,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     }
     return {
       service, method, input, work, step, documents, source, chains, policy, start, ready, execute, run, apply, find,
-      onChanged, onRun, onCheckpoint, onCommit,
+      onChanged, onRun, onCheckpoint, onCommit, loseDispatchResponse,
     }
   }
 
@@ -224,14 +231,8 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
   })
 
   it('派发后丢失响应时用原域和原键找回链运行，不重新派发', async () => {
-    const { start, service, step, execute, find, run, chains } = setup()
-    const dispatch = run.getMockImplementation()
-    if (!dispatch) throw new Error('缺少链入口')
-    run.mockImplementationOnce((...args) => {
-      dispatch(...args)
-      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
-    })
-    const lost = start()
+    const { loseDispatchResponse, service, step, execute, find, run, chains } = setup()
+    const lost = loseDispatchResponse()
     expect(lost).toMatchObject({ state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
     expect(lost.chainRunId).toBeUndefined()
     expect(() => service.estimate(step)).toThrow(error('HUA_PLY_BUSY'))
@@ -248,6 +249,24 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(service.run(step, lost.quoteId, lost.requestId).id).toBe(lost.id)
     expect(run).toHaveBeenCalledTimes(1)
     expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('按键找回链 ID 后结果仍未知时通知一次，重复核对不重发', () => {
+    const { service, loseDispatchResponse, chains, run, find, onRun, work } = setup()
+    const lost = loseDispatchResponse()
+    vi.spyOn(chains, 'outcome').mockImplementation(() => { throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN') })
+    onRun.mockClear()
+    const recovered = service.reconcile(lost.id)
+    expect(recovered).toMatchObject(lost)
+    expect(recovered.chainRunId).toBeDefined()
+    expect(recovered.jobId).toBeDefined()
+    expect(service.read(work.id).activeRun).toEqual(recovered)
+    expect(service.reconcile(lost.id)).toEqual(recovered)
+    expect(onRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      runId: lost.id, state: 'unknown', chainRunId: recovered.chainRunId, errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+    }))
+    expect(find).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledTimes(1)
   })
 
   it('DOC 提交后丢失采纳回执时只读恢复，核对前禁止取消、改稿和再次应用', async () => {

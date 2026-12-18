@@ -6615,8 +6615,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'hua/playbooks/run',
     mode: 'emit',
     signature: '\'hua/playbooks/run\'(event: PlaybookRunEvent): void',
-    summary: '单步运行已登记或状态已变更。',
-    description: '单步运行已登记或状态已变更。',
+    summary: '单步运行已登记、状态已变更或已找回链运行 ID。',
+    description: '单步运行已登记、状态已变更或已找回链运行 ID。',
     parameters: [{ name: 'event', description: '运行标识与已提交状态。' }],
   },
   {

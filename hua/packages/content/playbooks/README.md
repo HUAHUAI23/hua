@@ -11,7 +11,7 @@ Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 | 事件 | 载荷 | 通知内容 |
 | --- | --- | --- |
 | `hua/playbooks/changed` | `PlaybookChanged` | 方法发布、作品创建或修订涉及的作用域和记录 |
-| `hua/playbooks/run` | `PlaybookRunEvent` | 单步运行的位置、状态、链运行 ID 和错误码 |
+| `hua/playbooks/run` | `PlaybookRunEvent` | 单步运行的位置、状态、链运行 ID 和错误码。首次找回链运行 ID 时即使仍为 `unknown` 也通知一次 |
 | `hua/playbooks/checkpoint` | `PlaybookCheckpointEvent` | 采纳或手改后的作品修订、位置、检查点序号和文档版本 |
 
 `createFakePlaybooks` 接收同一个 DOC 服务、`createFakeChains` 的 `chains` 和 `playbooks`（传给 `playbookChains`），以及 Host 绑定的 `canAccess`、`approved` 和 `origin`。每个实例独立保存记录。测试可通过 `onChanged`、`onRun`、`onCheckpoint` 接收通知，使用 `reconcile` 模拟 Host 收到链终态后的回查。内存服务不建表、不启动真实 job，也不持久化记录。

@@ -486,10 +486,10 @@ Source: [`hua/packages/content/playbooks/src/contract.ts`](../../hua/packages/co
 
 #### `hua/playbooks/run` — emit
 
-单步运行已登记或状态已变更。
+单步运行已登记、状态已变更或已找回链运行 ID。
 
 ```ts cordis-catalog
-/** 单步运行已登记或状态已变更。
+/** 单步运行已登记、状态已变更或已找回链运行 ID。
  * @mode emit
  * @param event - 运行标识与已提交状态。
  */

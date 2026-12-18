@@ -32,6 +32,9 @@ interface Entry {
   applying: boolean
 }
 
+type ChainIds = Pick<RunView, 'chainRunId' | 'jobId'>
+type RunUpdate = ChainIds & Pick<RunView, 'usage' | 'chainErrorCode' | 'errorCode'>
+
 function failure(cause: unknown): PlaybookError {
   if (cause instanceof PlaybookError) return cause
   if (cause instanceof DocumentError) {
@@ -84,7 +87,7 @@ export function createRuns(
     return entry
   }
 
-  function transition(entry: Entry, state: RunState, fields: Partial<Pick<RunView, 'usage' | 'chainErrorCode' | 'errorCode'>> = {}) {
+  function transition(entry: Entry, state: RunState, fields: RunUpdate = {}) {
     const { errorCode: _oldError, chainErrorCode: _oldCause, ...prior } = entry.view
     const next = { ...prior, state, ...fields }
     const changed = !isDeepStrictEqual(entry.view, next) || entry.script.active === null
@@ -98,9 +101,9 @@ export function createRuns(
     return structuredClone(next)
   }
 
-  function uncertain(entry: Entry, cause?: unknown) {
+  function uncertain(entry: Entry, { cause, ...ids }: ChainIds & { cause?: unknown } = {}) {
     return transition(entry, 'unknown', {
-      errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+      ...ids, errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
       ...(cause instanceof ChainError ? { chainErrorCode: cause.code } : {}),
     })
   }
@@ -158,22 +161,21 @@ export function createRuns(
       chain = playbookChains.run(id, { ...request, idempotencyKey: entry.key }, options.owner)
     } catch (cause) {
       const error = failure(cause)
-      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN') return uncertain(entry, cause)
+      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN') return uncertain(entry, { cause })
       transition(entry, 'failed', { errorCode: error.code })
       throw error
     }
-    entry.view = { ...view, chainRunId: chain.id, jobId: chain.jobId }
-    return transition(entry, 'running')
+    return transition(entry, 'running', { chainRunId: chain.id, jobId: chain.jobId })
   }
 
-  function record(entry: Entry, receipt: DocumentReceipt) {
+  function record(entry: Entry, receipt: DocumentReceipt, ids: ChainIds = {}) {
     const { view, script, slot, quote } = entry
-    if (receipt.runId !== view.chainRunId || (quote.target.kind === 'save'
+    if (receipt.runId !== (ids.chainRunId ?? view.chainRunId) || (quote.target.kind === 'save'
       && (receipt.documentId !== quote.target.documentId || receipt.version !== quote.target.expectedVersion + 1))) {
-      return uncertain(entry)
+      return uncertain(entry, ids)
     }
     const cp = script.append(slot, receipt, quote.materials, view.id)
-    const result = transition(entry, 'adopted')
+    const result = transition(entry, 'adopted', ids)
     committed(script, cp)
     return result
   }
@@ -187,31 +189,35 @@ export function createRuns(
     }
     const { scope } = script.method
     let chain, outcome
+    let ids: ChainIds = {}
     try {
       chain = view.chainRunId ? chains.get(view.chainRunId) : chains.findByKey(scope, entry.key)
       if (!chain || chain.application !== 'playbook' || chain.chain !== 'screenplay'
         || chain.scope.kind !== scope.kind || chain.scope.id !== scope.id) return uncertain(entry)
-      entry.view = { ...view, chainRunId: chain.id, jobId: chain.jobId }
+      ids = { chainRunId: chain.id, jobId: chain.jobId }
       if (cancel && chain.status === 'running') chain = chains.cancel(chain.id)
       outcome = chains.outcome(chain.id)
     } catch (cause) {
       if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_FORBIDDEN') throw failure(cause)
-      return uncertain(entry, cause)
+      return uncertain(entry, { ...ids, cause })
     }
-    if (!outcome) return chain.status === 'running' && !entry.applying ? transition(entry, 'running') : uncertain(entry)
+    if (!outcome) {
+      if (chain.status === 'running' && !entry.applying) return transition(entry, 'running', ids)
+      return uncertain(entry, ids)
+    }
     const { usage, status } = outcome
-    if (status === 'cancelled') return transition(entry, status, { usage })
+    if (status === 'cancelled') return transition(entry, status, { ...ids, usage })
     if (status !== 'succeeded') {
       const errorCode = status === 'unknown' ? 'HUA_PLY_OUTCOME_UNKNOWN' : 'HUA_PLY_CHAIN_FAILED'
-      return transition(entry, status, { usage, errorCode, chainErrorCode: outcome.errorCode })
+      return transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode })
     }
     if (outcome.candidate.chain !== 'screenplay' || !sameBasis(outcome.candidate.basisRefs, quote.materials)) {
-      return transition(entry, 'failed', { usage, errorCode: 'HUA_PLY_CHAIN_FAILED', chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
+      return transition(entry, 'failed', { ...ids, usage, errorCode: 'HUA_PLY_CHAIN_FAILED', chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
     }
     const receipt = outcome.receipts.find(item => item.kind === 'document')
-    if (receipt) return record(entry, receipt)
-    if (entry.applying) return uncertain(entry)
-    return transition(entry, 'awaiting_checkpoint', { usage })
+    if (receipt) return record(entry, receipt, ids)
+    if (entry.applying) return uncertain(entry, ids)
+    return transition(entry, 'awaiting_checkpoint', { ...ids, usage })
   }
 
   function decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject') {
@@ -242,7 +248,7 @@ export function createRuns(
       receipt = playbookChains.apply(runId, view.chainRunId, origin)
     } catch (cause) {
       const error = failure(cause)
-      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN' || error.code === 'HUA_PLY_STORAGE_FAILED') uncertain(entry, cause)
+      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN' || error.code === 'HUA_PLY_STORAGE_FAILED') uncertain(entry, { cause })
       else {
         entry.applying = false
         transition(entry, 'awaiting_checkpoint', { errorCode: error.code })

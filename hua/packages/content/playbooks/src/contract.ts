@@ -95,7 +95,7 @@ export interface PlaybookChanged {
   readonly position?: Position
 }
 
-/** 仅含状态和定位 ID，接收方回查运行。 */
+/** 按键找回链运行 ID 时即使状态不变也发送一次，接收方回查运行。 */
 export type PlaybookRunEvent = Pick<RunView, 'scriptId' | 'position' | 'state' | 'chainRunId' | 'errorCode'>
   & { readonly runId: RunId }
 
@@ -119,7 +119,7 @@ declare module '@deepseek-ai/cordis' {
      * @param event - 需刷新的域和记录。
      */
     'hua/playbooks/changed'(event: PlaybookChanged): void
-    /** 单步运行已登记或状态已变更。
+    /** 单步运行已登记、状态已变更或已找回链运行 ID。
      * @mode emit
      * @param event - 运行标识与已提交状态。
      */
