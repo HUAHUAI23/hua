@@ -350,6 +350,12 @@ export class PlaybookScriptSync {
         }
         return
       }
+      if (frame.reason === 'cursor_expired' || frame.reason === 'epoch_changed') {
+        // 缓冲淘汰或代际切换可能遗漏同修订的运行状态事件，即使修订未变也回查当前作品。
+        this.pendingRunRefresh = true
+        void this.refresh()
+        return
+      }
       if (this.currentView === undefined || targetMarker === undefined || targetMarker.revision !== this.currentView.revision) {
         void this.refresh()
       }

@@ -1088,3 +1088,89 @@ it('启用自动重订时对可恢复的建连失败执行退避重试，遇不�
   expect(revokedWatchAttempts).toBe(2)
   expect(revokedErrors).toHaveLength(1)
 })
+
+it('在线订阅超窗收到同修订 cursor_expired 时无需重连或手动刷新即可回查恢复待审状态', async () => {
+  const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+  const harness = await createHostHarness({
+    stream: { maxBufferedEvents: 1, coalesceMs: 40 },
+  })
+  const peer = harness.makePeer()
+  const { work } = harness.createScriptInScope(scope, '在线超窗作品')
+
+  let readCount = 0
+  const seenFrames: PlaybookWatchFrame[] = []
+  const sync = new PlaybookScriptSync({
+    scope,
+    scriptId: work.id,
+    focus: { stageId, stepId, episode: 1 },
+    transport: {
+      read: (id, focus) => {
+        readCount++
+        return harness.invoke<ScriptView>(peer, 'read', { id, ...(focus ? { focus } : {}) })
+      },
+      watch: (request, signal) => harness.openWatch(peer, request, signal),
+    },
+    onView: () => {},
+    onFrame: frame => { seenFrames.push(frame) },
+  })
+  onTestFinished(() => { sync.dispose() })
+
+  const initial = await sync.start()
+  expect(initial.revision).toBe(1)
+  expect(initial.activeRun).toBeNull()
+  expect(readCount).toBe(1)
+  await vi.waitFor(() => { expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'initial')).toBe(true) })
+
+  // 保持在线并在合并窗口内启动运行且核对到 awaiting_checkpoint，触发缓冲淘汰与同修订 cursor_expired。
+  const step1 = stepOf(harness.service.read(work.id))
+  const quote1 = harness.service.estimate(step1)
+  const started1 = harness.service.run(step1, quote1.id, nextRequestId())
+  await vi.waitFor(() => { expect(harness.service.reconcile(started1.id).state).toBe('awaiting_checkpoint') })
+
+  await vi.waitFor(() => {
+    expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'cursor_expired')).toBe(true)
+  })
+  const expiredFrame1 = seenFrames.find(f => f.kind === 'reset' && f.reason === 'cursor_expired')
+  expect(expiredFrame1).toMatchObject({
+    kind: 'reset',
+    reason: 'cursor_expired',
+    staleScripts: [{ scriptId: work.id, revision: 1 }],
+  })
+
+  // 无需重连或手动调用 refresh()，客户端应主动回查并展示待审候选。
+  await vi.waitFor(() => {
+    expect(sync.view?.activeRun?.id).toBe(started1.id)
+    expect(sync.view?.activeRun?.state).toBe('awaiting_checkpoint')
+  })
+  expect(sync.view?.revision).toBe(1)
+  expect(readCount).toBeGreaterThanOrEqual(2)
+
+  // 采纳第 1 集并切到第 2 集后重连（订阅携带 knownRevisions），再次在线超窗也应上报当前修订并恢复待审状态。
+  const adopted1 = harness.service.decide({ scriptId: work.id, expectedRevision: 1 }, started1.id, 'adopt')
+  expect(adopted1.revision).toBe(2)
+  await sync.select({ focus: { stageId, stepId, episode: 2 } })
+  await sync.reconnect()
+  expect(sync.view?.revision).toBe(2)
+  expect(sync.view?.activeRun).toBeNull()
+
+  const expiredCountBefore = seenFrames.filter(f => f.kind === 'reset' && f.reason === 'cursor_expired').length
+  const step2 = stepOf(harness.service.read(work.id, { stageId, stepId, episode: 2 }))
+  const quote2 = harness.service.estimate(step2)
+  const started2 = harness.service.run(step2, quote2.id, nextRequestId())
+  await vi.waitFor(() => { expect(harness.service.reconcile(started2.id).state).toBe('awaiting_checkpoint') })
+
+  await vi.waitFor(() => {
+    expect(seenFrames.filter(f => f.kind === 'reset' && f.reason === 'cursor_expired').length).toBeGreaterThan(expiredCountBefore)
+  })
+  const expiredFrame2 = seenFrames.filter(f => f.kind === 'reset' && f.reason === 'cursor_expired').at(-1)
+  expect(expiredFrame2).toMatchObject({
+    kind: 'reset',
+    reason: 'cursor_expired',
+    staleScripts: [{ scriptId: work.id, revision: 2 }],
+  })
+  await vi.waitFor(() => {
+    expect(sync.view?.activeRun?.id).toBe(started2.id)
+    expect(sync.view?.activeRun?.state).toBe('awaiting_checkpoint')
+  })
+  expect(sync.view?.revision).toBe(2)
+})

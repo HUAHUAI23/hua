@@ -431,10 +431,10 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
           return [this.buildResetFrame(remoteCtx, scope, log, reason, request.scriptId, request.knownRevisions)]
         }
         if (epoch !== undefined && epoch !== this.epoch) {
-          return [this.buildResetFrame(remoteCtx, scope, log, 'epoch_changed', request.scriptId, request.knownRevisions)]
+          return [this.buildResetFrame(remoteCtx, scope, log, 'epoch_changed', request.scriptId)]
         }
         if (after < log.replayFloor || after > log.sequence) {
-          return [this.buildResetFrame(remoteCtx, scope, log, 'cursor_expired', request.scriptId, request.knownRevisions)]
+          return [this.buildResetFrame(remoteCtx, scope, log, 'cursor_expired', request.scriptId)]
         }
         const matched: PlaybookWatchFrame[] = []
         for (const entry of log.entries) {
