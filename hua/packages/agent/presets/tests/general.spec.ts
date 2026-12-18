@@ -4,7 +4,13 @@ import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import { ModelKeySchema } from '@hua/contracts'
+import type { ModelSpec } from '@hua/generation'
+import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
+import type { DerivationId } from '@hua/media-store'
 import { expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { Playback, replay } from '../../../../evals/run.ts'
 import { definition, directorDefinition, directorId, directorPersona, directorPersonaVersion, persona, personaVersion, presetId } from '../src/index.ts'
 import { generalConfig, host, registry, registryConfig, route, standardConfig } from './host.ts'
@@ -280,4 +286,104 @@ it('restores the logged selection and reports an unavailable definition with the
     code: 'agent-preset/not-found', details: { agentPreset: presetId, available: ['standard'] },
   })
   expect(ctx.tools.get('canvas_read', agent)).toBeDefined()
+})
+
+// 1x1 transparent PNG used as derived tail frame in the hua-base assembly test.
+const ONE_PIXEL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+)
+
+const continuationVideoSpec: ModelSpec = {
+  key: ModelKeySchema.parse('mock:continuation-video'),
+  kind: 'video',
+  displayName: 'Mock Continuation Video',
+  paramsSchema: z.object({ prompt: z.string().min(1), durationSeconds: z.number().int().positive().default(5) }),
+  capabilities: { outputKind: 'video', maxInputImages: 1, supportsFirstFrame: true },
+  pricingProfile: { currency: 'CNY', estimate: () => ({ currency: 'CNY', amount: 2.5, metrics: {} }) },
+  prepareConfig: ({ params, media }) => ({ prompt: params.prompt, durationSeconds: params.durationSeconds, media }),
+  parseConfig: config => config,
+  getTaskMode: () => 'async',
+  getPricingInput: () => ({}),
+  collectInputResources: () => [],
+}
+
+it('quotes a continuation video node in hua-base assembly using sibling media services', async () => {
+  const { ctx, open, create } = await host()
+  ctx.generation.models.register(continuationVideoSpec)
+  const agent = await open('continuation-assembly')
+  const { id: canvasId } = ctx.canvas.create({ title: '接续测试' })
+  ctx.canvas.bindSession(canvasId, agent.session.id)
+  const shot1Id = newNodeId()
+  const shot2Id = newNodeId()
+  const videoId = newMediaObjectId()
+  const origin = { author: 'person', clientId: 'assembly-test' } as const
+  ctx.canvasYjs.transact(canvasId, origin, [
+    {
+      kind: 'write_node',
+      node: {
+        id: shot1Id, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+        data: {
+          nodeType: 'video_generation', title: '镜头一', model: continuationVideoSpec.key,
+          prompt: 'shot one', params: { durationSeconds: 5 }, mediaSlots: {},
+          mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [videoId] }] },
+        },
+      },
+    },
+    {
+      kind: 'write_node',
+      node: {
+        id: shot2Id, createdBy: 'person', frame: { position: { x: 320, y: 0 } },
+        data: {
+          nodeType: 'video_generation', title: '镜头二', model: continuationVideoSpec.key,
+          prompt: 'shot two', params: { durationSeconds: 5 }, mediaSlots: {},
+          mediaView: { versions: [] },
+        },
+      },
+    },
+    {
+      kind: 'write_edge',
+      edge: { id: newEdgeId(), kind: 'continuation', source: shot1Id, target: shot2Id },
+    },
+  ])
+  const derive = vi.spyOn(ctx.mediaDerive, 'derive').mockResolvedValue({
+    id: uuidv7() as DerivationId,
+    mediaId: videoId,
+    kind: 'tail_frame',
+    tailEndsFlat: false,
+    bytes: ONE_PIXEL_PNG,
+    sha256: createHash('sha256').update(ONE_PIXEL_PNG).digest('hex'),
+    width: 1,
+    height: 1,
+    durationMs: 5000,
+  })
+  const approvalRequests: unknown[] = []
+  agent.ctx.on('approval/request', request => {
+    approvalRequests.push(request)
+    return Promise.resolve<ApprovalOutcome>('allowed-once')
+  })
+  const playback = new Playback({
+    prompt: '为镜头二生成接续视频',
+    replies: [
+      { name: 'generate_video', args: { nodeId: shot2Id } },
+      '镜头二视频任务已提交。',
+    ],
+    tools: ['generate_video'],
+    errors: [],
+  })
+  const dispose = ctx.llm.registerAdapter([route.provider], playback)
+  const run = await replay(agent, playback)
+  dispose()
+  expect(run.errors).toEqual([])
+  expect(derive).toHaveBeenCalledWith(videoId, { kind: 'tail_frame' }, expect.any(AbortSignal))
+  expect(approvalRequests).toHaveLength(1)
+  expect(create).toHaveBeenCalledOnce()
+  const submittedMedia = create.mock.calls[0]?.[0].draft.media
+  expect(submittedMedia).toHaveLength(1)
+  expect(submittedMedia?.[0]).toMatchObject({ kind: 'image', role: 'first_frame' })
+  expect(ctx.mediaStore.get(submittedMedia![0]!.mediaObjectId)).toMatchObject({ mime: 'image/png' })
+  const toolResult = run.events.find(event => event.type === 'tool/result')
+  expect(toolResult?.data.meta).toMatchObject({
+    schema: 'hua.generate-video.v1', canvasId, nodeId: shot2Id, estimate: { currency: 'CNY', amount: 2.5 },
+  })
 })

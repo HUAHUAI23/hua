@@ -47,7 +47,7 @@ function appendOutput(ctx: Context, snapshot: CanvasSnapshot, runId: FlowRunId, 
 type PlannedInput = NodeTaskInput | ((signal: AbortSignal) => Promise<NodeTaskInput>)
 
 /**
- * @param ctx - Host model and connection services.
+ * @param ctx - Host model, connection, and media services (callers invoking the deferred continuation function must inject mediaDerive and mediaStore).
  * @param snapshot - Canvas state used for pricing or submission.
  * @param nodeId - Generation target.
  * @returns The draft and billing source, deferred for video continuation.
