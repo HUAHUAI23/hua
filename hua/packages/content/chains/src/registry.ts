@@ -5,6 +5,7 @@ import { promptLocales, type PromptLocale, type PromptProtocols } from '@hua/pro
 import type { ChainDefinition, ChainDescriptor } from './contract.ts'
 import { ChainError, type ChainErrorCode } from './errors.ts'
 import type { ChainKey, ChainRequest, ChainRunId } from './requests.ts'
+import type { ChainModelStream } from './stream.ts'
 import type { ChainCompletion } from './results.ts'
 
 /** 业务键与提示词入口之间的唯一映射。 */
@@ -25,6 +26,8 @@ export const chainDefinitions = [
 export interface ChainExecution {
   readonly runId: ChainRunId
   readonly owner?: Agent
+  /** 仅绑定已审批模型的 Host job 提供。 */
+  readonly model?: Pick<ChainModelStream, 'streamChainText' | 'usage'>
   readonly signal: AbortSignal
   /** 进度和截至当前已发生的累计用量，取消时保留。 */
   readonly progress: (completed: number, usage: CostEstimate, attempt?: number) => void

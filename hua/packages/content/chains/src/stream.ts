@@ -1,0 +1,200 @@
+/** 一次 job 共用一份调用预算。模型只交付待校验的原文，预览不进入候选。 */
+import type { Context } from '@deepseek-ai/cordis'
+import { BlockAssembler } from '@deepseek-ai/dsh-llm'
+import type { TokenUsage } from '@deepseek-ai/dsh-llm/types'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { CostEstimate } from '@hua/generation'
+import { ChainError } from './errors.ts'
+import { prepareChainRepair } from './input.ts'
+import { checkChainApproval, checkChainTokens, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
+import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
+import type { ChainRunId } from './requests.ts'
+
+/** 单次实际派发，供 Host 传给 @hua/usage 的 recordUsage。 */
+export interface ChainCallUsage {
+  readonly callRef: string
+  readonly operation: 'llm'
+  readonly sessionId: SessionId
+  readonly source: 'cloud' | 'byok'
+  readonly modelKey: string
+  readonly currency: string
+  readonly metric: 'token'
+  readonly quantity: number
+  readonly costRef?: number
+  readonly latencyMs: number
+  readonly outcome: 'succeeded' | 'failed' | 'cancelled' | 'unknown'
+}
+
+/** 仅供 Host 注入，预览按工作项和尝试隔离。 */
+export interface ChainModelBinding {
+  readonly ctx: Pick<Context, 'llm' | 'sessions'>
+  readonly quote: ChainQuote
+  readonly session: Session
+  readonly policy: ChainSpendPolicy
+  readonly recordUsage: (usage: ChainCallUsage) => void
+  readonly preview?: (event: {
+    readonly runId: ChainRunId
+    readonly unit: number
+    readonly attempt: number
+    readonly delta: string
+    readonly text: string
+  }) => void
+}
+
+interface Response {
+  readonly input: ChainInputSnapshot
+  readonly text: string
+}
+
+function counters(usage: TokenUsage) {
+  const { inputTokens, outputTokens, cacheReadTokens = 0, cacheWriteTokens = 0, reasoningTokens = 0 } = usage
+  const metrics = { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens }
+  if (Object.values(metrics).some(n => !Number.isSafeInteger(n) || n < 0)) {
+    throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+  }
+  return metrics
+}
+
+function amount(quote: ChainQuote, usage: ReturnType<typeof counters>): number {
+  const { price } = quote
+  return (usage.inputTokens * price.input + usage.outputTokens * price.output
+    + usage.cacheReadTokens * price.cacheRead + usage.cacheWriteTokens * price.cacheWrite) / 1e6
+}
+
+/** 同一工作项只有上次正常结束后才能发起修复，失败或未知结果不自动重发。 */
+export class ChainModelStream {
+  readonly #responses = new Map<number, Response | undefined>()
+  readonly #metrics = { calls: 0, unknownCalls: 0, ...counters({ inputTokens: 0, outputTokens: 0 }) }
+  #attempt = 1
+  #blocked?: ChainError
+
+  constructor(
+    private readonly binding: ChainModelBinding,
+    private readonly runId: ChainRunId,
+    private readonly signal: AbortSignal,
+    private readonly progress: (usage: CostEstimate, attempt: number) => void,
+  ) {}
+
+  /** @returns 所有实际派发的累计用量，不把未知用量当成已确认的零费用。 */
+  get usage(): CostEstimate {
+    const { quote } = this.binding
+    return { currency: quote.price.currency, amount: amount(quote, this.#metrics), metrics: { ...this.#metrics } }
+  }
+
+  /** 成功结算前关闭调用入口，拒绝把尚未结束的流作为候选。 */
+  complete(): void {
+    if (this.#blocked) throw this.#blocked
+    if (this.binding.quote.units.some((_, unit) => !this.#responses.get(unit))) {
+      throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+    }
+    this.#blocked = new ChainError('HUA_CHAIN_INTERRUPTED')
+  }
+
+  /**
+   * @param unit - 报价中从零开始的工作项序号。
+   * @param diagnostic - 仅修复时提供的定位和修复要求。
+   * @returns 正常结束的可见原文，仍须由链执行器校验。
+   */
+  async streamChainText(unit: number, diagnostic?: string): Promise<string> {
+    const { quote, session, policy } = this.binding
+    const initial = quote.units[unit]
+    if (!initial) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    this.signal.throwIfAborted()
+    const previous = this.#responses.get(unit)
+    if (this.#responses.has(unit) && !previous) throw new ChainError('HUA_CHAIN_KEY_CONFLICT')
+    let input: ChainInputSnapshot
+    if (previous) {
+      if (!diagnostic?.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+      if (previous.input.attempt > quote.limits.maxRepairs) throw new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
+      input = prepareChainRepair(previous.input, previous.text, diagnostic)
+    } else {
+      if (diagnostic !== undefined) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+      input = { ...initial, runId: this.runId }
+    }
+    checkChainTokens(policy, input.request, quote.limits)
+    this.#check()
+    this.#responses.set(unit, undefined)
+    const text = await callLoggedChainModel(session, this.binding.ctx.sessions, input, this.signal,
+      (request, signal) => this.#consume(unit, input.attempt, request, signal))
+    this.signal.throwIfAborted()
+    this.#responses.set(unit, { input, text })
+    return text
+  }
+
+  async #consume(unit: number, attempt: number, request: ChainModelRequest, signal: AbortSignal): Promise<string> {
+    const { quote, session, ctx } = this.binding
+    this.#check()
+    const assembler = new BlockAssembler()
+    const started = Date.now()
+    this.#attempt = Math.max(this.#attempt, attempt)
+    this.#metrics.calls++
+    this.#metrics.unknownCalls++
+    let known: ReturnType<typeof counters> | undefined
+    let preview = ''
+    let finished = false
+    let outcome: ChainCallUsage['outcome'] = 'unknown'
+    try {
+      const stream = ctx.llm.stream({ ...request, signal })
+      this.progress(this.usage, this.#attempt)
+      signal.throwIfAborted()
+      for await (const chunk of stream) {
+        signal.throwIfAborted()
+        assembler.push(chunk)
+        if (chunk.type === 'text-delta' && this.binding.preview) {
+          preview += chunk.text
+          this.binding.preview({ runId: this.runId, unit, attempt, delta: chunk.text, text: preview })
+        }
+        if (chunk.type === 'usage') {
+          // 同一流的用量是截至当前的快照，后一次替代前一次。
+          const next = counters(chunk.usage)
+          if (!known) this.#metrics.unknownCalls--
+          for (const key of Object.keys(next) as (keyof typeof next)[]) {
+            this.#metrics[key] += next[key] - (known?.[key] ?? 0)
+          }
+          known = next
+          if (next.inputTokens + next.cacheReadTokens + next.cacheWriteTokens > quote.limits.maxInputTokens
+            || next.outputTokens > quote.limits.maxTokens) this.#blocked = new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
+          this.progress(this.usage, this.#attempt)
+        }
+        if (chunk.type === 'finish') {
+          finished = true
+          break
+        }
+      }
+      signal.throwIfAborted()
+      if (!finished || !known) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      if (this.#blocked) throw this.#blocked
+      switch (assembler.finish.kind) {
+        case 'stop':
+          outcome = 'succeeded'
+          return assembler.blocks().map(block => block.type === 'text' ? block.text : '').join('')
+        case 'aborted':
+          outcome = 'cancelled'
+          throw new ChainError('HUA_CHAIN_INTERRUPTED')
+        case 'error':
+          outcome = 'failed'
+          throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
+        default:
+          // 截断、工具请求和未知结束类型均不能作为完整文本。
+          outcome = 'failed'
+          throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+      }
+    } finally {
+      if (!known) this.#blocked = new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      this.binding.recordUsage({
+        callRef: `chain:${this.runId}:${unit}:${attempt}`, operation: 'llm', sessionId: session.id,
+        source: request.provider.startsWith('cloud/') ? 'cloud' : 'byok',
+        modelKey: `${request.provider}/${request.model}`, metric: 'token', currency: quote.price.currency,
+        quantity: known ? known.inputTokens + known.outputTokens + known.cacheReadTokens + known.cacheWriteTokens : 0,
+        ...(known && { costRef: amount(quote, known) }),
+        latencyMs: Date.now() - started, outcome: signal.aborted ? 'cancelled' : outcome,
+      })
+    }
+  }
+
+  #check(): void {
+    if (this.#blocked) throw this.#blocked
+    checkChainApproval(this.binding.quote, this.binding.policy)
+    this.signal.throwIfAborted()
+  }
+}
