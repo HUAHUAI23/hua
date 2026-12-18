@@ -235,11 +235,14 @@ it('分段报价绑定实际媒体、协议与单价，同一材料可复核，�
   segments[0]!.toMs = 15
   expect(quote.units[0]?.context.media[0]).toMatchObject({ toMs: 20 })
   const changed = await prepare()
-  expect(() => checkChainApproval(changed, policy)).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
-  expect(() => checkChainApproval(quote, { ...policy, approval: () => undefined })).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
-  expect(() => checkChainApproval(quote, { ...policy, approval: () => ({ ...grant, amount: 0 }) }))
-    .toThrow('HUA_CHAIN_BUDGET_EXCEEDED')
+  expect(() => { checkChainApproval(changed, policy) }).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
+  expect(() => {
+    checkChainApproval(quote, { ...policy, approval: () => undefined })
+  }).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
+  expect(() => {
+    checkChainApproval(quote, { ...policy, approval: () => ({ ...grant, amount: 0 }) })
+  }).toThrow('HUA_CHAIN_BUDGET_EXCEEDED')
   price.cacheRead = 0.5
-  expect(() => checkChainApproval(quote, policy)).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
+  expect(() => { checkChainApproval(quote, policy) }).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
   expect(await readChainInputSnapshots(session)).toEqual([])
 })

@@ -24,7 +24,7 @@ async function host(custom?: chains.ChainExecutor) {
   const start = vi.fn((spec: JobSpec) => {
     const id = brandString<JobId>('job')
     const hooks = spec.run({ id, append() {}, updateProgress() {} })
-    void hooks.done.then(() => done.resolve(undefined))
+    void hooks.done.then(() => { done.resolve(undefined) })
     return id
   })
   ctx.provide('jobs', { start })
@@ -123,7 +123,9 @@ it('预览不可应用，初次和修复各计一次，最终正文只取已结�
   expect(logged.map(item => [item.runId, item.attempt])).toEqual([[id, 1], [id, 2]])
   expect(JSON.stringify(logged[1]?.request.messages)).toMatch(/缺标题.*第一行请补标题/)
   for (const [index, snapshot] of logged.entries()) {
-    expect(stream.mock.calls[index]?.[0]).toEqual({ ...snapshot.request, signal: expect.any(AbortSignal) })
+    const { signal, ...request } = stream.mock.calls[index]![0]
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(request).toEqual(snapshot.request)
   }
   expect(jobs.outcome(id)).toMatchObject({
     status: 'succeeded', candidate: { content: '终稿' },
@@ -174,14 +176,14 @@ it('取消时保留已派发但用量未知的尝试，迟到的增量和结果�
   const { run, jobs, preview, stream, recordUsage } = await host()
   const pending = Promise.withResolvers<undefined>()
   const written = Promise.withResolvers<undefined>()
-  recordUsage.mockImplementation(() => written.resolve(undefined))
+  recordUsage.mockImplementation(() => { written.resolve(undefined) })
   stream.mockImplementationOnce(async function* () {
     yield { type: 'text-delta', index: 0, text: '开头' }
     await pending.promise
     yield* answer('已过期')
   })
   const received = Promise.withResolvers<undefined>()
-  preview.mockImplementation(() => received.resolve(undefined))
+  preview.mockImplementation(() => { received.resolve(undefined) })
   const { id } = run()
   await received.promise
   jobs.cancel(id)

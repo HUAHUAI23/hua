@@ -212,7 +212,9 @@ export class ChainJobs {
     const id = entry.run.id
     let current = entry
     const model: ChainModelStream | undefined = binding.model && new ChainModelStream(
-      binding.model, id, signal, (usage, attempt) => progress(current.run.progress.completed, usage, attempt),
+      binding.model, id, signal, (usage, attempt) => {
+        progress(current.run.progress.completed, usage, attempt)
+      },
     )
     const progress: ChainExecution['progress'] = (completed, usage, attempt = current.run.attempt) => {
       if (!this.#active.has(id) || completed < current.run.progress.completed || attempt < current.run.attempt) return
