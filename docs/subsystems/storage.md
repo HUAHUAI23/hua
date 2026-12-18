@@ -295,6 +295,40 @@ A run was created, its execution changed, or a member’s output freshness chang
 
 Source: [`hua/packages/canvas/flows/src/contract.ts`](../../hua/packages/canvas/flows/src/contract.ts)
 
+<a id="huachainsprogress--emit"></a>
+
+#### `hua/chains/progress` — emit
+
+运行已登记或进度已提交。
+
+```ts cordis-catalog
+/**
+ * 运行已登记或进度已提交。
+ * @mode emit
+ * @param event - 已提交的进度。
+ */
+'hua/chains/progress'(event: ChainProgressEvent): void
+```
+
+Source: [`hua/packages/content/chains/src/jobs.ts`](../../hua/packages/content/chains/src/jobs.ts)
+
+<a id="huachainssettled--emit"></a>
+
+#### `hua/chains/settled` — emit
+
+运行已提交首个终态。
+
+```ts cordis-catalog
+/**
+ * 运行已提交首个终态。
+ * @mode emit
+ * @param event - 终态和查询标识。
+ */
+'hua/chains/settled'(event: ChainSettledEvent): void
+```
+
+Source: [`hua/packages/content/chains/src/jobs.ts`](../../hua/packages/content/chains/src/jobs.ts)
+
 <a id="huadocumentsupdated--emit"></a>
 
 #### `hua/documents/updated` — emit
