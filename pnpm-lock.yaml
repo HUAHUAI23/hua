@@ -3326,12 +3326,21 @@ importers:
 
   hua/packages/content/reference-video-local:
     dependencies:
+      '@deepseek-ai/dsh-attachment':
+        specifier: workspace:~
+        version: link:../../../../packages/attachment/attachment
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
       '@deepseek-ai/dsh-jobs':
         specifier: workspace:^
         version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -3344,9 +3353,15 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../../agent/policy
       '@hua/reference-video':
         specifier: workspace:~
         version: link:../reference-video
+      big.js:
+        specifier: ^7.0.1
+        version: 7.0.1
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -3354,9 +3369,21 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-session-persistence-jsonl':
+        specifier: workspace:~
+        version: link:../../../../packages/session/session-persistence-jsonl
+      '@hua/attachments-media':
+        specifier: workspace:~
+        version: link:../../media/attachments-media
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@types/big.js':
+        specifier: ^6.2.2
+        version: 6.2.2
 
   hua/packages/content/story-assets:
     dependencies:
