@@ -1,9 +1,12 @@
 /** Host 向工作台、工具和事实摘要提供的同步服务。 */
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
-  CreateScriptInput, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, Position,
-  Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  CreateScriptInput, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf,
+  PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
+  RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
+
+export type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent }
 
 /** 每次访问均检查 Host 授权，越域和不存在统一报 HUA_PLY_NOT_FOUND。 */
 export interface Playbooks {
@@ -84,27 +87,6 @@ export interface Playbooks {
    * @returns 有效交付稿的确切版本，缺失或过期时报告阻塞位置。
    */
   handoff(id: ScriptId, episode: number | null): BasisRef
-}
-
-/** 方法或作品提交后的失效通知。 */
-export interface PlaybookChanged {
-  readonly scope: DocumentScope
-  readonly methodId: MethodId
-  readonly scriptId?: ScriptId
-  readonly revision?: number
-  readonly position?: Position
-}
-
-/** 按键找回链运行 ID 时即使状态不变也发送一次，接收方回查运行。 */
-export type PlaybookRunEvent = Pick<RunView, 'scriptId' | 'position' | 'state' | 'chainRunId' | 'errorCode'>
-  & { readonly runId: RunId }
-
-/** 每个新提交的检查点只通知一次。 */
-export interface PlaybookCheckpointEvent extends BasisRef {
-  readonly scriptId: ScriptId
-  readonly revision: number
-  readonly position: Position
-  readonly seq: number
 }
 
 declare module '@deepseek-ai/cordis' {
