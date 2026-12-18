@@ -17,7 +17,9 @@ const position = z.object({
   episode: z.int().positive().nullable(),
 })
 const ref = z.object({ documentId: DocumentIdSchema, version: z.int().positive() })
-const materials = z.array(z.union([ref.extend({ position: z.null() }), ref.extend({ position, checkpointId })]))
+const materials = z.array(z.union([
+  ref.extend({ position: z.null() }), ref.extend({ position, checkpointId, sourceSeq: z.int().positive() }),
+]))
 const target = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('create'), title: z.string() }),
   z.object({ kind: z.literal('save'), documentId: DocumentIdSchema, expectedVersion: z.int().positive() }),
@@ -31,17 +33,25 @@ export function loadHistory(db: SqliteSession, work: ScriptState): void {
   const rows = db.all(`SELECT c.*, r.id AS run_id FROM script_checkpoints c
     LEFT JOIN script_runs r ON r.script_id=c.script_id AND r.checkpoint_id=c.id
     WHERE c.script_id=? AND c.deleted_at IS NULL ORDER BY c.seq`, [work.id])
+  const sequences = new Map(rows.map(row => [checkpointId.parse(row.id), z.int().positive().parse(row.seq)]))
   for (const row of rows) {
     const slot = locate(work.slots, position.parse({
       stageId: row.stage_id, stepId: row.step_id, episode: row.episode_no === 0 ? null : row.episode_no,
     }))
+    const inputs = materials.parse(JSON.parse(z.string().parse(row.inputs_json))).map(input => {
+      if (input.position === null) return input
+      const { sourceSeq, ...material } = input
+      if (sequences.get(input.checkpointId) !== sourceSeq) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+      return material
+    })
     slot.history.push({
       id: checkpointId.parse(row.id), parentId: checkpointId.nullable().parse(row.parent_id),
       position: slot.position, seq: z.int().positive().parse(row.seq),
       documentId: DocumentIdSchema.parse(row.document_id), version: z.int().positive().parse(row.version),
-      inputs: materials.parse(JSON.parse(z.string().parse(row.inputs_json))),
-      ...(row.run_id === null ? { kind: 'amend' } as const : {
-        kind: 'adopt' as const, runId: brandString<RunId>(z.string().regex(UUID_V7_PATTERN).parse(row.run_id)),
+      inputs,
+      ...(row.author === 'person' ? { kind: 'amend' } as const : {
+        kind: 'adopt' as const,
+        ...(row.run_id === null ? {} : { runId: brandString<RunId>(z.string().regex(UUID_V7_PATTERN).parse(row.run_id)) }),
       }),
     })
   }

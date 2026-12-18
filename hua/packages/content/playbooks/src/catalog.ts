@@ -10,7 +10,8 @@ import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, validateMethod } from './positions.ts'
-import { ScriptState, validateCreation, validateEpisodes } from './script.ts'
+import { basis, ScriptState, validateCreation, validateEpisodes } from './script.ts'
+import { saveCheckpoint } from './stored-checkpoints.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
   CreateScriptInput, Edit, RunId, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
@@ -105,7 +106,7 @@ function scriptSummary(row: SqliteRow): ScriptSummary {
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
 export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read'> & {
+  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
     /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
     commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt, author: string): void
   } {
@@ -198,6 +199,30 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
     },
     read(id, focus) {
       return storage(() => database.read(db => script(db, id)).view(focus))
+    },
+    handoff(id, episode) {
+      return storage(() => database.read(db => script(db, id).handoff(episode)))
+    },
+    amend(step, draft) {
+      const { cp, view } = storage(() => database.transaction(db => {
+        const work = script(db, step.scriptId)
+        const active = db.get(`SELECT id FROM script_runs WHERE script_id=?
+          AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [work.id])
+        if (active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: brandString<RunId>(text(active.id)) })
+        const cp = work.amend(step, draft)
+        if (cp) {
+          saveCheckpoint(db, work, cp)
+          work.updatedAt = number(db.get('SELECT updated_at FROM scripts WHERE id=?', [work.id])?.updated_at)
+        }
+        return { cp, view: work.view(step) }
+      }))
+      if (cp) {
+        const { id: scriptId, methodId, revision, scope } = view
+        const { position, seq } = cp
+        notify({ scope, methodId, scriptId, revision, position })
+        ctx.emit('hua/playbooks/checkpoint', { scriptId, revision, position, seq, ...basis(cp) })
+      }
+      return view
     },
     commitAdoption({ scriptId, expectedRevision }, runId, receipt, author) {
       const { work, cp } = storage(() => database.transaction(db => {
