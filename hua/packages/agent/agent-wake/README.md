@@ -1,13 +1,13 @@
 # @hua/agent-wake
 
-插件通过 `ctx.genTasks.deliveryReceipts(leaseMs)` 读取和更新通知进度。每次按会话批量领取，租约令牌只属于这次领取。过期后其他 Host 可接管，原持有人的确认无法覆盖新收据状态。
+插件通过 `ctx.genTasks.deliveryReceipts(leaseMs)` 读取和更新生成与成片合成任务的通知进度。每次按会话批量领取，租约令牌只属于这次领取。过期后其他 Host 可接管，原持有人的确认无法覆盖新收据状态。
 
-消息来源 `hua-task-notice` 的 `notices` 数组记录每个任务 ID 和状态版本，供 Session 重放去重。正文不包含收据键。
+消息来源 `hua-task-notice` 的 `notices` 数组记录每个任务 ID 和状态版本，合成任务附带 `kind: compose` 和项目 ID。按任务种类、ID 和版本在 Session 日志中去重，旧记录缺省为生成任务。合成通知按项目回查并核对发起 Session 和终态版本。正文不包含收据键。
 
-启动和订阅建立后各扫描一次，后续由 `hua/task/settled` 触发。配置 `leaseMs` 默认 60 秒，`retryMs` 默认 30 秒，用于其他进程占用 Session 写入权时的重查。未到期的租约在到期时自动复查。
+启动和订阅建立后各扫描一次，后续由 `hua/task/settled` 和 `hua/task/local-settled` 触发。配置 `leaseMs` 默认 60 秒，`retryMs` 默认 30 秒，用于其他进程占用 Session 写入权时的重查。未到期的租约在到期时自动复查。
 
 插件通过 `sessionController` 恢复会话，检查收件箱入队事件和用户消息，合并剩余通知。空闲时调用 `followup`，运行时调用 `inject`。只有 Session 刷盘确认后才完成收据。未确认的收据保留为 `unknown`，下次扫描时重新检查日志。
 
 若整批通知都已入过队，且空闲 Agent 的当前收件箱仍有本批通知，插件复用其中一条消息及其原 ID 唤醒 Agent。已消费或已撤回的通知不会重新投递。
 
-插件等待已绑定的 `hua-generation` Job 结算，`ToolJobs` 因此跳过通用通知。模型只接收带收据键的任务通知。其他类型的 Job 仍由 `ToolJobs` 通知。
+插件等待已绑定的 `hua-generation` 和 `hua-compose` Job 结算，`ToolJobs` 因此跳过通用通知。模型只接收带收据键的任务通知。其他类型的 Job 仍由 `ToolJobs` 通知。

@@ -1,8 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { TaskOriginSchema } from '@hua/contracts'
-import { newMediaObjectId } from '@hua/ids'
-import type { GenTask } from '@hua/gen-tasks'
+import { newMediaObjectId, newProjectId } from '@hua/ids'
+import { createPersistentLocalTasks, type GenTask } from '@hua/gen-tasks'
 import { createTestEnvironment } from '@hua/test-support'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { Receipts } from '../../../generation/gen-tasks/src/receipts.ts'
@@ -35,6 +35,9 @@ async function fixture(status: 'running' | 'idle') {
     get: (id: string) => tasks.get(id),
     deliveryReceipts: (leaseMs: number) => new Receipts(env.database, leaseMs),
   })
+  const local = createPersistentLocalTasks({ database: env.database, events: ctx, startJob: () => { throw new Error('unexpected Job') } })
+  ctx.provide('localTasks', local)
+  ctx.effect(() => () => { local.dispose() }, 'test.local-tasks')
   await ctx.plugin(wake)
   function publish(status: 'unknown' | 'succeeded') {
     const notice = settle(env.database, status)
@@ -51,7 +54,7 @@ async function fixture(status: 'running' | 'idle') {
     return notice
   }
   const states = () => env.database.read(db => db.all('SELECT state FROM gen_task_deliveries').map(row => row.state))
-  return { agent, flush, resolveAgent, publish, states, mediaId }
+  return { agent, flush, resolveAgent, publish, states, mediaId, local, ctx, database: env.database }
 }
 
 it.each(['idle', 'running'] as const)('combines same-session receipts for a %s agent', async status => {
@@ -80,4 +83,31 @@ it.each(['false', 'throw'])('keeps an unconfirmed flush (%s) unknown', async out
   publish('unknown')
   await vi.waitFor(() => { expect(states()).toEqual(['unknown']) })
   expect(agent.followup).toHaveBeenCalledOnce()
+})
+
+it('同一会话合并生成与合成终态，过滤成片的内部信息', async () => {
+  const { ctx, local, database, agent, publish, states } = await fixture('running')
+  const projectId = newProjectId()
+  const initiator = TaskOriginSchema.parse({ ...origin, initiator: { author: 'agent', sessionId: session, callId: 'compose' } }).initiator
+  ctx.effect(() => local.registerExecutor('compose', {
+    run: async () => ({ status: 'failed', error: { code: 'HUA_COMPOSE_TIMEOUT', stage: 'mux' } }),
+  }))
+  const { taskId } = local.enqueue({ kind: 'compose', projectId, initiator, inputDigest: 'private', idempotencyKey: 'private' }, () => {})
+  const done = local.run(projectId, taskId)
+  const generation = publish('succeeded')
+  const { statusVersion } = await done
+  await vi.waitFor(() => {
+    expect(states()).toEqual(['delivered'])
+    expect(database.read(db => db.get('SELECT state FROM local_task_deliveries')?.state)).toBe('delivered')
+  })
+  expect(agent.inject).toHaveBeenCalledOnce()
+  const message = agent.inject.mock.calls[0]![0]
+  expect(message.source).toEqual({
+    kind: 'hua-task-notice', notices: [generation, { kind: 'compose', projectId, taskId, statusVersion }],
+  })
+  const text = JSON.stringify(message.content)
+  expect(text).toContain('HUA_COMPOSE_TIMEOUT')
+  expect(text).toContain('mux')
+  expect(text).not.toContain('private')
+  expect(text).not.toContain(taskId)
 })

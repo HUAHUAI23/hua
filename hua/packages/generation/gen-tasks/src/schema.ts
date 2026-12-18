@@ -101,4 +101,25 @@ export const LOCAL_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE INDEX local_tasks_project_created ON local_tasks(project_id, created_at DESC, task_id DESC);
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    db.exec(`
+      CREATE TABLE local_task_deliveries (
+        task_id TEXT NOT NULL REFERENCES local_tasks(task_id) ON DELETE CASCADE,
+        status_version INTEGER NOT NULL CHECK(status_version > 0),
+        session_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','delivering','delivered','unknown')),
+        lease_owner TEXT,
+        lease_until INTEGER,
+        delivered_at INTEGER,
+        PRIMARY KEY(task_id, status_version)
+      ) STRICT;
+      CREATE INDEX local_task_deliveries_pending ON local_task_deliveries(session_id) WHERE state != 'delivered';
+      INSERT INTO local_task_deliveries(task_id,status_version,session_id,state)
+        SELECT task_id,status_version,json_extract(initiator_json,'$.sessionId'),'pending'
+        FROM local_tasks WHERE status IN ('succeeded','failed','cancelled')
+          AND json_extract(initiator_json,'$.author')='agent';
+    `)
+  },
 }]
