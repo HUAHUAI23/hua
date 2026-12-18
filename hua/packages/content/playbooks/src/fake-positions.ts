@@ -76,7 +76,7 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
   for (const { id: stageId, steps, episodic } of method.stages) {
     const stage: Slot[] = []
     const follows = slots.filter(slot => slot.position.stageId === episodic?.follows)
-    function add(definition: StepDefinition, episode: number | null) {
+    function add(definition: StepDefinition, episode: number | null, prior: Slot | undefined): Slot {
       const inputs = new Set<Slot>()
       const followed = episode === null ? undefined : follows.findLast(s => s.position.episode === episode)
       for (const ref of definition.context) {
@@ -93,7 +93,6 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
         }
       }
       const required = new Set(inputs)
-      const prior = stage.at(-1)
       if (prior) required.add(prior)
       else if (!episodic?.follows) for (const slot of previous) required.add(slot)
       if (followed) required.add(followed)
@@ -103,10 +102,13 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
       }
       stage.push(slot)
       slots.push(slot)
+      return slot
     }
-    for (const step of steps) if (step.scope === 'series') add(step, null)
+    let prepared: Slot | undefined
+    for (const step of steps) if (step.scope === 'series') prepared = add(step, null, prepared)
     for (const { episode } of episodes) {
-      for (const step of steps) if (step.scope === 'episode') add(step, episode)
+      let prior = prepared
+      for (const step of steps) if (step.scope === 'episode') prior = add(step, episode, prior)
     }
     previous = stage
   }
