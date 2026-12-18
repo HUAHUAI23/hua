@@ -10,12 +10,11 @@
 - `analyze` 在同域内用原键重试时，改变输入报 `HUA_REF_KEY_CONFLICT`。输入相同且当前会话、审批会话、请求键、指纹、预算金额与币种均与原审批一致时，返回原运行的当前状态。审批不匹配报 `HUA_REF_APPROVAL_REQUIRED`，原运行保持不变。
 - `save` 只采纳本绑定成功运行中的指定镜头，整批校验后只写一次 DOC。遇到 `HUA_DOC_VERSION_CONFLICT` 先读最新稿，写入结果不明时先核对历史。候选不自动覆盖手改稿。
 
-## 事件
+## 测试回调
 
-- 绑定或解除提交后，`hua/reference/changed` 发送 `ReferenceChanged`，包含作用域、绑定 ID、文档 ID、操作和修订号。按绑定的 `rev` 去重。
-- 状态变化或一批结果提交后，`hua/reference/progress` 发送 `RefProgress`，包含作用域、绑定 ID、运行 ID、序号、状态、已完成批数、总批数和可选错误码。按运行的 `seq` 去重。
+`createFakeReferenceVideo` 的 `changed` 与 `progress` 选项仅在内存夹具提交后调用，供测试观察结果。当前服务没有注册对应的 Cordis 事件；生产事件会在实际 Host 发出方实现时声明。
 
-断线或跳号后用 `read` 重读。事件用于同步视图，不直接进入模型输入。
+回调不替代 `read`，也不进入模型输入。
 
 ## 契约测试
 

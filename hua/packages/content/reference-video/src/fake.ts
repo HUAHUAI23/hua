@@ -21,7 +21,9 @@ export interface FakeReferenceVideoOptions {
   readonly documents: Pick<Documents, 'read' | 'save'>
   readonly media: (scope: DocumentScope, id: MediaObjectId) => FakeSource | undefined
   readonly model: (key: ModelKey) => FakeVisionModel | undefined
+  /** 接收 fake 内存提交通知的测试回调，不代表 Cordis 事件。 */
   readonly changed?: (event: ReferenceChanged) => void
+  /** 接收 fake 运行进度的测试回调，不代表 Cordis 事件。 */
   readonly progress?: (event: RefProgress) => void
   readonly logger?: Logger
 }

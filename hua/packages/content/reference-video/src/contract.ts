@@ -196,16 +196,4 @@ declare module '@deepseek-ai/cordis' {
     referenceVideo: ReferenceVideo
   }
 
-  interface Events {
-    /** 绑定或解除已提交。
-     * @mode emit
-     * @param change - 绑定修订号与操作。
-     */
-    'hua/reference/changed'(change: ReferenceChanged): void
-    /** 状态变化或一批结果已提交。
-     * @mode emit
-     * @param progress - 当前运行进度，含终态。
-     */
-    'hua/reference/progress'(progress: RefProgress): void
-  }
 }

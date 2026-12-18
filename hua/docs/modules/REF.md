@@ -91,16 +91,7 @@ interface ReferenceVideo {
 - 已采纳正文和编辑历史只由 DOC 备份。恢复后即使缺少本机候选仍能编辑和编译已存版本。来源暂未恢复时标明不可预览，禁止重新分析。取消绑定不会删除已入库的生成结果。
 - 每批调用 `ctx.llm` 前，绑定的 Session 必须已记录实际指令、采样时间、模型参数与可回放的 `ctx.attachments` 附件引用。缓存清空后也应能重建输入。工具结果和卡片持久化在 Session。记录失败停止调用，Session 与 SQLite 不做跨库事务。
 
-## 5. 事件
-
-| 事件 | 时机 | 载荷 | 消费者 |
-|---|---|---|---|
-| `hua/reference/changed` | 绑定或解除事务提交后 | scope、referenceId、documentId、rev、操作 | 面板、媒体引用视图 |
-| `hua/reference/progress` | 运行状态变化或一批落库后，含终态 | scope、referenceId、runId、seq、state、done、total、可选 errorCode | Controller、任务视图、job 进度 |
-
-文档变更沿用 DOC 通知。Controller 仅向有权访问该作用域的订阅者转发。按绑定修订号或运行序号丢弃重复事件，断线或跳号用 `read` 重取。事件不直接注入模型。
-
-## 6. 给模型的工具
+## 5. 给模型的工具
 
 | 工具 | kind | sideEffect | 参数 | 返回 | 卡片 |
 |---|---|---|---|---|---|
