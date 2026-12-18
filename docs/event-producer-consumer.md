@@ -67,6 +67,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:38`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:44`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:31`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
+| `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:204`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | - |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:249`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
 | `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:172`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | - |
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:166`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | - |
