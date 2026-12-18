@@ -64,10 +64,10 @@ function setup() {
   return {
     ctx, database, compose: ctx.compose, ...primary, otherProjectId: other.projectId, otherEdl: other.edl,
     projects, executed, tasks,
-    setTime(value: number) { time = value },
+    setTime: (value: number) => { time = value },
     refs: () => database.read(db => db.all('SELECT media_id,owner_kind,owner_id,role FROM media_runtime_refs ORDER BY role,media_id')),
-    start(id: ComposeTaskId) { running = tasks.run(primary.projectId, id) },
-    async finish(id: ComposeTaskId, status: 'succeeded' | 'failed') {
+    start: (id: ComposeTaskId) => { running = tasks.run(primary.projectId, id) },
+    finish: async (id: ComposeTaskId, status: 'succeeded' | 'failed') => {
       pending.resolve(status === 'succeeded'
         ? { status, outputMediaId: newMediaObjectId() }
         : { status, error: { stage: 'mix', code: 'HUA_COMPOSE_RENDER_FAILED', itemIndex: 0 } })
@@ -115,10 +115,12 @@ it('第二条运行态引用失败回滚任务、清单和第一条引用，不�
   const { ctx, database, compose, projectId, edl, refs } = setup()
   const events: string[] = []
   ctx.on('hua/task/local-updated', event => { events.push(event.status) })
-  database.transaction(db => db.exec(`
-    CREATE TRIGGER reject_second BEFORE INSERT ON media_runtime_refs
-    WHEN EXISTS (SELECT 1 FROM media_runtime_refs WHERE owner_id=NEW.owner_id)
-    BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`))
+  database.transaction(db => {
+    db.exec(`
+      CREATE TRIGGER reject_second BEFORE INSERT ON media_runtime_refs
+      WHEN EXISTS (SELECT 1 FROM media_runtime_refs WHERE owner_id=NEW.owner_id)
+      BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`)
+  })
   const key = uuidv7()
   const submit = () => compose.create(projectId, edl, person, key)
   await expect(submit()).rejects.toMatchObject({ code: 'HUA_COMPOSE_PERSISTENCE_FAILED' })
@@ -126,7 +128,7 @@ it('第二条运行态引用失败回滚任务、清单和第一条引用，不�
   expect(database.read(db => db.all('SELECT * FROM compose_jobs'))).toEqual([])
   expect(refs()).toEqual([])
   expect(events).toEqual([])
-  database.transaction(db => db.exec('DROP TRIGGER reject_second'))
+  database.transaction(db => { db.exec('DROP TRIGGER reject_second') })
   const task = await submit()
   expect(events).toEqual(['queued'])
   expect(refs()).toHaveLength(2)
