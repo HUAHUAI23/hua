@@ -27,7 +27,7 @@ import * as facts from '@hua/facts'
 import * as flows from '@hua/flows'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import type { GenTasks } from '@hua/gen-tasks'
+import { createFakeLocalTasks, type GenTasks } from '@hua/gen-tasks'
 import { newGenTaskId } from '@hua/ids'
 import * as media from '@hua/media-store'
 import * as skills from '@hua/skills'
@@ -144,6 +144,7 @@ export async function host({ missing, sessionBudget }: {
     return id
   })
   ctx.provide('jobs', { start, events: { subscribe: vi.fn() } })
+  ctx.provide('localTasks', createFakeLocalTasks({ database: ctx.huaDb, events: ctx, startJob: start }))
   await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(Registry, registryConfig)
   // Use one real general tool without pulling in shell, networking or the Web UI.
