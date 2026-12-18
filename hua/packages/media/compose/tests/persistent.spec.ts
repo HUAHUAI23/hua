@@ -14,7 +14,7 @@ import { project } from './fixture.ts'
 
 const person = { author: 'person' } as const
 
-function setup() {
+function setup(onSettled?: () => void) {
   const ctx = new Context()
   const { database, path, cleanup } = openTestDatabase()
   onTestFinished(async () => {
@@ -58,6 +58,7 @@ function setup() {
       execution.reportProgress({ stage: 'transcode', completed: 1, total: edl.clips.length })
       return pending.promise
     },
+    onSettled() { onSettled?.() },
   })
 
   let running: ReturnType<typeof tasks.run> | undefined
@@ -65,7 +66,8 @@ function setup() {
     ctx, database, compose: ctx.compose, ...primary, otherProjectId: other.projectId, otherEdl: other.edl,
     projects, executed, tasks,
     setTime: (value: number) => { time = value },
-    refs: () => database.read(db => db.all('SELECT media_id,owner_kind,owner_id,role FROM media_runtime_refs ORDER BY role,media_id')),
+    inputs: () => database.read(db => db.all('SELECT task_id,media_id FROM compose_job_inputs ORDER BY task_id,media_id')),
+    refs: () => database.read(db => db.all('SELECT media_id,owner_kind,owner_id,role FROM media_runtime_refs ORDER BY owner_id,role,media_id')),
     start: (id: ComposeTaskId) => { running = tasks.run(primary.projectId, id) },
     finish: async (id: ComposeTaskId, status: 'succeeded' | 'failed') => {
       pending.resolve(status === 'succeeded'
@@ -82,7 +84,7 @@ describe('ctx.compose SQLite 服务契约', () => {
 })
 
 it('原子提交规范化快照与去重的运行态引用，重放跳过预检，执行时读取原快照', async () => {
-  const { ctx, database, compose, projectId, edl, projects, refs, executed, start, finish } = setup()
+  const { ctx, database, compose, projectId, edl, projects, inputs, refs, executed, start, finish } = setup()
   const original = structuredClone(edl)
   const key = uuidv7()
   const events: string[] = []
@@ -98,6 +100,7 @@ it('原子提交规范化快照与去重的运行态引用，重放跳过预检�
   expect(row).toMatchObject({ project_id: projectId, edl_hash: hash, duration_ms: 8000, output_media_id: null })
   expect(database.read(db => db.get('SELECT input_digest FROM local_tasks WHERE task_id=?', [taskId]))).toEqual({ input_digest: hash })
   const ids = [edl.clips[0]!.mediaId, edl.tracks[0]!.mediaId].sort()
+  expect(inputs()).toEqual(ids.map(media_id => ({ task_id: taskId, media_id })))
   expect(refs()).toEqual(ids.map(media_id => ({ media_id, owner_kind: 'compose_job', owner_id: taskId, role: 'input' })))
   expect(database.read(db => db.all('SELECT * FROM media_refs'))).toEqual([])
   projects.delete(projectId)
@@ -108,11 +111,12 @@ it('原子提交规范化快照与去重的运行态引用，重放跳过预检�
   expect(executed).toEqual([original])
   expect(compose.list(projectId, 1)[0]?.progress).toEqual({ stage: 'transcode', completed: 1, total: 2 })
   await finish(taskId, 'failed')
+  expect(inputs()).toEqual([])
   expect(refs()).toEqual([])
 })
 
 it('第二条运行态引用失败回滚任务、清单和第一条引用，不发事件且允许原键重试', async () => {
-  const { ctx, database, compose, projectId, edl, refs } = setup()
+  const { ctx, database, compose, projectId, edl, inputs, refs } = setup()
   const events: string[] = []
   ctx.on('hua/task/local-updated', event => { events.push(event.status) })
   database.transaction(db => {
@@ -126,6 +130,7 @@ it('第二条运行态引用失败回滚任务、清单和第一条引用，不�
   await expect(submit()).rejects.toMatchObject({ code: 'HUA_COMPOSE_PERSISTENCE_FAILED' })
   expect(database.read(db => db.all('SELECT * FROM local_tasks'))).toEqual([])
   expect(database.read(db => db.all('SELECT * FROM compose_jobs'))).toEqual([])
+  expect(inputs()).toEqual([])
   expect(refs()).toEqual([])
   expect(events).toEqual([])
   database.transaction(db => { db.exec('DROP TRIGGER reject_second') })
@@ -133,7 +138,29 @@ it('第二条运行态引用失败回滚任务、清单和第一条引用，不�
   expect(events).toEqual(['queued'])
   expect(refs()).toHaveLength(2)
   await compose.cancel(projectId, task.taskId)
+  expect(inputs()).toEqual([])
   expect(refs()).toEqual([])
+})
+
+it('排队取消结算失败时保留输入和引用，重试只释放本任务持有的共享素材', async () => {
+  let reject = true
+  const { compose, projectId, edl, inputs, refs } = setup(() => {
+    if (reject) throw new Error('injected settlement failure')
+  })
+  const first = await compose.create(projectId, edl, person, uuidv7())
+  const second = await compose.create(projectId, edl, person, uuidv7())
+  const queuedInputs = inputs()
+  const queuedRefs = refs()
+  expect(queuedInputs).toHaveLength(4)
+  expect(queuedRefs).toHaveLength(4)
+  await expect(compose.cancel(projectId, first.taskId)).rejects.toMatchObject({ code: 'HUA_COMPOSE_PERSISTENCE_FAILED' })
+  expect(compose.get(projectId, first.taskId)).toEqual(first)
+  expect(inputs()).toEqual(queuedInputs)
+  expect(refs()).toEqual(queuedRefs)
+  reject = false
+  await compose.cancel(projectId, first.taskId)
+  expect(inputs()).toEqual(queuedInputs.filter(row => row.task_id === second.taskId))
+  expect(refs()).toEqual(queuedRefs.filter(row => row.owner_id === second.taskId))
 })
 
 it('以 TSK 创建时间和同毫秒的任务 ID 倒序取项目最近 1 至 20 项', async () => {
@@ -148,7 +175,7 @@ it('以 TSK 创建时间和同毫秒的任务 ID 倒序取项目最近 1 至 20 
 })
 
 it('快照损坏时拒绝执行，终态事务仍能释放全部输入', async () => {
-  const { compose, projectId, edl, database, tasks, refs, executed } = setup()
+  const { compose, projectId, edl, database, tasks, inputs, refs, executed } = setup()
   const { taskId } = await compose.create(projectId, edl, person, uuidv7())
   database.transaction(db => db.run("UPDATE compose_jobs SET edl_json='{}' WHERE task_id=?", [taskId]))
   await tasks.run(projectId, taskId)
@@ -156,5 +183,6 @@ it('快照损坏时拒绝执行，终态事务仍能释放全部输入', async (
   expect(compose.get(projectId, taskId)).toMatchObject({
     status: 'failed', error: { code: 'HUA_COMPOSE_PERSISTENCE_FAILED', stage: 'check' },
   })
+  expect(inputs()).toEqual([])
   expect(refs()).toEqual([])
 })

@@ -17,6 +17,13 @@ export const COMPOSE_MIGRATIONS: readonly ModuleMigration[] = [{
         updated_at INTEGER NOT NULL
       ) STRICT;
       CREATE INDEX compose_jobs_project_created ON compose_jobs(project_id, created_at DESC, task_id DESC);
+      CREATE TABLE compose_job_inputs (
+        task_id TEXT NOT NULL REFERENCES compose_jobs(task_id),
+        media_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY(task_id, media_id)
+      ) STRICT;
     `)
   },
 }]

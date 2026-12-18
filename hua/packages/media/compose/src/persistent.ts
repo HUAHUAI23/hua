@@ -92,9 +92,8 @@ export function providePersistentCompose(ctx: Context, options: ComposePreflight
     },
     onSettled(db, task) {
       const owner = { kind: ownerKind, id: task.taskId, role: 'input' }
-      // 清单损坏也要释放实际持有的输入。
-      const refs = db.all('SELECT media_id FROM media_runtime_refs WHERE owner_kind=? AND owner_id=? AND role=?',
-        [owner.kind, owner.id, owner.role])
+      // 独立记录输入，清单损坏时仍可释放引用。
+      const refs = db.all('DELETE FROM compose_job_inputs WHERE task_id=? RETURNING media_id', [task.taskId])
       for (const ref of refs) mediaStore.unref(MediaObjectIdSchema.parse(ref.media_id), owner, db)
       return executor.onSettled?.(db, task)
     },
@@ -125,7 +124,11 @@ export function providePersistentCompose(ctx: Context, options: ComposePreflight
           db.run(`INSERT INTO compose_jobs(task_id,project_id,edl_json,edl_hash,duration_ms,created_at,updated_at)
             VALUES(?,?,?,?,?,?,?)`, [taskId, projectId, json, request.inputDigest, durationMs, now, now])
           const owner = { kind: ownerKind, id: taskId, role: 'input' }
-          for (const id of inputs(snapshot)) mediaStore.ref(id, owner, db)
+          for (const id of inputs(snapshot)) {
+            db.run('INSERT INTO compose_job_inputs(task_id,media_id,created_at,updated_at) VALUES(?,?,?,?)',
+              [taskId, id, now, now])
+            mediaStore.ref(id, owner, db)
+          }
         })
         return view(task, durationMs)
       } catch (cause) { failure(cause) }
