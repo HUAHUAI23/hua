@@ -8,7 +8,7 @@ export * from './registry.ts'
 export * from './replay.ts'
 export { createFakeChains, type FakeChainsOptions } from './fake.ts'
 export type { ChainTargets, ChainTargets as FakeChainTargets } from './write-candidate.ts'
-export { prepareChainInput, prepareChainRepair, type ChainContext, type ChainInputServices, type ChainMediaSource } from './input.ts'
+export { prepareChainInput, prepareChainRepair, type AssetInventoryEntry, type AssetInventoryVariant, type ChainContext, type ChainInputServices, type ChainMediaSource } from './input.ts'
 export { prepareChainQuote, estimateChainRun, checkChainApproval, type ChainQuote, type ChainLimits, type ChainPrice, type ChainPricing, type ChainSpendPolicy } from './quote.ts'
 export * from './migrations.ts'
 export { ChainStore, type StoredChainRun } from './store.ts'
@@ -24,3 +24,14 @@ export { screenplayProtocols } from './writing/screenplay/prompt.ts'
 export {
   MAX_SCREENPLAY_CHARS, screenplayBasisRefs, parseScreenplayOutput, executeScreenplayChain, screenplayChain,
 } from './writing/screenplay/chain.ts'
+export { assetsExtractChain, executeAssetsExtractChain } from './chains/assets-extract/chain.ts'
+export { assetsExtractProtocols } from './chains/assets-extract/prompt.ts'
+export {
+  AssetExtractionItemSchema, AssetExtractionOutputSchema, AssetExtractionStateSchema,
+  MAX_EXTRACTION_ASSETS, MAX_EXTRACTION_STATES, MAX_EXTRACTION_UNRESOLVED,
+  type AssetExtractionItem, type AssetExtractionOutput, type AssetExtractionState,
+} from './chains/assets-extract/schema.ts'
+export {
+  createAssetsExtractParser, inventoryFromManifest, makeAssetCandidateId, normalizeAssetStateKey,
+  reconcileAssetsExtraction, type ReconciledAssetsExtraction, type ReconcileAssetsExtractionOptions,
+} from './chains/assets-extract/delta.ts'
