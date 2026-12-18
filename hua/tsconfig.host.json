@@ -12,6 +12,7 @@
     { "path": "packages/agent/agent-kit" },
     { "path": "packages/agent/policy" },
     { "path": "packages/agent/presets" },
+    { "path": "packages/agent/skills" },
     { "path": "packages/agent/prompt-presets" },
     { "path": "packages/agent/tool-flows" },
     { "path": "packages/agent/tool-generate" },
