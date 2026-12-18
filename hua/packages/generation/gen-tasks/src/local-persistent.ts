@@ -183,9 +183,9 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
   function emitSettled(task: LocalTask): void {
     if (isActive(task)) return
     const outcome = outcomeFields(task)
-    options.events.emit('hua/task/local-settled', { ...eventFields(task), progress: { ...task.progress }, initiator: task.initiator, ...outcome })
     finishJob(task, jobs.get(task.taskId))
     jobs.delete(task.taskId)
+    options.events.emit('hua/task/local-settled', { ...eventFields(task), progress: { ...task.progress }, initiator: task.initiator, ...outcome })
   }
 
   function executorFor(task: LocalTask): LocalTaskExecutor {
