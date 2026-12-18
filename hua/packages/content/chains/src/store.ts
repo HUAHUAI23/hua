@@ -5,7 +5,7 @@ import type { TaskInitiator } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { z } from 'zod'
-import { begin, commit, pending, receipts, type ApplicationReservation, type ChainApplicationId, type PendingApplication } from './applications.ts'
+import { begin, commit, pending, receipts, recordEvidence, type ApplicationReservation, type ChainApplicationId, type PendingApplication } from './applications.ts'
 import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import { newChainRunId, type ChainRunId, type ChainScope } from './requests.ts'
@@ -176,6 +176,19 @@ export class ChainStore {
       const entry = snapshot(row)
       return begin(db, entry, readCompletion(db, entry, row), selection, origin, owner)
     }))
+  }
+
+  /** 在最终提交前保存目标服务返回的精确回执，支持中断后核实补记。 */
+  recordApplicationEvidence(id: ChainApplicationId, receipt: ApplyReceipt): void {
+    storage(() => {
+      this.database.transaction(db => {
+        const row = runRow(db, receipt.runId)
+        const entry = snapshot(row)
+        const result = readCompletion(db, entry, row)
+        if (result?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+        recordEvidence(db, id, entry, result.candidate, receipt)
+      })
+    })
   }
 
   /** 目标成功后补记实际回执。 */

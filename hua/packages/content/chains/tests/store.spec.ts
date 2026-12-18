@@ -5,15 +5,21 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import {
   CHAIN_MIGRATIONS, ChainStore, newChainRunId,
-  type ApplyReceipt, type AssetCandidateId, type ChainRequest, type PendingApplication, type PlaybookRunId,
+  applyStoredCandidate, recoverStoredApplications, type ApplyReceipt, type AssetCandidateId, type ChainApplicationHost,
+  type ChainRequest, type ChainTargets, type PendingApplication, type PlaybookRunId,
 } from '@hua/chains'
+import { compilePlanGraph } from '@hua/compiler'
+import { GenerationError } from '@hua/generation'
 import { ModelKeySchema, PlanGraphSchema, ShotIdSchema } from '@hua/contracts'
-import { newDocumentId } from '@hua/documents'
+import { createFakeDocuments, newDocumentId } from '@hua/documents'
+import { createFakeStoryAssets } from '@hua/story-assets'
+import { createFakeStyleProfiles } from '@hua/style-profiles'
 import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { newAssetId } from '@hua/story-assets'
 import { newStyleProfileId } from '@hua/style-profiles'
 import { newCanvasId, newMediaObjectId, newNodeId, uuidv7, type ProjectId } from '@hua/ids'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { resolveContext } from '../src/input.ts'
 
 const scope = { kind: 'canvas', id: newCanvasId() } as const
 const request: ChainRequest<'screenplay'> = {
@@ -262,6 +268,10 @@ it('重启后拒绝补记或重放指向其他资产的更新回执', () => {
   const assetIntent = store.beginApplication(assetRun, { kind: 'asset', itemId }, input.initiator)
   if (assetIntent.state !== 'pending') throw new Error('缺少资产待核对意图')
   const assetReceipt = { kind: 'asset', runId: assetRun, itemId, assetId, refKey: 'prop_boat' } as const
+  const emptyKey = { ...assetReceipt, refKey: '' }
+  expect(() => { store.recordApplicationEvidence(assetIntent.id, emptyKey) }).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(() => store.commitApplication(assetIntent.id, emptyKey)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(store.pendingApplications(assetRun)).toEqual([assetIntent])
   checkReceiptRecovery(database, path, assetIntent, assetReceipt, { ...assetReceipt, assetId: newAssetId() })
 })
 
@@ -438,4 +448,238 @@ it('补读最后一次修复进度，中断只提交一次且区分未派发与�
   expect(store.outcome(active.id)).toMatchObject({
     status: 'interrupted', errorCode: 'HUA_CHAIN_INTERRUPTED', usage, diagnostics: [{ code: 'HUA_CHAIN_OUTCOME_UNKNOWN' }],
   })
+})
+
+function applicationHost(): ChainApplicationHost {
+  const documents = createFakeDocuments()
+  return {
+    authorize: () => {},
+    targets: {
+      documents, storyAssets: createFakeStoryAssets(), styleProfiles: createFakeStyleProfiles(),
+      generation: { spec: key => ({
+        key, kind: 'video', displayName: '视频', apiFormats: [], capabilities: { outputKind: 'video' }, pricing: { currency: 'CNY' },
+      }) },
+      resolveBinding: () => undefined,
+      insertPlan: () => { throw new Error('不应插入计划') },
+    },
+    context: () => ({ documents: [], media: [] }),
+    verify() { return undefined },
+  }
+}
+
+it('没有占位时无需终态，准备失败时释放占位，重放只读已提交回执', () => {
+  const { store } = setup()
+  const { run: { id } } = store.reserve(input, sessionId, 'CNY')
+  const host = applicationHost()
+  expect(recoverStoredApplications(store, host, id)).toEqual([])
+  store.settle(id, script)
+  const outcome = vi.spyOn(store, 'outcome').mockImplementationOnce(() => {
+    expect(store.pendingApplications(id)).toHaveLength(1)
+    return undefined
+  })
+  const apply = () => applyStoredCandidate(store, host, id, all, input.initiator)
+  expect(apply).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(store.pendingApplications(id)).toEqual([])
+  const failure = new Error('冻结上下文暂不可用')
+  vi.spyOn(host, 'context').mockImplementationOnce(() => { throw failure })
+  expect(apply).toThrow(failure)
+  expect(store.pendingApplications(id)).toEqual([])
+  expect(host.targets.documents.list(scope)).toEqual([])
+  const receipt = apply()
+  outcome.mockClear()
+  expect(apply()).toEqual(receipt)
+  expect(outcome).not.toHaveBeenCalled()
+  expect(host.targets.documents.list(scope)).toHaveLength(1)
+})
+
+it.each(['save', 'create'] as const)('文档 %s 写入后证据未落库，重启仅补记唯一可核实的版本', kind => {
+  const { database, store, path } = setup()
+  const host = applicationHost()
+  const { documents } = host.targets
+  const target = kind === 'create' ? request.intent.target : {
+    kind, expectedVersion: 1,
+    documentId: documents.create(scope, { kind: 'script', title: '湖', content: '初稿', author: 'person' }).id,
+  }
+  const value = { ...request, intent: { ...request.intent, target } }
+  const { run: { id } } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  store.settle(id, script)
+  database.transaction(db => { db.exec(`CREATE TRIGGER refuse_evidence BEFORE UPDATE OF target_json ON chain_applications
+    BEGIN SELECT RAISE(ABORT, 'evidence'); END`) })
+  expect(() => applyStoredCandidate(store, host, id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  const restored = reopen(database, path).store
+  const pending = restored.pendingApplications(id)
+  expect(pending).toHaveLength(1)
+  expect(pending[0]).not.toHaveProperty('evidence')
+  const verify = vi.fn<ChainApplicationHost['verify']>((source, candidate, intent) => {
+    if (source.chain !== 'screenplay' || candidate.chain !== 'screenplay') return undefined
+    const saved = source.intent.target
+    if (saved.kind !== 'save') return undefined
+    const { documentId, version, content } = documents.read(saved.documentId)
+    if (version !== saved.expectedVersion + 1 || content !== candidate.content) return undefined
+    return { kind: 'document', runId: intent.runId, documentId, version }
+  })
+  const recovered = recoverStoredApplications(restored, { ...host, verify }, id)
+  expect(verify).toHaveBeenCalledWith(value, script.candidate, pending[0])
+  const retry = () => applyStoredCandidate(restored, host, id, all, input.initiator)
+  if (target.kind === 'save') {
+    const receipt = { kind: 'document', runId: id, documentId: target.documentId, version: 2 }
+    expect(recovered).toEqual([receipt])
+    expect(retry()).toEqual(receipt)
+    expect(restored.pendingApplications(id)).toEqual([])
+  } else {
+    expect(recovered).toEqual([])
+    expect(retry).toThrow('HUA_CHAIN_WRITE_CONFLICT')
+    expect(restored.pendingApplications(id)).toEqual(pending)
+  }
+  expect(restored.outcome(id)?.receipts).toEqual(recovered)
+  expect(documents.list(scope)).toMatchObject([{ currentVersion: kind === 'save' ? 2 : 1 }])
+})
+
+it('目标写入后最终回执提交中断，重启从持久化回执补记', () => {
+  const { database, store, path } = setup()
+  const { run } = store.reserve(input, sessionId, 'CNY')
+  store.settle(run.id, script)
+  const host = applicationHost()
+  const { documents } = host.targets
+  database.transaction(db => { db.exec("CREATE TRIGGER refuse_receipt BEFORE UPDATE OF receipt_json ON chain_applications BEGIN SELECT RAISE(ABORT, 'receipt'); END") })
+  expect(() => applyStoredCandidate(store, host, run.id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(documents.list(scope)).toHaveLength(1)
+  expect(store.pendingApplications(run.id)).toHaveLength(1)
+  database.transaction(db => { db.exec('DROP TRIGGER refuse_receipt') })
+  const restored = reopen(database, path).store
+  expect(recoverStoredApplications(restored, host, run.id)).toEqual([
+    { kind: 'document', runId: run.id, documentId: documents.list(scope)[0]?.id, version: 1 },
+  ])
+  expect(documents.list(scope)).toHaveLength(1)
+  expect(restored.beginApplication(run.id, all, input.initiator)).toMatchObject({
+    state: 'applied', receipt: { kind: 'document', version: 1 },
+  })
+})
+
+function freezeContext(host: ChainApplicationHost, value: ChainRequest): ChainApplicationHost {
+  const { context } = resolveContext(value, { ...host.targets, chains: { get: vi.fn(), outcome: vi.fn() } })
+  return { ...host, context: () => context }
+}
+
+it('风格档案修订后仍可查看原候选，拒绝覆盖新修订', () => {
+  const { store } = setup()
+  const host = applicationHost()
+  const { styleProfiles } = host.targets
+  const profile = { summary: '暮色', image: { prompt: '低光' }, video: { prompt: '推镜' } }
+  const { id, rev } = styleProfiles.save(scope, profile, null)
+  const value: ChainRequest<'style'> = {
+    ...request, chain: 'style', intent: { description: '日出', current: { id, rev } },
+  }
+  const frozen = freezeContext(host, value)
+  const { run } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  const candidate = { chain: 'style', profile: { ...profile, summary: '日出' } } as const
+  store.settle(run.id, { ...compiled, candidate })
+  const edited = styleProfiles.save(scope, { ...profile, summary: '夜景' }, rev)
+  expect(() => applyStoredCandidate(store, frozen, run.id, all, input.initiator)).toThrow('HUA_CHAIN_STALE_INPUT')
+  expect(styleProfiles.read(scope)).toEqual(edited)
+  expect(store.pendingApplications(run.id)).toEqual([])
+  expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
+})
+
+it.each(['修改', '删除'])('选中资产被%s后拒绝更新，释放占位并保留原候选', action => {
+  const { store } = setup()
+  const host = applicationHost()
+  const storyAssets = createFakeStoryAssets()
+  const doc = host.targets.documents.create(scope, { kind: 'script', title: '湖', content: '小船', author: 'person' })
+  const asset = { type: 'prop', name: '小船' } as const
+  const { id } = storyAssets.upsert(scope, asset, input.initiator)
+  const value: ChainRequest<'assets_extract'> = {
+    ...request, chain: 'assets_extract', intent: { script: { documentId: doc.id, version: 1 }, assets: {} },
+  }
+  const frozen = freezeContext({ ...host, targets: { ...host.targets, storyAssets } }, value)
+  const { run } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  const itemId = brandString<AssetCandidateId>('boat')
+  const candidate = {
+    chain: 'assets_extract', items: [{ itemId, evidence: '小船', input: { ...asset, id, description: '木船' } }],
+  } as const
+  store.settle(run.id, { ...compiled, candidate })
+  if (action === '删除') storyAssets.delete(id)
+  else storyAssets.upsert(scope, { ...asset, id, description: '帆船' }, input.initiator)
+  const upsert = vi.spyOn(storyAssets, 'upsert')
+  expect(() => applyStoredCandidate(store, frozen, run.id, { kind: 'asset', itemId }, input.initiator))
+    .toThrow(expect.objectContaining({ name: 'ChainError', code: 'HUA_CHAIN_STALE_INPUT' }))
+  expect(upsert).not.toHaveBeenCalled()
+  expect(store.pendingApplications(run.id)).toEqual([])
+  expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
+})
+
+function compiledShot(ratio?: string) {
+  const { store } = setup()
+  const host = applicationHost()
+  const doc = host.targets.documents.create(scope, { kind: 'storyboard', title: '湖', content: '小船', author: 'person' })
+  const mediaId = newMediaObjectId()
+  const shotId = shotIds[0]!
+  const video = { model: ModelKeySchema.parse('video'), params: { seed: 42, durationSeconds: 9, ...(ratio && { ratio }) } }
+  const firstFrame = { model: ModelKeySchema.parse('still'), params: { seed: 24 } }
+  const value: ChainRequest<'shots_compile'> = {
+    ...compile, intent: {
+      ...compile.intent, storyboard: { documentId: doc.id, version: 1 }, shotIds: [shotId], uploads: [mediaId], video, firstFrame,
+    },
+  }
+  const result = compilePlanGraph({
+    documentId: doc.id, locale: 'zh-Hans', compilerVersion: 'v1', video, firstFrame,
+    shots: [{
+      shotId, ordinal: 1, title: '湖', body: '小船 @upload_1', keyframe: { prompt: '湖面 @upload_1' },
+      aspect: '16:9', duration: { kind: 'seconds', seconds: 9 },
+    }],
+    snapshot: { assets: [], voices: [], uploads: [{ refKey: 'upload_1', kind: 'image', mediaId, authorized: true }] },
+    capabilities: {
+      maxReferenceImages: 2, maxReferenceAudio: 0, maxReferenceVideos: 0, maxKeyframeInputs: 1,
+      referenceAudioRequiresVisualInput: false, defaultDurationSeconds: 5, durations: { reference_images: [5, 6] },
+    },
+  })
+  if (!result.ok || !result.insertable) throw new Error('未生成可插入计划')
+  const insertPlan = vi.fn<ChainTargets['insertPlan']>((canvasId, plan) => ({
+    canvasId, seq: 1, orphanNodeIds: [], items: plan.items.map(({ identity, inputFingerprint, nodes }) => ({
+      identity, inputFingerprint, nodes: nodes.map(({ key }) => ({ key, action: 'created' as const, nodeId: newNodeId() })),
+    })),
+  }))
+  const resolveBinding = vi.fn<ChainTargets['resolveBinding']>(() => mediaId)
+  const frozen = freezeContext({ ...host, targets: { ...host.targets, insertPlan, resolveBinding } }, value)
+  const { run } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  const candidate = { chain: 'shots_compile', graph: result.graph } as const
+  const apply = () => applyStoredCandidate(store, frozen, run.id, all, input.initiator)
+  return { store, run, candidate, apply, insertPlan, resolveBinding, generation: host.targets.generation }
+}
+
+it.each([undefined, '9:16'])('真实编译图按镜头画幅、请求画幅 %s 和回退时长插入，逐节点核实绑定', ratio => {
+  const { store, run, candidate, apply, insertPlan, resolveBinding } = compiledShot(ratio)
+  const item = candidate.graph.items[0]!
+  expect(item.nodes[1]).toMatchObject({ params: { seed: 42, ratio: ratio ?? '16:9', durationSeconds: 6 } })
+  store.settle(run.id, { ...compiled, candidate }, 'v1')
+  const receipt = apply()
+  expect(receipt.kind).toBe('plan')
+  expect(apply()).toEqual(receipt)
+  expect(insertPlan).toHaveBeenCalledOnce()
+  expect(resolveBinding.mock.calls.map(([, , key, node]) => [key, node.nodeType])).toEqual([
+    ['upload_1', 'image_generation'], ['upload_1', 'video_generation'],
+  ])
+})
+
+it.each(['能力变化', '模型下架', '绑定变化', '时长不符', '画幅不符', '种子不符'])('计划%s时拒绝插入并保留候选', change => {
+  const { store, run, candidate, apply, insertPlan, resolveBinding, generation } = compiledShot('9:16')
+  const node = candidate.graph.items[0]!.nodes[1]!
+  if (node.nodeType !== 'video_generation') throw new Error('缺少视频节点')
+  if (change === '时长不符') node.params.durationSeconds = 9
+  if (change === '画幅不符') node.params.ratio = '16:9'
+  if (change === '种子不符') node.params.seed = 13
+  store.settle(run.id, { ...compiled, candidate }, 'v1')
+  if (change === '绑定变化') resolveBinding.mockReturnValue(newMediaObjectId())
+  if (change === '能力变化') {
+    const model = generation.spec(node.model)
+    vi.spyOn(generation, 'spec').mockReturnValueOnce({ ...model, capabilities: { ...model.capabilities, maxReferenceImages: 1 } })
+  }
+  if (change === '模型下架') {
+    vi.spyOn(generation, 'spec').mockImplementationOnce(() => { throw new GenerationError('模型下架', 'HUA_GEN_MODEL_NOT_FOUND') })
+  }
+  const code = change === '模型下架' ? 'HUA_CHAIN_MODEL_UNAVAILABLE' : 'HUA_CHAIN_STALE_INPUT'
+  expect(apply).toThrow(expect.objectContaining({ name: 'ChainError', code }))
+  expect(insertPlan).not.toHaveBeenCalled()
+  expect(store.pendingApplications(run.id)).toEqual([])
+  expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
 })

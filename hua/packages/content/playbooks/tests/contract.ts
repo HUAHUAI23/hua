@@ -57,7 +57,11 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     })))
     const { chains, playbooks: privileged } = createFakeChains({
       registry, canAccess, quote: () => policy.priced ? cost : undefined, approved: () => policy.chainApproved,
-      targets: { documents, storyAssets: { upsert: unused }, styleProfiles: { save: unused }, insertPlan: unused },
+      targets: {
+        documents, storyAssets: { get: unused, manifest: unused, upsert: unused },
+        styleProfiles: { read: unused, save: unused }, insertPlan: unused,
+        generation: { spec: unused }, resolveBinding: unused,
+      },
     })
     const onChanged = vi.fn<(event: PlaybookChanged) => void>()
     const onCheckpoint = vi.fn<(event: PlaybookCheckpointEvent) => void>()

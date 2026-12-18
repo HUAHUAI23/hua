@@ -14,6 +14,11 @@ describe('ctx.chains 内存服务', () => {
     const targets = {
       documents: createFakeDocuments({ emit: onDocumentCommit }), storyAssets: createFakeStoryAssets(),
       styleProfiles: createFakeStyleProfiles(), insertPlan,
+      generation: { spec: (key: import('@hua/contracts').ModelKey) => ({
+        key, kind: 'video' as const, displayName: '视频', apiFormats: [], capabilities: { outputKind: 'video' as const },
+        pricing: { currency: 'CNY' },
+      }) },
+      resolveBinding: () => undefined,
     }
     const { chains, playbooks } = createFakeChains({ ...options, targets })
     ctx.provide('chains', chains)
