@@ -3,40 +3,47 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { openTestDatabase } from '@hua/db'
 import { createDocumentsService, DOCUMENT_MIGRATIONS } from '@hua/documents'
-import { newCanvasId } from '@hua/ids'
+import { newCanvasId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as playbooks from '@hua/playbooks'
 
+function setup() {
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  database.registerMigrations('documents', DOCUMENT_MIGRATIONS)
+  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
+  for (const table of ['documents', 'document_versions']) {
+    database.registerBackupTable({ table, entityType: table === 'documents' ? 'document' : 'document_version' })
+  }
+  for (const table of ['script_methods', 'scripts', 'script_checkpoints']) {
+    database.registerBackupTable({ table, entityType: table.slice(0, -1) })
+  }
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  ctx.provide('documents', createDocumentsService(ctx))
+  const scope = { kind: 'canvas', id: newCanvasId() } as const
+  const other = { kind: 'canvas', id: newCanvasId() } as const
+  const changed = vi.fn()
+  const checkpoint = vi.fn()
+  const service = playbooks.createPlaybookCatalog({
+    database, documents: ctx.documents, canAccess: item => item.kind === scope.kind && item.id === scope.id, onChanged: changed,
+    onCheckpoint: checkpoint,
+  })
+  const stageId = brandString<playbooks.StageId>('draft')
+  const stepId = brandString<playbooks.StepId>('write')
+  const definition: playbooks.MethodDefinition = {
+    name: '全剧写作', language: 'zh-Hans', formatVersion: 1, delivery: { stageId, stepId },
+    stages: [{ id: stageId, title: '初稿', steps: [{
+      id: stepId, title: '剧本', instruction: '按原文写全剧', scope: 'series', context: [{ kind: 'source' }],
+    }] }],
+  }
+  return { database, ctx, scope, other, changed, checkpoint, service, definition }
+}
+
 describe('持久化方法与作品目录', () => {
   it('冻结已发布方法、校验原文版本、域隔离并稳定续查同毫秒分页', () => {
-    const { database, cleanup } = openTestDatabase()
-    onTestFinished(cleanup)
-    database.registerMigrations('documents', DOCUMENT_MIGRATIONS)
-    database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
-    for (const table of ['documents', 'document_versions']) {
-      database.registerBackupTable({ table, entityType: table === 'documents' ? 'document' : 'document_version' })
-    }
-    for (const table of ['script_methods', 'scripts', 'script_checkpoints']) {
-      database.registerBackupTable({ table, entityType: table.slice(0, -1) })
-    }
-    const ctx = new Context()
-    onTestFinished(async () => { await ctx.fiber.dispose() })
-    ctx.provide('huaDb', database)
-    ctx.provide('documents', createDocumentsService(ctx))
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const other = { kind: 'canvas', id: newCanvasId() } as const
-    const changed = vi.fn()
-    const service = playbooks.createPlaybookCatalog({
-      database, documents: ctx.documents, canAccess: item => item.kind === scope.kind && item.id === scope.id, onChanged: changed,
-    })
-    const stageId = brandString<playbooks.StageId>('draft')
-    const stepId = brandString<playbooks.StepId>('write')
-    const definition: playbooks.MethodDefinition = {
-      name: '全剧写作', language: 'zh-Hans', formatVersion: 1, delivery: { stageId, stepId },
-      stages: [{ id: stageId, title: '初稿', steps: [{
-        id: stepId, title: '剧本', instruction: '按原文写全剧', scope: 'series', context: [{ kind: 'source' }],
-      }] }],
-    }
+    const { database, ctx, scope, other, changed, service, definition } = setup()
     const method = service.publish(scope, definition)
     const revised = service.publish(scope, { ...definition, name: '修订方法' })
     expect(revised.id).not.toBe(method.id)
@@ -94,4 +101,117 @@ describe('持久化方法与作品目录', () => {
     expect(changed.mock.calls[0]?.[0]).toMatchObject({ scope, methodId: method.id })
     expect(database.read(db => db.all('SELECT id FROM script_methods ORDER BY updated_at DESC, id DESC'))).toHaveLength(4)
   })
+})
+
+function restored() {
+  const fixture = setup()
+  const { database, ctx, scope, service, definition } = fixture
+  const { stageId, stepId } = definition.delivery
+  const method = service.publish(scope, {
+    ...definition,
+    stages: [{
+      ...definition.stages[0]!, episodic: { resumeStep: stepId, batchSize: 3, continuity: 1 },
+      steps: [{ ...definition.stages[0]!.steps[0]!, scope: 'episode', context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }] }],
+    }],
+  })
+  const docs = ctx.documents
+  const original = docs.create(scope, { kind: 'text', title: '原文', content: '原文', author: 'person' })
+  const source = { documentId: original.id, version: 1 }
+  const episodes = [1, 2, 3].map(episode => ({ episode, title: String(episode) }))
+  const { id } = service.create(scope, { methodId: method.id, title: '三集', source, episodes })
+  let previous: playbooks.Checkpoint | undefined
+  for (const { episode, title } of episodes) {
+    const position = { stageId, stepId, episode }
+    const inputs = [{ ...source, position: null }]
+    const materials = previous ? [...inputs, {
+      documentId: previous.documentId, version: previous.version, position: previous.position, checkpointId: previous.id, sourceSeq: 1,
+    }] : inputs
+    const script = docs.create(scope, {
+      kind: 'script', title, content: title, author: 'agent',
+      basisRefs: materials.map(({ documentId, version }) => ({ documentId, version })),
+    })
+    database.transaction(db => {
+      db.writeSyncable('script_checkpoints', {
+        id: uuidv7(), script_id: id, stage_id: stageId, step_id: stepId, episode_no: episode, seq: 1,
+        parent_id: null, document_id: script.id, version: 1, inputs_json: JSON.stringify(materials), author: 'agent',
+      })
+      db.writeSyncable('scripts', { id, revision: episode + 1 })
+    })
+    previous = service.read(id, position).checkpoints[0]!
+  }
+  fixture.changed.mockClear()
+  const step = { stageId, stepId, episode: 2, expectedRevision: 4, scriptId: id }
+  const second = service.handoff(id, 2)
+  const draft = { ...second, version: 2 }
+  docs.save(second.documentId, '手改', { author: 'person', expectedVersion: 1 })
+  return { ...fixture, docs, id, step, second, draft }
+}
+
+it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加版本，第三集仍引用旧稿', () => {
+  const { docs, service, scope, database, id, step, second, draft, checkpoint, changed } = restored()
+  const first = service.handoff(id, 1)
+  const original = service.read(id, step).checkpoints[0]!
+  expect(original).toMatchObject({ ...second, kind: 'adopt' })
+  expect(original).not.toHaveProperty('runId')
+  expect(service.list(scope).items[0]?.progress.completed).toBe(1)
+  expect(service.read(id, step).actions).toEqual(['amend'])
+  expect(() => service.handoff(id, 2)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STALE_INPUT' }))
+  expect(() => service.amend({ ...step, expectedRevision: 3 }, draft))
+    .toThrow(expect.objectContaining({ code: 'HUA_PLY_REVISION_CONFLICT' }))
+  const outbox = () => database.read(db => db.all('SELECT entity_type FROM cloud_outbox ORDER BY rowid'))
+  const before = outbox().length
+  const amended = service.amend(step, draft)
+  expect(service.amend(step, draft)).toEqual(amended)
+  expect(service.read(id, step)).toEqual(amended)
+  expect(outbox().slice(before)).toEqual([{ entity_type: 'script_checkpoint' }, { entity_type: 'script' }])
+  expect(changed).toHaveBeenCalledTimes(1)
+  expect(checkpoint).toHaveBeenCalledExactlyOnceWith({ ...draft, scriptId: id, revision: 5, position: original.position, seq: 2 })
+  expect(service.handoff(id, 2)).toEqual(draft)
+  expect(service.list(scope).items[0]?.progress.completed).toBe(2)
+  expect(service.read(id).focus.episode).toBe(3)
+  const restoredVersion = docs.restoreVersion(second.documentId, 1, { author: 'person', expectedVersion: 2 })
+  const latest = { ...second, version: restoredVersion.version }
+  service.amend({ ...step, expectedRevision: 5 }, latest)
+  expect(service.read(id, step).checkpoints).toEqual([
+    original,
+    { ...original, ...draft, kind: 'amend', id: amended.checkpoints[1]!.id, seq: 2, parentId: original.id },
+    { ...original, ...latest, kind: 'amend', id: expect.any(String), seq: 3, parentId: amended.checkpoints[1]!.id },
+  ])
+  expect(service.handoff(id, 1)).toEqual(first)
+  expect(service.handoff(id, 2)).toEqual(latest)
+  expect(() => service.handoff(id, 3)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STALE_INPUT' }))
+  expect(service.read(id, { ...step, episode: 3 }).changes).toEqual([{ ...second, position: original.position, currentVersion: 3 }])
+})
+
+it('活动运行阻止手改，写作品失败则同时回滚检查点、修订和 outbox', () => {
+  const { database, id, step, draft, service, checkpoint, changed } = restored()
+  const run = uuidv7()
+  database.transaction(db => db.run(`INSERT INTO script_runs
+    (id, created_at, updated_at, script_id, request_id, request_hash, position_json, inputs_json, target_json, state)
+    VALUES (?, 1, 1, ?, ?, 'hash', ?, '[]', '{}', 'unknown')`, [run, id, uuidv7(), JSON.stringify(step)]))
+  expect(() => service.amend(step, draft)).toThrow(expect.objectContaining({ code: 'HUA_PLY_BUSY' }))
+  database.transaction(db => {
+    db.run("UPDATE script_runs SET state='failed' WHERE id=?", [run])
+    db.exec("CREATE TRIGGER prevent_edit BEFORE UPDATE ON scripts BEGIN SELECT RAISE(ABORT, 'rollback'); END")
+  })
+  const before = database.read(db => db.all('SELECT * FROM cloud_outbox'))
+  expect(() => service.amend(step, draft)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
+  expect(database.read(db => db.all('SELECT * FROM cloud_outbox'))).toEqual(before)
+  expect(service.read(id, step)).toMatchObject({ revision: 4, checkpoints: [{ seq: 1 }] })
+  expect(changed).not.toHaveBeenCalled()
+  expect(checkpoint).not.toHaveBeenCalled()
+})
+
+it('历史版本丢失或存储依据不一致时阻止相关位置交接', () => {
+  const { database, id, step, draft, second, service } = restored()
+  service.amend(step, draft)
+  database.transaction(db => db.run('UPDATE document_versions SET deleted_at=1 WHERE document_id=? AND version=1', [second.documentId]))
+  expect(service.handoff(id, 2)).toEqual(draft)
+  const third = { ...step, episode: 3 }
+  expect(service.read(id, third).changes).toContainEqual(expect.objectContaining({ ...second, currentVersion: null }))
+  expect(service.read(id, third).actions).toEqual([])
+  database.transaction(db => db.run("UPDATE script_checkpoints SET inputs_json='[]' WHERE episode_no=2 AND seq=2"))
+  expect(() => service.handoff(id, 2)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STALE_INPUT' }))
+  database.transaction(db => db.run("UPDATE script_checkpoints SET inputs_json='[{}]' WHERE episode_no=2 AND seq=2"))
+  expect(() => service.read(id, step)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
 })

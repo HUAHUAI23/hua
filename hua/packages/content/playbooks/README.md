@@ -28,7 +28,7 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
-`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，以及作品创建、读取和列表；单步运行 provider 后续接入。
+`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接。单步运行 provider 后续接入。
 
 ## 分集推进
 
@@ -39,3 +39,5 @@ Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁�
 ## 检查点追溯
 
 工作台按检查点保存的来源位置和检查点 ID 回看历史版本，用 DOC 的指定版本核对直接依据。原文按读取时的版本比较。同一次检查按文档与版本去重，顺序门槛和未读取的邻集不传播过期。新草稿、替换采纳稿及上游变版会使引用该稿的位置失效。缺失记录、循环或版本依据不一致时禁止推进和交接，受阻引用的 `currentVersion` 为 `null`。手改和恢复只确认已绑定稿件的当前版本，且 DOC 依据须与当前选材一致。
+
+SQLite 中 `inputs_json` 为直接材料数组。原文保存 `documentId`、`version` 和 `position: null`，其余材料另存来源位置、`checkpointId` 和该位置的 `sourceSeq`。检查点的 `author` 为 `agent`（链采纳）或 `person`（手改确认）。`adopt` 检查点的 `runId` 只从本机采纳回执补充，备份恢复后可能缺省。历史与交接均不依赖它。手改事务核对作品修订、活动运行和 DOC 版本，提交后才发出作品与检查点通知。同一有效版本重放不写入也不通知。
