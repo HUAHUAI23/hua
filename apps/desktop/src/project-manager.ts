@@ -176,6 +176,15 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
 export function createPluginProfile(projectDir: string): void {
   if (basename(projectDir) === 'hua') {
     initProfile(projectDir, HUA_PROFILE.bundles)
+    const manifest = readProfileManifest('dsh', projectDir)
+    const bundles = manifest.dsh?.profile?.bundles ?? []
+    if (!HUA_PROFILE.bundles.every(bundle => bundles.includes(bundle))) {
+      const required = new Set<string>(HUA_PROFILE.bundles)
+      writeProfileBundles(projectDir, manifest, [
+        ...HUA_PROFILE.bundles,
+        ...bundles.filter(bundle => !required.has(bundle)),
+      ])
+    }
     return
   }
   initProfile(projectDir, DESKTOP_BUNDLES)

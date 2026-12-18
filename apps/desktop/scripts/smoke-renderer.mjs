@@ -54,11 +54,14 @@ export async function smokeRenderer(executablePath, options = {}) {
             const outcome = await Promise.race([
               (async () => {
                 await page.waitForURL('dsh-app://app/**', { timeout: 60_000 })
-                await page.locator('#root > :not([data-dsh-boot])').first().waitFor({ state: 'attached', timeout: 60_000 })
+                await page.locator('#root > :not([data-dsh-boot]):not([data-hua-startup-failure])').first()
+                  .waitFor({ state: 'attached', timeout: 60_000 })
                 return 'application'
-              })(),
-              failurePage.waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'startup-failure'),
+              })().catch(() => 'closed'),
+              failurePage.waitFor({ state: 'visible', timeout: 60_000 })
+                .then(() => 'startup-failure', () => 'closed'),
             ])
+            if (outcome === 'closed') throw new Error('desktop runtime: window closed before startup completed')
             if (outcome === 'startup-failure') {
               if (options.screenshotPath !== undefined) await page.screenshot({ path: options.screenshotPath })
               const text = await page.locator('body').innerText()

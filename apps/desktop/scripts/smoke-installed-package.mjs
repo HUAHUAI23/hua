@@ -52,12 +52,12 @@ function installedApplication() {
 async function verifyHuaBundle(archivePath) {
   const archive = await readAsar(archivePath)
   let manifest
-  try { manifest = await archive.readJson('node_modules/@hua/hua-base/package.json') }
+  try { manifest = await archive.readJson(join('node_modules', '@hua', 'hua-base', 'package.json')) }
   catch (error) { throw new Error(`desktop acceptance: final application archive omits @hua/hua-base: ${String(error)}`) }
   if (manifest.name !== '@hua/hua-base') throw new Error('desktop acceptance: final application archive has an invalid @hua/hua-base manifest')
   const patch = manifest.dsh?.bundle?.patch
   if (typeof patch !== 'string' || patch === '') throw new Error('desktop acceptance: final @hua/hua-base manifest has no profile patch')
-  try { await archive.readFile(`node_modules/@hua/hua-base/${patch}`) }
+  try { await archive.readFile(join('node_modules', '@hua', 'hua-base', patch)) }
   catch (error) { throw new Error(`desktop acceptance: final application archive omits the Hua profile patch: ${String(error)}`) }
 }
 
@@ -66,9 +66,9 @@ function seedPreviousProfile(home) {
   mkdirSync(profile, { recursive: true })
   writeFileSync(join(profile, 'package.json'), `${JSON.stringify({
     name: 'dsh-profile-hua', private: true, dependencies: {},
-    dsh: { profile: { bundles: ['@hua/hua-base'] } },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@hua/hua-base'] } },
   }, null, 2)}\n`)
-  writeFileSync(join(profile, 'cordis.patch.yml'), '# Previous Hua profile patch\n')
+  writeFileSync(join(profile, 'cordis.patch.yml'), '[]\n')
 }
 
 try {

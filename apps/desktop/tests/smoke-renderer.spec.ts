@@ -37,7 +37,7 @@ it('waits for the packaged workspace to replace the boot page and removes its pr
   await smokeRenderer('Hua.exe')
   const [options] = launch.mock.calls[0]!
   expect(options.executablePath).toBe('Hua.exe')
-  expect(page.locator).toHaveBeenCalledWith('#root > :not([data-dsh-boot])')
+  expect(page.locator).toHaveBeenCalledWith('#root > :not([data-dsh-boot]):not([data-hua-startup-failure])')
   expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Your canvases|你的画布)$/u })
   expect(page.getByRole).toHaveBeenCalledWith('button', { name: /^(New canvas|新建画布)$/u })
   expect(waitFor).toHaveBeenCalledWith(expect.objectContaining({ state: 'attached' }))
