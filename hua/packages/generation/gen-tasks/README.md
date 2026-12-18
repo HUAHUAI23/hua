@@ -27,18 +27,20 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 
 ## 本地任务接口
 
-`ctx.localTasks` 是成片合成使用的独立 Host 服务定义。TSK 分配与 CMP 共用品牌的 UUIDv7，按项目和提交键去重。CMP 先用发起者和规范化清单摘要调用 `findByKey`，未命中才预检。随后 `enqueue` 再检查一次，新任务和回调里的清单、输入引用同事务提交。回调须同步执行。UI 使用 `{ author: 'person' }`，只有 Agent 可以用原 Session 调用 `attachJob`。
+`ctx.localTasks` 是成片合成使用的独立 Host 服务定义。TSK 分配与 CMP 共用品牌的 UUIDv7，按项目和提交键去重。CMP 先用发起者和规范化清单摘要调用 `findByKey`，未命中才预检。随后 `enqueue` 再检查一次，新任务和回调里的清单、输入引用同事务提交。入队和终态回调须同步执行。持久化服务遇到返回 Promise 或其他 thenable 的回调时抛出 `HUA_DB_ASYNC_CALLBACK`，回滚任务与业务写入，不发布事件。UI 使用 `{ author: 'person' }`，只有 Agent 可以用原 Session 调用 `attachJob`。
 
 `registerExecutor('compose', executor)` 返回注销函数。每次认领带独立代次、AbortSignal 和进度回调。已请求取消时，执行器释放资源后的结果按取消处理。TSK 先核对代次再调用终态事务回调 `onSettled`。旧代次进度和结果均报 `HUA_TASK_STATE_CONFLICT`。
 
 | 事件 | 载荷类型 | 发送时机与内容 |
 |---|---|---|
-| `hua/task/local-updated` | `LocalTaskUpdated` | 入队、开工或进度提交后，报告当前状态和阶段进度。 |
+| `hua/task/local-updated` | `LocalTaskUpdated` | 首次入队、开工或进度提交后报告当前状态和阶段进度。持久化服务在首次提交运行中取消请求后也发送一次。 |
 | `hua/task/local-settled` | `LocalTaskSettled` | 终态事务提交后，报告发起者、最终进度和成功、失败或取消的结果。 |
 | `hua/task/local-recovered` | `LocalTaskRecovered` | 启动对账完成后，报告任务状态、执行代次和状态版本。 |
 
 订阅方按项目过滤，按 statusVersion 去重，重连用 get/list 补读。事件不含清单、临时路径、提交键或摘要，进度不写入模型上下文。本包的生成任务插件不自动安装本地任务服务。
 
 `createFakeLocalTasks({ database, events: ctx, startJob: spec => ctx.jobs.start(spec) })` 使用内存快照和夹具提供的事务。注册执行器后，用 `run(projectId, taskId)` 认领一项任务。可在执行器挂起时调用 `recover(projectId, taskId)` 撤销执行权，然后重新认领。fake 不自动调度，不持久化队列和投递收据。
+
+Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_tasks` 模块迁移创建 SQLite 队列表。入队、清单写入和输入引用回调在同一个同步事务中提交，`(kind, project_id, idempotency_key)` 唯一约束负责跨服务并发收敛。`claim` 在条件更新中递增代次和状态版本，进度与终态回调也带有代次条件，旧执行器不能写入新代次。启动时按状态和创建时间对账。未请求取消的运行中任务回到排队状态。已请求取消的任务保留标记，待执行器注册时逐项调用 `onSettled` 并补结取消，提交后依次发送终态和恢复事件。回调失败时当前任务回滚，注册失败，重新注册可继续处理未结任务。
 
 `tests/local-contract.ts` 导出 `localTaskContract`。夹具提供独立的 `ctx.huaDb`、`ctx.localTasks` 和手动调度入口。用例通过真实 SQLite 写事务验证回滚和提交后的可见性，通过 Host Job 注册表验证原 Session 归属、取消和卸载。
