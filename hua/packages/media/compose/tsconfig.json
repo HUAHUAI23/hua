@@ -14,6 +14,7 @@
     { "path": "../../generation/gen-tasks" },
     { "path": "../../foundation/ids" },
     { "path": "../ffmpeg" },
+    { "path": "../media-derive" },
     { "path": "../media-store" }
   ]
 }

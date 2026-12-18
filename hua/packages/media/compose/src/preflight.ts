@@ -130,6 +130,16 @@ export async function preflightCompose(options: ComposePreflightOptions, project
     }
   }
 
+  const space = options.estimateBytes
+    ? { normalizedBytes: 0, outputBytes: 0, importCopyBytes: 0, safetyMarginBytes: 0, requiredBytes: options.estimateBytes(projectId, parsed.data, durationMs) }
+    : estimateComposeBytes(parsed.data, durationMs, config)
+  if (!Number.isSafeInteger(space.requiredBytes) || space.requiredBytes < 0) {
+    throw new ComposeError('HUA_COMPOSE_NO_SPACE', { stage: 'check' })
+  }
+  if (space.requiredBytes > config.maxTempBytes) throw new ComposeError('HUA_COMPOSE_NO_SPACE', { stage: 'check' })
+  const available = await readAvailableBytes(options.availableBytes)
+  if (available !== undefined && space.requiredBytes > available) throw new ComposeError('HUA_COMPOSE_NO_SPACE', { stage: 'check' })
+
   if (options.ffmpeg) {
     try {
       await checkComposeCapabilities(options.ffmpeg, {
@@ -146,14 +156,5 @@ export async function preflightCompose(options: ComposePreflightOptions, project
     }
   }
 
-  const space = options.estimateBytes
-    ? { normalizedBytes: 0, outputBytes: 0, importCopyBytes: 0, safetyMarginBytes: 0, requiredBytes: options.estimateBytes(projectId, parsed.data, durationMs) }
-    : estimateComposeBytes(parsed.data, durationMs, config)
-  if (!Number.isSafeInteger(space.requiredBytes) || space.requiredBytes < 0) {
-    throw new ComposeError('HUA_COMPOSE_NO_SPACE', { stage: 'check' })
-  }
-  if (space.requiredBytes > config.maxTempBytes) throw new ComposeError('HUA_COMPOSE_NO_SPACE', { stage: 'check' })
-  const available = await readAvailableBytes(options.availableBytes)
-  if (available !== undefined && space.requiredBytes > available) throw new ComposeError('HUA_COMPOSE_NO_SPACE', { stage: 'check' })
   return { durationMs, requiredBytes: space.requiredBytes, space }
 }

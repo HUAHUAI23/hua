@@ -1,0 +1,101 @@
+/** 验证执行器复查、逐段进度、故障定位和临时文件生命周期。 */
+import { readdir, writeFile } from 'node:fs/promises'
+import { createComposeExecutor, preflightCompose } from '@hua/compose'
+import type { Ffmpeg } from '@hua/ffmpeg'
+import { LocalTaskError } from '@hua/gen-tasks'
+import { newMediaObjectId } from '@hua/ids'
+import { expect, it, vi } from 'vitest'
+import { sample, sandbox } from './render-fixture.ts'
+
+async function setup() {
+  const home = await sandbox()
+  const run = vi.fn<Ffmpeg['run']>(async args => {
+    await writeFile(args.at(-1)!, 'rendered')
+    return ''
+  })
+  const probe = vi.fn<Ffmpeg['probe']>().mockResolvedValue({
+    format: { duration: '4' },
+    streams: [
+      { codec_name: 'h264', codec_type: 'video', width: 1920, height: 1080, avg_frame_rate: '30/1', pix_fmt: 'yuv420p' },
+      { codec_name: 'aac', codec_type: 'audio', sample_rate: 48000, channels: 2 },
+    ],
+  })
+  const fixture = sample(home, { run, probe, resolve: () => ({ ffmpeg: '', ffprobe: '', version: 'test' }) })
+  const clip = fixture.edl.clips[1]!
+  const edl = { ...fixture.edl, clips: [clip, clip] }
+  const finish = vi.fn<Parameters<typeof createComposeExecutor>[1]>().mockResolvedValue({ status: 'succeeded', outputMediaId: newMediaObjectId() })
+  return { ...fixture, edl, home, run, probe, finish }
+}
+
+it('入队后空间不足时复查失败，不再启动任何进程', async () => {
+  const { options, execution, edl, finish, run } = await setup()
+  const availableBytes = vi.fn(options.availableBytes)
+  const input = { ...options, availableBytes }
+  await preflightCompose(input, execution.projectId, edl)
+  run.mockClear()
+  availableBytes.mockReturnValue(0)
+  expect(await createComposeExecutor(input, finish).run(execution, edl)).toEqual({
+    status: 'failed', error: { code: 'HUA_COMPOSE_NO_SPACE', stage: 'check' },
+  })
+  expect(availableBytes).toHaveBeenCalledTimes(2)
+  expect(run).not.toHaveBeenCalled()
+  expect(finish).not.toHaveBeenCalled()
+})
+
+it('同一配方只生成一次，重复片段仍逐段报告，后续阶段结束时清理文件', async () => {
+  const { options, execution, edl, finish, run, home } = await setup()
+  const result = await createComposeExecutor(options, finish).run(execution, edl)
+  expect(result.status).toBe('succeeded')
+  expect(run).toHaveBeenCalledTimes(3)
+  const pictures = finish.mock.calls[0]![2]
+  expect(pictures.normalized).toEqual([pictures.normalized[0], pictures.normalized[0]])
+  expect(execution.reportProgress.mock.calls.map(([p]) => p)).toEqual([
+    { stage: 'check', completed: 1, total: 1 },
+    { stage: 'transcode', completed: 0, total: 2 }, { stage: 'transcode', completed: 1, total: 2 },
+    { stage: 'transcode', completed: 2, total: 2 },
+    { stage: 'join', completed: 0, total: 1 }, { stage: 'join', completed: 1, total: 1 },
+  ])
+  expect(await readdir(home)).toEqual([])
+})
+
+it.each([
+  ['unavailable', 'HUA_COMPOSE_MEDIA_UNAVAILABLE'],
+  ['timeout', 'HUA_COMPOSE_TIMEOUT'],
+  ['full', 'HUA_COMPOSE_NO_SPACE'],
+  ['failure', 'HUA_COMPOSE_RENDER_FAILED'],
+])('规范化失败时保留错误码与片段序号并清理 %s', async (mode, code) => {
+  const { options, execution, edl, finish, run, home } = await setup()
+  if (mode === 'unavailable') vi.spyOn(options.mediaStore, 'get').mockReturnValue(undefined)
+  const error = mode === 'timeout' ? new DOMException('deadline', 'TimeoutError')
+    : Object.assign(new Error('private detail'), { code: mode === 'full' ? 'ENOSPC' : 'EIO' })
+  run.mockResolvedValueOnce('').mockRejectedValueOnce(error)
+  expect(await createComposeExecutor(options, finish).run(execution, edl)).toEqual({
+    status: 'failed', error: { code, stage: 'transcode', itemIndex: 0 },
+  })
+  expect(finish).not.toHaveBeenCalled()
+  expect(await readdir(home)).toEqual([])
+})
+
+it('过期代次上报冲突后停止，不执行拼接', async () => {
+  const { options, execution, edl, finish, run, home } = await setup()
+  const conflict = new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+  execution.reportProgress.mockImplementation(progress => {
+    if (progress.stage === 'transcode' && progress.completed) throw conflict
+  })
+  await expect(createComposeExecutor(options, finish).run(execution, edl)).rejects.toBe(conflict)
+  expect(run).toHaveBeenCalledTimes(2)
+  expect(await readdir(home)).toEqual([])
+})
+
+it('拒绝零字节拼接结果', async () => {
+  const { options, execution, edl, finish, run, home } = await setup()
+  run.mockImplementation(async args => {
+    await writeFile(args.at(-1)!, args.includes('-an') ? '' : 'clip')
+    return ''
+  })
+  expect(await createComposeExecutor(options, finish).run(execution, edl)).toEqual({
+    status: 'failed', error: { code: 'HUA_COMPOSE_INVALID_OUTPUT', stage: 'join' },
+  })
+  expect(finish).not.toHaveBeenCalled()
+  expect(await readdir(home)).toEqual([])
+})
