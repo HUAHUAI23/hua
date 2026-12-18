@@ -81,8 +81,7 @@ describe('内存工作台的方法和位置', () => {
           scriptId: work.id, requestId: brandString<RequestId>(candidate.runId), quoteId,
         },
         quote: {
-          id: quoteId, step: { ...slot.position, scriptId: work.id, expectedRevision: work.revision },
-          requestDigest: candidate.runId, ceiling: { currency: 'CNY', amount: 0, metrics: {} }, materials, target: intent.target,
+          materials, target: intent.target,
         },
       }
     }
