@@ -83,8 +83,10 @@ export function createSampling(ctx: Context, resolve: (id: ReferenceId) => Local
     source(id, ref.rev)
     if (!frames.length) throw new ReferenceVideoError('HUA_REF_SAMPLE_FAILED')
     if (selections.get(id) !== prior) throw new ReferenceVideoError('HUA_REF_BUSY')
-    if (sameRange && prior.sample.frames.length === frames.length && frames.every(({ timeMs, sha256 }, i) =>
-      prior.sample.frames[i]?.timeMs === timeMs && prior.sample.frames[i]?.sha256 === sha256)) {
+    if (sameRange && prior.sample.frames.length === frames.length && frames.every(({ timeMs, sha256 }, i) => {
+      const prev = prior.sample.frames[i]
+      return prev !== undefined && prev.timeMs === timeMs && prev.sha256 === sha256
+    })) {
       return structuredClone(prior.sample)
     }
     const limitations = [frames.length === 1 ? '只有一帧，无法判断运镜' : '采样可能漏掉快速切换的镜头']

@@ -269,6 +269,7 @@ it('拒绝越界、空区间、小数和跨域采样，未通过校验时不启�
   const { ctx, service, attach, select } = await setup()
   const { referenceId } = attach()
   const probe = vi.spyOn(ctx.mediaDerive, 'probe')
+  const run = vi.spyOn(ctx.ffmpeg, 'run')
   for (const [startMs, endMs] of [[-1, 2], [1, 1], [2, 1], [0.5, 2], [0, 2001]] as const) {
     await expect(service.sample(referenceId, { startMs, endMs })).rejects.toMatchObject(invalidRange)
   }
@@ -279,5 +280,5 @@ it('拒绝越界、空区间、小数和跨域采样，未通过校验时不启�
   select(scope)
   probe.mockRejectedValueOnce(new media.MediaError('HUA_MEDIA_UNAVAILABLE'))
   await expect(service.sample(referenceId, range)).rejects.toMatchObject({ code: 'HUA_REF_SAMPLE_FAILED' })
-  expect(ctx.ffmpeg.run).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
 })
