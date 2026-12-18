@@ -91,3 +91,14 @@ export {
   type StoryboardIdRepair,
   type FormatStoryboardShotInput,
 } from './writing/storyboard/protocol.ts'
+export { NO_MEDIA_MARKER, NO_VIDEO_MARKER, watchProtocols } from './production/watch/prompt.ts'
+export {
+  preflightWatchModalities, validateWatchSegment, validateWatchSegments, sampleWatchFrameTimes, createWatchMediaReader,
+  type WatchMediaRecord, type WatchDerivedFrame, type WatchMediaDeriver, type WatchMediaLibrary,
+  type WatchImageAttachmentStore, type WatchMediaSamplingConfig, type WatchMediaReaderOptions,
+} from './production/watch/preflight.ts'
+export {
+  WATCH_CONCURRENCY, MAX_WATCH_OBSERVATION_CHARS, MAX_WATCH_LIST_ITEMS, MAX_WATCH_ITEM_CHARS,
+  inOrder, parseWatchObservation, createWatchExecutor, executeWatchChain, createWatchChain, watchChain,
+  type InOrderOptions, type WatchChainOptions,
+} from './production/watch/chain.ts'
