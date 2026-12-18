@@ -164,6 +164,17 @@
       name: '@hua/preset-general'
       config:
         locale: zh
+        directorPlugins:
+          - id: hua-facts
+            name: '@hua/facts'
+          - id: hua-agent-wake
+            name: '@hua/agent-wake'
+          - id: hua-director-skills
+            name: '@hua/skills'
+          - id: hua-tool-canvas
+            name: '@hua/tool-canvas'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
         plugins:
           - id: hua-facts
             name: '@hua/facts'

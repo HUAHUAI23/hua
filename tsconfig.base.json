@@ -46,6 +46,7 @@
       "@hua/canvas/types": ["./hua/packages/canvas/canvas/src/types.ts"],
       "@hua/ui-hello/client": ["./hua/packages/client/ui-hello/src/client/index.ts"],
       "@hua/preset-general": ["./hua/packages/agent/presets/src/index.ts"],
+      "@hua/skills": ["./hua/packages/agent/skills/src/index.ts"],
       "@hua/preset-general/spend": ["./hua/packages/agent/presets/src/spend.ts"],
       "@hua/prompt-presets": ["./hua/packages/agent/prompt-presets/src/index.ts"],
       "@hua/prompt-presets/types": ["./hua/packages/agent/prompt-presets/src/types.ts"],
