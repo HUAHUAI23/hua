@@ -17,6 +17,15 @@ export type { ApplicationReservation, ChainAppliedEvent, ChainApplicationId, Pen
 export * from './jobs.ts'
 export * from './json-output.ts'
 export * from './repair.ts'
+export { styleChain, executeStyleChain } from './chains/style/chain.ts'
+export { styleProtocols } from './chains/style/prompt.ts'
+export {
+  StylePromptProfileStrictSchema, StyleBindResultSchema, StylePromptProfilePatchSchema, StyleBindPatchSchema,
+  parseStyleBindResult, parseStyleBindPatch, type StyleBindResult, type StyleBindPatch,
+} from './chains/style/schema.ts'
+export {
+  applyStyleBindPatch, type AppliedStylePatch, type StyleField, type StyleProfileFields,
+} from './chains/style/patch.ts'
 export { applyStoredCandidate, recoverStoredApplications, type ChainApplicationHost } from './apply.ts'
 export type { ChainModelBinding, ChainCallUsage, ChainModelStream } from './stream.ts'
 export * from './controller.ts'

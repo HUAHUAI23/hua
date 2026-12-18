@@ -70,6 +70,14 @@ Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区�
 
 `unrepairable` 错误、修复次数耗尽、超出预算或审批失效、流截断、模型不可用和取消均不继续修复。`classifyChainFailure` 与 `classifyLlmFailure` 将链错误、LLM 失败码和运行中止信号归类到终态状态、失败类别和可持久化诊断：仅以运行 `AbortSignal` 确认主动取消，且仅持久化白名单错误码和受控文案（不落盘原始供应商报错文本）；缺少用量确认的已派发调用始终保持 `HUA_CHAIN_OUTCOME_UNKNOWN`。失败时用 `toChainFailureCompletion` 返回终态，保留安全定位诊断、尝试次数和实际累计用量。
 
+## style 链
+
+`styleChain` 实现 `style`（对应 `style.bind` 提示词包）的单链提炼与局部修订，内置中英文系统协议和输出协议（`styleProtocols`），并复用 `runChainOutput` 做确定性 JSON 校验与有限修复。
+
+- **空档案首次提炼**：请求不带 `current` 时，冻结输入阶段若域内已存在风格档案即提前报 `HUA_CHAIN_STALE_INPUT`；模型必须返回完整档案（`summary`、`image.prompt`、`video.prompt`，以及可选的 `image.negativePrompt`、`video.negativePrompt`、`referenceNotes`）。确认应用后以 `expectedRev: null` 保存为第 1 版。
+- **已有档案局部修订**：请求携带 `current: { id, rev }` 时，执行器只读取报价时通过 `model.context(0)` 冻结的 `StyleProfile`，用 `parseStyleBindPatch` 解析差量并经 `applyStyleBindPatch` 按字段覆盖；省略字段原样保留，`negativePrompt: null` 显式清空避用元素，`referenceNotes` 整体替换，返回 `{}` 时保留原内容并附 `STYLE_NO_CHANGES` 提示。
+- **冲突保护**：候选确认前 `revalidate` 核对当前域档案的 `id` 与 `rev`；若并发写入已产生新版本则报 `HUA_CHAIN_STALE_INPUT` 并释放占位。若并发修改恰好发生在 `revalidate` 与 `styleProfiles.save` 之间，原子修订冲突 `HUA_STYLE_PROFILE_REV_CONFLICT` 映射为 `HUA_CHAIN_WRITE_CONFLICT` 并释放占位，禁止覆盖新版本，原候选仍可通过 `outcome` 查看。
+
 ## 界面 Remote
 
 Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅本机所有者可访问。每次调用的第一个参数是当前 `sessionId`，Host 用画布服务双向核对绑定并确定项目或独立画布。编译请求和计划应用另核对目标画布。服务提供方用传入的 UI 会话复核报价、审批并记录模型输入，继续负责域内资源授权。
