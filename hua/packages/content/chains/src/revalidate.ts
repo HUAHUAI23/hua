@@ -1,6 +1,7 @@
 /** 只在首次确认前复核。已提交的回执不依赖上游当前版本。 */
 import { isDeepStrictEqual } from 'node:util'
 import { InsertablePlanGraphSchema, type PlanGraph } from '@hua/contracts'
+import { GenerationError } from '@hua/generation'
 import { AssetError } from '@hua/story-assets'
 import { ChainError } from './errors.ts'
 import type { ChainContext } from './input.ts'
@@ -39,13 +40,22 @@ function checkPlan(targets: ChainTargets, request: ChainRequest<'shots_compile'>
     for (const node of item.nodes) {
       if (node.nodeType === 'text') continue
       const model = node.nodeType === 'video_generation' ? video : firstFrame
-      if (!model || node.model !== model.model || !isDeepStrictEqual(node.params, model.params)) stale()
+      if (!model || node.model !== model.model) stale()
+      const { ratio } = node.params
+      const { durationSeconds } = item.report
+      // 编译器先补镜头画幅，再合入请求参数，最后采用报告中的实际时长。
+      const params = node.nodeType === 'video_generation' ? {
+        ...(typeof ratio === 'string' && /^\d+:\d+$/.test(ratio) && { ratio }),
+        ...model.params,
+        ...(durationSeconds !== undefined && { durationSeconds }),
+      } : model.params
+      if (!isDeepStrictEqual(node.params, params)) stale()
       for (const { refKeys, mediaObjectId } of node.bindings) {
         for (const key of refKeys) {
           if (key.startsWith('upload_')) {
             if (key !== `upload_${Number(key.slice(7))}` || uploads[Number(key.slice(7)) - 1] !== mediaObjectId) stale()
           } else if (!key.startsWith('voice_') && !context.assets?.refs[key]) stale()
-          if (targets.resolveBinding(request, item, key) !== mediaObjectId) stale()
+          if (targets.resolveBinding(request, item, key, node) !== mediaObjectId) stale()
         }
       }
     }
@@ -61,6 +71,9 @@ export function revalidate(
   } catch (cause) {
     if (cause instanceof AssetError && cause.code === 'HUA_ASSET_NOT_FOUND') {
       throw new ChainError('HUA_CHAIN_STALE_INPUT', { cause })
+    }
+    if (cause instanceof GenerationError && cause.code === 'HUA_GEN_MODEL_NOT_FOUND') {
+      throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE', { cause })
     }
     throw cause
   }

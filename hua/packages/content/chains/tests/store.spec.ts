@@ -5,8 +5,11 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import {
   CHAIN_MIGRATIONS, ChainStore, newChainRunId,
-  applyStoredCandidate, recoverStoredApplications, type ApplyReceipt, type AssetCandidateId, type ChainApplicationHost, type ChainRequest, type PendingApplication, type PlaybookRunId,
+  applyStoredCandidate, recoverStoredApplications, type ApplyReceipt, type AssetCandidateId, type ChainApplicationHost,
+  type ChainRequest, type ChainTargets, type PendingApplication, type PlaybookRunId,
 } from '@hua/chains'
+import { compilePlanGraph } from '@hua/compiler'
+import { GenerationError } from '@hua/generation'
 import { ModelKeySchema, PlanGraphSchema, ShotIdSchema } from '@hua/contracts'
 import { createFakeDocuments, newDocumentId } from '@hua/documents'
 import { createFakeStoryAssets } from '@hua/story-assets'
@@ -601,6 +604,82 @@ it.each(['修改', '删除'])('选中资产被%s后拒绝更新，释放占位�
   expect(() => applyStoredCandidate(store, frozen, run.id, { kind: 'asset', itemId }, input.initiator))
     .toThrow(expect.objectContaining({ name: 'ChainError', code: 'HUA_CHAIN_STALE_INPUT' }))
   expect(upsert).not.toHaveBeenCalled()
+  expect(store.pendingApplications(run.id)).toEqual([])
+  expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
+})
+
+function compiledShot(ratio?: string) {
+  const { store } = setup()
+  const host = applicationHost()
+  const doc = host.targets.documents.create(scope, { kind: 'storyboard', title: '湖', content: '小船', author: 'person' })
+  const mediaId = newMediaObjectId()
+  const shotId = shotIds[0]!
+  const video = { model: ModelKeySchema.parse('video'), params: { seed: 42, durationSeconds: 9, ...(ratio && { ratio }) } }
+  const firstFrame = { model: ModelKeySchema.parse('still'), params: { seed: 24 } }
+  const value: ChainRequest<'shots_compile'> = {
+    ...compile, intent: {
+      ...compile.intent, storyboard: { documentId: doc.id, version: 1 }, shotIds: [shotId], uploads: [mediaId], video, firstFrame,
+    },
+  }
+  const result = compilePlanGraph({
+    documentId: doc.id, locale: 'zh-Hans', compilerVersion: 'v1', video, firstFrame,
+    shots: [{
+      shotId, ordinal: 1, title: '湖', body: '小船 @upload_1', keyframe: { prompt: '湖面 @upload_1' },
+      aspect: '16:9', duration: { kind: 'seconds', seconds: 9 },
+    }],
+    snapshot: { assets: [], voices: [], uploads: [{ refKey: 'upload_1', kind: 'image', mediaId, authorized: true }] },
+    capabilities: {
+      maxReferenceImages: 2, maxReferenceAudio: 0, maxReferenceVideos: 0, maxKeyframeInputs: 1,
+      referenceAudioRequiresVisualInput: false, defaultDurationSeconds: 5, durations: { reference_images: [5, 6] },
+    },
+  })
+  if (!result.ok || !result.insertable) throw new Error('未生成可插入计划')
+  const insertPlan = vi.fn<ChainTargets['insertPlan']>((canvasId, plan) => ({
+    canvasId, seq: 1, orphanNodeIds: [], items: plan.items.map(({ identity, inputFingerprint, nodes }) => ({
+      identity, inputFingerprint, nodes: nodes.map(({ key }) => ({ key, action: 'created' as const, nodeId: newNodeId() })),
+    })),
+  }))
+  const resolveBinding = vi.fn<ChainTargets['resolveBinding']>(() => mediaId)
+  const frozen = freezeContext({ ...host, targets: { ...host.targets, insertPlan, resolveBinding } }, value)
+  const { run } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
+  const candidate = { chain: 'shots_compile', graph: result.graph } as const
+  const apply = () => applyStoredCandidate(store, frozen, run.id, all, input.initiator)
+  return { store, run, candidate, apply, insertPlan, resolveBinding, generation: host.targets.generation }
+}
+
+it.each([undefined, '9:16'])('真实编译图按镜头画幅、请求画幅 %s 和回退时长插入，逐节点核实绑定', ratio => {
+  const { store, run, candidate, apply, insertPlan, resolveBinding } = compiledShot(ratio)
+  const item = candidate.graph.items[0]!
+  expect(item.nodes[1]).toMatchObject({ params: { seed: 42, ratio: ratio ?? '16:9', durationSeconds: 6 } })
+  store.settle(run.id, { ...compiled, candidate }, 'v1')
+  const receipt = apply()
+  expect(receipt.kind).toBe('plan')
+  expect(apply()).toEqual(receipt)
+  expect(insertPlan).toHaveBeenCalledOnce()
+  expect(resolveBinding.mock.calls.map(([, , key, node]) => [key, node.nodeType])).toEqual([
+    ['upload_1', 'image_generation'], ['upload_1', 'video_generation'],
+  ])
+})
+
+it.each(['能力变化', '模型下架', '绑定变化', '时长不符', '画幅不符', '种子不符'])('计划%s时拒绝插入并保留候选', change => {
+  const { store, run, candidate, apply, insertPlan, resolveBinding, generation } = compiledShot('9:16')
+  const node = candidate.graph.items[0]!.nodes[1]!
+  if (node.nodeType !== 'video_generation') throw new Error('缺少视频节点')
+  if (change === '时长不符') node.params.durationSeconds = 9
+  if (change === '画幅不符') node.params.ratio = '16:9'
+  if (change === '种子不符') node.params.seed = 13
+  store.settle(run.id, { ...compiled, candidate }, 'v1')
+  if (change === '绑定变化') resolveBinding.mockReturnValue(newMediaObjectId())
+  if (change === '能力变化') {
+    const model = generation.spec(node.model)
+    vi.spyOn(generation, 'spec').mockReturnValueOnce({ ...model, capabilities: { ...model.capabilities, maxReferenceImages: 1 } })
+  }
+  if (change === '模型下架') {
+    vi.spyOn(generation, 'spec').mockImplementationOnce(() => { throw new GenerationError('模型下架', 'HUA_GEN_MODEL_NOT_FOUND') })
+  }
+  const code = change === '模型下架' ? 'HUA_CHAIN_MODEL_UNAVAILABLE' : 'HUA_CHAIN_STALE_INPUT'
+  expect(apply).toThrow(expect.objectContaining({ name: 'ChainError', code }))
+  expect(insertPlan).not.toHaveBeenCalled()
   expect(store.pendingApplications(run.id)).toEqual([])
   expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
 })

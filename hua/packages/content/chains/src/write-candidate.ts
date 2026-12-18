@@ -1,5 +1,5 @@
 /** 校验通过后调用 Host 目标，回执只取目标实际返回的标识。 */
-import { type InsertPlanResult, type PlanGraph, type PlanItem, type TaskInitiator } from '@hua/contracts'
+import { type InsertPlanResult, type PlanGraph, type PlanItem, type PlanNode, type TaskInitiator } from '@hua/contracts'
 import type { Documents } from '@hua/documents'
 import type { GenerationService } from '@hua/generation'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
@@ -18,7 +18,10 @@ export interface ChainTargets {
   readonly storyAssets: Pick<StoryAssets, 'upsert' | 'manifest' | 'get'>
   readonly styleProfiles: Pick<StyleProfiles, 'read' | 'save'>
   readonly generation: Pick<GenerationService, 'spec'>
-  readonly resolveBinding: (request: ChainRequest<'shots_compile'>, item: PlanItem, key: string) => MediaObjectId | undefined
+  /** 同一引用键在首帧提示词与视频提示词中可指向不同的资产变体。 */
+  readonly resolveBinding: (
+    request: ChainRequest<'shots_compile'>, item: PlanItem, key: string, node: Exclude<PlanNode, { nodeType: 'text' }>,
+  ) => MediaObjectId | undefined
   readonly insertPlan: (canvasId: CanvasId, graph: PlanGraph, runId: ChainRunId) => InsertPlanResult
 }
 
