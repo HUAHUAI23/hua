@@ -291,11 +291,14 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Rainy Night')
     })
     const episodeSelect = screen.getByLabelText<HTMLSelectElement>('Episode')
+    failRead = false
     const readsBeforeFocusChange = readScript.mock.calls.length
     fireEvent.change(episodeSelect, { target: { value: '2' } })
     await waitFor(() => {
-      expect(episodeSelect.value).toBe('2')
+      expect(screen.getByLabelText<HTMLSelectElement>('Episode').value).toBe('2')
       expect(readScript.mock.calls.length).toBeGreaterThan(readsBeforeFocusChange)
+      expect(screen.queryByTestId('script-detail-error')).toBeNull()
+      expect(screen.getByText(/Focused step:/)).toBeTruthy()
     })
     // Seed a second script directly in fake store (not cached in QueryClient) and open it while readScript fails
     bench.playbooks.create(scope, {
@@ -309,6 +312,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       await queryClient.invalidateQueries()
     })
     const uncachedCard = await screen.findByRole('button', { name: /Continue writing: Uncached Script/ })
+    failRead = true
     fireEvent.click(uncachedCard)
     await waitFor(() => {
       expect(screen.getByTestId('script-detail-error')).toBeTruthy()
@@ -337,7 +341,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     let resolveMethods: (page: PageOf<MethodSummary>) => void = () => {}
     const actions: PlaybooksActions = {
       ...bench.actions,
-      listMethods: vi.fn(() => new Promise(resolve => { resolveMethods = resolve })),
+      listMethods: vi.fn(() => new Promise<PageOf<MethodSummary>>(resolve => { resolveMethods = resolve })),
     }
     render(
       <PlaybooksWorkspace
