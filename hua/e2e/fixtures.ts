@@ -21,7 +21,7 @@ import {
   type EditDocumentOptions,
   type NodeVersionTarget,
 } from './helpers/index.ts'
-import { _electron, expect, type Locator, type Page } from 'playwright/test'
+import { _electron, expect, type ConsoleMessage, type Locator, type Page } from 'playwright/test'
 import { prepareDevelopmentProject } from '../../apps/desktop/scripts/development-project.ts'
 import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desktop-build-paths.mjs'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
@@ -161,6 +161,28 @@ function workspace(page: Page, home: string, requests: unknown[], restart: () =>
   return handle
 }
 
+/** The boot audit runs before the renderer replaces the boot page, including on restart. */
+async function waitForClientActivation(page: Page) {
+  const failure = Promise.withResolvers<never>()
+  const inspect = (message: ConsoleMessage) => {
+    const text = message.text()
+    if (/\bentr(?:y|ies) did not activate\b/u.test(text)) failure.reject(new Error(text))
+  }
+  page.on('console', inspect)
+  try {
+    await Promise.race([
+      failure.promise,
+      (async () => {
+        // firstWindow can resolve after the initial console warning.
+        for (const message of await page.consoleMessages({ filter: 'all' })) inspect(message)
+        await page.locator('#root > :not([data-dsh-boot])').first().waitFor({ state: 'attached' })
+      })(),
+    ])
+  } finally {
+    page.off('console', inspect)
+  }
+}
+
 /** Launch the real built Electron main, Host and renderer with independent profile and browser state. */
 export async function withApp(run: (app: ReturnType<typeof workspace>) => Promise<void>, options: ReplayOptions = {}) {
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-'))
@@ -187,12 +209,18 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             HUA_DESKTOP_PROFILE_DIR: join(home, 'profiles/hua'),
           },
         })
-        const page = await app.firstWindow()
-        page.setDefaultTimeout(30_000)
-        await app.evaluate(({ dialog }) => {
-          dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
-        })
-        return { app, page }
+        try {
+          const page = await app.firstWindow()
+          page.setDefaultTimeout(30_000)
+          await app.evaluate(({ dialog }) => {
+            dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+          })
+          await waitForClientActivation(page)
+          return { app, page }
+        } catch (error) {
+          await app.close()
+          throw error
+        }
       }
       let current = await launch()
       try {

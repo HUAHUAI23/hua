@@ -853,7 +853,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
       })),
     }
 
-    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
       canvas: canvasRemoteService,
@@ -869,6 +869,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     }, MainHost)
 
     await runtime.mount(uiAssets)
+    expect(mountRemote).toHaveBeenCalledTimes(2)
 
     ctx.layout.selectPanel(ASSETS_PANEL_ID)
     expect(selectedPanel).toBe(ASSETS_PANEL_ID)
