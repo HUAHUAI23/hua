@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { REFERENCE_VIDEO_MIGRATIONS } from './migrations.ts'
 
 export { REFERENCE_VIDEO_MIGRATIONS }
+export type { SamplingOptions } from './sampling.ts'
 export { createReferenceStorage, type LocalReference, type ReferenceAccess } from './storage.ts'
 
 /** 本地参考片插件名。 */

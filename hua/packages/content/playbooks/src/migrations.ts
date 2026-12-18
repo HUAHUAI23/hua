@@ -1,0 +1,122 @@
+/** 工作台快照与稿件历史可备份，运行回执只保存在本机。 */
+import type { Context } from '@deepseek-ai/cordis'
+import type { ModuleMigration } from '@hua/db'
+
+const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
+const record = `
+  id TEXT PRIMARY KEY NOT NULL CHECK (id GLOB '${uuid}'),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+`
+const backup = `
+  ${record},
+  deleted_at INTEGER,
+  rev INTEGER NOT NULL CHECK (rev > 0),
+  origin_device_id TEXT NOT NULL
+`
+const scope = `
+  scope_kind TEXT NOT NULL CHECK (scope_kind IN ('canvas', 'project')),
+  scope_id TEXT NOT NULL CHECK (scope_id GLOB '${uuid}')
+`
+const inputs = "inputs_json TEXT NOT NULL CHECK (json_valid(inputs_json) AND json_type(inputs_json) = 'array')"
+
+/** 位置内的序号在删除后仍保留。结果不明的运行继续占用作品的活动名额。 */
+export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
+  version: 1,
+  up(db) {
+    db.exec(`
+      CREATE TABLE script_methods (
+        ${backup},
+        ${scope},
+        name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        definition_json TEXT NOT NULL CHECK (
+          json_valid(definition_json)
+          AND json_type(definition_json, '$.formatVersion') IS 'integer'
+          AND json_extract(definition_json, '$.formatVersion') > 0
+          AND json_type(definition_json, '$.stages') IS 'array'
+          AND json_array_length(definition_json, '$.stages') > 0
+          AND json_type(definition_json, '$.delivery') IS 'object'
+        ),
+        fingerprint TEXT NOT NULL CHECK (length(fingerprint) > 0),
+        UNIQUE (id, scope_kind, scope_id)
+      ) STRICT;
+      CREATE INDEX script_methods_scope ON script_methods(scope_kind, scope_id, updated_at DESC, id DESC)
+        WHERE deleted_at IS NULL;
+
+      CREATE TABLE scripts (
+        ${backup},
+        ${scope},
+        title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+        method_id TEXT NOT NULL,
+        source_document_id TEXT NOT NULL CHECK (source_document_id GLOB '${uuid}'),
+        source_version INTEGER NOT NULL CHECK (source_version > 0),
+        episodes_json TEXT NOT NULL CHECK (json_valid(episodes_json) AND json_array_length(episodes_json) > 0),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        FOREIGN KEY (method_id, scope_kind, scope_id) REFERENCES script_methods(id, scope_kind, scope_id)
+      ) STRICT;
+      CREATE INDEX scripts_scope ON scripts(scope_kind, scope_id, updated_at DESC, id DESC)
+        WHERE deleted_at IS NULL;
+
+      CREATE TABLE script_checkpoints (
+        ${backup},
+        script_id TEXT NOT NULL REFERENCES scripts(id),
+        stage_id TEXT NOT NULL CHECK (length(trim(stage_id)) > 0),
+        step_id TEXT NOT NULL CHECK (length(trim(step_id)) > 0),
+        episode_no INTEGER NOT NULL CHECK (episode_no >= 0),
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        parent_id TEXT CHECK (parent_id != id),
+        document_id TEXT NOT NULL CHECK (document_id GLOB '${uuid}'),
+        version INTEGER NOT NULL CHECK (version > 0),
+        ${inputs},
+        author TEXT NOT NULL CHECK (length(trim(author)) > 0),
+        UNIQUE (script_id, stage_id, step_id, episode_no, seq),
+        UNIQUE (script_id, stage_id, step_id, episode_no, id),
+        FOREIGN KEY (script_id, stage_id, step_id, episode_no, parent_id)
+          REFERENCES script_checkpoints(script_id, stage_id, step_id, episode_no, id),
+        UNIQUE (script_id, id)
+      ) STRICT;
+      CREATE INDEX script_checkpoints_document ON script_checkpoints(document_id, version);
+
+      CREATE TABLE script_runs (
+        ${record},
+        script_id TEXT NOT NULL REFERENCES scripts(id),
+        request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
+        request_hash TEXT NOT NULL CHECK (length(request_hash) > 0),
+        position_json TEXT NOT NULL CHECK (
+          json_valid(position_json)
+          AND json_type(position_json, '$.stageId') IS 'text'
+          AND json_type(position_json, '$.stepId') IS 'text'
+          AND (json_type(position_json, '$.episode') IS 'null' OR
+            (json_type(position_json, '$.episode') IS 'integer' AND json_extract(position_json, '$.episode') > 0))
+        ),
+        ${inputs},
+        target_json TEXT NOT NULL CHECK (json_valid(target_json) AND json_type(target_json) = 'object'),
+        state TEXT NOT NULL CHECK (state IN (
+          'queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown',
+          'adopted', 'rejected', 'failed', 'cancelled', 'interrupted'
+        )),
+        chain_run_id TEXT UNIQUE CHECK (chain_run_id GLOB '${uuid}'),
+        checkpoint_id TEXT,
+        error_code TEXT,
+        UNIQUE (script_id, request_id),
+        FOREIGN KEY (script_id, checkpoint_id) REFERENCES script_checkpoints(script_id, id)
+      ) STRICT;
+      CREATE UNIQUE INDEX script_runs_active ON script_runs(script_id)
+        WHERE state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown');
+    `)
+  },
+}]
+
+/** 工作台 Host 插件名。 */
+export const name = 'hua-playbooks'
+/** 迁移与备份登记依赖本机数据库。 */
+export const inject = ['huaDb']
+
+/** @param ctx - 提供 huaDb 的 Host 上下文。 */
+export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.huaDb.registerMigrations('playbooks', PLAYBOOK_MIGRATIONS), 'playbook migrations')
+  for (const entityType of ['script_method', 'script', 'script_checkpoint']) {
+    const table = `${entityType}s`
+    ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
+  }
+}
