@@ -7,7 +7,7 @@ import type { ImageBlock, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import {
-  callLoggedChainModel, newChainRunId, prepareChainInput, prepareChainRepair, readChainInputSnapshots,
+  callLoggedChainModel, checkChainApproval, estimateChainRun, prepareChainQuote, newChainRunId, prepareChainInput, prepareChainRepair, readChainInputSnapshots,
   type ChainInputServices, type ChainModelRequest, type ChainRequest, type ChainRun,
 } from '@hua/chains'
 import { ModelKeySchema, ShotIdSchema } from '@hua/contracts'
@@ -252,4 +252,54 @@ it('拒绝向其他会话写入，并在所属会话确认落盘后才派发', a
   await expect(result).resolves.toBe('已派发')
   expect(call).toHaveBeenCalledExactlyOnceWith(initial.request, execution.signal)
   await close()
+})
+
+const rates = { currency: 'CNY', input: 2, cacheRead: 1, cacheWrite: 4, output: 10 }
+const limits = { maxRepairs: 2, maxInputTokens: 1000, maxTokens: 100 }
+
+it('按镜头、修复次数和最贵输入类别估算，缺价或不可表示的上限不放行', () => {
+  const request: ChainRequest = {
+    ...base, chain: 'review', intent: {
+      shotIds: [...shotIds, ShotIdSchema.parse('sh_1002')],
+      storyboard: fixture().storyboard, subject: { kind: 'watch', runId: newChainRunId() },
+    },
+  }
+  expect(estimateChainRun(request, limits, rates)).toEqual({
+    currency: 'CNY', amount: 0.03, metrics: { units: 2, calls: 6, inputTokens: 6000, outputTokens: 600 },
+  })
+  for (const price of [undefined, { ...rates, input: -1 }, { ...rates, output: Infinity }, { ...rates, currency: '' }]) {
+    expect(() => estimateChainRun(request, limits, price)).toThrow('HUA_CHAIN_ESTIMATE_UNAVAILABLE')
+  }
+  expect(() => estimateChainRun(request, { ...limits, maxRepairs: -1 }, rates)).toThrow('HUA_CHAIN_INVALID_INPUT')
+  expect(() => estimateChainRun(request, { ...limits, maxTokens: Number.MAX_SAFE_INTEGER }, rates))
+    .toThrow('HUA_CHAIN_ESTIMATE_UNAVAILABLE')
+})
+
+it('分段报价绑定实际媒体、协议与单价，同一材料可复核，拒绝撤销、降额和变价', async () => {
+  const { open, services, model, execution } = fixture()
+  const { session } = await open()
+  const mediaId = newMediaObjectId()
+  const segments = [{ mediaId, fromMs: 0, toMs: 20 }, { mediaId, fromMs: 20, toMs: 50 }]
+  const request: ChainRequest = { ...base, chain: 'watch', intent: { segments } }
+  const price = { ...rates }
+  const binding = { ...execution, session, services, model, limits, price: () => price, inputTokens: () => 999 }
+  const prepare = () => prepareChainQuote({ request, initiator: { author: 'person' } }, binding)
+  const quote = await prepare()
+  expect(quote.estimate.metrics).toMatchObject({ units: 2, calls: 6 })
+  expect(quote.units.map(unit => unit.context.media)).toEqual(segments.map(segment => [segment]))
+  expect(quote.units[0]?.request.maxTokens).toBe(100)
+  expect((await prepare()).digest).toBe(quote.digest)
+  const grant = { digest: quote.digest, ...quote.estimate }
+  const policy = { ...binding, approval: () => grant }
+  checkChainApproval(quote, policy)
+  segments[0]!.toMs = 15
+  expect(quote.units[0]?.context.media[0]).toMatchObject({ toMs: 20 })
+  const changed = await prepare()
+  expect(() => checkChainApproval(changed, policy)).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
+  expect(() => checkChainApproval(quote, { ...policy, approval: () => undefined })).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
+  expect(() => checkChainApproval(quote, { ...policy, approval: () => ({ ...grant, amount: 0 }) }))
+    .toThrow('HUA_CHAIN_BUDGET_EXCEEDED')
+  price.cacheRead = 0.5
+  expect(() => checkChainApproval(quote, policy)).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
+  expect(await readChainInputSnapshots(session)).toEqual([])
 })

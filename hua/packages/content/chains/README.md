@@ -47,3 +47,9 @@ Host 用 `ctx.on('hua/chains/progress', listener)` 订阅 `ChainProgressEvent`�
 计划插入前，视频参数按编译器的优先级核对。请求画幅优先于镜头画幅，报告时长优先于请求时长。模型下架时返回 `HUA_CHAIN_MODEL_UNAVAILABLE`。Host 的 `resolveBinding` 按当前镜头、生成节点、分集与媒体授权重新解析每个键，无法确认时返回 `undefined`。即使多个键合并到同一媒体槽，也须逐个匹配。
 
 持久 provider 使用 `applyStoredCandidate` 共用复核与目标写入编排。读取终态、加载冻结上下文或复核失败时释放本次占位。进入目标写入后如有异常，保留占位供核实。资产回执的引用键不能为空。冷启动时 `recoverStoredApplications` 把目标核验交给 Host，只允许唯一证明已提交的回执补记。新建文档没有可靠 ID 时须保持 pending 并报告结果未知，不得按标题和正文重建。
+
+## 模型报价与审批
+
+Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区间各计一次初始请求和至多 `maxRepairs` 次修复，其他链计一项。每次按 `maxInputTokens` 与 `maxTokens` 预留，输入取普通、缓存读写三者的最高价。Host 按模型路由提供每百万 token 单价，缺价报 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`。
+
+审批前用 `prepareChainQuote` 装配各项实际请求。Host 的 `inputTokens` 须覆盖协议、消息、附件和修复历史。审批展示 `estimate`、所选模型和待发送媒体区间，完整快照仅留在 Host。批准后保存 `digest`、币种和金额，`checkChainApproval` 复核当前授权与单价。摘要包括发起人、目标、会话、模型、实际材料和预算。报价时还没有 job，登记后只补运行 ID。
