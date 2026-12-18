@@ -1,12 +1,13 @@
 /** 经 Host 受管进程生成异构原件，并在本地逐帧回读拼接结果。 */
 import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { createComposeExecutor, type ComposePictures } from '@hua/compose'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { newMediaObjectId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { z } from 'zod'
 import { managed } from '../../ffmpeg/tests/managed.ts'
 import { sample, sandbox } from './render-fixture.ts'
 
@@ -34,6 +35,20 @@ async function pixels(ffmpeg: Ffmpeg, pictures: ComposePictures) {
     '-vf', 'crop=2:2,format=gray', '-f', 'rawvideo', raw,
   ])
   return (await readFile(raw)).filter((_, i) => i % 4 === 0)
+}
+
+async function audioRms(ffmpeg: Ffmpeg, path: string, startMs: number, endMs: number) {
+  const raw = join(dirname(path), `decoded-audio-${startMs}-${endMs}.s16le`)
+  await ffmpeg.run(['-protocol_whitelist', 'file', '-i', path, '-f', 's16le', '-acodec', 'pcm_s16le', '-ar', '48000', '-ac', '2', raw])
+  const pcm = await readFile(raw)
+  const firstSample = Math.floor(startMs * 48) * 2
+  const lastSample = Math.floor(endMs * 48) * 2
+  let energy = 0
+  for (let index = firstSample; index < lastSample; index++) {
+    const sample = pcm.readInt16LE(index * 2) / 32768
+    energy += sample * sample
+  }
+  return Math.sqrt(energy / (lastSample - firstSample))
 }
 
 describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))('受管 FFmpeg', { timeout: 60000 }, () => {
@@ -73,6 +88,44 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(frames.length).toBe(31)
     expect(frames[14]).toBeLessThan(10)
     expect(frames[15]).toBeGreaterThan(245)
+  })
+
+  it('按 atMs 混入附加音轨，输出 48 kHz 双声道并裁齐片尾', async () => {
+    const { options, execution, edl, ffmpeg, home, objects, first } = await setup()
+    const musicId = newMediaObjectId()
+    objects.set(musicId, {
+      ...first, id: musicId, sha256: 'c'.repeat(64), mime: 'audio/wav', durationMs: 5000,
+    })
+    const audioEdl = {
+      ...edl,
+      tracks: [
+        { mediaId: musicId, inMs: 0, outMs: 5000, atMs: 5000, gain: 1 },
+        { mediaId: musicId, inMs: 0, outMs: 5000, atMs: 6500, gain: 0.5 },
+      ],
+    }
+    await ffmpeg.run(['-f', 'lavfi', '-i', 'sine=frequency=880:duration=5', '-c:a', 'pcm_s16le', options.mediaStore.pathFor(musicId)])
+    let probe: unknown
+    let levels = { silentClip: 0, beforeOffset: 0, afterOffset: 0, overlappingTracks: 0, tail: 0 }
+    const executor = createComposeExecutor(options, async (_, __, pictures) => {
+      probe = await ffmpeg.probe(pictures.audio, execution.signal)
+      levels = {
+        silentClip: await audioRms(ffmpeg, pictures.normalized[1]!, 500, 3500),
+        beforeOffset: await audioRms(ffmpeg, pictures.audio, 4600, 4900),
+        afterOffset: await audioRms(ffmpeg, pictures.audio, 5500, 5800),
+        overlappingTracks: await audioRms(ffmpeg, pictures.audio, 7000, 7300),
+        tail: await audioRms(ffmpeg, pictures.audio, 7600, 7900),
+      }
+      return { status: 'succeeded', outputMediaId: newMediaObjectId() }
+    })
+    expect(await executor.run(execution, audioEdl)).toMatchObject({ status: 'succeeded' })
+    expect(probe).toMatchObject({ streams: [{ codec_type: 'audio', sample_rate: '48000', channels: 2 }] })
+    const { format } = z.object({ format: z.object({ duration: z.coerce.number() }) }).parse(probe)
+    expect(format.duration).toBeCloseTo(8, 1)
+    expect(levels.silentClip).toBeLessThan(0.001)
+    expect(levels.afterOffset).toBeGreaterThan(levels.beforeOffset * 1.5)
+    expect(levels.overlappingTracks).toBeGreaterThan(levels.afterOffset * 0.7)
+    expect(levels.tail).toBeGreaterThan(0.01)
+    expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
   })
 
   it.each(['transcode', 'join'])('取消 %s 后等待子进程退出并删除临时目录', async stage => {

@@ -36,10 +36,15 @@ export function sample(home: string, ffmpeg: Ffmpeg) {
     workRoot: home, ffmpeg, availableBytes: () => 1024 ** 3,
     media(project, id) {
       const object = objects.get(id)
-      if (project === projectId && object?.durationMs) return { kind: 'video', durationMs: object.durationMs }
+      if (project === projectId && object?.durationMs) {
+        return { kind: object.mime.startsWith('audio/') ? 'audio' : 'video', durationMs: object.durationMs }
+      }
       return undefined
     },
-    mediaStore: { get: id => objects.get(id), pathFor: id => join(home, id + '.mp4') },
+    mediaStore: {
+      get: id => objects.get(id),
+      pathFor: id => join(home, id + (objects.get(id)?.mime === 'audio/wav' ? '.wav' : '.mp4')),
+    },
   }
   const controller = new AbortController()
   const execution = {
@@ -47,7 +52,7 @@ export function sample(home: string, ffmpeg: Ffmpeg) {
     reportProgress: vi.fn<(progress: LocalTaskProgress) => void>(),
   }
   return {
-    options, execution, controller, first, second,
+    options, execution, controller, first, second, objects,
     edl: { ...edl, tracks: [], captions: [], clips: [edl.clips[0]!, { ...edl.clips[1]!, mediaId: second.id, audio: 'keep' as const }] },
   }
 }
