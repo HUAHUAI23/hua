@@ -291,7 +291,7 @@ export function desktopElectronBuilderArguments(
 
 function unsignedStageTimeout(args: readonly string[]): number {
   if (args[0] === 'run' && args[1] === 'build') return 40 * 60_000
-  if (args.includes('scripts/smoke-packaged-runtime.ts')) return 5 * 60_000
+  if (args.includes('scripts/smoke-packaged-runtime.ts')) return 7 * 60_000
   return 15 * 60_000
 }
 

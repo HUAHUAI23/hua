@@ -1,0 +1,59 @@
+/** Check client activation in the assembled Electron application. */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { scrubWindowsSigningEnvironment } from './windows-sign.mjs'
+
+// Use the same Playwright installation as the Hua desktop fixtures.
+const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright')
+
+/**
+ * @param {string} executablePath Assembled Electron executable.
+ * @returns {Promise<void>} Resolves after the workspace replaces its boot page and Electron exits.
+ */
+export async function smokeRenderer(executablePath) {
+  const home = await mkdtemp(join(tmpdir(), 'desktop-renderer-smoke-'))
+  try {
+    const env = scrubWindowsSigningEnvironment(process.env)
+    delete env.ELECTRON_RUN_AS_NODE
+    delete env.HUA_MODEL_MODE
+    const userData = join(home, 'electron')
+    const app = await _electron.launch({
+      executablePath,
+      args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData],
+      env: {
+        ...env, NODE_OPTIONS: '', HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+        HUA_HOME: home, DSH_HOME: join(home, 'dsh'), NARB_NATIVE_CACHE_DIR: join(home, 'native'),
+        DSH_DESKTOP_USER_DATA_DIR: userData, DSH_DESKTOP_OPEN_DEVTOOLS: '0',
+        // Satisfy the BYOK welcome check without inheriting a real credential or sending a prompt.
+        DEEPSEEK_API_KEY: 'renderer-smoke-no-call',
+      },
+    })
+    try {
+      const page = await app.firstWindow({ timeout: 60_000 })
+      const failure = Promise.withResolvers()
+      const inspect = message => {
+        const text = message.text()
+        if (/\bentr(?:y|ies) did not activate\b/u.test(text)) failure.reject(new Error(text))
+      }
+      page.on('console', inspect)
+      try {
+        await Promise.race([
+          failure.promise,
+          (async () => {
+            for (const message of await page.consoleMessages({ filter: 'all' })) inspect(message)
+            await page.waitForURL('dsh-app://app/**', { timeout: 60_000 })
+            await page.locator('#root > :not([data-dsh-boot])').first().waitFor({ state: 'attached', timeout: 60_000 })
+          })(),
+        ])
+      } finally {
+        page.off('console', inspect)
+      }
+    } finally {
+      await app.close()
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 5 })
+  }
+}
