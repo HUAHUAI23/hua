@@ -1,13 +1,14 @@
 /** 绑定和原件引用使用同一写事务。访问权取自本次调用的 Host。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { SqliteRow } from '@hua/db'
+import type { SqliteRow, SqliteSession } from '@hua/db'
 import { DocumentError, type DocumentId, type DocumentScope } from '@hua/documents'
 import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { MediaError } from '@hua/media-store'
 import {
   ReferenceVideoError, type Reference, type ReferenceChanged, type ReferenceId, type ReferenceVideo, type ShotQuery,
 } from '@hua/reference-video'
+import { createSampling, type SamplingOptions } from './sampling.ts'
 import { readPage } from './page.ts'
 import { activeRun } from './migrations.ts'
 
@@ -46,9 +47,10 @@ function owner(id: ReferenceId) {
 /**
  * @param ctx - 已登记 REF 迁移和备份、提供 DOC 与 MED 的 Host。
  * @param access - 从可信调用上下文读取当前作用域和媒体权限。
- * @returns 供 ReferenceVideo 使用的本地绑定操作。
+ * @param options - Host 采样时长与帧数上限。
+ * @returns 本地绑定操作、采样与仅供 Host 读取 PNG 的预览方法。
  */
-export function createReferenceStorage(ctx: Context, access: ReferenceAccess) {
+export function createReferenceStorage(ctx: Context, access: ReferenceAccess, options: SamplingOptions = {}) {
   function authorize(scope: DocumentScope): void {
     if (!sameScope(scope, access.current())) notFound()
   }
@@ -165,16 +167,22 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess) {
     }))
   }
 
-  function read(id: ReferenceId, query: ShotQuery) {
+  function withReference<T>(id: ReferenceId, use: (db: SqliteSession, ref: LocalReference, doc: ReturnType<typeof document>) => T) {
     const scope = access.current()
     return storage(() => ctx.huaDb.read(db => {
       const row = db.get(`SELECT * FROM reference_videos WHERE id=? AND scope_kind=? AND scope_id=?
         AND deleted_at IS NULL`, [id, scope.kind, scope.id])
       if (!row) notFound()
       const ref = binding(scope, row)
-      return readPage(db, ref, document(scope, ref.documentId), query)
+      return use(db, ref, document(scope, ref.documentId))
     }))
   }
+
+  function read(id: ReferenceId, query: ShotQuery) {
+    return withReference(id, (db, ref, doc) => readPage(db, ref, doc, query))
+  }
+
+  const sampling = createSampling(ctx, id => withReference(id, (_, ref) => ref), options)
 
   function detach(id: ReferenceId): void {
     const scope = access.current()
@@ -193,8 +201,11 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess) {
       ctx.mediaStore.unref(ref.mediaId, owner(id), db)
       return { ...ref, rev: ref.rev + 1 }
     }))
+    sampling.forget(id)
     if (removed) publish('detach', removed)
   }
 
-  return { attach, list, read, detach } satisfies Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'detach'>
+  const service = { attach, list, read, detach, sample: sampling.sample } satisfies
+    Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'detach' | 'sample'>
+  return { ...service, preview: sampling.preview }
 }
