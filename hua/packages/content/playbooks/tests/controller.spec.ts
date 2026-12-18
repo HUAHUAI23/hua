@@ -1261,7 +1261,9 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
     revision: 2, checkpoints: [{ kind: 'adopt', runId, documentId: draft.id }],
   })
   expect(catalog.list(scope).items[0]?.progress.completed).toBe(1)
+  const outboxCount = database.read(db => db.all('SELECT entity_type FROM cloud_outbox').length)
   expect(commit).not.toThrow()
+  expect(database.read(db => db.all('SELECT entity_type FROM cloud_outbox'))).toHaveLength(outboxCount)
   expect(() => catalog.commitAdoption({ scriptId, expectedRevision: 1 }, runId, {
     kind: 'document', runId: chainRunId, documentId: draft.id, version: 2,
   })).toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT' }))
