@@ -4,7 +4,15 @@
 
 只有工作台 provider 持有 CHN 的 `PlaybookChains`。派发和采纳必须使用同一个 PLY 运行 ID。普通 `ctx.chains.apply` 无权采纳工作台候选。拒绝不写文档。采纳以唯一的文档回执建立检查点，手改通过 `amend` 确认已绑定的 DOC 版本。交接只返回仍然有效的交付稿版本。
 
-同作品同请求 ID 重试先核对参数。同决定重放不重复写入。结果不明时运行继续占用名额，只用 `get`、`outcome` 或原作用域与幂等键的 `findByKey` 核对。事件仅携带失效和定位信息，消费方收到通知后重新查询。跨进程只传递 `PlaybookError.code` 和 `details`。
+同作品同请求 ID 重试先核对参数。同决定重放不重复写入。结果不明时运行继续占用名额，只用 `get`、`outcome` 或原作用域与幂等键的 `findByKey` 核对。跨进程只传递 `PlaybookError.code` 和 `details`。
+
+Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
+
+| 事件 | 载荷 | 通知内容 |
+| --- | --- | --- |
+| `hua/playbooks/changed` | `PlaybookChanged` | 方法发布、作品创建或修订涉及的作用域和记录 |
+| `hua/playbooks/run` | `PlaybookRunEvent` | 单步运行的位置、状态、链运行 ID 和错误码 |
+| `hua/playbooks/checkpoint` | `PlaybookCheckpointEvent` | 采纳或手改后的作品修订、位置、检查点序号和文档版本 |
 
 `createFakePlaybooks` 接收同一个 DOC 服务、`createFakeChains` 的 `chains` 和 `playbooks`（传给 `playbookChains`），以及 Host 绑定的 `canAccess`、`approved` 和 `origin`。每个实例独立保存记录。测试可通过 `onChanged`、`onRun`、`onCheckpoint` 接收通知，使用 `reconcile` 模拟 Host 收到链终态后的回查。内存服务不建表、不启动真实 job，也不持久化记录。
 

@@ -450,6 +450,54 @@ An unreferenced original entered the trash.
 
 Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media/media-store/src/index.ts)
 
+<a id="huaplaybookschanged--emit"></a>
+
+#### `hua/playbooks/changed` — emit
+
+方法发布、作品创建或修订已提交。
+
+```ts cordis-catalog
+/** 方法发布、作品创建或修订已提交。
+ * @mode emit
+ * @param event - 需刷新的域和记录。
+ */
+'hua/playbooks/changed'(event: PlaybookChanged): void
+```
+
+Source: [`hua/packages/content/playbooks/src/contract.ts`](../../hua/packages/content/playbooks/src/contract.ts)
+
+<a id="huaplaybookscheckpoint--emit"></a>
+
+#### `hua/playbooks/checkpoint` — emit
+
+采纳或手改产生新检查点。
+
+```ts cordis-catalog
+/** 采纳或手改产生新检查点。
+ * @mode emit
+ * @param event - 位置、序号与文档版本。
+ */
+'hua/playbooks/checkpoint'(event: PlaybookCheckpointEvent): void
+```
+
+Source: [`hua/packages/content/playbooks/src/contract.ts`](../../hua/packages/content/playbooks/src/contract.ts)
+
+<a id="huaplaybooksrun--emit"></a>
+
+#### `hua/playbooks/run` — emit
+
+单步运行已登记或状态已变更。
+
+```ts cordis-catalog
+/** 单步运行已登记或状态已变更。
+ * @mode emit
+ * @param event - 运行标识与已提交状态。
+ */
+'hua/playbooks/run'(event: PlaybookRunEvent): void
+```
+
+Source: [`hua/packages/content/playbooks/src/contract.ts`](../../hua/packages/content/playbooks/src/contract.ts)
+
 <a id="huaprojectcanvas-moved--emit"></a>
 
 #### `hua/project/canvas-moved` — emit
