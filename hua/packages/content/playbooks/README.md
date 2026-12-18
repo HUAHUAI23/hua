@@ -2,7 +2,7 @@
 
 `ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。方法发布总是产生新 ID。作品固定引用创建时的方法快照和原文起点，估价按所选材料的当前版本、目标和费用上限生成请求摘要。位置用阶段 ID、步骤 ID 和集号定位，全剧稿使用 `null`。
 
-只有工作台 provider 持有 CHN 的 `PlaybookChains`。派发和采纳必须使用同一个 PLY 运行 ID。普通 `ctx.chains.apply` 无权采纳工作台候选。拒绝不写文档。采纳以唯一的文档回执建立检查点，手改通过 `amend` 确认已绑定的 DOC 版本。读取时找不到稿件或存储失败分别返回 `HUA_PLY_NOT_FOUND` 或 `HUA_PLY_STORAGE_FAILED`，`details.causeCode` 保留 DOC 错误码，作品修订和检查点不变。交接只返回仍然有效的交付稿版本。
+SQLite provider 在每次查询时校验快照摘要和方法引用；作品列表按更新时间和 ID 降序续页。新建作品先核对同域当前原文版本，并永久保存该版本起点。只有工作台 provider 持有 CHN 的 `PlaybookChains`。派发和采纳必须使用同一个 PLY 运行 ID。普通 `ctx.chains.apply` 无权采纳工作台候选。拒绝不写文档。采纳以唯一的文档回执建立检查点，手改通过 `amend` 确认已绑定的 DOC 版本。读取时找不到稿件或存储失败分别返回 `HUA_PLY_NOT_FOUND` 或 `HUA_PLY_STORAGE_FAILED`，`details.causeCode` 保留 DOC 错误码，作品修订和检查点不变。交接只返回仍然有效的交付稿版本。
 
 同作品同请求 ID 重试先核对参数。同决定重放不重复写入。结果不明时运行继续占用名额，只用 `get`、`outcome` 或原作用域与幂等键的 `findByKey` 核对。跨进程只传递 `PlaybookError.code` 和 `details`。
 
@@ -24,4 +24,4 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
-`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。插件当前只登记存储，单步服务仍由测试用 fake 提供。
+`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，以及作品创建、读取和列表；单步运行 provider 后续接入。
