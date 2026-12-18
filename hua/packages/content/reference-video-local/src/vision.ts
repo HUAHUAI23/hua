@@ -37,6 +37,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     'hua/reference-request': true
   }
   interface SessionEventMap {
+    /** 记录参考片分析每批派发前的审批、金额、帧时间与摘要，以及含持久附件引用的模型请求。 */
     'hua/reference-request': VisionRecord
   }
 }
