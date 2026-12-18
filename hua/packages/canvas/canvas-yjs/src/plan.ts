@@ -5,7 +5,7 @@ import {
   type PlanGraph, type PlanItem, type PlanNode, type PlanNodeKey, type PlanNodeReceipt,
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type CanvasId, type NodeId } from '@hua/ids'
-import { CanvasError, type CanvasSnapshot, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
+import { CanvasError, type CanvasChange, type CanvasSnapshot, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
 
 export interface PlanProjectionRecord {
   readonly key: string
@@ -23,20 +23,26 @@ export interface PlanChange {
   readonly after: PlanProjectionRecord | undefined
 }
 
-export function outputChanges(records: ReadonlyMap<string, PlanProjectionRecord>, before: CanvasSnapshot, after: CanvasSnapshot): PlanChange[] {
+/** A selection change alone leaves the output fingerprint and prompt intact. */
+export function planChangesForWrites(records: ReadonlyMap<string, PlanProjectionRecord>, writes: readonly CanvasChange[], before: CanvasSnapshot, after: CanvasSnapshot): PlanChange[] {
+  if (!records.size || !writes.some(change => change.kind === 'node_removed' || change.field === 'mediaView')) return []
   const previous = new Map(before.nodes.map(node => [node.id, node.data]))
   const current = new Map(after.nodes.map(node => [node.id, node.data]))
   const changes: PlanChange[] = []
   for (const record of records.values()) {
     const old = previous.get(record.nodeId)
     const data = current.get(record.nodeId)
-    if (!data || !('mediaView' in data) || !old || !('mediaView' in old)) continue
+    if (!data) {
+      changes.push({ key: record.key, before: record, after: undefined })
+      continue
+    }
+    if (!('mediaView' in data) || !old || !('mediaView' in old)) continue
     if (isDeepStrictEqual(old.mediaView.versions, data.mediaView.versions)) continue
     const { output: _output, ...base } = record
     const next = data.mediaView.versions.length
       ? { ...base, output: { inputFingerprint: record.inputFingerprint, prompt: data.prompt } }
       : base
-    changes.push({ key: record.key, before: record, after: next })
+    if (!isDeepStrictEqual(record, next)) changes.push({ key: record.key, before: record, after: next })
   }
   return changes
 }
@@ -85,7 +91,7 @@ function mergeData(draft: PlanNode, previous: PlanProjectionRecord | undefined, 
   const current = old && 'prompt' in old.data ? old.data : undefined
   const edited = current && previous?.projectedPrompt !== undefined && current.prompt !== previous.projectedPrompt
   return {
-    projectedPrompt: edited ? previous?.projectedPrompt : draft.prompt,
+    projectedPrompt: edited ? previous.projectedPrompt : draft.prompt,
     data: {
       nodeType, title, model: draft.model, params: draft.params, mediaSlots,
       prompt: edited ? current.prompt : draft.prompt,
@@ -162,10 +168,12 @@ export function projectPlan(graph: PlanGraph, previousNodes: readonly CanvasNode
   const rows = new Map<string, CanvasNode>()
   const nextRecords = new Map(previousRecords.map(record => [record.key, record]))
   const documents = new Set(graph.items.map(item => item.identity.documentId))
-  const orphans = new Set(previousRecords.filter(record => documents.has(record.documentId)).map(record => record.nodeId))
+  const orphans = new Set<NodeId>()
   for (const record of previousRecords) {
     const node = nodesById.get(record.nodeId)
-    if (node) rows.set(record.key, node)
+    if (!node) continue
+    rows.set(record.key, node)
+    if (documents.has(record.documentId)) orphans.add(record.nodeId)
   }
   const ids = new Map<PlanNodeKey, NodeId>()
   for (const item of graph.items) for (const node of item.nodes) ids.set(node.key, recordsByKey.get(projectionKey(item, node.key))?.nodeId ?? newNodeId())

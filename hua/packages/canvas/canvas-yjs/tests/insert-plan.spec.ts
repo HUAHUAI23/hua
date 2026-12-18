@@ -139,27 +139,73 @@ describe('CanvasService.insertPlan (Yjs Host)', () => {
     expect(insert('run-3').items[0]?.nodes[0]).toMatchObject({ staleOutput: false })
   })
 
-  it('undoes and redoes all writes associated with one plan origin', () => {
-    const database = openTestDatabase()
-    databases.push(database)
-    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)
-    const provider = new CanvasYjsProviderService(database.database, config)
-    providers.push(provider)
-    const id = provider.create({ title: 'Undo plan' }).id
-    const input = {
-      scope: { kind: 'canvas' as const, id }, canvasId: id, expectedFingerprint: provider.fingerprint(id),
-      graph: PlanGraphSchema.parse({
-        items: [{ identity: { kind: 'shot', documentId: uuidv7(), shotId: 'shot-undo' }, inputFingerprint: 'a'.repeat(64),
-          nodes: [{ key: 'text-undo', nodeType: 'text', title: 'Shot', text: 'Description' }], edges: [],
-          report: { adjustments: [], blockedRefs: [], issues: [] } }],
-      }),
-    }
-    const origin = { author: 'plan' as const, planRunId: 'run-undo' }
-    provider.insertPlan(id, input, origin)
-    expect(provider.read(id).nodes).toHaveLength(1)
+  it('undoes and redoes all writes from one plan run in one sequence each', () => {
+    const { provider, id, insert } = setupPlan()
+    const origin = { author: 'plan', planRunId: 'run-1' } as const
+    insert('run-1')
+    insert('run-1', { prompt: 'P2', fingerprint: 'b' })
+    const before = provider.read(id)
+    expect(before).toMatchObject({ seq: 2, nodes: [{ data: { prompt: 'P2' } }] })
     provider.undo(id, origin)
-    expect(provider.read(id)).toMatchObject({ seq: 2, nodes: [], edges: [] })
+    expect(provider.read(id)).toMatchObject({ seq: 3, nodes: [], edges: [] })
     provider.redo(id, origin)
-    expect(provider.read(id)).toMatchObject({ seq: 3, nodes: [{ data: { text: 'Description' } }] })
+    expect(provider.read(id)).toEqual({ ...before, seq: 4 })
+    expect(insert('run-2', { prompt: 'P3' }).items[0]?.nodes[0]).toMatchObject({ action: 'updated' })
+  })
+
+  it('keeps the entire run when a later edit invalidates its last write', () => {
+    const { provider, id, insert } = setupPlan()
+    insert('run-1')
+    const secondId = insert('run-1', { shotId: 'shot-2' }).items[0]?.nodes[0]?.nodeId
+    const second = provider.read(id).nodes.find(node => node.id === secondId)
+    if (!second || !('prompt' in second.data)) throw new Error('Missing second node')
+    provider.transact(id, person, [{ kind: 'write_node', node: { ...second, data: { ...second.data, prompt: 'Manual' } } }])
+    const before = provider.read(id)
+    provider.undo(id, { author: 'plan', planRunId: 'run-1' })
+    expect(provider.read(id)).toEqual(before)
+  })
+
+  it.each(['undo', 'remove'] as const)('excludes missing nodes after %s and restores mappings with history', action => {
+    const { provider, id, insert } = setupPlan()
+    const origin = { author: 'plan', planRunId: 'run-1' } as const
+    const nodeId = insert('run-1').items[0]?.nodes[0]?.nodeId
+    if (!nodeId) throw new Error('Missing plan node')
+    if (action === 'undo') provider.undo(id, origin)
+    else provider.transact(id, person, [{ kind: 'remove_node', nodeId }])
+    expect(insert('run-2', { shotId: 'shot-2' }).orphanNodeIds).toEqual([])
+    if (action === 'undo') provider.redo(id, origin)
+    else provider.undo(id, person)
+    const replay = insert('run-3')
+    expect(replay.items[0]?.nodes[0]).toMatchObject({ nodeId, skipReason: 'unchanged' })
+    expect(replay.orphanNodeIds).toHaveLength(1)
+  })
+
+  it.each(['undo', 'redo'] as const)('restores the projected prompt after %s and restart', action => {
+    const { provider, id, insert, open } = setupPlan()
+    const origin = { author: 'plan', planRunId: 'run-2' } as const
+    const nodeId = insert('run-1').items[0]?.nodes[0]?.nodeId
+    insert('run-2', { prompt: 'P2', fingerprint: 'b' })
+    provider.undo(id, origin)
+    if (action === 'redo') provider.redo(id, origin)
+    provider.dispose()
+    const host = open()
+    expect(host.read(id).nodes[0]?.data).toMatchObject({ prompt: action === 'undo' ? 'P1' : 'P2' })
+    expect(insert('run-3', { prompt: 'P3', host }).items[0]?.nodes[0]).toMatchObject({ nodeId, action: 'updated' })
+    expect(host.read(id).nodes[0]?.data).toMatchObject({ prompt: 'P3' })
+  })
+
+  it('keeps newer outputs when reverting plan inputs and restores the baseline on output undo', () => {
+    const { provider, id, insert, edit } = setupPlan()
+    const origin = { author: 'plan', planRunId: 'run-2' } as const
+    insert('run-1')
+    edit({ mediaView: { versions: [version()] } })
+    insert('run-2', { prompt: 'P2', fingerprint: 'b' })
+    edit({ mediaView: { versions: [version()] } })
+    provider.undo(id, origin)
+    expect(insert('run-3').items[0]?.nodes[0]).toMatchObject({ staleOutput: true })
+    provider.undo(id, person)
+    expect(insert('run-4').items[0]?.nodes[0]).toMatchObject({ staleOutput: false })
+    provider.redo(id, person)
+    expect(insert('run-5').items[0]?.nodes[0]).toMatchObject({ staleOutput: true })
   })
 })

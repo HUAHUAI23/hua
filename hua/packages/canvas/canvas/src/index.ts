@@ -28,7 +28,7 @@ export type CanvasOrigin =
   | { readonly author: 'agent'; readonly sessionId: string; readonly callId: string }
   | { readonly author: 'plan'; readonly planRunId: string }
 
-/** A connected person's gestures or one Agent call in the bound Session. */
+/** A connected person's gestures, one Agent call in the bound Session, or one plan run. */
 export type UndoScope = Extract<CanvasOrigin, { author: 'person' | 'agent' | 'plan' }>
 
 /** Host 为已确认的编译结果指定的事务来源。 */
