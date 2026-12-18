@@ -4,4 +4,5 @@ export function smokeRenderer(executablePath: string, options?: {
   screenshotPath?: string
   diagnosticDirectory?: string
   hideHuaBundlePreload?: string
+  timeoutMs?: number
 }): Promise<void>

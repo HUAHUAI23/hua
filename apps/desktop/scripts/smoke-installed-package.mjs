@@ -1,6 +1,6 @@
 /** Install the final platform package and verify the Hua canvas window. */
 
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { tmpdir } from 'node:os'
@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { brand } from '../src/brand.ts'
 import { smokeRenderer } from './smoke-renderer.mjs'
+
+const SCENARIO_TIMEOUT_MS = 240_000
 
 const { values } = parseArgs({ options: {
   target: { type: 'string' }, artifact: { type: 'string' }, screenshots: { type: 'string' },
@@ -29,6 +31,30 @@ function run(file, args) {
   execFileSync(file, args, { stdio: 'inherit', timeout: 120_000, windowsHide: true })
 }
 
+function verifyInstalledElectronResources(target, root) {
+  if (target.startsWith('mac-')) {
+    const icu = join(root, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Resources', 'icudtl.dat')
+    if (!existsSync(icu)) {
+      throw new Error(`desktop acceptance: copied macOS app bundle is missing Electron ICU resource: ${icu}`)
+    }
+    console.log(`desktop acceptance: ${target} Electron Framework resources verified (${icu})`)
+    return
+  }
+  if (target === 'win-x64') {
+    for (const file of ['icudtl.dat', 'resources.pak']) {
+      const fullPath = join(root, file)
+      if (!existsSync(fullPath)) {
+        throw new Error(`desktop acceptance: installed Windows app is missing Electron resource: ${fullPath}`)
+      }
+    }
+    const localesDir = join(root, 'locales')
+    if (!existsSync(localesDir) || !readdirSync(localesDir).some(name => name.endsWith('.pak'))) {
+      throw new Error(`desktop acceptance: installed Windows app is missing Electron locales in ${localesDir}`)
+    }
+    console.log(`desktop acceptance: ${target} Electron resources (icudtl.dat, resources.pak, locales/) verified`)
+  }
+}
+
 function installedApplication() {
   if (values.target.startsWith('mac-')) {
     run('hdiutil', ['attach', values.artifact, '-readonly', '-nobrowse', '-mountpoint', mount])
@@ -36,7 +62,9 @@ function installedApplication() {
     const appName = readdirSync(mount).find(name => name.endsWith('.app'))
     if (!appName) throw new Error('desktop acceptance: final DMG contains no .app')
     const appPath = join(installation, appName)
-    cpSync(join(mount, appName), appPath, { recursive: true, dereference: false, preserveTimestamps: true })
+    // Preserve macOS .framework symlinks (Versions/Current, Resources) identically to Finder install.
+    run('ditto', [join(mount, appName), appPath])
+    verifyInstalledElectronResources(values.target, appPath)
     return {
       executable: join(appPath, 'Contents', 'MacOS', brand.productName),
       archive: join(appPath, 'Contents', 'Resources', 'app.asar'),
@@ -44,6 +72,7 @@ function installedApplication() {
   }
   if (values.target === 'win-x64') {
     run(values.artifact, ['/S', `/D=${installation}`])
+    verifyInstalledElectronResources(values.target, installation)
     return { executable: join(installation, `${brand.productName}.exe`), archive: join(installation, 'resources', 'app.asar') }
   }
   throw new Error(`desktop acceptance: unsupported target ${values.target}`)
@@ -114,7 +143,8 @@ try {
   const freshHome = join(temporary, 'fresh-home')
   mkdirSync(freshHome)
   await smokeRenderer(application.executable, {
-    home: freshHome, screenshotPath: join(screenshotRoot, 'canvas-home.png'), diagnosticDirectory: screenshotRoot,
+    home: freshHome, screenshotPath: join(screenshotRoot, 'canvas-home.png'),
+    diagnosticDirectory: screenshotRoot, timeoutMs: SCENARIO_TIMEOUT_MS,
   })
   console.log(`desktop acceptance: ${values.target} final installer opened the Hua canvas home with a fresh HOME`)
 
@@ -122,7 +152,8 @@ try {
   mkdirSync(previousHome)
   seedPreviousProfile(previousHome)
   await smokeRenderer(application.executable, {
-    home: previousHome, screenshotPath: join(screenshotRoot, 'canvas-home-existing-m1-profile.png'), diagnosticDirectory: screenshotRoot,
+    home: previousHome, screenshotPath: join(screenshotRoot, 'canvas-home-existing-m1-profile.png'),
+    diagnosticDirectory: screenshotRoot, timeoutMs: SCENARIO_TIMEOUT_MS,
   })
   console.log(`desktop acceptance: ${values.target} opened the Hua canvas home with the existing M1 profile HOME`)
 
@@ -142,8 +173,9 @@ syncBuiltinESMExports()
   const missingBundleScreenshot = join(screenshotRoot, 'missing-hua-base-startup-failure.png')
   try {
     await smokeRenderer(application.executable, {
-      home: missingBundleHome, screenshotPath: missingBundleScreenshot, hideHuaBundlePreload,
-      diagnosticDirectory: screenshotRoot,
+      home: missingBundleHome, screenshotPath: missingBundleScreenshot, hideHuaBundlePreload: hideBundlePreload,
+      diagnosticDirectory: join(screenshotRoot, 'missing-hua-base-diagnostics'),
+      timeoutMs: SCENARIO_TIMEOUT_MS,
     })
     throw new Error('desktop acceptance: missing @hua/hua-base unexpectedly passed the canvas check')
   } catch (error) {
@@ -151,7 +183,7 @@ syncBuiltinESMExports()
     console.log(`desktop acceptance: missing @hua/hua-base was rejected with the startup failure page; screenshot ${missingBundleScreenshot}`)
   }
 } catch (error) {
-  writeFileSync(join(screenshotRoot, 'acceptance-error.txt'), `${String(error)}\n`)
+  writeFileSync(join(screenshotRoot, 'acceptance-error.txt'), `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`)
   throw error
 } finally {
   if (mounted) {

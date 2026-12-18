@@ -279,7 +279,10 @@ export class DesktopHostProcess {
     })
     this.child = child
     child.stderr?.setEncoding('utf8')
-    child.stderr?.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS) })
+    child.stderr?.on('data', (chunk: string) => {
+      this.stderr = (this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS)
+      if (environment.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write(chunk)
+    })
     child.stdout?.pipe(process.stdout)
     const receivers = channels.map(channel => channel.attach(child, {
       fail: (error) => { this.fail(error) },
