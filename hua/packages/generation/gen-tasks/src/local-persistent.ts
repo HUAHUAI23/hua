@@ -7,7 +7,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { TaskInitiator } from '@hua/contracts'
 import { MediaObjectIdSchema, ProjectIdSchema, TaskInitiatorSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
-import { uuidv7, type ProjectId } from '@hua/ids'
+import { isUuidV7, uuidv7, type ProjectId } from '@hua/ids'
 import {
   LocalTaskError,
   type LocalTask,
@@ -105,7 +105,9 @@ function parseProgress(value: unknown): LocalTaskProgress {
 }
 
 function taskFromRow(row: Record<string, unknown>): LocalTask {
-  const taskId = brandString<LocalTaskId>(text(row.task_id))
+  const taskIdValue = text(row.task_id)
+  if (!isUuidV7(taskIdValue)) throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+  const taskId = brandString<LocalTaskId>(taskIdValue)
   const projectId = ProjectIdSchema.parse(text(row.project_id))
   const initiator = TaskInitiatorSchema.parse(parseJson(row.initiator_json))
   const progress = parseProgress(parseJson(row.progress_json))
@@ -281,10 +283,9 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     let outcome: LocalTaskOutcome
     try {
       outcome = await current.executor.run(execution)
-    } catch (error) {
+    } catch {
       if (!active.has(taskId)) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
       outcome = { status: 'failed', error: { code: 'HUA_COMPOSE_RENDER_FAILED', stage: (options.database.read(db => lookup(db, projectId, taskId))).progress.stage } }
-      if (error instanceof LocalTaskError && error.code === 'HUA_TASK_STATE_CONFLICT') throw error
     }
     return settle(projectId, taskId, claimed.generation, current.controller, outcome)
   }
@@ -387,6 +388,9 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     findByKey,
     enqueue(input, write: (db: SqliteSession, taskId: LocalTaskId) => unknown) {
       if (disposed) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
+      if (!input.idempotencyKey.trim() || input.idempotencyKey.length > 500 || !input.inputDigest.trim()) {
+        throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
+      }
       const initiator = initiatorFields(input.initiator)
       const task = options.database.transaction(db => {
         const priorRow = db.get('SELECT * FROM local_tasks WHERE kind=? AND project_id=? AND idempotency_key=?', [input.kind, input.projectId, input.idempotencyKey])
