@@ -149,6 +149,20 @@ function watchWelcomeWindow(app, mainPage) {
   }
 }
 
+/** Find the workspace page when Electron creates the welcome window first. */
+async function findWorkspacePage(app, firstPage) {
+  if (typeof app.windows !== 'function') return firstPage
+  const deadline = Date.now() + WORKSPACE_VISIBLE_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    const page = app.windows().find(candidate => {
+      return typeof candidate.url === 'function' && candidate.url().startsWith('dsh-app://app/')
+    })
+    if (page) return page
+    await new Promise(resolve => { setTimeout(resolve, 200) })
+  }
+  throw new Error('desktop runtime: workspace page did not open')
+}
+
 /**
  * Wait until the main workspace window is visible and any native welcome window has closed.
  * @param {any} app Playwright ElectronApplication handle.
@@ -241,7 +255,7 @@ export async function smokeRenderer(executablePath, options = {}) {
     let scenarioError
     try {
       await withTimeout((async () => {
-        page = await app.firstWindow({ timeout: 60_000 })
+        page = await findWorkspacePage(app, await app.firstWindow({ timeout: 60_000 }))
         const welcomeWatcher = watchWelcomeWindow(app, page)
         const failure = Promise.withResolvers()
         const inspect = message => {

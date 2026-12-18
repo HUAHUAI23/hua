@@ -192,7 +192,7 @@ it('waits for a delayed welcome window to close before interacting with the main
   }
   const appEvents = new EventEmitter()
   vi.spyOn(_electron, 'launch').mockResolvedValue(Object.assign(appEvents, {
-    firstWindow: async () => page,
+    firstWindow: async () => welcomeWindow,
     windows: () => (welcomeClosed ? [page] : [page, welcomeWindow]),
     evaluate: vi.fn(async (fn: (electron: {
       BrowserWindow: { getAllWindows(): unknown[] }
