@@ -7,3 +7,7 @@ Host 插件在同一个 hua.db 上登记迁移 `reference_video`、备份实体 
 `createReferenceStorage(ctx, access)` 供 Host 组合服务使用。每次调用从 `access.current()` 取得可信作用域，`canReadMedia` 判定媒体授权，与原件是否已下载分开。原件暂缺时绑定标记 `previewAvailable: false`。新绑定只接受 MED 已探测出视频画面和正时长的可读文件。
 
 同文档同源重试不重复引用。换源前先解除，排队、运行中或正在取消时拒绝解除。解除仅写绑定和媒体引用的墓碑并清空本机候选，保留请求记录及 DOC 历史。只有提交成功且绑定发生变化时才发出 `hua/reference/changed`。
+
+`read` 读取 DOC 当前版本和最近运行摘要。当前支持空正文与 REF-1 的镜头 JSON 数组，无法无损解析的正文报 `HUA_REF_INVALID_SHOT`，不改写原文。指定 `runId` 时只读该绑定下对应的候选，`candidate_json` 格式为 `{ version: 1, shots: Shot[], limitations: string[] }`。尚未分配 job ID 的运行暂不返回摘要，指定读取时报 `HUA_REF_BUSY`。
+
+按镜号读取只返回一镜。翻页游标分别绑定 DOC 版本或运行 ID 和进度序号，跨绑定、跨来源或过期游标报 `HUA_REF_INVALID_RANGE`，从首页重读。

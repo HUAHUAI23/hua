@@ -6,8 +6,9 @@ import { DocumentError, type DocumentId, type DocumentScope } from '@hua/documen
 import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { MediaError } from '@hua/media-store'
 import {
-  ReferenceVideoError, type Reference, type ReferenceChanged, type ReferenceId, type ReferenceVideo,
+  ReferenceVideoError, type Reference, type ReferenceChanged, type ReferenceId, type ReferenceVideo, type ShotQuery,
 } from '@hua/reference-video'
+import { readPage } from './page.ts'
 import { activeRun } from './migrations.ts'
 
 /** 媒体库按 ID 读原件，Host 另行核对其在当前项目或画布中的可见性。 */
@@ -160,6 +161,17 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess) {
     }))
   }
 
+  function read(id: ReferenceId, query: ShotQuery) {
+    const scope = access.current()
+    return storage(() => ctx.huaDb.read(db => {
+      const row = db.get(`SELECT * FROM reference_videos WHERE id=? AND scope_kind=? AND scope_id=?
+        AND deleted_at IS NULL`, [id, scope.kind, scope.id])
+      if (!row) notFound()
+      const ref = binding(scope, row)
+      return readPage(db, ref, document(scope, ref.documentId), query)
+    }))
+  }
+
   function detach(id: ReferenceId): void {
     const scope = access.current()
     const removed = storage(() => ctx.huaDb.transaction(db => {
@@ -180,5 +192,5 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess) {
     if (removed) publish('detach', removed)
   }
 
-  return { attach, list, detach } satisfies Pick<ReferenceVideo, 'attach' | 'list' | 'detach'>
+  return { attach, list, read, detach } satisfies Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'detach'>
 }
