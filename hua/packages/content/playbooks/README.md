@@ -19,3 +19,9 @@ Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 fake 在追加检查点时增加作品修订。请求重放与决定重放先核对已有记录。采纳中或结果不明的运行仍占用活动名额。工作台位置沿用 PLY-0 样本的稳定步骤 ID。全剧准备只展开一次，各集从准备完成处按集内顺序推进。`continuity` 为 0 时不等待前几集。阶段默认等待上一阶段完成，指定 `follows` 后按同集交付稿就绪情况开放。语言使用 CHN 的 `zh-Hans` 或 `en`。材料只传所选原文和上游版本，检查点另存对应位置和父检查点。
 
 `tests/contract.ts` 导出 `playbooksContract(create)`，每例向工厂提供独立的离线 CHN、DOC、访问与审批条件，以及同步事件监听器。持久 provider 可按 `tests/fake.spec.ts` 的方式绑定，覆盖跨域、旧修订、重复派发与决定、响应丢失后的核对、拒绝和手改交接。
+
+## 本机存储
+
+Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
+
+`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。插件当前只登记存储，单步服务仍由测试用 fake 提供。
