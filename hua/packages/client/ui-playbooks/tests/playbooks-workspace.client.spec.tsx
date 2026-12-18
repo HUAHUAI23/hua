@@ -221,6 +221,10 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     let failCreate = true
     let failRead = true
 
+    const readScript = vi.fn(async (id: ScriptId, focus?: Position) => {
+      if (failRead) throw Object.assign(new Error('storage unavailable'), { code: 'HUA_PLY_STORAGE_FAILED' })
+      return bench.playbooks.read(id, focus)
+    })
     const flakyActions: PlaybooksActions = {
       ...bench.actions,
       listCanvases: vi.fn(async () => {
@@ -235,10 +239,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
         if (failCreate) throw Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' })
         return bench.playbooks.create(s, input)
       }),
-      readScript: vi.fn(async (id: ScriptId, focus?: Position) => {
-        if (failRead) throw new Error('HUA_PLY_STORAGE_FAILED')
-        return bench.playbooks.read(id, focus)
-      }),
+      readScript,
     }
 
     const queryClient = createPlaybooksQueryClient()
@@ -277,6 +278,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(within(modal).getByLabelText<HTMLSelectElement>('Source document').value).toBe(source.id)
     })
+    fireEvent.change(within(modal).getByLabelText('Episode count'), { target: { value: '2' } })
     fireEvent.click(within(modal).getByTestId('create-script-submit'))
     await waitFor(() => {
       expect(screen.getByTestId('create-script-error').textContent).toContain('Failed to save or load workbench data.')
@@ -289,11 +291,11 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Rainy Night')
     })
     const episodeSelect = screen.getByLabelText<HTMLSelectElement>('Episode')
-    const readsBeforeFocusChange = flakyActions.readScript.mock.calls.length
-    fireEvent.change(episodeSelect, { target: { value: 'series' } })
+    const readsBeforeFocusChange = readScript.mock.calls.length
+    fireEvent.change(episodeSelect, { target: { value: '2' } })
     await waitFor(() => {
-      expect(episodeSelect.value).toBe('series')
-      expect(flakyActions.readScript.mock.calls.length).toBeGreaterThan(readsBeforeFocusChange)
+      expect(episodeSelect.value).toBe('2')
+      expect(readScript.mock.calls.length).toBeGreaterThan(readsBeforeFocusChange)
     })
     // Seed a second script directly in fake store (not cached in QueryClient) and open it while readScript fails
     bench.playbooks.create(scope, {
@@ -312,10 +314,11 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('script-detail-error')).toBeTruthy()
     })
     failRead = false
-    const readsBeforeReload = flakyActions.readScript.mock.calls.length
+    expect(screen.getByTestId('script-detail-error').textContent).toContain('Failed to save or load workbench data.')
+    const readsBeforeReload = readScript.mock.calls.length
     fireEvent.click(within(screen.getByTestId('script-detail-error')).getByRole('button', { name: 'Reload' }))
     await waitFor(() => {
-      expect(flakyActions.readScript.mock.calls.length).toBeGreaterThan(readsBeforeReload)
+      expect(readScript.mock.calls.length).toBeGreaterThan(readsBeforeReload)
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Uncached Script')
       expect(screen.getByText(/Focused step:/)).toBeTruthy()
     })
@@ -343,13 +346,15 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
         t={t}
       />,
     )
-    await waitFor(() => expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy())
+    await waitFor(() => {
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
+    })
     await act(async () => {
       bench.emitNavigate({ view: 'methods', methodId: target.id })
     })
     await screen.findByTestId('methods-loading')
     expect(first.id).not.toBe(target.id)
-    resolveMethods(await bench.playbooks.methods(scope))
+    resolveMethods(bench.playbooks.methods(scope))
     await waitFor(() => {
       expect(screen.getByTestId('method-snapshot-detail').textContent).toContain('Target Method')
     })

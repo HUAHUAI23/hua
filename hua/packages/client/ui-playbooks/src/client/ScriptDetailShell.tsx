@@ -1,7 +1,8 @@
 /** Opened script workbench shell preserving title/skeleton on load and synchronizing its focused view. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
-import { PlaybookScriptSync, type MethodId, type Position, type ScriptId, type ScriptView } from '@hua/playbooks'
+import { PlaybookScriptSync } from '@hua/playbooks/sync'
+import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
 import { mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
@@ -44,6 +45,7 @@ export function ScriptDetailShell({
   const [focus, setFocus] = useState<Position | undefined>(initialView?.focus)
   const [syncedView, setSyncedView] = useState<ScriptView | undefined>(initialView)
   const [syncError, setSyncError] = useState<unknown>(undefined)
+  const syncErrorRef = useRef<unknown>(undefined)
   const lastFocus = useRef(focus)
 
   const sync = useMemo(() => new PlaybookScriptSync({
@@ -56,25 +58,43 @@ export function ScriptDetailShell({
     scope,
     scriptId,
     ...(focus ? { focus } : {}),
-    onView: setSyncedView,
-    onError: setSyncError,
+    onView: view => {
+      setSyncedView(view)
+      syncErrorRef.current = undefined
+      setSyncError(undefined)
+    },
+    onError: error => {
+      syncErrorRef.current = error
+      setSyncError(error)
+    },
   }), [actions, scope, scriptId])
 
   useEffect(() => {
     setSyncedView(initialView?.id === scriptId ? initialView : undefined)
     setFocus(initialView?.id === scriptId ? initialView.focus : undefined)
+    syncErrorRef.current = undefined
     setSyncError(undefined)
   }, [initialView, scriptId])
 
   useEffect(() => {
     lastFocus.current = focus
-    void sync.start().catch(setSyncError)
-    return () => { sync.dispose() }
+    let disposed = false
+    void sync.start().catch((error: unknown) => {
+      if (!disposed && syncErrorRef.current === undefined) {
+        syncErrorRef.current = error
+        setSyncError(error)
+      }
+    })
+    return () => {
+      disposed = true
+      sync.dispose()
+    }
   }, [sync])
 
   useEffect(() => {
     if (sameFocus(lastFocus.current, focus)) return
     lastFocus.current = focus
+    syncErrorRef.current = undefined
     setSyncError(undefined)
     void sync.select(focus ? { focus } : {}).catch(setSyncError)
   }, [focus, sync])
@@ -97,8 +117,9 @@ export function ScriptDetailShell({
   )
 
   const handleEpisodeChange = (raw: string) => {
-    if (!view || !activeFocus) return
+    if (!view || !activeFocus || focusedStep?.scope !== 'episode') return
     const episode = raw === 'series' ? null : Number.parseInt(raw, 10)
+    if (episode === null || Number.isNaN(episode)) return
     setFocus({
       stageId: activeFocus.stageId,
       stepId: activeFocus.stepId,
@@ -107,6 +128,7 @@ export function ScriptDetailShell({
   }
 
   const handleReload = () => {
+    syncErrorRef.current = undefined
     setSyncError(undefined)
     void sync.refresh().catch(setSyncError)
   }
@@ -152,8 +174,9 @@ export function ScriptDetailShell({
                 onChange={event => { handleEpisodeChange(event.target.value) }}
                 value={activeFocus?.episode === null || activeFocus?.episode === undefined ? 'series' : String(activeFocus.episode)}
               >
-                <option value="series">{t('detailSeriesEpisode')}</option>
-                {view.episodes.map(ep => (
+                {focusedStep?.scope === 'series' ? (
+                  <option value="series">{t('detailSeriesEpisode')}</option>
+                ) : view.episodes.map(ep => (
                   <option key={ep.episode} value={String(ep.episode)}>
                     {formatMessage(t('episodeNumberLabel'), { episode: ep.episode })} · {ep.title}
                   </option>
