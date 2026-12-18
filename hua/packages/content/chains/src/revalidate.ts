@@ -37,6 +37,7 @@ function checkPlan(targets: ChainTargets, request: ChainRequest<'shots_compile'>
   }
   const spec = targets.generation.spec(video.model)
   if (!isDeepStrictEqual(context.video, spec.capabilities)
+    || !isDeepStrictEqual(context.shotCapabilities, targets.shotResources?.(request.scope, request.intent).capabilities)
     || (context.timing && !isDeepStrictEqual(context.timing, videoTiming(spec)))
     || !isDeepStrictEqual(context.firstFrame, firstFrame && targets.generation.spec(firstFrame.model).capabilities)
     || !isDeepStrictEqual(context.media, uploads.map(mediaId => ({ mediaId })))) stale()

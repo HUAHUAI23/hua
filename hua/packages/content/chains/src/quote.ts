@@ -6,7 +6,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
-import { prepareChainMaterial, type ChainInputServices } from './input.ts'
+import { prepareChainMaterials, type ChainInputServices } from './input.ts'
 import type { ChainExecution } from './registry.ts'
 import type { ChainModelRequest } from './replay.ts'
 import type { ChainRequest } from './requests.ts'
@@ -35,7 +35,7 @@ export interface ChainPricing {
   readonly inputTokens: (request: ChainModelRequest) => number
 }
 
-type Unit = Awaited<ReturnType<typeof prepareChainMaterial>>
+type Unit = Awaited<ReturnType<typeof prepareChainMaterials>>[number]
 
 /** 仅在 Host 保留完整材料，审批展示摘要与费用、媒体范围。 */
 export interface ChainQuote {
@@ -85,8 +85,6 @@ function split(request: ChainRequest): ChainRequest[] {
   switch (request.chain) {
     case 'review':
       return request.intent.shotIds.map(id => ({ ...request, intent: { ...request.intent, shotIds: [id] } }))
-    case 'shots_compile':
-      return request.intent.shotIds.map(id => ({ ...request, intent: { ...request.intent, shotIds: [id] } }))
     case 'watch':
       return request.intent.segments.map(segment => ({ ...request, intent: { ...request.intent, segments: [segment] } }))
     default:
@@ -128,12 +126,11 @@ export async function prepareChainQuote(
   const { model, limits, protocols, options } = frozen
   const units: Unit[] = []
   for (const part of split(frozen.input.request)) {
-    const unit = await prepareChainMaterial(part, { protocols, signal, ...(owner && { owner }) }, services, session, model, options)
-    const first = units[0]
-    if (part.chain === 'shots_compile' && first && (!isDeepStrictEqual(first.context, unit.context)
-      || !isDeepStrictEqual(first.prompt, unit.prompt))) throw new ChainError('HUA_CHAIN_STALE_INPUT')
-    checkChainTokens(binding, unit.request, limits)
-    units.push(unit)
+    const materials = await prepareChainMaterials(part, { protocols, signal, ...(owner && { owner }) }, services, session, model, options, true)
+    for (const unit of materials) {
+      checkChainTokens(binding, unit.request, limits)
+      units.push(unit)
+    }
   }
   const [first, ...rest] = units
   if (!first) throw new ChainError('HUA_CHAIN_INVALID_INPUT')

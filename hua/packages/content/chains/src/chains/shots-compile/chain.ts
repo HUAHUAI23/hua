@@ -12,7 +12,7 @@ import { parseStoryboardDocument, type StoryboardDocumentShot } from '../../writ
 import { shotsCompileProtocols } from './prompt.ts'
 import { shotCapabilities } from './snapshot.ts'
 
-type Production = { readonly body: string; readonly firstFrame?: string; readonly duration?: number }
+type Production = { readonly body: string; readonly firstFrame?: string; readonly duration: number }
 type Edit = NonNullable<ChainIntents['shots_compile']['edits']>[number]
 
 /**
@@ -112,7 +112,7 @@ export async function executeShotsCompileChain(input: ChainRequest, execution: C
     return {
       shotId, ordinal: source.index, title: source.title ?? shotId, body: value.body, sourceShotBody: source.body,
       ...(value.firstFrame && { keyframe: { prompt: value.firstFrame } }),
-      ...(source.duration ? { sourceDuration: source.duration } : value.duration && { duration: { kind: 'seconds', seconds: value.duration } }),
+      ...(source.duration ? { sourceDuration: source.duration } : { duration: { kind: 'seconds', seconds: value.duration } }),
       ...(source.continues && { continuesFromShotId: source.continues.shotId }),
     }
   })

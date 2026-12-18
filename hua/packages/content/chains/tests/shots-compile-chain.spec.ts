@@ -25,9 +25,10 @@ async function* reply(text: string): AsyncGenerator<StreamChunk> {
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 
-async function setup() {
+async function setup(shotResources?: chains.ChainInputServices['shotResources']) {
   const { database, open, services, model } = fixture()
   const { ctx, session, close } = await open()
+  const readers = { ...services, ...(shotResources && { shotResources }) }
   let done: Promise<unknown> | undefined
   let counter = 0
   ctx.provide('jobs', {
@@ -64,7 +65,7 @@ async function setup() {
     const request = { ...base, idempotencyKey: `run-${++counter}`, chain: 'shots_compile', intent: value } as const
     const quote = await chains.prepareChainQuote({ request, initiator: { author: 'person' } }, {
       protocols: chains.shotsCompileProtocols[request.locale], signal: new AbortController().signal,
-      session, services, model, limits, price, inputTokens,
+      session, services: readers, model, limits, price, inputTokens,
     })
     for (const text of replies) stream.mockImplementationOnce(() => reply(text))
     const approval = () => ({ digest: quote.digest, ...quote.estimate })
@@ -76,7 +77,7 @@ async function setup() {
     const outcome = new chains.ChainStore(database).outcome(id)
     const apply = () => chains.applyStoredCandidate(ctx.chainStore, {
       authorize() {}, verify: () => undefined, context: () => quote.units[0].context,
-      targets: { ...services, insertPlan, resolveBinding: () => undefined },
+      targets: { ...readers, insertPlan, resolveBinding: () => undefined },
     }, id, { kind: 'all' }, { author: 'person' })
     return { outcome, quote, apply, run: ctx.chainJobs.get(id) }
   }
@@ -108,6 +109,7 @@ it('按请求顺序只生成选中镜头，保留手改并按文档顺序回放�
     identity: { shotId: c }, nodes: [{ prompt: expect.stringContaining('手改离船。') }],
     edges: [{ kind: 'continuation', source: 'sh_aaaa-video' }], report: { mode: 'first_frame', durationSeconds: 8 },
   })
+  expect(host.services.generation.spec).toHaveBeenCalledTimes(2)
   expect(result.run.progress).toEqual({ completed: 2, total: 2 })
   expect(result.outcome?.usage.metrics.calls).toBe(3)
   expect(host.preview.mock.calls.map(([event]) => [event.unit, event.attempt])).toEqual([[0, 1], [0, 2], [1, 1]])
@@ -181,4 +183,55 @@ it('无效分镜与漏选前驱在第一次调用前失败，修复耗尽不发�
   expect(outcome).toMatchObject({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', usage: { metrics: { calls: 3 } } })
   expect(outcome?.diagnostics).toContainEqual(expect.objectContaining({ code: 'INVALID_SHOT_PRODUCTION', shotId: b }))
   expect(outcome).not.toHaveProperty('candidate')
+})
+
+it('共用一次授权的上传快照，逐镜隔离手改并复核 Host 的组合限制', async () => {
+  const mediaId = newMediaObjectId()
+  const voice = newMediaObjectId()
+  const seconds = [6]
+  const resources = vi.fn<NonNullable<chains.ChainInputServices['shotResources']>>(() => ({
+    voices: [{ refKey: 'voice_lin', mediaId: voice, authorized: true }],
+    capabilities: {
+      maxReferenceImages: 1, maxReferenceVideos: 0, maxReferenceAudio: 1, maxKeyframeInputs: 1,
+      referenceAudioRequiresVisualInput: true, defaultDurationSeconds: 6, durations: { reference_images: seconds },
+    },
+  }))
+  const host = await setup(resources)
+  const request = host.intent('#shot 1 [sh_aaaa]\n---\n甲。\n#shot 2 [sh_bbbb]\n---\n乙。', [a, b])
+  const result = await host.run({
+    ...request, uploads: [mediaId], edits: [{ shotId: a, firstFrame: '手改起幅 @upload_1' }],
+  }, [draft('镜头缓推。'), draft('@upload_1 中的人开口 @voice_lin。')])
+  const [opening, second] = items(result)
+  expect(host.services.readMedia).toHaveBeenCalledOnce()
+  expect(resources).toHaveBeenCalledOnce()
+  expect(opening?.nodes[0]).toMatchObject({ bindings: [{ mediaObjectId: mediaId, slot: 'inputImages' }] })
+  expect(second?.nodes[0]).toMatchObject({
+    bindings: [{ mediaObjectId: mediaId }, { mediaObjectId: voice }], params: { durationSeconds: 6 },
+  })
+  expect(JSON.stringify(result.quote.units[1]?.request.messages)).not.toContain('手改起幅')
+  seconds.push(8)
+  expect(() => result.apply()).toThrow('HUA_CHAIN_STALE_INPUT')
+  expect(host.insertPlan).not.toHaveBeenCalled()
+})
+
+it('拒绝未选中或重复的手改镜号，取消时不派发模型调用', async () => {
+  const host = await setup()
+  const request = host.intent('#shot 1 [sh_aaaa]\n---\n江面。')
+  for (const edits of [[{ shotId: b, body: '乙' }], [{ shotId: a, body: '甲' }, { shotId: a, firstFrame: null }]]) {
+    await expect(host.run({ ...request, edits }, [])).rejects.toThrow('HUA_CHAIN_INVALID_INPUT')
+  }
+  const streamChainText = vi.fn<NonNullable<chains.ChainExecution['model']>['streamChainText']>()
+  const outcome = await chains.executeShotsCompileChain({ ...base, chain: 'shots_compile', intent: request }, {
+    runId: chains.newChainRunId(), protocols: chains.shotsCompileProtocols[base.locale],
+    signal: AbortSignal.abort(), progress: vi.fn(), compilerVersion: 'v1',
+    model: {
+      streamChainText, limits, usage: { currency: 'CNY', amount: 0, metrics: {} },
+      context: () => ({
+        documents: [{ ...request.storyboard, content: '#shot 1 [sh_aaaa]\n---\n江面。' }],
+        media: [], shotReferences: { assets: [], voices: [], uploads: [] },
+      }),
+    },
+  })
+  expect(outcome).toMatchObject({ status: 'cancelled' })
+  expect(streamChainText).not.toHaveBeenCalled()
 })

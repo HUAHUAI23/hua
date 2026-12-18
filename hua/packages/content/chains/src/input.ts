@@ -183,7 +183,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
         media = intent.uploads?.map(mediaId => ({ mediaId })) ?? []
         return {
           storyboard: read(intent.storyboard), shotIds: intent.shotIds, script: intent.script && read(intent.script),
-          edit: intent.edits?.find(edit => intent.shotIds.includes(edit.shotId)),
+          edits: intent.edits,
           ...manifest(intent), voices: shotReferences?.voices.filter(item => item.authorized).map(item => item.refKey),
           video: model('video', intent.video), firstFrame: intent.firstFrame && model('firstFrame', intent.firstFrame),
         }
@@ -209,7 +209,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
     }
   }
 
-  const text = JSON.stringify(fields())
+  const data = fields()
   const context: ChainContext = {
     documents,
     media,
@@ -222,7 +222,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
     ...(assetInventory && { assetInventory }),
     ...(profile && { profile }),
   }
-  return { context, text }
+  return { context, data }
 }
 
 /**
@@ -242,19 +242,21 @@ export async function prepareChainInput(
   model: LlmResolvedModelInfo,
   options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'> = {},
 ): Promise<ChainInputSnapshot> {
-  const material = await prepareChainMaterial(input, execution, services, session, model, options)
+  const [material] = await prepareChainMaterials(input, execution, services, session, model, options, false)
+  if (!material) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   return freezeChainInput({ ...material, runId: execution.runId })
 }
 
 /** 报价先于 job 登记，此时还没有运行 ID。 */
-export async function prepareChainMaterial(
+export async function prepareChainMaterials(
   input: ChainRequest,
   execution: Pick<ChainExecution, 'protocols' | 'signal' | 'owner'>,
   services: ChainInputServices,
   session: Session,
   model: LlmResolvedModelInfo,
   options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'>,
-): Promise<Omit<ChainInputSnapshot, 'runId'>> {
+  splitShots: boolean,
+): Promise<readonly Omit<ChainInputSnapshot, 'runId'>[]> {
   const { protocols, signal, owner } = execution
   signal.throwIfAborted()
   if (owner && owner.session !== session) throw new ChainError('HUA_CHAIN_FORBIDDEN')
@@ -267,7 +269,12 @@ export async function prepareChainMaterial(
     throw new ChainError('HUA_CHAIN_PACK_INVALID')
   }
   const system = assemblePromptSnapshot(locale, modules, protocols)
-  const { context, text } = resolveContext(input, services)
+  const { context, data } = resolveContext(input, services)
+  const texts = splitShots && input.chain === 'shots_compile'
+    ? input.intent.shotIds.map(shotId => JSON.stringify({
+        ...data, shotIds: [shotId], edits: input.intent.edits?.filter(item => item.shotId === shotId),
+      }))
+    : [JSON.stringify(data)]
   const {
     temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort = model.reasoning?.defaultEffort,
   } = options
@@ -291,7 +298,6 @@ export async function prepareChainMaterial(
     if (!blocks.length) throw new ChainError('HUA_CHAIN_MEDIA_UNAVAILABLE')
     attachments.push(structuredClone(blocks))
   }
-  const messages = [chainUserMessage(text, attachments, locale)]
   const refs = base.context.shotReferences
   const resolved = refs && !refs.uploads.length ? {
     ...base.context,
@@ -301,7 +307,10 @@ export async function prepareChainMaterial(
         ? [{ refKey: `upload_${index + 1}`, mediaId, kind: 'image' as const, authorized: true }] : []),
     },
   } : base.context
-  return deepFreeze({ ...base, context: resolved, attempt: 1, request: { ...base.request, messages } })
+  return texts.map(text => {
+    const messages = [chainUserMessage(text, attachments, locale)]
+    return deepFreeze({ ...base, context: resolved, attempt: 1, request: { ...base.request, messages } })
+  })
 }
 
 /**
