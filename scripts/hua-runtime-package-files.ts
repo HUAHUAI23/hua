@@ -37,7 +37,7 @@ export function missingRuntimeFiles(manifest: PackageManifest): string[] {
   if (!Array.isArray(manifest.files) || !manifest.files.every(value => typeof value === 'string')) {
     return [...targets].sort()
   }
-  const files = manifest.files as string[]
+  const files = manifest.files
   return [...targets].filter((target) => {
     const included = files.some(pattern => !pattern.startsWith('!') && filePatternIncludes(pattern, target))
     const excluded = files.some(pattern => pattern.startsWith('!') && matchesGlob(target, pattern.slice(1).replace(/^\.\//u, '')))
