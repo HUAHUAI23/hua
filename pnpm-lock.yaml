@@ -837,6 +837,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:*
         version: link:../../packages/util/error
+      '@hua/hua-base':
+        specifier: workspace:~
+        version: link:../../hua/bundle/hua-base
       electron-updater:
         specifier: ^6.8.9
         version: 6.8.9(supports-color@9.4.0)
