@@ -37,7 +37,7 @@ function promptFor(input: AnalysisInput, frames: Sample['frames'], overlap: bool
     '依据静帧逐镜拆解参考片。只能看到这些静帧，运镜为推断，台词只按画面字幕记录，读不到就留空。',
     '每一帧单独一张图，按时间排序。只用本批采样时间作为候选切点。',
     overlap ? '首帧与上批末帧相同，供衔接上下文。' : '',
-    '返回切点、景别、运镜、动作、转场、角色描述和逐镜提示词。',
+    '只返回 JSON 对象 {"cuts":[{"timeMs":整数,"framing":"景别","camera":"运镜","action":"动作","transition":"转场","refs":[],"videoPrompt":"逐镜提示词","limitations":[]}]}。每项描述从 timeMs 开始的镜头，timeMs 必须逐字取自本批图片时间，按升序且不重复。第一批第一项必须从首个采样时间开始。不得补写图片时间中不存在的切点。',
     `图片时间（毫秒）：${frames.map(frame => frame.timeMs).join('、')}`,
     `侧重：${[...new Set(input.focus)].sort().join('、')}`,
     `改编要求：${input.instructions}`,
