@@ -7,6 +7,7 @@
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
     { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
     { "path": "../../generation/generation" },
     { "path": "../chains" },
