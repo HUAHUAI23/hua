@@ -7,6 +7,7 @@ import { createComposeExecutor, type ComposePictures } from '@hua/compose'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { newMediaObjectId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { z } from 'zod'
 import { managed } from '../../ffmpeg/tests/managed.ts'
 import { sample, sandbox } from './render-fixture.ts'
 
@@ -103,11 +104,10 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
       ],
     }
     await ffmpeg.run(['-f', 'lavfi', '-i', 'sine=frequency=880:duration=5', '-c:a', 'pcm_s16le', options.mediaStore.pathFor(musicId)])
+    let probe: unknown
     let levels = { silentClip: 0, beforeOffset: 0, afterOffset: 0, overlappingTracks: 0, tail: 0 }
     const executor = createComposeExecutor(options, async (_, __, pictures) => {
-      const probe = await ffmpeg.probe(pictures.audio, execution.signal)
-      expect(probe.streams).toMatchObject([{ codec_type: 'audio', sample_rate: '48000', channels: 2 }])
-      expect(Number(probe.format?.duration)).toBeCloseTo(8, 1)
+      probe = await ffmpeg.probe(pictures.audio, execution.signal)
       levels = {
         silentClip: await audioRms(ffmpeg, pictures.normalized[1]!, 500, 3500),
         beforeOffset: await audioRms(ffmpeg, pictures.audio, 4600, 4900),
@@ -118,6 +118,9 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
       return { status: 'succeeded', outputMediaId: newMediaObjectId() }
     })
     expect(await executor.run(execution, audioEdl)).toMatchObject({ status: 'succeeded' })
+    expect(probe).toMatchObject({ streams: [{ codec_type: 'audio', sample_rate: '48000', channels: 2 }] })
+    const { format } = z.object({ format: z.object({ duration: z.coerce.number() }) }).parse(probe)
+    expect(format.duration).toBeCloseTo(8, 1)
     expect(levels.silentClip).toBeLessThan(0.001)
     expect(levels.afterOffset).toBeGreaterThan(levels.beforeOffset * 1.5)
     expect(levels.overlappingTracks).toBeGreaterThan(levels.afterOffset * 0.7)
