@@ -141,6 +141,15 @@ export function apply(ctx) {
         response.end(inspect(error, { depth: 5 }))
       }
     } }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-hua',
+    handler(_request, response) {
+      try {
+        response.end(JSON.stringify({ canvases: ctx.canvas.list().length }))
+      } catch (error) {
+        response.statusCode = 500
+        response.end(inspect(error, { depth: 5 }))
+      }
+    } }))
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-skills',
     async handler(_request, response) {
       try {
@@ -198,7 +207,7 @@ export function apply(ctx) {
   }
 }
 `)
-    writeFileSync(join(plugin, 'bundle.yml'), '- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills]\n')
+    writeFileSync(join(plugin, 'bundle.yml'), '- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills, canvas]\n')
     cpSync(plugin, join(profile, 'node_modules', pluginName), { recursive: true })
     const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>
@@ -236,6 +245,10 @@ export function apply(ctx) {
     })
     const pluginResponse = await fetch(new URL('/desktop-smoke', ready.url), { headers: { cookie } })
     if (await pluginResponse.text() !== 'plugin route ready') throw new Error('desktop runtime: plugin HTTP route failed')
+    const huaResponse = await fetch(new URL('/desktop-smoke-hua', ready.url), { headers: { cookie } })
+    if (!huaResponse.ok) throw new Error(`desktop runtime: Hua canvas Host service failed: ${await huaResponse.text()}`)
+    const huaSummary = await huaResponse.json() as { canvases?: unknown }
+    if (typeof huaSummary.canvases !== 'number') throw new Error(`desktop runtime: unexpected Hua canvas summary: ${JSON.stringify(huaSummary)}`)
     const installation = await fetch(new URL('/desktop-smoke-install', ready.url), {
       headers: { cookie }, signal: AbortSignal.timeout(120_000),
     })

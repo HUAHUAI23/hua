@@ -1,6 +1,6 @@
-/** Packaged window boot audit, including reports emitted before firstWindow resolves. */
+/** Packaged window boot audit, canvas home/editor verification, and diagnostics capture. */
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,32 +13,84 @@ const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', imp
 
 afterEach(() => { vi.restoreAllMocks() })
 
-function windowFixture(history: string[], duringBoot?: string, startupFailure = false) {
+function windowFixture(
+  history: string[],
+  options: {
+    duringBoot?: string
+    startupFailure?: boolean
+    bodyText?: string
+    loadError?: boolean
+    createError?: boolean
+  } = {},
+) {
+  const {
+    duringBoot,
+    startupFailure = false,
+    bodyText = 'Hua 你的画布 新建画布',
+    loadError = false,
+    createError = false,
+  } = options
   const events = new EventEmitter()
   const waitFor = vi.fn(async () => {
     if (duringBoot) events.emit('console', { text: () => duringBoot })
   })
+  const newCanvasClick = vi.fn(async () => {})
   const page = Object.assign(events, {
     url: vi.fn(() => 'dsh-app://app/'),
     isClosed: vi.fn(() => false),
     consoleMessages: async () => history.map(text => ({ text: () => text })),
     waitForURL: vi.fn(async () => {}),
     locator: vi.fn((selector: string) => selector === 'body'
-      ? { innerText: async () => '你的画布 新建画布' }
+      ? { innerText: async () => bodyText }
       : selector === '[data-hua-startup-failure]'
         ? { waitFor: vi.fn(async () => { if (!startupFailure) await new Promise(() => {}) }) }
         : { first: () => ({ waitFor }) }),
-    getByRole: vi.fn((_role: string, _options?: { name?: RegExp }) => ({ waitFor: vi.fn(async () => {}), click: vi.fn(async () => {}) })),
+    getByRole: vi.fn((role: string, roleOptions?: { name?: RegExp }) => {
+      if (role === 'button' && roleOptions?.name?.test('New canvas')) {
+        return { waitFor: vi.fn(async () => {}), click: newCanvasClick }
+      }
+      if (role === 'heading' && roleOptions?.name?.test('Untitled canvas 1')) {
+        return {
+          waitFor: vi.fn(async () => {
+            if (createError) await new Promise(() => {})
+          }),
+          click: vi.fn(async () => {}),
+        }
+      }
+      return { waitFor: vi.fn(async () => {}), click: vi.fn(async () => {}) }
+    }),
+    getByText: vi.fn((pattern: RegExp) => ({
+      first: () => ({
+        waitFor: vi.fn(async () => {
+          if (pattern.test('Could not load canvases')) {
+            if (!loadError) await new Promise(() => {})
+            return
+          }
+          if (pattern.test('Create a canvas to begin.')) {
+            if (loadError) await new Promise(() => {})
+            return
+          }
+          if (pattern.test('Could not create canvas')) {
+            if (!createError) await new Promise(() => {})
+            return
+          }
+          if (pattern.test('Add an image or text node to begin')) {
+            if (createError) await new Promise(() => {})
+            return
+          }
+        }),
+      }),
+    })),
     screenshot: vi.fn(async () => {}),
-    evaluate: vi.fn(async () => ({ url: 'dsh-app://app/', readyState: 'complete', title: 'Hua', bodyText: '', rootHtml: '' })),
+    evaluate: vi.fn(async () => ({ url: 'dsh-app://app/', readyState: 'complete', title: 'Hua', bodyText, rootHtml: '' })),
   })
   const close = vi.fn(async () => {})
   const launch = vi.spyOn(_electron, 'launch').mockResolvedValue({ firstWindow: async () => page, close })
-  return { launch, page, close, waitFor }
+  return { launch, page, close, waitFor, newCanvasClick }
 }
 
-it('waits for the packaged workspace to replace the boot page and removes its profile', async () => {
-  const { launch, page, close, waitFor } = windowFixture(['unrelated warning'])
+it('waits for canvas home, creates a canvas into the editor, and removes its temporary profile', async () => {
+  const { launch, page, close, waitFor, newCanvasClick } = windowFixture(['unrelated warning'])
   await smokeRenderer('Hua.exe')
   const [options] = launch.mock.calls[0]!
   expect(options.executablePath).toBe('Hua.exe')
@@ -46,31 +98,61 @@ it('waits for the packaged workspace to replace the boot page and removes its pr
   expect(page.locator).toHaveBeenCalledWith('#root > :not([data-dsh-boot]):not([data-hua-startup-failure])')
   expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Your canvases|你的画布)$/u })
   expect(page.getByRole).toHaveBeenCalledWith('button', { name: /^(New canvas|新建画布)$/u })
+  expect(newCanvasClick).toHaveBeenCalledOnce()
+  expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Untitled canvas|未命名画布)\s+\d+$/u })
   expect(waitFor).toHaveBeenCalledWith(expect.objectContaining({ state: 'attached' }))
   expect(close).toHaveBeenCalledOnce()
   expect(existsSync(options.env.HUA_HOME)).toBe(false)
 })
 
-it('keeps caller-owned HOME and writes a screenshot after Hua reaches its canvas home', async () => {
-  const { launch, page, close } = windowFixture([])
-  const home = `/tmp/hua-installed-smoke-home-${String(process.pid)}`
-  try {
-    mkdirSync(home, { recursive: true })
-    await smokeRenderer('Hua', { home, screenshotPath: `${home}/acceptance.png` })
-    const [options] = launch.mock.calls[0]!
-    expect(options.env.HUA_HOME).toBe(home)
-    expect(existsSync(home)).toBe(true)
-    expect(page.screenshot).toHaveBeenCalledWith(expect.objectContaining({
-      path: `${home}/acceptance.png`,
-      animations: 'disabled',
-    }))
-    expect(close).toHaveBeenCalledOnce()
-  } finally {
-    rmSync(home, { recursive: true, force: true })
-  }
+it('writes both home and editor screenshots plus diagnostics on a passing run', async () => {
+  const { launch, page, close } = windowFixture(['client booted'])
+  const home = mkdtempSync(join(tmpdir(), 'hua-installed-smoke-home-'))
+  const diagnostics = join(home, 'diagnostics')
+  onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
+  await smokeRenderer('Hua', {
+    home,
+    screenshotPath: join(home, 'canvas-home.png'),
+    editorScreenshotPath: join(home, 'canvas-editor.png'),
+    diagnosticDirectory: diagnostics,
+  })
+  const [options] = launch.mock.calls[0]!
+  expect(options.env.HUA_HOME).toBe(home)
+  expect(page.screenshot).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    path: join(home, 'canvas-home.png'),
+    animations: 'disabled',
+  }))
+  expect(page.screenshot).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    path: join(home, 'canvas-editor.png'),
+    animations: 'disabled',
+  }))
+  expect(readFileSync(join(diagnostics, 'renderer-console.log'), 'utf8')).toContain('client booted')
+  expect(JSON.parse(readFileSync(join(diagnostics, 'window-state.json'), 'utf8'))).toMatchObject({
+    status: 'passed',
+    error: null,
+  })
+  expect(close).toHaveBeenCalledOnce()
 })
 
-it('dismisses the native welcome window and opens the Canvas panel from the sidebar', async () => {
+it('rejects canvas home when the Host canvas list fails to load', async () => {
+  const { close } = windowFixture([], { loadError: true })
+  await expect(smokeRenderer('Hua')).rejects.toThrow('canvas home displayed load error')
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('rejects baseline DSH Local Build regardless of letter case', async () => {
+  const { close } = windowFixture([], { bodyText: 'DSH Local Build 0.2.3-alpha.4 Your canvases New canvas' })
+  await expect(smokeRenderer('Hua')).rejects.toThrow('baseline DSH page appeared instead of Hua')
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('rejects when clicking New canvas displays a creation failure', async () => {
+  const { close } = windowFixture([], { createError: true })
+  await expect(smokeRenderer('Hua')).rejects.toThrow('clicking New canvas displayed creation error')
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('waits for a delayed welcome window to close before interacting with the main workspace', async () => {
   const { page, close } = windowFixture([])
   let canvasSelected = false
   let headingWaitResolves: (() => void) | undefined
@@ -79,7 +161,7 @@ it('dismisses the native welcome window and opens the Canvas panel from the side
     headingWaitResolves?.()
   })
   page.getByRole.mockImplementation((role: string, options?: { name?: RegExp }) => {
-    if (role === 'heading') {
+    if (role === 'heading' && options?.name?.test('Your canvases')) {
       return {
         waitFor: vi.fn(async () => {
           if (!canvasSelected) await new Promise<void>((resolve) => { headingWaitResolves = resolve })
@@ -92,10 +174,15 @@ it('dismisses the native welcome window and opens the Canvas panel from the side
     }
     return { waitFor: vi.fn(async () => {}), click: vi.fn(async () => {}) }
   })
-  const welcomeSkipClick = vi.fn(async () => {})
+  let welcomeClosed = false
+  let mainVisible = false
+  const welcomeSkipClick = vi.fn(async () => {
+    welcomeClosed = true
+    mainVisible = true
+  })
   const welcomeWindow = {
     url: () => 'file:///Applications/Hua.app/Contents/Resources/app.asar/renderer/welcome.html',
-    isClosed: () => false,
+    isClosed: () => welcomeClosed,
     waitForLoadState: vi.fn(async () => {}),
     waitForEvent: vi.fn(async () => {}),
     locator: vi.fn((selector: string) => {
@@ -106,7 +193,31 @@ it('dismisses the native welcome window and opens the Canvas panel from the side
   const appEvents = new EventEmitter()
   vi.spyOn(_electron, 'launch').mockResolvedValue(Object.assign(appEvents, {
     firstWindow: async () => page,
-    windows: () => [page, welcomeWindow],
+    windows: () => (welcomeClosed ? [page] : [page, welcomeWindow]),
+    evaluate: vi.fn(async (fn: (electron: {
+      BrowserWindow: { getAllWindows(): unknown[] }
+      app: { getPath(name: string): string }
+    }) => unknown) => fn({
+      BrowserWindow: {
+        getAllWindows: () => [
+          ...(welcomeClosed ? [] : [{
+            id: 2,
+            isDestroyed: () => false,
+            isVisible: () => true,
+            getTitle: () => 'Welcome',
+            webContents: { getURL: () => 'file:///app.asar/renderer/welcome.html' },
+          }]),
+          {
+            id: 1,
+            isDestroyed: () => false,
+            isVisible: () => mainVisible,
+            getTitle: () => 'Hua',
+            webContents: { getURL: () => 'dsh-app://app/' },
+          },
+        ],
+      },
+      app: { getPath: () => tmpdir() },
+    })),
     close,
   }))
 
@@ -116,18 +227,19 @@ it('dismisses the native welcome window and opens the Canvas panel from the side
   expect(close).toHaveBeenCalledOnce()
 })
 
-it('falls back to Electron capturePage and still writes logs and window URL on failure', async () => {
-  const { page, close } = windowFixture(['boot info'])
+it('prefers the main dsh-app window over welcome.html in capturePage fallback and saves diagnostics on failure', async () => {
+  const { page, close } = windowFixture(['boot info'], { loadError: true })
   const root = mkdtempSync(join(tmpdir(), 'hua-smoke-renderer-evidence-'))
   onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
-  page.getByRole.mockImplementation(() => ({
-    waitFor: vi.fn(async () => { throw new Error('locator.waitFor: Timeout 60000ms exceeded') }),
-    click: vi.fn(async () => {}),
-  }))
-  page.screenshot.mockRejectedValue(new Error('page.screenshot: Timeout 10000ms exceeded'))
+  let showWelcomeFallback = false
+  page.screenshot.mockImplementation(async () => {
+    showWelcomeFallback = true
+    throw new Error('page.screenshot: Timeout 10000ms exceeded')
+  })
   const stdout = new EventEmitter()
   const stderr = new EventEmitter()
-  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const mainPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const welcomePng = Buffer.from([0x00, 0x01, 0x02, 0x03])
   const electronApp = {
     firstWindow: async () => {
       stdout.emit('data', 'host-stdout-line\n')
@@ -141,13 +253,22 @@ it('falls back to Electron capturePage and still writes logs and window URL on f
     }) => unknown) => fn({
       BrowserWindow: {
         getAllWindows: () => [{
+          id: 2,
+          isDestroyed: () => false,
+          isVisible: () => showWelcomeFallback,
+          getTitle: () => 'Welcome',
+          webContents: {
+            getURL: () => 'file:///app.asar/renderer/welcome.html',
+            capturePage: async () => ({ toPNG: () => welcomePng }),
+          },
+        }, {
           id: 1,
           isDestroyed: () => false,
           isVisible: () => true,
           getTitle: () => 'Hua',
           webContents: {
             getURL: () => 'dsh-app://app/',
-            capturePage: async () => ({ toPNG: () => fakePng }),
+            capturePage: async () => ({ toPNG: () => mainPng }),
           },
         }],
       },
@@ -159,32 +280,31 @@ it('falls back to Electron capturePage and still writes logs and window URL on f
 
   const screenshotPath = join(root, 'canvas-home.png')
   await expect(smokeRenderer('Hua.exe', { screenshotPath, diagnosticDirectory: root }))
-    .rejects.toThrow('Timeout 60000ms exceeded')
-  expect(readFileSync(screenshotPath)).toEqual(fakePng)
+    .rejects.toThrow('canvas home displayed load error')
+  expect(readFileSync(screenshotPath)).toEqual(mainPng)
   expect(readFileSync(join(root, 'host-process.log'), 'utf8')).toContain('host-stdout-line')
   expect(readFileSync(join(root, 'host-process.log'), 'utf8')).toContain('host-stderr-line')
   expect(readFileSync(join(root, 'renderer-console.log'), 'utf8')).toContain('boot info')
   const state = JSON.parse(readFileSync(join(root, 'window-state.json'), 'utf8')) as {
+    status: string
     mainPageUrl: string
     screenshot: string
-    windows: { url: string }[]
   }
+  expect(state.status).toBe('failed')
   expect(state.mainPageUrl).toBe('dsh-app://app/')
   expect(state.screenshot).toBe('electron-capturePage')
-  expect(state.windows[0]?.url).toBe('dsh-app://app/')
   expect(close).toHaveBeenCalledOnce()
 })
 
 it('rejects the canvas check and captures the dedicated startup failure page', async () => {
-  const { launch, page, close } = windowFixture([], undefined, true)
+  const { page, close } = windowFixture([], { startupFailure: true })
   const root = mkdtempSync(join(tmpdir(), 'hua-smoke-renderer-failure-'))
   onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   await expect(smokeRenderer('Hua', {
-    screenshotPath: join(root, 'startup-failure.png'), diagnosticDirectory: root, hideHuaBundlePreload: join(root, 'hide-hua-bundle.cjs'),
+    screenshotPath: join(root, 'startup-failure.png'),
+    diagnosticDirectory: root,
   }))
     .rejects.toMatchObject({ code: 'HUA_PROFILE_STARTUP_PAGE' })
-  const [options] = launch.mock.calls[0]!
-  expect(options.env.NODE_OPTIONS).toContain('--require=')
   expect(page.screenshot).toHaveBeenCalledWith(expect.objectContaining({
     path: join(root, 'startup-failure.png'),
     animations: 'disabled',
@@ -206,7 +326,9 @@ it.each([
   { timing: 'before firstWindow', report: '1 entry did not activate\n@hua/example: failed' },
   { timing: 'during boot', report: '2 entries did not activate\n@hua/a: failed\n@hua/b: pending' },
 ])('reports plugin names for activation failures $timing', async ({ timing, report }) => {
-  const { page, close } = timing === 'during boot' ? windowFixture([], report) : windowFixture([report])
+  const { page, close } = timing === 'during boot'
+    ? windowFixture([], { duringBoot: report })
+    : windowFixture([report])
   await expect(smokeRenderer('Hua')).rejects.toThrow(report)
   expect(page.listenerCount('console')).toBe(0)
   expect(close).toHaveBeenCalledOnce()

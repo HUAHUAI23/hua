@@ -1,4 +1,4 @@
-/** Check client activation in the assembled Electron application. */
+/** Check client activation, canvas home loading, and canvas creation in the installed Electron application. */
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -12,6 +12,13 @@ const DEFAULT_SCENARIO_TIMEOUT_MS = 240_000
 const SCREENSHOT_TIMEOUT_MS = 10_000
 const DIAGNOSTIC_TIMEOUT_MS = 5_000
 const CLOSE_TIMEOUT_MS = 10_000
+const WORKSPACE_VISIBLE_TIMEOUT_MS = 60_000
+const BASELINE_DSH_PATTERN = /DSH local build|DSH 本地构建/iu
+const CANVAS_LOAD_ERROR_PATTERN = /Could not load canvases|无法加载画布/iu
+const CANVAS_CREATE_ERROR_PATTERN = /Could not create canvas|无法新建画布/iu
+const CANVAS_HOME_READY_PATTERN = /Create a canvas to begin\.|新建画布以开始创作。|Open canvas|打开画布/u
+const CANVAS_EDITOR_HEADING_PATTERN = /^(Untitled canvas|未命名画布)\s+\d+$/u
+const CANVAS_SURFACE_READY_PATTERN = /Add an image or text node to begin|添加生图或文本节点以开始创作/u
 
 /**
  * Bound an async operation so hung Electron IPC or Chromium screenshot calls never stall CI.
@@ -56,7 +63,12 @@ async function captureScreenshot({ app, page, path, timeoutMs = SCREENSHOT_TIMEO
   if (app !== undefined && typeof app.evaluate === 'function') {
     const pngBase64 = await withTimeout(app.evaluate(async ({ BrowserWindow }) => {
       const windows = BrowserWindow.getAllWindows().filter(win => !win.isDestroyed())
-      const target = windows.find(win => win.isVisible()) ?? windows[0]
+      const isAppWindow = win => win.webContents.getURL().startsWith('dsh-app://app/')
+      const isWelcomeWindow = win => /welcome\.html(?:[?#]|$)/u.test(win.webContents.getURL())
+      const target = windows.find(win => win.isVisible() && isAppWindow(win))
+        ?? windows.find(isAppWindow)
+        ?? windows.find(win => win.isVisible() && !isWelcomeWindow(win))
+        ?? windows[0]
       if (!target) return null
       const image = await target.webContents.capturePage()
       return image.toPNG().toString('base64')
@@ -86,10 +98,10 @@ async function closeElectronApp(app) {
 }
 
 /**
- * Dismiss the native BYOK welcome window when a fresh HOME has no stored keychain credential.
+ * Dismiss the native BYOK welcome window whenever a fresh HOME has no stored keychain credential.
  * @param {any} app Playwright ElectronApplication handle.
  * @param {any} mainPage Main workspace page to keep untouched.
- * @returns {{ settle: () => Promise<void>, dispose: () => void }} Controls for awaiting and detaching the watcher.
+ * @returns {{ scan: () => void, settle: () => Promise<void>, dispose: () => void }} Controls for scanning, awaiting, and detaching.
  */
 function watchWelcomeWindow(app, mainPage) {
   const attempted = new WeakSet()
@@ -125,6 +137,7 @@ function watchWelcomeWindow(app, mainPage) {
   if (typeof app.on === 'function') app.on('window', inspectWindow)
   scan()
   return {
+    scan,
     async settle() {
       scan()
       if (pending.size === 0) return
@@ -137,9 +150,51 @@ function watchWelcomeWindow(app, mainPage) {
 }
 
 /**
+ * Wait until the main workspace window is visible and any native welcome window has closed.
+ * @param {any} app Playwright ElectronApplication handle.
+ * @param {{ scan: () => void, settle: () => Promise<void> }} welcomeWatcher Active welcome window watcher.
+ * @returns {Promise<void>} Resolves once the workspace window is visible.
+ */
+async function waitForWorkspaceVisible(app, welcomeWatcher) {
+  await welcomeWatcher.settle()
+  if (typeof app.evaluate !== 'function') return
+  const deadline = Date.now() + WORKSPACE_VISIBLE_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    welcomeWatcher.scan()
+    await welcomeWatcher.settle()
+    const state = await withTimeout(app.evaluate(({ BrowserWindow }) => {
+      const windows = BrowserWindow.getAllWindows().filter(win => !win.isDestroyed())
+      const welcomeOpen = windows.some(win => win.isVisible() && /welcome\.html(?:[?#]|$)/u.test(win.webContents.getURL()))
+      const mainVisible = windows.some(win => win.webContents.getURL().startsWith('dsh-app://app/') && win.isVisible())
+      return { welcomeOpen, mainVisible }
+    }), DIAGNOSTIC_TIMEOUT_MS, 'BrowserWindow visibility check timed out')
+    if (state.mainVisible && !state.welcomeOpen) return
+    await new Promise(resolve => { setTimeout(resolve, 200) })
+  }
+  throw new Error('desktop runtime: main workspace window did not become visible after welcome handling')
+}
+
+/**
+ * Assert that rendered workspace text contains no baseline DSH fallback or canvas error banner.
+ * @param {string} text Rendered body text.
+ * @param {string} stage Acceptance stage label.
+ */
+function assertNoCanvasOrBrandErrors(text, stage) {
+  if (CANVAS_LOAD_ERROR_PATTERN.test(text)) {
+    throw new Error(`desktop runtime: canvas home failed to load canvases during ${stage}`)
+  }
+  if (CANVAS_CREATE_ERROR_PATTERN.test(text)) {
+    throw new Error(`desktop runtime: canvas creation failed during ${stage}`)
+  }
+  if (BASELINE_DSH_PATTERN.test(text)) {
+    throw new Error(`desktop runtime: baseline DSH page appeared instead of Hua during ${stage}`)
+  }
+}
+
+/**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, screenshotPath?: string, diagnosticDirectory?: string, hideHuaBundlePreload?: string, timeoutMs?: number }} [options] Isolated application data, screenshot destination, and optional missing-bundle fault injection.
- * @returns {Promise<void>} Resolves after the canvas home is visible; rejects if startup failure replaces it.
+ * @param {{ home?: string, screenshotPath?: string, editorScreenshotPath?: string, diagnosticDirectory?: string, timeoutMs?: number }} [options] Isolated application data, screenshot destinations, and diagnostics directory.
+ * @returns {Promise<void>} Resolves after canvas home loads, a new canvas opens in the editor, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
   const ownedHome = options.home === undefined
@@ -149,6 +204,7 @@ export async function smokeRenderer(executablePath, options = {}) {
   let page
   let hostOutput = ''
   let screenshotCaptured = false
+  let editorScreenshotCaptured = false
   const rendererOutput = []
   const seenConsoleEntries = new Set()
   const recordRenderer = entry => {
@@ -166,8 +222,8 @@ export async function smokeRenderer(executablePath, options = {}) {
       executablePath,
       args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData],
       env: {
-        ...env, NODE_OPTIONS: options.hideHuaBundlePreload === undefined
-          ? '' : `--require="${options.hideHuaBundlePreload.replaceAll('\\', '/').replaceAll('"', '\\"')}"`,
+        ...env,
+        NODE_OPTIONS: '',
         HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
         HUA_HOME: home, DSH_HOME: join(home, 'dsh'), NARB_NATIVE_CACHE_DIR: join(home, 'native'),
         DSH_DESKTOP_USER_DATA_DIR: userData, DSH_DESKTOP_OPEN_DEVTOOLS: '0',
@@ -182,6 +238,7 @@ export async function smokeRenderer(executablePath, options = {}) {
         hostOutput = `${hostOutput}${String(chunk)}`.slice(-256 * 1024)
       })
     }
+    let scenarioError
     try {
       await withTimeout((async () => {
         page = await app.firstWindow({ timeout: 60_000 })
@@ -231,14 +288,14 @@ export async function smokeRenderer(executablePath, options = {}) {
                   screenshotCaptured = true
                 }
                 const text = await page.locator('body').innerText()
-                if (/DSH local build|DSH 本地构建/u.test(text)) {
+                if (BASELINE_DSH_PATTERN.test(text)) {
                   throw new Error('desktop runtime: baseline DSH page appeared after a Hua startup failure')
                 }
                 throw Object.assign(new Error('desktop runtime: Hua startup failure page replaced the canvas home'), {
                   code: 'HUA_PROFILE_STARTUP_PAGE',
                 })
               }
-              await welcomeWatcher.settle()
+              await waitForWorkspaceVisible(app, welcomeWatcher)
               if (page.isClosed?.()) throw new Error('desktop runtime: window closed before startup completed')
               const canvasHeading = page.getByRole('heading', { name: /^(Your canvases|你的画布)$/u })
               const canvasNav = page.getByRole('button', { name: /^(Canvas|画布)$/u })
@@ -251,14 +308,54 @@ export async function smokeRenderer(executablePath, options = {}) {
                 await canvasNav.click({ timeout: 15_000 })
                 await canvasHeading.waitFor({ state: 'visible', timeout: 60_000 })
               }
-              await page.getByRole('button', { name: /^(New canvas|新建画布)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
-              const text = await page.locator('body').innerText()
-              if (/DSH local build|DSH 本地构建/u.test(text)) {
-                throw new Error('desktop runtime: baseline DSH page appeared instead of the Hua canvas home')
+              const newCanvasButton = page.getByRole('button', { name: /^(New canvas|新建画布)$/u })
+              await newCanvasButton.waitFor({ state: 'visible', timeout: 60_000 })
+              if (typeof page.getByText === 'function') {
+                const loadError = page.getByText(CANVAS_LOAD_ERROR_PATTERN).first()
+                  .waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'load-error')
+                const homeLoaded = page.getByText(CANVAS_HOME_READY_PATTERN).first()
+                  .waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'loaded')
+                void loadError.catch(() => {})
+                void homeLoaded.catch(() => {})
+                const homeStatus = await Promise.race([homeLoaded, loadError])
+                if (homeStatus === 'load-error') {
+                  throw new Error('desktop runtime: canvas home displayed load error (Host canvas service unavailable)')
+                }
               }
+              const homeText = await page.locator('body').innerText()
+              assertNoCanvasOrBrandErrors(homeText, 'canvas home')
               if (options.screenshotPath !== undefined) {
                 await captureScreenshot({ app, page, path: options.screenshotPath })
                 screenshotCaptured = true
+              }
+
+              await newCanvasButton.click({ timeout: 15_000 })
+              const editorHeading = page.getByRole('heading', { name: CANVAS_EDITOR_HEADING_PATTERN })
+              const editorReady = (async () => {
+                await editorHeading.waitFor({ state: 'visible', timeout: 60_000 })
+                if (typeof page.getByText === 'function') {
+                  await page.getByText(CANVAS_SURFACE_READY_PATTERN).first()
+                    .waitFor({ state: 'visible', timeout: 60_000 })
+                }
+                return 'editor'
+              })()
+              if (typeof page.getByText === 'function') {
+                const createError = page.getByText(CANVAS_CREATE_ERROR_PATTERN).first()
+                  .waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'create-error')
+                void editorReady.catch(() => {})
+                void createError.catch(() => {})
+                const editorOutcome = await Promise.race([editorReady, createError])
+                if (editorOutcome === 'create-error') {
+                  throw new Error('desktop runtime: clicking New canvas displayed creation error on Host')
+                }
+              } else {
+                await editorReady
+              }
+              const editorText = await page.locator('body').innerText()
+              assertNoCanvasOrBrandErrors(editorText, 'canvas editor')
+              if (options.editorScreenshotPath !== undefined) {
+                await captureScreenshot({ app, page, path: options.editorScreenshotPath })
+                editorScreenshotCaptured = true
               }
               await inspectHistory()
             })(),
@@ -271,18 +368,23 @@ export async function smokeRenderer(executablePath, options = {}) {
         }
       })(), scenarioTimeoutMs, `desktop acceptance: scenario timed out after ${String(scenarioTimeoutMs)}ms`)
     } catch (error) {
-      await saveFailureEvidence({
-        app, page, home, error, screenshotPath: options.screenshotPath,
-        diagnosticDirectory: options.diagnosticDirectory, hostOutput, rendererOutput,
-        recordRenderer, screenshotCaptured,
-      })
+      scenarioError = error
       throw error
     } finally {
+      if (scenarioError !== undefined || options.diagnosticDirectory !== undefined) {
+        await saveDiagnosticEvidence({
+          app, page, home, error: scenarioError,
+          screenshotPath: screenshotCaptured ? options.editorScreenshotPath : options.screenshotPath,
+          diagnosticDirectory: options.diagnosticDirectory, hostOutput, rendererOutput,
+          recordRenderer,
+          screenshotCaptured: scenarioError === undefined || (screenshotCaptured && (options.editorScreenshotPath === undefined || editorScreenshotCaptured)),
+        })
+      }
       await closeElectronApp(app)
     }
   } finally {
     if (app === undefined) {
-      await saveFailureEvidence({
+      await saveDiagnosticEvidence({
         app, page, home, error: new Error('Electron failed to launch'), screenshotPath: options.screenshotPath,
         diagnosticDirectory: options.diagnosticDirectory, hostOutput, rendererOutput,
         recordRenderer, screenshotCaptured,
@@ -292,7 +394,7 @@ export async function smokeRenderer(executablePath, options = {}) {
   }
 }
 
-async function saveFailureEvidence({
+async function saveDiagnosticEvidence({
   app, page, home, error, screenshotPath, diagnosticDirectory, hostOutput, rendererOutput, recordRenderer, screenshotCaptured,
 }) {
   const directory = diagnosticDirectory ?? (screenshotPath === undefined ? home : dirname(screenshotPath))
@@ -347,7 +449,8 @@ async function saveFailureEvidence({
   }
 
   const windowState = {
-    error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+    status: error === undefined ? 'passed' : 'failed',
+    error: error === undefined ? null : (error instanceof Error ? (error.stack ?? error.message) : String(error)),
     mainPageUrl: null,
     mainPageClosed: null,
     windows: null,

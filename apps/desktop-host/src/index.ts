@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
-import { assertHuaProfileReady, HuaProfileStartupError } from './hua-profile.ts'
+import { assertHuaProfileReady, formatProfileStartupDiagnostic, HuaProfileStartupError } from './hua-profile.ts'
 import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -54,6 +54,9 @@ async function main(): Promise<void> {
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
+    process.stderr.write(formatProfileStartupDiagnostic(profile, installAnchor))
+  }
   reportSkippedBundles('dsh', profile)
   assertHuaProfileReady(profile)
   const application = runProfile({
@@ -156,6 +159,12 @@ async function main(): Promise<void> {
   if (authentication.signal.aborted) onAuthenticationEnd()
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1' && profile.name === 'hua') {
+    const services = ['huaDb', 'canvas', 'canvasYjs']
+      .map(name => `${name}=${String(ctx.get(name) !== undefined)}`)
+      .join(' ')
+    process.stderr.write(`dsh desktop host: huaServices ${services}\n`)
+  }
   const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
   if (!canPublish()) return
   ctx.effect(() => () => {
