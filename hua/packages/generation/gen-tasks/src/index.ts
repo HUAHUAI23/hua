@@ -30,6 +30,10 @@ import { Receipts, type DeliveryReceipts } from './receipts.ts'
 export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
 export * from './local.ts'
 export * from './local-fake.ts'
+export * from './local-persistent.ts'
+import { LOCAL_TASK_MIGRATIONS } from './schema.ts'
+import { createPersistentLocalTasks } from './local-persistent.ts'
+export { GEN_TASK_MIGRATIONS, LOCAL_TASK_MIGRATIONS } from './schema.ts'
 
 /** Stable errors exposed by the generation-task service. */
 export const HUA_TASK_ERROR_CODES = [
@@ -1135,7 +1139,15 @@ declare module '@deepseek-ai/cordis' {
 /** Install the persistent service and register TSK-owned local media references. */
 export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS), 'gen_tasks migrations')
+  ctx.effect(() => ctx.huaDb.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS), 'local_tasks migrations')
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('task', 'local'), 'gen_tasks media owner')
+  const localTasks = createPersistentLocalTasks({
+    database: ctx.huaDb,
+    events: ctx,
+    startJob: spec => ctx.jobs.start(spec),
+  })
+  ctx.effect(() => () => { localTasks.dispose() }, 'hua-local-tasks.lifecycle')
+  ctx.provide('localTasks', localTasks)
   const service = new GenTasksService({
     database: ctx.huaDb, config,
     validate: draft => ctx.generation.validate(draft),

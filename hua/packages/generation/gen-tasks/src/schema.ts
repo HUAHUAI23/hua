@@ -73,3 +73,32 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec('ALTER TABLE gen_tasks ADD COLUMN approval_digest TEXT')
   },
 }]
+
+/** SQLite schema for the TSK-owned local execution queue. */
+export const LOCAL_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
+  version: 1,
+  up(db) {
+    db.exec(`
+      CREATE TABLE local_tasks (
+        task_id TEXT PRIMARY KEY NOT NULL,
+        kind TEXT NOT NULL CHECK(kind = 'compose'),
+        project_id TEXT NOT NULL,
+        initiator_json TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        input_digest TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','cancelled')),
+        status_version INTEGER NOT NULL CHECK(status_version > 0),
+        generation INTEGER NOT NULL CHECK(generation >= 0),
+        cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0, 1)),
+        progress_json TEXT NOT NULL,
+        output_media_id TEXT,
+        error_json TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(kind, project_id, idempotency_key)
+      ) STRICT;
+      CREATE INDEX local_tasks_status_created ON local_tasks(status, created_at);
+      CREATE INDEX local_tasks_project_created ON local_tasks(project_id, created_at DESC, task_id DESC);
+    `)
+  },
+}]
