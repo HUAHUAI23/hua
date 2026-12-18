@@ -464,7 +464,7 @@ describe('持久单步写作运行与候选决策', () => {
           void dispatched(request)
           return realPlaybookChains.run(plyRunId, request)
         },
-        apply: realPlaybookChains.apply,
+        apply: (plyRunId, chainRunId, origin) => realPlaybookChains.apply(plyRunId, chainRunId, origin),
       },
       approved: () => true,
       origin: () => person,
