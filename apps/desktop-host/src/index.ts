@@ -53,12 +53,16 @@ async function main(): Promise<void> {
   // Set before the launch-environment snapshot and profile evaluation; empty means the payload sits beside the runtime directory.
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile load started\n')
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
     process.stderr.write(formatProfileStartupDiagnostic(profile, installAnchor))
   }
   reportSkippedBundles('dsh', profile)
   assertHuaProfileReady(profile)
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
+    process.stderr.write(`dsh desktop host: profile startup started (${profile.name})\n`)
+  }
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: profile.name === 'hua' ? 'hua' : 'desktop',
@@ -159,6 +163,7 @@ async function main(): Promise<void> {
   if (authentication.signal.aborted) onAuthenticationEnd()
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile startup completed\n')
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1' && profile.name === 'hua') {
     const services = ['huaDb', 'canvas', 'canvasYjs']
       .map(name => `${name}=${String(ctx.get(name) !== undefined)}`)

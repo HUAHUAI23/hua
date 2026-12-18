@@ -263,9 +263,14 @@ export class HuaAccountService extends TypertRemoteService {
   }
 
   private async restoreSession(signal: AbortSignal): Promise<void> {
+    diagnostic('account restore started')
     try {
       const refresh = await this.readRefreshToken()
-      if (refresh === null) { if (!this.closed) this.publish(signedOut()); return }
+      if (refresh === null) {
+        diagnostic('account restore found no saved token')
+        if (!this.closed) this.publish(signedOut())
+        return
+      }
       let tokens: AccountTokens
       try { tokens = parseTokenSet(await this.request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: refresh }) }, signal)) }
       catch (error) {
@@ -282,7 +287,9 @@ export class HuaAccountService extends TypertRemoteService {
       }
       this.accessToken = tokens.access_token
       await this.loadMe(signal)
+      diagnostic('account restore completed')
     } catch (error) {
+      diagnostic(`account restore failed (${isKeychainError(error) ? 'keychain' : 'request'})`)
       if (this.closed) return
       this.publish({ ...this.snapshot, phase: isNetworkError(error) ? 'offline' : 'error',
         error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : 'network' })
@@ -328,6 +335,10 @@ export class HuaAccountService extends TypertRemoteService {
     if (!jsonResponse && response.status === 204) return null
     try { return await response.json() } catch (error) { throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account response', { cause: error }) }
   }
+}
+
+function diagnostic(message: string): void {
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write(`hua account: ${message}\n`)
 }
 
 function validateApiBaseUrl(value: string): string {
