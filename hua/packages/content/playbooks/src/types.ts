@@ -3,7 +3,9 @@ import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ChainErrorCode, ChainRequest, ChainRun, DocumentTarget, PlaybookRunId } from '@hua/chains'
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
-import type { PlaybookErrorCode } from './errors.ts'
+import type { PlaybookErrorCode, PlaybookErrorDetails } from './errors.ts'
+
+export type { PlaybookErrorCode, PlaybookErrorDetails }
 
 /** 一次方法发布的快照标识。 */
 export type MethodId = Branded<'HuaMethodId'>
@@ -194,12 +196,25 @@ export interface BasisChange extends BasisRef {
 /** 可从焦点位置发起的操作。 */
 export type PlaybookAction = 'estimate' | 'cancel' | 'reconcile' | 'adopt' | 'reject' | 'amend' | 'handoff'
 
+/** 从 1 开始编号，首尾集均在批次内。 */
+export interface EpisodeBatch {
+  readonly index: number
+  readonly from: number
+  readonly to: number
+}
+
+/** batch 标记首个未完成位置所属批次。全剧阶段或阶段已完成时为 null。 */
+export interface StageProgress extends Progress {
+  readonly stageId: StageId
+  readonly batch: EpisodeBatch | null
+}
+
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
 export interface ScriptView extends ScriptSummary {
   readonly method: MethodSnapshot
   readonly source: BasisRef
   readonly episodes: readonly EpisodeSpec[]
-  readonly stages: readonly (Progress & { readonly stageId: StageId })[]
+  readonly stages: readonly StageProgress[]
   readonly focus: Position
   readonly checkpoints: readonly Checkpoint[]
   readonly activeRun: RunView | null
@@ -207,3 +222,85 @@ export interface ScriptView extends ScriptSummary {
   readonly changes: readonly BasisChange[]
   readonly actions: readonly PlaybookAction[]
 }
+
+/** 方法或作品提交后的失效通知。 */
+export interface PlaybookChanged {
+  readonly scope: DocumentScope
+  readonly methodId: MethodId
+  readonly scriptId?: ScriptId
+  readonly revision?: number
+  readonly position?: Position
+}
+
+/** 按键找回链运行 ID 时即使状态不变也发送一次，接收方回查运行。 */
+export type PlaybookRunEvent = Pick<RunView, 'scriptId' | 'position' | 'state' | 'chainRunId' | 'errorCode'>
+  & { readonly runId: RunId }
+
+/** 每个新提交的检查点只通知一次。 */
+export interface PlaybookCheckpointEvent extends BasisRef {
+  readonly scriptId: ScriptId
+  readonly revision: number
+  readonly position: Position
+  readonly seq: number
+}
+
+/** 作品及其已提交的并发修订号，用于重连比对与按修订补读。 */
+export interface PlaybookRevisionCursor {
+  readonly scriptId: ScriptId
+  readonly revision: number
+}
+
+/** 客户端订阅或断线重订时携带的作用域与游标，省略 scope 时由 Host 解析绑定作用域。 */
+export interface PlaybookWatchRequest {
+  readonly scope?: DocumentScope
+  readonly scriptId?: ScriptId
+  readonly sinceSequence?: number
+  readonly epoch?: string
+  readonly replayFloor?: number
+  readonly knownRevisions?: readonly PlaybookRevisionCursor[]
+}
+
+/** 订阅流下发基线重置帧的原因。 */
+export type PlaybookResetReason = 'initial' | 'epoch_changed' | 'cursor_expired' | 'revision_mismatch'
+
+/** 重连、缓冲淘汰或修订落后时下发的流基线，不含稿件正文。 */
+export interface PlaybookResetFrame {
+  readonly kind: 'reset'
+  readonly scope: DocumentScope
+  readonly epoch: string
+  readonly sequence: number
+  readonly replayFloor: number
+  readonly reason: PlaybookResetReason
+  readonly staleScripts: readonly PlaybookRevisionCursor[]
+}
+
+/** 作用域内方法或作品提交后的失效帧。 */
+export interface PlaybookChangedFrame {
+  readonly kind: 'changed'
+  readonly sequence: number
+  readonly epoch: string
+  readonly event: PlaybookChanged
+}
+
+/** 作用域内单步运行状态变更的失效帧。 */
+export interface PlaybookRunFrame {
+  readonly kind: 'run'
+  readonly sequence: number
+  readonly epoch: string
+  readonly event: PlaybookRunEvent
+}
+
+/** 作用域内新检查点提交的失效帧。 */
+export interface PlaybookCheckpointFrame {
+  readonly kind: 'checkpoint'
+  readonly sequence: number
+  readonly epoch: string
+  readonly event: PlaybookCheckpointEvent
+}
+
+/** PlaybooksController 向客户端转发的作用域失效帧，不推送文档正文。 */
+export type PlaybookWatchFrame =
+  | PlaybookResetFrame
+  | PlaybookChangedFrame
+  | PlaybookRunFrame
+  | PlaybookCheckpointFrame

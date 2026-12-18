@@ -6524,6 +6524,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'view', description: 'committed snapshot including member states.' }],
   },
   {
+    name: 'hua/chains/applied',
+    mode: 'emit',
+    signature: '\'hua/chains/applied\'(event: ChainAppliedEvent): void',
+    summary: '目标回执与运行序号已提交。',
+    description: '目标回执与运行序号已提交。',
+    parameters: [{ name: 'event', description: '可由 get 和 outcome 补读的应用通知。' }],
+  },
+  {
     name: 'hua/chains/progress',
     mode: 'emit',
     signature: '\'hua/chains/progress\'(event: ChainProgressEvent): void',

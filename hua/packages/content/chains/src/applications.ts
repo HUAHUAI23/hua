@@ -4,12 +4,14 @@ import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { InsertPlanResultSchema, isPlanItemBlocked, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
 import type { SqliteRow, SqliteSession } from '@hua/db'
 import { uuidv7 } from '@hua/ids'
+import type { DocumentId } from '@hua/documents'
+import type { NodeId } from '@hua/ids'
 import type { AssetId } from '@hua/story-assets'
 import type { StyleProfileId } from '@hua/style-profiles'
 import { z } from 'zod'
 import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
-import type { ChainRequest, ChainRunId } from './requests.ts'
+import type { ChainRequest, ChainRunId, ChainScope } from './requests.ts'
 import type { ApplyReceipt, AssetCandidateId, ChainCandidate, ChainCompletion, Selection } from './results.ts'
 import type { StoredChainRun } from './store.ts'
 import { basis, runId, style, uuid } from './stored-input.ts'
@@ -37,11 +39,12 @@ const receiptSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('asset'), runId, itemId, assetId: uuid.transform(value => brandString<AssetId>(value)), refKey: z.string().min(1) }),
   z.strictObject({ kind: z.literal('plan'), runId, result: InsertPlanResultSchema }),
 ])
+export const selectionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('all') }),
+  z.strictObject({ kind: z.literal('asset'), itemId }),
+])
 const target = z.strictObject({
-  selection: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('all') }),
-    z.strictObject({ kind: z.literal('asset'), itemId }),
-  ]),
+  selection: selectionSchema,
   origin: TaskInitiatorSchema,
   evidence: receiptSchema.optional(),
 })
@@ -164,13 +167,54 @@ export function recordEvidence(
   ])
 }
 
+/** 应用提交后的刷新通知，不包含候选正文。 */
+export interface ChainAppliedEvent {
+  readonly scope: ChainScope
+  readonly runId: ChainRunId
+  readonly seq: number
+  readonly itemKey: string
+  readonly targetIds: readonly (DocumentId | StyleProfileId | AssetId | NodeId)[]
+  readonly warnings: readonly string[]
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * 目标回执与运行序号已提交。
+     * @mode emit
+     * @param event - 可由 get 和 outcome 补读的应用通知。
+     */
+    'hua/chains/applied'(event: ChainAppliedEvent): void
+  }
+}
+
+function applied(scope: ChainScope, seq: number, receipt: ApplyReceipt): ChainAppliedEvent {
+  const event = { scope, seq, runId: receipt.runId, itemKey: key(receipt), warnings: [] }
+  switch (receipt.kind) {
+    case 'document': return { ...event, targetIds: [receipt.documentId] }
+    case 'asset': return { ...event, targetIds: [receipt.assetId] }
+    case 'style': return { ...event, targetIds: [receipt.id] }
+    case 'plan': {
+      const nodes = receipt.result.items.flatMap(item => item.nodes)
+      const warnings = new Set<string>()
+      for (const node of nodes) {
+        if (node.action === 'created') continue
+        if (node.skipReason === 'prompt_edited') warnings.add(node.skipReason)
+        if (node.staleOutput) warnings.add('stale_output')
+      }
+      if (receipt.result.orphanNodeIds.length) warnings.add('orphan_nodes')
+      return { ...event, targetIds: nodes.map(node => node.nodeId), warnings: [...warnings] }
+    }
+  }
+}
+
 /** 同一意图只能完成一次，回执与运行序号一起提交。 */
 export function commit(
   db: SqliteSession, id: ChainApplicationId, entry: StoredChainRun, candidate: ChainCandidate, receipt: ApplyReceipt,
-): ApplyReceipt {
+): { receipt: ApplyReceipt; event?: ChainAppliedEvent } {
   const row = db.get('SELECT * FROM chain_applications WHERE id=? AND run_id=? AND item_key=?', [id, receipt.runId, key(receipt)])
   if (!row) throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
-  if (row.state === 'applied') return receiptFrom(row, entry.request, candidate)
+  if (row.state === 'applied') return { receipt: receiptFrom(row, entry.request, candidate) }
   const value = target.parse(JSON.parse(z.string().parse(row.target_json)))
   if (!matchesCandidate(entry.request, candidate, value.selection, receipt)
     || (value.evidence && !isSameReceipt(value.evidence, receipt))) {
@@ -181,5 +225,5 @@ export function commit(
   db.run("UPDATE chain_runs SET seq=seq+1, updated_at=? WHERE id=? AND state='succeeded'", [now, receipt.runId])
   db.run(`UPDATE chain_applications SET state='applied', updated_at=?, receipt_json=?
     WHERE id=? AND state='pending'`, [now, JSON.stringify(savedReceipt), id])
-  return receipt
+  return { receipt, event: applied(entry.run.scope, savedReceipt.seq, receipt) }
 }

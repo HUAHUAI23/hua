@@ -1,14 +1,18 @@
 /** Host 单链 job。SQLite 持有进度和终态，Session job 只负责执行与通知。 */
+import { isDeepStrictEqual } from 'node:util'
+import { checkChainApproval, verifyChainQuote } from './quote.ts'
+import { ChainModelStream, type ChainModelBinding } from './stream.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobHandle, JobOutcome, JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ChainDefinition } from './contract.ts'
 import { ChainError, type ChainErrorCode } from './errors.ts'
+import { classifyChainFailure } from './failure.ts'
 import { chainDefinitions, type ChainExecution, type ChainRegistry } from './registry.ts'
 import type { ChainRunId, ChainScope } from './requests.ts'
 import type { ChainCompletion, ChainOutcome, ChainRun } from './results.ts'
-import { ChainStore, type StoredChainRun } from './store.ts'
+import type { ChainStore, StoredChainRun } from './store.ts'
 import { requestHash, type ChainInput } from './stored-input.ts'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -23,6 +27,7 @@ export interface ChainJobBinding {
   readonly registry: ChainRegistry
   readonly currency: string
   readonly compilerVersion?: string
+  readonly model?: ChainModelBinding
 }
 
 /** 按域转发的刷新提示，阶段、计数与尝试次数均可用 get 补读。 */
@@ -86,7 +91,7 @@ export class ChainJobs {
   #disposed = false
 
   constructor(private readonly ctx: Context) {
-    this.#store = new ChainStore(ctx.huaDb)
+    this.#store = ctx.chainStore
     for (const id of this.#store.unfinished()) this.#stop(id, 'interrupted')
   }
 
@@ -144,10 +149,22 @@ export class ChainJobs {
     }
     const module = registry.resolve(request.chain, request.locale)
     if (request.chain === 'shots_compile' && !binding.compilerVersion?.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-    const entry = this.#store.reserve(input, sessionId, currency)
+    const approved = binding.model && { ...binding.model }
+    if (approved) {
+      const { session, quote, policy } = approved
+      verifyChainQuote(quote)
+      if (session.id !== sessionId || (owner && owner.session !== session)) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+      if (session.id !== quote.units[0].request.sessionId || currency !== quote.estimate.currency
+        || !isDeepStrictEqual(input, quote.input) || !isDeepStrictEqual(module.protocols, quote.units[0].prompt.protocols)) {
+        throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
+      }
+      checkChainApproval(quote, policy)
+    }
+    const dispatch = { ...binding, ...(approved && { model: approved }) }
+    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency)
     if (!entry.created) return entry.run
     this.#notifyProgress(entry.run)
-    return this.#dispatch(entry.run.id, module, binding)
+    return this.#dispatch(entry.run.id, module, dispatch)
   }
 
   #dispatch(id: ChainRunId, module: ReturnType<ChainRegistry['resolve']>, binding: ChainJobBinding): ChainRun {
@@ -195,9 +212,14 @@ export class ChainJobs {
   ): Promise<void> {
     const id = entry.run.id
     let current = entry
+    const model: ChainModelStream | undefined = binding.model && new ChainModelStream(
+      binding.model, id, signal, (usage, attempt) => {
+        progress(current.run.progress.completed, usage, attempt)
+      },
+    )
     const progress: ChainExecution['progress'] = (completed, usage, attempt = current.run.attempt) => {
       if (!this.#active.has(id) || completed < current.run.progress.completed || attempt < current.run.attempt) return
-      const next = this.#store.progress(id, completed, usage, attempt)
+      const next = this.#store.progress(id, completed, model?.usage ?? usage, attempt)
       if (next.run.status !== 'running') {
         this.#release(id, jobOutcome(next.run))
         return
@@ -212,16 +234,22 @@ export class ChainJobs {
       progress(0, entry.usage, 1)
       if (!this.#active.has(id)) return
       result = await module.execute(entry.request, {
-        runId: id, signal, protocols: module.protocols, progress, ...(binding.owner && { owner: binding.owner }),
+        runId: id, signal, protocols: module.protocols, progress, ...(model && { model }), ...(binding.owner && { owner: binding.owner }),
       })
       if (!this.#active.has(id)) return
-      this.#settle(id, result, binding.compilerVersion)
+      if (result.status === 'succeeded') model?.complete()
+      this.#settle(id, model ? { ...result, usage: model.usage } : result, binding.compilerVersion)
     } catch (error) {
       if (!this.#active.has(id)) return
-      const errorCode = error instanceof ChainError ? error.code : 'HUA_CHAIN_OUTCOME_UNKNOWN'
-      const status = errorCode === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'unknown'
-        : errorCode === 'HUA_CHAIN_INTERRUPTED' ? 'interrupted' : 'failed'
-      this.#settle(id, { status, errorCode, usage: result?.usage ?? current.usage, diagnostics: [] })
+      const classified = classifyChainFailure(error, signal)
+      const usage = model?.usage ?? result?.usage ?? current.usage
+      if (classified.status === 'cancelled') {
+        this.#settle(id, { status: 'cancelled', usage, diagnostics: classified.diagnostics })
+      } else {
+        this.#settle(id, {
+          status: classified.status, errorCode: classified.errorCode, usage, diagnostics: classified.diagnostics,
+        })
+      }
     }
   }
 

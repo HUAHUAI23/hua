@@ -76,3 +76,29 @@ describe('persistent prompt module overrides', () => {
     expect(createPromptPacksService(reopened).list('writing.screenplay', 'en').find(item => item.key === 'continuity')).toMatchObject({ content: saved.content, rev: 1 })
   })
 })
+
+it('streams only committed changes to the selected language and reads back on reconnect', async () => {
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  const { service } = await install(database)
+  if (!(service instanceof promptPacks.PromptPacksController)) throw new Error('Missing prompt pack controller')
+  const chain = 'writing.screenplay'
+  const abort = new AbortController()
+  const iterator = service.watch(chain, 'en', abort.signal)[Symbol.asyncIterator]()
+  expect((await iterator.next()).value).toEqual(service.list(chain, 'en'))
+  const pending = iterator.next()
+  const input = { content: 'Other', isEnabled: false }
+  service.save(chain, 'zh-Hans', 'continuity', input, null)
+  const forged = { ...input, approved: true }
+  expect(() => service.save(chain, 'en', 'continuity', forged, null)).toThrow('HUA_PROMPT_PACK_INVALID_INPUT')
+  await Promise.resolve()
+  const saved = service.save(chain, 'en', 'continuity', input, null)
+  expect((await pending).value).toContainEqual(saved)
+  const closed = iterator.next()
+  abort.abort()
+  expect((await closed).done).toBe(true)
+  const reset = service.reset(chain, 'en', 'continuity', saved.rev)
+  const resumed = service.watch(chain, 'en', new AbortController().signal)[Symbol.asyncIterator]()
+  expect((await resumed.next()).value).toContainEqual(reset)
+  await resumed.return?.()
+})

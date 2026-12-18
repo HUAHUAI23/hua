@@ -1,7 +1,16 @@
 /** CHN 本机运行记录。提示词覆盖与风格档案由各自插件登记备份。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import { ChainsController } from './controller.ts'
 import { ChainJobs } from './jobs.ts'
+import { ChainStore } from './store.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Host 应用与恢复共用的本机存储，首次提交回执后发通知。 */
+    chainStore: ChainStore
+  }
+}
 
 const hex = '[0-9a-f]'
 const uuid = `${hex.repeat(8)}-${hex.repeat(4)}-7${hex.repeat(3)}-[89ab]${hex.repeat(3)}-${hex.repeat(12)}`
@@ -89,6 +98,8 @@ export const inject = ['huaDb']
 /** @param ctx - 已安装 huaDb 的 Host 上下文。 */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
+  ctx.provide('chainStore', new ChainStore(ctx.huaDb, event => { ctx.emit('hua/chains/applied', event) }))
+  ctx.inject(['canvas', 'chains'], scope => { new ChainsController(scope) })
   ctx.inject(['jobs'], scope => {
     const jobs = new ChainJobs(scope)
     scope.effect(() => () => { jobs.dispose() }, 'chain jobs')

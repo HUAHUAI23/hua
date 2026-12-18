@@ -46,45 +46,76 @@ export class PolicyError extends HarnessError {
   }
 }
 
+/** 审批请求与审计事件记录的当前币种本会话已用金额。 */
+export interface HuaApprovalSessionSpent {
+  readonly amount: number
+  readonly currency: string
+}
+
+interface SpendEvaluation {
+  readonly decision: SpendDecision
+  readonly sessionSpent: HuaApprovalSessionSpent
+}
+
+function resolveCurrencyBudget(config: Config, currency: string): number {
+  const configured = config.sessionBudget.get()
+  let budget: number | undefined
+  if (typeof configured === 'number') {
+    budget = configured
+  } else if (currency === 'USD' || currency === 'CNY') {
+    budget = configured[currency]
+  }
+  if (typeof budget !== 'number' || !Number.isFinite(budget) || budget < 0) {
+    throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
+  }
+  return budget
+}
+
+function evaluateSpend(config: Config, estimate: CostEstimate, usage: UsageSummary, granted: boolean): SpendEvaluation {
+  const currency = estimate.currency.trim()
+  if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !currency) {
+    throw new PolicyError('HUA_POLICY_ESTIMATE_UNAVAILABLE')
+  }
+
+  let spent = new Big(0)
+  for (const { currency: groupCurrency, costRef } of usage.groups) {
+    // 无计价的 token 等用量也会产生汇总行。
+    if (costRef === 0) continue
+    const normalizedCurrency = groupCurrency?.trim()
+    if (!Number.isFinite(costRef) || costRef < 0 || !normalizedCurrency) {
+      throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
+    }
+    if (normalizedCurrency !== currency) continue
+    spent = spent.plus(costRef)
+  }
+
+  const budget = resolveCurrencyBudget(config, currency)
+  const sessionSpent: HuaApprovalSessionSpent = { amount: spent.toNumber(), currency }
+  if (spent.gte(budget) || spent.plus(estimate.amount).gt(budget)) {
+    return {
+      decision: { kind: 'deny_budget', code: 'HUA_POLICY_BUDGET_EXCEEDED' },
+      sessionSpent,
+    }
+  }
+  const autonomy = config.autonomy.get()
+  if (granted || autonomy === 'full_auto' || (autonomy === 'auto_within_budget' && estimate.amount < config.singleCallThreshold.get())) {
+    return { decision: { kind: 'allow' }, sessionSpent }
+  }
+  return { decision: { kind: 'require_approval' }, sessionSpent }
+}
+
 /**
- * 评估一次 spend 调用，所有自主度和同类授权都受会话预算约束。
+ * 评估一次 spend 调用，按估价币种独立累加本会话已用金额并与该币种上限比较。
+ * 所有自主度和同类授权都受会话预算约束，其他币种花费不影响本次决策。
  * @param config - 当前自主度、单次阈值和会话预算。
  * @param estimate - 此次调用的最新估价。
  * @param usage - 仅当前会话的用量汇总。
  * @param granted - 用户是否已在本会话授权同类操作。
  * @returns 本次调用是否放行、需审批或超出预算。
- * @throws PolicyError 估价无效或已花费金额无法与估价比较。
+ * @throws PolicyError 估价无效、用量异常或该币种未配置预算上限。
  */
 export function decideSpend(config: Config, estimate: CostEstimate, usage: UsageSummary, granted: boolean): SpendDecision {
-  if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
-    throw new PolicyError('HUA_POLICY_ESTIMATE_UNAVAILABLE')
-  }
-
-  let spent = new Big(0)
-  for (const { currency, costRef } of usage.groups) {
-    // 无计价的 token 等用量也会产生汇总行。
-    if (costRef === 0) continue
-    if (!Number.isFinite(costRef) || costRef < 0 || currency !== estimate.currency) {
-      throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
-    }
-    spent = spent.plus(costRef)
-  }
-
-  let budget = config.sessionBudget.get()
-  if (typeof budget !== 'number') {
-    const { currency } = estimate
-    if (currency !== 'USD' && currency !== 'CNY') throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
-    budget = budget[currency]
-  }
-  if (!Number.isFinite(budget)) throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE')
-  if (spent.gte(budget) || spent.plus(estimate.amount).gt(budget)) {
-    return { kind: 'deny_budget', code: 'HUA_POLICY_BUDGET_EXCEEDED' }
-  }
-  const autonomy = config.autonomy.get()
-  if (granted || autonomy === 'full_auto' || (autonomy === 'auto_within_budget' && estimate.amount < config.singleCallThreshold.get())) {
-    return { kind: 'allow' }
-  }
-  return { kind: 'require_approval' }
+  return evaluateSpend(config, estimate, usage, granted).decision
 }
 
 /** 仅由 Host 审批流程调用。单次批准不写入同类授权。 */
@@ -126,6 +157,7 @@ declare module '@deepseek-ai/dsh-session/types' {
       target?: string
       model?: string
       estimate: CostEstimate
+      sessionSpent?: HuaApprovalSessionSpent
       quotaSource: 'byok' | 'cloud'
       budgetDecision: SpendDecision['kind']
       userConclusion?: HuaApprovalConclusion
@@ -147,15 +179,18 @@ export const inject = ['huaUsage', 'huaTools', 'approval']
  */
 export function apply(ctx: Context, config: Config): void {
   const grants = new WeakMap<Session, Set<string>>()
+  const evaluateWithUsage = (session: Session, tool: string, estimate: CostEstimate): SpendEvaluation => {
+    let usage: UsageSummary
+    try {
+      usage = ctx.huaUsage.summary({ sessionId: session.id })
+    } catch (cause) {
+      throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE', { cause })
+    }
+    return evaluateSpend(config, estimate, usage, grants.get(session)?.has(tool) === true)
+  }
   ctx.provide('huaPolicy', {
     evaluate(session, tool, estimate) {
-      let usage: UsageSummary
-      try {
-        usage = ctx.huaUsage.summary({ sessionId: session.id })
-      } catch (cause) {
-        throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE', { cause })
-      }
-      return decideSpend(config, estimate, usage, grants.get(session)?.has(tool) === true)
+      return evaluateWithUsage(session, tool, estimate).decision
     },
     grant(session, tool) {
       const tools = grants.get(session) ?? new Set<string>()
@@ -185,20 +220,26 @@ export function apply(ctx: Context, config: Config): void {
         return false
       }
 
-      let decision: SpendDecision
+      let initialEvaluation: SpendEvaluation
       try {
-        decision = ctx.huaPolicy.evaluate(agent.session, exec.name, estimate)
-      } catch (_error) {
-        ctx.logger(name).warn('Spend policy evaluation failed', { tool: exec.name })
+        initialEvaluation = evaluateWithUsage(agent.session, exec.name, estimate)
+      } catch (error) {
+        ctx.logger(name).warn('Spend policy evaluation failed', {
+          tool: exec.name,
+          currency: estimate.currency,
+          ...error instanceof PolicyError ? { code: error.code } : {},
+        })
         return false
       }
 
+      const { decision, sessionSpent } = initialEvaluation
       const fields = {
         callId: exec.callId,
         action: exec.name,
         ...details.target ? { target: details.target } : {},
         ...details.model ? { model: details.model } : {},
         estimate,
+        sessionSpent,
         quotaSource: details.quotaSource,
         budgetDecision: decision.kind,
       }
@@ -216,7 +257,9 @@ export function apply(ctx: Context, config: Config): void {
       agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
       const target = fields.target ? `，目标 ${fields.target}` : ''
       const model = fields.model ? `，模型 ${fields.model}` : ''
-      const reason = `${exec.name}${target}${model}，估算 ${estimate.amount} ${estimate.currency}，额度来源：${details.quotaSource}。`
+      const estimateText = `${new Big(estimate.amount).toFixed()} ${sessionSpent.currency}`
+      const spentText = `${new Big(sessionSpent.amount).toFixed()} ${sessionSpent.currency}`
+      const reason = `${exec.name}${target}${model}，估算 ${estimateText}，本会话已用 ${spentText}，额度来源：${details.quotaSource}。`
       const approvalRequest: ApprovalRequest = {
         agent,
         toolName: exec.name,
@@ -277,19 +320,25 @@ export function apply(ctx: Context, config: Config): void {
         return false
       }
 
-      let finalDecision: SpendDecision
+      let finalEvaluation: SpendEvaluation
       try {
-        finalDecision = ctx.huaPolicy.evaluate(agent.session, exec.name, finalEstimate)
-      } catch (_error) {
-        ctx.logger(name).warn('Spend budget recheck failed', { tool: exec.name })
+        finalEvaluation = evaluateWithUsage(agent.session, exec.name, finalEstimate)
+      } catch (error) {
+        ctx.logger(name).warn('Spend budget recheck failed', {
+          tool: exec.name,
+          currency: finalEstimate.currency,
+          ...error instanceof PolicyError ? { code: error.code } : {},
+        })
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
         return false
       }
+      const { decision: finalDecision, sessionSpent: finalSessionSpent } = finalEvaluation
       const sessionGranted = acceptedScope.value === 'session' && finalDecision.kind !== 'deny_budget'
       const finalConclusion: HuaApprovalConclusion = sessionGranted ? 'allowed-session' : outcome
       agent.session.append('hua/approval', {
         ...fields,
         stage: 'result',
+        sessionSpent: finalSessionSpent,
         budgetDecision: finalDecision.kind,
         userConclusion: finalConclusion,
       }, { ignorable: true })

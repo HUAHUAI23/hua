@@ -27,8 +27,28 @@ export interface PlaybookErrorDetails {
 
 /** 仅 Host 保留原始异常，跨进程只传 code 和 details。 */
 export class PlaybookError extends HarnessError {
+  /** 允许 Typert Gateway 跨进程透传 code 和 details，不暴露 cause 或堆栈。 */
+  readonly isDSHRemoteError: true = true
+
   constructor(override readonly code: PlaybookErrorCode, readonly details: PlaybookErrorDetails = {}, options?: ErrorOptions) {
     super(code, code, options)
     this.name = 'PlaybookError'
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    HUA_PLY_NOT_FOUND: PlaybookErrorDetails
+    HUA_PLY_INVALID_METHOD: PlaybookErrorDetails
+    HUA_PLY_INVALID_POSITION: PlaybookErrorDetails
+    HUA_PLY_MISSING_INPUT: PlaybookErrorDetails
+    HUA_PLY_STALE_INPUT: PlaybookErrorDetails
+    HUA_PLY_BUSY: PlaybookErrorDetails
+    HUA_PLY_REVISION_CONFLICT: PlaybookErrorDetails
+    HUA_PLY_REQUEST_CONFLICT: PlaybookErrorDetails
+    HUA_PLY_APPROVAL_REQUIRED: PlaybookErrorDetails
+    HUA_PLY_CHAIN_FAILED: PlaybookErrorDetails
+    HUA_PLY_STORAGE_FAILED: PlaybookErrorDetails
+    HUA_PLY_OUTCOME_UNKNOWN: PlaybookErrorDetails
   }
 }

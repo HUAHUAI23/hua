@@ -12,7 +12,7 @@ import type {
 } from './types.ts'
 
 /** Input accepted by a prompt module save. */
-export const PromptModuleInputSchema = z.object({
+export const PromptModuleInputSchema = z.strictObject({
   content: z.string().trim().min(1).max(50_000),
   isEnabled: z.boolean(),
 })
@@ -26,6 +26,7 @@ export function parsePromptModuleInput(value: unknown): PromptModuleInput {
 /** Stable failures raised by prompt module reads and writes. */
 export const HUA_PROMPT_PACK_ERROR_CODES = [
   'HUA_PROMPT_PACK_INVALID_INPUT',
+  'HUA_PROMPT_PACK_FORBIDDEN',
   'HUA_PROMPT_PACK_MODULE_NOT_FOUND',
   'HUA_PROMPT_PACK_REV_CONFLICT',
   'HUA_PROMPT_PACK_STORAGE_FAILED',

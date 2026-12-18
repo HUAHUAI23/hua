@@ -3162,9 +3162,15 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:~
         version: link:../../../../packages/util/values
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -3199,9 +3205,21 @@ importers:
       '@deepseek-ai/dsh-agent-loop-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:^
+        version: link:../../../../packages/api/gateway
+      '@deepseek-ai/dsh-api-remote-access':
+        specifier: workspace:^
+        version: link:../../../../packages/api/remote-access
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../../../packages/client/connection
       '@deepseek-ai/dsh-session-persistence-jsonl':
         specifier: workspace:~
         version: link:../../../../packages/session/session-persistence-jsonl
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/registry
       '@hua/compiler':
         specifier: workspace:~
         version: link:../compiler
@@ -3248,6 +3266,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:~
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/chains':
         specifier: workspace:~
         version: link:../chains
@@ -3273,6 +3294,18 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:^
+        version: link:../../../../packages/api/gateway
+      '@deepseek-ai/dsh-api-remote-access':
+        specifier: workspace:^
+        version: link:../../../../packages/api/remote-access
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../../../packages/client/connection
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/registry
 
   hua/packages/content/prompt-packs:
     dependencies:

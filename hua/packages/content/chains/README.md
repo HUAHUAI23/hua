@@ -47,3 +47,34 @@ Host 用 `ctx.on('hua/chains/progress', listener)` 订阅 `ChainProgressEvent`�
 计划插入前，视频参数按编译器的优先级核对。请求画幅优先于镜头画幅，报告时长优先于请求时长。模型下架时返回 `HUA_CHAIN_MODEL_UNAVAILABLE`。Host 的 `resolveBinding` 按当前镜头、生成节点、分集与媒体授权重新解析每个键，无法确认时返回 `undefined`。即使多个键合并到同一媒体槽，也须逐个匹配。
 
 持久 provider 使用 `applyStoredCandidate` 共用复核与目标写入编排。读取终态、加载冻结上下文或复核失败时释放本次占位。进入目标写入后如有异常，保留占位供核实。资产回执的引用键不能为空。冷启动时 `recoverStoredApplications` 把目标核验交给 Host，只允许唯一证明已提交的回执补记。新建文档没有可靠 ID 时须保持 pending 并报告结果未知，不得按标题和正文重建。
+
+Host 的候选应用与重启补记共用插件提供的 `ctx.chainStore`。首次提交回执后发送 `hua/chains/applied`，携带作用域、运行 ID、提交序号、候选项键、目标 ID 和计划警告。回滚或重放不重复通知。
+
+## 模型报价与审批
+
+Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区间各计一次初始请求和至多 `maxRepairs` 次修复，其他链计一项。每次按 `maxInputTokens` 与 `maxTokens` 预留，输入取普通、缓存读写三者的最高价。Host 按模型路由提供每百万 token 单价，缺价报 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`。
+
+审批前用 `prepareChainQuote` 装配各项实际请求。Host 的 `inputTokens` 须覆盖协议、消息、附件和修复历史。审批展示 `estimate`、所选模型和待发送媒体区间，完整快照仅留在 Host。批准后保存 `digest`、币种和金额，`checkChainApproval` 复核当前授权与单价。摘要包括发起人、目标、会话、模型、实际材料和预算。报价时还没有 job，登记后只补运行 ID。
+
+新请求以 `quote.input` 登记，`ChainJobBinding.model` 提供报价、Session、审批策略、用量记录和可选预览。传入的 `ctx` 来自已注入 `llm` 与 `sessions` 的 Host provider。登记前、写入 Session 前和确认落盘后均复核审批。已有运行仍按原键查询，不重发。Host 用 `recordUsage` 将单次实际调用交给 `@hua/usage`，同次调用的多条用量快照只取最后一条，推理 token 单列且不重复计费。缺少用量时累计 `unknownCalls` 并停止。
+
+执行器对每项调用 `execution.model.streamChainText(unit)`，序号从零开始。返回正常结束的原文，执行器校验后才可提交候选。可修复时传入第二个参数作为诊断，调用会追加上一轮原文并重新核对输入上限。预览只携带运行 ID、工作项序号、尝试次数、可见增量和本次累计文本。模型 job 用实际累计用量提交进度与终态，执行器返回的估算不会覆盖账目。
+
+派发时先将本次尝试计入 `unknownCalls`，收到用量后更新为已知费用。取消保留最后提交的计数并丢弃迟到的预览。每项必须取得完整输出后，模型 job 才能提交成功候选。已结束的 job 不能再发起修复。
+
+## 输出解析、有限修复与失败分类
+
+执行器使用 `jsonOutputParser` 做确定性输出校验：先剥离单个外层 JSON 代码块围栏与首尾不可见字符，再按 Zod 结构校验；必要时仅对 JSON Schema 明确拒绝 `null` 的可选字段将 `null` 还原为缺省，必填字段、可空字段、未声明类型限制的宽松字段与无法唯一归属的联合分支（含区分键缺失和必填可空分支）原样保留。语法与结构错误将修复所需的原始详情（`repairPath`、`repairMessage`）与可持久化诊断分开：仅受控文案和基于 schema 声明属性的安全定位路径写入终态记录，动态键名脱敏为 `<key>`，不回显原始 Zod 文案或输入片段。可选语义校验器可将问题区分为可纠正语义（`semantic`）或不可修复错误（`unrepairable`）。
+
+`runChainOutput` 编排单工作项的生成、解析与有限修复循环，默认遵循报价冻结的 `model.limits.maxRepairs`（允许向下覆写，禁止超过报价上限）。仅 `format` 和 `semantic` 错误会经 `buildChainRepairPrompt` 构造定位明确的聚焦修复提示，并通过 `streamChainText(unit, repairRequest)` 追加原输出与修复指令写入 Session 后再派发，其余冻结输入不变。每次尝试均记录原输出、诊断和发起的修复请求。
+
+`unrepairable` 错误、修复次数耗尽、超出预算或审批失效、流截断、模型不可用和取消均不继续修复。`classifyChainFailure` 与 `classifyLlmFailure` 将链错误、LLM 失败码和运行中止信号归类到终态状态、失败类别和可持久化诊断：仅以运行 `AbortSignal` 确认主动取消，且仅持久化白名单错误码和受控文案（不落盘原始供应商报错文本）；缺少用量确认的已派发调用始终保持 `HUA_CHAIN_OUTCOME_UNKNOWN`。失败时用 `toChainFailureCompletion` 返回终态，保留安全定位诊断、尝试次数和实际累计用量。
+
+## 界面 Remote
+
+Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅本机所有者可访问。每次调用的第一个参数是当前 `sessionId`，Host 用画布服务双向核对绑定并确定项目或独立画布。编译请求和计划应用另核对目标画布。服务提供方用传入的 UI 会话复核报价、审批并记录模型输入，继续负责域内资源授权。
+
+- `list` 返回目录。`estimate`、`run` 的 `input` 只含 `chain`、`locale`、`idempotencyKey` 和对应的 `intent`。不接收作用域、费用、审批、Agent 或发起人。
+- `findByKey` 在当前域恢复运行，查无时返回 `null`。估价、运行和恢复均拒绝空串或全空白的幂等键，其他键按原文匹配。
+- `get`、`outcome`、`cancel` 和 `apply` 按运行 ID 复核作用域。运行中 `outcome` 返回 `null`。确认时仅传 `selection`，发起人为当前用户。
+- `watch(sessionId, runId)` 首次连接和重连返回 `{ run, outcome }`，后续按运行序号过滤通知，合并连续刷新。进度跳号或候选已应用时直接读取最新状态。断开订阅不取消运行。

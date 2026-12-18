@@ -8,6 +8,7 @@ import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { ComposeError, type ComposeErrorCode, type Stage } from './contract.ts'
 import type { Cut, EditList } from './edl.ts'
 import { joinPictures } from './join.ts'
+import { mixAudio } from './mix.ts'
 import type { ComposeExecutor } from './persistent.ts'
 import { preflightCompose, resolveComposeConfig, type ComposePreflightOptions } from './preflight.ts'
 
@@ -23,6 +24,7 @@ export interface ComposeRenderOptions extends Omit<ComposePreflightOptions, 'sig
 export interface ComposePictures {
   readonly directory: string
   readonly video: string
+  readonly audio: string
   readonly normalized: readonly string[]
 }
 
@@ -36,6 +38,14 @@ function sourceFor(store: ComposeRenderOptions['mediaStore'], clip: Cut, itemInd
     sha256: object.sha256, width: object.width, height: object.height,
     durationMs: object.durationMs, hasAudio: object.hasAudio,
   }
+}
+
+function audioSourceFor(store: ComposeRenderOptions['mediaStore'], mediaId: EditList['tracks'][number]['mediaId'], itemIndex: number) {
+  const object = store.get(mediaId)
+  if (!object || object.status !== 'ready' || !object.mime.startsWith('audio/') || !object.durationMs) {
+    throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE', { stage: 'mix', itemIndex })
+  }
+  return store.pathFor(mediaId)
 }
 
 function failureCode(cause: unknown): ComposeErrorCode {
@@ -96,7 +106,11 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           stage = 'join'
           const video = await joinPictures(ffmpeg, execution, edl, normalized, directory, config.videoBitrate)
           signal.throwIfAborted()
-          return await finish(execution, edl, { directory, video, normalized })
+          stage = 'mix'
+          const trackPaths = edl.tracks.map((track, index) => audioSourceFor(mediaStore, track.mediaId, index))
+          const audio = await mixAudio({ ffmpeg, execution, edl, normalized, trackPaths, directory, bitrate: config.audioBitrate })
+          signal.throwIfAborted()
+          return await finish(execution, edl, { directory, video, audio, normalized })
         } finally {
           await rm(directory, { recursive: true, force: true })
         }
