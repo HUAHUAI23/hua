@@ -1510,6 +1510,9 @@ importers:
       '@hua/preset-general':
         specifier: workspace:~
         version: link:../../packages/agent/presets
+      '@hua/prompt-packs':
+        specifier: workspace:~
+        version: link:../../packages/content/prompt-packs
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../packages/agent/prompt-presets
@@ -3018,6 +3021,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
+      '@hua/prompt-packs':
+        specifier: workspace:~
+        version: link:../../content/prompt-packs
       '@hua/usage':
         specifier: workspace:~
         version: link:../../generation/usage

@@ -12,14 +12,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   HUA_MODELS_SETTINGS_SECTION_ID,
+  HUA_PROMPTS_SETTINGS_SECTION_ID,
   HUA_USAGE_SETTINGS_SECTION_ID,
   ModelsSettingsSection,
+  PromptModulesSettingsSection,
   UsageSettingsSection,
   apply,
   en,
   zh,
   type ModelsSettingsActions,
   type ModelsSettingsLocaleKey,
+  type PromptModulesSettingsActions,
 } from '../src/client/index.ts'
 
 afterEach(() => { cleanup() })
@@ -492,14 +495,39 @@ describe('ModelsSettingsSection', () => {
 })
 
 describe('plugin apply', () => {
-  it('mounts connections, generation, and usage remotes and registers both settings sections', async () => {
+  it('mounts connections, generation, usage, and prompt-packs remotes and registers all settings sections', async () => {
     const ctx = new Context()
     const mount = vi.fn(async () => vi.fn(async () => {}))
     const registerLocale = vi.fn(() => () => {})
-    const registerSlot = vi.fn((_entry: { id: string; inject: () => { actions: ModelsSettingsActions } }) => () => {})
+    const registerSlot = vi.fn((_entry: { id: string; inject: () => { actions: unknown } }) => () => {})
     const listModels = vi.fn(async () => ({ ok: true, value: sampleModels }))
     const listConnections = vi.fn(async () => ({ ok: true, value: sampleConnections }))
     const removeConnection = vi.fn(async () => ({ ok: true, value: undefined }))
+    const listPromptModules = vi.fn(async () => ({ ok: true, value: [] }))
+    const savePromptModule = vi.fn(async () => ({
+      ok: true,
+      value: {
+        key: 'role',
+        name: 'Role',
+        content: 'Updated',
+        isEnabled: true,
+        digest: 'd1',
+        source: 'override' as const,
+        rev: 1,
+      },
+    }))
+    const resetPromptModule = vi.fn(async () => ({
+      ok: true,
+      value: {
+        key: 'role',
+        name: 'Role',
+        content: 'Default',
+        isEnabled: true,
+        digest: 'd0',
+        source: 'default' as const,
+        rev: 2,
+      },
+    }))
 
     ctx.provide('remote', {
       $mount: mount,
@@ -526,10 +554,17 @@ describe('plugin apply', () => {
           },
         })),
       },
+      promptPacks: {
+        list: listPromptModules,
+        save: savePromptModule,
+        reset: resetPromptModule,
+        watch: vi.fn(async function* () {}),
+      },
     } as never)
     ctx.provide('remote.connections', {} as never)
     ctx.provide('remote.generation', {} as never)
     ctx.provide('remote.huaUsage', {} as never)
+    ctx.provide('remote.promptPacks', {} as never)
     ctx.provide('locale', {
       register: registerLocale,
       bind: () => (key: ModelsSettingsLocaleKey) => en[key],
@@ -540,7 +575,7 @@ describe('plugin apply', () => {
     } as never)
 
     const dispose = await apply(ctx)
-    expect(mount).toHaveBeenCalledTimes(3)
+    expect(mount).toHaveBeenCalledTimes(4)
     expect(registerLocale).toHaveBeenCalledWith('settings.huaModels', { en, zh })
     expect(registerSlot).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -558,15 +593,38 @@ describe('plugin apply', () => {
       }),
       UsageSettingsSection,
     )
+    expect(registerSlot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'settings.section',
+        id: HUA_PROMPTS_SETTINGS_SECTION_ID,
+        order: 17,
+      }),
+      PromptModulesSettingsSection,
+    )
 
     const entry = registerSlot.mock.calls.find(([slot]) => slot.id === HUA_MODELS_SETTINGS_SECTION_ID)![0]
-    const { actions } = entry.inject()
+    const { actions } = entry.inject() as { actions: ModelsSettingsActions }
     await actions.listModels()
     await actions.listConnections()
     await actions.removeConnection(sampleConnections[0]!.id)
     expect(listModels).toHaveBeenCalledWith(undefined)
     expect(listConnections).toHaveBeenCalledWith(undefined)
     expect(removeConnection).toHaveBeenCalledWith(sampleConnections[0]!.id)
+
+    const promptsEntry = registerSlot.mock.calls.find(([slot]) => slot.id === HUA_PROMPTS_SETTINGS_SECTION_ID)![0]
+    const { actions: promptActions } = promptsEntry.inject() as { actions: PromptModulesSettingsActions }
+    await promptActions.list('writing.screenplay', 'zh-Hans')
+    await promptActions.save('writing.screenplay', 'zh-Hans', 'role', { content: 'Updated', isEnabled: true }, null)
+    await promptActions.reset('writing.screenplay', 'zh-Hans', 'role', 1)
+    expect(listPromptModules).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans')
+    expect(savePromptModule).toHaveBeenCalledWith(
+      'writing.screenplay',
+      'zh-Hans',
+      'role',
+      { content: 'Updated', isEnabled: true },
+      null,
+    )
+    expect(resetPromptModule).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans', 'role', 1)
 
     await dispose()
     await ctx.fiber.dispose()
