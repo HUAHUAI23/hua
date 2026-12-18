@@ -33,10 +33,27 @@ export interface CompilePlanInput {
 /** Structural errors prevent compilation. A successful preview can still contain blocked items. */
 export type CompilePlanResult = PlanOrderError | { readonly ok: true; readonly graph: PlanGraph; readonly insertable: boolean }
 
+function compareKeys([a]: [string, unknown], [b]: [string, unknown]): number {
+  if (a === b) return 0
+  return a < b ? -1 : 1
+}
+
+type ParamValue = Model['params'][string]
+
+function canonicalParam(value: ParamValue): ParamValue {
+  if (Array.isArray(value)) return value.map(canonicalParam)
+  if (value !== null && typeof value === 'object') return canonicalParams(value)
+  return value
+}
+
+function canonicalParams(params: Model['params']): Model['params'] {
+  return Object.fromEntries(Object.entries(params).sort(compareKeys).map(([key, value]) => [key, canonicalParam(value)] as const))
+}
+
 function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_, item: unknown) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return item
-    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+    return Object.fromEntries(Object.entries(item).sort(compareKeys))
   })
 }
 
@@ -73,7 +90,7 @@ function buildItem(
       nodes.push({
         nodeType: 'image_generation', key: keyframeKey(shotId),
         title: locale === 'zh-Hans' ? `${shotId} 首帧` : `${shotId} first frame`,
-        model: firstFrame.model, params: JSON.parse(canonicalJson(firstFrame.params)),
+        model: firstFrame.model, params: canonicalParams(firstFrame.params),
         prompt: rendered.keyframe.prompt, bindings: [...rendered.keyframe.bindings],
       })
     } else {
@@ -85,7 +102,7 @@ function buildItem(
     ...(report.durationSeconds !== undefined && { durationSeconds: report.durationSeconds }),
   }
   nodes.push({
-    nodeType: 'video_generation', key: target, title, model: video.model, params: JSON.parse(canonicalJson(params)),
+    nodeType: 'video_generation', key: target, title, model: video.model, params: canonicalParams(params),
     prompt: rendered.video.prompt, bindings: [...rendered.video.bindings],
   })
   const edges = deriveEdges(rendered.video, target, !!firstFrame)

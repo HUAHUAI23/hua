@@ -126,9 +126,11 @@ it('invalidates only the changed primary image consumers and their continuation 
   expect(changed[2]).toEqual(original[2])
 })
 
-it('normalizes nested parameter keys but preserves array order', () => {
+it('normalizes nested parameter keys for both models but preserves array order', () => {
   const withParams = (params: CompilePlanInput['video']['params']) =>
-    JSON.stringify(compile({ ...input, video: { ...input.video, params } }))
+    JSON.stringify(compile({
+      ...input, video: { ...input.video, params }, firstFrame: { model: ModelKeySchema.parse('still'), params },
+    }))
   const original = withParams({ seed: 7, options: [{ b: true, a: null }, 2] })
   expect(withParams({ options: [{ a: null, b: true }, 2], seed: 7 })).toBe(original)
   expect(withParams({ seed: 7, options: [2, { b: true, a: null }] })).not.toBe(original)
