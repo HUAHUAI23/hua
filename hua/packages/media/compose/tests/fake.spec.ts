@@ -46,7 +46,7 @@ describe('ctx.compose 内存服务契约', () => {
     ctx.provide('compose', fake)
     return {
       compose: ctx.compose, projectId, edl, otherProjectId: other.projectId, otherEdl: other.edl,
-      start(id) { fake.start(projectId, id) },
+      start(id) { return fake.start(projectId, id) },
       finish(id, status) {
         fake.settle(projectId, id, status === 'succeeded'
           ? { status, outputMediaId: newMediaObjectId() }
@@ -154,6 +154,22 @@ it('预检按清单需要调用 CMP-2a 的叠化和字幕能力探测', async ()
     ffmpeg: { ...ffmpeg, async run() { throw new Error('encoder missing') } },
     estimateBytes: () => 1,
   }).validate(projectId, { ...edl, captions: [] })).rejects.toMatchObject({ code: 'HUA_COMPOSE_UNSUPPORTED' })
+})
+
+it('开工前再次检查空间，空间变化时不启动任务', async () => {
+  const { projectId, edl } = project()
+  let available = 1000
+  const fake = createFakeCompose({
+    media: () => ({ kind: 'video', durationMs: 6000 }),
+    estimateBytes: () => 1000,
+    availableBytes: () => available,
+  })
+  const queued = await fake.create(projectId, { ...edl, tracks: [] }, person, uuidv7())
+  available = 999
+  await fake.start(projectId, queued.taskId)
+  expect(fake.get(projectId, queued.taskId)).toMatchObject({
+    status: 'failed', error: { code: 'HUA_COMPOSE_NO_SPACE', stage: 'check' },
+  })
 })
 
 it('独立实例不共享任务，列表按创建毫秒和 ID 倒序截取', async () => {

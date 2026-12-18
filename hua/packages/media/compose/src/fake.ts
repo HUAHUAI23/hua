@@ -25,7 +25,7 @@ export interface FakeCompose extends Compose {
    * @param projectId - 所属项目。
    * @param taskId - 待启动的任务。
    */
-  start(projectId: ProjectId, taskId: ComposeTaskId): void
+  start(projectId: ProjectId, taskId: ComposeTaskId): Promise<void>
   /**
    * 结算运行中的任务。取消请求优先于随后提交的结果。
    * @param projectId - 所属项目。
@@ -121,9 +121,22 @@ export function createFakeCompose(options: FakeComposeOptions): FakeCompose {
         return structuredClone(task.view)
       })
     },
-    start(projectId, taskId) {
+    async start(projectId, taskId) {
       const task = lookup(projectId, taskId)
       if (task.view.status !== 'queued') return
+      try {
+        await preflightCompose(options, projectId, task.edl)
+      } catch (error) {
+        if (!(error instanceof ComposeError)) throw error
+        task.view = {
+          ...task.view,
+          status: 'failed',
+          statusVersion: task.view.statusVersion + 1,
+          progress: { stage: 'check', completed: 0, total: 1 },
+          error: { code: error.code, stage: 'check', ...(error.itemIndex === undefined ? {} : { itemIndex: error.itemIndex }) },
+        }
+        return
+      }
       task.view = {
         ...task.view, status: 'running', statusVersion: task.view.statusVersion + 1,
         progress: { stage: 'transcode', completed: 0, total: task.edl.clips.length },
