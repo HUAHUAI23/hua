@@ -40,7 +40,7 @@ describe('shots_compile production output', () => {
       '---',
       '保留手改对白：“别走。”',
       '```',
-    ].join('\n'), shot)
+    ].join('\n'), { ...shot, body: '“别走。”' })
 
     expect(result).toMatchObject({
       ok: true,

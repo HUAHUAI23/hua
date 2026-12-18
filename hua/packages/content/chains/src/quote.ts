@@ -126,9 +126,12 @@ export async function prepareChainQuote(
   if (!frozen) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   deepFreeze(frozen)
   const { model, limits, protocols, options } = frozen
-  const units = []
+  const units: Unit[] = []
   for (const part of split(frozen.input.request)) {
     const unit = await prepareChainMaterial(part, { protocols, signal, ...(owner && { owner }) }, services, session, model, options)
+    const first = units[0]
+    if (part.chain === 'shots_compile' && first && (!isDeepStrictEqual(first.context, unit.context)
+      || !isDeepStrictEqual(first.prompt, unit.prompt))) throw new ChainError('HUA_CHAIN_STALE_INPUT')
     checkChainTokens(binding, unit.request, limits)
     units.push(unit)
   }

@@ -65,6 +65,9 @@ const intents = {
   storyboard: z.strictObject({ ...context, script: source, draft: source.optional(), target }),
   shots_compile: z.strictObject({
     ...shots, ...context, canvasId: CanvasIdSchema, video: model, firstFrame: model.optional(),
+    edits: z.array(z.strictObject({
+      shotId: ShotIdSchema, body: z.string().optional(), firstFrame: z.string().nullable().optional(),
+    })).optional(),
     script: source.optional(), uploads: z.array(MediaObjectIdSchema).optional(),
   }),
   review: z.strictObject({

@@ -4,6 +4,7 @@ import { InsertablePlanGraphSchema, type PlanGraph } from '@hua/contracts'
 import { GenerationError } from '@hua/generation'
 import { AssetError } from '@hua/story-assets'
 import { parseStyleProfileInput } from '@hua/style-profiles'
+import { videoTiming } from './chains/shots-compile/snapshot.ts'
 import { ChainError } from './errors.ts'
 import type { ChainContext } from './input.ts'
 import type { ChainRequest, DocumentSource } from './requests.ts'
@@ -34,7 +35,9 @@ function checkPlan(targets: ChainTargets, request: ChainRequest<'shots_compile'>
     || graph.items.some(({ identity }) => identity.documentId !== storyboard.documentId || !shotIds.includes(identity.shotId))) {
     throw new ChainError('HUA_CHAIN_PLAN_BLOCKED')
   }
-  if (!isDeepStrictEqual(context.video, targets.generation.spec(video.model).capabilities)
+  const spec = targets.generation.spec(video.model)
+  if (!isDeepStrictEqual(context.video, spec.capabilities)
+    || (context.timing && !isDeepStrictEqual(context.timing, videoTiming(spec)))
     || !isDeepStrictEqual(context.firstFrame, firstFrame && targets.generation.spec(firstFrame.model).capabilities)
     || !isDeepStrictEqual(context.media, uploads.map(mediaId => ({ mediaId })))) stale()
   for (const item of graph.items) {

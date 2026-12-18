@@ -3171,6 +3171,9 @@ importers:
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
+      '@hua/compiler':
+        specifier: workspace:~
+        version: link:../compiler
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -3220,9 +3223,6 @@ importers:
       '@deepseek-ai/dsh-typert-registry':
         specifier: workspace:^
         version: link:../../../../packages/typert/registry
-      '@hua/compiler':
-        specifier: workspace:~
-        version: link:../compiler
 
   hua/packages/content/compiler:
     dependencies:

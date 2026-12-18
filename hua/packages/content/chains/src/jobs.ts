@@ -234,7 +234,9 @@ export class ChainJobs {
       progress(0, entry.usage, 1)
       if (!this.#active.has(id)) return
       result = await module.execute(entry.request, {
-        runId: id, signal, protocols: module.protocols, progress, ...(model && { model }), ...(binding.owner && { owner: binding.owner }),
+        runId: id, signal, protocols: module.protocols, progress,
+        ...(binding.compilerVersion && { compilerVersion: binding.compilerVersion }),
+        ...(model && { model }), ...(binding.owner && { owner: binding.owner }),
       })
       if (!this.#active.has(id)) return
       if (result.status === 'succeeded') model?.complete()
