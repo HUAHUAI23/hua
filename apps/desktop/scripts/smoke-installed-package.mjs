@@ -51,14 +51,50 @@ function installedApplication() {
 
 async function verifyHuaBundle(archivePath) {
   const archive = await readAsar(archivePath)
+  const packagePath = name => join('dsh', 'node_modules', ...name.split('/'), 'package.json')
+  const runtimeManifest = await archive.readJson(join('dsh', 'package.json'))
+  const runtimeDependencies = runtimeManifest.dependencies
+  if (!runtimeDependencies || typeof runtimeDependencies !== 'object' || Array.isArray(runtimeDependencies)) {
+    throw new Error('desktop acceptance: final dsh runtime has no dependency manifest')
+  }
+  const runtimePackageNames = new Set(Object.keys(runtimeDependencies))
   let manifest
-  try { manifest = await archive.readJson(join('node_modules', '@hua', 'hua-base', 'package.json')) }
-  catch (error) { throw new Error(`desktop acceptance: final application archive omits @hua/hua-base: ${String(error)}`) }
+  try { manifest = await archive.readJson(packagePath('@hua/hua-base')) }
+  catch (error) { throw new Error(`desktop acceptance: final application archive dsh runtime omits @hua/hua-base: ${String(error)}`) }
   if (manifest.name !== '@hua/hua-base') throw new Error('desktop acceptance: final application archive has an invalid @hua/hua-base manifest')
   const patch = manifest.dsh?.bundle?.patch
   if (typeof patch !== 'string' || patch === '') throw new Error('desktop acceptance: final @hua/hua-base manifest has no profile patch')
-  try { await archive.readFile(join('node_modules', '@hua', 'hua-base', patch)) }
+  try { await archive.readFile(join('dsh', 'node_modules', '@hua', 'hua-base', patch)) }
   catch (error) { throw new Error(`desktop acceptance: final application archive omits the Hua profile patch: ${String(error)}`) }
+
+  const visited = new Set()
+  const visit = async name => {
+    if (!name.startsWith('@hua/') || visited.has(name)) return
+    if (!runtimePackageNames.has(name)) {
+      throw new Error(`desktop acceptance: final dsh runtime manifest omits required package ${name}`)
+    }
+    visited.add(name)
+    let current
+    try { current = await archive.readJson(packagePath(name)) }
+    catch (error) { throw new Error(`desktop acceptance: final dsh runtime omits required Hua package ${name}: ${String(error)}`) }
+    if (current.name !== name) throw new Error(`desktop acceptance: final dsh runtime has an invalid ${name} manifest`)
+    for (const section of ['dependencies', 'peerDependencies']) {
+      const dependencies = current[section] ?? {}
+      if (typeof dependencies !== 'object' || Array.isArray(dependencies)) {
+        throw new Error(`desktop acceptance: ${name} has invalid ${section}`)
+      }
+      for (const dependency of Object.keys(dependencies)) await visit(dependency)
+    }
+    const optional = current.optionalDependencies ?? {}
+    if (typeof optional !== 'object' || Array.isArray(optional)) {
+      throw new Error(`desktop acceptance: ${name} has invalid optionalDependencies`)
+    }
+    for (const dependency of Object.keys(optional)) {
+      if (dependency.startsWith('@hua/') && runtimePackageNames.has(dependency)) await visit(dependency)
+    }
+  }
+  await visit('@hua/hua-base')
+  console.log(`desktop acceptance: final application archive contains ${String(visited.size)} Hua runtime package manifests`)
 }
 
 function seedPreviousProfile(home) {
@@ -78,14 +114,16 @@ try {
   const freshHome = join(temporary, 'fresh-home')
   mkdirSync(freshHome)
   await smokeRenderer(application.executable, {
-    home: freshHome, screenshotPath: join(screenshotRoot, 'canvas-home.png'),
+    home: freshHome, screenshotPath: join(screenshotRoot, 'canvas-home.png'), diagnosticDirectory: screenshotRoot,
   })
   console.log(`desktop acceptance: ${values.target} final installer opened the Hua canvas home with a fresh HOME`)
 
   const previousHome = join(temporary, 'previous-profile-home')
   mkdirSync(previousHome)
   seedPreviousProfile(previousHome)
-  await smokeRenderer(application.executable, { home: previousHome })
+  await smokeRenderer(application.executable, {
+    home: previousHome, screenshotPath: join(screenshotRoot, 'canvas-home-existing-m1-profile.png'), diagnosticDirectory: screenshotRoot,
+  })
   console.log(`desktop acceptance: ${values.target} opened the Hua canvas home with the existing M1 profile HOME`)
 
   const missingBundleHome = join(temporary, 'missing-bundle-home')
@@ -105,12 +143,16 @@ syncBuiltinESMExports()
   try {
     await smokeRenderer(application.executable, {
       home: missingBundleHome, screenshotPath: missingBundleScreenshot, hideHuaBundlePreload,
+      diagnosticDirectory: screenshotRoot,
     })
     throw new Error('desktop acceptance: missing @hua/hua-base unexpectedly passed the canvas check')
   } catch (error) {
     if (error?.code !== 'HUA_PROFILE_STARTUP_PAGE') throw error
     console.log(`desktop acceptance: missing @hua/hua-base was rejected with the startup failure page; screenshot ${missingBundleScreenshot}`)
   }
+} catch (error) {
+  writeFileSync(join(screenshotRoot, 'acceptance-error.txt'), `${String(error)}\n`)
+  throw error
 } finally {
   if (mounted) {
     try { run('hdiutil', ['detach', mount, '-quiet']) }

@@ -1,8 +1,10 @@
 /** Packaged window boot audit, including reports emitted before firstWindow resolves. */
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { afterEach, expect, it, vi } from 'vitest'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { smokeRenderer } from '../scripts/smoke-renderer.mjs'
 
 const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright') as {
@@ -63,13 +65,17 @@ it('keeps caller-owned HOME and writes a screenshot after Hua reaches its canvas
 
 it('rejects the canvas check and captures the dedicated startup failure page', async () => {
   const { launch, page, close } = windowFixture([], undefined, true)
+  const root = mkdtempSync(join(tmpdir(), 'hua-smoke-renderer-failure-'))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   await expect(smokeRenderer('Hua', {
-    screenshotPath: '/tmp/hua-startup-failure.png', hideHuaBundlePreload: '/tmp/hide-hua-bundle.cjs',
+    screenshotPath: join(root, 'startup-failure.png'), diagnosticDirectory: root, hideHuaBundlePreload: join(root, 'hide-hua-bundle.cjs'),
   }))
     .rejects.toMatchObject({ code: 'HUA_PROFILE_STARTUP_PAGE' })
   const [options] = launch.mock.calls[0]!
   expect(options.env.NODE_OPTIONS).toContain('--require=')
-  expect(page.screenshot).toHaveBeenCalledWith({ path: '/tmp/hua-startup-failure.png' })
+  expect(page.screenshot).toHaveBeenCalledWith({ path: join(root, 'startup-failure.png') })
+  expect(readFileSync(join(root, 'host-process.log'), 'utf8')).toContain('no Host process output')
+  expect(readFileSync(join(root, 'renderer-console.log'), 'utf8')).toContain('no renderer console output')
   expect(close).toHaveBeenCalledOnce()
 })
 

@@ -2,5 +2,6 @@
 export function smokeRenderer(executablePath: string, options?: {
   home?: string
   screenshotPath?: string
+  diagnosticDirectory?: string
   hideHuaBundlePreload?: string
 }): Promise<void>

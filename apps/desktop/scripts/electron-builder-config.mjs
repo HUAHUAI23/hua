@@ -167,7 +167,6 @@ export function createElectronBuilderConfig(
       // electron-builder excludes a source directory's root node_modules.
       { from: join(buildPaths.dsh, 'node_modules'), to: 'dsh/node_modules', filter: ['**/*'] },
       // The Hua profile bundle is an application-owned install anchor, not a Desktop workspace dependency.
-      { from: fileURLToPath(new URL('../../../hua/bundle/hua-base', import.meta.url)), to: 'node_modules/@hua/hua-base', filter: ['package.json', 'cordis.patch.yml'] },
     ],
     asarUnpack: unpack,
     extraResources: [
