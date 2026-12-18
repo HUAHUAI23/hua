@@ -1,7 +1,7 @@
 /** Host 通过同一份授权策略访问 SQLite 中的方法与作品。 */
 import type { Context, Logger } from '@deepseek-ai/cordis'
 import type { DocumentReceipt } from '@hua/chains'
-import { saveAdoption } from './adoption.ts'
+import { adoptedCheckpoint, saveAdoption } from './adoption.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { Documents, DocumentScope } from '@hua/documents'
@@ -253,12 +253,15 @@ export function createPlaybookCatalogCore(
       return view
     },
     commitAdoption({ scriptId, expectedRevision }, runId, receipt) {
-      const { work, cp } = storage(() => database.transaction(db => {
+      const { work, cp, replayed } = storage(() => database.transaction(db => {
         const work = script(db, scriptId)
+        const previous = adoptedCheckpoint(db, work, runId, receipt)
+        if (previous) return { work, cp: previous, replayed: true }
         work.check(expectedRevision)
         const cp = saveAdoption(db, work, runId, receipt)
-        return { work, cp }
+        return { work, cp, replayed: false }
       }))
+      if (replayed) return
       const { revision, method: { scope, id: methodId } } = work
       const { position, seq, documentId, version } = cp
       notify({ scope, methodId, scriptId, revision, position })
