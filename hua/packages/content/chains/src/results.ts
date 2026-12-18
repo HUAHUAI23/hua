@@ -51,7 +51,7 @@ export interface WatchObservation extends WatchSegment {
 /** 文档候选携带实际读取的依据。图中的逐镜报告可含阻塞项。 */
 export type ChainCandidate =
   | { readonly chain: 'screenplay'; readonly content: string; readonly basisRefs: readonly BasisRef[] }
-  | { readonly chain: 'style'; readonly profile: StyleProfileInput }
+  | { readonly chain: 'style'; readonly profile: StyleProfileInput; readonly unchanged?: true }
   | { readonly chain: 'assets_extract'; readonly items: readonly AssetCandidate[] }
   | { readonly chain: 'storyboard'; readonly content: string; readonly basisRefs: readonly BasisRef[]; readonly shots: readonly StoryboardShot[] }
   | { readonly chain: 'shots_compile'; readonly graph: PlanGraph }
