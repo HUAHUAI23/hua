@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { dump } from 'js-yaml'
 import { readPrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
+import { createSafeStorageChannel } from '../src/safe-storage-channel.ts'
 import { DesktopHostProcess } from '../src/host-process.ts'
 import { createPluginProfile } from '../src/project-manager.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
@@ -52,6 +53,26 @@ export async function smokeDesktopRuntime(
     npm_config_store_dir: join(home, 'store'), npm_config_enable_global_virtual_store: 'false',
   }
   const host = new DesktopHostProcess(node, root, profile, {
+    // A fresh Hua profile asks Main for a refresh token before the renderer starts.
+    channels: [{
+      attach(child, control) {
+        return (message) => {
+          if (typeof message !== 'object' || message === null
+            || !('type' in message) || message.type !== 'hua-account-platform'
+            || !('op' in message) || message.op !== 'read'
+            || !('requestId' in message) || typeof message.requestId !== 'number') return false
+          child.send({ type: message.type, requestId: message.requestId, ok: true, value: null }, (error) => {
+            if (error !== null) control.fail(error)
+          })
+          return true
+        }
+      },
+    }, createSafeStorageChannel({
+      isEncryptionAvailable: () => false,
+      getSelectedStorageBackend: () => 'unknown',
+      encryptString: () => { throw new Error('Smoke profile has no keychain') },
+      decryptString: () => { throw new Error('Smoke profile has no keychain') },
+    }, process.platform)],
     environment: hostEnvironment, primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
     packageManager: { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },
   })
