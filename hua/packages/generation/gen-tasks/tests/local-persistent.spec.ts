@@ -1,6 +1,6 @@
 /** SQLite local task service uses the same black-box contract as the fake. */
 import { Context } from '@deepseek-ai/cordis'
-import { openTestDatabase } from '@hua/db'
+import { openTestDatabase, type SqliteSession } from '@hua/db'
 import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS } from '@hua/gen-tasks'
 import { newProjectId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -48,6 +48,36 @@ describe('ctx.localTasks SQLite service', () => {
     const pending = await service.cancel(projectId, taskId)
     expect(await service.cancel(projectId, taskId)).toEqual(pending)
     expect(versions).toEqual([1, 2, 3])
+  })
+
+  it('异步入队和终态回调回滚任务与业务写入，不发布未提交的事件', async () => {
+    const { ctx, service } = setup()
+    const input = request()
+    const { projectId } = input
+    const events: string[] = []
+    ctx.on('hua/task/local-updated', event => { events.push(event.status) })
+    ctx.on('hua/task/local-settled', event => { events.push(event.status) })
+    ctx.huaDb.transaction(db => { db.exec('CREATE TABLE writes(id INTEGER PRIMARY KEY)') })
+    const write = (db: SqliteSession): unknown => {
+      db.run('INSERT INTO writes DEFAULT VALUES')
+      return Promise.reject(new Error('late failure'))
+    }
+    const error = { code: 'HUA_DB_ASYNC_CALLBACK' }
+    expect(() => service.enqueue(input, write)).toThrow(expect.objectContaining(error))
+    expect(service.findByKey(input)).toBeUndefined()
+    expect(events).toEqual([])
+    ctx.effect(() => service.registerExecutor('compose', {
+      run: async () => ({ status: 'cancelled' }),
+      onSettled: write,
+    }))
+    const queued = service.enqueue(input, () => {})
+    const { taskId } = queued
+    await expect(service.cancel(projectId, taskId)).rejects.toMatchObject(error)
+    expect(service.get(projectId, taskId)).toEqual(queued)
+    await expect(service.run(projectId, taskId)).rejects.toMatchObject(error)
+    expect(service.get(projectId, taskId)).toMatchObject({ status: 'running', statusVersion: 2 })
+    expect(ctx.huaDb.read(db => db.all('SELECT * FROM writes'))).toEqual([])
+    expect(events).toEqual(['queued', 'running'])
   })
 
   it('跨服务同键并发由 SQLite 唯一约束收敛，认领只允许一个代次', async () => {

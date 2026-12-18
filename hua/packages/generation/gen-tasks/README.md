@@ -27,7 +27,7 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 
 ## 本地任务接口
 
-`ctx.localTasks` 是成片合成使用的独立 Host 服务定义。TSK 分配与 CMP 共用品牌的 UUIDv7，按项目和提交键去重。CMP 先用发起者和规范化清单摘要调用 `findByKey`，未命中才预检。随后 `enqueue` 再检查一次，新任务和回调里的清单、输入引用同事务提交。回调须同步执行。UI 使用 `{ author: 'person' }`，只有 Agent 可以用原 Session 调用 `attachJob`。
+`ctx.localTasks` 是成片合成使用的独立 Host 服务定义。TSK 分配与 CMP 共用品牌的 UUIDv7，按项目和提交键去重。CMP 先用发起者和规范化清单摘要调用 `findByKey`，未命中才预检。随后 `enqueue` 再检查一次，新任务和回调里的清单、输入引用同事务提交。入队和终态回调须同步执行。持久化服务遇到返回 Promise 或其他 thenable 的回调时抛出 `HUA_DB_ASYNC_CALLBACK`，回滚任务与业务写入，不发布事件。UI 使用 `{ author: 'person' }`，只有 Agent 可以用原 Session 调用 `attachJob`。
 
 `registerExecutor('compose', executor)` 返回注销函数。每次认领带独立代次、AbortSignal 和进度回调。已请求取消时，执行器释放资源后的结果按取消处理。TSK 先核对代次再调用终态事务回调 `onSettled`。旧代次进度和结果均报 `HUA_TASK_STATE_CONFLICT`。
 

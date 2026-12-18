@@ -6,7 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { TaskInitiator } from '@hua/contracts'
 import { MediaObjectIdSchema, ProjectIdSchema, TaskInitiatorSchema } from '@hua/contracts'
-import type { HuaDb, SqliteSession } from '@hua/db'
+import { HuaDbError, type HuaDb, type SqliteSession } from '@hua/db'
 import { isUuidV7, uuidv7, type ProjectId } from '@hua/ids'
 import {
   LocalTaskError,
@@ -143,6 +143,16 @@ function taskFromRow(row: Record<string, unknown>): LocalTask {
   throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
 }
 
+// 业务回调声明为 void，但调用方仍可传入返回 Promise 的函数。
+function runSync(callback: () => unknown): void {
+  const result = callback()
+  if (result !== null && (typeof result === 'object' || typeof result === 'function')
+    && 'then' in result && typeof result.then === 'function') {
+    void Promise.resolve(result).catch((callbackError: unknown) => { void callbackError })
+    throw new HuaDbError('Local task transaction callbacks must be synchronous', 'HUA_DB_ASYNC_CALLBACK')
+  }
+}
+
 function lookup(db: SqliteSession, projectId: ProjectId, taskId: LocalTaskId): LocalTask {
   const row = db.get('SELECT * FROM local_tasks WHERE task_id=? AND project_id=?', [taskId, projectId])
   if (!row) throw new LocalTaskError('HUA_TASK_NOT_FOUND')
@@ -256,7 +266,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
       const outcome = task.cancelRequested ? { status: 'cancelled' as const } : outcomeFields(result)
       const progressValue = outcome.status === 'succeeded' ? { stage: 'import' as const, completed: 1, total: 1 } : task.progress
       const candidate = { ...task, ...outcome, progress: progressValue, statusVersion: task.statusVersion + 1 }
-      executor.onSettled?.(db, structuredClone(candidate))
+      runSync(() => executor.onSettled?.(db, structuredClone(candidate)))
       const values = [json(progressValue), candidate.statusVersion, now(), candidate.status === 'succeeded' ? candidate.outputMediaId : null,
         candidate.status === 'failed' ? json(candidate.error) : null, taskId, projectId, generation, task.statusVersion]
       const update = db.run(`UPDATE local_tasks SET status=?, progress_json=?, status_version=?, updated_at=?, output_media_id=?, error_json=?
@@ -314,7 +324,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
       if (task.status === 'queued') {
         const executor = executorFor(task)
         const candidate = { ...task, status: 'cancelled' as const, cancelRequested: true, statusVersion: task.statusVersion + 1 }
-        executor.onSettled?.(db, structuredClone(candidate))
+        runSync(() => executor.onSettled?.(db, structuredClone(candidate)))
         const update = db.run(`UPDATE local_tasks SET status='cancelled', cancel_requested=1, status_version=?, updated_at=?
           WHERE task_id=? AND project_id=? AND status='queued' AND status_version=?`, [candidate.statusVersion, now(), taskId, projectId, task.statusVersion])
         if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
@@ -400,7 +410,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
         const result = db.run(`INSERT INTO local_tasks(task_id,kind,project_id,initiator_json,idempotency_key,input_digest,status,status_version,generation,cancel_requested,progress_json,created_at,updated_at)
           VALUES(?,?,?,?,?,?,'queued',1,0,0,?,?,?)`, [taskId, input.kind, input.projectId, json(initiator), input.idempotencyKey, input.inputDigest, json(initialProgress), createdAt, createdAt])
         if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_KEY_CONFLICT')
-        write(db, taskId)
+        runSync(() => write(db, taskId))
         return { task: lookup(db, input.projectId, taskId), created: true }
       })
       if (created) emitUpdated(task)
