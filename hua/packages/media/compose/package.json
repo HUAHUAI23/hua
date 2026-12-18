@@ -17,6 +17,7 @@
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:^",
     "@hua/contracts": "workspace:~",
+    "@hua/ffmpeg": "workspace:~",
     "@hua/ids": "workspace:~",
     "zod": "4.6.6"
   },
