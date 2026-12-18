@@ -54,6 +54,38 @@ describe('approval-definition parsers', () => {
     })
 
     expect(parseHuaApprovalEventData({
+      callId: 'call-1b',
+      stage: 'request',
+      action: 'generate_video',
+      target: 'Shot 2 · Rain',
+      model: 'Seedance 1.0',
+      estimate: { amount: 3, currency: 'CNY' },
+      sessionSpent: { amount: 1.5, currency: 'CNY' },
+      quotaSource: 'byok',
+      budgetDecision: 'require_approval',
+    })).toEqual({
+      callId: 'call-1b',
+      stage: 'request',
+      action: 'generate_video',
+      target: 'Shot 2 · Rain',
+      model: 'Seedance 1.0',
+      estimate: { amount: 3, currency: 'CNY' },
+      sessionSpent: { amount: 1.5, currency: 'CNY' },
+      quotaSource: 'byok',
+      budgetDecision: 'require_approval',
+    })
+
+    expect(parseHuaApprovalEventData({
+      callId: 'call-1c',
+      stage: 'request',
+      action: 'generate_video',
+      estimate: { amount: 3, currency: 'CNY' },
+      sessionSpent: { amount: -0.5, currency: 'CNY' },
+      quotaSource: 'byok',
+      budgetDecision: 'require_approval',
+    })).toBeNull()
+
+    expect(parseHuaApprovalEventData({
       callId: 'call-2',
       stage: 'result',
       action: 'generate_image',
@@ -73,6 +105,17 @@ describe('approval-definition parsers', () => {
   })
 
   it('parses @hua/policy spend approval reasons and ignores unrelated reasons', () => {
+    expect(parseSpendApprovalReason(
+      'generate_image，目标 节点-分镜1，模型 GPT Image 1，估算 0.25 USD，本会话已用 0.4 USD，额度来源：byok。',
+    )).toEqual({
+      action: 'generate_image',
+      target: '节点-分镜1',
+      model: 'GPT Image 1',
+      estimate: { amount: 0.25, currency: 'USD' },
+      sessionSpent: { amount: 0.4, currency: 'USD' },
+      quotaSource: 'byok',
+    })
+
     expect(parseSpendApprovalReason(
       'generate_image，目标 节点-分镜1，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
     )).toEqual({
@@ -186,6 +229,7 @@ describe('SpendApprovalCard', () => {
         target="Shot 1 · Sunrise"
         model="GPT Image 1"
         estimate={{ amount: 0.25, currency: 'USD' }}
+        sessionSpent={{ amount: 0.4, currency: 'USD' }}
         quotaSource="byok"
         canAnswer={() => true}
         onAllowOnce={vi.fn(async () => {})}
@@ -200,6 +244,8 @@ describe('SpendApprovalCard', () => {
     expect(view.getByText('Shot 1 · Sunrise')).toBeTruthy()
     expect(view.getByText('GPT Image 1')).toBeTruthy()
     expect(view.getByText(dict.approvalEstimateByok.replace('{amount}', 'USD 0.25'))).toBeTruthy()
+    expect(view.getByText(dict.approvalFieldSessionSpent)).toBeTruthy()
+    expect(view.getByText('USD 0.40')).toBeTruthy()
     expect(view.getByText(dict.sourceByok)).toBeTruthy()
     expect(view.getByRole('button', { name: dict.approvalReject }).hasAttribute('disabled')).toBe(false)
     expect(view.getByRole('button', { name: dict.approvalAllowOnce }).hasAttribute('disabled')).toBe(false)
@@ -374,6 +420,7 @@ describe('SpendApprovalHistoryView', () => {
       target: 'Shot 2 · Corridor',
       model: 'GPT Image 1',
       estimate: { amount: 0.25, currency: 'USD' },
+      sessionSpent: { amount: 0.5, currency: 'USD' },
       quotaSource: status === 'timed-out' ? 'cloud' : 'byok',
       budgetDecision: status === 'budget-exceeded' ? 'deny_budget' : status === 'auto-allowed' ? 'allow' : 'require_approval',
       status,
@@ -381,6 +428,8 @@ describe('SpendApprovalHistoryView', () => {
     const view = render(<SpendApprovalHistoryView data={data} t={t} />)
     expect(view.getByText(statusLabel)).toBeTruthy()
     expect(view.getByText(note)).toBeTruthy()
+    expect(view.getByText(en.approvalFieldSessionSpent)).toBeTruthy()
+    expect(view.getByText('USD 0.50')).toBeTruthy()
     expect(view.queryAllByRole('button')).toHaveLength(0)
   })
 })

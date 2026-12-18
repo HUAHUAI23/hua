@@ -15,6 +15,19 @@ function usage(...costs: number[]): UsageSummary {
   }
 }
 
+function multiCurrencyUsage(...entries: readonly (readonly [currency: string | undefined, costRef: number])[]): UsageSummary {
+  return {
+    groups: entries.map(([currency, costRef], index) => ({
+      ...currency !== undefined ? { currency } : {},
+      metric: String(index),
+      calls: 1,
+      quantity: 1,
+      costRef,
+      byModel: [],
+    })),
+  }
+}
+
 const denied = { kind: 'deny_budget', code: 'HUA_POLICY_BUDGET_EXCEEDED' }
 
 describe('spend policy', () => {
@@ -41,12 +54,12 @@ describe('spend policy', () => {
   })
 
   it('uses the matching session budget and stops when the currency has no limit', () => {
-    const config = Config({ sessionBudget: { USD: 1, CNY: 10 } })
+    const config = Config({ autonomy: 'full_auto', sessionBudget: { USD: 1, CNY: 10 } })
     expect(decideSpend(config, quote(2, 'USD'), usage(), true)).toEqual(denied)
     expect(decideSpend(config, quote(2, 'CNY'), usage(), true)).toEqual({ kind: 'allow' })
     expect(() => decideSpend(config, quote(2, 'EUR'), usage(), true))
       .toThrow(expect.objectContaining({ code: 'HUA_POLICY_USAGE_UNAVAILABLE' }))
-    const partial = Config({ sessionBudget: { USD: 1 } })
+    const partial = Config({ autonomy: 'full_auto', sessionBudget: { USD: 1 } })
     expect(() => decideSpend(partial, quote(2, 'CNY'), usage(), true))
       .toThrow(expect.objectContaining({ code: 'HUA_POLICY_USAGE_UNAVAILABLE' }))
   })
@@ -78,8 +91,18 @@ describe('spend policy', () => {
     },
   )
 
-  it('does not add charges in different currencies', () => {
-    expect(() => decideSpend(Config({}), quote(0.5, 'CNY'), usage(1), true))
+  it('tracks each currency budget independently without mixing different currencies', () => {
+    const config = Config({ sessionBudget: { USD: 1, CNY: 10 } })
+    const mixed = multiCurrencyUsage(['USD', 0.6], ['CNY', 9.5], [undefined, 0])
+    expect(decideSpend(config, quote(0.5, 'CNY'), usage(1), false)).toEqual({ kind: 'require_approval' })
+    expect(decideSpend(config, quote(0.5, 'CNY'), usage(1), true)).toEqual({ kind: 'allow' })
+    expect(decideSpend(config, quote(0.6, 'CNY'), mixed, true)).toEqual(denied)
+    expect(decideSpend(config, quote(0.4, 'USD'), mixed, false)).toEqual({ kind: 'require_approval' })
+    expect(decideSpend(config, quote(0.4, 'USD'), mixed, true)).toEqual({ kind: 'allow' })
+    expect(decideSpend(config, quote(0.5, 'USD'), mixed, true)).toEqual(denied)
+    expect(() => decideSpend(config, quote(0.5, 'CNY'), multiCurrencyUsage([undefined, 0.2]), true))
+      .toThrow(expect.objectContaining({ code: 'HUA_POLICY_USAGE_UNAVAILABLE' }))
+    expect(() => decideSpend(config, quote(0.5, 'CNY'), multiCurrencyUsage([' ', 0.2]), true))
       .toThrow(expect.objectContaining({ code: 'HUA_POLICY_USAGE_UNAVAILABLE' }))
   })
 
