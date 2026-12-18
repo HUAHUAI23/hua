@@ -20,3 +20,7 @@ export * from './repair.ts'
 export { applyStoredCandidate, recoverStoredApplications, type ChainApplicationHost } from './apply.ts'
 export type { ChainModelBinding, ChainCallUsage, ChainModelStream } from './stream.ts'
 export * from './controller.ts'
+export { screenplayProtocols } from './writing/screenplay/prompt.ts'
+export {
+  MAX_SCREENPLAY_CHARS, screenplayBasisRefs, parseScreenplayOutput, executeScreenplayChain, screenplayChain,
+} from './writing/screenplay/chain.ts'

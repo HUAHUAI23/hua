@@ -78,3 +78,9 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 - `findByKey` 在当前域恢复运行，查无时返回 `null`。估价、运行和恢复均拒绝空串或全空白的幂等键，其他键按原文匹配。
 - `get`、`outcome`、`cancel` 和 `apply` 按运行 ID 复核作用域。运行中 `outcome` 返回 `null`。确认时仅传 `selection`，发起人为当前用户。
 - `watch(sessionId, runId)` 首次连接和重连返回 `{ run, outcome }`，后续按运行序号过滤通知，合并连续刷新。进度跳号或候选已应用时直接读取最新状态。断开订阅不取消运行。
+
+## screenplay 链
+
+`screenplayChain`（位于 `src/writing/screenplay/`，内置协议见 `screenplayProtocols`）从创作意图与可选原文、上一稿、承接稿生成纯 Markdown 剧本候选，可经 `ChainRegistry` 与 `@hua/prompt-packs` 的 `writing.screenplay` 模块完成三层提示词组装。
+
+输出经 `parseScreenplayOutput` 确定性校验并接入 `runChainOutput` 有限修复循环：仅剥离首尾不可见字符与单个外层 Markdown 代码围栏，拒绝空文本、未闭合或非协议围栏、JSON/XML 结构化包装、超过 `MAX_SCREENPLAY_CHARS`（50 万字符）的超长正文以及正文中的 `@ref` 标记。命中 `@ref` 时，持久化诊断仅保留受控文案，具体标记仅写入单轮修复提示。候选按与冻结输入和应用复核一致的顺序（原文、上一稿、承接稿）携带不含区间的 `basisRefs`，确认应用后经 DOC 新建或追加 `script` 版本；上游或目标文档版本变化时拒绝写入并保留原候选。
