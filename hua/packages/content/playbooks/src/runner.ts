@@ -1,15 +1,17 @@
 /** 持久化的单步写作报价冻结与幂等启动服务：先在 SQLite 占位再派发 screenplay 链。 */
 import { isDeepStrictEqual } from 'node:util'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { ChainError, type ChainRun, type Chains, type PlaybookChains } from '@hua/chains'
+import { ChainError, type ChainOutcome, type ChainRun, type Chains, type DocumentReceipt, type PlaybookChains } from '@hua/chains'
+import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalog.ts'
 import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
+import { sameBasis } from './history.ts'
 import { locate } from './positions.ts'
 import { mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
-  findActiveRun, findRunByRequest, insertQueuedRun, toRunView, updateRunState,
+  findActiveRun, findRunById, findRunByRequest, insertQueuedRun, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type { Quote, QuoteId, RunId, RunState, Step } from './types.ts'
@@ -19,23 +21,31 @@ const MAX_CACHED_META = 1024
 
 /** Host 为单步写作运行服务注入数据库、DOC、CHN、审批与运行通知。 */
 export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
-  readonly chains: Pick<Chains, 'estimate'>
-  readonly playbookChains: Pick<PlaybookChains, 'run'>
+  /** CHN 报价与只读运行核对入口。 */
+  readonly chains: Pick<Chains, 'estimate' | 'get' | 'outcome' | 'findByKey'>
+  /** 绑定 PLY 运行的派发与唯一应用入口。 */
+  readonly playbookChains: Pick<PlaybookChains, 'run' | 'apply'>
+  /** Host 对当前冻结报价的审批结果。 */
   readonly approved: (quote: Quote) => boolean
+  /** Host 从当前调用者解析的发起人。 */
+  readonly origin: () => TaskInitiator
+  /** CHN job 的 Host 所有者。 */
   readonly owner?: Parameters<PlaybookChains['run']>[2]
+  /** 已提交运行状态变更后的观察器。 */
   readonly onRun?: (event: PlaybookRunEvent) => void
 }
 
 /** 持久化的目录、检查点与单步估价/启动服务接口。 */
 export type PlaybookRunner = Pick<
   Playbooks,
-  'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend' | 'estimate' | 'run'
+  'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'
+  | 'estimate' | 'run' | 'reconcile' | 'decide'
 >
 
 /**
  * 构建带 SQLite 持久化单步运行能力的工作台服务。
  * @param options - 绑定数据库、文档服务、单链估价/派发入口、权限和审批检查。
- * @returns 具备报价冻结、幂等占位和活动运行读取能力的 Host 服务。
+ * @returns 具备报价冻结、幂等运行、候选核对与采纳决策的 Host 服务。
  */
 export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRunner {
   const { database } = options
@@ -109,8 +119,172 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return storage(() => database.transaction(db => updateRunState(db, id, patch)))
   }
 
+  function storedRun(id: RunId): StoredScriptRun {
+    const run = storage(() => database.read(db => findRunById(db, id)))
+    if (!run) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    return run
+  }
+
+  function updateRun(
+    run: StoredScriptRun,
+    state: RunState,
+    fields: { readonly chainRunId?: StoredScriptRun['chainRunId']; readonly errorCode?: PlaybookErrorCode | null } = {},
+  ): StoredScriptRun {
+    if (run.state === state
+      && (fields.chainRunId === undefined || fields.chainRunId === run.chainRunId)
+      && (fields.errorCode === undefined || fields.errorCode === run.errorCode)) return run
+    const updated = markState(run.id, {
+      fromStates: [run.state], state, ...fields, now: Date.now(),
+    })
+    emitRun(updated)
+    return updated
+  }
+
+  function uncertain(run: StoredScriptRun, chainRunId: StoredScriptRun['chainRunId'] = run.chainRunId): StoredScriptRun {
+    return updateRun(run, 'unknown', { chainRunId, errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
+  }
+
+  function commitReceipt(run: StoredScriptRun, receipt: DocumentReceipt): void {
+    const applying = run.state === 'applying' ? run : updateRun(run, 'applying', { errorCode: null })
+    try {
+      catalog.commitAdoption({ scriptId: run.scriptId, expectedRevision: run.expectedRevision }, run.id, receipt)
+    } catch (cause) {
+      throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId: run.id }, { cause })
+    }
+    storedRun(applying.id)
+  }
+
+  function reconcile(runId: RunId) {
+    const run = storedRun(runId)
+    if (run.state === 'adopted' || run.state === 'rejected' || run.state === 'failed'
+      || run.state === 'cancelled' || run.state === 'interrupted') return toRunView(run, runMeta.get(run.id))
+    const { scope } = storage(() => database.read(db => scriptMeta(db, run.scriptId)))
+    let chain: ChainRun | undefined
+    try {
+      chain = run.chainRunId
+        ? options.chains.get(run.chainRunId)
+        : options.chains.findByKey(scope, runIdempotencyKey(run.id))
+    } catch (cause) {
+      const error = mapRunError(cause)
+      if (error.code === 'HUA_PLY_NOT_FOUND') throw error
+      return toRunView(uncertain(run), runMeta.get(run.id))
+    }
+    if (!chain) return toRunView(uncertain(run), runMeta.get(run.id))
+    if (chain.application !== 'playbook' || chain.chain !== 'screenplay'
+      || chain.scope.kind !== scope.kind || chain.scope.id !== scope.id) {
+      return toRunView(uncertain(run, chain.id), runMeta.get(run.id))
+    }
+    let outcome: ChainOutcome | undefined
+    try {
+      outcome = options.chains.outcome(chain.id)
+    } catch {
+      return toRunView(uncertain(run, chain.id), runMeta.get(run.id))
+    }
+    if (!outcome) {
+      if (chain.status === 'running' && run.state !== 'applying') {
+        const running = run.state === 'running' && run.chainRunId === chain.id
+          ? run : updateRun(run, 'running', { chainRunId: chain.id, errorCode: null })
+        rememberMeta(running.id, { ...runMeta.get(running.id), jobId: chain.jobId })
+        return toRunView(running, runMeta.get(running.id))
+      }
+      return toRunView(run, runMeta.get(run.id))
+    }
+    const meta = { ...runMeta.get(run.id), jobId: chain.jobId, usage: outcome.usage }
+    rememberMeta(run.id, meta)
+    switch (outcome.status) {
+      case 'cancelled':
+        return toRunView(updateRun(run, 'cancelled', { chainRunId: chain.id, errorCode: null }), meta)
+      case 'failed':
+      case 'interrupted':
+        return toRunView(updateRun(run, outcome.status, {
+          chainRunId: chain.id, errorCode: 'HUA_PLY_CHAIN_FAILED',
+        }), { ...meta, chainErrorCode: outcome.errorCode })
+      case 'unknown':
+        return toRunView(uncertain(run, chain.id), meta)
+      case 'succeeded':
+        break
+    }
+    const expectedBasis = run.materials.map(({ documentId, version }) => ({ documentId, version }))
+    if (outcome.candidate.chain !== 'screenplay' || !sameBasis(outcome.candidate.basisRefs, expectedBasis)) {
+      return toRunView(updateRun(run, 'failed', { chainRunId: chain.id, errorCode: 'HUA_PLY_CHAIN_FAILED' }), {
+        ...meta, chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID',
+      })
+    }
+    const receipts = outcome.receipts.filter((receipt): receipt is DocumentReceipt => receipt.kind === 'document')
+    if (outcome.receipts.length !== receipts.length || receipts.length > 1) {
+      return toRunView(uncertain(run, chain.id), meta)
+    }
+    if (receipts[0]) {
+      try {
+        commitReceipt({ ...run, chainRunId: chain.id }, receipts[0])
+      } catch (cause) {
+        const error = mapRunError(cause)
+        if (error.code === 'HUA_PLY_STORAGE_FAILED' || error.code === 'HUA_PLY_OUTCOME_UNKNOWN') {
+          throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId }, { cause })
+        }
+        throw error
+      }
+      return toRunView(storedRun(run.id), meta)
+    }
+    const awaiting = run.state === 'awaiting_checkpoint' && run.chainRunId === chain.id
+      ? run : updateRun(run, 'awaiting_checkpoint', { chainRunId: chain.id, errorCode: null })
+    return toRunView(awaiting, meta)
+  }
+
+  function decide(edit: Parameters<Playbooks['decide']>[0], runId: RunId, action: 'adopt' | 'reject') {
+    const run = storedRun(runId)
+    if (run.scriptId !== edit.scriptId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    if (run.state === 'adopted' || run.state === 'rejected') {
+      if (run.state !== (action === 'adopt' ? 'adopted' : 'rejected')) {
+        throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
+      }
+      return catalog.read(run.scriptId, run.position)
+    }
+    if (run.state !== 'awaiting_checkpoint' || !run.chainRunId) {
+      throw new PlaybookError('HUA_PLY_BUSY', { runId })
+    }
+    const work = storage(() => database.read(db => script(db, run.scriptId)))
+    if (work.revision !== edit.expectedRevision || run.expectedRevision !== edit.expectedRevision) {
+      throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: work.id, revision: work.revision })
+    }
+    if (work.active?.view.id !== runId || work.active.view.state !== 'awaiting_checkpoint') {
+      throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: work.active?.view.id ?? runId })
+    }
+    if (action === 'reject') {
+      updateRun(run, 'rejected')
+      return catalog.read(run.scriptId, run.position)
+    }
+    const slot = locate(work.slots, run.position)
+    work.checkQuote(slot, { materials: run.materials, target: run.target })
+    const origin = options.origin()
+    const applying = updateRun(run, 'applying', { errorCode: null })
+    let receipt: DocumentReceipt
+    try {
+      receipt = options.playbookChains.apply(run.id, run.chainRunId, origin)
+    } catch (cause) {
+      const error = mapRunError(cause)
+      if (error.code === 'HUA_PLY_STORAGE_FAILED' || error.code === 'HUA_PLY_OUTCOME_UNKNOWN') {
+        throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId }, { cause })
+      }
+      try {
+        updateRun(applying, 'awaiting_checkpoint', { errorCode: error.code })
+      } catch (storageCause) {
+        throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId }, { cause: storageCause })
+      }
+      throw error
+    }
+    try {
+      catalog.commitAdoption(edit, run.id, receipt)
+    } catch (cause) {
+      throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId }, { cause })
+    }
+    return catalog.read(run.scriptId, run.position)
+  }
+
   return {
     ...catalog,
+    reconcile,
+    decide,
     estimate(step) {
       const prepared = prepareStep(step)
       rememberQuote(prepared.quote)

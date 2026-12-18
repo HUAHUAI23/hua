@@ -257,7 +257,12 @@ export function createPlaybookCatalogCore(
         const work = script(db, scriptId)
         const previous = adoptedCheckpoint(db, work, runId, receipt)
         if (previous) return { work, cp: previous, replayed: true }
-        work.check(expectedRevision)
+        if (work.revision !== expectedRevision) {
+          throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: work.id, revision: work.revision })
+        }
+        if (work.active && (work.active.view.id !== runId || work.active.view.state !== 'applying')) {
+          throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: work.active.view.id })
+        }
         const cp = saveAdoption(db, work, runId, receipt)
         return { work, cp, replayed: false }
       }))
