@@ -1,6 +1,7 @@
 /** 可序列化的单链意图。资源仅用 Host 能复核的标识与版本引用。 */
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
-import type { PlanNode, ShotId } from '@hua/contracts'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { ModelKey, ShotId } from '@hua/contracts'
 import type { BasisRef, DocumentId, DocumentScope, ReadDocumentOptions } from '@hua/documents'
 import { uuidv7, type CanvasId, type MediaObjectId } from '@hua/ids'
 import type { PromptLocale } from '@hua/prompt-packs'
@@ -37,7 +38,10 @@ export interface WatchSegment {
   readonly toMs: number
 }
 
-type ShotModel = Pick<Extract<PlanNode, { nodeType: 'video_generation' }>, 'model' | 'params'>
+interface ShotModel {
+  readonly model: ModelKey
+  readonly params: Record<string, JsonValue>
+}
 
 interface ShotSelection {
   readonly storyboard: DocumentSource

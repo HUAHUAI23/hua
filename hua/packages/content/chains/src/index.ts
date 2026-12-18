@@ -16,3 +16,4 @@ export type { ApplicationReservation, ChainAppliedEvent, ChainApplicationId, Pen
 export * from './jobs.ts'
 export { applyStoredCandidate, recoverStoredApplications, type ChainApplicationHost } from './apply.ts'
 export type { ChainModelBinding, ChainCallUsage, ChainModelStream } from './stream.ts'
+export * from './controller.ts'

@@ -61,3 +61,11 @@ Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区�
 执行器对每项调用 `execution.model.streamChainText(unit)`，序号从零开始。返回正常结束的原文，执行器校验后才可提交候选。可修复时传入第二个参数作为诊断，调用会追加上一轮原文并重新核对输入上限。预览只携带运行 ID、工作项序号、尝试次数、可见增量和本次累计文本。模型 job 用实际累计用量提交进度与终态，执行器返回的估算不会覆盖账目。
 
 派发时先将本次尝试计入 `unknownCalls`，收到用量后更新为已知费用。取消保留最后提交的计数并丢弃迟到的预览。每项必须取得完整输出后，模型 job 才能提交成功候选。已结束的 job 不能再发起修复。
+
+## 界面 Remote
+
+Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅本机所有者可访问。每次调用的第一个参数是当前 `sessionId`，Host 用画布服务双向核对绑定并确定项目或独立画布。编译请求和计划应用另核对目标画布。服务提供方用传入的 UI 会话复核报价、审批并记录模型输入，继续负责域内资源授权。
+
+- `list` 返回目录。`estimate`、`run` 的 `input` 只含 `chain`、`locale`、`idempotencyKey` 和对应的 `intent`。不接收作用域、费用、审批、Agent 或发起人。
+- `findByKey` 在当前域恢复运行，查无时返回 `null`。`get`、`outcome`、`cancel` 和 `apply` 按运行 ID 复核作用域。运行中 `outcome` 返回 `null`。确认时仅传 `selection`，发起人为当前用户。
+- `watch(sessionId, runId)` 首次连接和重连返回 `{ run, outcome }`，后续按运行序号过滤通知，合并连续刷新。进度跳号或候选已应用时直接读取最新状态。断开订阅不取消运行。

@@ -85,6 +85,16 @@ const inputSchema = z.strictObject({
   initiator: TaskInitiatorSchema, playbookRunId: z.string().min(1).optional(), packDigest: z.string().min(1),
 })
 
+const remoteRequest = inputSchema.shape.request.omit({ scope: true })
+
+/** Remote 不接受作用域或审批等 Host 字段。 */
+export function validateRemoteRequest(value: unknown): void {
+  const parsed = remoteRequest.safeParse(value)
+  if (!parsed.success || !intents[parsed.data.chain].safeParse(parsed.data.intent).success) {
+    throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  }
+}
+
 /** 按业务键校验意图并恢复品牌类型。 */
 export function storedInput(json: unknown): ChainInput {
   const value = inputSchema.parse(JSON.parse(z.string().parse(json)))

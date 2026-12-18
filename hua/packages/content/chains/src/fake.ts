@@ -148,6 +148,7 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
     const id = newChainRunId()
     const run: ChainRun = {
       id, jobId: brandString<JobId>(`chain-${id}`), chain, scope,
+      ...(request.chain === 'shots_compile' && { targetCanvasId: request.intent.canvasId }),
       application: chain === 'review' || chain === 'watch' ? 'none' : playbookRunId === undefined ? 'direct' : 'playbook',
       status: 'running', seq: 2, stage: 'running', attempt: 1, progress: { completed: 0, total },
     }

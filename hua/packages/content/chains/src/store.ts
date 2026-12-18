@@ -44,6 +44,7 @@ function snapshot(row: SqliteRow): StoredChainRun {
     ...input, sessionId: session_id, seq, usage: usageSchema.parse(JSON.parse(usage_json)),
     run: {
       id, jobId: job_id, scope, chain, seq, stage, attempt, status: state, progress: { completed, total },
+      ...(input.request.chain === 'shots_compile' && { targetCanvasId: input.request.intent.canvasId }),
       application: chain === 'review' || chain === 'watch' ? 'none' : input.playbookRunId ? 'playbook' : 'direct',
     },
   }
@@ -78,7 +79,7 @@ export class ChainStore {
   constructor(private readonly database: HuaDb, private readonly onApplied?: (event: ChainAppliedEvent) => void) {}
 
   /** 同域同键重放返回首个快照，只有 created 为 true 时可以派发。 */
-  reserve(input: ChainInput, sessionId: SessionId, currency: string) {
+  reserve(input: ChainInput, sessionId: SessionId, currency: string): StoredChainRun & { created: boolean } {
     const { scope, chain, idempotencyKey } = input.request
     const hash = requestHash(input)
     return storage(() => this.database.transaction(db => {
@@ -125,7 +126,7 @@ export class ChainStore {
   }
 
   /** 已结算的运行忽略迟到进度。 */
-  progress(id: ChainRunId, completed: number, usage: CostEstimate, attempt = 1): StoredChainRun {
+  progress(id: ChainRunId, completed: number, usage: CostEstimate, attempt: number = 1): StoredChainRun {
     return storage(() => this.database.transaction(db => {
       db.run(`UPDATE chain_runs SET completed=?, usage_json=?, stage=?, attempt=?, seq=seq+1, updated_at=?
         WHERE id=? AND state='running' AND completed<=? AND attempt<=?`, [
@@ -141,7 +142,7 @@ export class ChainStore {
   }
 
   /** 只有赢得终态写入的调用方可以发送通知。取消和中断在写事务内取最后一次累计用量。 */
-  trySettle(id: ChainRunId, result: ChainCompletion | 'cancelled' | 'interrupted', compilerVersion?: string) {
+  trySettle(id: ChainRunId, result: ChainCompletion | 'cancelled' | 'interrupted', compilerVersion?: string): { changed: boolean; entry: StoredChainRun } {
     return storage(() => this.database.transaction(db => {
       const entry = lookup(db, id)
       if (entry.run.status !== 'running') return { changed: false, entry }

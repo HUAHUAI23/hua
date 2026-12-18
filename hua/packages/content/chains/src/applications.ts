@@ -39,11 +39,12 @@ const receiptSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('asset'), runId, itemId, assetId: uuid.transform(value => brandString<AssetId>(value)), refKey: z.string().min(1) }),
   z.strictObject({ kind: z.literal('plan'), runId, result: InsertPlanResultSchema }),
 ])
+export const selectionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('all') }),
+  z.strictObject({ kind: z.literal('asset'), itemId }),
+])
 const target = z.strictObject({
-  selection: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('all') }),
-    z.strictObject({ kind: z.literal('asset'), itemId }),
-  ]),
+  selection: selectionSchema,
   origin: TaskInitiatorSchema,
   evidence: receiptSchema.optional(),
 })

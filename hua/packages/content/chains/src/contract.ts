@@ -1,6 +1,7 @@
 /** Host 绑定访问域和授权后向工具、面板与工作台提供的单链服务。 */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { TaskInitiator } from '@hua/contracts'
 import type { CostEstimate } from '@hua/generation'
 import type { PromptChainKey } from '@hua/prompt-packs'
@@ -28,15 +29,17 @@ export interface Chains {
   list(): readonly ChainDescriptor[]
   /**
    * @param input - 待校验的单链请求。
+   * @param uiSession - Host 核实画布绑定的 UI 会话。
    * @returns 覆盖修复预算的费用上限，缺价报 HUA_CHAIN_ESTIMATE_UNAVAILABLE。
    */
-  estimate(input: ChainRequest): CostEstimate
+  estimate(input: ChainRequest, uiSession?: SessionId): CostEstimate
   /**
    * @param input - Host 已核对的请求，域内同键异参报 HUA_CHAIN_KEY_CONFLICT。
    * @param owner - Host 绑定的 job 所有者。
+   * @param uiSession - 来自已认证界面的会话，用于审批与 Session 日志。
    * @returns 已登记的新运行或原运行快照。
    */
-  run(input: ChainRequest, owner?: Agent): ChainRun
+  run(input: ChainRequest, owner?: Agent, uiSession?: SessionId): ChainRun
   /**
    * @param scope - 项目或独立画布。
    * @param idempotencyKey - 原请求幂等键。

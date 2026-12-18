@@ -1,6 +1,7 @@
 /** CHN 本机运行记录。提示词覆盖与风格档案由各自插件登记备份。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import { ChainsController } from './controller.ts'
 import { ChainJobs } from './jobs.ts'
 import { ChainStore } from './store.ts'
 
@@ -98,6 +99,7 @@ export const inject = ['huaDb']
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
   ctx.provide('chainStore', new ChainStore(ctx.huaDb, event => ctx.emit('hua/chains/applied', event)))
+  ctx.inject(['canvas', 'chains'], scope => { new ChainsController(scope) })
   ctx.inject(['jobs'], scope => {
     const jobs = new ChainJobs(scope)
     scope.effect(() => () => { jobs.dispose() }, 'chain jobs')
