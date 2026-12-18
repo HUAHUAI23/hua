@@ -305,7 +305,9 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
 
     // 修改估价返回副本不得篡改内部冻结报价或审批入参。
     Reflect.set(quote.ceiling, 'amount', 0)
-    Reflect.set(quote.materials[0], 'version', 999)
+    const firstMaterial = quote.materials[0]
+    if (!firstMaterial) throw new Error('测试报价缺少原文材料')
+    Reflect.set(firstMaterial, 'version', 999)
 
     const id = reqId()
     const started = runner.run(step, quote.id, id)
@@ -444,6 +446,7 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
         model: {
           usage: defaultCost,
           limits: { maxRepairs: 1, maxInputTokens: 4000, maxTokens: 1000 },
+          context: () => ({ documents: [], media: [] }),
           streamChainText: async () => '# 第一场 重写\n雨停了。',
         },
       })
