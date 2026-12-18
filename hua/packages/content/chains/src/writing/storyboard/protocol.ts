@@ -276,9 +276,9 @@ export function parseStoryboardDocument(input: string): StoryboardParseResult {
     }
   }
 
-  const headerOffsets = new Set(headerMatches.map(match => match.index ?? 0))
+  const headerOffsets = new Set(headerMatches.map(match => match.index))
   for (const decorated of text.matchAll(DECORATED_SHOT_HEADER)) {
-    const offset = (decorated.index ?? 0) + (decorated[1]?.length ?? 0)
+    const offset = decorated.index + (decorated[1]?.length ?? 0)
     if (headerOffsets.has(offset)) continue
     errors.push({
       code: decorated[1]?.length ? 'unanchored_shot_header' : 'invalid_shot_header',
@@ -327,7 +327,7 @@ export function parseStoryboardDocument(input: string): StoryboardParseResult {
   const seenShotIds = new Map<ShotId, number>()
 
   for (const [matchIndex, match] of headerMatches.entries()) {
-    const start = match.index ?? 0
+    const start = match.index
     const next = headerMatches[matchIndex + 1]
     const end = next?.index ?? text.length
     const raw = text.slice(start, end).trim()
@@ -652,7 +652,7 @@ export function createStoryboardShotId(): ShotId {
   crypto.getRandomValues(bytes)
   let suffix = ''
   for (const byte of bytes) {
-    suffix += SHOT_ID_ALPHABET[byte % SHOT_ID_ALPHABET.length]
+    suffix += SHOT_ID_ALPHABET.charAt(byte % SHOT_ID_ALPHABET.length)
   }
   return ShotIdSchema.parse(`sh_${suffix}`)
 }
@@ -695,7 +695,7 @@ export function ensureStoryboardShotIds(
 function shotSpans(text: string): Array<{ start: number; end: number }> {
   const matches = [...text.matchAll(SHOT_HEADER_LINE)]
   return matches.map((match, index) => ({
-    start: match.index ?? 0,
+    start: match.index,
     end: matches[index + 1]?.index ?? text.length,
   }))
 }

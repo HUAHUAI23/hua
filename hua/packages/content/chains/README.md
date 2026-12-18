@@ -92,3 +92,11 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 `assetsExtractChain` 导出可直接装配到 `ChainRegistry` 的资产抽取模块，内置双语系统协议与输出协议（`assetsExtractProtocols`），结合 `@hua/prompt-packs` 的 `assets.extract` 模块完成三层提示词组装。执行器从冻结的 `ChainContext` 读取剧本正文与当前域 AST 清单摘要（`assetInventory`），通过 `runChainOutput` 校验 JSON 结构、身份唯一性、类别与名称冲突、状态继承无环性与原文依据，过滤未变化的已有资产，仅输出新增（`createOnly: true`）或变更（带真实 `AssetId` 与已有父变体 `VariantId`）的 `AssetCandidate` 列表及 `ASSET_UNRESOLVED` 诊断，不提前推测新资产的引用键，也不在执行阶段写入 AST。
 
 确认阶段只允许按 `{ kind: 'asset', itemId }` 逐项应用：仅确认项经 `storyAssets.upsert` 写入并返回 AST 实际分配的 `refKey`，未确认项保持未写入，同项重放直接返回原回执且不重复创建。若新增项在确认前与域内已有同类同名资产冲突，`storyAssets.upsert` 抛出 `HUA_ASSET_CONFLICT` 且 `applyStoredCandidate` 释放本次占位，消除冲突后可重试同项。
+
+## 分镜链与固定读写格式
+
+`storyboardChain` 对应 `writing.storyboard`，提供中英文内置协议 `storyboardProtocols` 与执行器 `executeStoryboardChain`。固定分镜格式按块组织：`#shot <正整数序号> [sh_xxxx]`（可选 `- <标题>`）、`duration: <n>s`、可选 `continues: sh_xxxx | <接续依据>`、可选 `source: <来源>`、`---`、正文提示词及可选 `--- keyframe ---` 首帧提示词分段。
+
+`parseStoryboardDocument` 与 `formatStoryboardDocument` 负责分镜文档的解析与规范化写回，保留镜号、时长、接续、来源与提示词，输出可被 `@hua/compiler` 的 `parseShotText` 直接消费。手改稿往返通过 `repairStoryboardShotIds`、`ensureStoryboardShotIds`、`renumberStoryboardShots`、`replaceStoryboardShot`、`insertStoryboardShot`、`removeStoryboardShots` 和 `mergeStoryboardByShotId` 维护稳定镜号与位置顺序。
+
+执行期 `parseStoryboardOutput` 严格拒绝空正文、非协议包装、重复显示镜号、重复稳定镜号、缺失或非正整数秒时长、缺失/后向/成环接续及资产清单外的 `@ref`，可纠正问题交由 `runChainOutput` 有限修复循环处理。成功候选携带规范化文本、结构化镜头列表与按请求顺序冻结的 `basisRefs`（剧本及可选草稿），应用前复核上游版本、资产清单、风格修订号与目标文档预期版本，确认后写入 DOC 的 `storyboard` 文档版本。
