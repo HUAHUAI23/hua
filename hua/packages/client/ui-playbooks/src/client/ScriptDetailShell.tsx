@@ -1,11 +1,17 @@
-/** Opened script workbench shell preserving title/skeleton on load and syncing via PlaybookScriptSync. */
-import { useEffect, useMemo, useState } from 'react'
+/** Opened script workbench shell preserving title/skeleton on load and synchronizing its focused view. */
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
-import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
+import { PlaybookScriptSync, type MethodId, type Position, type ScriptId, type ScriptView } from '@hua/playbooks'
 import { mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
-import { useScriptViewQuery, type PlaybooksActions } from './queries.ts'
+import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
+
+function sameFocus(left: Position | undefined, right: Position | undefined): boolean {
+  return left?.stageId === right?.stageId
+    && left?.stepId === right?.stepId
+    && left?.episode === right?.episode
+}
 
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
@@ -21,7 +27,7 @@ export interface ScriptDetailShellProps {
 
 /**
  * Displays an opened script in the 3-column workbench layout shell (`PLY.md` §7),
- * keeping live sync via `PlaybookScriptSync` when the remote watch stream is available.
+ * keeping one live subscription while selecting and refreshing focused views.
  * @param props - Script identity, initial snapshot, and navigation callbacks.
  * @returns Script detail shell element.
  */
@@ -38,6 +44,21 @@ export function ScriptDetailShell({
   const [focus, setFocus] = useState<Position | undefined>(initialView?.focus)
   const [syncedView, setSyncedView] = useState<ScriptView | undefined>(initialView)
   const [syncError, setSyncError] = useState<unknown>(undefined)
+  const lastFocus = useRef(focus)
+
+  const sync = useMemo(() => new PlaybookScriptSync({
+    transport: {
+      read: (id, position) => actions.readScript(id, position),
+      watch: (request, signal) => actions.watchScript
+        ? actions.watchScript(request, signal)
+        : (async function* () {})(),
+    },
+    scope,
+    scriptId,
+    ...(focus ? { focus } : {}),
+    onView: setSyncedView,
+    onError: setSyncError,
+  }), [actions, scope, scriptId])
 
   useEffect(() => {
     setSyncedView(initialView?.id === scriptId ? initialView : undefined)
@@ -45,37 +66,24 @@ export function ScriptDetailShell({
     setSyncError(undefined)
   }, [initialView, scriptId])
 
-  const query = useScriptViewQuery(actions, scriptId, focus)
+  useEffect(() => {
+    lastFocus.current = focus
+    void sync.start().catch(setSyncError)
+    return () => { sync.dispose() }
+  }, [sync])
 
   useEffect(() => {
-    if (!actions.watchScript) return
-    const controller = new AbortController()
-    const isAborted = () => controller.signal.aborted
-    const runWatch = async () => {
-      try {
-        const stream = actions.watchScript?.({ scope, scriptId }, controller.signal)
-        if (!stream) return
-        for await (const _frame of stream) {
-          if (isAborted()) break
-          const latest = await actions.readScript(scriptId, focus)
-          if (!isAborted()) {
-            setSyncedView(latest)
-            setSyncError(undefined)
-          }
-        }
-      } catch (error) {
-        if (!isAborted()) {
-          setSyncError(error)
-        }
-      }
-    }
-    void runWatch()
-    return () => {
-      controller.abort()
-    }
-  }, [actions, focus, scope, scriptId])
+    if (sameFocus(lastFocus.current, focus)) return
+    lastFocus.current = focus
+    setSyncError(undefined)
+    void sync.select(focus ? { focus } : {}).catch(setSyncError)
+  }, [focus, sync])
 
-  const view = syncedView ?? query.data
+  const view = syncedView?.id === scriptId && (!focus || sameFocus(syncedView.focus, focus))
+    ? syncedView
+    : initialView?.id === scriptId && (!focus || sameFocus(initialView.focus, focus))
+      ? initialView
+      : undefined
   const displayTitle = view?.title ?? initialTitle ?? ''
   const activeFocus = view?.focus ?? focus
 
@@ -100,11 +108,11 @@ export function ScriptDetailShell({
 
   const handleReload = () => {
     setSyncError(undefined)
-    void query.refetch()
+    void sync.refresh().catch(setSyncError)
   }
 
-  const hasError = !view && (query.isError || syncError !== undefined)
-  const activeError = query.error ?? syncError
+  const hasError = !view && syncError !== undefined
+  const activeError = syncError
 
   return (
     <div className={styles.detailShell} data-testid="playbook-script-detail">

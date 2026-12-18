@@ -162,7 +162,7 @@ function PlaybooksWorkspaceInner({
       retainRef.current?.release()
       retainRef.current = null
     }
-  }, [actions, activeCanvas])
+  }, [actions, activeCanvas?.id, activeCanvas?.sessionId])
 
   // Subscribe to cross-panel navigation requests.
   useEffect(() => {

@@ -51,10 +51,11 @@ export function MethodLibraryView({
   )
 
   useEffect(() => {
+    if (methodsQuery.isLoading || methodsQuery.isPending) return
     if (selectedId && allMethods.some(item => item.id === selectedId)) return
     const first = visibleMethods[0]
     setSelectedId(first?.id)
-  }, [allMethods, selectedId, visibleMethods])
+  }, [allMethods, methodsQuery.isLoading, methodsQuery.isPending, selectedId, visibleMethods])
 
   const detailQuery = useMethodSnapshotQuery(actions, selectedId)
 
