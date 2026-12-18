@@ -208,17 +208,16 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
 
   function claim(projectId: ProjectId, taskId: LocalTaskId): LocalTask {
     if (disposed) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
-    const executor = executors.get('compose')
-    if (!executor) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
-    const task = options.database.transaction(db => {
+    const { task, executor } = options.database.transaction(db => {
       const current = lookup(db, projectId, taskId)
+      const executor = executorFor(current)
       if (current.status !== 'queued') throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
       const version = current.statusVersion + 1
       const generation = current.generation + 1
       const result = db.run(`UPDATE local_tasks SET status='running', generation=?, status_version=?, updated_at=?
         WHERE task_id=? AND project_id=? AND status='queued' AND status_version=?`, [generation, version, now(), taskId, projectId, current.statusVersion])
       if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
-      return { ...current, status: 'running' as const, generation, statusVersion: version }
+      return { executor, task: { ...current, status: 'running' as const, generation, statusVersion: version } }
     })
     const controller = new AbortController()
     active.set(taskId, { generation: task.generation, controller, executor })
@@ -278,7 +277,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
       taskId,
       generation: claimed.generation,
       signal: current.controller.signal,
-      reportProgress: value => progress(projectId, taskId, claimed.generation, current.controller, value),
+      reportProgress(value) { progress(projectId, taskId, claimed.generation, current.controller, value) },
     }
     let outcome: LocalTaskOutcome
     try {
@@ -308,11 +307,10 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     options.events.emit('hua/task/local-recovered', { ...eventFields(recovered), status: recovered.status, generation: recovered.generation })
   }
 
-  async function cancel(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask> {
-    let transitioned = false
-    const result = options.database.transaction(db => {
+  function cancel(projectId: ProjectId, taskId: LocalTaskId): LocalTask {
+    const { task: result, transitioned } = options.database.transaction(db => {
       const task = lookup(db, projectId, taskId)
-      if (task.status === 'succeeded' || task.status === 'failed' || task.status === 'cancelled') return task
+      if (!isActive(task) || task.cancelRequested) return { task, transitioned: false }
       if (task.status === 'queued') {
         const executor = executorFor(task)
         const candidate = { ...task, status: 'cancelled' as const, cancelRequested: true, statusVersion: task.statusVersion + 1 }
@@ -320,20 +318,18 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
         const update = db.run(`UPDATE local_tasks SET status='cancelled', cancel_requested=1, status_version=?, updated_at=?
           WHERE task_id=? AND project_id=? AND status='queued' AND status_version=?`, [candidate.statusVersion, now(), taskId, projectId, task.statusVersion])
         if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
-        transitioned = true
-        return candidate
+        return { task: candidate, transitioned: true }
       }
-      if (task.cancelRequested) return task
       const update = db.run(`UPDATE local_tasks SET cancel_requested=1, status_version=?, updated_at=?
         WHERE task_id=? AND project_id=? AND status='running' AND status_version=?`, [task.statusVersion + 1, now(), taskId, projectId, task.statusVersion])
       if (Number(update.changes) !== 1) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
-      transitioned = true
-      return { ...task, cancelRequested: true, statusVersion: task.statusVersion + 1 }
+      return { task: { ...task, cancelRequested: true, statusVersion: task.statusVersion + 1 }, transitioned: true }
     })
+    if (!transitioned) return structuredClone(result)
     if (result.status === 'running') {
       active.get(taskId)?.controller.abort()
       emitUpdated(result)
-    } else if (result.status === 'cancelled' && transitioned) {
+    } else {
       emitSettled(result)
     }
     return structuredClone(result)
@@ -357,7 +353,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
           cancel(reason: string) {
             if (jobs.get(taskId)?.id !== jobId) return
             if (reason === 'owner disposed' || reason === 'jobs service disposed') finish({ status: 'failed' })
-            else void cancel(projectId, taskId)
+            else cancel(projectId, taskId)
           },
         }
       },
@@ -392,12 +388,12 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
         throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
       }
       const initiator = initiatorFields(input.initiator)
-      const task = options.database.transaction(db => {
+      const { task, created } = options.database.transaction(db => {
         const priorRow = db.get('SELECT * FROM local_tasks WHERE kind=? AND project_id=? AND idempotency_key=?', [input.kind, input.projectId, input.idempotencyKey])
         if (priorRow) {
           const prior = taskFromRow(priorRow)
           if (prior.inputDigest !== input.inputDigest || !isDeepStrictEqual(prior.initiator, initiator)) throw new LocalTaskError('HUA_TASK_KEY_CONFLICT')
-          return prior
+          return { task: prior, created: false }
         }
         const taskId = brandString<LocalTaskId>(uuidv7())
         const createdAt = now()
@@ -405,9 +401,9 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
           VALUES(?,?,?,?,?,?,'queued',1,0,0,?,?,?)`, [taskId, input.kind, input.projectId, json(initiator), input.idempotencyKey, input.inputDigest, json(initialProgress), createdAt, createdAt])
         if (Number(result.changes) !== 1) throw new LocalTaskError('HUA_TASK_KEY_CONFLICT')
         write(db, taskId)
-        return lookup(db, input.projectId, taskId)
+        return { task: lookup(db, input.projectId, taskId), created: true }
       })
-      emitUpdated(task)
+      if (created) emitUpdated(task)
       return structuredClone(task)
     },
     get(projectId, taskId) { return options.database.read(db => structuredClone(lookup(db, projectId, taskId))) },
@@ -415,7 +411,9 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
       const bounded = Math.min(20, Math.max(1, limit))
       return options.database.read(db => db.all('SELECT * FROM local_tasks WHERE project_id=? ORDER BY created_at DESC, task_id DESC LIMIT ?', [projectId, bounded]).map(row => structuredClone(taskFromRow(row))))
     },
-    cancel,
+    cancel(projectId, taskId) {
+      return new Promise(resolve => { resolve(cancel(projectId, taskId)) })
+    },
     attachJob,
     claim,
     run,

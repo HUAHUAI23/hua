@@ -19,11 +19,39 @@ function setup() {
   return { ctx, service, run: service.run.bind(service), recover: service.recover.bind(service) }
 }
 
+function request() {
+  return {
+    kind: 'compose' as const,
+    projectId: newProjectId(),
+    initiator: { author: 'person' as const },
+    idempotencyKey: uuidv7(),
+    inputDigest: 'edl-concurrent',
+  }
+}
+
 describe('ctx.localTasks SQLite service', () => {
   localTaskContract(setup)
 
+  it('重放排队和运行中任务、重复请求取消均不重发更新', async () => {
+    const { ctx, service } = setup()
+    const input = request()
+    const { projectId } = input
+    const versions: number[] = []
+    ctx.on('hua/task/local-updated', event => { versions.push(event.statusVersion) })
+    const queued = service.enqueue(input, () => {})
+    const { taskId } = queued
+    expect(service.enqueue(input, () => {})).toEqual(queued)
+    expect(() => service.claim(newProjectId(), taskId)).toThrow('HUA_TASK_NOT_FOUND')
+    ctx.effect(() => service.registerExecutor('compose', { run: async () => ({ status: 'cancelled' }) }))
+    const running = service.claim(projectId, taskId)
+    expect(service.enqueue(input, () => {})).toEqual(running)
+    const pending = await service.cancel(projectId, taskId)
+    expect(await service.cancel(projectId, taskId)).toEqual(pending)
+    expect(versions).toEqual([1, 2, 3])
+  })
+
   it('跨服务同键并发由 SQLite 唯一约束收敛，认领只允许一个代次', async () => {
-    const first = await setup()
+    const first = setup()
     const secondContext = new Context()
     const second = createPersistentLocalTasks({
       database: first.ctx.huaDb,
@@ -33,13 +61,7 @@ describe('ctx.localTasks SQLite service', () => {
     onTestFinished(async () => { second.dispose(); await secondContext.fiber.dispose() })
     first.ctx.effect(() => first.service.registerExecutor('compose', { run: async () => ({ status: 'cancelled' }) }))
     secondContext.effect(() => second.registerExecutor('compose', { run: async () => ({ status: 'cancelled' }) }))
-    const input = {
-      kind: 'compose' as const,
-      projectId: newProjectId(),
-      initiator: { author: 'person' as const },
-      idempotencyKey: uuidv7(),
-      inputDigest: 'edl-concurrent',
-    }
+    const input = request()
     let writes = 0
     const write = () => { writes++ }
     const [one, two] = await Promise.all([

@@ -33,7 +33,7 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 
 | 事件 | 载荷类型 | 发送时机与内容 |
 |---|---|---|
-| `hua/task/local-updated` | `LocalTaskUpdated` | 入队、开工或进度提交后，报告当前状态和阶段进度。 |
+| `hua/task/local-updated` | `LocalTaskUpdated` | 首次入队、开工或进度提交后报告当前状态和阶段进度。持久化服务在首次提交运行中取消请求后也发送一次。 |
 | `hua/task/local-settled` | `LocalTaskSettled` | 终态事务提交后，报告发起者、最终进度和成功、失败或取消的结果。 |
 | `hua/task/local-recovered` | `LocalTaskRecovered` | 启动对账完成后，报告任务状态、执行代次和状态版本。 |
 
