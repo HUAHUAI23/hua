@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { DocumentId, DocumentView } from '@hua/documents'
 import { newCanvasId } from '@hua/ids'
-import type { ContextRef, MethodDefinition, MethodId, RunId, ScriptId, StageId, StepId } from '@hua/playbooks'
+import type { ContextRef, MethodDefinition, MethodId, QuoteId, RequestId, RunId, ScriptId, StageId, StepId } from '@hua/playbooks'
 import { describe, expect, it } from 'vitest'
 import { expand, locate, validateMethod } from '../src/positions.ts'
 import { ScriptState } from '../src/script.ts'
@@ -91,6 +91,23 @@ describe('内存工作台的方法和位置', () => {
       work.append(slotAt(record.position), { documentId, version: record.version }, [], brandString<RunId>(record.documentId))
     }
 
+    for (const candidate of scenario.pending ?? []) {
+      const slot = slotAt(candidate.position)
+      const { materials, intent } = work.prepare(slot)
+      if (candidate.decision === 'rejected') continue
+      const quoteId = brandString<QuoteId>(candidate.runId)
+      work.active = {
+        view: {
+          id: brandString<RunId>(candidate.runId), position: slot.position, state: 'awaiting_checkpoint',
+          scriptId: work.id, requestId: brandString<RequestId>(candidate.runId), quoteId,
+        },
+        quote: {
+          id: quoteId, step: { ...slot.position, scriptId: work.id, expectedRevision: work.revision },
+          requestDigest: candidate.runId, ceiling: { currency: 'CNY', amount: 0, metrics: {} }, materials, target: intent.target,
+        },
+      }
+    }
+
     const view = work.view()
     const complete = view.progress.completed === view.progress.total
     expect(complete ? null : view.focus).toEqual(expectedNextPosition)
@@ -105,6 +122,14 @@ describe('内存工作台的方法和位置', () => {
         expect(focused.actions).not.toContain('estimate')
         expect(() => work.prepare(target)).toThrow(expect.objectContaining({ code: 'HUA_PLY_MISSING_INPUT' }))
       }
+    }
+    if (!focused.waiting.length && target.definition.context.some(ref => ref.kind === 'follows_delivery')) {
+      const follows = method.stages.find(item => item.id === target.position.stageId)?.episodic?.follows
+      const delivery = method.stages.find(item => item.id === follows)?.steps.at(-1)
+      const upstream = work.materials(target).filter(item => item.position?.stageId === follows)
+      expect(upstream.map(item => item.position)).toEqual([
+        { stageId: follows, stepId: delivery?.id, episode: target.position.episode },
+      ])
     }
     if (expectedContinuityEpisodes) {
       const { materials } = work.prepare(target)
