@@ -235,3 +235,23 @@ it('备份恢复到无原件和缓存的新目录，保留 DOC 分镜和绑定�
   service.detach(referenceId)
   expect(service.list(scope)).toEqual([])
 })
+
+it('相同 DOC 版本的不同绑定不能串用游标，数据库拒绝重复绑定和跨域运行', async () => {
+  const { ctx, database, doc, original, service, attach, run } = await setup()
+  const first = attach()
+  const second = service.attach(scope, ctx.documents.create(scope, storyboard).id, original.id)
+  const cursor = service.read(first.referenceId, { limit: 1 }).nextCursor
+  if (!cursor) throw new Error('缺少第二页')
+  expect(() => service.read(second.referenceId, { limit: 1, cursor })).toThrow(invalidRange)
+  expect(() => database.transaction(db => db.writeSyncable('reference_videos', {
+    id: uuidv7(), scope_kind: scope.kind, scope_id: scope.id, document_id: doc.id,
+    media_object_id: original.id, sha256: original.sha256, duration_ms: first.durationMs,
+  }))).toThrow(/UNIQUE/)
+  const id = run(first.referenceId)
+  expect(() => database.transaction(db => db.run('UPDATE reference_runs SET scope_id=? WHERE id=?', [other.id, id])))
+    .toThrow(/FOREIGN KEY/)
+  expect(() => database.transaction(db => db.writeSyncable('reference_runs', { id, deleted: true })))
+    .toThrow(expect.objectContaining({ code: 'HUA_DB_TABLE_NOT_SYNCABLE' }))
+  service.detach(first.referenceId)
+  expect(service.list(scope)).toEqual([second])
+})

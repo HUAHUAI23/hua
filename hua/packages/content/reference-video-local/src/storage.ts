@@ -117,16 +117,20 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess) {
     authorize(scope)
     const result = storage(() => ctx.huaDb.transaction(db => {
       document(scope, documentId)
-      const source = video(scope, mediaId, false)
-      if (!source) notFound()
       const row = db.get('SELECT * FROM reference_videos WHERE document_id=? AND deleted_at IS NULL', [documentId])
       if (row) {
         if (row.scope_kind !== scope.kind || row.scope_id !== scope.id) notFound()
         const reference = binding(scope, row)
-        if (reference.mediaId !== mediaId) throw new ReferenceVideoError('HUA_REF_BUSY')
+        if (reference.mediaId !== mediaId) {
+          video(scope, mediaId, false)
+          throw new ReferenceVideoError('HUA_REF_BUSY')
+        }
+        if (!reference.previewAvailable) throw new ReferenceVideoError('HUA_REF_INVALID_SOURCE')
         return { reference, created: false }
       }
 
+      const source = video(scope, mediaId, false)
+      if (!source) notFound()
       const referenceId = brandString<ReferenceId>(uuidv7())
       db.writeSyncable('reference_videos', {
         id: referenceId, scope_kind: scope.kind, scope_id: scope.id, document_id: documentId,
