@@ -101,10 +101,22 @@ it.each(['allowed-once', 'rejected'] as const)('restores the complete %s audit w
     event.type === 'hua/approval' || event.type === 'approval/asked' || event.type === 'approval/decided')
   const before = audit(events)
   expect(before).toMatchObject([
-    { type: 'hua/approval', data: { stage: 'request', callId: 'call-1', target: nodeId, quotaSource: 'byok', estimate: { amount: 0.167 } } },
+    {
+      type: 'hua/approval',
+      data: {
+        stage: 'request', callId: 'call-1', target: nodeId, quotaSource: 'byok',
+        estimate: { amount: 0.167, currency: 'USD' }, sessionSpent: { amount: 0, currency: 'USD' },
+      },
+    },
     { type: 'approval/asked', data: { callId: 'call-1', toolName: 'generate_image' } },
     { type: 'approval/decided', data: { outcome } },
-    { type: 'hua/approval', data: { stage: 'result', callId: 'call-1', userConclusion: outcome } },
+    {
+      type: 'hua/approval',
+      data: {
+        stage: 'result', callId: 'call-1', userConclusion: outcome,
+        sessionSpent: { amount: 0, currency: 'USD' },
+      },
+    },
   ])
   expect(JSON.stringify(before)).not.toContain('画一只猫')
   const data = await ctx.sessionData.create(SessionId('restored'), { agentPreset: 'hua-general' }, { seed: structuredClone(events) })

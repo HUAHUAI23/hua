@@ -362,7 +362,7 @@ it('takes over only Hua spend approval and delegates subsequent non-spend approv
     {
       toolName: 'generate_image',
       callId: 'live-call-1',
-      reason: 'generate_image，目标 Shot 5 · Alley，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
+      reason: 'generate_image，目标 Shot 5 · Alley，模型 GPT Image 1，估算 0.25 USD，本会话已用 0.4 USD，额度来源：byok。',
       displayReason: {
         en: 'Approve generate_image',
         zh: '批准 generate_image',
@@ -376,6 +376,8 @@ it('takes over only Hua spend approval and delegates subsequent non-spend approv
   expect(interactiveCard?.textContent).toContain('Spend approval required')
   expect(interactiveCard?.textContent).toContain('Shot 5 · Alley')
   expect(interactiveCard?.textContent).toContain('USD 0.25 (BYOK reference)')
+  expect(interactiveCard?.textContent).toContain('Session spent')
+  expect(interactiveCard?.textContent).toContain('USD 0.40')
 
   await act(async () => {
     fireEvent.click(allowSessionBtn)

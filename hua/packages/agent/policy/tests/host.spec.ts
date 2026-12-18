@@ -164,11 +164,11 @@ it('replays messages and tool results when a reader skips approval audit events'
   expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
     {
       callId: ToolCallId('approval-call'), stage: 'request', action: image, target: 'node-1', model: 'image-model',
-      estimate: quote, quotaSource: 'cloud', budgetDecision: 'require_approval',
+      estimate: quote, sessionSpent: { amount: 0, currency: 'USD' }, quotaSource: 'cloud', budgetDecision: 'require_approval',
     },
     {
       callId: ToolCallId('approval-call'), stage: 'result', action: image, target: 'node-1', model: 'image-model',
-      estimate: quote, quotaSource: 'cloud', budgetDecision: 'require_approval', userConclusion: 'allowed-once',
+      estimate: quote, sessionSpent: { amount: 0, currency: 'USD' }, quotaSource: 'cloud', budgetDecision: 'require_approval', userConclusion: 'allowed-once',
     },
   ])
   expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').every(event => event.ignorable === true)).toBe(true)
@@ -240,11 +240,11 @@ it('records an automatic budget approval and refuses a request above the session
   expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
     {
       callId: ToolCallId('budget-denied'), stage: 'request', action: image, target: 'node-1', model: 'image-model',
-      estimate: quote, quotaSource: 'byok', budgetDecision: 'deny_budget',
+      estimate: quote, sessionSpent: { amount: 0, currency: 'USD' }, quotaSource: 'byok', budgetDecision: 'deny_budget',
     },
     {
       callId: ToolCallId('budget-denied'), stage: 'result', action: image, target: 'node-1', model: 'image-model',
-      estimate: quote, quotaSource: 'byok', budgetDecision: 'deny_budget',
+      estimate: quote, sessionSpent: { amount: 0, currency: 'USD' }, quotaSource: 'byok', budgetDecision: 'deny_budget',
     },
   ])
 })
@@ -300,14 +300,130 @@ it('rechecks current session usage after approval and audits the final budget de
   expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
     {
       callId: ToolCallId('budget-after-approval'), stage: 'request', action: image, target: 'node-1',
-      model: 'image-model', estimate, quotaSource: 'byok', budgetDecision: 'require_approval',
+      model: 'image-model', estimate, sessionSpent: { amount: 0, currency: 'USD' }, quotaSource: 'byok', budgetDecision: 'require_approval',
     },
     {
       callId: ToolCallId('budget-after-approval'), stage: 'result', action: image, target: 'node-1',
-      model: 'image-model', estimate, quotaSource: 'byok', budgetDecision: 'deny_budget',
+      model: 'image-model', estimate, sessionSpent: { amount: 0.9, currency: 'USD' }, quotaSource: 'byok', budgetDecision: 'deny_budget',
       userConclusion: 'allowed-once',
     },
   ])
+})
+
+it('allows USD image then CNY video in one session, isolates currency ceilings, audits spent, and blocks unconfigured currencies', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy, { sessionBudget: { USD: 1, CNY: 10 } })
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const executeImage = vi.fn(async () => 'image-done')
+  const executeVideo = vi.fn(async () => 'video-done')
+  const executeEur = vi.fn(async () => 'eur-done')
+
+  let imageAmount = 0.4
+  let videoAmount = 3
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: image, description: 'Test USD image', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend',
+      estimate: async () => ({ currency: 'USD', amount: imageAmount, metrics: { images: 1 } }),
+      approvalDetails: async () => ({ target: 'shot-1', model: 'gpt-image', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute: executeImage,
+  }))
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: 'generate_video', description: 'Test CNY video', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend',
+      estimate: async () => ({ currency: 'CNY', amount: videoAmount, metrics: { seconds: 5 } }),
+      approvalDetails: async () => ({ target: 'shot-1', model: 'seedance', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute: executeVideo,
+  }))
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: 'generate_eur', description: 'Test unconfigured EUR tool', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend',
+      estimate: async () => ({ currency: 'EUR', amount: 0.5, metrics: { units: 1 } }),
+      approvalDetails: async () => ({ target: 'shot-1', model: 'eu-model', quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute: executeEur,
+  }))
+
+  const invoke = (name: string, id: string) => executeModelToolFixture(ctx, {
+    agent, name, callId: ToolCallId(id), arguments: {}, signal: new AbortController().signal,
+  })
+
+  // 1. USD image enters approval with 0 USD spent, then records 0.4 USD usage.
+  expect((await invoke(image, 'usd-1')).isError).toBe(false)
+  expect(request.mock.calls[0]?.[0].reason).toContain('估算 0.4 USD，本会话已用 0 USD')
+  usage.recordUsage(ctx, {
+    callRef: 'usd-1', sessionId: agent.session.id, source: 'byok', modelKey: 'gpt-image',
+    metric: 'image', quantity: 1, currency: 'USD', costRef: 0.4, latencyMs: 1, outcome: 'succeeded',
+  })
+
+  // 2. CNY video in the same session enters approval normally with 0 CNY spent.
+  expect((await invoke('generate_video', 'cny-1')).isError).toBe(false)
+  expect(request.mock.calls[1]?.[0].reason).toContain('估算 3 CNY，本会话已用 0 CNY')
+  usage.recordUsage(ctx, {
+    callRef: 'cny-1', sessionId: agent.session.id, source: 'byok', modelKey: 'seedance',
+    metric: 'second', quantity: 5, currency: 'CNY', costRef: 9, latencyMs: 1, outcome: 'succeeded',
+  })
+
+  // 3. CNY over limit (9 + 2 > 10) is denied without requesting approval.
+  videoAmount = 2
+  expect(await invoke('generate_video', 'cny-over')).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
+  })
+  expect(request).toHaveBeenCalledTimes(2)
+
+  // 4. USD call is unaffected by CNY hitting its limit and reports 0.4 USD spent.
+  imageAmount = 0.4
+  expect((await invoke(image, 'usd-2')).isError).toBe(false)
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(request.mock.calls[2]?.[0].reason).toContain('估算 0.4 USD，本会话已用 0.4 USD')
+
+  // 5. Unconfigured EUR currency fails loudly and never executes.
+  expect(await invoke('generate_eur', 'eur-missing')).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
+  })
+  expect(executeEur).not.toHaveBeenCalled()
+  expect(request).toHaveBeenCalledTimes(3)
+
+  const audits = (await agent.session.readEvents())
+    .filter(event => event.type === 'hua/approval')
+    .map(event => event.data)
+  expect(audits).toEqual([
+    expect.objectContaining({ callId: ToolCallId('usd-1'), stage: 'request', sessionSpent: { amount: 0, currency: 'USD' } }),
+    expect.objectContaining({ callId: ToolCallId('usd-1'), stage: 'result', sessionSpent: { amount: 0, currency: 'USD' }, userConclusion: 'allowed-once' }),
+    expect.objectContaining({ callId: ToolCallId('cny-1'), stage: 'request', sessionSpent: { amount: 0, currency: 'CNY' } }),
+    expect.objectContaining({ callId: ToolCallId('cny-1'), stage: 'result', sessionSpent: { amount: 0, currency: 'CNY' }, userConclusion: 'allowed-once' }),
+    expect.objectContaining({ callId: ToolCallId('cny-over'), stage: 'request', sessionSpent: { amount: 9, currency: 'CNY' }, budgetDecision: 'deny_budget' }),
+    expect.objectContaining({ callId: ToolCallId('cny-over'), stage: 'result', sessionSpent: { amount: 9, currency: 'CNY' }, budgetDecision: 'deny_budget' }),
+    expect.objectContaining({ callId: ToolCallId('usd-2'), stage: 'request', sessionSpent: { amount: 0.4, currency: 'USD' } }),
+    expect.objectContaining({ callId: ToolCallId('usd-2'), stage: 'result', sessionSpent: { amount: 0.4, currency: 'USD' }, userConclusion: 'allowed-once' }),
+  ])
+})
+
+it('refuses an unconfigured currency even under full_auto', async () => {
+  const { ctx, agent } = await setup()
+  await ctx.plugin(policy, { autonomy: 'full_auto', sessionBudget: { USD: 1, CNY: 10 } })
+  const execute = vi.fn(async () => 'done')
+  ctx.huaTools.register(kit.defineHuaTool({
+    name: 'generate_eur', description: 'EUR tool', parameters: {},
+    hua: {
+      kind: 'job', sideEffect: 'spend',
+      estimate: async () => ({ currency: 'EUR', amount: 0.01, metrics: {} }),
+      approvalDetails: async () => ({ quotaSource: 'byok' }),
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+    execute,
+  }))
+  expect(await executeModelToolFixture(ctx, {
+    agent, name: 'generate_eur', callId: ToolCallId('eur-full-auto'), arguments: {}, signal: new AbortController().signal,
+  })).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(execute).not.toHaveBeenCalled()
 })
 
 it('atomically settles session grants and keeps once-only scope on delegation, failed grant, cancel, or append failure', async () => {
