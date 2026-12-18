@@ -47,11 +47,20 @@ function unionBranches(schema: JsonSchemaObject): readonly JsonSchemaObject[] | 
   return branches.length ? branches : undefined
 }
 
-function acceptsNull(schema: unknown): boolean {
-  if (!isRecord(schema)) return false
-  if (schema.type === 'null' || schema.nullable === true) return true
-  if (Array.isArray(schema.type) && schema.type.includes('null')) return true
-  return unionBranches(schema)?.some(acceptsNull) ?? false
+function rejectsNull(schema: unknown): boolean {
+  if (schema === false) return true
+  if (!isRecord(schema) || schema.nullable === true) return false
+  if ('const' in schema && schema.const !== null) return true
+  if (Array.isArray(schema.enum) && !schema.enum.includes(null)) return true
+  if (typeof schema.type === 'string' && schema.type !== 'null') return true
+  if (Array.isArray(schema.type) && schema.type.length > 0 && !schema.type.includes('null')) return true
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0 && schema.oneOf.every(rejectsNull)) return true
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0 && schema.anyOf.every(rejectsNull)) return true
+  if (Array.isArray(schema.allOf) && schema.allOf.some(rejectsNull)) return true
+  if (isRecord(schema.not) && (schema.not.type === 'null' || ('const' in schema.not && schema.not.const === null))) {
+    return true
+  }
+  return false
 }
 
 function isObjectBranch(branch: JsonSchemaObject): boolean {
@@ -98,8 +107,8 @@ export function unwrapJsonFence(raw: string): string {
 }
 
 /**
- * 严格 JSON Schema 下模型常将省略的可选字段写成 `null`；此函数将非空可选字段上的 `null` 还原为缺省。
- * 必填字段与允许 `null` 的字段原样保留；无法唯一归属的联合分支不改动，交由后续校验报错。
+ * 严格 JSON Schema 下模型常将省略的可选字段写成 `null`；此函数仅在确认可选字段 schema 拒绝 `null` 时将其还原为缺省。
+ * 必填字段、可空字段、未声明类型限制的宽松字段与无法唯一归属的联合分支原样保留，交由后续校验处理。
  * @param value - JSON.parse 得到的原始值。
  * @param shape - 对应的 JSON Schema 对象。
  * @returns 仅移除可安全还原的 `null` 可选键后的值。
@@ -123,8 +132,8 @@ export function restoreOptionalJsonFields(value: unknown, shape: unknown): unkno
   const closed = shape.additionalProperties === false
   return Object.fromEntries(Object.entries(value)
     .filter(([key, item]) => item !== null || (key in propertyMap
-      ? acceptsNull(propertyMap[key]) || required.includes(key)
-      : !closed && !(additional && !acceptsNull(additional))))
+      ? !rejectsNull(propertyMap[key]) || required.includes(key)
+      : !closed && !(additional && rejectsNull(additional))))
     .map(([key, item]) => [key, restoreOptionalJsonFields(item, key in propertyMap ? propertyMap[key] : additional)]))
 }
 

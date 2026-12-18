@@ -64,11 +64,11 @@ Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区�
 
 ## 输出解析、有限修复与失败分类
 
-执行器使用 `jsonOutputParser` 做确定性输出校验：先剥离单个外层 JSON 代码块围栏与首尾不可见字符，再按 Zod 结构校验；必要时按 JSON Schema 将非空可选字段上的 `null` 还原为缺省，必填字段、可空字段和无法唯一归属的联合分支原样保留。可选语义校验器可将问题区分为可纠正语义（`semantic`）或不可修复错误（`unrepairable`）。
+执行器使用 `jsonOutputParser` 做确定性输出校验：先剥离单个外层 JSON 代码块围栏与首尾不可见字符，再按 Zod 结构校验；必要时仅对 JSON Schema 明确拒绝 `null` 的可选字段将 `null` 还原为缺省，必填字段、可空字段、未声明类型限制的宽松字段和无法唯一归属的联合分支原样保留。可选语义校验器可将问题区分为可纠正语义（`semantic`）或不可修复错误（`unrepairable`）。
 
 `runChainOutput` 编排单工作项的生成、解析与有限修复循环，默认遵循报价冻结的 `model.limits.maxRepairs`（允许向下覆写，禁止超过报价上限）。仅 `format` 和 `semantic` 错误会经 `buildChainRepairPrompt` 构造定位明确的聚焦修复提示，并通过 `streamChainText(unit, repairRequest)` 追加原输出与修复指令写入 Session 后再派发，其余冻结输入不变。每次尝试均记录原输出、诊断和发起的修复请求。
 
-`unrepairable` 错误、修复次数耗尽、超出预算或审批失效、流截断、模型不可用和取消均不继续修复。`classifyChainFailure` 与 `classifyLlmFailure` 将链错误、LLM 失败码和中止信号归类到终态状态、失败类别和可持久化诊断；缺少用量确认的已派发调用始终保持 `HUA_CHAIN_OUTCOME_UNKNOWN`。失败时用 `toChainFailureCompletion` 返回终态，保留定位诊断、尝试次数和实际累计用量。
+`unrepairable` 错误、修复次数耗尽、超出预算或审批失效、流截断、模型不可用和取消均不继续修复。`classifyChainFailure` 与 `classifyLlmFailure` 将链错误、LLM 失败码和运行中止信号归类到终态状态、失败类别和可持久化诊断：仅以运行 `AbortSignal` 确认主动取消，且仅持久化白名单错误码和受控文案（不落盘原始供应商报错文本）；缺少用量确认的已派发调用始终保持 `HUA_CHAIN_OUTCOME_UNKNOWN`。失败时用 `toChainFailureCompletion` 返回终态，保留定位诊断、尝试次数和实际累计用量。
 
 ## 界面 Remote
 

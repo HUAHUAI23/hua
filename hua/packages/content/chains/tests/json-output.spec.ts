@@ -79,6 +79,65 @@ describe('json-output', () => {
       .toEqual({ title: 't', choice: { kind: 'y' } })
   })
 
+  it('仅在 schema 明确拒绝 null 时才移除可选字段，保留同一对象中宽松或带默认值的合法 null', () => {
+    const schema = z.strictObject({
+      note: z.string().optional(),
+      value: z.unknown().default('default'),
+      extra: z.any().optional(),
+      either: z.union([z.string(), z.unknown()]).optional(),
+      strictUnion: z.union([z.string(), z.number()]).optional(),
+      nullableNote: z.string().nullable().optional(),
+    })
+    const parse = jsonOutputParser(schema)
+    expect(parse(JSON.stringify({
+      note: null,
+      value: null,
+      extra: null,
+      either: null,
+      strictUnion: null,
+      nullableNote: null,
+    }))).toEqual({
+      ok: true,
+      value: {
+        value: null,
+        extra: null,
+        either: null,
+        nullableNote: null,
+      },
+    })
+
+    // 未声明 type 的对象属性、open additionalProperties 与 $ref 均不得误删 null；显式 enum/const/allOf 非空约束可安全还原。
+    const mixedShape = {
+      type: 'object',
+      properties: {
+        untypedDefault: { default: 'default' },
+        empty: {},
+        refField: { $ref: '#/$defs/anyValue' },
+        nullableEnum: { enum: ['a', null] },
+        nonNullEnum: { enum: ['a', 'b'] },
+        nonNullConst: { const: 'fixed' },
+        allOfString: { allOf: [{ description: 'label' }, { type: 'string' }] },
+      },
+      additionalProperties: {},
+    }
+    expect(restoreOptionalJsonFields({
+      untypedDefault: null,
+      empty: null,
+      refField: null,
+      nullableEnum: null,
+      nonNullEnum: null,
+      nonNullConst: null,
+      allOfString: null,
+      dynamicKey: null,
+    }, mixedShape)).toEqual({
+      untypedDefault: null,
+      empty: null,
+      refField: null,
+      nullableEnum: null,
+      dynamicKey: null,
+    })
+  })
+
   it('领域语义校验区分可纠正语义与不可修复错误，并归一化持久化诊断', () => {
     const shotId = ShotIdSchema.parse('sh_1001')
     const schema = z.object({ shotId: ShotIdSchema, text: z.string(), refused: z.boolean().optional() }).strict()
