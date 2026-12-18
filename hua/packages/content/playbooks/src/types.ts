@@ -175,7 +175,7 @@ export interface RunView {
   readonly chainErrorCode?: ChainErrorCode
 }
 
-/** 采纳关联唯一的 CHN 回执，手改只确认已存在的 DOC 版本。 */
+/** 采纳关联本机回执，备份恢复后可无 runId。手改只确认已存在的 DOC 版本。 */
 export type Checkpoint = BasisRef & {
   readonly id: CheckpointId
   readonly seq: number
@@ -183,7 +183,7 @@ export type Checkpoint = BasisRef & {
   readonly parentId: CheckpointId | null
   readonly inputs: readonly Material[]
 } & (
-  | { readonly kind: 'adopt'; readonly runId: RunId }
+  | { readonly kind: 'adopt'; readonly runId?: RunId }
   | { readonly kind: 'amend' }
 )
 

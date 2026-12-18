@@ -23,9 +23,7 @@ const target = ctx.storyAssets.resolveRef(scope, image.refKey)
 
 ## 资产变更事件
 
-Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `StoryAssetsChange` 的 `kind` 和 `scope` 处理变更。`upsert` 表示按 `assetId` 重读资产（含变体和图片编辑），`delete` 表示按 `assetId` 移除资产，`scope` 表示画布 `canvasId` 的作用域发生变化，需刷新该作用域的资产列表。回滚与重复绑定同一图片且主图不变时不通知。
-
-`hua/project/canvas-moved` 的监听器接收 `CanvasScopeMove`，其中 `canvasId` 标识画布，`from` 和 `to` 分别是移动前后的资产作用域。仅当作用域不同时，监听器才对新旧作用域各发一次 `scope` 刷新通知。当前不搬迁数据行。
+Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `StoryAssetsChange` 的 `kind` 和 `scope` 处理变更。`upsert` 表示按 `assetId` 重读资产（含变体和图片编辑），`delete` 表示按 `assetId` 移除资产。回滚与重复绑定同一图片且主图不变时不通知。
 
 ## Desktop Remote
 

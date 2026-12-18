@@ -1,13 +1,13 @@
 /** 独立内存工作台。绑定权限、链入口和文档服务后可注入 ctx.playbooks。 */
 import type { Logger } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { DocumentError, type Documents, type DocumentScope } from '@hua/documents'
+import type { Documents, DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
-import { locate, validateMethod } from './positions.ts'
+import { validateMethod } from './positions.ts'
 import { createRuns, type RunOptions } from './fake-runs.ts'
-import { basis, sameBasis, ScriptState, validateCreation } from './script.ts'
+import { basis, ScriptState, validateCreation } from './script.ts'
 import type { Checkpoint, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary } from './types.ts'
 
 /** Host 注入的授权、共享 DOC、CHN 服务和提交后通知。 */
@@ -127,29 +127,9 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     decide: runs.decide,
     amend(step, draft) {
       const work = script(step.scriptId)
-      const slot = locate(work.slots, step)
-      const prior = slot.history.at(-1)
-      if (!prior) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
-      if (draft.documentId !== prior.documentId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-      let inputs, doc
-      try {
-        inputs = work.materials(slot)
-        doc = options.documents.read(draft.documentId)
-      } catch (cause) {
-        if (!(cause instanceof DocumentError)) throw cause
-        let code: PlaybookError['code'] = 'HUA_PLY_STALE_INPUT'
-        if (cause.code === 'HUA_DOC_NOT_FOUND') code = 'HUA_PLY_NOT_FOUND'
-        if (cause.code === 'HUA_DOC_STORAGE_FAILED') code = 'HUA_PLY_STORAGE_FAILED'
-        throw new PlaybookError(code, { causeCode: cause.code }, { cause })
-      }
-      if (doc.version !== draft.version || !sameBasis(doc.basisRefs, inputs)) {
-        throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
-      }
-      if (prior.version !== draft.version) {
-        work.check(step.expectedRevision)
-        committed(work, work.append(slot, draft, inputs))
-      }
-      return work.view(slot.position)
+      const cp = work.amend(step, draft)
+      if (cp) committed(work, cp)
+      return work.view(step)
     },
     handoff: (id, episode) => script(id).handoff(episode),
   }

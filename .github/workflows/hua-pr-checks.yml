@@ -60,10 +60,23 @@ jobs:
         shell: bash
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && {
+            pnpm exec tsc --project hua/packages/content/playbooks/tsconfig.contract-test.json
             shopt -s nullglob
             for check in hua/scripts/verify-*.{ts,mjs}; do
               pnpm exec tsx "$check"
             done
+          }
+      - name: Verify documentation graphs for contract changes
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && {
+            if git diff --name-only "$PR_BASE_SHA"...HEAD | grep -Eq '^hua/packages/.*/src/contract\.ts$'; then
+              pnpm run verify-doc-graphs
+            else
+              echo 'No hua package contract changes. Skipping documentation graph verification.'
+            fi
           }
       - name: Archive built workspace outputs
         shell: bash

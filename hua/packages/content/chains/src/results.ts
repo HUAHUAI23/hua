@@ -7,7 +7,7 @@ import type { CostEstimate } from '@hua/generation'
 import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetInput } from '@hua/story-assets'
 import type { StyleProfileInput } from '@hua/style-profiles'
-import type { ChainErrorCode } from './errors.ts'
+import type { ChainDiagnostic, ChainErrorCode } from './errors.ts'
 import type { ChainKey, ChainRunId, ChainScope, StyleSource, WatchSegment } from './requests.ts'
 
 /** 运行内稳定的资产候选项，独立于 AST 最终分配的引用键。 */
@@ -51,7 +51,7 @@ export interface WatchObservation extends WatchSegment {
 /** 文档候选携带实际读取的依据。图中的逐镜报告可含阻塞项。 */
 export type ChainCandidate =
   | { readonly chain: 'screenplay'; readonly content: string; readonly basisRefs: readonly BasisRef[] }
-  | { readonly chain: 'style'; readonly profile: StyleProfileInput }
+  | { readonly chain: 'style'; readonly profile: StyleProfileInput; readonly unchanged?: true }
   | { readonly chain: 'assets_extract'; readonly items: readonly AssetCandidate[] }
   | { readonly chain: 'storyboard'; readonly content: string; readonly basisRefs: readonly BasisRef[]; readonly shots: readonly StoryboardShot[] }
   | { readonly chain: 'shots_compile'; readonly graph: PlanGraph }
@@ -74,7 +74,7 @@ export type ApplyReceipt =
 /** 各次尝试合计的用量和可定位的诊断。 */
 export interface ChainAccounting {
   readonly usage: CostEstimate
-  readonly diagnostics: readonly { readonly code: string; readonly message: string; readonly shotId?: ShotId }[]
+  readonly diagnostics: readonly ChainDiagnostic[]
 }
 
 /** 执行器只产生候选和用量，应用回执由 Host 单独追加。 */

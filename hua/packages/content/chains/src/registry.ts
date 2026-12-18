@@ -27,7 +27,7 @@ export interface ChainExecution {
   readonly runId: ChainRunId
   readonly owner?: Agent
   /** 仅绑定已审批模型的 Host job 提供。 */
-  readonly model?: Pick<ChainModelStream, 'streamChainText' | 'usage'>
+  readonly model?: Pick<ChainModelStream, 'streamChainText' | 'usage' | 'limits' | 'context'>
   readonly signal: AbortSignal
   /** 进度和截至当前已发生的累计用量，取消时保留。 */
   readonly progress: (completed: number, usage: CostEstimate, attempt?: number) => void

@@ -325,6 +325,20 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(apply).toHaveBeenCalledTimes(1)
   })
 
+  it('原文仍列在目录但版本已缺失时，首稿不能估价，待审稿只能拒绝', async () => {
+    const { service, step, documents, ready, apply } = setup()
+    const missing = () => { throw new DocumentError('HUA_DOC_VERSION_NOT_FOUND') }
+    const read = vi.spyOn(documents, 'read').mockImplementation(missing)
+    expect(service.read(step.scriptId).actions).toEqual([])
+    expect(() => service.estimate(step)).toThrow(error('HUA_PLY_MISSING_INPUT'))
+    read.mockRestore()
+    const run = await ready()
+    vi.spyOn(documents, 'read').mockImplementation(missing)
+    expect(service.read(step.scriptId).actions).toEqual(['reject'])
+    expect(() => service.decide(step, run.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(apply).not.toHaveBeenCalled()
+  })
+
   it('上游在待审期间变版时保留候选供拒绝，禁止写入', async () => {
     const { service, step, ready, documents, source, apply } = setup()
     const run = await ready()

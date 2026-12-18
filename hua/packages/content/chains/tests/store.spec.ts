@@ -372,6 +372,7 @@ it('风格候选与档案修订回执可重放，损坏的目标不能被采纳'
   if (intent.state !== 'pending') throw new Error('缺少风格占位')
   const receipt = { kind: 'style', runId: id, id: style.intent.current!.id, rev: 3 } as const
   expect(() => store.commitApplication(intent.id, { ...receipt, id: newStyleProfileId() })).toThrow('HUA_CHAIN_OUTPUT_INVALID')
+  expect(() => store.commitApplication(intent.id, { ...receipt, rev: 2 })).toThrow('HUA_CHAIN_OUTPUT_INVALID')
   store.commitApplication(intent.id, receipt)
   expect(store.outcome(id)).toEqual({ ...result, runId: id, receipts: [receipt] })
   database.transaction(db => db.run("UPDATE chain_applications SET receipt_json=json_set(receipt_json, '$.receipt.id', ?)", [newStyleProfileId()]))
@@ -382,6 +383,33 @@ it('风格候选与档案修订回执可重放，损坏的目标不能被采纳'
     db.run("UPDATE chain_runs SET outcome_json=json_set(outcome_json, '$.candidate.profile.extra', 1)")
   })
   expect(() => store.beginApplication(id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+})
+
+it('无变更风格候选要求保留原修订号，空档案首次提炼禁止标记 unchanged', () => {
+  const { store, database } = setup()
+  const firstStyle: ChainRequest<'style'> = {
+    ...request, chain: 'style', idempotencyKey: 'style-first-unchanged', intent: { description: '首次提炼' },
+  }
+  const profile = { summary: '暮色', image: { prompt: '低光' }, video: { prompt: '推镜' } }
+  const { run: { id: firstId } } = store.reserve({ ...input, request: firstStyle }, sessionId, 'CNY')
+  expect(() => store.settle(firstId, { ...compiled, candidate: { chain: 'style', profile, unchanged: true } }))
+    .toThrow('HUA_CHAIN_OUTPUT_INVALID')
+
+  const style: ChainRequest<'style'> = {
+    ...request, chain: 'style', idempotencyKey: 'style-rev-unchanged',
+    intent: { description: '保持原样', current: { id: newStyleProfileId(), rev: 2 } },
+  }
+  const result = { ...compiled, candidate: { chain: 'style', profile, unchanged: true } } as const
+  const { run: { id } } = store.reserve({ ...input, request: style }, sessionId, 'CNY')
+  store.settle(id, result)
+  const intent = store.beginApplication(id, all, input.initiator)
+  if (intent.state !== 'pending') throw new Error('缺少无变更风格占位')
+  const receipt = { kind: 'style', runId: id, id: style.intent.current!.id, rev: 2 } as const
+  expect(() => store.commitApplication(intent.id, { ...receipt, rev: 3 })).toThrow('HUA_CHAIN_OUTPUT_INVALID')
+  store.commitApplication(intent.id, receipt)
+  expect(store.outcome(id)).toEqual({ ...result, runId: id, receipts: [receipt] })
+  database.transaction(db => db.run("UPDATE chain_applications SET receipt_json=json_set(receipt_json, '$.receipt.rev', 3) WHERE id=?", [intent.id]))
+  expect(() => store.outcome(id)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
 })
 
 it('分镜候选保留文档版本、镜号和依据', () => {

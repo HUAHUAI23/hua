@@ -6,7 +6,7 @@ import type { Documents } from '@hua/documents'
 import type { GenerationService, ModelCapabilities } from '@hua/generation'
 import type { MediaObjectId } from '@hua/ids'
 import { assemblePromptSnapshot, getPromptPack, type PromptPacks } from '@hua/prompt-packs'
-import type { RemoteAssetManifest, StoryAssets } from '@hua/story-assets'
+import type { AssetId, AssetType, RemoteAssetManifest, StoryAssets, VariantId } from '@hua/story-assets'
 import type { StyleProfile, StyleProfiles } from '@hua/style-profiles'
 import type { Chains } from './contract.ts'
 import { fingerprint } from './stored-input.ts'
@@ -31,12 +31,33 @@ export interface ChainInputServices {
   ) => Promise<readonly ChainAttachmentBlock[]>
 }
 
+/** 冻结清单中的单个资产状态摘要，供 `assets_extract` 比对状态差异与继承目标。 */
+export interface AssetInventoryVariant {
+  readonly id: VariantId
+  readonly stateKey: string
+  readonly title: string
+  readonly refKey: string
+  readonly inheritsFromVariantId?: VariantId
+}
+
+/** 冻结清单中的单个资产摘要，保留真实标识、名称、描述与状态集合。 */
+export interface AssetInventoryEntry {
+  readonly id: AssetId
+  readonly type: AssetType
+  readonly refKey: string
+  readonly name: string
+  readonly description: string | null
+  readonly variants: readonly AssetInventoryVariant[]
+}
+
 /** 除模型消息外，保留 DOC 版本与区间、资产索引和风格修订号供后续校验使用。 */
 export interface ChainContext {
   readonly documents: readonly (DocumentSource & { readonly content: string })[]
   readonly assets?: RemoteAssetManifest
   /** AST 没有修订号，按清单内资产分别记录更新前的内容指纹。 */
   readonly assetFingerprints?: Readonly<Record<string, string>>
+  /** `assets_extract` 冻结的清单内资产摘要，用于差异对比与真实 ID 绑定。 */
+  readonly assetInventory?: readonly AssetInventoryEntry[]
   readonly video?: ModelCapabilities
   readonly firstFrame?: ModelCapabilities
   readonly profile?: StyleProfile
@@ -55,6 +76,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
   const documents: (DocumentSource & { content: string })[] = []
   let assets: RemoteAssetManifest | undefined
   let assetFingerprints: Record<string, string> | undefined
+  let assetInventory: AssetInventoryEntry[] | undefined
   let profile: StyleProfile | undefined
   let media: readonly ChainMediaSource[] = []
 
@@ -79,8 +101,26 @@ export function resolveContext(input: ChainRequest, services: Readers) {
     assets = { text, refs: Object.fromEntries(refs) }
     if (input.chain === 'assets_extract') {
       assetFingerprints = {}
+      assetInventory = []
       for (const ref of refs.values()) {
-        if (ref.kind === 'asset') assetFingerprints[ref.assetId] = fingerprint(services.storyAssets.get(ref.assetId))
+        if (ref.kind === 'asset') {
+          const detail = services.storyAssets.get(ref.assetId)
+          assetFingerprints[ref.assetId] = fingerprint(detail)
+          assetInventory.push({
+            id: detail.id,
+            type: detail.type,
+            refKey: detail.refKey,
+            name: detail.name,
+            description: detail.description,
+            variants: detail.variants.map(({ id, stateKey, title, refKey, inheritsFromVariantId }) => ({
+              id,
+              stateKey,
+              title,
+              refKey,
+              ...(inheritsFromVariantId !== undefined && { inheritsFromVariantId }),
+            })),
+          })
+        }
       }
     }
     return { assets: text, style: intent.style && style(intent.style) }
@@ -101,6 +141,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
           draft: intent.draft && read(intent.draft), continuity: intent.continuity?.map(read),
         }
       case 'style':
+        if (!intent.current && services.styleProfiles.read(scope)) throw new ChainError('HUA_CHAIN_STALE_INPUT')
         return {
           description: intent.description, script: intent.script && read(intent.script),
           current: intent.current && style(intent.current),
@@ -138,7 +179,15 @@ export function resolveContext(input: ChainRequest, services: Readers) {
   }
 
   const text = JSON.stringify(fields())
-  const context: ChainContext = { documents, media, ...capabilities, ...(assets && { assets }), ...(assetFingerprints && { assetFingerprints }), ...(profile && { profile }) }
+  const context: ChainContext = {
+    documents,
+    media,
+    ...capabilities,
+    ...(assets && { assets }),
+    ...(assetFingerprints && { assetFingerprints }),
+    ...(assetInventory && { assetInventory }),
+    ...(profile && { profile }),
+  }
   return { context, text }
 }
 

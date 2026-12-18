@@ -65,7 +65,11 @@ async function dispatch(entry: Entry, module: ReturnType<ChainRegistry['resolve'
         }
       },
     })
-    if (completion.status === 'succeeded' && completion.candidate.chain !== entry.request.chain) {
+    if (completion.status === 'succeeded' && (
+      completion.candidate.chain !== entry.request.chain
+      || (completion.candidate.chain === 'style' && completion.candidate.unchanged
+        && entry.request.chain === 'style' && !entry.request.intent.current)
+    )) {
       settle(entry, { status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', usage: completion.usage, diagnostics: completion.diagnostics })
     } else {
       settle(entry, completion)
