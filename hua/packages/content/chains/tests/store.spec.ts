@@ -442,7 +442,7 @@ it('补读最后一次修复进度，中断只提交一次且区分未派发与�
   })
 })
 
-it('目标写入后回执中断，重启核实文档身份并补记原回执', () => {
+it('目标写入后最终回执提交中断，重启从持久化回执补记', () => {
   const { database, store, path } = setup()
   const { run } = store.reserve(input, sessionId, 'CNY')
   store.settle(run.id, script)
@@ -459,7 +459,6 @@ it('目标写入后回执中断，重启核实文档身份并补记原回执', (
     },
     context: () => ({ documents: [], media: [] }),
     verify() { return undefined },
-
   }
   database.transaction(db => { db.exec("CREATE TRIGGER refuse_receipt BEFORE UPDATE OF receipt_json ON chain_applications BEGIN SELECT RAISE(ABORT, 'receipt'); END") })
   expect(() => applyStoredCandidate(store, host, run.id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
