@@ -131,3 +131,73 @@ it('retains tombstones without advancing the script revision and unregisters the
   database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
   for (const [table, id] of entities) expect(() => write(table, { id })).toThrow(localOnly)
 })
+
+it('reserves one slot per script through uncertainty and releases it in every terminal state', async () => {
+  const { database, script, run, write } = await fixture()
+  const other = uuidv7()
+  write('scripts', { ...script, id: other })
+  run('queued', other)
+  const before = outbox(database)
+  const id = run('queued')
+  const transition = (state: playbooks.RunState) => {
+    database.transaction(db => db.run('UPDATE script_runs SET state = ? WHERE id = ?', [state, id]))
+  }
+  expect(() => run('queued')).toThrow(/UNIQUE/)
+  for (const state of ['running', 'awaiting_checkpoint', 'applying', 'unknown'] as const) {
+    transition(state)
+    expect(() => run('queued')).toThrow(/UNIQUE/)
+  }
+  transition('cancelled')
+  for (const state of ['adopted', 'rejected', 'failed', 'interrupted'] as const) run(state)
+  run('queued')
+  expect(() => transition('running')).toThrow(/UNIQUE/)
+  expect(outbox(database)).toEqual(before)
+})
+
+it('scopes request IDs to the script and reserves non-null chain IDs even after completion', async () => {
+  const { script, run, write } = await fixture()
+  const other = uuidv7()
+  write('scripts', { ...script, id: other })
+  const request = uuidv7()
+  const chain = uuidv7()
+  run('failed', script.id, request, chain)
+  run('failed', other, request)
+  expect(() => run('failed', script.id, request)).toThrow(/UNIQUE/)
+  expect(() => run('failed', other, uuidv7(), chain)).toThrow(/UNIQUE/)
+  expect(() => run('queued', uuidv7())).toThrow(/FOREIGN KEY/)
+})
+
+it('restricts methods to their scope, checkpoint parents to their position and receipts to their script', async () => {
+  const { database, script, checkpoint, write, run } = await fixture()
+  for (const patch of [{ scope_kind: 'canvas' }, { scope_id: uuidv7() }, { method_id: uuidv7() }]) {
+    expect(() => write('scripts', { ...script, id: uuidv7(), ...patch })).toThrow(/FOREIGN KEY/)
+  }
+  const other = uuidv7()
+  write('scripts', { ...script, id: other })
+  write('script_checkpoints', checkpoint)
+  const child = { ...checkpoint, id: uuidv7(), seq: 2, parent_id: checkpoint.id, version: 2 }
+  for (const patch of [{ script_id: other }, { stage_id: 'next' }, { step_id: 'next' }, { episode_no: 1 }]) {
+    expect(() => write('script_checkpoints', { ...child, ...patch })).toThrow(/FOREIGN KEY/)
+  }
+  write('script_checkpoints', child)
+  const id = run('applying', other)
+  expect(() => database.transaction(db => db.run('UPDATE script_runs SET checkpoint_id = ? WHERE id = ?', [child.id, id])))
+    .toThrow(/FOREIGN KEY/)
+})
+
+it('rejects invalid IDs, versions, position numbers, run states and malformed stored JSON', async () => {
+  const { database, script, method, checkpoint, write, run } = await fixture()
+  for (const patch of [{ id: 'bad' }, { definition_json: '{}' }, { definition_json: JSON.stringify({ ...definition, formatVersion: 0 }) }]) {
+    expect(() => write('script_methods', { ...method, ...patch })).toThrow(/CHECK/)
+  }
+  for (const patch of [{ source_version: 0 }, { revision: 0 }, { episodes_json: '[]' }, { episodes_json: '{}' }]) {
+    expect(() => write('scripts', { ...script, ...patch })).toThrow(/CHECK/)
+  }
+  for (const patch of [{ episode_no: -1 }, { seq: 0 }, { version: 0 }, { inputs_json: '{}' }, { inputs_json: '[' }]) {
+    expect(() => write('script_checkpoints', { ...checkpoint, ...patch })).toThrow(/CHECK/)
+  }
+  run('queued')
+  for (const assignment of ["state = 'other'", "position_json = '{}'", "target_json = '[]'", "inputs_json = 'null'"]) {
+    expect(() => database.transaction(db => db.run(`UPDATE script_runs SET ${assignment}`))).toThrow(/CHECK/)
+  }
+})
