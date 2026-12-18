@@ -241,9 +241,9 @@ export type StoryAssetsChange =
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
-     * An asset write committed or a canvas changed its visible scope.
+     * An asset write committed.
      * @mode emit
-     * @param change - Which asset or scope consumers should reload.
+     * @param change - The affected asset, its scope, and the write operation.
      */
     'hua/story-assets/changed'(change: StoryAssetsChange): void
   }

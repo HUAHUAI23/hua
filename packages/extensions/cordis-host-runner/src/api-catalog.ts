@@ -6644,14 +6644,6 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: '运行标识与已提交状态。' }],
   },
   {
-    name: 'hua/project/canvas-moved',
-    mode: 'emit',
-    signature: '\'hua/project/canvas-moved\'(move: CanvasScopeMove): void',
-    summary: 'The project service changed the canvas membership.',
-    description: 'The project service changed the canvas membership.',
-    parameters: [{ name: 'move', description: 'Canvas and its old and new asset scopes.' }],
-  },
-  {
     name: 'hua/reference/changed',
     mode: 'emit',
     signature: '\'hua/reference/changed\'(change: ReferenceChanged): void',
@@ -6663,9 +6655,9 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'hua/story-assets/changed',
     mode: 'emit',
     signature: '\'hua/story-assets/changed\'(change: StoryAssetsChange): void',
-    summary: 'An asset write committed or a canvas changed its visible scope.',
-    description: 'An asset write committed or a canvas changed its visible scope.',
-    parameters: [{ name: 'change', description: 'Which asset or scope consumers should reload.' }],
+    summary: 'An asset write committed.',
+    description: 'An asset write committed.',
+    parameters: [{ name: 'change', description: 'The affected asset, its scope, and the write operation.' }],
   },
   {
     name: 'hua/task/local-recovered',
