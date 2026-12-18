@@ -4,7 +4,7 @@ import type { Documents } from '@hua/documents'
 import type { GenerationService } from '@hua/generation'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { StoryAssets } from '@hua/story-assets'
-import type { StyleProfiles } from '@hua/style-profiles'
+import { StyleProfileError, type StyleProfiles } from '@hua/style-profiles'
 import { ChainError } from './errors.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
@@ -58,8 +58,15 @@ export function writeCandidate(
     return { kind: 'document', runId, documentId: saved.documentId, version: saved.version }
   }
   if (request.chain === 'style' && candidate.chain === 'style') {
-    const saved = targets.styleProfiles.save(scope, candidate.profile, request.intent.current?.rev ?? null)
-    return { kind: 'style', runId, id: saved.id, rev: saved.rev }
+    try {
+      const saved = targets.styleProfiles.save(scope, candidate.profile, request.intent.current?.rev ?? null)
+      return { kind: 'style', runId, id: saved.id, rev: saved.rev }
+    } catch (cause) {
+      if (cause instanceof StyleProfileError && cause.code === 'HUA_STYLE_PROFILE_REV_CONFLICT') {
+        throw new ChainError('HUA_CHAIN_WRITE_CONFLICT', { cause })
+      }
+      throw cause
+    }
   }
   if (request.chain === 'shots_compile' && candidate.chain === 'shots_compile') {
     return { kind: 'plan', runId, result: targets.insertPlan(request.intent.canvasId, candidate.graph, runId) }

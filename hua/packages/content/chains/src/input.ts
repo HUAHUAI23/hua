@@ -141,6 +141,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
           draft: intent.draft && read(intent.draft), continuity: intent.continuity?.map(read),
         }
       case 'style':
+        if (!intent.current && services.styleProfiles.read(scope)) throw new ChainError('HUA_CHAIN_STALE_INPUT')
         return {
           description: intent.description, script: intent.script && read(intent.script),
           current: intent.current && style(intent.current),
