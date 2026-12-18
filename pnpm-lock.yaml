@@ -3756,6 +3756,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/ffmpeg':
+        specifier: workspace:~
+        version: link:../ffmpeg
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids

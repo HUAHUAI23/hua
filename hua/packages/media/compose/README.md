@@ -2,7 +2,9 @@
 
 [成片合成规格](../../../docs/modules/CMP.md)的 Host 服务定义。工具和工作台通过 `ctx.compose` 调用 `validate`、`create`、`get`、`list` 和 `cancel`。任务归属项目，TSK 为本地任务分配 `ComposeTaskId`。
 
-`EditListSchema` 解析外部及持久化的 EDL v1。清单含单视频轨、附加混音、纯文本字幕和横版或竖版 30 fps MP4 规格。时间单位为毫秒。素材仅以媒体 ID 引用，字幕保留换行，渲染时仍需作为数据转义。预检负责检查源时长、项目权限、编码能力与剩余空间。
+`EditListSchema` 解析外部及持久化的 EDL v1。清单含单视频轨、附加混音、纯文本字幕和横版或竖版 30 fps MP4 规格。时间单位为毫秒。素材仅以媒体 ID 引用，字幕保留换行，渲染时仍需作为数据转义。`placeClips` 按每段指向下一段的叠化时长放置片段，帧数按累计时间边界取整。`preflightCompose` 负责检查 EDL、项目内 ready 且可读的素材、Host 总时长、音轨数、字幕 UTF-8 字节数、CMP-2a 的叠化和字幕能力，以及临时空间上限和当前可用空间。
+
+`estimateComposeBytes` 按配方视频和音频码率估算逐段规范化文件、成片和导入副本，峰值再加 Host 配置的安全余量。`createFakeCompose` 支持注入同一套配置、磁盘读取器和 `@hua/ffmpeg`，因此契约测试覆盖真实预检路径。移植的纯时间线逻辑来自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts`，测试参考 `compose-engine.test.ts`，没有移植 mina 的服务端路由、仓储或队列。
 
 同项目、同提交键只接受同一发起者和同一清单的重放。重放返回原任务的当前快照，失败或取消后重做须换键。调用方按 `ComposeError.code` 处理失败，底层原因仅供 Host 诊断。
 
