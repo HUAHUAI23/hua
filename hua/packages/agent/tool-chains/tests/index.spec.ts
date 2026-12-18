@@ -168,7 +168,7 @@ describe('@hua/tool-chains', () => {
 
     const askedReasons: string[] = []
     const approveSpy = vi.spyOn(ctx.approval, 'request').mockImplementation(async req => {
-      askedReasons.push(req.reason)
+      askedReasons.push(req.reason ?? '')
       return 'allowed-once'
     })
 
@@ -616,7 +616,9 @@ describe('@hua/tool-chains', () => {
     expect(first.tools).toEqual(['chain_list', 'chain_run'])
     await flushMicrotasks()
 
-    const runMeta = first.events.find(event => event.type === 'tool/result' && event.data.meta && (event.data.meta as { schema?: string }).schema === 'hua.chain.run.v1')?.data.meta as { runId: string; schema: string } | undefined
+    const runMeta = first.events
+      .filter(event => event.type === 'tool/result')
+      .find(event => event.data.meta && (event.data.meta as { schema?: string }).schema === 'hua.chain.run.v1')?.data.meta as { runId: string; schema: string } | undefined
     assert.isDefined(runMeta)
 
     // Turn 2: chain_read summary -> chain_apply -> final assistant text
