@@ -41,7 +41,7 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 
 `createFakeLocalTasks({ database, events: ctx, startJob: spec => ctx.jobs.start(spec) })` 使用内存快照和夹具提供的事务。注册执行器后，用 `run(projectId, taskId)` 认领一项任务。可在执行器挂起时调用 `recover(projectId, taskId)` 撤销执行权，然后重新认领。fake 不自动调度，不持久化队列和投递收据。
 
-Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_tasks` 模块迁移创建 SQLite 队列表。入队、清单写入和输入引用回调在同一个同步事务中提交，`(kind, project_id, idempotency_key)` 唯一约束负责跨服务并发收敛。`claim` 在条件更新中递增代次和状态版本，进度与终态回调也带有代次条件，旧执行器不能写入新代次。启动时保留排队任务。执行器注册时，逐项复查启动时运行中的代次，已提交终态或已换代的跳过。已请求取消的补结取消，其余以原阶段和 `HUA_COMPOSE_INTERRUPTED` 结算失败。每项调用 `onSettled`，提交后依次发送终态和恢复事件。回调失败时当前任务回滚，注册失败，重新注册可继续处理未结任务。
+Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_tasks` 模块迁移创建 SQLite 队列表。入队、清单写入和输入引用回调在同一个同步事务中提交，`(kind, project_id, idempotency_key)` 唯一约束负责跨服务并发收敛。`claim` 在条件更新中递增代次和状态版本，进度与终态回调也带有代次条件，旧执行器不能写入新代次。Host 启用 `dispatch`，执行器注册完成或有新任务入队后按创建时间和任务 ID 串行认领排队项。调度异常记录到 Host 日志并停止本轮。省略 `dispatch` 的夹具使用手动调度。执行器注册时，逐项复查启动时运行中的代次，已提交终态或已换代的跳过。已请求取消的补结取消，其余以原阶段和 `HUA_COMPOSE_INTERRUPTED` 结算失败。每项调用 `onSettled`，提交后依次发送终态和恢复事件。回调失败时当前任务回滚，注册失败，重新注册可继续处理未结任务。
 
 `tests/local-contract.ts` 导出 `localTaskContract`。夹具提供独立的 `ctx.huaDb`、`ctx.localTasks` 和手动调度入口。用例通过真实 SQLite 写事务验证回滚和提交后的可见性，通过 Host Job 注册表验证原 Session 归属、取消和卸载。
 

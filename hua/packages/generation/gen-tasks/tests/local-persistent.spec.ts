@@ -4,7 +4,7 @@ import { TaskInitiatorSchema } from '@hua/contracts'
 import { openTestDatabase, type SqliteSession } from '@hua/db'
 import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
 import { newMediaObjectId, newProjectId, uuidv7 } from '@hua/ids'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { localTaskContract } from './local-contract.ts'
 
 function setup() {
@@ -268,6 +268,39 @@ describe('ctx.localTasks SQLite service', () => {
     database.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS)
     expect(database.read(db => db.all('SELECT task_id,status_version,session_id,state FROM local_task_deliveries')))
       .toEqual([{ task_id: id, status_version: 2, session_id: 'original', state: 'delivered' }])
+  })
+
+  it('Host 注册执行器后继续排队任务，跳过中断、取消和已完成项', async () => {
+    const { service, ctx } = setup()
+    const input = request()
+    const { projectId } = input
+    const enqueue = () => service.enqueue({ ...input, idempotencyKey: uuidv7() }, () => {}).taskId
+    const success = { status: 'succeeded', outputMediaId: newMediaObjectId() } as const
+    ctx.effect(() => service.registerExecutor('compose', { run: async () => success }))
+    const completed = await service.run(projectId, enqueue())
+    const interrupted = enqueue()
+    service.claim(projectId, interrupted)
+    const queued = enqueue()
+    service.dispose()
+
+    const onError = vi.fn()
+    const host = createPersistentLocalTasks({
+      database: ctx.huaDb, events: ctx, startJob: spec => ctx.jobs.start(spec), dispatch: { onError },
+    })
+    onTestFinished(() => { host.dispose() })
+    const run = vi.fn(async () => success)
+    ctx.effect(() => host.registerExecutor('compose', { run }))
+    const cancelled = host.enqueue({ ...input, idempotencyKey: uuidv7() }, () => {})
+    await host.cancel(projectId, cancelled.taskId)
+    await vi.waitFor(() => { expect(host.get(projectId, queued)).toMatchObject(success) })
+    expect(host.get(projectId, completed.taskId)).toEqual(completed)
+    expect(host.get(projectId, interrupted).status).toBe('failed')
+    expect(host.get(projectId, cancelled.taskId).status).toBe('cancelled')
+    expect(run).toHaveBeenCalledOnce()
+    const next = host.enqueue({ ...input, idempotencyKey: uuidv7() }, () => {})
+    await vi.waitFor(() => { expect(host.get(projectId, next.taskId)).toMatchObject(success) })
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(onError).not.toHaveBeenCalled()
   })
 
   it('跨服务同键并发由 SQLite 唯一约束收敛，认领只允许一个代次', async () => {

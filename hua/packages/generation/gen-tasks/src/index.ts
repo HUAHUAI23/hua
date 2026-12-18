@@ -1144,6 +1144,7 @@ export function apply(ctx: Context, config: Config): void {
   const localTasks = createPersistentLocalTasks({
     database: ctx.huaDb,
     events: ctx,
+    dispatch: { onError(error) { ctx.logger.warn('本地任务调度中断', error) } },
     startJob: spec => ctx.jobs.start(spec),
   })
   ctx.effect(() => () => { localTasks.dispose() }, 'hua-local-tasks.lifecycle')

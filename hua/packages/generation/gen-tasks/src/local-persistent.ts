@@ -26,6 +26,8 @@ export interface PersistentLocalTaskOptions {
   readonly events: Pick<Context, 'emit'>
   readonly startJob: (spec: JobSpec) => JobId
   readonly now?: () => number
+  /** Host 开启串行调度并负责报告存储异常。省略时由调用方手动认领。 */
+  readonly dispatch?: { readonly onError: (error: unknown) => void }
 }
 
 /** Persistent local task service with test-visible claim and recovery controls. */
@@ -407,6 +409,31 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     }
   }
 
+  let scheduled = false
+  function schedule(): void {
+    const { dispatch } = options
+    if (!dispatch || disposed || scheduled || !executors.has('compose')) return
+    scheduled = true
+    queueMicrotask(() => { void drain(dispatch.onError) })
+  }
+
+  async function drain(onError: (error: unknown) => void): Promise<void> {
+    try {
+      while (!disposed && executors.has('compose')) {
+        const next = options.database.read(db => db.get(
+          "SELECT * FROM local_tasks WHERE status='queued' ORDER BY created_at, task_id LIMIT 1",
+        ))
+        if (!next) return
+        const task = taskFromRow(next)
+        await run(task.projectId, task.taskId)
+      }
+    } catch (error) {
+      onError(error)
+    } finally {
+      scheduled = false
+    }
+  }
+
   const service: PersistentLocalTasks = {
     registerExecutor(kind, executor) {
       if (disposed || executors.has(kind)) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
@@ -420,6 +447,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
         executors.delete(kind)
         throw error
       }
+      schedule()
       return () => { if (executors.get(kind) === executor) executors.delete(kind) }
     },
     findByKey,
@@ -444,7 +472,10 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
         runSync(() => write(db, taskId))
         return { task: lookup(db, input.projectId, taskId), created: true }
       })
-      if (created) emitUpdated(task)
+      if (created) {
+        emitUpdated(task)
+        schedule()
+      }
       return structuredClone(task)
     },
     get(projectId, taskId) { return options.database.read(db => structuredClone(lookup(db, projectId, taskId))) },
