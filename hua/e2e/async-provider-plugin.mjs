@@ -43,7 +43,7 @@ async function readJsonBody(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-async function inlineReplayOutputs(outputs, transport, signal) {
+async function inlineReplayOutputs(outputs, endpoint, logicalOrigin, signal) {
   if (!Array.isArray(outputs) || outputs.length === 0) return outputs
   const resolved = []
   for (const output of outputs) {
@@ -51,7 +51,15 @@ async function inlineReplayOutputs(outputs, transport, signal) {
       resolved.push(output)
       continue
     }
-    const response = await transport.request(output.url, { method: 'GET', ...(signal ? { signal } : {}) })
+    const parsed = new URL(output.url)
+    if (parsed.origin !== logicalOrigin) {
+      throw new GenerationError(`Unexpected replay output origin: ${parsed.origin}`, 'HUA_GEN_INVALID_CONFIG')
+    }
+    const response = await fetch(`${endpoint}${parsed.pathname}${parsed.search}`, {
+      method: 'GET',
+      redirect: 'error',
+      ...(signal ? { signal } : {}),
+    })
     if (!response.ok) {
       throw new GenerationError(`Replay output download returned HTTP ${response.status}`, 'HUA_GEN_PROVIDER_RETRYABLE')
     }
@@ -166,7 +174,7 @@ export function apply(ctx) {
       if (result.status === 'succeeded' && result.outputs?.length) {
         return {
           ...result,
-          outputs: await inlineReplayOutputs(result.outputs, context.transport, context.signal),
+          outputs: await inlineReplayOutputs(result.outputs, endpoint, logicalOrigin, context.signal),
         }
       }
       return result
@@ -195,7 +203,7 @@ export function apply(ctx) {
         return {
           status: 'succeeded',
           providerTaskId: data.id,
-          outputs: await inlineReplayOutputs(rawOutputs, context.transport, context.signal),
+          outputs: await inlineReplayOutputs(rawOutputs, endpoint, logicalOrigin, context.signal),
           ...(data.usage ? { usage: data.usage } : {}),
         }
       }

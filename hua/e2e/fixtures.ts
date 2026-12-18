@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -70,6 +70,48 @@ function project(home: string, electron: string) {
   })
 }
 
+async function prepareManagedFfmpegEnv(home: string): Promise<Record<string, string>> {
+  if (
+    process.env.HUA_FFMPEG_ROOT
+    && process.env.HUA_FFMPEG_VERSION
+    && process.env.HUA_FFMPEG_SHA256
+    && process.env.HUA_FFPROBE_SHA256
+  ) {
+    return {
+      HUA_FFMPEG_ROOT: process.env.HUA_FFMPEG_ROOT,
+      HUA_FFMPEG_VERSION: process.env.HUA_FFMPEG_VERSION,
+      HUA_FFMPEG_SHA256: process.env.HUA_FFMPEG_SHA256,
+      HUA_FFPROBE_SHA256: process.env.HUA_FFPROBE_SHA256,
+    }
+  }
+  const resourceRoot = join(await realpath(home), 'ffmpeg-bin')
+  const binDir = join(resourceRoot, 'bin')
+  await mkdir(binDir, { recursive: true })
+  const ext = process.platform === 'win32' ? '.exe' : ''
+  const resolveTool = (tool: 'ffmpeg' | 'ffprobe'): string => {
+    if (process.env.HUA_FFMPEG_ROOT) return join(process.env.HUA_FFMPEG_ROOT, 'bin', `${tool}${ext}`)
+    const locator = process.platform === 'win32' ? 'where' : 'which'
+    return execFileSync(locator, [tool], { encoding: 'utf8' }).trim().split(/\r?\n/)[0]!
+  }
+  const installTool = async (tool: 'ffmpeg' | 'ffprobe') => {
+    const target = join(binDir, `${tool}${ext}`)
+    await copyFile(resolveTool(tool), target)
+    const sha256 = createHash('sha256').update(await readFile(target)).digest('hex')
+    return { path: target, sha256 }
+  }
+  const ffmpegBin = await installTool('ffmpeg')
+  const ffprobeBin = await installTool('ffprobe')
+  const versionOutput = execFileSync(ffmpegBin.path, ['-version'], { encoding: 'utf8' })
+  const version = versionOutput.split(/\s+/)[2]
+  if (!version) throw new Error('Unable to determine local ffmpeg version for E2E fixture')
+  return {
+    HUA_FFMPEG_ROOT: resourceRoot,
+    HUA_FFMPEG_VERSION: version,
+    HUA_FFMPEG_SHA256: ffmpegBin.sha256,
+    HUA_FFPROBE_SHA256: ffprobeBin.sha256,
+  }
+}
+
 /** Only loopback providers and per-run dummy keys are available to the test profile. */
 export async function configureByok(home: string, options: ReplayOptions = {}) {
   const patch = join(home, 'providers.yml')
@@ -99,11 +141,15 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
   const llm = await (options.llm ?? startHuaMockLlmServer)({ apiKey, defaultReply: 'Hua mock reply' })
 
   if (useAsyncProviders) {
-    const providerReplay = await startAsyncProviderReplay(apiKey, options.asyncProviders).catch(async error => {
+    const [providerReplay, ffmpegEnv] = await Promise.all([
+      startAsyncProviderReplay(apiKey, options.asyncProviders),
+      prepareManagedFfmpegEnv(home),
+    ]).catch(async error => {
       await llm.close()
       throw error
     })
     const env: Record<string, string> = {
+      ...ffmpegEnv,
       HUA_MODEL_MODE: 'mock',
       HUA_MOCK_LLM_URL: llm.baseURL,
       HUA_MOCK_API_KEY: apiKey,
