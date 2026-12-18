@@ -1,4 +1,4 @@
-/** 内存服务用稳定 ID 展开全剧和逐集位置，顺序门槛与实际送给 CHN 的材料分开。 */
+/** 用稳定 ID 展开全剧和逐集位置，顺序门槛与实际送给 CHN 的材料分开。 */
 import { PlaybookError } from './errors.ts'
 import type { Checkpoint, EpisodeSpec, MethodDefinition, Position, StageId, StepDefinition, StepId } from './types.ts'
 

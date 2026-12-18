@@ -10,8 +10,8 @@ import { DocumentError } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookRunEvent } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
-import { locate, type Slot } from './fake-positions.ts'
-import { sameBasis, type FakeScript } from './fake-script.ts'
+import { locate, type Slot } from './positions.ts'
+import { sameBasis, type ScriptState } from './script.ts'
 import type { Checkpoint, Edit, Quote, QuoteId, RequestId, RunId, RunState, RunView, Step } from './types.ts'
 
 /** 查链入口没有直接应用能力。授权和发起人由 Host 提供。 */
@@ -24,7 +24,7 @@ export interface RunOptions {
 }
 
 interface Entry {
-  readonly script: FakeScript
+  readonly script: ScriptState
   readonly slot: Slot
   readonly quote: Quote
   readonly key: string
@@ -71,9 +71,9 @@ function isActive(state: RunState): boolean {
  */
 export function createRuns(
   options: RunOptions,
-  authorize: (script: FakeScript) => void,
+  authorize: (script: ScriptState) => void,
   notify: (event: PlaybookRunEvent) => void,
-  committed: (script: FakeScript, cp: Checkpoint) => void,
+  committed: (script: ScriptState, cp: Checkpoint) => void,
 ) {
   const { chains, playbookChains } = options
   const runs = new Map<RunId, Entry>()
@@ -108,7 +108,7 @@ export function createRuns(
     })
   }
 
-  function estimate(script: FakeScript, step: Step) {
+  function estimate(script: ScriptState, step: Step) {
     script.check(step.expectedRevision)
     const slot = locate(script.slots, step)
     const { intent, materials } = script.prepare(slot)
@@ -130,7 +130,7 @@ export function createRuns(
     return { quote, request, slot }
   }
 
-  function start(script: FakeScript, step: Step, quoteId: QuoteId, requestId: RequestId): RunView {
+  function start(script: ScriptState, step: Step, quoteId: QuoteId, requestId: RequestId): RunView {
     const requestKey = JSON.stringify([script.id, requestId])
     const prior = requests.get(requestKey)
     if (prior) {
@@ -260,7 +260,7 @@ export function createRuns(
   }
 
   return {
-    estimate: (script: FakeScript, step: Step) => structuredClone(estimate(script, step).quote),
+    estimate: (script: ScriptState, step: Step) => structuredClone(estimate(script, step).quote),
     start, reconcile, decide,
   }
 }
