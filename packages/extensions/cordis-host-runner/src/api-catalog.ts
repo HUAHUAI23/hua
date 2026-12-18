@@ -6620,28 +6620,12 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: '运行标识与已提交状态。' }],
   },
   {
-    name: 'hua/project/canvas-moved',
-    mode: 'emit',
-    signature: '\'hua/project/canvas-moved\'(move: CanvasScopeMove): void',
-    summary: 'The project service changed the canvas membership.',
-    description: 'The project service changed the canvas membership.',
-    parameters: [{ name: 'move', description: 'Canvas and its old and new asset scopes.' }],
-  },
-  {
     name: 'hua/reference/changed',
     mode: 'emit',
     signature: '\'hua/reference/changed\'(change: ReferenceChanged): void',
     summary: '绑定或解除已提交。',
     description: '绑定或解除已提交。',
     parameters: [{ name: 'change', description: '绑定修订号与操作。' }],
-  },
-  {
-    name: 'hua/reference/progress',
-    mode: 'emit',
-    signature: '\'hua/reference/progress\'(progress: RefProgress): void',
-    summary: '状态变化或一批结果已提交。',
-    description: '状态变化或一批结果已提交。',
-    parameters: [{ name: 'progress', description: '当前运行进度，含终态。' }],
   },
   {
     name: 'hua/story-assets/changed',
