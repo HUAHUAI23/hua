@@ -1,6 +1,6 @@
 /** Host 单链 job。SQLite 持有进度和终态，Session job 只负责执行与通知。 */
 import { isDeepStrictEqual } from 'node:util'
-import { checkChainApproval } from './quote.ts'
+import { checkChainApproval, verifyChainQuote } from './quote.ts'
 import { ChainModelStream, type ChainModelBinding } from './stream.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -148,8 +148,10 @@ export class ChainJobs {
     }
     const module = registry.resolve(request.chain, request.locale)
     if (request.chain === 'shots_compile' && !binding.compilerVersion?.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-    if (binding.model) {
-      const { session, quote, policy } = binding.model
+    const approved = binding.model && { ...binding.model }
+    if (approved) {
+      const { session, quote, policy } = approved
+      verifyChainQuote(quote)
       if (session.id !== sessionId || (owner && owner.session !== session)) throw new ChainError('HUA_CHAIN_FORBIDDEN')
       if (session.id !== quote.units[0].request.sessionId || currency !== quote.estimate.currency
         || !isDeepStrictEqual(input, quote.input) || !isDeepStrictEqual(module.protocols, quote.units[0].prompt.protocols)) {
@@ -157,10 +159,11 @@ export class ChainJobs {
       }
       checkChainApproval(quote, policy)
     }
-    const entry = this.#store.reserve(input, sessionId, currency)
+    const dispatch = { ...binding, ...(approved && { model: approved }) }
+    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency)
     if (!entry.created) return entry.run
     this.#notifyProgress(entry.run)
-    return this.#dispatch(entry.run.id, module, binding)
+    return this.#dispatch(entry.run.id, module, dispatch)
   }
 
   #dispatch(id: ChainRunId, module: ReturnType<ChainRegistry['resolve']>, binding: ChainJobBinding): ChainRun {
@@ -209,7 +212,7 @@ export class ChainJobs {
     const id = entry.run.id
     let current = entry
     const model: ChainModelStream | undefined = binding.model && new ChainModelStream(
-      { ...binding.model }, id, signal, (usage, attempt) => progress(current.run.progress.completed, usage, attempt),
+      binding.model, id, signal, (usage, attempt) => progress(current.run.progress.completed, usage, attempt),
     )
     const progress: ChainExecution['progress'] = (completed, usage, attempt = current.run.attempt) => {
       if (!this.#active.has(id) || completed < current.run.progress.completed || attempt < current.run.attempt) return
@@ -231,6 +234,7 @@ export class ChainJobs {
         runId: id, signal, protocols: module.protocols, progress, ...(model && { model }), ...(binding.owner && { owner: binding.owner }),
       })
       if (!this.#active.has(id)) return
+      if (result.status === 'succeeded') model?.complete()
       this.#settle(id, model ? { ...result, usage: model.usage } : result, binding.compilerVersion)
     } catch (error) {
       if (!this.#active.has(id)) return

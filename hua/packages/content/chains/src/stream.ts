@@ -7,7 +7,7 @@ import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
 import { prepareChainRepair } from './input.ts'
 import { checkChainApproval, checkChainTokens, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
-import { callLoggedChainModel, type ChainInputSnapshot } from './replay.ts'
+import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
 import type { ChainRunId } from './requests.ts'
 
 /** 单次实际派发，供 Host 传给 @hua/usage 的 recordUsage。 */
@@ -81,6 +81,15 @@ export class ChainModelStream {
     return { currency: quote.price.currency, amount: amount(quote, this.#metrics), metrics: { ...this.#metrics } }
   }
 
+  /** 成功结算前关闭调用入口，拒绝把尚未结束的流作为候选。 */
+  complete(): void {
+    if (this.#blocked) throw this.#blocked
+    if (this.binding.quote.units.some((_, unit) => !this.#responses.get(unit))) {
+      throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+    }
+    this.#blocked = new ChainError('HUA_CHAIN_INTERRUPTED')
+  }
+
   /**
    * @param unit - 报价中从零开始的工作项序号。
    * @param diagnostic - 仅修复时提供的定位和修复要求。
@@ -93,85 +102,94 @@ export class ChainModelStream {
     this.signal.throwIfAborted()
     const previous = this.#responses.get(unit)
     if (this.#responses.has(unit) && !previous) throw new ChainError('HUA_CHAIN_KEY_CONFLICT')
-    if (previous ? !diagnostic?.trim() : diagnostic !== undefined) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-    if (previous && previous.input.attempt > quote.limits.maxRepairs) throw new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
-    const input = previous
-      ? prepareChainRepair(previous.input, previous.text, diagnostic ?? '')
-      : { ...initial, runId: this.runId }
+    let input: ChainInputSnapshot
+    if (previous) {
+      if (!diagnostic?.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+      if (previous.input.attempt > quote.limits.maxRepairs) throw new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
+      input = prepareChainRepair(previous.input, previous.text, diagnostic)
+    } else {
+      if (diagnostic !== undefined) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+      input = { ...initial, runId: this.runId }
+    }
     checkChainTokens(policy, input.request, quote.limits)
     this.#check()
     this.#responses.set(unit, undefined)
-    const text = await callLoggedChainModel(session, this.binding.ctx.sessions, input, this.signal, async (request, signal) => {
-      this.#check()
-      const assembler = new BlockAssembler()
-      const started = Date.now()
-      const { attempt } = input
-      this.#attempt = Math.max(this.#attempt, attempt)
-      this.#metrics.calls++
-      this.#metrics.unknownCalls++
-      let known: ReturnType<typeof counters> | undefined
-      let preview = ''
-      let finished = false
-      let outcome: ChainCallUsage['outcome'] = 'unknown'
-      try {
-        for await (const chunk of this.binding.ctx.llm.stream({ ...request, signal })) {
-          signal.throwIfAborted()
-          assembler.push(chunk)
-          if (chunk.type === 'text-delta' && this.binding.preview) {
-            preview += chunk.text
-            this.binding.preview({ runId: this.runId, unit, attempt, delta: chunk.text, text: preview })
-          }
-          if (chunk.type === 'usage') {
-            // 同一流的用量是截至当前的快照，后一次替代前一次。
-            const next = counters(chunk.usage)
-            if (!known) this.#metrics.unknownCalls--
-            for (const key of Object.keys(next) as (keyof typeof next)[]) {
-              this.#metrics[key] += next[key] - (known?.[key] ?? 0)
-            }
-            known = next
-            if (next.inputTokens + next.cacheReadTokens + next.cacheWriteTokens > quote.limits.maxInputTokens
-              || next.outputTokens > quote.limits.maxTokens) this.#blocked = new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
-            this.progress(this.usage, this.#attempt)
-          }
-          if (chunk.type === 'finish') {
-            finished = true
-            break
-          }
-        }
-        signal.throwIfAborted()
-        if (!finished || !known) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
-        if (this.#blocked) throw this.#blocked
-        switch (assembler.finish.kind) {
-          case 'stop':
-            outcome = 'succeeded'
-            return assembler.blocks().map(block => block.type === 'text' ? block.text : '').join('')
-          case 'aborted':
-            outcome = 'cancelled'
-            throw new ChainError('HUA_CHAIN_INTERRUPTED')
-          case 'error':
-            outcome = 'failed'
-            throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
-          default:
-            // 截断、工具请求和未知结束类型均不能作为完整文本。
-            outcome = 'failed'
-            throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
-        }
-      } finally {
-        if (!known) this.#blocked = new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
-        this.binding.recordUsage({
-          callRef: `chain:${this.runId}:${unit}:${attempt}`, operation: 'llm', sessionId: session.id,
-          source: request.provider.startsWith('cloud/') ? 'cloud' : 'byok',
-          modelKey: `${request.provider}/${request.model}`, metric: 'token', currency: quote.price.currency,
-          quantity: known ? known.inputTokens + known.outputTokens + known.cacheReadTokens + known.cacheWriteTokens : 0,
-          ...(known && { costRef: amount(quote, known) }),
-          latencyMs: Date.now() - started, outcome: signal.aborted ? 'cancelled' : outcome,
-        })
-        if (!known && !signal.aborted) this.progress(this.usage, this.#attempt)
-      }
-    })
+    const text = await callLoggedChainModel(session, this.binding.ctx.sessions, input, this.signal,
+      (request, signal) => this.#consume(unit, input.attempt, request, signal))
     this.signal.throwIfAborted()
     this.#responses.set(unit, { input, text })
     return text
+  }
+
+  async #consume(unit: number, attempt: number, request: ChainModelRequest, signal: AbortSignal): Promise<string> {
+    const { quote, session, ctx } = this.binding
+    this.#check()
+    const assembler = new BlockAssembler()
+    const started = Date.now()
+    this.#attempt = Math.max(this.#attempt, attempt)
+    this.#metrics.calls++
+    this.#metrics.unknownCalls++
+    let known: ReturnType<typeof counters> | undefined
+    let preview = ''
+    let finished = false
+    let outcome: ChainCallUsage['outcome'] = 'unknown'
+    try {
+      const stream = ctx.llm.stream({ ...request, signal })
+      this.progress(this.usage, this.#attempt)
+      signal.throwIfAborted()
+      for await (const chunk of stream) {
+        signal.throwIfAborted()
+        assembler.push(chunk)
+        if (chunk.type === 'text-delta' && this.binding.preview) {
+          preview += chunk.text
+          this.binding.preview({ runId: this.runId, unit, attempt, delta: chunk.text, text: preview })
+        }
+        if (chunk.type === 'usage') {
+          // 同一流的用量是截至当前的快照，后一次替代前一次。
+          const next = counters(chunk.usage)
+          if (!known) this.#metrics.unknownCalls--
+          for (const key of Object.keys(next) as (keyof typeof next)[]) {
+            this.#metrics[key] += next[key] - (known?.[key] ?? 0)
+          }
+          known = next
+          if (next.inputTokens + next.cacheReadTokens + next.cacheWriteTokens > quote.limits.maxInputTokens
+            || next.outputTokens > quote.limits.maxTokens) this.#blocked = new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
+          this.progress(this.usage, this.#attempt)
+        }
+        if (chunk.type === 'finish') {
+          finished = true
+          break
+        }
+      }
+      signal.throwIfAborted()
+      if (!finished || !known) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      if (this.#blocked) throw this.#blocked
+      switch (assembler.finish.kind) {
+        case 'stop':
+          outcome = 'succeeded'
+          return assembler.blocks().map(block => block.type === 'text' ? block.text : '').join('')
+        case 'aborted':
+          outcome = 'cancelled'
+          throw new ChainError('HUA_CHAIN_INTERRUPTED')
+        case 'error':
+          outcome = 'failed'
+          throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
+        default:
+          // 截断、工具请求和未知结束类型均不能作为完整文本。
+          outcome = 'failed'
+          throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+      }
+    } finally {
+      if (!known) this.#blocked = new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      this.binding.recordUsage({
+        callRef: `chain:${this.runId}:${unit}:${attempt}`, operation: 'llm', sessionId: session.id,
+        source: request.provider.startsWith('cloud/') ? 'cloud' : 'byok',
+        modelKey: `${request.provider}/${request.model}`, metric: 'token', currency: quote.price.currency,
+        quantity: known ? known.inputTokens + known.outputTokens + known.cacheReadTokens + known.cacheWriteTokens : 0,
+        ...(known && { costRef: amount(quote, known) }),
+        latencyMs: Date.now() - started, outcome: signal.aborted ? 'cancelled' : outcome,
+      })
+    }
   }
 
   #check(): void {

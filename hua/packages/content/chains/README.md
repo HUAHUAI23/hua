@@ -57,3 +57,5 @@ Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区�
 新请求以 `quote.input` 登记，`ChainJobBinding.model` 提供报价、Session、审批策略、用量记录和可选预览。传入的 `ctx` 来自已注入 `llm` 与 `sessions` 的 Host provider。登记前、写入 Session 前和确认落盘后均复核审批。已有运行仍按原键查询，不重发。Host 用 `recordUsage` 将单次实际调用交给 `@hua/usage`，同次调用的多条用量快照只取最后一条，推理 token 单列且不重复计费。缺少用量时累计 `unknownCalls` 并停止。
 
 执行器对每项调用 `execution.model.streamChainText(unit)`，序号从零开始。返回正常结束的原文，执行器校验后才可提交候选。可修复时传入第二个参数作为诊断，调用会追加上一轮原文并重新核对输入上限。预览只携带运行 ID、工作项序号、尝试次数、可见增量和本次累计文本。模型 job 用实际累计用量提交进度与终态，执行器返回的估算不会覆盖账目。
+
+派发时先将本次尝试计入 `unknownCalls`，收到用量后更新为已知费用。取消保留最后提交的计数并丢弃迟到的预览。每项必须取得完整输出后，模型 job 才能提交成功候选。已结束的 job 不能再发起修复。

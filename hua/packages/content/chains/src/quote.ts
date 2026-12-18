@@ -137,8 +137,17 @@ export async function prepareChainQuote(
   const quote: Omit<ChainQuote, 'digest'> = {
     input: { ...frozen.input, packDigest: first.packageVersion }, units: [first, ...rest], limits, price: frozen.price, estimate,
   }
-  const digest = createHash('sha256').update(JSON.stringify(quote)).digest('hex')
-  return deepFreeze({ ...quote, digest })
+  return deepFreeze({ ...quote, digest: quoteDigest(quote) })
+}
+
+function quoteDigest(quote: Omit<ChainQuote, 'digest'>): string {
+  return createHash('sha256').update(JSON.stringify(quote)).digest('hex')
+}
+
+/** 登记时核对快照本身，拒绝沿用旧摘要替换材料或限额。 */
+export function verifyChainQuote(quote: ChainQuote): void {
+  const { digest, ...body } = deepFreeze(quote)
+  if (quoteDigest(body) !== digest) throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
 }
 
 /**

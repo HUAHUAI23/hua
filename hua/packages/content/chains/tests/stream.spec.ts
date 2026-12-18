@@ -17,7 +17,7 @@ async function* answer(text: string): AsyncGenerator<StreamChunk> {
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 
-async function host() {
+async function host(custom?: chains.ChainExecutor) {
   const { database, open, execution, services, model } = fixture()
   const { session, ctx } = await open()
   const done = Promise.withResolvers<undefined>()
@@ -52,7 +52,7 @@ async function host() {
     }
   }
   const registry = new chains.ChainRegistry(chains.chainDefinitions.map(({ key }) => ({
-    key, execute, protocols: { en: execution.protocols, 'zh-Hans': execution.protocols },
+    key, execute: custom ?? execute, protocols: { en: execution.protocols, 'zh-Hans': execution.protocols },
   })))
   const binding = {
     registry, sessionId: session.id, currency: rates.currency,
@@ -78,6 +78,9 @@ it('缺价、拒绝、超额、变价或目标改变都不登记 job，也不调
   expect(run).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
   const request: chains.ChainRequest = { ...base, chain: 'screenplay', intent: { instruction: '结尾', target } }
   expect(() => jobs.run({ ...quote.input, request }, binding)).toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
+  const changed = { ...quote, limits: { ...quote.limits, maxRepairs: 10 } }
+  expect(() => jobs.run(quote.input, { ...binding, model: { ...binding.model, quote: changed } }))
+    .toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
   expect(start).not.toHaveBeenCalled()
   expect(stream).not.toHaveBeenCalled()
 })
@@ -163,6 +166,76 @@ it('修复失败也计入累计用量，无用量的流单列未知，均不产�
   await done
   expect(jobs.outcome(id)).toMatchObject({
     status: 'unknown', errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN', usage: { amount: 0.000176, metrics: { calls: 2, unknownCalls: 1 } },
+  })
+  expect(jobs.outcome(id)).not.toHaveProperty('candidate')
+})
+
+it('取消时保留已派发但用量未知的尝试，迟到的增量和结果无效', async () => {
+  const { run, jobs, preview, stream, recordUsage } = await host()
+  const pending = Promise.withResolvers<undefined>()
+  const written = Promise.withResolvers<undefined>()
+  recordUsage.mockImplementation(() => written.resolve(undefined))
+  stream.mockImplementationOnce(async function* () {
+    yield { type: 'text-delta', index: 0, text: '开头' }
+    await pending.promise
+    yield* answer('已过期')
+  })
+  const received = Promise.withResolvers<undefined>()
+  preview.mockImplementation(() => received.resolve(undefined))
+  const { id } = run()
+  await received.promise
+  jobs.cancel(id)
+  pending.resolve(undefined)
+  await written.promise
+  expect(stream.mock.calls[0]?.[0].signal?.aborted).toBe(true)
+  expect(preview).toHaveBeenCalledOnce()
+  expect(recordUsage).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'cancelled' }))
+  expect(jobs.outcome(id)).toMatchObject({
+    status: 'cancelled', usage: { metrics: { calls: 1, unknownCalls: 1 } },
+  })
+})
+
+it('同一项在途时禁止重复派发，修复耗尽后不再写入调用日志', async () => {
+  const { run, jobs, done, stream, session } = await host(async (_, job) => {
+    const model = job.model!
+    const first = model.streamChainText(0)
+    await expect(model.streamChainText(0)).rejects.toThrow('HUA_CHAIN_KEY_CONFLICT')
+    await first
+    await model.streamChainText(0, '第一处')
+    await model.streamChainText(0, '第二处')
+    throw new Error('不应获得第三次输出')
+  })
+  const { id } = run()
+  await done
+  expect(stream).toHaveBeenCalledTimes(2)
+  expect(await chains.readChainInputSnapshots(session)).toHaveLength(2)
+  expect(jobs.outcome(id)).toMatchObject({
+    status: 'failed', errorCode: 'HUA_CHAIN_BUDGET_EXCEEDED', usage: { metrics: { calls: 2 } },
+  })
+})
+
+it('执行器不能在缺少完整输出时提交成功候选', async () => {
+  const { run, jobs, done } = await host(async (_, job) => ({
+    status: 'succeeded', diagnostics: [], usage: job.model!.usage,
+    candidate: { chain: 'screenplay', content: '预览', basisRefs: [] },
+  }))
+  const { id } = run()
+  await done
+  expect(jobs.outcome(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
+  expect(jobs.outcome(id)).not.toHaveProperty('candidate')
+})
+
+it('失败流报告的用量也累计，不能把截断正文交给执行器', async () => {
+  const { run, jobs, done, stream } = await host()
+  stream.mockImplementationOnce(() => answer('缺标题')).mockImplementationOnce(async function* () {
+    yield { type: 'text-delta', index: 0, text: '未完成' }
+    yield { type: 'usage', usage: tokens }
+    yield { type: 'finish', reason: { kind: 'max-tokens' } }
+  })
+  const { id } = run()
+  await done
+  expect(jobs.outcome(id)).toMatchObject({
+    status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', usage: { amount: 0.000352, metrics: { calls: 2, unknownCalls: 0 } },
   })
   expect(jobs.outcome(id)).not.toHaveProperty('candidate')
 })
