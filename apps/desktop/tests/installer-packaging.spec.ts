@@ -121,9 +121,9 @@ describe('installer preparation preserves application dependencies', () => {
   it('includes the Hua bundle manifest and patch in app.asar', async () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     const config = createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1' }, 'win32', 'x64')
-    const huaBundle = config.files.find((entry): entry is { from: string; to: string; filter: string[] } =>
-      typeof entry === 'object' && entry.to === 'node_modules/@hua/hua-base')
-    expect(huaBundle).toMatchObject({ to: 'node_modules/@hua/hua-base', filter: ['package.json', 'cordis.patch.yml'] })
+    expect(config.files).toContainEqual(expect.objectContaining({
+      to: 'node_modules/@hua/hua-base', filter: ['package.json', 'cordis.patch.yml'],
+    }))
     expect(readFileSync(new URL('../../../hua/bundle/hua-base/package.json', import.meta.url), 'utf8')).toContain('"patch": "./cordis.patch.yml"')
     expect(readFileSync(new URL('../../../hua/bundle/hua-base/cordis.patch.yml', import.meta.url)).byteLength).toBeGreaterThan(0)
   })
