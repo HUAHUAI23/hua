@@ -100,7 +100,8 @@ export function createReferenceVision(
     const selection = source.currentSample(input.referenceId, input.sampleId)
     const route = resolve(input.model)
     const limit = host.attachments.imageLimits.maxImagesPerMessage
-    return planVision(input, selection, route && { ...route, maxFrames: Math.min(route.maxFrames, limit) })
+    const planned = planVision(input, selection, route && { ...route, maxFrames: Math.min(route.maxFrames, limit) })
+    return { ...planned, sample: selection.sample }
   }
 
   function estimate(input: AnalysisInput): Quote {
@@ -114,7 +115,7 @@ export function createReferenceVision(
     const approval = structuredClone(granted)
     const input = structuredClone(request)
     const { budget } = approval
-    const { batches, provider, model, maxOutputTokens, quote } = plan(input)
+    const { batches, provider, model, maxOutputTokens, quote, pricing, sample } = plan(input)
     if (approval.fingerprint !== quote.fingerprint || budget.currency !== quote.cost.currency
       || !Number.isFinite(budget.amount) || budget.amount < quote.cost.amount) {
       throw new ReferenceVideoError('HUA_REF_APPROVAL_REQUIRED')
@@ -138,7 +139,7 @@ export function createReferenceVision(
 
     check(quote.cost.amount, quote.frameCount)
 
-    async function* sendNext(signal: AbortSignal): AsyncGenerator<StreamChunk> {
+    async function* sendNext(signal: AbortSignal, onBeforeSend?: (batch: number) => void): AsyncGenerator<StreamChunk> {
       signal.throwIfAborted()
       const batch = batches[next]
       if (active || !batch) throw new ReferenceVideoError('HUA_REF_BUSY')
@@ -170,6 +171,7 @@ export function createReferenceVision(
           },
         })
         recheck()
+        onBeforeSend?.(index)
         // 派发后即使流中断也不能再次使用这批额度。
         spent = spent.plus(batch.amount)
         next++
@@ -179,7 +181,7 @@ export function createReferenceVision(
       }
     }
 
-    return { total: batches.length, sendNext }
+    return { total: batches.length, batches, sample, quote, pricing, sendNext }
   }
 
   return { estimate, prepare }

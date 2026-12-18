@@ -35,3 +35,11 @@ Host 通过 `currentSample(id, sampleId)` 鉴权并读取当前绑定和采样�
 运行层完成请求键去重后，对新运行调用 `prepare(session, input, key, approval)`。只传入可信 Host 审批流程签发的单次批准，拒绝传 `null`，不能接受客户端自报的批准。会话、请求键、输入指纹与预算必须匹配，且会话策略仍有余额。返回的 `total` 是批数，逐次消费 `sendNext(signal)` 返回的模型流。禁止并发消费，同一批一经派发即扣除该批上限，流中断也不重发。
 
 每批重新核对当前采样、指纹和可用额度，借助 `llm.prepareCall` 把实时视觉能力、上下文和派发锁定到同一连接。只把通过 SHA-256 校验的 PNG 交给 `attachments.saveImages`。Session 事件 `hua/reference-request` 保存审批、从零开始的批号、逐帧时间与摘要、模型配置、完整文字和持久附件引用。刷盘后再次检查授权与预算才派发，日志失败报 `HUA_REF_LOG_FAILED`。记录表示准备发送，不能单凭它判定已计费。冷启动通过 `readVisionRequests(session)` 和 `attachments.readImage` 回放，不依赖抽帧缓存，不重发请求。
+
+## 运行编排、取消、防重与启动对账
+
+`createReferenceAnalysis(host, storage, access, resolve, options)` 提供视觉分析的运行编排入口（`estimate`、`analyze`、`cancel`、`getRun`、`findRunByKey`、`reconcile`、`dispose`）。启动时自动对账 `reference_runs` 中无进程内可接管 job 的未终结运行：一律标为 `interrupted`，若 `pending_batch` 非空（请求已发出而响应未落库）同时标出 `HUA_REF_OUTCOME_UNKNOWN` 与 `unknownSpend: true`，不自动重发。
+
+`analyze(input, key, approval)` 在当前可信作用域内按 `(scope_kind, scope_id, request_key)` 去重：等价侧重且审批与原会话一致时返回原运行，异参报 `HUA_REF_KEY_CONFLICT`（优先于 `HUA_REF_BUSY`）。新请求先完成审批与预算校验，再于 SQLite 登记 `queued`，随后通过 `ctx.jobs.start`（`kind: 'hua-reference'`）登记并异步串行派发各批。
+
+每批在派发模型流前于 SQLite 记下 `pending_batch`，流结束后按 `parseVisionBatchReply` 解析并校验本批切点，再调用 `mergeVisionBatches` 合并为半开分镜并写入 `candidate_json`，通过 `hua/reference/progress` 按单调 `seq` 发布进度与终态。坏批次保留已成功批次的预览缺口并将运行标为 `failed`（`HUA_REF_INVALID_OUTPUT`），流中断或无确认回执标为 `HUA_REF_OUTCOME_UNKNOWN` 并立即停止后续批次。`cancel(runId)` 幂等标记 `cancelling`、通知 job 并阻止后续批次；迟到响应不得发布为成功或写入候选，但仍核对并记录已用额度。
