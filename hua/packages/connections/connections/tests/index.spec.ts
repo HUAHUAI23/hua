@@ -141,6 +141,20 @@ it('stores a submitted BYOK secret in the keychain and omits it from the remote 
   await ctx.fiber.dispose()
 })
 
+it('removes the selected connection and its credential via removeConnection', async () => {
+  const ctx = new Context()
+  const saved = new ConnectionSelector()
+  const unset = vi.fn(async () => {})
+  saved.register(connection('011', 'byok', { secretRef: 'HUA_CONNECTION_OLD' }))
+  ctx.provide('connections', saved as never)
+  ctx.provide('credentials', { unset } as never)
+  const controller = new ConnectionsRemoteController(ctx)
+  await controller.removeConnection(id('011'))
+  expect(saved.list()).toEqual([])
+  expect(unset).toHaveBeenCalledWith('HUA_CONNECTION_OLD')
+  await ctx.fiber.dispose()
+})
+
 it('rejects an unsupported LLM update before changing the stored credential', async () => {
   const ctx = new Context()
   const existing = connection('011', 'byok', { kind: 'llm', format: 'openai-compatible', secretRef: 'HUA_CONNECTION_OLD' })
@@ -166,14 +180,17 @@ it('keeps the saved key for same-origin edits and requires a new key for a diffe
   ctx.provide('huaDb', database.database)
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const unset = vi.fn(async (_ref: string) => {})
+  await ctx.plugin(connections)
+  const getController = (): unknown => ctx.get('connectionsRemote')
+  expect(getController()).toBeUndefined()
   ctx.provide('credentials', {
     set, unset,
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain' })),
   } as never)
-  await ctx.plugin(connections)
+  await expect.poll(getController).toBeInstanceOf(ConnectionsRemoteController)
   const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
   ctx.connections.upsert(existing)
-  const controller: unknown = ctx.get('connectionsRemote')
+  const controller = getController()
   if (!(controller instanceof ConnectionsRemoteController)) throw new Error('Connections controller was not installed')
   const { id, kind, source, upstream, format, models } = existing
   const input = { id, kind, source, upstream, format, models }

@@ -20,7 +20,7 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 
 只有任务发起 Agent 的 Session 能通过 `attachJob` 绑定 Job，个人任务不能绑定。任务运行期间复用 Job，进入结算状态后释放监听。显式重试后需重新绑定。显式调用 `ctx.jobs.kill` 会请求取消任务，取消成功对应 `killed`。LocalJobRegistry 卸载 Agent 或 jobs 服务时传入的 `owner disposed` 和 `jobs service disposed` 只结束监听。持久任务继续运行，结算后照常写入待投递收据。
 
-`ctx.genTasks.deliveryReceipts(leaseMs)` 提供通知收据的扫描、按会话领取、续租和确认操作。每批收据使用独立的租约令牌，过期接管后旧令牌不能写回。只有投递方确认 Session 刷盘成功后才写入送达时间。
+`ctx.genTasks.deliveryReceipts(leaseMs)` 合并生成和本地任务，提供通知收据的扫描、按会话领取、续租和确认操作。每批收据使用独立的租约令牌，过期接管后旧令牌不能写回。只有投递方确认 Session 刷盘成功后才写入送达时间。
 
 
 每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。已确认的拒绝和永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功返回生成结果的那次调用至多附带一次参考费用。
@@ -37,10 +37,12 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 | `hua/task/local-settled` | `LocalTaskSettled` | 终态事务提交后，报告发起者、最终进度和成功、失败或取消的结果。 |
 | `hua/task/local-recovered` | `LocalTaskRecovered` | 启动对账完成后，报告任务状态、执行代次和状态版本。 |
 
-订阅方按项目过滤，按 statusVersion 去重，重连用 get/list 补读。事件不含清单、临时路径、提交键或摘要，进度不写入模型上下文。本包的生成任务插件不自动安装本地任务服务。
+订阅方按项目过滤，按 statusVersion 去重，重连用 get/list 补读。事件不含清单、临时路径、提交键或摘要，进度不写入模型上下文。生成任务插件同时安装本地任务服务。
 
 `createFakeLocalTasks({ database, events: ctx, startJob: spec => ctx.jobs.start(spec) })` 使用内存快照和夹具提供的事务。注册执行器后，用 `run(projectId, taskId)` 认领一项任务。可在执行器挂起时调用 `recover(projectId, taskId)` 撤销执行权，然后重新认领。fake 不自动调度，不持久化队列和投递收据。
 
-Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_tasks` 模块迁移创建 SQLite 队列表。入队、清单写入和输入引用回调在同一个同步事务中提交，`(kind, project_id, idempotency_key)` 唯一约束负责跨服务并发收敛。`claim` 在条件更新中递增代次和状态版本，进度与终态回调也带有代次条件，旧执行器不能写入新代次。启动时按状态和创建时间对账。未请求取消的运行中任务回到排队状态。已请求取消的任务保留标记，待执行器注册时逐项调用 `onSettled` 并补结取消，提交后依次发送终态和恢复事件。回调失败时当前任务回滚，注册失败，重新注册可继续处理未结任务。
+Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_tasks` 模块迁移创建 SQLite 队列表。入队、清单写入和输入引用回调在同一个同步事务中提交，`(kind, project_id, idempotency_key)` 唯一约束负责跨服务并发收敛。`claim` 在条件更新中递增代次和状态版本，进度与终态回调也带有代次条件，旧执行器不能写入新代次。Host 启用 `dispatch`，执行器注册完成或有新任务入队后按创建时间和任务 ID 串行认领排队项。调度异常记录到 Host 日志并停止本轮。省略 `dispatch` 的夹具使用手动调度。执行器注册时，逐项复查启动时运行中的代次，已提交终态或已换代的跳过。已请求取消的补结取消，其余以原阶段和 `HUA_COMPOSE_INTERRUPTED` 结算失败。每项调用 `onSettled`，提交后依次发送终态和恢复事件。回调失败时当前任务回滚，注册失败，重新注册可继续处理未结任务。
 
 `tests/local-contract.ts` 导出 `localTaskContract`。夹具提供独立的 `ctx.huaDb`、`ctx.localTasks` 和手动调度入口。用例通过真实 SQLite 写事务验证回滚和提交后的可见性，通过 Host Job 注册表验证原 Session 归属、取消和卸载。
+
+`local_tasks` 迁移 v2 为既有 Agent 终态补建 `local_task_deliveries` 收据。后续每次结算都在更新任务、提交业务引用的同一事务写入原 Session 的待投递收据，唯一键为任务 ID 和终态版本。个人任务没有收据。

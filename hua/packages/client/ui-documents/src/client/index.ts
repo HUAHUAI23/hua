@@ -1,5 +1,5 @@
 /** Client plugin registering the Hua Documents main panel and sidebar entry. */
-import canvasRemote from '@hua/canvas-yjs/remote'
+import type {} from '@hua/canvas-yjs/remote'
 import documentsRemote from '@hua/documents/remote'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -200,7 +200,7 @@ export const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 const NS = 'huaDocuments'
 
 /** Required Client services for main panel registration, i18n, and remote queries. */
-export const inject = ['slots', 'locale', 'remote', 'layout']
+export const inject = ['slots', 'locale', 'remote', 'layout', 'remote.canvas']
 
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) {
@@ -212,16 +212,15 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount `@hua/documents` and `@hua/canvas-yjs` remotes, then register the Documents main panel and sidebar entry.
+ * Mount the `@hua/documents` remote, then register the Documents main panel and sidebar entry.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeDocuments = await ctx.remote.$mount(documentsRemote)
   try {
-    const disposeCanvas = await ctx.remote.$mount(canvasRemote)
-    ctx.inject(['remote.documents', 'remote.canvas'], registerDocuments)
-    return async () => { await Promise.all([disposeDocuments(), disposeCanvas()]) }
+    ctx.inject(['remote.documents'], registerDocuments)
+    return disposeDocuments
   } catch (error) {
     await disposeDocuments()
     throw error

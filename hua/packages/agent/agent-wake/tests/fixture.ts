@@ -1,13 +1,14 @@
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { HuaDb } from '@hua/db'
 import { newGenTaskId } from '@hua/ids'
-import { GEN_TASK_MIGRATIONS } from '../../../generation/gen-tasks/src/schema.ts'
+import { GEN_TASK_MIGRATIONS, LOCAL_TASK_MIGRATIONS } from '../../../generation/gen-tasks/src/schema.ts'
 import { origin } from '../../../generation/gen-tasks/tests/fixture.ts'
 
 export const session = SessionId('wake-test')
 
 export function migrate(database: HuaDb) {
   database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
+  database.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS)
 }
 
 export function settle(database: HuaDb, status = 'cancelled', owner = session) {
