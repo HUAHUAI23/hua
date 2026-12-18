@@ -269,7 +269,7 @@ it('重启后拒绝补记或重放指向其他资产的更新回执', () => {
   if (assetIntent.state !== 'pending') throw new Error('缺少资产待核对意图')
   const assetReceipt = { kind: 'asset', runId: assetRun, itemId, assetId, refKey: 'prop_boat' } as const
   const emptyKey = { ...assetReceipt, refKey: '' }
-  expect(() => store.recordApplicationEvidence(assetIntent.id, emptyKey)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(() => { store.recordApplicationEvidence(assetIntent.id, emptyKey) }).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
   expect(() => store.commitApplication(assetIntent.id, emptyKey)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
   expect(store.pendingApplications(assetRun)).toEqual([assetIntent])
   checkReceiptRecovery(database, path, assetIntent, assetReceipt, { ...assetReceipt, assetId: newAssetId() })
@@ -503,8 +503,8 @@ it.each(['save', 'create'] as const)('文档 %s 写入后证据未落库，重�
   const value = { ...request, intent: { ...request.intent, target } }
   const { run: { id } } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
   store.settle(id, script)
-  database.transaction(db => db.exec(`CREATE TRIGGER refuse_evidence BEFORE UPDATE OF target_json ON chain_applications
-    BEGIN SELECT RAISE(ABORT, 'evidence'); END`))
+  database.transaction(db => { db.exec(`CREATE TRIGGER refuse_evidence BEFORE UPDATE OF target_json ON chain_applications
+    BEGIN SELECT RAISE(ABORT, 'evidence'); END`) })
   expect(() => applyStoredCandidate(store, host, id, all, input.initiator)).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
   const restored = reopen(database, path).store
   const pending = restored.pendingApplications(id)
