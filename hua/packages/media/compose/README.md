@@ -28,4 +28,4 @@ Host 将同一份 `ComposeRenderOptions` 传给 `providePersistentCompose` 和 `
 
 拼接按累计帧位置硬切或叠化。每批至多 12 段，较长清单再拼接各批，跨批叠化保留全片时间位置。每次拼接进程结束上报一步。转码、探测和拼接共用 TSK 的取消信号和 Host 的 FFmpeg 进程限制。
 
-`finish(execution, edl, pictures)` 在 Host 内接收无声画面 `video` 和含双声道原声或静音的 `normalized` 片段路径，负责后续混音、字幕、封装与导入，返回 TSK 的终态候选。文件仅在回调期间有效，任务结束时清理私有目录。画面滤镜移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `timelineArguments`，叠化按 hua 清单中前一段的设置计算。
+`finish(execution, edl, pictures)` 在 Host 内接收无声画面 `video`、含双声道原声或静音的 `normalized` 片段路径，以及按 EDL 时间线混合并裁齐画面的 AAC `audio` 文件。Host 在调用回调前完成原声叠化、多轨偏移和增益混音；回调负责字幕、封装与导入，并返回 TSK 的终态候选。所有文件仅在回调期间有效，任务结束时清理私有目录。画面与音频滤镜的时间线思路移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `timelineArguments`，叠化按 hua 清单中前一段的设置计算。
