@@ -300,7 +300,7 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
 })
 
 describe('@hua/ui-documents Cordis plugin registration', () => {
-  it('mounts remotes and registers the hua-documents main panel and sidebar entry', async () => {
+  it('mounts the documents remote and registers the hua-documents main panel and sidebar entry', async () => {
     const runtime = await SlotTestRuntime.create()
     onTestFinished(() => runtime.dispose())
     const { ctx } = runtime
@@ -320,7 +320,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
       selectPanel(id: MainPanelId | null) { selectedPanel = id },
     } as never)
 
-    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
       documents: {
         list: vi.fn(async (s: DocumentScope, filter?: { readonly kind?: DocumentKind }) =>
@@ -357,6 +357,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     }, MainHost)
 
     await runtime.mount(uiDocuments)
+    expect(mountRemote).toHaveBeenCalledTimes(1)
 
     ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
     expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
