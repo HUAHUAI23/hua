@@ -549,23 +549,6 @@ Source: [`hua/packages/content/playbooks/src/contract.ts`](../../hua/packages/co
 
 Source: [`hua/packages/content/playbooks/src/contract.ts`](../../hua/packages/content/playbooks/src/contract.ts)
 
-<a id="huaprojectcanvas-moved--emit"></a>
-
-#### `hua/project/canvas-moved` — emit
-
-The project service changed the canvas membership.
-
-```ts cordis-catalog
-/**
- * The project service changed the canvas membership.
- * @mode emit
- * @param move - Canvas and its old and new asset scopes.
- */
-'hua/project/canvas-moved'(move: CanvasScopeMove): void
-```
-
-Source: [`hua/packages/content/story-assets/src/contract.ts`](../../hua/packages/content/story-assets/src/contract.ts)
-
 <a id="huareferencechanged--emit"></a>
 
 #### `hua/reference/changed` — emit
@@ -582,33 +565,17 @@ Source: [`hua/packages/content/story-assets/src/contract.ts`](../../hua/packages
 
 Source: [`hua/packages/content/reference-video/src/contract.ts`](../../hua/packages/content/reference-video/src/contract.ts)
 
-<a id="huareferenceprogress--emit"></a>
-
-#### `hua/reference/progress` — emit
-
-状态变化或一批结果已提交。
-
-```ts cordis-catalog
-/** 状态变化或一批结果已提交。
- * @mode emit
- * @param progress - 当前运行进度，含终态。
- */
-'hua/reference/progress'(progress: RefProgress): void
-```
-
-Source: [`hua/packages/content/reference-video/src/contract.ts`](../../hua/packages/content/reference-video/src/contract.ts)
-
 <a id="huastory-assetschanged--emit"></a>
 
 #### `hua/story-assets/changed` — emit
 
-An asset write committed or a canvas changed its visible scope.
+An asset write committed.
 
 ```ts cordis-catalog
 /**
- * An asset write committed or a canvas changed its visible scope.
+ * An asset write committed.
  * @mode emit
- * @param change - Which asset or scope consumers should reload.
+ * @param change - The affected asset, its scope, and the write operation.
  */
 'hua/story-assets/changed'(change: StoryAssetsChange): void
 ```
