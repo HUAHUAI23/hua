@@ -18,6 +18,8 @@ import {
   type MethodDefinition,
   type MethodId,
   type Page,
+  type PageOf,
+  type MethodSummary,
   type Position,
   type ScriptId,
   type ScriptView,
@@ -286,7 +288,13 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Rainy Night')
     })
-
+    const episodeSelect = screen.getByLabelText<HTMLSelectElement>('Episode')
+    const readsBeforeFocusChange = flakyActions.readScript.mock.calls.length
+    fireEvent.change(episodeSelect, { target: { value: 'series' } })
+    await waitFor(() => {
+      expect(episodeSelect.value).toBe('series')
+      expect(flakyActions.readScript.mock.calls.length).toBeGreaterThan(readsBeforeFocusChange)
+    })
     // Seed a second script directly in fake store (not cached in QueryClient) and open it while readScript fails
     bench.playbooks.create(scope, {
       title: 'Uncached Script',
@@ -304,10 +312,46 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('script-detail-error')).toBeTruthy()
     })
     failRead = false
+    const readsBeforeReload = flakyActions.readScript.mock.calls.length
     fireEvent.click(within(screen.getByTestId('script-detail-error')).getByRole('button', { name: 'Reload' }))
     await waitFor(() => {
+      expect(flakyActions.readScript.mock.calls.length).toBeGreaterThan(readsBeforeReload)
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Uncached Script')
       expect(screen.getByText(/Focused step:/)).toBeTruthy()
+    })
+  })
+
+  it('keeps a requested method selected while the cold method list loads', async () => {
+    const t = createTranslator('en')
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Method Canvas' }])
+    const first = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const target = bench.playbooks.publish(scope, {
+      ...SAMPLE_METHOD_DEF,
+      name: 'Target Method',
+    })
+    let resolveMethods: (page: PageOf<MethodSummary>) => void = () => {}
+    const actions: PlaybooksActions = {
+      ...bench.actions,
+      listMethods: vi.fn(() => new Promise(resolve => { resolveMethods = resolve })),
+    }
+    render(
+      <PlaybooksWorkspace
+        actions={actions}
+        queryClient={createPlaybooksQueryClient()}
+        t={t}
+      />,
+    )
+    await waitFor(() => expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy())
+    await act(async () => {
+      bench.emitNavigate({ view: 'methods', methodId: target.id })
+    })
+    await screen.findByTestId('methods-loading')
+    expect(first.id).not.toBe(target.id)
+    resolveMethods(await bench.playbooks.methods(scope))
+    await waitFor(() => {
+      expect(screen.getByTestId('method-snapshot-detail').textContent).toContain('Target Method')
     })
   })
 
