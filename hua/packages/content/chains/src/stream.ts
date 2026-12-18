@@ -7,7 +7,7 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
 import { classifyChainFailure, classifyLlmFailure } from './failure.ts'
-import { prepareChainRepair } from './input.ts'
+import { prepareChainRepair, type ChainContext } from './input.ts'
 import { checkChainApproval, checkChainTokens, type ChainLimits, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
 import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
 import type { ChainRunId } from './requests.ts'
@@ -80,6 +80,16 @@ export class ChainModelStream {
   /** @returns 报价冻结的修复与 token 硬上限。 */
   get limits(): ChainLimits {
     return this.binding.quote.limits
+  }
+
+  /**
+   * @param unit - 报价中从零开始的工作项序号。
+   * @returns 报价时冻结的该工作项只读上下文。
+   */
+  context(unit: number): ChainContext {
+    const item = this.binding.quote.units[unit]
+    if (!item) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    return item.context
   }
 
   /** @returns 所有实际派发的累计用量，不把未知用量当成已确认的零费用。 */
