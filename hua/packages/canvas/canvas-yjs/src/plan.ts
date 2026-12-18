@@ -5,7 +5,7 @@ import {
   type PlanGraph, type PlanItem, type PlanNode, type PlanNodeKey, type PlanNodeReceipt,
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type CanvasId, type NodeId } from '@hua/ids'
-import { CanvasError, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
+import { CanvasError, type CanvasSnapshot, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
 
 export interface PlanProjectionRecord {
   readonly key: string
@@ -16,10 +16,35 @@ export interface PlanProjectionRecord {
   readonly output?: { readonly inputFingerprint: string; readonly prompt: string }
 }
 
+/** Only changed projection rows are persisted with a canvas update. */
+export interface PlanChange {
+  readonly key: string
+  readonly before: PlanProjectionRecord | undefined
+  readonly after: PlanProjectionRecord | undefined
+}
+
+export function outputChanges(records: ReadonlyMap<string, PlanProjectionRecord>, before: CanvasSnapshot, after: CanvasSnapshot): PlanChange[] {
+  const previous = new Map(before.nodes.map(node => [node.id, node.data]))
+  const current = new Map(after.nodes.map(node => [node.id, node.data]))
+  const changes: PlanChange[] = []
+  for (const record of records.values()) {
+    const old = previous.get(record.nodeId)
+    const data = current.get(record.nodeId)
+    if (!data || !('mediaView' in data) || !old || !('mediaView' in old)) continue
+    if (isDeepStrictEqual(old.mediaView.versions, data.mediaView.versions)) continue
+    const { output: _output, ...base } = record
+    const next = data.mediaView.versions.length
+      ? { ...base, output: { inputFingerprint: record.inputFingerprint, prompt: data.prompt } }
+      : base
+    changes.push({ key: record.key, before: record, after: next })
+  }
+  return changes
+}
+
 export interface PlanProjectionResult {
   readonly nodes: readonly CanvasNode[]
   readonly edges: readonly CanvasEdge[]
-  readonly records: readonly PlanProjectionRecord[]
+  readonly changes: readonly PlanChange[]
   readonly items: { identity: PlanItem['identity']; inputFingerprint: string; groupId?: NodeId; nodes: PlanNodeReceipt[] }[]
   readonly orphanNodeIds: NodeId[]
 }
@@ -171,17 +196,19 @@ export function projectPlan(graph: PlanGraph, previousNodes: readonly CanvasNode
       const nextFrame = groupId ? { ...frame, parentId: groupId } : frame
       const node: CanvasNode = { id, createdBy: 'plan', data: merged.data, frame: nextFrame }
       rows.set(key, node)
-      const output = 'mediaView' in node.data && node.data.mediaView.versions.length > 0
-        ? oldRecord?.output ?? { inputFingerprint: oldRecord?.inputFingerprint ?? item.inputFingerprint, prompt: oldRecord?.projectedPrompt ?? node.data.prompt }
-        : undefined
-      const effectivePrevious = oldRecord && output && oldRecord.output === undefined ? { ...oldRecord, output } : oldRecord
+      const output = oldRecord?.output
       nextRecords.set(key, { key, nodeId: id, documentId: item.identity.documentId, inputFingerprint: item.inputFingerprint, ...(merged.projectedPrompt !== undefined ? { projectedPrompt: merged.projectedPrompt } : {}), ...(output ? { output } : {}) })
       orphans.delete(id)
-      return receipt(draft.key, node, effectivePrevious, old, merged.projectedPrompt, item.inputFingerprint, changedTargets.has(id))
+      return receipt(draft.key, node, oldRecord, old, merged.projectedPrompt, item.inputFingerprint, changedTargets.has(id))
     })
     return { identity: item.identity, inputFingerprint: item.inputFingerprint, ...(groupId ? { groupId } : {}), nodes: receipts }
   })
-  return { nodes: [...rows.values()], edges: [...edges.values()], records: [...nextRecords.values()], items, orphanNodeIds: [...orphans] }
+  const changes: PlanChange[] = []
+  for (const [key, after] of nextRecords) {
+    const before = recordsByKey.get(key)
+    if (!isDeepStrictEqual(before, after)) changes.push({ key, before, after })
+  }
+  return { nodes: [...rows.values()], edges: [...edges.values()], changes, items, orphanNodeIds: [...orphans] }
 }
 
 export function planResult(canvasId: CanvasId, seq: number, projected: PlanProjectionResult): import('@hua/contracts').InsertPlanResult {

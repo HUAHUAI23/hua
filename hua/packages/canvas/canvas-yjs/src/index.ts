@@ -22,12 +22,12 @@ import {
 import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
 import { newCanvasId } from '@hua/ids'
-import type { HuaDb, ModuleMigration, SqliteRow } from '@hua/db'
+import type { HuaDb, ModuleMigration, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
 import { invalidOperation, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
-import { planResult, projectPlan, validatePlanInput, type PlanProjectionRecord } from './plan.ts'
+import { outputChanges, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
 
 /** Provider settings for update-log compaction. */
 export interface Config {
@@ -139,7 +139,7 @@ export interface CanvasYjsProvider extends Pick<CanvasService, 'undo' | 'redo' |
   /** Return the next durable transaction or request a snapshot after compaction. */
   nextDelta(id: CanvasId, cursor: number, signal: AbortSignal): Promise<CanvasDelta | null>
   /** Persists a validated Host transaction before publishing it to the room. */
-  transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[], planRecords?: readonly PlanProjectionRecord[]): number
+  transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[]): number
   /** Writes a compacted snapshot and removes update rows covered by it. */
   compact(id: CanvasId): void
   /** Inserts or recompiles a reviewed plan without starting generation. */
@@ -693,9 +693,16 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       if (!isDeepStrictEqual(currentEdges.get(edge.id), edge)) writes.push({ kind: 'write_edge', edge })
     }
     for (const edge of before.edges) if (!projected.edges.some(candidate => candidate.id === edge.id)) writes.push({ kind: 'remove_edge', edgeId: edge.id })
-    const seq = writes.length === 0 ? room.seq : this.transact(id, origin, writes, projected.records)
-    if (writes.length === 0) this.persistPlanState(id, projected.records)
-    room.plan = new Map(projected.records.map(record => [record.key, record]))
+    const seq = writes.length ? this.commitWrites(id, origin, writes, projected.changes) : before.seq
+    if (seq === before.seq && projected.changes.length) {
+      // A new fingerprint alone does not create a Yjs update.
+      try {
+        this.#database.transaction(session => persistPlanChanges(session, id, projected.changes))
+      } catch (error) {
+        throw storageError('Canvas plan projection could not be persisted', error)
+      }
+      applyPlanChanges(room, projected.changes)
+    }
     return planResult(id, seq, projected)
   }
 
@@ -892,7 +899,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   }
 
   /** Validates and atomically persists a Host transaction before publishing it to the room. */
-  transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[], planRecords?: readonly PlanProjectionRecord[]): number {
+  transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[]): number {
+    return this.commitWrites(id, origin, writes)
+  }
+
+  private commitWrites(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[], projection?: readonly PlanChange[]): number {
     const canonicalOrigin = normalizeOrigin(origin)
     if (canonicalOrigin === null) {
       throw new CanvasError('Canvas update origin is invalid', 'HUA_CANVAS_OP_INVALID')
@@ -920,11 +931,13 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const seq = room.seq + 1
     const before = readSnapshot(id, room)
     const changes = deriveChanges(before, writes, seq, canonicalOrigin)
+    const planChanges = projection ?? (room.plan.size && changes.some(change => change.kind === 'field_changed' && change.field === 'mediaView')
+      ? outputChanges(room.plan, before, after) : [])
     nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin) }, canonicalOrigin)
     const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
     const timestamp = Date.now()
     try {
-      this.persistUpdate(id, seq, timestamp, update, canonicalOrigin, changes, planRecords)
+      this.persistUpdate(id, seq, timestamp, update, canonicalOrigin, changes, planChanges)
     } catch (error) {
       nextDoc.destroy()
       throw new CanvasError('Canvas update could not be persisted', 'HUA_CANVAS_STORAGE_FAILED', { cause: error })
@@ -976,6 +989,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       }
     }
     Y.applyUpdate(room.doc, update, canonicalOrigin.author === 'person' ? canonicalOrigin.clientId : token)
+    applyPlanChanges(room, planChanges)
     const previousVersions = recordWrites(room.writeVersions, changes)
     const item = manager?.undoStack.at(-1)
     if (item) this.#steps.set(item, captureStep(changes, previousVersions, before, after, this.#steps.get(item)))
@@ -984,23 +998,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return seq
   }
 
-  private persistPlanState(id: CanvasId, records: readonly PlanProjectionRecord[]): void {
-    try {
-      this.#database.transaction(session => {
-        session.run('DELETE FROM canvas_plan_projections WHERE canvas_id = ?', [id])
-        for (const record of records) {
-          session.run(
-            'INSERT INTO canvas_plan_projections (canvas_id, projection_key, node_id, document_id, input_fingerprint, projected_prompt, output_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [id, record.key, record.nodeId, record.documentId, record.inputFingerprint, record.projectedPrompt ?? null, record.output ? JSON.stringify(record.output) : null],
-          )
-        }
-      })
-    } catch (error) {
-      throw new CanvasError('Canvas plan projection could not be persisted', 'HUA_CANVAS_STORAGE_FAILED', { cause: error })
-    }
-  }
-
-  private persistUpdate(id: CanvasId, seq: number, timestamp: number, update: Uint8Array, origin: CanvasOrigin, changes: readonly CanvasChange[], planRecords?: readonly PlanProjectionRecord[]): void {
+  private persistUpdate(id: CanvasId, seq: number, timestamp: number, update: Uint8Array, origin: CanvasOrigin, changes: readonly CanvasChange[], planChanges: readonly PlanChange[] = []): void {
     this.#database.transaction(session => {
       session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, changes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
         id, seq, update, JSON.stringify(origin), JSON.stringify(changes), timestamp,
@@ -1011,15 +1009,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
           id, origin.sessionId, origin.callId,
         ])
       }
-      if (planRecords) {
-        session.run('DELETE FROM canvas_plan_projections WHERE canvas_id = ?', [id])
-        for (const record of planRecords) {
-          session.run(
-            'INSERT INTO canvas_plan_projections (canvas_id, projection_key, node_id, document_id, input_fingerprint, projected_prompt, output_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [id, record.key, record.nodeId, record.documentId, record.inputFingerprint, record.projectedPrompt ?? null, record.output ? JSON.stringify(record.output) : null],
-          )
-        }
-      }
+      persistPlanChanges(session, id, planChanges)
     })
   }
 
@@ -1195,6 +1185,26 @@ function createDocument(): Y.Doc {
   doc.getMap('meta')
   doc.getMap('nodeAttributions')
   return doc
+}
+
+function applyPlanChanges(room: CanvasRoom, changes: readonly PlanChange[]): void {
+  for (const { key, after } of changes) {
+    if (after) room.plan.set(key, after)
+    else room.plan.delete(key)
+  }
+}
+
+function persistPlanChanges(session: SqliteSession, id: CanvasId, changes: readonly PlanChange[]): void {
+  for (const { key, after } of changes) {
+    if (!after) {
+      session.run('DELETE FROM canvas_plan_projections WHERE canvas_id = ? AND projection_key = ?', [id, key])
+      continue
+    }
+    session.run(
+      'INSERT OR REPLACE INTO canvas_plan_projections (canvas_id, projection_key, node_id, document_id, input_fingerprint, projected_prompt, output_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [id, key, after.nodeId, after.documentId, after.inputFingerprint, after.projectedPrompt ?? null, after.output ? JSON.stringify(after.output) : null],
+    )
+  }
 }
 
 function createRoom(doc: Y.Doc, seq: number, lastActivityAt: number, plan = new Map<string, PlanProjectionRecord>()): CanvasRoom {
