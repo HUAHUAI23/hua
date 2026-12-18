@@ -89,7 +89,6 @@ describe('desktop package-set selection', () => {
     const files = [
       'package/lib/index.js',
       'package/lib/cli.js',
-      'package/lib/hua-profile.js',
       'package/cordis.patch.yml',
     ]
     expect(() => {

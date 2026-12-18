@@ -15,7 +15,6 @@
   "files": [
     "lib/index.js",
     "lib/cli.js",
-    "lib/hua-profile.js",
     "cordis.patch.yml"
   ],
   "dependencies": {
