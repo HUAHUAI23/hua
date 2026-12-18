@@ -24,10 +24,39 @@ describe('verify-client-remotes', () => {
     expect(findDuplicateClientRemoteMounts()).toEqual([])
   })
 
-  it('mounts every built shipped Hua ./remote bundle together when artifacts are present', async () => {
-    const contributions = await loadBuiltHuaRemoteContributions(undefined, { requireBuilt: false })
-    if (contributions.length === 0) return
-    await expect(verifyRemoteContributions(contributions)).resolves.toBeUndefined()
+  it('loads built remote contributions from fixture packages', async () => {
+    const root = createBuiltRemoteFixture()
+    try {
+      await expect(loadBuiltHuaRemoteContributions(root)).resolves.toEqual([{
+        package: '@hua/fixture',
+        descriptors: [],
+      }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a missing built remote contribution', async () => {
+    const root = createBuiltRemoteFixture()
+    try {
+      rmSync(join(root, 'hua', 'packages', 'client', 'fixture', 'lib'), { recursive: true, force: true })
+      await expect(loadBuiltHuaRemoteContributions(root)).rejects.toThrow(
+        'missing built remote descriptor hua/packages/client/fixture/lib/typert.remote-client.js',
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects an invalid built remote contribution export', async () => {
+    const root = createBuiltRemoteFixture('export default { package: 1, descriptors: {} }')
+    try {
+      await expect(loadBuiltHuaRemoteContributions(root)).rejects.toThrow(
+        'invalid remote descriptor export in hua/packages/client/fixture/lib/typert.remote-client.js',
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('rejects connections/remove and other namespace-service method collisions', async () => {
@@ -79,3 +108,24 @@ describe('verify-client-remotes', () => {
     }
   })
 })
+
+function createBuiltRemoteFixture(
+  remoteSource = 'export default { package: \'@hua/fixture\', descriptors: [] }',
+): string {
+  const root = mkdtempSync(join(tmpdir(), 'hua-verify-client-remotes-'))
+  const packageDir = join(root, 'hua', 'packages', 'client', 'fixture')
+  mkdirSync(join(root, 'hua', 'bundle', 'hua-base'), { recursive: true })
+  mkdirSync(join(packageDir, 'lib'), { recursive: true })
+  writeFileSync(join(root, 'hua', 'bundle', 'hua-base', 'cordis.patch.yml'), [
+    '- insert:',
+    '    - id: hua-fixture',
+    "      name: '@hua/fixture'",
+  ].join('\n'))
+  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({
+    name: '@hua/fixture',
+    type: 'module',
+    exports: { './remote': './lib/typert.remote-client.js' },
+  }))
+  writeFileSync(join(packageDir, 'lib', 'typert.remote-client.js'), remoteSource)
+  return root
+}

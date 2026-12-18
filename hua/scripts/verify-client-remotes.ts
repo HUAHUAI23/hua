@@ -163,11 +163,11 @@ export function collectSourceRemoteMethods(sourceRoot = ROOT): readonly SourceRe
       const source = readFileSync(file, 'utf8')
       if (!source.includes('@Remote')) continue
       const namespaces = [...source.matchAll(namespacePattern)]
-        .map(match => ({ index: match.index ?? 0, namespace: match[2] ?? match[1] ?? '' }))
+        .map(match => ({ index: match.index, namespace: match[2] ?? match[1] ?? '' }))
         .filter(entry => entry.namespace !== '')
       for (const match of source.matchAll(remotePattern)) {
-        const position = match.index ?? 0
-        const arg = match[1]?.trim() ?? ''
+        const position = match.index
+        const arg = (match[1] ?? '').trim()
         let method = match[2] ?? ''
         const stringArg = /^['"]([^'"]+)['"]$/u.exec(arg)
         const namedArg = /\bname:\s*['"]([^'"]+)['"]/u.exec(arg)
@@ -283,7 +283,10 @@ export async function loadBuiltHuaRemoteContributions(
       }
       continue
     }
-    const loaded: Record<string, unknown> = await import(pathToFileURL(remoteFile).href)
+    const loaded = await import(pathToFileURL(remoteFile).href) as {
+      default?: unknown
+      TYPERT_REMOTE?: unknown
+    }
     const contribution = loaded.default ?? loaded.TYPERT_REMOTE
     if (!isRemoteContribution(contribution)) {
       throw new Error(`verify-client-remotes: invalid remote descriptor export in ${relative(sourceRoot, remoteFile)}`)

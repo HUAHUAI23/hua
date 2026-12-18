@@ -87,17 +87,69 @@ async function run() {
   }
 
   const socket = new WebSocket(page.webSocketDebuggerUrl)
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true })
-    socket.addEventListener('error', () => reject(new Error('Failed to connect to Electron renderer CDP')), { once: true })
-  })
-
   let nextId = 1
   const pending = new Map()
+  const rejectPending = (error) => {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timeout)
+      entry.reject(error)
+    }
+    pending.clear()
+  }
+  socket.addEventListener('error', () => {
+    const error = new Error('Electron renderer CDP connection failed.')
+    fail(error.message)
+    rejectPending(error)
+  })
+  socket.addEventListener('close', () => {
+    const error = new Error('Electron renderer CDP connection closed.')
+    fail(error.message)
+    rejectPending(error)
+  })
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Timed out connecting to Electron renderer CDP.')),
+      Math.max(1, deadline - Date.now()))
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', () => {
+      clearTimeout(timeout)
+      reject(new Error('Failed to connect to Electron renderer CDP'))
+    }, { once: true })
+    socket.addEventListener('close', () => {
+      clearTimeout(timeout)
+      reject(new Error('Electron renderer CDP closed before connecting.'))
+    }, { once: true })
+    socket.addEventListener('open', () => clearTimeout(timeout), { once: true })
+  })
+
   const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      reject(new Error('Electron renderer CDP request exceeded the smoke test deadline.'))
+      return
+    }
+    if (socket.readyState !== WebSocket.OPEN) {
+      const error = new Error('Electron renderer CDP connection is not open.')
+      fail(error.message)
+      reject(error)
+      return
+    }
     const id = nextId++
-    pending.set(id, { resolve, reject })
-    socket.send(JSON.stringify({ id, method, params }))
+    const timeout = setTimeout(() => {
+      pending.delete(id)
+      const error = new Error(`Electron renderer CDP request timed out: ${method}`)
+      fail(error.message)
+      reject(error)
+    }, Math.min(10_000, remaining))
+    pending.set(id, { resolve, reject, timeout })
+    try {
+      socket.send(JSON.stringify({ id, method, params }))
+    } catch (error) {
+      clearTimeout(timeout)
+      pending.delete(id)
+      const failure = error instanceof Error ? error : new Error(String(error))
+      fail(failure.message)
+      reject(failure)
+    }
   })
 
   socket.addEventListener('message', (event) => {
@@ -105,6 +157,7 @@ async function run() {
     if (typeof message.id === 'number' && pending.has(message.id)) {
       const entry = pending.get(message.id)
       pending.delete(message.id)
+      clearTimeout(entry.timeout)
       if (message.error) entry.reject(new Error(message.error.message ?? JSON.stringify(message.error)))
       else entry.resolve(message.result)
       return
