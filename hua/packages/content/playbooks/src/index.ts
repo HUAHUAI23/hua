@@ -1,7 +1,31 @@
-/** 剧本工作台的 Host 服务与只读视图。 */
+/** 剧本工作台的 Host 服务、Remote 控制器、事件流与只读视图。 */
 export * from './types.ts'
 export * from './contract.ts'
 export * from './errors.ts'
 export { createFakePlaybooks, type FakePlaybooksOptions } from './fake.ts'
 export * from './migrations.ts'
 export { createPlaybookCatalog, type PlaybookCatalogOptions } from './catalog.ts'
+export {
+  PlaybooksController,
+  type PlaybooksControllerOptions,
+  type PlaybooksControllerStreamOptions,
+} from './controller.ts'
+export {
+  PERSON_INITIATOR,
+  getPlaybookRemoteContext,
+  runWithPlaybookRemoteContext,
+  type PlaybookRemoteContext,
+  type ResolvedPlaybookAccess,
+} from './remote-context.ts'
+export {
+  PlaybookEventStream,
+  type PlaybookEventCursorProbe,
+  type PlaybookEventStreamOptions,
+  type PlaybookStreamItem,
+} from './event-stream.ts'
+export {
+  PlaybookScriptSync,
+  type PlaybookScriptSyncOptions,
+  type PlaybookSyncCursor,
+  type PlaybookSyncTransport,
+} from './sync.ts'

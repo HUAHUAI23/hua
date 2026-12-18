@@ -56,6 +56,7 @@
       "@hua/knowledge/types": ["./hua/packages/agent/knowledge/src/types.ts"],
       "@hua/story-assets/types": ["./hua/packages/content/story-assets/src/types.ts"],
       "@hua/documents/types": ["./hua/packages/content/documents/src/types.ts"],
+      "@hua/playbooks/types": ["./hua/packages/content/playbooks/src/types.ts"],
       "@hua/tool-canvas": ["./hua/packages/agent/tool-canvas/src/index.ts"],
       "@hua/tool-assets": ["./hua/packages/agent/tool-assets/src/index.ts"],
       "@hua/tool-canvas/client": ["./hua/packages/agent/tool-canvas/src/client/index.ts"],
