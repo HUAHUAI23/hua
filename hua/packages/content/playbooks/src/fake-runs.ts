@@ -11,7 +11,8 @@ import { uuidv7 } from '@hua/ids'
 import type { PlaybookRunEvent } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { locate, type Slot } from './positions.ts'
-import { sameBasis, type ScriptState } from './script.ts'
+import { sameBasis } from './history.ts'
+import type { ScriptState } from './script.ts'
 import type { Checkpoint, Edit, Quote, QuoteId, RequestId, RunId, RunState, RunView, Step } from './types.ts'
 
 /** 查链入口没有直接应用能力。授权和发起人由 Host 提供。 */

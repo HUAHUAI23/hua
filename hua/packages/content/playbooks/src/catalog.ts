@@ -5,13 +5,14 @@ import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { Documents, DocumentScope } from '@hua/documents'
 import { DocumentIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
-import type { PlaybookChanged, Playbooks } from './contract.ts'
+import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
-import { expand, validateMethod } from './positions.ts'
-import { ScriptState, validateCreation, validateEpisodes } from './script.ts'
-import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
+import { validateMethod } from './positions.ts'
+import { basis, ScriptState, validateCreation, validateEpisodes } from './script.ts'
+import { loadCheckpoints, saveCheckpoint } from './stored-checkpoints.ts'
+import { fingerprint, storedMethod, storedScope } from './stored-method.ts'
 import type {
-  CreateScriptInput, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
+  CreateScriptInput, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, RunId, ScriptId, ScriptSummary,
 } from './types.ts'
 
 /** Host 绑定已登记迁移的数据库、同一实例的 DOC 和访问策略。 */
@@ -20,6 +21,7 @@ export interface PlaybookCatalogOptions {
   readonly documents: Pick<Documents, 'read' | 'list'>
   readonly canAccess: (scope: DocumentScope) => boolean
   readonly onChanged?: (event: PlaybookChanged) => void
+  readonly onCheckpoint?: (event: PlaybookCheckpointEvent) => void
   readonly logger?: Logger
 }
 
@@ -50,7 +52,7 @@ function pageOf<T extends MethodSummary | ScriptSummary>(
 
 const methodRows = `SELECT id, scope_kind, scope_id, name, updated_at,
   json_array_length(definition_json, '$.stages') AS stage_count FROM script_methods s`
-const scriptRows = `SELECT s.*, m.definition_json, m.fingerprint FROM scripts s
+const scriptRows = `SELECT s.* FROM scripts s
   JOIN script_methods m ON m.id=s.method_id AND m.deleted_at IS NULL`
 
 function methodSummary(row: SqliteRow): MethodSummary {
@@ -87,31 +89,18 @@ function episodes(json: unknown): CreateScriptInput['episodes'] {
   return parsed
 }
 
-/** @param row - 作品列表项。 */
-function scriptSummary(row: SqliteRow): ScriptSummary {
-  const scope = storedScope(row)
-  const methodId = brandString<MethodId>(text(row.method_id))
-  const parsed = storedDefinition(row.definition_json, row.fingerprint)
-  validateMethod(parsed)
-  const total = expand(parsed, episodes(row.episodes_json)).length
-  return {
-    id: brandString<ScriptId>(text(row.id)), scope, methodId, title: text(row.title),
-    revision: number(row.revision), updatedAt: number(row.updated_at), progress: { completed: 0, total },
-  }
-}
-
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
 export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read'> {
+  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> {
   const { database } = options
 
   function authorize(scope: DocumentScope): void {
     if (!options.canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
   }
 
-  function notify(event: PlaybookChanged): void {
+  function notify<T>(listener: ((event: T) => void) | undefined, event: T): void {
     try {
-      options.onChanged?.(structuredClone(event))
+      listener?.(structuredClone(event))
     } catch (error) {
       options.logger?.warn('Playbook listener failed after commit', { error })
     }
@@ -128,19 +117,25 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
     return storedMethod(row, scope)
   }
 
-  function script(id: ScriptId) {
-    const row = database.read(db => db.get('SELECT * FROM scripts WHERE id=? AND deleted_at IS NULL', [id]))
-    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  function load(db: SqliteSession, row: SqliteRow) {
     const scope = storedScope(row)
     authorize(scope)
-    const snapshot = database.read(db => method(db, brandString<MethodId>(text(row.method_id)), scope))
+    const snapshot = method(db, brandString<MethodId>(text(row.method_id)), scope)
     const input: CreateScriptInput = {
       title: text(row.title), methodId: snapshot.id,
       source: { documentId: DocumentIdSchema.parse(row.source_document_id), version: number(row.source_version) },
       episodes: episodes(row.episodes_json),
     }
-    return new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
+    const work = new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
       number(row.revision), number(row.updated_at))
+    loadCheckpoints(db, work)
+    return work
+  }
+
+  function script(db: SqliteSession, id: ScriptId) {
+    const row = db.get('SELECT * FROM scripts WHERE id=? AND deleted_at IS NULL', [id])
+    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    return load(db, row)
   }
 
   return {
@@ -156,7 +151,7 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
         })
         return method(db, id, scope)
       }))
-      notify({ scope, methodId: id })
+      notify(options.onChanged, { scope, methodId: id })
       return snapshot
     },
     methods(scope, page) {
@@ -179,15 +174,39 @@ export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Pla
         const work = new ScriptState(snapshot, structuredClone(input), options.documents, id, 1, number(row?.updated_at))
         return work.view()
       }))
-      notify({ scope, methodId: snapshot.id, scriptId: id, revision: 1 })
+      notify(options.onChanged, { scope, methodId: snapshot.id, scriptId: id, revision: 1 })
       return view
     },
     list(scope, page) {
       authorize(scope)
-      return storage(() => database.read(db => pageOf(db, scriptRows, scope, page, scriptSummary)))
+      return storage(() => database.read(db => pageOf(db, scriptRows, scope, page, row => load(db, row).listItem())))
     },
     read(id, focus) {
-      return storage(() => script(id).view(focus))
+      return storage(() => database.read(db => script(db, id).view(focus)))
+    },
+    handoff(id, episode) {
+      return storage(() => database.read(db => script(db, id).handoff(episode)))
+    },
+    amend(step, draft) {
+      const { cp, view } = storage(() => database.transaction(db => {
+        const work = script(db, step.scriptId)
+        const active = db.get(`SELECT id FROM script_runs WHERE script_id=?
+          AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [work.id])
+        if (active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: brandString<RunId>(text(active.id)) })
+        const cp = work.amend(step, draft)
+        if (cp) {
+          saveCheckpoint(db, work, cp)
+          work.updatedAt = number(db.get('SELECT updated_at FROM scripts WHERE id=?', [work.id])?.updated_at)
+        }
+        return { cp, view: work.view(step) }
+      }))
+      if (cp) {
+        const { id: scriptId, methodId, revision, scope } = view
+        const { position, seq } = cp
+        notify(options.onChanged, { scope, methodId, scriptId, revision, position })
+        notify(options.onCheckpoint, { scriptId, revision, position, seq, ...basis(cp) })
+      }
+      return view
     },
   }
 }
