@@ -1,0 +1,19 @@
+/** Host 参考片持久化插件。 */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@hua/media-store'
+import { REFERENCE_VIDEO_MIGRATIONS } from './migrations.ts'
+
+export { REFERENCE_VIDEO_MIGRATIONS }
+
+/** 本地参考片插件名。 */
+export const name = 'hua-reference-video-local'
+
+/** 参考片与原片引用共用 Host 数据库。 */
+export const inject = ['huaDb', 'mediaStore']
+
+/** @param ctx - 管理迁移、备份和媒体引用注册的 Host。 */
+export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.huaDb.registerMigrations('reference_video', REFERENCE_VIDEO_MIGRATIONS), 'reference video migrations')
+  ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'reference_videos', entityType: 'reference_video' }), 'reference videos')
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind('reference_video', 'backup'), 'reference video originals')
+}

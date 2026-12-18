@@ -1,0 +1,30 @@
+{
+  "name": "@hua/reference-video-local",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-jobs": "workspace:^",
+    "@hua/db": "workspace:~",
+    "@hua/documents": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~",
+    "@hua/reference-video": "workspace:~",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@hua/contracts": "workspace:~"
+  }
+}

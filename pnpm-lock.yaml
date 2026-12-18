@@ -3287,6 +3287,40 @@ importers:
         specifier: workspace:~
         version: link:../../../../vendor/cordis
 
+  hua/packages/content/reference-video-local:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/jobs
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../documents
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
+      '@hua/reference-video':
+        specifier: workspace:~
+        version: link:../reference-video
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+
   hua/packages/content/story-assets:
     dependencies:
       '@deepseek-ai/dsh-brand':
