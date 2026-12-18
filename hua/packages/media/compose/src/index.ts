@@ -2,3 +2,4 @@
 export * from './contract.ts'
 export * from './edl.ts'
 export * from './fake.ts'
+export * from './preflight.ts'
