@@ -85,7 +85,16 @@ jobs:
           security create-keychain -p "$keychain_secret" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$keychain_secret" "$keychain"
+          # Searching a locked keychain (such as the runner's login keychain) opens an unlock dialog that nobody can answer,
+          # so the disposable keychain is both the default keychain and the only searched one. Hua creates its own
+          # "Hua Safe Storage" item there and is the item's trusted application, so a relaunch reads it without a prompt.
+          security list-keychains -d user -s "$keychain"
           security default-keychain -d user -s "$keychain"
+          security list-keychains -d user
+          # A keychain lookup must answer immediately (44: not found); a lookup waiting on a dialog is killed after 20 s.
+          status=0
+          perl -e 'alarm 20; exec @ARGV' security find-generic-password -s hua-ci-keychain-probe >/dev/null 2>&1 || status=$?
+          if [ "$status" -ne 44 ]; then echo "Disposable keychain lookup did not answer without a dialog (status $status)" >&2; exit 1; fi
       - name: Build and smoke test package
         shell: bash
         env:
@@ -96,7 +105,7 @@ jobs:
           echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
           pnpm run "$PACKAGE_SCRIPT"
       # On macOS this also saves an API key through the installed Models settings into the disposable keychain
-      # and reads it back after a relaunch; that scenario is a known issue (#538) that warns instead of failing the job.
+      # and reads it back after a relaunch.
       - name: Install and verify final package
         timeout-minutes: 20
         shell: bash
@@ -128,4 +137,7 @@ jobs:
       - name: Delete disposable macOS keychain
         if: always() && startsWith(matrix.target, 'mac-')
         shell: bash
-        run: security delete-keychain "$HUA_CI_KEYCHAIN"
+        run: |
+          # Item attributes only (no -d): shows whether Hua created its safe-storage item, never the secret.
+          security dump-keychain "$HUA_CI_KEYCHAIN" | grep -E '"(svce|acct)"' || true
+          security delete-keychain "$HUA_CI_KEYCHAIN"

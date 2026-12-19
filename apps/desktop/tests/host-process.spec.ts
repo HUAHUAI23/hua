@@ -231,10 +231,10 @@ ${HTTP_HOST}`)
     const fixture = pathToFileURL(join(import.meta.dirname, 'fixtures/safe-storage-host.ts'))
     const runtime = projectWithHost(`import ${JSON.stringify(fixture.href)}`)
     const storage = {
-      isEncryptionAvailable: () => true,
+      isAsyncEncryptionAvailable: async () => true,
       getSelectedStorageBackend: () => backend,
-      encryptString: vi.fn((value: string) => Buffer.from(value).reverse()),
-      decryptString: vi.fn((bytes: Buffer) => bytes.reverse().toString()),
+      encryptStringAsync: vi.fn(async (value: string) => Buffer.from(value).reverse()),
+      decryptStringAsync: vi.fn(async (bytes: Buffer) => ({ shouldReEncrypt: false, result: bytes.reverse().toString() })),
     }
     const host = new DesktopHostProcess(process.execPath, runtime, runtime, {
       channels: [createSafeStorageChannel(storage, 'linux')],
@@ -248,8 +248,8 @@ ${HTTP_HOST}`)
     await host.start()
     await host.stop(true)
     const count = backend === 'kwallet6' ? 16 : 0
-    expect(storage.encryptString).toHaveBeenCalledTimes(count)
-    expect(storage.decryptString).toHaveBeenCalledTimes(count)
+    expect(storage.encryptStringAsync).toHaveBeenCalledTimes(count)
+    expect(storage.decryptStringAsync).toHaveBeenCalledTimes(count)
   })
 
   it('offers Host messages to attached channels before shell events and lets a channel reply or fail the Host', async () => {

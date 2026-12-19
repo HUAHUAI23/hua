@@ -7,10 +7,10 @@ import { SAFE_STORAGE_MESSAGE as type } from '../src/safe-storage-ipc.ts'
 
 function main(platform: NodeJS.Platform = 'linux') {
   const storage = {
-    isEncryptionAvailable: vi.fn(() => true),
+    isAsyncEncryptionAvailable: vi.fn(async () => true),
     getSelectedStorageBackend: vi.fn<Electron.SafeStorage['getSelectedStorageBackend']>(() => 'gnome_libsecret'),
-    encryptString: vi.fn(() => Buffer.from([0, 255, 128])),
-    decryptString: vi.fn(() => 'secret'),
+    encryptStringAsync: vi.fn(async (_plaintext: string) => Buffer.from([0, 255, 128])),
+    decryptStringAsync: vi.fn(async (_ciphertext: Buffer) => ({ result: 'secret', shouldReEncrypt: false })),
   }
   const child = {
     connected: true,
@@ -22,8 +22,7 @@ function main(platform: NodeJS.Platform = 'linux') {
   async function exchange(request: unknown, result: unknown) {
     const requestId = randomUUID()
     expect(receive({ type, requestId, request })).toBe(true)
-    await vi.waitFor(() => { expect(child.send).toHaveBeenCalled() })
-    expect(child.send).toHaveBeenLastCalledWith({ type, requestId, result }, expect.any(Function))
+    await vi.waitFor(() => { expect(child.send).toHaveBeenLastCalledWith({ type, requestId, result }, expect.any(Function)) })
   }
   return { storage, child, host, receive, exchange }
 }
@@ -39,21 +38,21 @@ describe('Main safeStorage channel', () => {
     const { storage, exchange } = main('darwin')
     await exchange(probe, probe)
     await exchange(encrypt, { op: 'encrypt', ciphertext: decrypt.ciphertext })
-    expect(storage.encryptString).toHaveBeenCalledWith('secret')
+    expect(storage.encryptStringAsync).toHaveBeenCalledWith('secret')
     await exchange(decrypt, { op: 'decrypt', plaintext: encrypt.plaintext })
-    expect(storage.decryptString).toHaveBeenCalledWith(Buffer.from([0, 255, 128]))
-    storage.isEncryptionAvailable.mockReturnValue(false)
+    expect(storage.decryptStringAsync).toHaveBeenCalledWith(Buffer.from([0, 255, 128]))
+    storage.isAsyncEncryptionAvailable.mockResolvedValue(false)
     await exchange(encrypt, unavailable)
-    expect(storage.encryptString).toHaveBeenCalledTimes(1)
+    expect(storage.encryptStringAsync).toHaveBeenCalledTimes(1)
     expect(storage.getSelectedStorageBackend).not.toHaveBeenCalled()
   })
 
   it('waits until an application window is visible before touching safeStorage', async () => {
     const storage = {
-      isEncryptionAvailable: vi.fn(() => true),
+      isAsyncEncryptionAvailable: vi.fn(async () => true),
       getSelectedStorageBackend: vi.fn<Electron.SafeStorage['getSelectedStorageBackend']>(() => 'gnome_libsecret'),
-      encryptString: vi.fn(() => Buffer.from([0, 255, 128])),
-      decryptString: vi.fn(() => 'secret'),
+      encryptStringAsync: vi.fn(async (_plaintext: string) => Buffer.from([0, 255, 128])),
+      decryptStringAsync: vi.fn(async (_ciphertext: Buffer) => ({ result: 'secret', shouldReEncrypt: false })),
     }
     const child = {
       connected: true,
@@ -66,32 +65,47 @@ describe('Main safeStorage channel', () => {
     const receive = createSafeStorageChannel(storage, 'darwin', () => visible).attach(child, host)
     const requestId = randomUUID()
     expect(receive({ type, requestId, request: encrypt })).toBe(true)
-    expect(storage.isEncryptionAvailable).not.toHaveBeenCalled()
-    expect(storage.encryptString).not.toHaveBeenCalled()
+    expect(storage.isAsyncEncryptionAvailable).not.toHaveBeenCalled()
+    expect(storage.encryptStringAsync).not.toHaveBeenCalled()
 
     allowStorage()
     await vi.waitFor(() => { expect(child.send).toHaveBeenCalledTimes(1) })
-    expect(storage.isEncryptionAvailable).toHaveBeenCalledOnce()
-    expect(storage.encryptString).toHaveBeenCalledWith('secret')
+    expect(storage.isAsyncEncryptionAvailable).toHaveBeenCalledOnce()
+    expect(storage.encryptStringAsync).toHaveBeenCalledWith('secret')
     expect(child.send).toHaveBeenCalledWith({ type, requestId, result: { op: 'encrypt', ciphertext: decrypt.ciphertext } }, expect.any(Function))
+  })
+
+  it('answers other requests while a keychain authorization is pending, then reports a denial as unavailable', async () => {
+    const { storage, child, receive, exchange } = main('darwin')
+    let answer: (available: boolean) => void = () => {}
+    storage.isAsyncEncryptionAvailable.mockImplementationOnce(() => new Promise<boolean>((resolve) => { answer = resolve }))
+    const pendingId = randomUUID()
+    expect(receive({ type, requestId: pendingId, request: encrypt })).toBe(true)
+    await exchange(probe, probe)
+    expect(child.send).not.toHaveBeenCalledWith(expect.objectContaining({ requestId: pendingId }), expect.any(Function))
+    answer(false)
+    await vi.waitFor(() => {
+      expect(child.send).toHaveBeenLastCalledWith({ type, requestId: pendingId, result: unavailable }, expect.any(Function))
+    })
+    expect(storage.encryptStringAsync).not.toHaveBeenCalled()
   })
 
   it.each(['basic_text', 'unknown'] as const)('rejects Linux backend %s before touching credentials', async (backend) => {
     const { storage, exchange, host } = main()
     storage.getSelectedStorageBackend.mockReturnValue(backend)
     for (const request of [probe, encrypt, decrypt]) await exchange(request, unavailable)
-    expect(storage.encryptString).not.toHaveBeenCalled()
-    expect(storage.decryptString).not.toHaveBeenCalled()
+    expect(storage.encryptStringAsync).not.toHaveBeenCalled()
+    expect(storage.decryptStringAsync).not.toHaveBeenCalled()
     expect(host.fail).not.toHaveBeenCalled()
   })
 
   it('omits native error details from availability, encryption and decryption failures', async () => {
     const { storage, exchange, host } = main()
     const fail = (): never => { throw new Error('native error containing secret') }
-    storage.isEncryptionAvailable.mockImplementationOnce(fail)
+    storage.isAsyncEncryptionAvailable.mockImplementationOnce(fail)
     storage.getSelectedStorageBackend.mockImplementationOnce(fail)
-    storage.encryptString.mockImplementationOnce(fail)
-    storage.decryptString.mockImplementationOnce(fail)
+    storage.encryptStringAsync.mockImplementationOnce(fail)
+    storage.decryptStringAsync.mockImplementationOnce(fail)
     await exchange(probe, unavailable)
     await exchange(probe, unavailable)
     await exchange(encrypt, { ...unavailable, code: 'SAFE_STORAGE_ENCRYPT_FAILED' })
@@ -109,7 +123,7 @@ describe('Main safeStorage channel', () => {
     }
     host.stopping.mockReturnValue(true)
     await exchange(decrypt, unavailable)
-    expect(storage.isEncryptionAvailable).not.toHaveBeenCalled()
+    expect(storage.isAsyncEncryptionAvailable).not.toHaveBeenCalled()
     expect(receive({ type, requestId: 'secret', request: encrypt })).toBe(true)
     expect(host.fail.mock.calls[0]?.[0].message).not.toContain('secret')
     expect(child.kill).toHaveBeenCalledWith('SIGTERM')

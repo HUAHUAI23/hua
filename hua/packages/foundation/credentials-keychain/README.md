@@ -10,9 +10,9 @@ Desktop Host 侧的 `ctx.credentials` provider。Electron 主进程通过私有 
 
 ## 存储与错误
 
-provider 通过主进程的 `safeStorage` API 加密一个带版本号的 JSON 文档。密文文件权限为 `0600`，其父目录以 `0700` 创建。写入使用仓库的原子替换与跨进程文件锁，读取者只会看到完整的旧文档或新文档，并发修改会保留其他 credentials。
+provider 通过主进程的 `safeStorage` 异步 API（`isAsyncEncryptionAvailable`、`encryptStringAsync`、`decryptStringAsync`）加密一个带版本号的 JSON 文档。macOS 首次写入时系统可能弹出钥匙串授权对话框；异步 API 不占用主进程的 UI 线程，等待授权期间窗口照常响应，设置页提示用户在系统对话框中选择「允许」。用户拒绝或 30 秒内没有应答时返回 `HUA_KEYCHAIN_STORAGE_UNAVAILABLE`，设置页据此说明如何重新授权。密文文件权限为 `0600`，其父目录以 `0700` 创建。写入使用仓库的原子替换与跨进程文件锁，读取者只会看到完整的旧文档或新文档，并发修改会保留其他 credentials。
 
-主进程解密失败返回 `HUA_KEYCHAIN_CIPHERTEXT_INVALID`，加密失败返回 `HUA_KEYCHAIN_OPERATION_FAILED`，IPC 不可用返回 `HUA_KEYCHAIN_STORAGE_UNAVAILABLE`。错误消息不包含 credentials、明文或 safeStorage 原生异常文本。provider 不会把值复制到环境变量或日志。
+主进程解密失败返回 `HUA_KEYCHAIN_CIPHERTEXT_INVALID`，加密失败返回 `HUA_KEYCHAIN_OPERATION_FAILED`，IPC 不可用返回 `HUA_KEYCHAIN_STORAGE_UNAVAILABLE`。错误消息不包含 credentials、明文或 safeStorage 原生异常文本。`HuaKeychainError` 带 Typert Remote 标记，Remote 方法（如 `connections.upsert`）抛出时，Client 收到原错误码，而不是 `gateway/internal`。provider 不会把值复制到环境变量或日志。
 
 ## 桌面集成与开发机验证
 

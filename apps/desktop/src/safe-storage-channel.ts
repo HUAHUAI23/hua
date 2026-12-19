@@ -1,11 +1,15 @@
-/** Electron Main endpoint for the private Desktop Host safeStorage channel. */
+/**
+ * Electron Main endpoint for the private Desktop Host safeStorage channel.
+ * Requests use Electron's asynchronous safeStorage API, so Main's UI thread keeps running
+ * while the system keychain asks the user to authorize Hua.
+ */
 
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import type { DesktopHostChannel } from './host-process.ts'
 import { SAFE_STORAGE_MESSAGE, safeStorageRequest, type SafeStorageRequest, type SafeStorageResult } from './safe-storage-ipc.ts'
 
-type Storage = Pick<Electron.SafeStorage, 'isEncryptionAvailable' | 'getSelectedStorageBackend' | 'encryptString' | 'decryptString'>
+type Storage = Pick<Electron.SafeStorage, 'isAsyncEncryptionAvailable' | 'getSelectedStorageBackend' | 'encryptStringAsync' | 'decryptStringAsync'>
 type Failure = Extract<SafeStorageResult, { op: 'error' }>
 const requestId = z.uuid()
 
@@ -13,10 +17,10 @@ function failure(code: Failure['code']): Failure {
   return { op: 'error', name: 'SafeStorageError', code }
 }
 
-function available(storage: Storage, platform: NodeJS.Platform): boolean {
+async function available(storage: Storage, platform: NodeJS.Platform): Promise<boolean> {
   diagnostic('safeStorage availability check started')
   try {
-    if (!storage.isEncryptionAvailable()) {
+    if (!await storage.isAsyncEncryptionAvailable()) {
       diagnostic('safeStorage availability check unavailable')
       return false
     }
@@ -30,8 +34,8 @@ function available(storage: Storage, platform: NodeJS.Platform): boolean {
   }
 }
 
-function handle(storage: Storage, platform: NodeJS.Platform, request: SafeStorageRequest): SafeStorageResult {
-  if (!available(storage, platform)) return failure('SAFE_STORAGE_UNAVAILABLE')
+async function handle(storage: Storage, platform: NodeJS.Platform, request: SafeStorageRequest): Promise<SafeStorageResult> {
+  if (!await available(storage, platform)) return failure('SAFE_STORAGE_UNAVAILABLE')
   diagnostic(`safeStorage ${request.op} started`)
   switch (request.op) {
     case 'probe':
@@ -39,7 +43,7 @@ function handle(storage: Storage, platform: NodeJS.Platform, request: SafeStorag
       return { op: 'probe' }
     case 'encrypt':
       try {
-        const bytes = storage.encryptString(request.plaintext)
+        const bytes = await storage.encryptStringAsync(request.plaintext)
         if (bytes.length === 0) return failure('SAFE_STORAGE_ENCRYPT_FAILED')
         diagnostic('safeStorage encrypt completed')
         return { op: 'encrypt', ciphertext: bytes.toString('base64') }
@@ -49,7 +53,7 @@ function handle(storage: Storage, platform: NodeJS.Platform, request: SafeStorag
       }
     case 'decrypt':
       try {
-        const plaintext = storage.decryptString(Buffer.from(request.ciphertext, 'base64'))
+        const { result: plaintext } = await storage.decryptStringAsync(Buffer.from(request.ciphertext, 'base64'))
         diagnostic('safeStorage decrypt completed')
         return { op: 'decrypt', plaintext }
       } catch (_decryptionFailed) {
@@ -68,7 +72,7 @@ function diagnostic(message: string): void {
  * @param storage - Main's Electron safeStorage.
  * @param platform - OS selecting the keyring availability check.
  * @param waitForVisibleWindow - Resolves once a product window is visible, showing one when none has been shown yet, before
- * synchronous Electron storage APIs run.
+ * Electron storage APIs run, so a system keychain prompt appears over a visible Hua window.
  * @returns A receiver per child. Only an uncorrelatable request or broken transport fails the Host.
  */
 export function createSafeStorageChannel(
@@ -94,7 +98,7 @@ export function createSafeStorageChannel(
           else if (!request.success) result = failure('SAFE_STORAGE_INVALID_REQUEST')
           else {
             await waitForVisibleWindow()
-            result = host.stopping() ? failure('SAFE_STORAGE_UNAVAILABLE') : handle(storage, platform, request.data)
+            result = host.stopping() ? failure('SAFE_STORAGE_UNAVAILABLE') : await handle(storage, platform, request.data)
           }
 
           // A transport error can retain the decrypted reply.

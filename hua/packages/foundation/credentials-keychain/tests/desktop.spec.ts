@@ -54,6 +54,12 @@ const { safeStorage, keyring, electron } = await vi.hoisted(async () => {
       if (value === undefined) throw new Error('Missing test keyring entry')
       return value
     },
+    // Main's credential channel uses the asynchronous API; the account channel still uses the synchronous one.
+    async isAsyncEncryptionAvailable(): Promise<boolean> { return this.isEncryptionAvailable() },
+    async encryptStringAsync(value: string): Promise<Buffer> { return this.encryptString(value) },
+    async decryptStringAsync(bytes: Buffer): Promise<{ result: string, shouldReEncrypt: boolean }> {
+      return { result: this.decryptString(bytes), shouldReEncrypt: false }
+    },
   }
   return { safeStorage, keyring, electron }
 })

@@ -14,8 +14,6 @@ import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
 import { smokeRenderer } from './smoke-renderer.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
-/** Issue that owns the macOS saved-key scenario; until it lands, a failure there is reported without failing acceptance. */
-const SAVED_KEY_KNOWN_ISSUE = 'https://github.com/HUAHUAI23/hua/issues/538'
 const MACOS_ENTITLEMENTS = fileURLToPath(new URL('./macos-entitlements.plist', import.meta.url))
 
 const { values } = parseArgs({ options: {
@@ -220,6 +218,44 @@ async function assertConnectionKeyConfigured(page) {
 }
 
 /**
+ * Give a disposable HOME the runner's keychain search list and default keychain.
+ * macOS Security reads the user keychain preferences from `$HOME/Library/Preferences`, so an app launched with a
+ * disposable HOME has no default keychain, and its first keychain write waits on a "keychain not found" dialog that
+ * nobody answers. In CI the runner's list holds only the disposable keychain the workflow created.
+ * @param {string} home Disposable HOME of the saved-key scenario.
+ */
+function shareUserKeychains(home) {
+  const security = (args, env) => execFileSync('security', args, { encoding: 'utf8', env, timeout: 30_000 })
+  const quoted = text => [...text.matchAll(/"([^"]+)"/gu)].map(match => match[1])
+  const keychainHome = { ...process.env, HOME: home }
+  const keychains = quoted(security(['list-keychains', '-d', 'user'], process.env))
+  const [defaultKeychain] = quoted(security(['default-keychain', '-d', 'user'], process.env))
+  if (keychains.length === 0 || defaultKeychain === undefined) {
+    throw new Error('desktop acceptance: the runner has no user keychain search list or default keychain')
+  }
+  let before
+  try {
+    before = security(['default-keychain', '-d', 'user'], keychainHome).trim()
+  } catch (error) {
+    before = `none (${error instanceof Error ? error.message.split('\n')[0] : String(error)})`
+  }
+  console.log(`desktop acceptance: disposable HOME default keychain before setup: ${before}`)
+  mkdirSync(join(home, 'Library', 'Preferences'), { recursive: true })
+  security(['list-keychains', '-d', 'user', '-s', ...keychains], keychainHome)
+  security(['default-keychain', '-d', 'user', '-s', defaultKeychain], keychainHome)
+  const after = security(['default-keychain', '-d', 'user'], keychainHome).trim()
+  if (!after.includes(defaultKeychain)) throw new Error(`desktop acceptance: disposable HOME default keychain is ${after}, expected ${defaultKeychain}`)
+  // A lookup that waits on a dialog is killed; 44 means the search answered "not found" without one.
+  try {
+    execFileSync('security', ['find-generic-password', '-s', 'hua-acceptance-keychain-probe'], { env: keychainHome, stdio: 'ignore', timeout: 20_000 })
+  } catch (error) {
+    const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
+    if (status !== 44) throw new Error(`desktop acceptance: keychain lookup under the disposable HOME did not answer without a dialog (status ${String(status)})`)
+  }
+  console.log(`desktop acceptance: disposable HOME uses the runner keychains (default ${after})`)
+}
+
+/**
  * Save an API key through the installed Models settings into the default keychain, then read it back after a relaunch.
  * Hua has no single configurable language-model key at first launch, so the welcome window only offers to open the
  * workspace; Models & connections is where a user saves the first key.
@@ -309,14 +345,8 @@ try {
   if (values.target.startsWith('mac-')) {
     const keyHome = join(temporary, 'saved-key-home')
     mkdirSync(keyHome)
-    try {
-      await verifyFirstSavedKey(application.executable, keyHome)
-    } catch (error) {
-      // Known issue: the first keychain write from the ad-hoc signed macOS app blocks Main, see SAVED_KEY_KNOWN_ISSUE.
-      const message = error instanceof Error ? error.message : String(error)
-      writeFileSync(join(screenshotRoot, 'saved-key-known-issue.txt'), `${SAVED_KEY_KNOWN_ISSUE}\n${error instanceof Error ? (error.stack ?? message) : message}\n`)
-      console.log(`::warning title=macOS saved-key scenario (known issue)::${values.target} saved-key scenario failed and does not fail this job; tracked in ${SAVED_KEY_KNOWN_ISSUE}: ${message}`)
-    }
+    shareUserKeychains(keyHome)
+    await verifyFirstSavedKey(application.executable, keyHome)
   }
 
   const previousHome = join(temporary, 'previous-profile-home')

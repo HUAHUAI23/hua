@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import type {} from '@deepseek-ai/dsh-typert-protocol'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { CredentialProvider, credentialRef, parseCredentialKey } from '@deepseek-ai/dsh-credentials'
 import type {
@@ -38,14 +39,34 @@ const KEYCHAIN_ERROR_MESSAGES = {
 /** Stable failures raised by `@hua/credentials-keychain`. */
 export type HuaKeychainErrorCode = keyof typeof KEYCHAIN_ERROR_MESSAGES
 
-/** Failure messages exclude plaintext, ciphertext and native exception details. */
+/**
+ * Failure messages exclude plaintext, ciphertext and native exception details. A Remote method that lets this error
+ * propagate, such as `connections.upsert` saving a key, delivers its `code` to the Client unchanged.
+ */
 export class HuaKeychainError extends HarnessError {
   override readonly code: HuaKeychainErrorCode
+  /** Lets the Typert Gateway carry `code` across the Remote wire instead of `gateway/internal`. */
+  readonly isDSHRemoteError: true = true
+  /** No details: the Client acts on `code` alone. */
+  readonly details: Readonly<Record<string, never>> = {}
 
   constructor(code: HuaKeychainErrorCode) {
     super(KEYCHAIN_ERROR_MESSAGES[code], code)
     this.name = 'HuaKeychainError'
     this.code = code
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** Electron secure storage is unavailable, timed out or was denied, for example at a macOS keychain prompt. */
+    HUA_KEYCHAIN_STORAGE_UNAVAILABLE: {}
+    /** The encrypted credential document is invalid. */
+    HUA_KEYCHAIN_DOCUMENT_INVALID: {}
+    /** The encrypted credential document cannot be decrypted. */
+    HUA_KEYCHAIN_CIPHERTEXT_INVALID: {}
+    /** A credential read or write failed. */
+    HUA_KEYCHAIN_OPERATION_FAILED: {}
   }
 }
 

@@ -7,10 +7,10 @@ it('preserves sanitized Main failures and distinguishes transport failures', asy
   const events = new EventEmitter()
   const fail = (): never => { throw new Error('sensitive native details') }
   const main = createSafeStorageChannel({
-    isEncryptionAvailable: () => true,
+    isAsyncEncryptionAvailable: async () => true,
     getSelectedStorageBackend: () => 'gnome_libsecret',
-    encryptString: fail,
-    decryptString: fail,
+    encryptStringAsync: fail,
+    decryptStringAsync: fail,
   }, 'linux')
   const receive = main.attach({
     connected: true,
