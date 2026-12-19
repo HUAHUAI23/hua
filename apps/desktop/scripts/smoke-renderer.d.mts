@@ -5,8 +5,6 @@ export function smokeRenderer(executablePath: string, options?: {
   editorScreenshotPath?: string
   diagnosticDirectory?: string
   timeoutMs?: number
-  /** Save this key through the welcome window instead of skipping it. */
-  apiKey?: string
-  /** Reject any welcome window, as a HOME with a saved key opens the workspace directly. */
-  forbidWelcome?: boolean
+  /** Receives the main workspace's Playwright page after the canvas editor opens; its rejection fails the scenario. */
+  workspaceAction?: (page: unknown) => Promise<void>
 }): Promise<{ hostOutput: string }>

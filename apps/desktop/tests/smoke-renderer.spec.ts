@@ -126,10 +126,13 @@ function launchWithWelcome(page: object, welcomeWindow: object, close: () => Pro
 
 it('waits for canvas home, creates a canvas into the editor, and removes its temporary profile', async () => {
   const { launch, page, close, waitFor, newCanvasClick } = windowFixture(['unrelated warning'])
+  vi.stubEnv('NODE_PATH', '/repository/node_modules/.pnpm/node_modules')
+  onTestFinished(() => { vi.unstubAllEnvs() })
   await smokeRenderer('Hua.exe')
   const [options] = launch.mock.calls[0]!
   expect(options.executablePath).toBe('Hua.exe')
   expect(options.env.DSH_DESKTOP_HOST_STDERR).toBe('1')
+  expect(options.env).not.toHaveProperty('NODE_PATH')
   expect(page.locator).toHaveBeenCalledWith('#root > :not([data-dsh-boot]):not([data-hua-startup-failure])')
   expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Your canvases|你的画布)$/u })
   expect(page.getByRole).toHaveBeenCalledWith('button', { name: /^(New canvas|新建画布)$/u })
@@ -267,55 +270,18 @@ it('revisits a welcome window that reported about:blank before welcome.html load
   expect(close).toHaveBeenCalledOnce()
 })
 
-function savingWelcomeWindow(state: { welcomeClosed: boolean; mainVisible: boolean }) {
-  const closed = Promise.withResolvers<undefined>()
-  const fill = vi.fn(async (_value: string) => {})
-  const save = vi.fn(async () => {
-    state.welcomeClosed = true
-    state.mainVisible = true
-    closed.resolve(undefined)
+it('runs the workspace action after the canvas editor opens and fails the scenario when it rejects', async () => {
+  const { page, close, newCanvasClick } = windowFixture([])
+  const action = vi.fn(async (actionPage: unknown) => {
+    expect(actionPage).toBe(page)
+    expect(newCanvasClick).toHaveBeenCalledOnce()
   })
-  const welcomeWindow = {
-    url: () => 'file:///Applications/Hua.app/Contents/Resources/app.asar/renderer/welcome.html',
-    isClosed: () => state.welcomeClosed,
-    waitForLoadState: vi.fn(async () => {}),
-    waitForEvent: vi.fn(async () => closed.promise),
-    locator: vi.fn((selector: string) => {
-      switch (selector) {
-        case '#api-key': return { isVisible: vi.fn(async () => false) }
-        case '#key-input': return { waitFor: vi.fn(async () => {}), fill }
-        case '#save-key': return { waitFor: vi.fn(async () => {}), click: save }
-        case '#key-error': return { waitFor: vi.fn(async () => new Promise(() => {})) }
-        default: throw new Error(`Unexpected welcome selector ${selector}`)
-      }
-    }),
-  }
-  return { welcomeWindow, fill, save }
-}
+  await smokeRenderer('Hua', { workspaceAction: action })
+  expect(action).toHaveBeenCalledOnce()
 
-it('saves a requested API key through the welcome form instead of skipping it', async () => {
-  const { page, close } = windowFixture([])
-  const state = { welcomeClosed: false, mainVisible: false }
-  const { welcomeWindow, fill, save } = savingWelcomeWindow(state)
-  launchWithWelcome(page, welcomeWindow, close, state)
-
-  await expect(smokeRenderer('Hua', { apiKey: 'sk-acceptance-key' })).resolves.toEqual({ hostOutput: '' })
-  expect(fill).toHaveBeenCalledWith('sk-acceptance-key')
-  expect(save).toHaveBeenCalledOnce()
-  expect(welcomeWindow.locator).not.toHaveBeenCalledWith('#skip-key')
-  expect(close).toHaveBeenCalledOnce()
-})
-
-it('rejects a welcome window when the HOME already stores an API key', async () => {
-  const { page, close } = windowFixture([])
-  const state = { welcomeClosed: false, mainVisible: false }
-  const { welcomeWindow, save } = savingWelcomeWindow(state)
-  launchWithWelcome(page, welcomeWindow, close, state)
-
-  await expect(smokeRenderer('Hua', { forbidWelcome: true }))
-    .rejects.toThrow('the welcome window opened although an API key was saved in this HOME')
-  expect(save).not.toHaveBeenCalled()
-  expect(close).toHaveBeenCalledOnce()
+  const failing = vi.fn(async () => { throw new Error('connection key was not saved') })
+  await expect(smokeRenderer('Hua', { workspaceAction: failing })).rejects.toThrow('connection key was not saved')
+  expect(close).toHaveBeenCalledTimes(2)
 })
 
 it('prefers the main dsh-app window over welcome.html in capturePage fallback and saves diagnostics on failure', async () => {

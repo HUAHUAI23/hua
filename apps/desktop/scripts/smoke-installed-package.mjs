@@ -161,18 +161,77 @@ function assertNoKeychainAccess(output, scenario) {
   if (access !== null) throw new Error(`desktop acceptance: ${scenario} accessed the system keychain before anything was saved: ${access[0]}`)
 }
 
+const ACCEPTANCE_UPSTREAM = 'Hua acceptance'
+const SETTINGS_TRIGGER = /^(Settings|设置)$/u
+const MODELS_SECTION = /^(Models & connections|模型与连接)$/u
+const ADD_CONNECTION = /^(Add connection|新增连接)$/u
+const SAVE_CONNECTION = /^(Save connection|保存连接)$/u
+const CREDENTIAL_MISSING = /No key saved|未配置密钥/u
+
 /**
- * Save an API key through the installed welcome window into the default keychain, then read it back after a relaunch.
+ * Open Settings > Models & connections in the workspace window, as a user does from the sidebar.
+ * @param {any} page Playwright page of the main workspace.
+ */
+async function openModelsSettings(page) {
+  await page.getByRole('button', { name: SETTINGS_TRIGGER }).first().click({ timeout: 15_000 })
+  const dialog = page.getByRole('dialog').first()
+  await dialog.getByRole('button', { name: MODELS_SECTION }).click({ timeout: 15_000 })
+  await page.locator('#hua-settings-models-title').waitFor({ state: 'visible', timeout: 60_000 })
+}
+
+/**
+ * Add a BYOK image connection whose API key the Host writes to the system keychain.
+ * @param {any} page Playwright page of the main workspace.
+ * @param {string} apiKey Disposable key.
+ */
+async function saveConnectionKey(page, apiKey) {
+  await openModelsSettings(page)
+  await page.getByRole('button', { name: ADD_CONNECTION }).first().click({ timeout: 15_000 })
+  const title = page.locator('#hua-connection-form-title')
+  await title.waitFor({ state: 'visible', timeout: 15_000 })
+  await page.locator('#hua-conn-kind').selectOption('image')
+  await page.locator('#hua-conn-upstream').fill(ACCEPTANCE_UPSTREAM)
+  await page.locator('#hua-conn-secret').fill(apiKey)
+  await page.locator('#hua-conn-models').fill('acceptance-image-model')
+  const form = page.getByRole('dialog', { name: /BYOK/u })
+  const closed = title.waitFor({ state: 'detached', timeout: 60_000 }).then(() => 'closed', () => 'open')
+  const failed = form.getByRole('alert').first().waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'error', () => 'open')
+  await page.getByRole('button', { name: SAVE_CONNECTION }).click({ timeout: 15_000 })
+  const outcome = await Promise.race([closed, failed])
+  if (outcome !== 'closed') {
+    const message = outcome === 'error' ? await form.getByRole('alert').first().innerText().catch(() => '') : 'the form stayed open'
+    throw new Error(`desktop acceptance: Models settings could not save the connection key: ${message}`)
+  }
+  await assertConnectionKeyConfigured(page)
+}
+
+/**
+ * Require the acceptance connection card to report a configured key, which the Host derives from the keychain document.
+ * @param {any} page Playwright page of the main workspace.
+ */
+async function assertConnectionKeyConfigured(page) {
+  const heading = page.getByRole('heading', { name: ACCEPTANCE_UPSTREAM, exact: true })
+  await heading.waitFor({ state: 'visible', timeout: 60_000 })
+  const card = page.locator('li', { has: heading })
+  const text = await card.innerText()
+  if (CREDENTIAL_MISSING.test(text)) throw new Error('desktop acceptance: the acceptance connection reports no saved key')
+}
+
+/**
+ * Save an API key through the installed Models settings into the default keychain, then read it back after a relaunch.
+ * Hua has no single configurable language-model key at first launch, so the welcome window only offers to open the
+ * workspace; Models & connections is where a user saves the first key.
  * @param {string} executable Installed Electron executable.
  * @param {string} home Disposable HUA_HOME.
  */
 async function verifyFirstSavedKey(executable, home) {
   const apiKey = `sk-hua-acceptance-${randomBytes(16).toString('hex')}`
   const saved = await smokeRenderer(executable, {
-    home, apiKey,
+    home,
     screenshotPath: join(screenshotRoot, 'canvas-home-saved-key.png'),
     diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'saved-key'),
     timeoutMs: SCENARIO_TIMEOUT_MS,
+    workspaceAction: page => saveConnectionKey(page, apiKey),
   })
   if (!saved.hostOutput.includes('hua keychain: safe-storage encrypt request completed')) {
     throw new Error('desktop acceptance: saving the API key did not complete a keychain encryption')
@@ -183,18 +242,37 @@ async function verifyFirstSavedKey(executable, home) {
   if (ciphertext.length === 0 || ciphertext.includes(apiKey)) {
     throw new Error('desktop acceptance: the credential file is empty or contains the plaintext API key')
   }
-  console.log(`desktop acceptance: ${values.target} saved an API key through the welcome window into ${String(ciphertext.length)} encrypted bytes`)
+  console.log(`desktop acceptance: ${values.target} saved an API key through Models settings into ${String(ciphertext.length)} encrypted bytes`)
 
   const reopened = await smokeRenderer(executable, {
-    home, forbidWelcome: true,
+    home,
     screenshotPath: join(screenshotRoot, 'canvas-home-reopened-saved-key.png'),
     diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'reopened-saved-key'),
     timeoutMs: SCENARIO_TIMEOUT_MS,
+    workspaceAction: async (page) => {
+      await openModelsSettings(page)
+      await assertConnectionKeyConfigured(page)
+    },
   })
   if (!reopened.hostOutput.includes('hua keychain: safe-storage decrypt request completed')) {
     throw new Error('desktop acceptance: relaunch did not read the saved API key back from the keychain')
   }
-  console.log(`desktop acceptance: ${values.target} relaunched into the workspace after reading the saved API key from the keychain`)
+  console.log(`desktop acceptance: ${values.target} relaunched and read the saved API key back from the keychain`)
+}
+
+const RESOLVED_HUA_BASE = /^dsh desktop host: resolvedBundles=.*?@hua\/hua-base=>([^,\]\r\n]+)/mu
+
+/**
+ * Require the Host to have loaded @hua/hua-base from the installed application archive.
+ * @param {string} output Main and Host stderr collected by the scenario.
+ * @param {string} scenario Scenario label for failures.
+ */
+function assertHuaBaseFromApplication(output, scenario) {
+  const resolved = RESOLVED_HUA_BASE.exec(output)?.[1]?.trim()
+  if (resolved === undefined) throw new Error(`desktop acceptance: ${scenario} reported no @hua/hua-base resolution`)
+  if (!/[\\/]app\.asar[\\/]dsh[\\/]node_modules[\\/]@hua[\\/]hua-base$/u.test(resolved)) {
+    throw new Error(`desktop acceptance: ${scenario} resolved @hua/hua-base outside the installed application: ${resolved}`)
+  }
 }
 
 function seedPreviousProfile(home) {
@@ -223,6 +301,7 @@ try {
   })
   console.log(`desktop acceptance: ${values.target} final installer opened the Hua canvas home and created a canvas with a fresh HOME`)
   assertNoKeychainAccess(fresh.hostOutput, 'fresh HOME startup')
+  assertHuaBaseFromApplication(fresh.hostOutput, 'fresh HOME startup')
   console.log(`desktop acceptance: ${values.target} fresh HOME reached the canvas editor without system keychain access`)
 
   if (values.target.startsWith('mac-')) {
@@ -234,13 +313,14 @@ try {
   const previousHome = join(temporary, 'previous-profile-home')
   mkdirSync(previousHome)
   seedPreviousProfile(previousHome)
-  await smokeRenderer(application.executable, {
+  const previous = await smokeRenderer(application.executable, {
     home: previousHome,
     screenshotPath: join(screenshotRoot, 'canvas-home-existing-m1-profile.png'),
     editorScreenshotPath: join(screenshotRoot, 'canvas-editor-existing-m1-profile.png'),
     diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'existing-m1-profile'),
     timeoutMs: SCENARIO_TIMEOUT_MS,
   })
+  assertHuaBaseFromApplication(previous.hostOutput, 'existing M1 profile startup')
   console.log(`desktop acceptance: ${values.target} opened the Hua canvas home and created a canvas with the existing M1 profile HOME`)
 
   const missingBundleHome = join(temporary, 'missing-bundle-home')

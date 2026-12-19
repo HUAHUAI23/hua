@@ -101,11 +101,10 @@ async function closeElectronApp(app) {
  * Leave the native BYOK welcome window whenever a fresh HOME has no stored keychain credential.
  * @param {any} app Playwright ElectronApplication handle.
  * @param {any} mainPage Main workspace page to keep untouched.
- * @param {{ apiKey?: string, forbidWelcome?: boolean }} [policy] Save `apiKey` instead of skipping, or reject any welcome window.
  * @returns {{ scan: () => void, settle: () => Promise<void>, actions: () => string[], dispose: () => void }} Controls for scanning,
  * awaiting, reporting completed welcome actions, and detaching.
  */
-function watchWelcomeWindow(app, mainPage, policy = {}) {
+function watchWelcomeWindow(app, mainPage) {
   const attempted = new WeakSet()
   const pending = new Set()
   const failures = []
@@ -120,12 +119,6 @@ function watchWelcomeWindow(app, mainPage, policy = {}) {
       try {
         if (typeof win.waitForLoadState === 'function') {
           await win.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => undefined)
-        }
-        if (policy.forbidWelcome) throw new Error('the welcome window opened although an API key was saved in this HOME')
-        if (policy.apiKey !== undefined) {
-          await saveWelcomeApiKey(win, policy.apiKey)
-          actions.push('saved API key')
-          return
         }
         const skipButton = win.locator('#skip-key')
         const apiKeyButton = win.locator('#api-key')
@@ -164,32 +157,6 @@ function watchWelcomeWindow(app, mainPage, policy = {}) {
       if (typeof app.off === 'function') app.off('window', inspectWindow)
     },
   }
-}
-
-/**
- * Save an API key through the welcome key form and wait for the window to hand over to the workspace.
- * @param {any} win Playwright page of the welcome window.
- * @param {string} apiKey Disposable key written to the system keychain.
- * @returns {Promise<void>} Resolves after the welcome window closes; rejects with the form error otherwise.
- */
-async function saveWelcomeApiKey(win, apiKey) {
-  const apiKeyButton = win.locator('#api-key')
-  if (typeof apiKeyButton.isVisible === 'function' && await apiKeyButton.isVisible()) {
-    await apiKeyButton.click({ timeout: 15_000 })
-  }
-  const input = win.locator('#key-input')
-  const save = win.locator('#save-key')
-  const error = win.locator('#key-error')
-  await input.waitFor({ state: 'visible', timeout: 30_000 })
-  await input.fill(apiKey)
-  await save.waitFor({ state: 'visible', timeout: 15_000 })
-  const closed = win.waitForEvent('close', { timeout: 60_000 }).then(() => 'closed', () => 'open')
-  const failed = error.waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'error', () => 'open')
-  await save.click({ timeout: 15_000 })
-  const outcome = await Promise.race([closed, failed])
-  if (outcome === 'closed') return
-  const message = outcome === 'error' ? await error.innerText().catch(() => '') : 'the window stayed open'
-  throw new Error(`desktop acceptance: welcome window could not save the API key: ${message}`)
 }
 
 /** Find the workspace page when Electron creates the welcome window first. */
@@ -251,8 +218,8 @@ function assertNoCanvasOrBrandErrors(text, stage) {
 
 /**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, screenshotPath?: string, editorScreenshotPath?: string, diagnosticDirectory?: string, timeoutMs?: number, apiKey?: string, forbidWelcome?: boolean }} [options] Isolated application data, screenshot destinations, diagnostics directory, and welcome window policy.
- * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor, and all client plugins activate; rejects if startup failure replaces it.
+ * @param {{ home?: string, screenshotPath?: string, editorScreenshotPath?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
+ * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
   const ownedHome = options.home === undefined
@@ -275,6 +242,9 @@ export async function smokeRenderer(executablePath, options = {}) {
     const env = scrubWindowsSigningEnvironment(process.env)
     delete env.ELECTRON_RUN_AS_NODE
     delete env.HUA_MODEL_MODE
+    // pnpm exec points NODE_PATH at the repository's packages, which would let the installed Host resolve
+    // profile bundles from outside the application (Windows keeps the caller's environment for the Host).
+    for (const name of Object.keys(env)) if (name.toUpperCase() === 'NODE_PATH') delete env[name]
     const userData = join(home, 'electron')
     app = await withTimeout(_electron.launch({
       executablePath,
@@ -300,7 +270,7 @@ export async function smokeRenderer(executablePath, options = {}) {
     try {
       await withTimeout((async () => {
         page = await findWorkspacePage(app, await app.firstWindow({ timeout: 60_000 }))
-        const welcomeWatcher = watchWelcomeWindow(app, page, { apiKey: options.apiKey, forbidWelcome: options.forbidWelcome })
+        const welcomeWatcher = watchWelcomeWindow(app, page)
         const failure = Promise.withResolvers()
         const inspect = message => {
           const text = message.text()
@@ -415,6 +385,7 @@ export async function smokeRenderer(executablePath, options = {}) {
                 await captureScreenshot({ app, page, path: options.editorScreenshotPath })
                 editorScreenshotCaptured = true
               }
+              if (options.workspaceAction !== undefined) await options.workspaceAction(page)
               await inspectHistory()
             })(),
           ])
