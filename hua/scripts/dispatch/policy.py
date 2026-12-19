@@ -142,7 +142,8 @@ def retry(job, health, error, now, reason):
                retries=job["retries"] + 1)
 
 
-def agy_available(output):
-    remaining = [float(p) for line in output.splitlines() if "gemini" in line.lower()
+def agy_available(output, family="gemini-4-neon"):
+    quota = "gemini" if family.startswith("gemini") else "claude"
+    remaining = [float(p) for line in output.splitlines() if quota in line.lower()
                  for p in re.findall(r"(\d+(?:\.\d+)?)%", line)]
     return bool(remaining) and min(remaining) > 0

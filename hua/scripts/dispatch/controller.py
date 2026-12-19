@@ -10,7 +10,7 @@ import sys
 import time
 import traceback
 
-from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, gh, read, run, save, session_cli
+from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, agy_family, gh, read, run, save, session_cli
 from policy import (LABELS, agy_available, decision, label, latest_review, latest_vote, limits,
                     new_task, next_reviewer, next_stage, priority, ready, retry, self_review)
 from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
@@ -337,6 +337,7 @@ def paused(pool):
 def cycle(only=None):
     now = int(time.time())
     config = limits((STATE / "pools.conf").read_text())
+    limits_conf = dict(config)
     health = read(HEALTH, {pool: {} for pool in POOLS})
     for pool in POOLS:
         reset = STATE / f"reset-{pool}"
@@ -381,6 +382,9 @@ def cycle(only=None):
 
     def choose(preference, review=False, exclude=None):
         order = ("agy", "codex", "aiproxy") if review else POOLS
+        # 只配置了一个池时无法跨池审查，降级为同池另一槽位审查（审查人仍不是作者）。
+        if exclude and not any(limits_conf.get(p, 0) > 0 for p in POOLS if p != exclude):
+            exclude = None
         for pool in order:
             h = health[pool]
             if (pool == exclude or preference not in (pool, "any", None) or config[pool] <= 0
@@ -388,7 +392,7 @@ def cycle(only=None):
                 continue
             if pool == "agy":
                 try:
-                    available = agy_available(run("agy", "usage", timeout=30))
+                    available = agy_available(run("agy", "usage", timeout=30), agy_family())
                 except (OSError, subprocess.SubprocessError):
                     available = False
                     alert(f"agy@{now // 1800}", "agy usage 失败，请检查登录与 CLI")

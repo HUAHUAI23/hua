@@ -12,6 +12,21 @@ STATE = ROOT / ".hua-dispatch"
 LOGS = ROOT / ".hua-logs"
 TASKS = LOGS / "tasks"
 POOLS = ("codex", "aiproxy", "agy")
+AGY_MODEL = STATE / "agy-model"
+
+
+def agy_family():
+    """agy 使用的模型族，由产品负责人在 .hua-dispatch/agy-model 中指定；缺省为 Gemini Neon。"""
+    family = AGY_MODEL.read_text().strip() if AGY_MODEL.exists() else ""
+    return family or "gemini-4-neon"
+
+
+def agy_model(effort):
+    family = agy_family()
+    # Claude 系列只提供 low、medium、high 三档。
+    if family.startswith("claude-") and effort == "xhigh":
+        effort = "high"
+    return f"{family}-{effort}"
 
 
 def session_cli(pool):
