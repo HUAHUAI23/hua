@@ -21,6 +21,7 @@ function windowFixture(
     bodyText?: string
     loadError?: boolean
     createError?: boolean
+    railError?: boolean
   } = {},
 ) {
   const {
@@ -29,6 +30,7 @@ function windowFixture(
     bodyText = 'Hua 你的画布 新建画布',
     loadError = false,
     createError = false,
+    railError = false,
   } = options
   const events = new EventEmitter()
   const waitFor = vi.fn(async () => {
@@ -82,6 +84,7 @@ function windowFixture(
       }),
     })),
     screenshot: vi.fn(async () => {}),
+    waitForFunction: vi.fn(async () => { if (railError) throw new Error('page.waitForFunction: Timeout 15000ms exceeded') }),
     evaluate: vi.fn(async () => ({ url: 'dsh-app://app/', readyState: 'complete', title: 'Hua', bodyText, rootHtml: '' })),
   })
   const close = vi.fn(async () => {})
@@ -164,6 +167,9 @@ it('writes both home and editor screenshots plus diagnostics on a passing run', 
     path: join(home, 'canvas-editor.png'),
     animations: 'disabled',
   }))
+  // The editor capture waits for the settled navigation rail.
+  expect(page.waitForFunction).toHaveBeenCalledOnce()
+  expect(page.waitForFunction.mock.invocationCallOrder[0]).toBeLessThan(page.screenshot.mock.invocationCallOrder[1]!)
   expect(readFileSync(join(diagnostics, 'renderer-console.log'), 'utf8')).toContain('client booted')
   expect(JSON.parse(readFileSync(join(diagnostics, 'window-state.json'), 'utf8'))).toMatchObject({
     status: 'passed',
@@ -267,6 +273,17 @@ it('revisits a welcome window that reported about:blank before welcome.html load
   await smokeRenderer('Hua')
   expect(welcomeWindow.url.mock.results[0]?.value).toBe('about:blank')
   expect(skip).toHaveBeenCalledOnce()
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('rejects the canvas editor when its navigation rail never settles with visible Settings', async () => {
+  const { page, close } = windowFixture([], { railError: true })
+  const action = vi.fn(async () => {})
+  await expect(smokeRenderer('Hua', { workspaceAction: action })).rejects.toThrow('navigation rail did not settle')
+  expect(page.waitForFunction).toHaveBeenCalledWith(expect.any(Function), {
+    panelsLabel: '^(Global panels|全局面板)$', settingsLabel: '^(Settings|设置)$',
+  }, { timeout: 15_000 })
+  expect(action).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalledOnce()
 })
 

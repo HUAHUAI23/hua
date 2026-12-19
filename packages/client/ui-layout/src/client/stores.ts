@@ -28,6 +28,11 @@ type LayoutInfo = {
    * held. Any sidebar choice by the user clears it, so a release never overrides it.
    */
   collapsedSidebar: number | null
+  /**
+   * Number of unreleased `collapseSidebar()` requests. While positive, a closed sidebar keeps its icon rail on every
+   * platform and frame width instead of hiding in a drawer or behind desktop window chrome.
+   */
+  railHolds: number
   /** Last positive frame measurement; window width bootstraps the first render. */
   viewportWidth: number
   narrowExpanded: boolean
@@ -89,6 +94,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       layoutInfo: {
         sidebar: SIDEBAR_DEFAULT,
         collapsedSidebar: null,
+        railHolds: 0,
         viewportWidth: window.innerWidth,
         narrowExpanded: false,
         rightbar: null,
@@ -121,15 +127,17 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
         if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
         else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : 0
       },
-      // A temporary collapse remembers the open width; narrow frames only drop the expansion override.
+      // A temporary collapse holds the rail and remembers the open width; narrow frames only drop the expansion override.
       collapseSidebar: (d) => {
         d.layoutInfo.rightbarInstant = false
+        d.layoutInfo.railHolds += 1
         d.layoutInfo.narrowExpanded = false
         if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE || d.layoutInfo.sidebar === 0) return
         d.layoutInfo.collapsedSidebar = d.layoutInfo.sidebar
         d.layoutInfo.sidebar = 0
       },
       restoreSidebar: (d) => {
+        d.layoutInfo.railHolds = Math.max(0, d.layoutInfo.railHolds - 1)
         const width = d.layoutInfo.collapsedSidebar
         d.layoutInfo.collapsedSidebar = null
         if (width === null) return

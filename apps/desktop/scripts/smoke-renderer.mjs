@@ -19,6 +19,44 @@ const CANVAS_CREATE_ERROR_PATTERN = /Could not create canvas|无法新建画布/
 const CANVAS_HOME_READY_PATTERN = /Create a canvas to begin\.|新建画布以开始创作。|Open canvas|打开画布/u
 const CANVAS_EDITOR_HEADING_PATTERN = /^(Untitled canvas|未命名画布)\s+\d+$/u
 const CANVAS_SURFACE_READY_PATTERN = /Add an image or text node to begin|添加生图或文本节点以开始创作/u
+const EDITOR_RAIL_TIMEOUT_MS = 15_000
+const GLOBAL_PANELS_LABEL = '^(Global panels|全局面板)$'
+const SETTINGS_LABEL = '^(Settings|设置)$'
+
+/**
+ * Wait until the canvas editor's navigation rail has settled after the sidebar collapse: the frame marks a visible
+ * rail, and Settings plus every global panel entry are fully opaque, have no running animation on themselves or an
+ * ancestor, and are the topmost element under their own centres. A capture during the collapse fade shows an empty
+ * column, because screenshots finish CSS transitions at their end state.
+ * @param {any} page Playwright page of the main workspace.
+ */
+async function waitForEditorRail(page) {
+  try {
+    await page.waitForFunction(({ panelsLabel, settingsLabel }) => {
+      const frame = document.querySelector('[data-sidebar-rail]')
+      if (frame === null) return false
+      const labelled = (selector, pattern) => [...frame.querySelectorAll(selector)]
+        .filter(element => new RegExp(pattern, 'u').test(element.getAttribute('aria-label') ?? ''))
+      const [panels] = labelled('nav', panelsLabel)
+      const settings = labelled('button', settingsLabel)
+      if (panels === undefined || settings.length === 0) return false
+      const entries = [...panels.querySelectorAll('button'), ...settings]
+      return entries.every((entry) => {
+        const box = entry.getBoundingClientRect()
+        if (box.width === 0 || box.height === 0 || box.right > window.innerWidth || box.bottom > window.innerHeight) return false
+        if (!entry.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return false
+        for (let element = entry; element !== null; element = element.parentElement) {
+          const style = getComputedStyle(element)
+          if (style.opacity !== '1' || style.visibility !== 'visible') return false
+          if (element.getAnimations().some(animation => animation.playState === 'running')) return false
+        }
+        return true
+      })
+    }, { panelsLabel: GLOBAL_PANELS_LABEL, settingsLabel: SETTINGS_LABEL }, { timeout: EDITOR_RAIL_TIMEOUT_MS })
+  } catch (error) {
+    throw new Error('desktop runtime: the canvas editor navigation rail did not settle with visible, uncovered Settings and panel entries', { cause: error })
+  }
+}
 
 /**
  * Bound an async operation so hung Electron IPC or Chromium screenshot calls never stall CI.
@@ -219,7 +257,7 @@ function assertNoCanvasOrBrandErrors(text, stage) {
 /**
  * @param {string} executablePath Installed Electron executable.
  * @param {{ home?: string, screenshotPath?: string, editorScreenshotPath?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
- * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
+ * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with a settled navigation rail showing Settings, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
   const ownedHome = options.home === undefined
@@ -381,6 +419,7 @@ export async function smokeRenderer(executablePath, options = {}) {
               }
               const editorText = await page.locator('body').innerText()
               assertNoCanvasOrBrandErrors(editorText, 'canvas editor')
+              await waitForEditorRail(page)
               if (options.editorScreenshotPath !== undefined) {
                 await captureScreenshot({ app, page, path: options.editorScreenshotPath })
                 editorScreenshotCaptured = true

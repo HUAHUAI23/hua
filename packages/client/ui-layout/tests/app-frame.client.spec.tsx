@@ -298,6 +298,36 @@ describe('AppFrame', () => {
     expect(queryByTestId('shell.leading-content')).toBeNull()
   })
 
+  it.each([
+    { chrome: 'darwin', rail: 76 },
+    { chrome: 'windows', rail: 56 },
+    { chrome: 'browser', rail: 56 },
+  ])('keeps a held $chrome rail at every frame width and hides the column again after release', ({ chrome, rail }) => {
+    if (chrome === 'darwin') document.documentElement.dataset.platform = 'darwin'
+    if (chrome === 'windows') document.documentElement.setAttribute('data-windows-titlebar', '')
+    try {
+      const { frame, instance, sidebarOwner, queryByTestId } = mountFrame()
+      act(() => { instance.actions.collapseSidebar() })
+      for (const width of [1920, 1024, 900, 520]) {
+        resize(width)
+        expect(tracks(frame)[0]).toBe(rail)
+        expect(sidebarOwner()).toMatchObject({ collapsed: true, width: rail, drawer: false })
+        expect(frame.dataset.sidebarRail).toBe('true')
+        expect(frame.hasAttribute('data-sidebar-drawer')).toBe(false)
+        expect(queryByTestId('shell.leading-content')).toBeNull()
+      }
+      // Released at 520px, the frame returns to its unheld narrow presentation: a drawer, or Windows' hidden column.
+      act(() => { instance.actions.restoreSidebar() })
+      expect(frame.hasAttribute('data-sidebar-rail')).toBe(false)
+      expect(sidebarOwner()).toMatchObject(chrome === 'windows'
+        ? { collapsed: true, width: 0, drawer: false }
+        : { collapsed: true, width: 280, drawer: true })
+      expect(queryByTestId('shell.leading-content') !== null).toBe(chrome !== 'windows')
+    } finally {
+      document.documentElement.removeAttribute('data-windows-titlebar')
+    }
+  })
+
   it('switches only the keyed main outlet when the active panel changes', () => {
     selectedSessionTitle = 'Session title'
     const { instance, frame, slotCalls, getByTestId } = mountFrame()

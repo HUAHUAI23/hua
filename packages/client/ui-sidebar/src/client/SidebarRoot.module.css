@@ -77,13 +77,19 @@
   padding: 0;
 }
 
+/* A held rail below the Windows caption: the toggle and New session stay in the caption row,
+   and the rail column lists the remaining entries. */
+:global([data-windows-titlebar]) .root.collapsed.desktopRail {
+  padding: 6px 10px;
+}
+
 :global([data-windows-titlebar]) .root:not(.collapsed) .newSessionRow {
   margin-top: 6px;
 }
 
-:global([data-windows-titlebar]) .collapsed .panelList,
-:global([data-windows-titlebar]) .collapsed .regionArea,
-:global([data-windows-titlebar]) .collapsed .footArea {
+:global([data-windows-titlebar]) .collapsed:not(.desktopRail) .panelList,
+:global([data-windows-titlebar]) .collapsed:not(.desktopRail) .regionArea,
+:global([data-windows-titlebar]) .collapsed:not(.desktopRail) .footArea {
   display: none;
 }
 
@@ -230,6 +236,16 @@
    preload): the toggle takes their spot at the strip's left edge. */
 :global([data-fullscreen]) .topStrip {
   justify-content: flex-start;
+}
+
+/* A held macOS rail (76px, ui-layout SIDEBAR_COLLAPSED_DARWIN) centres the 36px controls and keeps the
+   traffic lights alone in the full-width top strip; the toggle leads the rail below it. */
+:global([data-platform='darwin']) .root.collapsed.desktopRail {
+  padding: 0 20px 6px;
+}
+
+:global([data-platform='darwin']) .desktopRail > .topStrip {
+  margin: 0 -20px;
 }
 
 /* The strip's full 52px foot leaves the wordmark too low; the content column
