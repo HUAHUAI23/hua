@@ -19,7 +19,9 @@ permissions:
 
 jobs:
   full-checks:
-    runs-on: ubuntu-latest
+    # 不用 ubuntu-latest（已是 26.04）：Electron 的 Linux 版会把系统 glib 2.88 的符号带进进程，
+    # 以 Electron 运行的 Desktop Host 一调用 sharp 就段错误退出，生图节点停在 Submitting…（#531，electron/electron#46323）。
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       DSH_GATE_CONCURRENCY: 1
