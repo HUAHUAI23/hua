@@ -40,11 +40,11 @@
   ],
   "risks": [
     "模型额度：codex、aiproxy、agy（Gemini 与 Claude）本周额度全部用完，12-22 起陆续恢复；期间工程基本停摆，最紧急的 Mac 包修复由 B0 用 Claude 兜底",
-    "Mac 测试包：审查发现启动时还有一个插件（remote-connection）会写钥匙串，本轮验收可能因此失败；修复方案明确，改动很小",
+    "Mac 包：画布首页和编辑页已通过验收，已出试用包；首次保存模型 key 时钥匙串授权可能卡住窗口，拆到 #538 跟进",
     "「画一只猫」生图卡在 Submitting（main 回归），#531 修到一半，等额度恢复"
   ],
   "downloads": {
-    "note": "暂停下载：Mac 修复验收中（北京时间约 19:00 出结果），通过后更新下载地址",
-    "url": "https://github.com/HUAHUAI23/hua/pull/513"
+    "note": "Mac（Apple 芯片）试用包：画布首页和新建画布已通过验收；未签名，首次打开要右键→打开；首次保存模型 key 时 macOS 会弹出钥匙串授权（#538 跟进）",
+    "url": "https://github.com/HUAHUAI23/hua/actions/runs/50487147919/artifacts/17310387595"
   }
 }
