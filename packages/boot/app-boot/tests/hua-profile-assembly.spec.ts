@@ -24,7 +24,6 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-attachments-media', '@hua/attachments-media'],
     ['hua-story-assets', '@hua/story-assets'],
     ['hua-hello', '@hua/hello'],
-    ['hua-account-typert', '@hua/account/typert'],
     ['hua-account-platform', '@hua/account-platform'],
     ['hua-account', '@hua/account'],
     ['hua-ui-account', '@hua/ui-account'],
