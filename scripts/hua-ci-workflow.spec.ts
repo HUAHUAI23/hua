@@ -199,8 +199,11 @@ describe('Hua CI workflows', () => {
   it('checks both Electron and Desktop Host readiness and tears down the launcher', () => {
     const smoke = readFileSync(resolve(root, 'hua/scripts/ci-smoke-desktop.sh'), 'utf8')
     expect(smoke).toContain('start:desktop')
-    expect(smoke).toContain('dsh web:')
     expect(smoke).toContain("target.url === 'dsh-app://app/'")
+    expect(smoke).toContain('DSH_DESKTOP_HOST_INSPECT_PORT')
+    expect(smoke).toContain('#root > :not([data-dsh-boot])')
+    expect(smoke).toContain('did not activate')
+    expect(smoke).toContain('session-controller')
     expect(smoke).toContain('Electron or Desktop Host did not start')
     expect(smoke).toContain('kill -TERM -- "-$launcher"')
   })
@@ -217,6 +220,7 @@ describe('Hua review gate', () => {
     user = 1, author = 1, removeError, committed = '2026-12-11T00:00:00Z',
   }: { user?: number | null; author?: number | null; removeError?: number; committed?: string } = {}) {
     const pr = {
+      base: { ref: 'main', sha: 'base' },
       head: { sha: 'head' }, user: author === null ? null : { id: author }, changed_files: 1,
       body: 'Closes #42\r\nTask: TEST\r\nEngineer: E2-test\r\nReviewed-by: E3-test',
     }
@@ -236,7 +240,7 @@ describe('Hua review gate', () => {
           if (removeError) throw Object.assign(new Error('removeLabel'), { status: removeError })
         },
       },
-      git: { getCommit: () => ({ data: { committer: { date: committed } } }) },
+      git: { getCommit: () => ({ data: { committer: { date: committed }, parents: [{ sha: 'parent' }] } }) },
       repos: { createCommitStatus: (args: unknown) => statuses.push(args) },
     }
     await runInNewContext(`(async () => {\n${script}\n})()`, {

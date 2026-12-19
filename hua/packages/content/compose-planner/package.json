@@ -1,0 +1,31 @@
+{
+  "name": "@hua/compose-planner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-error": "workspace:^",
+    "@hua/canvas": "workspace:~",
+    "@hua/chains": "workspace:~",
+    "@hua/compose": "workspace:~",
+    "@hua/contracts": "workspace:~",
+    "@hua/db": "workspace:~",
+    "@hua/documents": "workspace:~",
+    "@hua/flows": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  }
+}

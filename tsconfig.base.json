@@ -778,6 +778,7 @@
       "@hua/chains": ["./hua/packages/content/chains/src"],
       "@hua/compiler": ["./hua/packages/content/compiler/src"],
       "@hua/compose": ["./hua/packages/media/compose/src"],
+      "@hua/compose-planner": ["./hua/packages/content/compose-planner/src"],
       "@hua/connections": ["./hua/packages/connections/connections/src"],
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
       "@hua/credentials-keychain": ["./hua/packages/foundation/credentials-keychain/src"],

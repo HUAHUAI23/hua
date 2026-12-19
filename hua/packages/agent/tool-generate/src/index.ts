@@ -13,7 +13,7 @@ import { GenTaskError, taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 
 export const name = 'hua-tool-generate'
-export const inject = ['huaTools', 'canvas', 'generation', 'connections', 'genTasks', 'flows']
+export const inject = ['huaTools', 'canvas', 'generation', 'connections', 'genTasks', 'flows', 'mediaDerive', 'mediaStore']
 
 // agent-kit 允许可修正的参数错误穿过审批门控，其他估价异常一律拒绝。
 class NodeInputError extends ToolArgsError {

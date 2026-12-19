@@ -45,8 +45,14 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   ctx.provide('canvasYjs', { transact: vi.fn() })
   const derive = vi.fn(async () => ({ bytes: Buffer.from('tail') }))
   const importStream = vi.fn(async () => ({ id: mediaId }))
-  ctx.provide('mediaDerive', { derive })
-  ctx.provide('mediaStore', { importStream })
+  // Provide media services from a sibling plugin (matching real Host) so missing inject fails loud.
+  await ctx.plugin({
+    name: 'test-media-provider',
+    apply(mediaCtx) {
+      mediaCtx.provide('mediaDerive', { derive })
+      mediaCtx.provide('mediaStore', { importStream })
+    },
+  })
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(kit)
   const nodes: CanvasNode[] = [{
