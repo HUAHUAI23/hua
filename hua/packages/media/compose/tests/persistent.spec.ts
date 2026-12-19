@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { providePersistentCompose, type ComposeTaskId, type EditList } from '@hua/compose'
+import { createComposeResultSettlement, providePersistentCompose, type ComposeTaskId, type EditList } from '@hua/compose'
 import { openTestDatabase } from '@hua/db'
 import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS, type LocalTaskOutcome } from '@hua/gen-tasks'
 import { newMediaObjectId, uuidv7 } from '@hua/ids'
@@ -113,6 +113,27 @@ it('原子提交规范化快照与去重的运行态引用，重放跳过预检�
   await finish(taskId, 'failed')
   expect(inputs()).toEqual([])
   expect(refs()).toEqual([])
+})
+
+it('成功终态在同一事务记录结果 ID 并登记结果引用', async () => {
+  const { ctx, database, compose, projectId, edl, tasks } = setup()
+  const task = await compose.create(projectId, edl, person, uuidv7())
+  const local = tasks.get(projectId, task.taskId)
+  const outputMediaId = newMediaObjectId()
+  database.transaction(db => db.writeSyncable('media_objects', {
+    id: outputMediaId, mime: 'video/mp4', sha256: 'f'.repeat(64), bytes: 1,
+    purpose: 'compose_output', source_kind: 'file', status: 'ready',
+  }))
+  const settle = createComposeResultSettlement({
+    ref: (id, owner, db) => ctx.mediaStore.ref(id, owner, db),
+  })
+  database.transaction(db => settle(db, {
+    ...local, status: 'succeeded', outputMediaId,
+  }))
+  expect(database.read(db => db.get('SELECT output_media_id FROM compose_jobs WHERE task_id=?', [task.taskId])))
+    .toEqual({ output_media_id: outputMediaId })
+  expect(database.read(db => db.all('SELECT media_id,owner_kind,owner_id,role FROM media_runtime_refs WHERE owner_id=?', [task.taskId])))
+    .toContainEqual({ media_id: outputMediaId, owner_kind: 'compose_job', owner_id: task.taskId, role: 'output' })
 })
 
 it('第二条运行态引用失败回滚任务、清单和第一条引用，不发事件且允许原键重试', async () => {

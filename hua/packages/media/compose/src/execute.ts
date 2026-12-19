@@ -2,7 +2,8 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Ffmpeg } from '@hua/ffmpeg'
-import { LocalTaskError, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
+import { LocalTaskError, type LocalTask, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
+import type { SqliteSession } from '@hua/db'
 import { NormalizedVideoFiles, normalizeRecipe } from '@hua/media-derive'
 import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { ComposeError, type ComposeErrorCode, type Stage } from './contract.ts'
@@ -52,11 +53,12 @@ function audioSourceFor(store: ComposeRenderOptions['mediaStore'], mediaId: Edit
   return store.pathFor(mediaId)
 }
 
-function failureCode(cause: unknown): ComposeErrorCode {
+function failureCode(cause: unknown, stage: Stage): ComposeErrorCode {
   if (cause instanceof ComposeError) return cause.code
+  if (cause instanceof Error && 'code' in cause && cause.code === 'ENOSPC') return 'HUA_COMPOSE_NO_SPACE'
+  if (stage === 'import') return 'HUA_COMPOSE_IMPORT_FAILED'
   if (cause instanceof MediaError) return 'HUA_COMPOSE_MEDIA_UNAVAILABLE'
   if (cause instanceof DOMException && cause.name === 'TimeoutError') return 'HUA_COMPOSE_TIMEOUT'
-  if (cause instanceof Error && 'code' in cause && cause.code === 'ENOSPC') return 'HUA_COMPOSE_NO_SPACE'
   return 'HUA_COMPOSE_RENDER_FAILED'
 }
 
@@ -122,9 +124,13 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           stage = 'mux'
           const muxed = await muxOutput({ ffmpeg, execution, edl, video, audio, directory })
           signal.throwIfAborted()
-          return await finish(execution, edl, {
+          stage = 'import'
+          execution.reportProgress({ stage, completed: 0, total: 1 })
+          const outcome = await finish(execution, edl, {
             directory, video, audio, output: muxed.path, probe: muxed.probe, normalized,
           })
+          if (outcome.status === 'succeeded') execution.reportProgress({ stage, completed: 1, total: 1 })
+          return outcome
         } finally {
           await rm(directory, { recursive: true, force: true })
         }
@@ -135,8 +141,30 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           stage = cause.stage ?? stage
           itemIndex = cause.itemIndex ?? itemIndex
         }
-        return { status: 'failed', error: { code: failureCode(cause), stage, ...(itemIndex === undefined ? {} : { itemIndex }) } }
+        return { status: 'failed', error: { code: failureCode(cause, stage), stage, ...(itemIndex === undefined ? {} : { itemIndex }) } }
       }
     },
+  }
+}
+
+/** 将已核验的成片导入 MED，并在 TSK 成功终态事务中写入输出引用。 */
+export function createPersistentComposeExecutor(options: ComposeRenderOptions, mediaStore: Pick<MediaStoreHost, 'importFile' | 'ref'>): ComposeExecutor {
+  const render = createComposeExecutor(options, async (execution, _edl, pictures) => {
+    execution.signal.throwIfAborted()
+    const output = await mediaStore.importFile(pictures.output, { purpose: 'compose_output', signal: execution.signal })
+    execution.signal.throwIfAborted()
+    return { status: 'succeeded', outputMediaId: output.id }
+  })
+  return { ...render, onSettled: createComposeResultSettlement(mediaStore) }
+}
+
+/** 在 TSK 成功终态事务中持久化输出 ID，并登记 MED 结果引用。 */
+export function createComposeResultSettlement(mediaStore: Pick<MediaStoreHost, 'ref'>): NonNullable<ComposeExecutor['onSettled']> {
+  return (db: SqliteSession, task: LocalTask) => {
+    if (task.status !== 'succeeded') return
+    const result = db.run(`UPDATE compose_jobs SET output_media_id=?, updated_at=?
+      WHERE task_id=? AND output_media_id IS NULL`, [task.outputMediaId, Date.now(), task.taskId])
+    if (Number(result.changes) !== 1) throw new ComposeError('HUA_COMPOSE_PERSISTENCE_FAILED')
+    mediaStore.ref(task.outputMediaId, { kind: 'compose_job', id: task.taskId, role: 'output' }, db)
   }
 }
