@@ -127,6 +127,8 @@ describe('Hua CI workflows', () => {
       group: "hua-full-checks-${{ github.event_name == 'push' && github.ref || github.run_id }}",
       'cancel-in-progress': true,
     })
+    // Ubuntu 26.04 system glib crashes sharp inside the Electron-run Desktop Host (#531).
+    expect(job(full, 'full-checks')['runs-on']).toBe('ubuntu-24.04')
     const commands = steps(full, 'full-checks').map(step => step.run).filter((run): run is string => typeof run === 'string')
     const commandText = commands.join(' ')
     expect(commandText).toContain('pnpm run test --maxWorkers')
