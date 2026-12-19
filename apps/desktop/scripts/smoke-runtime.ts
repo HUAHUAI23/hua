@@ -144,7 +144,8 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-hua',
     handler(_request, response) {
       try {
-        response.end(JSON.stringify({ canvases: ctx.canvas.list().length }))
+        const accountTypert = ctx.typert.getPackage('@hua/account', 'host')
+        response.end(JSON.stringify({ canvases: ctx.canvas.list().length, accountTypert: accountTypert !== undefined }))
       } catch (error) {
         response.statusCode = 500
         response.end(inspect(error, { depth: 5 }))
@@ -247,8 +248,9 @@ export function apply(ctx) {
     if (await pluginResponse.text() !== 'plugin route ready') throw new Error('desktop runtime: plugin HTTP route failed')
     const huaResponse = await fetch(new URL('/desktop-smoke-hua', ready.url), { headers: { cookie } })
     if (!huaResponse.ok) throw new Error(`desktop runtime: Hua canvas Host service failed: ${await huaResponse.text()}`)
-    const huaSummary = await huaResponse.json() as { canvases?: unknown }
+    const huaSummary = await huaResponse.json() as { canvases?: unknown; accountTypert?: unknown }
     if (typeof huaSummary.canvases !== 'number') throw new Error(`desktop runtime: unexpected Hua canvas summary: ${JSON.stringify(huaSummary)}`)
+    if (huaSummary.accountTypert !== true) throw new Error('desktop runtime: @hua/account Host Typert manifest was not registered')
     const installation = await fetch(new URL('/desktop-smoke-install', ready.url), {
       headers: { cookie }, signal: AbortSignal.timeout(120_000),
     })

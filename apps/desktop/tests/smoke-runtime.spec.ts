@@ -79,7 +79,7 @@ it.each([
       const path = request.url
       if (path === '/') response.end('<html>packaged fixture</html>')
       else if (path === '/desktop-smoke') response.end('plugin route ready')
-      else if (path === '/desktop-smoke-hua') response.end(JSON.stringify({ canvases: 0 }))
+      else if (path === '/desktop-smoke-hua') response.end(JSON.stringify({ canvases: 0, accountTypert: true }))
       else if (path === '/desktop-smoke-install') response.end('{}')
       else if (path === '/desktop-smoke-installed') response.end('installed plugin ready')
       else if (path === '/desktop-smoke-skills') response.end(JSON.stringify(loadedSkills))
