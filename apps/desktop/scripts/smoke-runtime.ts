@@ -52,6 +52,7 @@ export async function smokeDesktopRuntime(
     npm_config_userconfig: join(home, 'npmrc'), npm_config_globalconfig: join(home, 'npmrc'),
     npm_config_store_dir: join(home, 'store'), npm_config_enable_global_virtual_store: 'false',
   }
+  let safeStorageRequests = 0
   const host = new DesktopHostProcess(node, root, profile, {
     // A fresh Hua profile asks Main for a refresh token before the renderer starts.
     channels: [{
@@ -68,7 +69,8 @@ export async function smokeDesktopRuntime(
         }
       },
     }, createSafeStorageChannel({
-      isEncryptionAvailable: () => false,
+      // Every channel request checks availability first.
+      isEncryptionAvailable: () => { safeStorageRequests += 1; return false },
       getSelectedStorageBackend: () => 'unknown',
       encryptString: () => { throw new Error('Smoke profile has no keychain') },
       decryptString: () => { throw new Error('Smoke profile has no keychain') },
@@ -251,6 +253,10 @@ export function apply(ctx) {
     const huaSummary = await huaResponse.json() as { canvases?: unknown; accountTypert?: unknown }
     if (typeof huaSummary.canvases !== 'number') throw new Error(`desktop runtime: unexpected Hua canvas summary: ${JSON.stringify(huaSummary)}`)
     if (huaSummary.accountTypert !== true) throw new Error('desktop runtime: @hua/account Host Typert manifest was not registered')
+    if (safeStorageRequests !== 0) {
+      throw new Error(`desktop runtime: fresh Hua Host startup sent ${String(safeStorageRequests)} safeStorage requests before anything was saved`)
+    }
+    console.log('desktop runtime: fresh Hua Host startup sent no safeStorage requests')
     const installation = await fetch(new URL('/desktop-smoke-install', ready.url), {
       headers: { cookie }, signal: AbortSignal.timeout(120_000),
     })
