@@ -13,7 +13,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Headless Linux lacks a desktop keyring daemon, so @hua/credentials-keychain rejects
-# safeStorage per ADR-0006 and authentication-token does not print a browser `dsh web:` URL.
+# safeStorage per ADR-0006. The Hua profile disables authentication-token, so no browser `dsh web:` URL is printed.
 # Electron authenticates to Desktop Host via its private IPC secret; verify Host liveness,
 # renderer boot past [data-dsh-boot], zero client activation failures (#480), and a live
 # session controller through CDP.

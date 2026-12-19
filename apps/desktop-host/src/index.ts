@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
+import { assertHuaProfileReady, formatProfileStartupDiagnostic, HuaProfileStartupError } from './hua-profile.ts'
 import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -52,8 +53,16 @@ async function main(): Promise<void> {
   // Set before the launch-environment snapshot and profile evaluation; empty means the payload sits beside the runtime directory.
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile load started\n')
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
+    process.stderr.write(formatProfileStartupDiagnostic(profile, installAnchor))
+  }
   reportSkippedBundles('dsh', profile)
+  assertHuaProfileReady(profile)
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
+    process.stderr.write(`dsh desktop host: profile startup started (${profile.name})\n`)
+  }
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: profile.name === 'hua' ? 'hua' : 'desktop',
@@ -154,6 +163,13 @@ async function main(): Promise<void> {
   if (authentication.signal.aborted) onAuthenticationEnd()
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile startup completed\n')
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1' && profile.name === 'hua') {
+    const services = ['huaDb', 'canvas', 'canvasYjs']
+      .map(name => `${name}=${String(ctx.get(name) !== undefined)}`)
+      .join(' ')
+    process.stderr.write(`dsh desktop host: huaServices ${services}\n`)
+  }
   const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
   if (!canPublish()) return
   ctx.effect(() => () => {
@@ -187,7 +203,9 @@ if (import.meta.main) {
     // stderr bytes and this IPC message race, and the shell reports the first
     // failure it sees.
     const diagnostic = formatFatalDiagnostic(error)
-    if (process.connected) process.send?.({ type: 'fatal', message, diagnostic }, (error) => { if (error !== null) console.error(error) })
+    if (process.connected) process.send?.({ type: 'fatal', message, diagnostic,
+      ...(error instanceof HuaProfileStartupError ? { failureKind: error.failureKind } : {}),
+    }, (error) => { if (error !== null) console.error(error) })
     console.error(error)
     process.exitCode = 1
     if (process.connected) process.disconnect()

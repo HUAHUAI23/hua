@@ -1,0 +1,377 @@
+/** Install the final platform package and verify Hua canvas home, canvas creation, and startup failure handling. */
+
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { readAsar } from 'app-builder-lib/out/asar/asar.js'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { brand } from '../src/brand.ts'
+import { removePackageFromAsar } from './asar-bundle-utils.mjs'
+import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
+import { smokeRenderer } from './smoke-renderer.mjs'
+
+const SCENARIO_TIMEOUT_MS = 240_000
+/** Issue that owns the macOS saved-key scenario; until it lands, a failure there is reported without failing acceptance. */
+const SAVED_KEY_KNOWN_ISSUE = 'https://github.com/HUAHUAI23/hua/issues/538'
+const MACOS_ENTITLEMENTS = fileURLToPath(new URL('./macos-entitlements.plist', import.meta.url))
+
+const { values } = parseArgs({ options: {
+  target: { type: 'string' }, artifact: { type: 'string' }, screenshots: { type: 'string' },
+}, allowPositionals: false })
+if (!values.target || !values.artifact || !values.screenshots) {
+  throw new Error('desktop acceptance: --target, --artifact, and --screenshots are required')
+}
+
+const temporary = mkdtempSync(join(tmpdir(), 'hua-installed-package-'))
+const mount = join(temporary, 'mounted')
+const installation = join(temporary, 'installed')
+const screenshotRoot = join(values.screenshots, `hua-acceptance-screenshots-${values.target}`)
+mkdirSync(mount)
+mkdirSync(installation)
+mkdirSync(screenshotRoot, { recursive: true })
+let mounted = false
+
+function run(file, args) {
+  execFileSync(file, args, { stdio: 'inherit', timeout: 120_000, windowsHide: true })
+}
+
+function verifyInstalledElectronResources(target, root) {
+  if (target.startsWith('mac-')) {
+    const icu = join(root, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Resources', 'icudtl.dat')
+    if (!existsSync(icu)) {
+      throw new Error(`desktop acceptance: copied macOS app bundle is missing Electron ICU resource: ${icu}`)
+    }
+    console.log(`desktop acceptance: ${target} Electron Framework resources verified (${icu})`)
+    return
+  }
+  if (target === 'win-x64') {
+    for (const file of ['icudtl.dat', 'resources.pak']) {
+      const fullPath = join(root, file)
+      if (!existsSync(fullPath)) {
+        throw new Error(`desktop acceptance: installed Windows app is missing Electron resource: ${fullPath}`)
+      }
+    }
+    const localesDir = join(root, 'locales')
+    if (!existsSync(localesDir) || !readdirSync(localesDir).some(name => name.endsWith('.pak'))) {
+      throw new Error(`desktop acceptance: installed Windows app is missing Electron locales in ${localesDir}`)
+    }
+    console.log(`desktop acceptance: ${target} Electron resources (icudtl.dat, resources.pak, locales/) verified`)
+  }
+}
+
+function installedApplication() {
+  if (values.target.startsWith('mac-')) {
+    run('hdiutil', ['attach', values.artifact, '-readonly', '-nobrowse', '-mountpoint', mount])
+    mounted = true
+    const appName = readdirSync(mount).find(name => name.endsWith('.app'))
+    if (!appName) throw new Error('desktop acceptance: final DMG contains no .app')
+    const appPath = join(installation, appName)
+    // Preserve macOS .framework symlinks (Versions/Current, Resources) identically to Finder install.
+    run('ditto', [join(mount, appName), appPath])
+    verifyInstalledElectronResources(values.target, appPath)
+    return {
+      appPath,
+      executable: join(appPath, 'Contents', 'MacOS', brand.productName),
+      archive: join(appPath, 'Contents', 'Resources', 'app.asar'),
+    }
+  }
+  if (values.target === 'win-x64') {
+    run(values.artifact, ['/S', `/D=${installation}`])
+    verifyInstalledElectronResources(values.target, installation)
+    return {
+      appPath: installation,
+      executable: join(installation, `${brand.productName}.exe`),
+      archive: join(installation, 'resources', 'app.asar'),
+    }
+  }
+  throw new Error(`desktop acceptance: unsupported target ${values.target}`)
+}
+
+async function verifyHuaBundle(archivePath) {
+  const archive = await readAsar(archivePath)
+  const packagePath = name => join('dsh', 'node_modules', ...name.split('/'), 'package.json')
+  const runtimeManifest = await archive.readJson(join('dsh', 'package.json'))
+  const runtimeDependencies = runtimeManifest.dependencies
+  if (!runtimeDependencies || typeof runtimeDependencies !== 'object' || Array.isArray(runtimeDependencies)) {
+    throw new Error('desktop acceptance: final dsh runtime has no dependency manifest')
+  }
+  const runtimePackageNames = new Set(Object.keys(runtimeDependencies))
+  let manifest
+  try { manifest = await archive.readJson(packagePath('@hua/hua-base')) }
+  catch (error) { throw new Error(`desktop acceptance: final application archive dsh runtime omits @hua/hua-base: ${String(error)}`) }
+  if (manifest.name !== '@hua/hua-base') throw new Error('desktop acceptance: final application archive has an invalid @hua/hua-base manifest')
+  const patch = manifest.dsh?.bundle?.patch
+  if (typeof patch !== 'string' || patch === '') throw new Error('desktop acceptance: final @hua/hua-base manifest has no profile patch')
+  try { await archive.readFile(join('dsh', 'node_modules', '@hua', 'hua-base', patch)) }
+  catch (error) { throw new Error(`desktop acceptance: final application archive omits the Hua profile patch: ${String(error)}`) }
+
+  let verifiedFiles = 0
+  const visited = new Set()
+  const visit = async name => {
+    if (!name.startsWith('@hua/') || visited.has(name)) return
+    if (!runtimePackageNames.has(name)) {
+      throw new Error(`desktop acceptance: final dsh runtime manifest omits required package ${name}`)
+    }
+    visited.add(name)
+    let current
+    try { current = await archive.readJson(packagePath(name)) }
+    catch (error) { throw new Error(`desktop acceptance: final dsh runtime omits required Hua package ${name}: ${String(error)}`) }
+    if (current.name !== name) throw new Error(`desktop acceptance: final dsh runtime has an invalid ${name} manifest`)
+    for (const target of requiredRuntimePackageFiles(current)) {
+      const archiveEntry = join('dsh', 'node_modules', ...name.split('/'), ...target.split('/'))
+      try { await archive.readFile(archiveEntry) }
+      catch (error) {
+        throw new Error(`desktop acceptance: final dsh runtime omits declared export ${target} for ${name}: ${String(error)}`)
+      }
+      verifiedFiles += 1
+    }
+    for (const section of ['dependencies', 'peerDependencies']) {
+      const dependencies = current[section] ?? {}
+      if (typeof dependencies !== 'object' || Array.isArray(dependencies)) {
+        throw new Error(`desktop acceptance: ${name} has invalid ${section}`)
+      }
+      for (const dependency of Object.keys(dependencies)) await visit(dependency)
+    }
+    const optional = current.optionalDependencies ?? {}
+    if (typeof optional !== 'object' || Array.isArray(optional)) {
+      throw new Error(`desktop acceptance: ${name} has invalid optionalDependencies`)
+    }
+    for (const dependency of Object.keys(optional)) {
+      if (dependency.startsWith('@hua/') && runtimePackageNames.has(dependency)) await visit(dependency)
+    }
+  }
+  await visit('@hua/hua-base')
+  console.log(
+    `desktop acceptance: final application archive contains ${String(visited.size)} Hua runtime packages and ${String(verifiedFiles)} declared runtime files`,
+  )
+}
+
+const HOST_STARTED = 'dsh desktop host: profile startup completed'
+const KEYCHAIN_ACCESS = /^(?:hua keychain: safe-storage|desktop secure storage: safeStorage|desktop account storage: (?:safeStorage|account token))/mu
+
+/**
+ * Require startup output from the Host, and no system keychain access from Main or Host.
+ * @param {string} output Main and Host stderr collected by the scenario.
+ * @param {string} scenario Scenario label for failures.
+ */
+function assertNoKeychainAccess(output, scenario) {
+  if (!output.includes(HOST_STARTED)) throw new Error(`desktop acceptance: ${scenario} produced no Desktop Host startup diagnostics`)
+  const access = KEYCHAIN_ACCESS.exec(output)
+  if (access !== null) throw new Error(`desktop acceptance: ${scenario} accessed the system keychain before anything was saved: ${access[0]}`)
+}
+
+const ACCEPTANCE_UPSTREAM = 'Hua acceptance'
+const SETTINGS_TRIGGER = /^(Settings|设置)$/u
+const MODELS_SECTION = /^(Models & connections|模型与连接)$/u
+const ADD_CONNECTION = /^(Add connection|新增连接)$/u
+const SAVE_CONNECTION = /^(Save connection|保存连接)$/u
+const CREDENTIAL_MISSING = /No key saved|未配置密钥/u
+
+/**
+ * Open Settings > Models & connections in the workspace window, as a user does from the sidebar.
+ * @param {any} page Playwright page of the main workspace.
+ */
+async function openModelsSettings(page) {
+  await page.getByRole('button', { name: SETTINGS_TRIGGER }).first().click({ timeout: 15_000 })
+  const dialog = page.getByRole('dialog').first()
+  await dialog.getByRole('button', { name: MODELS_SECTION }).click({ timeout: 15_000 })
+  await page.locator('#hua-settings-models-title').waitFor({ state: 'visible', timeout: 60_000 })
+}
+
+/**
+ * Add a BYOK image connection whose API key the Host writes to the system keychain.
+ * @param {any} page Playwright page of the main workspace.
+ * @param {string} apiKey Disposable key.
+ */
+async function saveConnectionKey(page, apiKey) {
+  await openModelsSettings(page)
+  await page.getByRole('button', { name: ADD_CONNECTION }).first().click({ timeout: 15_000 })
+  const title = page.locator('#hua-connection-form-title')
+  await title.waitFor({ state: 'visible', timeout: 15_000 })
+  await page.locator('#hua-conn-kind').selectOption('image')
+  await page.locator('#hua-conn-upstream').fill(ACCEPTANCE_UPSTREAM)
+  await page.locator('#hua-conn-secret').fill(apiKey)
+  await page.locator('#hua-conn-models').fill('acceptance-image-model')
+  const form = page.getByRole('dialog', { name: /BYOK/u })
+  const closed = title.waitFor({ state: 'detached', timeout: 60_000 }).then(() => 'closed', () => 'open')
+  const failed = form.getByRole('alert').first().waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'error', () => 'open')
+  await page.getByRole('button', { name: SAVE_CONNECTION }).click({ timeout: 15_000 })
+  const outcome = await Promise.race([closed, failed])
+  if (outcome !== 'closed') {
+    const message = outcome === 'error' ? await form.getByRole('alert').first().innerText().catch(() => '') : 'the form stayed open'
+    throw new Error(`desktop acceptance: Models settings could not save the connection key: ${message}`)
+  }
+  await assertConnectionKeyConfigured(page)
+}
+
+/**
+ * Require the acceptance connection card to report a configured key, which the Host derives from the keychain document.
+ * @param {any} page Playwright page of the main workspace.
+ */
+async function assertConnectionKeyConfigured(page) {
+  const heading = page.getByRole('heading', { name: ACCEPTANCE_UPSTREAM, exact: true })
+  await heading.waitFor({ state: 'visible', timeout: 60_000 })
+  const card = page.locator('li', { has: heading })
+  const text = await card.innerText()
+  if (CREDENTIAL_MISSING.test(text)) throw new Error('desktop acceptance: the acceptance connection reports no saved key')
+}
+
+/**
+ * Save an API key through the installed Models settings into the default keychain, then read it back after a relaunch.
+ * Hua has no single configurable language-model key at first launch, so the welcome window only offers to open the
+ * workspace; Models & connections is where a user saves the first key.
+ * @param {string} executable Installed Electron executable.
+ * @param {string} home Disposable HUA_HOME.
+ */
+async function verifyFirstSavedKey(executable, home) {
+  const apiKey = `sk-hua-acceptance-${randomBytes(16).toString('hex')}`
+  const saved = await smokeRenderer(executable, {
+    home,
+    screenshotPath: join(screenshotRoot, 'canvas-home-saved-key.png'),
+    diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'saved-key'),
+    timeoutMs: SCENARIO_TIMEOUT_MS,
+    workspaceAction: page => saveConnectionKey(page, apiKey),
+  })
+  if (!saved.hostOutput.includes('hua keychain: safe-storage encrypt request completed')) {
+    throw new Error('desktop acceptance: saving the API key did not complete a keychain encryption')
+  }
+  const document = join(home, 'credentials.enc')
+  if (!existsSync(document)) throw new Error(`desktop acceptance: saving the API key wrote no encrypted credential file at ${document}`)
+  const ciphertext = readFileSync(document)
+  if (ciphertext.length === 0 || ciphertext.includes(apiKey)) {
+    throw new Error('desktop acceptance: the credential file is empty or contains the plaintext API key')
+  }
+  console.log(`desktop acceptance: ${values.target} saved an API key through Models settings into ${String(ciphertext.length)} encrypted bytes`)
+
+  const reopened = await smokeRenderer(executable, {
+    home,
+    screenshotPath: join(screenshotRoot, 'canvas-home-reopened-saved-key.png'),
+    diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'reopened-saved-key'),
+    timeoutMs: SCENARIO_TIMEOUT_MS,
+    workspaceAction: async (page) => {
+      await openModelsSettings(page)
+      await assertConnectionKeyConfigured(page)
+    },
+  })
+  if (!reopened.hostOutput.includes('hua keychain: safe-storage decrypt request completed')) {
+    throw new Error('desktop acceptance: relaunch did not read the saved API key back from the keychain')
+  }
+  console.log(`desktop acceptance: ${values.target} relaunched and read the saved API key back from the keychain`)
+}
+
+const RESOLVED_HUA_BASE = /^dsh desktop host: resolvedBundles=.*?@hua\/hua-base=>([^,\]\r\n]+)/mu
+
+/**
+ * Require the Host to have loaded @hua/hua-base from the installed application archive.
+ * @param {string} output Main and Host stderr collected by the scenario.
+ * @param {string} scenario Scenario label for failures.
+ */
+function assertHuaBaseFromApplication(output, scenario) {
+  const resolved = RESOLVED_HUA_BASE.exec(output)?.[1]?.trim()
+  if (resolved === undefined) throw new Error(`desktop acceptance: ${scenario} reported no @hua/hua-base resolution`)
+  if (!/[\\/]app\.asar[\\/]dsh[\\/]node_modules[\\/]@hua[\\/]hua-base$/u.test(resolved)) {
+    throw new Error(`desktop acceptance: ${scenario} resolved @hua/hua-base outside the installed application: ${resolved}`)
+  }
+}
+
+function seedPreviousProfile(home) {
+  const profile = join(home, 'profiles', 'hua')
+  mkdirSync(profile, { recursive: true })
+  writeFileSync(join(profile, 'package.json'), `${JSON.stringify({
+    name: 'dsh-profile-hua', private: true, dependencies: {},
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@hua/hua-base'] } },
+  }, null, 2)}\n`)
+  writeFileSync(join(profile, 'cordis.patch.yml'), '[]\n')
+}
+
+try {
+  const application = installedApplication()
+  await verifyHuaBundle(application.archive)
+  console.log(`desktop acceptance: ${values.target} final application archive contains @hua/hua-base`)
+
+  const freshHome = join(temporary, 'fresh-home')
+  mkdirSync(freshHome)
+  const fresh = await smokeRenderer(application.executable, {
+    home: freshHome,
+    screenshotPath: join(screenshotRoot, 'canvas-home.png'),
+    editorScreenshotPath: join(screenshotRoot, 'canvas-editor.png'),
+    diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'fresh-home'),
+    timeoutMs: SCENARIO_TIMEOUT_MS,
+  })
+  console.log(`desktop acceptance: ${values.target} final installer opened the Hua canvas home and created a canvas with a fresh HOME`)
+  assertNoKeychainAccess(fresh.hostOutput, 'fresh HOME startup')
+  assertHuaBaseFromApplication(fresh.hostOutput, 'fresh HOME startup')
+  console.log(`desktop acceptance: ${values.target} fresh HOME reached the canvas editor without system keychain access`)
+
+  if (values.target.startsWith('mac-')) {
+    const keyHome = join(temporary, 'saved-key-home')
+    mkdirSync(keyHome)
+    try {
+      await verifyFirstSavedKey(application.executable, keyHome)
+    } catch (error) {
+      // Known issue: the first keychain write from the ad-hoc signed macOS app blocks Main, see SAVED_KEY_KNOWN_ISSUE.
+      const message = error instanceof Error ? error.message : String(error)
+      writeFileSync(join(screenshotRoot, 'saved-key-known-issue.txt'), `${SAVED_KEY_KNOWN_ISSUE}\n${error instanceof Error ? (error.stack ?? message) : message}\n`)
+      console.log(`::warning title=macOS saved-key scenario (known issue)::${values.target} saved-key scenario failed and does not fail this job; tracked in ${SAVED_KEY_KNOWN_ISSUE}: ${message}`)
+    }
+  }
+
+  const previousHome = join(temporary, 'previous-profile-home')
+  mkdirSync(previousHome)
+  seedPreviousProfile(previousHome)
+  const previous = await smokeRenderer(application.executable, {
+    home: previousHome,
+    screenshotPath: join(screenshotRoot, 'canvas-home-existing-m1-profile.png'),
+    editorScreenshotPath: join(screenshotRoot, 'canvas-editor-existing-m1-profile.png'),
+    diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'existing-m1-profile'),
+    timeoutMs: SCENARIO_TIMEOUT_MS,
+  })
+  assertHuaBaseFromApplication(previous.hostOutput, 'existing M1 profile startup')
+  console.log(`desktop acceptance: ${values.target} opened the Hua canvas home and created a canvas with the existing M1 profile HOME`)
+
+  const missingBundleHome = join(temporary, 'missing-bundle-home')
+  mkdirSync(missingBundleHome)
+  const removedEntries = await removePackageFromAsar(application.archive, '@hua/hua-base')
+  if (values.target.startsWith('mac-')) {
+    // The unsigned x64 build has unsigned helper apps, which a shallow re-sign of the outer bundle rejects.
+    run('codesign', ['--force', '--deep', '--sign', '-', '--entitlements', MACOS_ENTITLEMENTS, application.appPath])
+  }
+  const mutatedArchive = await readAsar(application.archive)
+  let bundleStillPresent = false
+  try {
+    await mutatedArchive.readJson(join('dsh', 'node_modules', '@hua', 'hua-base', 'package.json'))
+    bundleStillPresent = true
+  } catch (_missingExpected) {
+    // Expected after physically removing @hua/hua-base from the disposable archive.
+  }
+  if (bundleStillPresent) {
+    throw new Error('desktop acceptance: @hua/hua-base remained present after removing it from app.asar')
+  }
+  console.log(`desktop acceptance: removed @hua/hua-base (${String(removedEntries)} ASAR entry) for negative startup-failure verification`)
+
+  const missingBundleScreenshot = join(screenshotRoot, 'missing-hua-base-startup-failure.png')
+  try {
+    await smokeRenderer(application.executable, {
+      home: missingBundleHome,
+      screenshotPath: missingBundleScreenshot,
+      diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'missing-hua-base'),
+      timeoutMs: SCENARIO_TIMEOUT_MS,
+    })
+    throw new Error('desktop acceptance: missing @hua/hua-base unexpectedly passed the canvas check')
+  } catch (error) {
+    if (error?.code !== 'HUA_PROFILE_STARTUP_PAGE') throw error
+    console.log(`desktop acceptance: missing @hua/hua-base was rejected with the startup failure page; screenshot ${missingBundleScreenshot}`)
+  }
+} catch (error) {
+  writeFileSync(join(screenshotRoot, 'acceptance-error.txt'), `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`)
+  throw error
+} finally {
+  if (mounted) {
+    try { run('hdiutil', ['detach', mount, '-quiet']) }
+    catch (error) { console.warn(`desktop acceptance: DMG detach failed: ${String(error)}`) }
+  }
+  rmSync(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+}

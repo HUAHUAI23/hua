@@ -30,6 +30,16 @@
 - id: credentials
   disabled: true
 
+# Desktop authenticates its windows through host-authentication-desktop. The token provider's persistent
+# signing secret would make every Host start write or read the system keychain before anything is saved.
+- id: authentication-token
+  disabled: true
+
+# Desktop offers no remote QR or pairing login. The remote-connection Host service initializes its persistent
+# cookie signing secret through credentials at startup, which would reach the system keychain before anything is saved.
+- id: remote-connection
+  disabled: true
+
 - insert:
     - id: credentials-keychain
       name: '@hua/credentials-keychain'
@@ -56,9 +66,6 @@
 
     - id: hua-hello
       name: '@hua/hello'
-
-    - id: hua-account-typert
-      name: '@hua/account/typert'
 
     - id: hua-account-platform
       name: '@hua/account-platform'

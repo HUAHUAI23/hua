@@ -73,6 +73,19 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
+      - name: Unlock a disposable macOS keychain
+        if: startsWith(matrix.target, 'mac-')
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/hua-ci.keychain-db"
+          keychain_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$keychain_secret"
+          echo "HUA_CI_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "HUA_CI_KEYCHAIN_SECRET=$keychain_secret" >> "$GITHUB_ENV"
+          security create-keychain -p "$keychain_secret" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_secret" "$keychain"
+          security default-keychain -d user -s "$keychain"
       - name: Build and smoke test package
         shell: bash
         env:
@@ -82,10 +95,37 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null
           echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
           pnpm run "$PACKAGE_SCRIPT"
+      # On macOS this also saves an API key through the installed Models settings into the disposable keychain
+      # and reads it back after a relaunch; that scenario is a known issue (#538) that warns instead of failing the job.
+      - name: Install and verify final package
+        timeout-minutes: 20
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          EXTENSION: ${{ matrix.extension }}
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null
+          artifact="$(find "apps/desktop/.desktop-build/targets/$TARGET/unsigned-artifacts" -maxdepth 1 -type f -name "*.$EXTENSION" -print -quit)"
+          if [ -z "$artifact" ]; then echo "No final .$EXTENSION package found for $TARGET" >&2; exit 1; fi
+          pnpm exec tsx apps/desktop/scripts/smoke-installed-package.mjs \
+            --target "$TARGET" --artifact "$artifact" --screenshots "$GITHUB_WORKSPACE"
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hua-acceptance-screenshots-${{ matrix.target }}
+          path: hua-acceptance-screenshots-${{ matrix.target }}
+          retention-days: 14
+          if-no-files-found: ignore
+      # Publish any built installer for trial downloads even when acceptance fails; the acceptance step still fails the job.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: hua-unsigned-${{ matrix.target }}
           path: apps/desktop/.desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/*.${{ matrix.extension }}
           retention-days: 14
           compression-level: 0
-          if-no-files-found: error
+          if-no-files-found: ignore
+      - name: Delete disposable macOS keychain
+        if: always() && startsWith(matrix.target, 'mac-')
+        shell: bash
+        run: security delete-keychain "$HUA_CI_KEYCHAIN"

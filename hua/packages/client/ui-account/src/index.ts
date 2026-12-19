@@ -1,2 +1,2 @@
-/** Hua account Settings section. */
-export { apply } from './client/index.ts'
+/** Hua account package Host entry. */
+export function apply(): void {}

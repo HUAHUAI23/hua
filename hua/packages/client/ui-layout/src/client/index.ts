@@ -179,13 +179,17 @@ function registerCanvas(ctx: Context): void {
     }),
     openConversation: () => { ctx.layout.selectPanel(null) },
   }
-  ctx.slots.inject('main', () => ctx.slots.register({
-    name: 'main',
-    key: PANEL_ID,
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
-    locale: NS,
-    inject: () => ({ actions }),
-  }, CanvasHome))
+  ctx.slots.inject('main', () => {
+    const release = ctx.slots.register({
+      name: 'main',
+      key: PANEL_ID,
+      children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+      locale: NS,
+      inject: () => ({ actions }),
+    }, CanvasHome)
+    if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) ctx.layout.selectPanel(PANEL_ID)
+    return release
+  })
   ctx.slots.inject('hua.canvas.conversation', () => ctx.slots.register({
     name: 'hua.canvas.conversation',
   }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', {

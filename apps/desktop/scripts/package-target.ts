@@ -520,6 +520,9 @@ export async function packageTarget(
       '--out', buildPaths.packedDsh, ...packArguments,
     ], buildEnv, REPOSITORY_ROOT)
     await executePreparation([
+      'exec', 'tsx', 'apps/desktop/scripts/pack-hua-runtime.ts', '--out', buildPaths.packedHua,
+    ], buildEnv, REPOSITORY_ROOT)
+    await executePreparation([
       '--dir',
       'apps/desktop-host',
       'pack',

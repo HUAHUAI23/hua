@@ -62,7 +62,8 @@ describe('desktop macOS release signature', () => {
     expect(config.extraResources).toHaveLength(4)
     expect(config.extraResources[0]?.to).toBe('runtime')
     expect(portablePath(config.extraResources[0]?.from ?? '')).toContain('/.desktop-build/targets/mac-arm64/runtime')
-    const [dshFiles, dshNodeModules] = config.files.slice(-2)
+    const dshFiles = config.files.find(file => typeof file !== 'string' && file.to === 'dsh')
+    const dshNodeModules = config.files.find(file => typeof file !== 'string' && file.to === 'dsh/node_modules')
     if (!dshFiles || !dshNodeModules || typeof dshFiles === 'string' || typeof dshNodeModules === 'string') {
       throw new Error('desktop DSH resources must use electron-builder file mappings')
     }

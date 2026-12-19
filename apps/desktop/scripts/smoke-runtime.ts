@@ -52,6 +52,7 @@ export async function smokeDesktopRuntime(
     npm_config_userconfig: join(home, 'npmrc'), npm_config_globalconfig: join(home, 'npmrc'),
     npm_config_store_dir: join(home, 'store'), npm_config_enable_global_virtual_store: 'false',
   }
+  let safeStorageRequests = 0
   const host = new DesktopHostProcess(node, root, profile, {
     // A fresh Hua profile asks Main for a refresh token before the renderer starts.
     channels: [{
@@ -68,7 +69,8 @@ export async function smokeDesktopRuntime(
         }
       },
     }, createSafeStorageChannel({
-      isEncryptionAvailable: () => false,
+      // Every channel request checks availability first.
+      isEncryptionAvailable: () => { safeStorageRequests += 1; return false },
       getSelectedStorageBackend: () => 'unknown',
       encryptString: () => { throw new Error('Smoke profile has no keychain') },
       decryptString: () => { throw new Error('Smoke profile has no keychain') },
@@ -141,6 +143,16 @@ export function apply(ctx) {
         response.end(inspect(error, { depth: 5 }))
       }
     } }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-hua',
+    handler(_request, response) {
+      try {
+        const accountTypert = ctx.typert.getPackage('@hua/account', 'host')
+        response.end(JSON.stringify({ canvases: ctx.canvas.list().length, accountTypert: accountTypert !== undefined }))
+      } catch (error) {
+        response.statusCode = 500
+        response.end(inspect(error, { depth: 5 }))
+      }
+    } }))
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-skills',
     async handler(_request, response) {
       try {
@@ -198,7 +210,7 @@ export function apply(ctx) {
   }
 }
 `)
-    writeFileSync(join(plugin, 'bundle.yml'), '- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills]\n')
+    writeFileSync(join(plugin, 'bundle.yml'), '- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills, canvas, typert]\n')
     cpSync(plugin, join(profile, 'node_modules', pluginName), { recursive: true })
     const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>
@@ -236,6 +248,15 @@ export function apply(ctx) {
     })
     const pluginResponse = await fetch(new URL('/desktop-smoke', ready.url), { headers: { cookie } })
     if (await pluginResponse.text() !== 'plugin route ready') throw new Error('desktop runtime: plugin HTTP route failed')
+    const huaResponse = await fetch(new URL('/desktop-smoke-hua', ready.url), { headers: { cookie } })
+    if (!huaResponse.ok) throw new Error(`desktop runtime: Hua canvas Host service failed: ${await huaResponse.text()}`)
+    const huaSummary = await huaResponse.json() as { canvases?: unknown; accountTypert?: unknown }
+    if (typeof huaSummary.canvases !== 'number') throw new Error(`desktop runtime: unexpected Hua canvas summary: ${JSON.stringify(huaSummary)}`)
+    if (huaSummary.accountTypert !== true) throw new Error('desktop runtime: @hua/account Host Typert manifest was not registered')
+    if (safeStorageRequests !== 0) {
+      throw new Error(`desktop runtime: fresh Hua Host startup sent ${String(safeStorageRequests)} safeStorage requests before anything was saved`)
+    }
+    console.log('desktop runtime: fresh Hua Host startup sent no safeStorage requests')
     const installation = await fetch(new URL('/desktop-smoke-install', ready.url), {
       headers: { cookie }, signal: AbortSignal.timeout(120_000),
     })

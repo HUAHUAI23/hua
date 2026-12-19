@@ -64,6 +64,9 @@ describe('Hua CI workflows', () => {
     expect(buildText).toContain('find native/system/packages -type d -name bin')
     expect(buildText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(build['timeout-minutes']).toBe(30)
+    const packageFilesCheck = steps(ci, 'ci-build').find(step => step.name === 'Check Hua runtime package files')
+    expect(packageFilesCheck?.run).toContain('source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec tsx hua/scripts/check-runtime-package-files.ts')
+    expect(buildText.indexOf('check-runtime-package-files.ts')).toBeLessThan(buildText.indexOf('build:artifacts'))
     expect(steps(ci, 'ci-build').some(step => step.uses === 'actions/checkout@v4'
       && record(step.with, 'checkout settings')['fetch-depth'] === 0)).toBe(true)
 
@@ -192,10 +195,16 @@ describe('Hua CI workflows', () => {
 
     const packageSteps = steps(packages, 'package')
     const run = packageSteps.find(step => step.name === 'Build and smoke test package')?.run
-    const upload = packageSteps.find(step => step.uses === 'actions/upload-artifact@v4')
+    const verify = packageSteps.find(step => step.name === 'Install and verify final package')
+    const uploads = packageSteps.filter(step => step.uses === 'actions/upload-artifact@v4')
+    const screenshotsUpload = uploads.find(step => record(step.with, 'screenshots upload').name === 'hua-acceptance-screenshots-${{ matrix.target }}')
+    const installerUpload = uploads.find(step => record(step.with, 'installer upload').name === 'hua-unsigned-${{ matrix.target }}')
     expect(run).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(run).toContain('pnpm run "$PACKAGE_SCRIPT"')
-    expect(upload).toMatchObject({ with: { 'retention-days': 14, 'if-no-files-found': 'error' } })
+    expect(verify).toMatchObject({ 'timeout-minutes': 20 })
+    expect(screenshotsUpload).toMatchObject({ if: 'always()', with: { 'retention-days': 14, 'if-no-files-found': 'ignore' } })
+    expect(installerUpload).toMatchObject({ if: '${{ !cancelled() }}', with: { 'retention-days': 14, 'if-no-files-found': 'ignore' } })
+    expect(verify).not.toHaveProperty('continue-on-error')
   })
 
   it('checks both Electron and Desktop Host readiness and tears down the launcher', () => {

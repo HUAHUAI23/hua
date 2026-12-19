@@ -45,5 +45,10 @@
     "@hua/prompt-packs": "workspace:~",
     "@hua/style-profiles": "workspace:~",
     "zod": "4.6.6"
-  }
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types",
+    "src"
+  ]
 }

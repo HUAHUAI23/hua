@@ -160,6 +160,7 @@ export class DesktopSafeStorageClient implements SafeStorage {
       throw new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE')
     }
     const requestId = randomUUID()
+    diagnostic(`safe-storage ${request.op} request started`)
     const reply = new Promise<unknown>((resolveReply, rejectReply) => {
       this.#pending.set(requestId, { resolve: resolveReply, reject: rejectReply })
     })
@@ -175,7 +176,9 @@ export class DesktopSafeStorageClient implements SafeStorage {
       unavailable()
     }
     try {
-      return await reply
+      const result = await reply
+      diagnostic(`safe-storage ${request.op} request completed`)
+      return result
     } finally {
       clearTimeout(timer)
       this.#pending.delete(requestId)
@@ -323,10 +326,16 @@ export const name = 'hua-credentials-keychain'
 
 /** Register the provider and reject loading outside the private Host IPC process. */
 export function apply(ctx: Context, config: Config): void {
+  diagnostic('provider startup started')
   if (!process.connected || process.send === undefined) throw new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE')
   const storage = new DesktopSafeStorageClient()
   new KeychainCredentialProvider(ctx, config, storage)
   ctx.effect(() => () => { storage.dispose() }, 'hua-credentials-keychain.safe-storage')
+  diagnostic('provider startup completed')
+}
+
+function diagnostic(message: string): void {
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write(`hua keychain: ${message}\n`)
 }
 
 function dictionary<T>(): Record<string, T> {

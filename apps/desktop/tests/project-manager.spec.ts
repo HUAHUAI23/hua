@@ -343,3 +343,19 @@ it('adds the Desktop bundle to an existing profile before third-party overrides 
     '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host', 'third-party',
   ])
 })
+
+it('repairs an existing Hua profile that omits its base and web bundles', () => {
+  const profile = join(temporaryRoot(), 'hua')
+  mkdirSync(profile)
+  writeFileSync(join(profile, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-hua', private: true, dependencies: {},
+    dsh: { profile: { bundles: ['@hua/hua-base', 'third-party'] } },
+  }))
+  writeFileSync(join(profile, 'cordis.patch.yml'), '[]\n')
+
+  createPluginProfile(profile)
+
+  expect(readProfileManifest('dsh', profile).dsh?.profile?.bundles).toEqual([
+    '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@hua/hua-base', 'third-party',
+  ])
+})
