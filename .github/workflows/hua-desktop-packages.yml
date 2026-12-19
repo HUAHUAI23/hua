@@ -127,3 +127,7 @@ jobs:
           retention-days: 14
           compression-level: 0
           if-no-files-found: error
+      - name: Delete disposable macOS keychain
+        if: always() && startsWith(matrix.target, 'mac-')
+        shell: bash
+        run: security delete-keychain "$HUA_CI_KEYCHAIN"
