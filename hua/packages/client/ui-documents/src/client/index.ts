@@ -1,4 +1,5 @@
 /** Client plugin registering the Hua Documents main panel and sidebar entry. */
+import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@hua/canvas-yjs/remote'
 import documentsRemote from '@hua/documents/remote'
 import type { Context } from '@deepseek-ai/cordis'
@@ -292,5 +293,5 @@ function registerDocuments(ctx: Context): void {
     order: 7,
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
-  }, () => null))
+  }, IconBrowseOutlineRegular))
 }

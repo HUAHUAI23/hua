@@ -3,6 +3,7 @@
   "compilerOptions": { "composite": true, "rootDir": "src", "outDir": "lib/types" },
   "include": ["src"],
   "references": [
+    { "path": "../../../../packages/client/ui-primitives" },
     { "path": "../../../../packages/client/ui-sidebar" },
     { "path": "../../../../packages/api/session-controller/tsconfig.client.json" },
     { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },

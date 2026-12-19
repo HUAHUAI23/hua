@@ -1,4 +1,5 @@
 /** Client plugin registering the Hua Story Assets board main panel and sidebar switcher. */
+import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@hua/canvas-yjs/remote'
 import storyAssetsRemote from '@hua/story-assets/remote'
 import assetActionsRemote from '@hua/ui-assets/remote'
@@ -213,5 +214,5 @@ function registerAssets(ctx: Context): void {
     order: 6,
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
-  }, () => null))
+  }, IconLayersOutlineRegular))
 }

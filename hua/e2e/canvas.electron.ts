@@ -150,6 +150,10 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     await expect(frame).toHaveCount(0)
     await openCanvas()
     await expect(frame).toHaveCount(1)
+    // Every entry of the icon rail keeps a glyph.
+    const rail = page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ })
+    await expect(rail.getByRole('button').first()).toBeVisible()
+    expect(await rail.getByRole('button').evaluateAll(rows => rows.filter(row => row.querySelector('svg') === null).map(row => row.getAttribute('aria-label')))).toEqual([])
     const editor = page.locator('main[data-mode]')
     const conversation = editor.getByRole('complementary', { name: /^(Conversation|对话)$/ })
     const canvas = editor.locator('.react-flow')

@@ -1,4 +1,5 @@
 /** Client plugin registering the Hua Playbooks workbench main panel, sidebar entry, and retained conversation slot. */
+import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
@@ -261,5 +262,5 @@ function registerPlaybooks(ctx: Context): void {
     order: 8,
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
-  }, () => null))
+  }, IconListPenOutlineRegular))
 }
