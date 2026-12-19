@@ -564,6 +564,17 @@ async function main(): Promise<void> {
     hasShownApplicationWindow = true
     resolveApplicationWindowShown()
   }
+  // Choosing the startup window reads stored credentials, so a keychain request can precede every product window.
+  // Show the starting main window before the synchronous keychain call; a later welcome decision hides it again.
+  const showWindowForSecureStorage = (): Promise<void> => {
+    const window = mainWindow
+    if (!hasShownApplicationWindow && !quitting && !recovery.active && window !== undefined && !window.isDestroyed()) {
+      if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
+      window.show()
+      noteApplicationWindowShown()
+    }
+    return applicationWindowShown
+  }
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
@@ -624,7 +635,7 @@ async function main(): Promise<void> {
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
       channels: [textures.channel, accountChannel,
-        createSafeStorageChannel(safeStorage, process.platform, () => applicationWindowShown)],
+        createSafeStorageChannel(safeStorage, process.platform, showWindowForSecureStorage)],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)

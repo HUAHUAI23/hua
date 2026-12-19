@@ -556,11 +556,34 @@ describe('desktop main startup', () => {
     const type = 'hua-safe-storage'
     const channels = harness.hosts[0]!.options.channels
     expect(channels?.some(channel => channel.attach(child, host)({ type, requestId, request: { op: 'probe' } }))).toBe(true)
-    expect(child.send).toHaveBeenCalledWith({
-      type, requestId, result: { op: 'error', name: 'SafeStorageError', code: 'SAFE_STORAGE_UNAVAILABLE' },
-    }, expect.any(Function))
+    await vi.waitFor(() => {
+      expect(child.send).toHaveBeenCalledWith({
+        type, requestId, result: { op: 'error', name: 'SafeStorageError', code: 'SAFE_STORAGE_UNAVAILABLE' },
+      }, expect.any(Function))
+    })
     expect(harness.handlers.has(type)).toBe(false)
     expect(harness.ipcOn).not.toHaveBeenCalledWith(type, expect.any(Function))
+  })
+
+  it('shows the starting main window before a keychain request that precedes every product window', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const window = harness.windows[0]!
+    expect(window.show).not.toHaveBeenCalled()
+    const child = { connected: true, send: vi.fn(() => true), kill: vi.fn(() => true) }
+    const host = { stopping: () => false, fail: vi.fn() }
+    const requestId = '5f0c2a43-5d0e-4c8e-9d0b-0b7e8f0f4a11'
+    const type = 'hua-safe-storage'
+    const channels = harness.hosts[0]!.options.channels
+    expect(channels?.some(channel => channel.attach(child, host)({ type, requestId, request: { op: 'probe' } }))).toBe(true)
+    await vi.waitFor(() => {
+      expect(child.send).toHaveBeenCalledWith({
+        type, requestId, result: { op: 'error', name: 'SafeStorageError', code: 'SAFE_STORAGE_UNAVAILABLE' },
+      }, expect.any(Function))
+    })
+    expect(window.show).toHaveBeenCalledOnce()
   })
 
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {

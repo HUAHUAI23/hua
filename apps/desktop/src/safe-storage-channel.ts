@@ -67,7 +67,8 @@ function diagnostic(message: string): void {
 /**
  * @param storage - Main's Electron safeStorage.
  * @param platform - OS selecting the keyring availability check.
- * @param waitForVisibleWindow - Waits until a product window is visible before invoking synchronous Electron storage APIs.
+ * @param waitForVisibleWindow - Resolves once a product window is visible, showing one when none has been shown yet, before
+ * synchronous Electron storage APIs run.
  * @returns A receiver per child. Only an uncorrelatable request or broken transport fails the Host.
  */
 export function createSafeStorageChannel(
