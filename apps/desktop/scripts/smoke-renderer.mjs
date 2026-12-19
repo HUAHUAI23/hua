@@ -102,26 +102,29 @@ async function closeElectronApp(app) {
  * @param {any} app Playwright ElectronApplication handle.
  * @param {any} mainPage Main workspace page to keep untouched.
  * @param {{ apiKey?: string, forbidWelcome?: boolean }} [policy] Save `apiKey` instead of skipping, or reject any welcome window.
- * @returns {{ scan: () => void, settle: () => Promise<void>, dispose: () => void }} Controls for scanning, awaiting, and detaching.
+ * @returns {{ scan: () => void, settle: () => Promise<void>, actions: () => string[], dispose: () => void }} Controls for scanning,
+ * awaiting, reporting completed welcome actions, and detaching.
  */
 function watchWelcomeWindow(app, mainPage, policy = {}) {
   const attempted = new WeakSet()
   const pending = new Set()
   const failures = []
+  const actions = []
   const inspectWindow = win => {
-    if (win === undefined || win === mainPage || attempted.has(win)) return
+    if (win === undefined || win === mainPage || attempted.has(win) || win.isClosed?.()) return
+    // A new BrowserWindow reports about:blank until loadFile commits welcome.html; later scans revisit it.
+    const url = typeof win.url === 'function' ? win.url() : ''
+    if (!/welcome\.html(?:[?#]|$)/u.test(url)) return
     attempted.add(win)
     const task = (async () => {
       try {
-        if (win.isClosed?.()) return
         if (typeof win.waitForLoadState === 'function') {
           await win.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => undefined)
         }
-        const url = typeof win.url === 'function' ? win.url() : ''
-        if (!/welcome\.html(?:[?#]|$)/u.test(url)) return
         if (policy.forbidWelcome) throw new Error('the welcome window opened although an API key was saved in this HOME')
         if (policy.apiKey !== undefined) {
           await saveWelcomeApiKey(win, policy.apiKey)
+          actions.push('saved API key')
           return
         }
         const skipButton = win.locator('#skip-key')
@@ -135,6 +138,7 @@ function watchWelcomeWindow(app, mainPage, policy = {}) {
           : Promise.resolve()
         await skipButton.click({ timeout: 15_000 })
         await closed
+        actions.push('skipped')
       } catch (welcomeError) {
         if (win.isClosed?.()) return
         throw new Error(`desktop acceptance: could not enter workspace from welcome window: ${String(welcomeError)}`, { cause: welcomeError })
@@ -155,6 +159,7 @@ function watchWelcomeWindow(app, mainPage, policy = {}) {
       if (pending.size !== 0) await withTimeout(Promise.all([...pending]), 90_000, 'welcome window handling timed out')
       if (failures.length !== 0) throw failures[0]
     },
+    actions: () => [...actions],
     dispose() {
       if (typeof app.off === 'function') app.off('window', inspectWindow)
     },
@@ -204,7 +209,7 @@ async function findWorkspacePage(app, firstPage) {
 /**
  * Wait until the main workspace window is visible and any native welcome window has closed.
  * @param {any} app Playwright ElectronApplication handle.
- * @param {{ scan: () => void, settle: () => Promise<void> }} welcomeWatcher Active welcome window watcher.
+ * @param {{ scan: () => void, settle: () => Promise<void>, actions: () => string[] }} welcomeWatcher Active welcome window watcher.
  * @returns {Promise<void>} Resolves once the workspace window is visible.
  */
 async function waitForWorkspaceVisible(app, welcomeWatcher) {
@@ -223,7 +228,8 @@ async function waitForWorkspaceVisible(app, welcomeWatcher) {
     if (state.mainVisible && !state.welcomeOpen) return
     await new Promise(resolve => { setTimeout(resolve, 200) })
   }
-  throw new Error('desktop runtime: main workspace window did not become visible after welcome handling')
+  const actions = welcomeWatcher.actions()
+  throw new Error(`desktop runtime: main workspace window did not become visible after welcome handling (welcome actions: ${actions.length === 0 ? 'none' : actions.join(', ')})`)
 }
 
 /**

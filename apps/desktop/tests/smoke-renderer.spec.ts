@@ -236,6 +236,37 @@ it('waits for a delayed welcome window to close before interacting with the main
   expect(close).toHaveBeenCalledOnce()
 })
 
+it('revisits a welcome window that reported about:blank before welcome.html loaded', async () => {
+  const { page, close } = windowFixture([])
+  let welcomeClosed = false
+  let mainVisible = false
+  let loaded = false
+  const skip = vi.fn(async () => {
+    welcomeClosed = true
+    mainVisible = true
+  })
+  const welcomeWindow = {
+    url: vi.fn(() => {
+      if (loaded) return 'file:///Applications/Hua.app/Contents/Resources/app.asar/renderer/welcome.html'
+      loaded = true
+      return 'about:blank'
+    }),
+    isClosed: () => welcomeClosed,
+    waitForLoadState: vi.fn(async () => {}),
+    waitForEvent: vi.fn(async () => {}),
+    locator: vi.fn((selector: string) => selector === '#api-key'
+      ? { isVisible: vi.fn(async () => false) }
+      : { waitFor: vi.fn(async () => {}), click: skip }),
+  }
+  const state = { get welcomeClosed() { return welcomeClosed }, get mainVisible() { return mainVisible } }
+  launchWithWelcome(page, welcomeWindow, close, state)
+
+  await smokeRenderer('Hua')
+  expect(welcomeWindow.url.mock.results[0]?.value).toBe('about:blank')
+  expect(skip).toHaveBeenCalledOnce()
+  expect(close).toHaveBeenCalledOnce()
+})
+
 function savingWelcomeWindow(state: { welcomeClosed: boolean; mainVisible: boolean }) {
   const closed = Promise.withResolvers<undefined>()
   const fill = vi.fn(async (_value: string) => {})
