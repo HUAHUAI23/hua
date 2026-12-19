@@ -3,6 +3,7 @@ import { newCanvasId, newMediaObjectId, newProjectId, type MediaObjectId } from 
 import { MediaError, type MediaOwnerRef, type MediaStore } from '@hua/media-store'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { createStoryAssets } from '../src/store.ts'
+import { storyAssetProjectScope } from '../src/scope.ts'
 import { STORY_ASSET_MIGRATIONS } from '../src/migrations.ts'
 import type { AssetScope } from '../src/contract.ts'
 import { storyAssetsContract } from './contract.ts'
@@ -134,4 +135,20 @@ it('keeps voice media references atomic across replacement, clearing, deletion a
   assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' })
   assets.delete(asset.id)
   expect(refs()).toEqual([])
+})
+
+it('resolves image and voice owners through project and canvas scopes until the owner is deleted', () => {
+  const { assets, canvas, project, images: [media], voice, database } = fixture()
+  const canvasProject = newProjectId()
+  const canvasService = { get: () => ({ id: canvas.id, title: 'c', projectId: canvasProject, createdAt: 1, updatedAt: 1 }) }
+  const imageScope = storyAssetProjectScope(database, canvasService, 'story_asset_image')
+  const voiceScope = storyAssetProjectScope(database, canvasService, 'story_asset_voice')
+  const hero = assets.upsert(project, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' })
+  const scene = assets.upsert(canvas, { type: 'scene', name: 'Street' }, { author: 'person' })
+  const image = assets.addImage(scene.defaultVariantId, media)
+  expect(voiceScope(hero.id)).toBe(project.id)
+  expect(imageScope(image.id)).toBe(canvasProject)
+  expect(imageScope(hero.id)).toBeUndefined()
+  assets.delete(scene.id)
+  expect(imageScope(image.id)).toBeUndefined()
 })

@@ -1,6 +1,7 @@
 /** Host 参考片持久化插件。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { REFERENCE_VIDEO_MIGRATIONS } from './migrations.ts'
+import { referenceProjectScope } from './scope.ts'
 
 export { REFERENCE_VIDEO_MIGRATIONS }
 export { StoryboardReadError } from './storyboard.ts'
@@ -19,6 +20,9 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('reference_video', REFERENCE_VIDEO_MIGRATIONS), 'reference video migrations')
   ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'reference_videos', entityType: 'reference_video' }), 'reference videos')
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('reference_video', 'backup'), 'reference video originals')
+  ctx.inject(['canvas'], scope => {
+    scope.effect(() => scope.mediaStore.registerOwnerScope('reference_video', referenceProjectScope(scope.huaDb, scope.canvas)), 'reference video project scope')
+  })
 }
 
 export type { VisionBatch, VisionPricing, VisionRoute } from './vision-plan.ts'
