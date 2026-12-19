@@ -252,6 +252,9 @@ describe('connection-form-domain', () => {
       .toBe('errorSubmitUnsupportedFormat')
     expect(mapUpsertErrorKey(Object.assign(new Error('Bad config'), { code: 'HUA_GEN_INVALID_CONFIG' })))
       .toBe('errorSubmitInvalidConfig')
+    for (const code of ['HUA_KEYCHAIN_STORAGE_UNAVAILABLE', 'HUA_KEYCHAIN_OPERATION_FAILED']) {
+      expect(mapUpsertErrorKey(Object.assign(new Error('keychain'), { code }))).toBe('errorSubmitKeychainUnavailable')
+    }
     expect(mapUpsertErrorKey(new Error('network timeout'))).toBe('errorSubmitGeneric')
   })
 })

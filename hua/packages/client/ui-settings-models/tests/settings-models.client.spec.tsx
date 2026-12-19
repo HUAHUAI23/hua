@@ -266,6 +266,32 @@ describe('ModelsSettingsSection', () => {
     expect(document.body.textContent).not.toContain('sk-super-secret')
   })
 
+  it('asks the person to allow keychain access during a slow key save and explains a denied keychain', async () => {
+    let finish: (error: Error) => void = () => {}
+    const upsertConnection = vi.fn<ModelsSettingsActions['upsertConnection']>(() => new Promise((_resolve, reject) => { finish = reject }))
+    const actions = createActions({ upsertConnection })
+    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    await screen.findByText('GPT Image 1')
+    fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(en.fieldUpstream), { target: { value: 'Keychain' } })
+    fireEvent.change(within(dialog).getByLabelText(en.fieldBaseUrl), { target: { value: 'https://api.example.com/v1' } })
+    fireEvent.change(within(dialog).getByLabelText(en.fieldSecret), { target: { value: 'sk-keychain' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'image/openai/gpt-image-1' }))
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(within(dialog).getByRole('button', { name: en.actionSave }))
+      expect(within(dialog).queryByText(en.formKeychainPending)).toBeNull()
+      act(() => { vi.advanceTimersByTime(600) })
+      expect(within(dialog).getByRole('status').textContent).toBe(en.formKeychainPending)
+      await act(async () => { finish(Object.assign(new Error('System secure storage is unavailable.'), { code: 'HUA_KEYCHAIN_STORAGE_UNAVAILABLE' })) })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(within(dialog).getByRole('alert').textContent).toBe(en.errorSubmitKeychainUnavailable)
+    expect(within(dialog).queryByText(en.formKeychainPending)).toBeNull()
+  })
+
   it('toggles unmasked connections directly and prompts for Base URL on masked connections', async () => {
     const actions = createActions()
     render(<ModelsSettingsSection actions={actions} t={translateEn} />)

@@ -70,10 +70,10 @@ export async function smokeDesktopRuntime(
       },
     }, createSafeStorageChannel({
       // Every channel request checks availability first.
-      isEncryptionAvailable: () => { safeStorageRequests += 1; return false },
+      isAsyncEncryptionAvailable: async () => { safeStorageRequests += 1; return false },
       getSelectedStorageBackend: () => 'unknown',
-      encryptString: () => { throw new Error('Smoke profile has no keychain') },
-      decryptString: () => { throw new Error('Smoke profile has no keychain') },
+      encryptStringAsync: () => Promise.reject(new Error('Smoke profile has no keychain')),
+      decryptStringAsync: () => Promise.reject(new Error('Smoke profile has no keychain')),
     }, process.platform)],
     environment: hostEnvironment, primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
     packageManager: { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },

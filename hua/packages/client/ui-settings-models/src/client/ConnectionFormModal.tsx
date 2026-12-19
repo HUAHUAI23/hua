@@ -21,6 +21,8 @@ import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
 const CUSTOM_FORMAT_OPTION = '__custom__'
+/** Saves faster than this never show the keychain authorization hint. */
+const KEYCHAIN_HINT_DELAY_MS = 600
 
 /** Props accepted by {@link ConnectionFormModal}. */
 export interface ConnectionFormModalProps {
@@ -58,6 +60,7 @@ export function ConnectionFormModal({
   const [errors, setErrors] = useState<ConnectionFormErrors>({})
   const [submitError, setSubmitError] = useState<ModelsSettingsLocaleKey | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [keychainPending, setKeychainPending] = useState(false)
 
   const clearError = (field: keyof ConnectionFormErrors): void => {
     setErrors(prev => {
@@ -140,12 +143,18 @@ export function ConnectionFormModal({
     }
     setErrors({})
     setSubmitting(true)
+    // A first keychain write can wait for a system authorization dialog; explain it once the save is visibly slow.
+    const keychainHint = result.payload.secret === undefined
+      ? undefined
+      : setTimeout(() => { setKeychainPending(true) }, KEYCHAIN_HINT_DELAY_MS)
     try {
       await onSubmit(result.payload)
       onClose()
     } catch (error) {
       setSubmitError(mapUpsertErrorKey(error))
     } finally {
+      clearTimeout(keychainHint)
+      setKeychainPending(false)
       setSubmitting(false)
     }
   }
@@ -181,6 +190,12 @@ export function ConnectionFormModal({
         {requireBaseUrlNotice ? (
           <div className={styles.noticeBanner} role="status">
             {t('formConfirmBaseUrlNotice')}
+          </div>
+        ) : null}
+
+        {keychainPending ? (
+          <div className={styles.noticeBanner} role="status" data-keychain-pending="true">
+            {t('formKeychainPending')}
           </div>
         ) : null}
 

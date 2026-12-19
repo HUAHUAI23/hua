@@ -565,7 +565,8 @@ async function main(): Promise<void> {
     resolveApplicationWindowShown()
   }
   // Choosing the startup window reads stored credentials, so a keychain request can precede every product window.
-  // Show the starting main window before the synchronous keychain call; a later welcome decision hides it again.
+  // Show the starting main window before the keychain request, so a system prompt has a visible owner;
+  // a later welcome decision hides it again.
   const showWindowForSecureStorage = (): Promise<void> => {
     const window = mainWindow
     if (!hasShownApplicationWindow && !quitting && !recovery.active && window !== undefined && !window.isDestroyed()) {

@@ -14,8 +14,6 @@ import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
 import { smokeRenderer } from './smoke-renderer.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
-/** Issue that owns the macOS saved-key scenario; until it lands, a failure there is reported without failing acceptance. */
-const SAVED_KEY_KNOWN_ISSUE = 'https://github.com/HUAHUAI23/hua/issues/538'
 const MACOS_ENTITLEMENTS = fileURLToPath(new URL('./macos-entitlements.plist', import.meta.url))
 
 const { values } = parseArgs({ options: {
@@ -309,14 +307,7 @@ try {
   if (values.target.startsWith('mac-')) {
     const keyHome = join(temporary, 'saved-key-home')
     mkdirSync(keyHome)
-    try {
-      await verifyFirstSavedKey(application.executable, keyHome)
-    } catch (error) {
-      // Known issue: the first keychain write from the ad-hoc signed macOS app blocks Main, see SAVED_KEY_KNOWN_ISSUE.
-      const message = error instanceof Error ? error.message : String(error)
-      writeFileSync(join(screenshotRoot, 'saved-key-known-issue.txt'), `${SAVED_KEY_KNOWN_ISSUE}\n${error instanceof Error ? (error.stack ?? message) : message}\n`)
-      console.log(`::warning title=macOS saved-key scenario (known issue)::${values.target} saved-key scenario failed and does not fail this job; tracked in ${SAVED_KEY_KNOWN_ISSUE}: ${message}`)
-    }
+    await verifyFirstSavedKey(application.executable, keyHome)
   }
 
   const previousHome = join(temporary, 'previous-profile-home')
