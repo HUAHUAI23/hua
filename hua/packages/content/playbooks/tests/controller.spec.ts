@@ -1,5 +1,5 @@
 /** PlaybooksController Remote 适配、Host 作者/域解析、越权拦截、断线重订与按修订补读测试。 */
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
@@ -229,6 +229,17 @@ async function readNextFrame(iterator: AsyncIterator<PlaybookWatchFrame>): Promi
   return result.value
 }
 
+// 与 dsh-api-gateway 客户端 RemoteNamespaceService.assertMethodAvailable 的保留名单一致：
+// 远程方法名与命名空间服务的字段或原型成员重名时，Client 拒绝注册整个插件。
+const REMOTE_NAMESPACE_RESERVED = new Set(['ctx', 'empty', 'invokeRemote', 'methods', 'name', 'namespace', 'assertMethodAvailable'])
+
+it('远程方法名不与 Client 命名空间服务的保留成员冲突', async () => {
+  const harness = await createHostHarness()
+  const names = remoteMethods(harness.ctx.playbooksRemote).map(m => m.exportName ?? m.method)
+  expect(names.length).toBeGreaterThan(0)
+  expect(names.filter(name => REMOTE_NAMESPACE_RESERVED.has(name) || name in Service.prototype)).toEqual([])
+})
+
 it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用域与审批，拒绝客户端伪造参数', async () => {
   const scopeA: DocumentScope = { kind: 'canvas', id: newCanvasId() }
   const approval = { granted: false }
@@ -245,7 +256,7 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
 
   expect(remoteMethods(harness.ctx.playbooksRemote).map(m => m.exportName ?? m.method).sort()).toEqual([
     'amend', 'cancel', 'create', 'decide', 'estimate', 'handoff', 'list',
-    'method', 'methods', 'publish', 'read', 'reconcile', 'run', 'watch',
+    'listMethods', 'method', 'publish', 'read', 'reconcile', 'run', 'watch',
   ])
 
   // 客户端尝试伪造 author/origin/approved 时被 Gateway 参数校验直接拒绝。
@@ -261,7 +272,7 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
     definition: METHOD_DEF,
   })
   expect(published.scope).toEqual(scopeA)
-  expect((await harness.invoke<ReturnType<Playbooks['methods']>>(peer, 'methods', {})).items.map(m => m.id))
+  expect((await harness.invoke<ReturnType<Playbooks['listMethods']>>(peer, 'listMethods', {})).items.map(m => m.id))
     .toEqual([published.id])
   expect(await harness.invoke(peer, 'method', { id: published.id })).toEqual(published)
 
@@ -418,7 +429,7 @@ it('拦截越权访问、同 ID 跨类型作用域、非授权 Peer，且订阅�
   // 未授权 Peer 与跨作用域调用全部统一返回 HUA_PLY_NOT_FOUND，且不修改 scopeB 状态。
   for (const call of [
     () => harness.invoke(unboundPeer, 'list', { scope: scopeA }),
-    () => harness.invoke(peerA, 'methods', { scope: scopeB }),
+    () => harness.invoke(peerA, 'listMethods', { scope: scopeB }),
     () => harness.invoke(peerA, 'list', { scope: scopeB }),
     () => harness.invoke(peerA, 'publish', { scope: scopeB, definition: METHOD_DEF }),
     () => harness.invoke(peerA, 'create', {

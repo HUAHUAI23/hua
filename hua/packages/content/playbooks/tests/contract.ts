@@ -104,7 +104,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
   it('隔离同 ID 的项目与画布，撤销权限后已有作品和运行不可见', () => {
     const { service, documents, method, input, work, policy, start, step } = setup()
     const alt = service.publish(other, definition)
-    expect(service.methods(other).items.map(m => m.id)).toEqual([alt.id])
+    expect(service.listMethods(other).items.map(m => m.id)).toEqual([alt.id])
     expect(service.list(other).items).toEqual([])
     expect(() => service.create(other, input)).toThrow(error('HUA_PLY_NOT_FOUND'))
     expect(() => service.create(other, { ...input, methodId: alt.id })).toThrow(error('HUA_PLY_NOT_FOUND'))
@@ -116,7 +116,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(() => service.decide(edit(another), id, 'reject')).toThrow(error('HUA_PLY_NOT_FOUND'))
     policy.allowed = false
     for (const call of [
-      () => service.methods(scope), () => service.method(method.id), () => service.read(work.id),
+      () => service.listMethods(scope), () => service.method(method.id), () => service.read(work.id),
       () => service.list(scope), () => service.cancel(id), () => service.reconcile(id),
       () => service.decide(step, id, 'adopt'), () => service.handoff(work.id, 1),
     ]) expect(call).toThrow(error('HUA_PLY_NOT_FOUND'))
@@ -135,8 +135,8 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(next.updatedAt).toBe(method.updatedAt)
     expect(next.id).not.toBe(method.id)
     expect(service.read(work.id).method).toEqual(method)
-    const first = service.methods(scope, { limit: 1 })
-    const second = service.methods(scope, first.next)
+    const first = service.listMethods(scope, { limit: 1 })
+    const second = service.listMethods(scope, first.next)
     expect([...first.items, ...second.items].map(m => m.id)).toEqual([method.id, next.id].sort().reverse())
     expect(second.next).toBeUndefined()
     const publishEmpty = () => service.publish(scope, { ...definition, stages: [] })

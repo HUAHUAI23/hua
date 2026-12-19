@@ -15,7 +15,7 @@ export interface Playbooks {
    * @param page - 可选的分页条件。
    * @returns 域内已发布的方法摘要。
    */
-  methods(scope: DocumentScope, page?: Page): PageOf<MethodSummary>
+  listMethods(scope: DocumentScope, page?: Page): PageOf<MethodSummary>
   /**
    * @param id - 发布时分配的标识。
    * @returns 只读方法快照。
