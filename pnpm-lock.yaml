@@ -3602,6 +3602,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -3657,6 +3660,9 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
