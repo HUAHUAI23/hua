@@ -10,6 +10,7 @@
     { "path": "../../../../packages/util/error" },
     { "path": "../../../../vendor/schemastery" },
     { "path": "../../../../vendor/cordis" },
-    { "path": "../../../../packages/credentials/credentials" }
+    { "path": "../../../../packages/credentials/credentials" },
+    { "path": "../../../../packages/typert/protocol" }
   ]
 }

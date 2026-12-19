@@ -3746,6 +3746,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery

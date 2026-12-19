@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
+import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { SafeStorage } from '../src/index.ts'
 import { HuaKeychainError, KeychainCredentialProvider, resolveConfig } from '../src/index.ts'
 
@@ -141,5 +142,10 @@ describe('@hua/credentials-keychain', () => {
     const { provider } = await fixture()
     await expect(provider.set(credentialRef('HUA_TEST_KEY'), '')).rejects.toBeInstanceOf(HuaKeychainError)
     await expect(provider.set(credentialRef('HUA_TEST_KEY'), '')).rejects.toThrow('The credential operation failed.')
+  })
+
+  it('reaches Remote callers with its stable code instead of a generic gateway failure', () => {
+    const failure = remoteErrorOf(new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE'))
+    expect(failure).toMatchObject({ code: 'HUA_KEYCHAIN_STORAGE_UNAVAILABLE', message: 'System secure storage is unavailable.', details: {} })
   })
 })
