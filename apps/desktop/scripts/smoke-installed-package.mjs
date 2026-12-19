@@ -336,7 +336,8 @@ try {
   mkdirSync(missingBundleHome)
   const removedEntries = await removePackageFromAsar(application.archive, '@hua/hua-base')
   if (values.target.startsWith('mac-')) {
-    run('codesign', ['--force', '--sign', '-', '--entitlements', MACOS_ENTITLEMENTS, application.appPath])
+    // The unsigned x64 build has unsigned helper apps, which a shallow re-sign of the outer bundle rejects.
+    run('codesign', ['--force', '--deep', '--sign', '-', '--entitlements', MACOS_ENTITLEMENTS, application.appPath])
   }
   const mutatedArchive = await readAsar(application.archive)
   let bundleStillPresent = false
