@@ -23,6 +23,11 @@ type LayoutState = {
 
 type LayoutInfo = {
   sidebar: number
+  /**
+   * Width to reopen when a temporary collapse is released, or null when none is
+   * held. Any sidebar choice by the user clears it, so a release never overrides it.
+   */
+  collapsedSidebar: number | null
   /** Last positive frame measurement; window width bootstraps the first render. */
   viewportWidth: number
   narrowExpanded: boolean
@@ -60,6 +65,8 @@ type LayoutActions = {
   retainMainPanels: (draft: LayoutState, panelIds: readonly string[]) => void
   setSidebar: (draft: LayoutState, px: number) => void
   toggleSidebar: (draft: LayoutState) => void
+  collapseSidebar: (draft: LayoutState) => void
+  restoreSidebar: (draft: LayoutState) => void
   setViewportWidth: (draft: LayoutState, width: number) => void
   setRightbar: (draft: LayoutState, px: number) => void
   openRightbar: (draft: LayoutState, track: boolean, fullscreen: boolean) => void
@@ -81,6 +88,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       panelInfo: { activePanelId: null },
       layoutInfo: {
         sidebar: SIDEBAR_DEFAULT,
+        collapsedSidebar: null,
         viewportWidth: window.innerWidth,
         narrowExpanded: false,
         rightbar: null,
@@ -102,14 +110,31 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       },
       setSidebar: (d, px: number) => {
         d.layoutInfo.rightbarInstant = false
+        d.layoutInfo.collapsedSidebar = null
         d.layoutInfo.sidebar = clampWidth(px, SIDEBAR_MIN, SIDEBAR_MAX)
       },
       // Narrow toggles flip only the override: the width preference survives
       // untouched, so re-widening restores the pre-squeeze layout.
       toggleSidebar: (d) => {
         d.layoutInfo.rightbarInstant = false
+        d.layoutInfo.collapsedSidebar = null
         if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
         else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : 0
+      },
+      // A temporary collapse remembers the open width; narrow frames only drop the expansion override.
+      collapseSidebar: (d) => {
+        d.layoutInfo.rightbarInstant = false
+        d.layoutInfo.narrowExpanded = false
+        if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE || d.layoutInfo.sidebar === 0) return
+        d.layoutInfo.collapsedSidebar = d.layoutInfo.sidebar
+        d.layoutInfo.sidebar = 0
+      },
+      restoreSidebar: (d) => {
+        const width = d.layoutInfo.collapsedSidebar
+        d.layoutInfo.collapsedSidebar = null
+        if (width === null) return
+        d.layoutInfo.rightbarInstant = false
+        d.layoutInfo.sidebar = width
       },
       // Crossing the breakpoint in either direction drops the override: the
       // narrow default is auto-collapsed, the wide state is the preference.

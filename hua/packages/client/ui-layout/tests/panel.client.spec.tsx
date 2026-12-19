@@ -27,6 +27,7 @@ it('retains the first draft on failure and releases the bound Session on return 
   const listCanvases = vi.fn(async () => ({ views: [], items: [{ id, title: 'Storyboard', createdAt: 0, updatedAt: 0 }] }))
     .mockRejectedValueOnce(new Error('Offline'))
   let navigate: Parameters<CanvasPanelInjected['onNavigate']>[0]
+  const releaseNavigation = vi.fn()
   const actions: CanvasPanelInjected = {
     onNavigate: listener => { navigate = listener; return vi.fn() },
     onReset: () => vi.fn(),
@@ -36,6 +37,7 @@ it('retains the first draft on failure and releases the bound Session on return 
     ensureMainSession: ensure,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
     openConversation: vi.fn(),
+    collapseNavigation: () => releaseNavigation,
   }
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
@@ -54,10 +56,14 @@ it('retains the first draft on failure and releases the bound Session on return 
   const nodeId = newNodeId()
   act(() => { navigate({ canvasId: id, nodeId }) })
   await view.findByText(nodeId)
-  fireEvent.keyDown(view.getByRole('button', { name: /Resize conversation|调整对话宽度/ }), { key: 'ArrowLeft' })
-  expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'docked', width: 380 })
+  // jsdom lays out nothing, so the one-third default resolves to the 280 px minimum.
+  const handle = view.getByRole('button', { name: /Resize conversation|调整对话宽度/ })
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+  expect(saveView).toHaveBeenLastCalledWith({ canvasId: id, mode: 'docked', width: 280 })
+  fireEvent.keyDown(handle, { key: 'ArrowRight' })
+  expect(saveView).toHaveBeenLastCalledWith({ canvasId: id, mode: 'docked', width: 300 })
   fireEvent.click(view.getByRole('button', { name: /Hide conversation|收起对话/ }))
-  expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'collapsed', width: 380 })
+  expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'collapsed', width: 300 })
   fireEvent.click(view.getByRole('button', { name: /Show conversation|展开对话/ }))
   expect(ensure).not.toHaveBeenCalled()
   const input = view.getByRole('textbox')
@@ -72,8 +78,10 @@ it('retains the first draft on failure and releases the bound Session on return 
   fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   await view.findByText(sessionId)
   expect(send).toHaveBeenCalledWith([{ type: 'text', text: 'Draw a cat' }], 'queue')
+  expect(releaseNavigation).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole('button', { name: /Your canvases|你的画布/ }))
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
+  expect(releaseNavigation).toHaveBeenCalledTimes(1)
 })
 
 it('expands conversation, pages older history to locate agent calls, and reports missing plan or failed session', async () => {
@@ -554,9 +562,12 @@ it('preserves existing draft text on an unbound canvas even when insertReference
   expect(view.queryByTestId('conv-slot')).toBeNull()
   expect(ensureMainSession).not.toHaveBeenCalled()
   expect(insertReferences).not.toHaveBeenCalled()
-  expect(document.activeElement).toBe(textarea)
+  // The composer moved into the expanded conversation column.
+  const composer = view.getByRole('textbox') as HTMLTextAreaElement
+  expect(composer.closest('aside')).not.toBeNull()
+  expect(document.activeElement).toBe(composer)
   const expectedText = `请把光影改成黄昏 @[分镜一](node:${nodeA}) @[雨夜特写](node:${nodeB}) `
-  expect(textarea.value).toBe(expectedText)
+  expect(composer.value).toBe(expectedText)
 
   // First send creates and binds the main session with both original draft text and references.
   fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))

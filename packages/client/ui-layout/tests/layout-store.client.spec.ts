@@ -14,6 +14,7 @@ describe('createLayoutStore', () => {
       panelInfo: { activePanelId: null },
       layoutInfo: {
         sidebar: 280,
+        collapsedSidebar: null,
         viewportWidth: 1920,
         narrowExpanded: false,
         rightbar: null,
@@ -51,6 +52,27 @@ describe('createLayoutStore', () => {
     expect(store.getSnapshot().layoutInfo.sidebar).toBe(0)
     actions.toggleSidebar()
     expect(store.getSnapshot().layoutInfo.sidebar).toBe(280)
+  })
+
+  it('restores a temporarily collapsed sidebar unless the user changed it meanwhile', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.setSidebar(400)
+    actions.collapseSidebar()
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 0, collapsedSidebar: 400 })
+    actions.restoreSidebar()
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 400, collapsedSidebar: null })
+    actions.collapseSidebar()
+    actions.toggleSidebar()
+    actions.restoreSidebar()
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 280, collapsedSidebar: null })
+    actions.toggleSidebar()
+    actions.collapseSidebar()
+    actions.restoreSidebar()
+    expect(store.getSnapshot().layoutInfo.sidebar).toBe(0)
+    actions.setViewportWidth(980)
+    actions.toggleSidebar()
+    actions.collapseSidebar()
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ narrowExpanded: false, collapsedSidebar: null })
   })
 
   it('keeps the sidebar preference while toggling its narrow override', () => {

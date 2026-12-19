@@ -178,6 +178,7 @@ function registerCanvas(ctx: Context): void {
       facets: { conversation: true },
     }),
     openConversation: () => { ctx.layout.selectPanel(null) },
+    collapseNavigation: () => ctx.layout.collapseSidebar(),
   }
   ctx.slots.inject('main', () => {
     const release = ctx.slots.register({

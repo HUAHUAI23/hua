@@ -142,3 +142,101 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(1)
   })
 })
+
+test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽度可拖动并在重启后保留，Agent 新建的节点自动居中高亮', async () => {
+  await withApp(async ({ openCanvas, reopenCanvas, chat, page, resizeWindow, restart }) => {
+    await resizeWindow(1440, 900)
+    const frame = page.locator('[data-sidebar-collapsed]')
+    await expect(frame).toHaveCount(0)
+    await openCanvas()
+    await expect(frame).toHaveCount(1)
+    const editor = page.locator('main[data-mode]')
+    const conversation = editor.getByRole('complementary', { name: /^(Conversation|对话)$/ })
+    const canvas = editor.locator('.react-flow')
+    // Wait for the sidebar to finish collapsing to its rail before measuring the editor.
+    await expect.poll(async () => (await editor.boundingBox())?.x ?? Infinity).toBeLessThan(100)
+    await page.waitForTimeout(300)
+    const editorBox = (await editor.boundingBox())!
+    let conversationBox = (await conversation.boundingBox())!
+    const canvasBox = (await canvas.boundingBox())!
+    expect(conversationBox.x).toBeLessThan(canvasBox.x)
+    expect(conversationBox.width / editorBox.width).toBeGreaterThan(0.3)
+    expect(conversationBox.width / editorBox.width).toBeLessThan(0.36)
+    await expect(page.getByRole('button', { name: /^(New node|新建节点)$/ })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: /^(Node preview|节点预览)$/ })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: /^(Add text|添加文本)$/ })).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: test.info().outputPath('layout-1440.png') })
+
+    // Pan the empty canvas so the flow origin, where the Agent places its node, lies above and left of the view.
+    const start = { x: canvasBox.x + canvasBox.width * 0.8, y: canvasBox.y + canvasBox.height * 0.8 }
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(start.x - 800, start.y - 600, { steps: 8 })
+    await page.mouse.up()
+    let capturing = true
+    let frameIndex = 0
+    const capture = (async () => {
+      while (capturing) {
+        await page.screenshot({ path: test.info().outputPath(`focus-${String(frameIndex++).padStart(3, '0')}.png`) })
+        await page.waitForTimeout(100)
+      }
+    })()
+    const node = canvas.locator('.react-flow__node').filter({ hasText: '黄昏街景' })
+    try {
+      await chat('在画布上添加文本节点「黄昏街景」')
+      await expect(node.locator('[data-agent-highlighted="true"]')).toHaveCount(1)
+      await expect(async () => {
+        const box = (await node.boundingBox())!
+        const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        expect(center.x).toBeGreaterThan(canvasBox.x + canvasBox.width * 0.3)
+        expect(center.x).toBeLessThan(canvasBox.x + canvasBox.width * 0.7)
+        expect(center.y).toBeGreaterThan(canvasBox.y + canvasBox.height * 0.3)
+        expect(center.y).toBeLessThan(canvasBox.y + canvasBox.height * 0.7)
+      }).toPass({ timeout: 10_000 })
+      await page.waitForTimeout(800)
+    } finally {
+      capturing = false
+      await capture
+    }
+    await page.screenshot({ path: test.info().outputPath('agent-node-focused.png') })
+
+    // Collapse leaves an expand entry and gives the canvas the whole editor; fullscreen canvas and restore keep working.
+    await editor.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
+    await expect(conversation).toHaveCount(0)
+    expect((await canvas.boundingBox())!.width).toBeGreaterThan(editorBox.width * 0.9)
+    await page.screenshot({ path: test.info().outputPath('layout-collapsed.png') })
+    await editor.getByRole('button', { name: /^(Show conversation|展开对话)$/ }).click()
+    await expect(conversation).toBeVisible()
+    await editor.getByRole('button', { name: /^(Expand canvas|全屏画布)$/ }).click()
+    await expect(conversation).toHaveCount(0)
+    await editor.getByRole('button', { name: /^(Restore layout|退出全屏)$/ }).click()
+    await expect(conversation).toBeVisible()
+
+    // Dragging is clamped at 45 % of the editor, and the width survives a restart.
+    const handle = editor.getByRole('button', { name: /^(Resize conversation|调整对话宽度)$/ })
+    const handleBox = (await handle.boundingBox())!
+    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(handleBox.x + 900, handleBox.y + handleBox.height / 2, { steps: 6 })
+    await page.mouse.up()
+    conversationBox = (await conversation.boundingBox())!
+    expect(conversationBox.width).toBeLessThanOrEqual(Math.ceil(editorBox.width * 0.45))
+    expect(conversationBox.width).toBeGreaterThan(editorBox.width * 0.44)
+    const widened = (await handle.boundingBox())!
+    await page.mouse.move(widened.x + widened.width / 2, widened.y + widened.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(widened.x + widened.width / 2 - 100, widened.y + widened.height / 2, { steps: 4 })
+    await page.mouse.up()
+    const saved = (await conversation.boundingBox())!.width
+    expect(saved / editorBox.width).toBeGreaterThan(0.36)
+    expect(saved / editorBox.width).toBeLessThan(0.44)
+    await page.screenshot({ path: test.info().outputPath('layout-resized.png') })
+    await page.waitForTimeout(500)
+
+    const next = await restart()
+    await resizeWindow(1440, 900)
+    await reopenCanvas()
+    const restored = next.getByRole('complementary', { name: /^(Conversation|对话)$/ })
+    await expect.poll(async () => Math.round((await restored.boundingBox())?.width ?? 0)).toBe(Math.round(saved))
+  })
+})

@@ -100,7 +100,7 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
   }
 }
 
-function workspace(page: Page, home: string, requests: unknown[], restart: () => Promise<Page>) {
+function workspace(page: Page, home: string, requests: unknown[], restart: () => Promise<Page>, resize: (width: number, height: number) => Promise<void>) {
   const handle = {
     page, home, requests,
     async openCanvas() {
@@ -156,6 +156,10 @@ function workspace(page: Page, home: string, requests: unknown[], restart: () =>
     async restart() {
       handle.page = await restart()
       return handle.page
+    },
+    /** Resize the main window's content area, for screenshots at a fixed width. */
+    resizeWindow(width: number, height: number) {
+      return resize(width, height)
     },
   }
   return handle
@@ -228,6 +232,11 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           await current.app.close()
           current = await launch()
           return current.page
+        }, async (width, height) => {
+          await current.app.evaluate(({ BrowserWindow }, size) => {
+            BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height)
+          }, { width, height })
+          await expect.poll(() => current.page.evaluate(() => window.innerWidth)).toBe(width)
         }))
       } finally {
         await current.app.close()
