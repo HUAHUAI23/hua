@@ -1,6 +1,6 @@
 import type { HuaDb, SqliteSession } from '@hua/db'
-import { uuidv7, type MediaObjectId } from '@hua/ids'
-import { MediaError, objectSchema, type MediaOwnerRef, type MediaObject } from './types.ts'
+import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
+import { MediaError, objectSchema, type MediaOwnerRef, type MediaOwnerScope, type MediaObject } from './types.ts'
 
 const projection = 'SELECT id,sha256,mime,bytes,width,height,fps,duration_ms AS durationMs,has_audio AS hasAudio,purpose,source_kind AS sourceKind,status FROM media_objects'
 
@@ -25,7 +25,30 @@ export class References {
   protected lastActivity = Date.now()
   readonly #kinds = new Map<string, 'backup' | 'local'>()
   readonly #active = new Set<string>()
+  readonly #scopes = new Map<string, MediaOwnerScope>()
   constructor(readonly database: HuaDb) {}
+
+  registerOwnerScope(kind: string, resolve: MediaOwnerScope) {
+    if (!kind.trim() || this.#scopes.has(kind)) throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
+    this.#scopes.set(kind, resolve)
+    return () => {
+      if (this.#scopes.get(kind) === resolve) this.#scopes.delete(kind)
+    }
+  }
+
+  projectAccess(projectId: ProjectId, mediaId: MediaObjectId): boolean {
+    const owners = this.database.read(db => db.all(`SELECT owner_kind, owner_id FROM media_refs
+      WHERE media_id=? AND deleted_at IS NULL UNION SELECT owner_kind, owner_id FROM media_runtime_refs WHERE media_id=?`,
+    [mediaId, mediaId]))
+    // Check every kind before resolving so a missing resolver fails regardless of row order.
+    const scoped = owners.map(row => {
+      // STRICT TEXT columns.
+      const resolve = this.#scopes.get(String(row.owner_kind))
+      if (!resolve) throw new MediaError('HUA_MEDIA_OWNER_SCOPE_MISSING')
+      return { resolve, id: String(row.owner_id) }
+    })
+    return scoped.some(({ resolve, id }) => resolve(id) === projectId)
+  }
 
   registerOwnerKind(kind: string, persistence: 'backup' | 'local') {
     const previous = this.#kinds.get(kind)
