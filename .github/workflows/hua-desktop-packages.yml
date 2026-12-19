@@ -96,7 +96,7 @@ jobs:
           echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
           pnpm run "$PACKAGE_SCRIPT"
       # On macOS this also saves an API key through the installed Models settings into the disposable keychain
-      # and reads it back after a relaunch.
+      # and reads it back after a relaunch; that scenario is a known issue (#538) that warns instead of failing the job.
       - name: Install and verify final package
         timeout-minutes: 20
         shell: bash
