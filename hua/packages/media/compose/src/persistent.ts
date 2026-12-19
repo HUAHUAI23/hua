@@ -1,7 +1,7 @@
 /** CMP 保存不可变的合成输入，通过 TSK 获取任务状态和进度。 */
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { MediaObjectIdSchema } from '@hua/contracts'
+import { MediaObjectIdSchema, ProjectIdSchema } from '@hua/contracts'
 import type { SqliteSession } from '@hua/db'
 import { LocalTaskError, type LocalTask, type LocalTaskExecution, type LocalTaskExecutor, type LocalTaskOutcome, type LocalTaskRequest } from '@hua/gen-tasks'
 import type { ProjectId } from '@hua/ids'
@@ -79,6 +79,10 @@ export function providePersistentCompose(ctx: Context, options: ComposePreflight
   const { huaDb, localTasks, mediaStore } = ctx
   ctx.effect(() => huaDb.registerMigrations('compose', COMPOSE_MIGRATIONS), 'compose migrations')
   ctx.effect(() => mediaStore.registerOwnerKind(ownerKind, 'local'), 'compose media owner')
+  ctx.effect(() => mediaStore.registerOwnerScope(ownerKind, id => {
+    const row = huaDb.read(db => db.get('SELECT project_id FROM compose_jobs WHERE task_id=?', [id]))
+    return row && ProjectIdSchema.parse(row.project_id)
+  }), 'compose media project scope')
   ctx.effect(() => localTasks.registerExecutor('compose', {
     async run(execution) {
       const { projectId, taskId } = execution

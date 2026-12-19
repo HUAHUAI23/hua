@@ -186,3 +186,14 @@ it('快照损坏时拒绝执行，终态事务仍能释放全部输入', async (
   expect(inputs()).toEqual([])
   expect(refs()).toEqual([])
 })
+
+it('合成任务持有输入期间，MED 只把素材访问权授予任务所属项目', async () => {
+  const { ctx, compose, projectId, otherProjectId, edl, video, start, finish } = setup()
+  expect(ctx.mediaStore.projectAccess(projectId, video)).toBe(false)
+  const { taskId } = await compose.create(projectId, edl, person, uuidv7())
+  expect(ctx.mediaStore.projectAccess(projectId, video)).toBe(true)
+  expect(ctx.mediaStore.projectAccess(otherProjectId, video)).toBe(false)
+  start(taskId)
+  await finish(taskId, 'succeeded')
+  expect(ctx.mediaStore.projectAccess(projectId, video)).toBe(false)
+})
