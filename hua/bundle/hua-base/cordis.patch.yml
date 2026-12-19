@@ -30,6 +30,11 @@
 - id: credentials
   disabled: true
 
+# Desktop authenticates its windows through host-authentication-desktop. The token provider's persistent
+# signing secret would make every Host start write or read the system keychain before anything is saved.
+- id: authentication-token
+  disabled: true
+
 - insert:
     - id: credentials-keychain
       name: '@hua/credentials-keychain'
