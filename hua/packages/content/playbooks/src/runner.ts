@@ -29,7 +29,7 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
 /** 持久化的目录、检查点与单步估价/启动服务接口。 */
 export type PlaybookRunner = Pick<
   Playbooks,
-  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend' | 'estimate' | 'run'
+  'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend' | 'estimate' | 'run'
 >
 
 /**

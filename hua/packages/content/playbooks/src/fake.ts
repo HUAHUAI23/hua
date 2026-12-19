@@ -90,7 +90,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     committed,
   )
   return {
-    methods(scope, page) {
+    listMethods(scope, page) {
       authorize(scope)
       return pageOf([...methods.values()].filter(m => sameScope(m.scope, scope))
         .map(({ id, name, stageCount, updatedAt }) => ({ id, scope, name, stageCount, updatedAt })), page)

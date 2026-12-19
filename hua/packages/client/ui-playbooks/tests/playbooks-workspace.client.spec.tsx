@@ -132,7 +132,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     listScripts: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.list(scope, page)),
     readScript: vi.fn(async (id: ScriptId, focus?: Position) => playbooks.read(id, focus)),
     createScript: vi.fn(async (scope: DocumentScope, input: CreateScriptInput) => playbooks.create(scope, input)),
-    listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.methods(scope, page)),
+    listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.listMethods(scope, page)),
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
     ensureMainSession,
@@ -358,7 +358,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
     await screen.findByTestId('methods-loading')
     expect(first.id).not.toBe(target.id)
-    resolveMethods(bench.playbooks.methods(scope))
+    resolveMethods(bench.playbooks.listMethods(scope))
     await waitFor(() => {
       expect(screen.getByTestId('method-snapshot-detail').textContent).toContain('Target Method')
     })
@@ -544,7 +544,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
         list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),
         read: vi.fn(async (id: ScriptId, focus?: Position) => ({ ok: true as const, value: bench.playbooks.read(id, focus) })),
         create: vi.fn(async (s: DocumentScope | null, input: CreateScriptInput) => ({ ok: true as const, value: bench.playbooks.create(s ?? scope, input) })),
-        methods: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.methods(s ?? scope, page) })),
+        listMethods: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.listMethods(s ?? scope, page) })),
         method: vi.fn(async (id: MethodId) => ({ ok: true as const, value: bench.playbooks.method(id) })),
         watch: vi.fn(() => (async function* () {})()),
       },

@@ -198,7 +198,7 @@ function registerPlaybooks(ctx: Context): void {
     listScripts: (scope, page) => ctx.remote.playbooks.list(scope, page).then(unwrap),
     readScript: (id, focus) => ctx.remote.playbooks.read(id, focus).then(unwrap),
     createScript: (scope, input) => ctx.remote.playbooks.create(scope, input).then(unwrap),
-    listMethods: (scope, page) => ctx.remote.playbooks.methods(scope, page).then(unwrap),
+    listMethods: (scope, page) => ctx.remote.playbooks.listMethods(scope, page).then(unwrap),
     readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope).then(unwrap),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),

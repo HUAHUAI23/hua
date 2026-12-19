@@ -178,7 +178,7 @@ export function createPlaybookCatalogCore(
   }
 
   const catalog: Pick<Playbooks,
-    'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
+    'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
       /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
       commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
     } = {
@@ -197,7 +197,7 @@ export function createPlaybookCatalogCore(
       notify({ scope, methodId: id })
       return snapshot
     },
-    methods(scope, page) {
+    listMethods(scope, page) {
       authorize(scope)
       return storage(() => database.read(db => pageOf(db, methodRows, scope, page, methodSummary)))
     },
@@ -272,7 +272,7 @@ export function createPlaybookCatalogCore(
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
 export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'methods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
+  'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
     /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
     commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
   } {

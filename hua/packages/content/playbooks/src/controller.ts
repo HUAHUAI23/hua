@@ -148,10 +148,10 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
    * @returns 按更新时间和 ID 降序排列的方法摘要页。
    */
   @Remote
-  methods(scope?: DocumentScope, page?: Page): PageOf<MethodSummary> {
+  listMethods(scope?: DocumentScope, page?: Page): PageOf<MethodSummary> {
     const remoteCtx = this.resolveRemoteContext()
     const target = this.resolveScope(remoteCtx, scope)
-    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.methods(target, page))
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.listMethods(target, page))
   }
 
   /**
