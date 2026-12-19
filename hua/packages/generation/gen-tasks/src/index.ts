@@ -23,7 +23,8 @@ import {
   type ProviderTask,
 } from '@hua/provider-callers'
 import type { HuaDb, SqliteSession } from '@hua/db'
-import { MediaError, type MediaStoreHost } from '@hua/media-store'
+import { MediaError, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
+import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
@@ -1169,6 +1170,22 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => () => { service.dispose() }, 'hua-gen-tasks.lifecycle')
   ctx.provide('genTasks', service)
+  ctx.inject(['canvas'], scope => {
+    scope.effect(() => scope.mediaStore.registerOwnerScope('task', taskProjectScope(scope.huaDb, scope.canvas)), 'gen_tasks media project scope')
+  })
+}
+
+/**
+ * Resolves `task` media owners through the canvas recorded in the task origin.
+ * @param database - Host database holding `gen_tasks`.
+ * @param canvas - Canvas service that maps the origin canvas to its project.
+ * @returns MED owner scope; unknown tasks and deleted or unscoped canvases grant no project.
+ */
+export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'get'>): MediaOwnerScope {
+  return id => {
+    const row = database.read(db => db.get('SELECT origin_json FROM gen_tasks WHERE id=?', [id]))
+    return row && canvasProject(canvas, parseOrigin(row.origin_json).canvasId)
+  }
 }
 
 function providerMeasurement(usage?: Readonly<Record<string, number>>): { metric: string; quantity: number } {
