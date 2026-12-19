@@ -12,7 +12,7 @@
 | 手动新建生视频节点 | 新建菜单项 `video_generation` | 部分：`video-node.tsx` 能显示和运行，但只能由 Agent 创建 | P0 | UX-CNV-1 #540 |
 | 粘贴或拖入文件新建素材节点 | `WC/react-flow/use-canvas-media-import.ts` | 部分：只能在预览面板选图片 | P0 | [UX-CNV-4](https://github.com/HUAHUAI23/hua/issues/543) |
 | Delete 删除节点、全选 | `WorkflowCanvas.tsx` 中的删除键与 Cmd+A | 无：`deleteKeyCode={null}`，没有删除节点的 op | P0 | [UX-CNV-3](https://github.com/HUAHUAI23/hua/issues/542) |
-| 编辑页以画布为主 | 对话是浮层（`AgentChatOverlay.tsx`），画布默认占满宽度 | 有问题：`ui-layout/src/client/panel.module.css` 中对话面板最多占 53% 宽度 | P0 | [UX-CNV-5](https://github.com/HUAHUAI23/hua/issues/545) |
+| 编辑页布局 | 对话是浮层（`AgentChatOverlay.tsx`），画布默认占满宽度 | 有问题：对话在右侧，最多占 53% 宽度（`ui-layout/src/client/panel.module.css`）。**产品负责人 12-19 决定改为左对话、右画布（类似 Codex），不沿用 mina 的浮层** | P0 | [UX-CNV-5](https://github.com/HUAHUAI23/hua/issues/545) |
 | 撤销与重做覆盖增、删、移动 | `use-workflow-undo-shortcuts.ts` | 部分：撤销可能只覆盖新增生图 | P1 | [UX-CNV-3](https://github.com/HUAHUAI23/hua/issues/542) |
 | 文本节点、空组新建 | `TextNode.tsx`；新建菜单中的组 | 无或部分 | P1 | UX-CNV-1 #540 |
 | 小地图、键盘缩放、缩放输入框、空格平移、拖拽框选、快捷键说明 | `CanvasViewportControls.tsx`、`KeyboardGuideDialog.tsx` | 部分：只有 −、%、+、适应窗口 | P1 | [UX-CNV-6](https://github.com/HUAHUAI23/hua/issues/544) |
