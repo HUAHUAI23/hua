@@ -89,6 +89,41 @@ function windowFixture(
   return { launch, page, close, waitFor, newCanvasClick }
 }
 
+interface WelcomeState { readonly welcomeClosed: boolean; readonly mainVisible: boolean }
+
+function launchWithWelcome(page: object, welcomeWindow: object, close: () => Promise<void>, state: WelcomeState) {
+  return vi.spyOn(_electron, 'launch').mockResolvedValue(Object.assign(new EventEmitter(), {
+    firstWindow: async () => welcomeWindow,
+    windows: () => (state.welcomeClosed ? [page] : [page, welcomeWindow]),
+    evaluate: vi.fn(async (fn: (electron: {
+      BrowserWindow: { getAllWindows(): unknown[] }
+      app: { getPath(name: string): string }
+    }) => unknown) => fn({
+      BrowserWindow: {
+        getAllWindows: () => [
+          ...(state.welcomeClosed ? [] : [{
+            id: 2,
+            isDestroyed: () => false,
+            isVisible: () => true,
+            getTitle: () => 'Welcome',
+            webContents: { getURL: () => 'file:///app.asar/renderer/welcome.html' },
+          }]),
+          {
+            id: 1,
+            isDestroyed: () => false,
+            isVisible: () => state.mainVisible,
+            getTitle: () => 'Hua',
+            webContents: { getURL: () => 'dsh-app://app/' },
+          },
+        ],
+      },
+      // A missing log directory keeps failure diagnostics from copying unrelated files.
+      app: { getPath: () => join(tmpdir(), 'hua-smoke-renderer-missing-logs') },
+    })),
+    close,
+  }))
+}
+
 it('waits for canvas home, creates a canvas into the editor, and removes its temporary profile', async () => {
   const { launch, page, close, waitFor, newCanvasClick } = windowFixture(['unrelated warning'])
   await smokeRenderer('Hua.exe')
@@ -191,41 +226,64 @@ it('waits for a delayed welcome window to close before interacting with the main
       return { waitFor: vi.fn(async () => {}), click: welcomeSkipClick }
     }),
   }
-  const appEvents = new EventEmitter()
-  vi.spyOn(_electron, 'launch').mockResolvedValue(Object.assign(appEvents, {
-    firstWindow: async () => welcomeWindow,
-    windows: () => (welcomeClosed ? [page] : [page, welcomeWindow]),
-    evaluate: vi.fn(async (fn: (electron: {
-      BrowserWindow: { getAllWindows(): unknown[] }
-      app: { getPath(name: string): string }
-    }) => unknown) => fn({
-      BrowserWindow: {
-        getAllWindows: () => [
-          ...(welcomeClosed ? [] : [{
-            id: 2,
-            isDestroyed: () => false,
-            isVisible: () => true,
-            getTitle: () => 'Welcome',
-            webContents: { getURL: () => 'file:///app.asar/renderer/welcome.html' },
-          }]),
-          {
-            id: 1,
-            isDestroyed: () => false,
-            isVisible: () => mainVisible,
-            getTitle: () => 'Hua',
-            webContents: { getURL: () => 'dsh-app://app/' },
-          },
-        ],
-      },
-      app: { getPath: () => tmpdir() },
-    })),
-    close,
-  }))
+  const state = { get welcomeClosed() { return welcomeClosed }, get mainVisible() { return mainVisible } }
+  launchWithWelcome(page, welcomeWindow, close, state)
 
   await smokeRenderer('Hua')
   expect(welcomeWindow.locator).toHaveBeenCalledWith('#api-key')
   expect(welcomeSkipClick).toHaveBeenCalledOnce()
   expect(canvasNavClick).toHaveBeenCalledOnce()
+  expect(close).toHaveBeenCalledOnce()
+})
+
+function savingWelcomeWindow(state: { welcomeClosed: boolean; mainVisible: boolean }) {
+  const closed = Promise.withResolvers<undefined>()
+  const fill = vi.fn(async (_value: string) => {})
+  const save = vi.fn(async () => {
+    state.welcomeClosed = true
+    state.mainVisible = true
+    closed.resolve(undefined)
+  })
+  const welcomeWindow = {
+    url: () => 'file:///Applications/Hua.app/Contents/Resources/app.asar/renderer/welcome.html',
+    isClosed: () => state.welcomeClosed,
+    waitForLoadState: vi.fn(async () => {}),
+    waitForEvent: vi.fn(async () => closed.promise),
+    locator: vi.fn((selector: string) => {
+      switch (selector) {
+        case '#api-key': return { isVisible: vi.fn(async () => false) }
+        case '#key-input': return { waitFor: vi.fn(async () => {}), fill }
+        case '#save-key': return { waitFor: vi.fn(async () => {}), click: save }
+        case '#key-error': return { waitFor: vi.fn(async () => new Promise(() => {})) }
+        default: throw new Error(`Unexpected welcome selector ${selector}`)
+      }
+    }),
+  }
+  return { welcomeWindow, fill, save }
+}
+
+it('saves a requested API key through the welcome form instead of skipping it', async () => {
+  const { page, close } = windowFixture([])
+  const state = { welcomeClosed: false, mainVisible: false }
+  const { welcomeWindow, fill, save } = savingWelcomeWindow(state)
+  launchWithWelcome(page, welcomeWindow, close, state)
+
+  await expect(smokeRenderer('Hua', { apiKey: 'sk-acceptance-key' })).resolves.toEqual({ hostOutput: '' })
+  expect(fill).toHaveBeenCalledWith('sk-acceptance-key')
+  expect(save).toHaveBeenCalledOnce()
+  expect(welcomeWindow.locator).not.toHaveBeenCalledWith('#skip-key')
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('rejects a welcome window when the HOME already stores an API key', async () => {
+  const { page, close } = windowFixture([])
+  const state = { welcomeClosed: false, mainVisible: false }
+  const { welcomeWindow, save } = savingWelcomeWindow(state)
+  launchWithWelcome(page, welcomeWindow, close, state)
+
+  await expect(smokeRenderer('Hua', { forbidWelcome: true }))
+    .rejects.toThrow('the welcome window opened although an API key was saved in this HOME')
+  expect(save).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalledOnce()
 })
 

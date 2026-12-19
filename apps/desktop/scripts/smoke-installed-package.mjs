@@ -1,7 +1,8 @@
 /** Install the final platform package and verify Hua canvas home, canvas creation, and startup failure handling. */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -146,6 +147,56 @@ async function verifyHuaBundle(archivePath) {
   )
 }
 
+const HOST_STARTED = 'dsh desktop host: profile startup completed'
+const KEYCHAIN_ACCESS = /^(?:hua keychain: safe-storage|desktop secure storage: safeStorage|desktop account storage: (?:safeStorage|account token))/mu
+
+/**
+ * Require startup output from the Host, and no system keychain access from Main or Host.
+ * @param {string} output Main and Host stderr collected by the scenario.
+ * @param {string} scenario Scenario label for failures.
+ */
+function assertNoKeychainAccess(output, scenario) {
+  if (!output.includes(HOST_STARTED)) throw new Error(`desktop acceptance: ${scenario} produced no Desktop Host startup diagnostics`)
+  const access = KEYCHAIN_ACCESS.exec(output)
+  if (access !== null) throw new Error(`desktop acceptance: ${scenario} accessed the system keychain before anything was saved: ${access[0]}`)
+}
+
+/**
+ * Save an API key through the installed welcome window into the default keychain, then read it back after a relaunch.
+ * @param {string} executable Installed Electron executable.
+ * @param {string} home Disposable HUA_HOME.
+ */
+async function verifyFirstSavedKey(executable, home) {
+  const apiKey = `sk-hua-acceptance-${randomBytes(16).toString('hex')}`
+  const saved = await smokeRenderer(executable, {
+    home, apiKey,
+    screenshotPath: join(screenshotRoot, 'canvas-home-saved-key.png'),
+    diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'saved-key'),
+    timeoutMs: SCENARIO_TIMEOUT_MS,
+  })
+  if (!saved.hostOutput.includes('hua keychain: safe-storage encrypt request completed')) {
+    throw new Error('desktop acceptance: saving the API key did not complete a keychain encryption')
+  }
+  const document = join(home, 'credentials.enc')
+  if (!existsSync(document)) throw new Error(`desktop acceptance: saving the API key wrote no encrypted credential file at ${document}`)
+  const ciphertext = readFileSync(document)
+  if (ciphertext.length === 0 || ciphertext.includes(apiKey)) {
+    throw new Error('desktop acceptance: the credential file is empty or contains the plaintext API key')
+  }
+  console.log(`desktop acceptance: ${values.target} saved an API key through the welcome window into ${String(ciphertext.length)} encrypted bytes`)
+
+  const reopened = await smokeRenderer(executable, {
+    home, forbidWelcome: true,
+    screenshotPath: join(screenshotRoot, 'canvas-home-reopened-saved-key.png'),
+    diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'reopened-saved-key'),
+    timeoutMs: SCENARIO_TIMEOUT_MS,
+  })
+  if (!reopened.hostOutput.includes('hua keychain: safe-storage decrypt request completed')) {
+    throw new Error('desktop acceptance: relaunch did not read the saved API key back from the keychain')
+  }
+  console.log(`desktop acceptance: ${values.target} relaunched into the workspace after reading the saved API key from the keychain`)
+}
+
 function seedPreviousProfile(home) {
   const profile = join(home, 'profiles', 'hua')
   mkdirSync(profile, { recursive: true })
@@ -163,7 +214,7 @@ try {
 
   const freshHome = join(temporary, 'fresh-home')
   mkdirSync(freshHome)
-  await smokeRenderer(application.executable, {
+  const fresh = await smokeRenderer(application.executable, {
     home: freshHome,
     screenshotPath: join(screenshotRoot, 'canvas-home.png'),
     editorScreenshotPath: join(screenshotRoot, 'canvas-editor.png'),
@@ -171,6 +222,14 @@ try {
     timeoutMs: SCENARIO_TIMEOUT_MS,
   })
   console.log(`desktop acceptance: ${values.target} final installer opened the Hua canvas home and created a canvas with a fresh HOME`)
+  assertNoKeychainAccess(fresh.hostOutput, 'fresh HOME startup')
+  console.log(`desktop acceptance: ${values.target} fresh HOME reached the canvas editor without system keychain access`)
+
+  if (values.target.startsWith('mac-')) {
+    const keyHome = join(temporary, 'saved-key-home')
+    mkdirSync(keyHome)
+    await verifyFirstSavedKey(application.executable, keyHome)
+  }
 
   const previousHome = join(temporary, 'previous-profile-home')
   mkdirSync(previousHome)
