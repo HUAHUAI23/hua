@@ -96,8 +96,9 @@ interface ReferenceVideo {
 | 事件 | 时机 | 载荷 | 消费者 |
 |---|---|---|---|
 | `hua/reference/changed` | 绑定或解除事务提交后 | scope、referenceId、documentId、rev、操作 | 面板、媒体引用视图 |
+| `hua/reference/progress` | 分析运行状态提交后 | scope、referenceId、runId、seq、state、done、total、可选 errorCode | 面板、运行状态订阅者 |
 
-运行进度事件由 REF-6 在实现任务运行与进度提交时声明并发出。文档变更沿用 DOC 通知。Controller 仅向有权访问该作用域的订阅者转发。按绑定修订号或运行序号丢弃重复事件，断线或跳号用 `read` 重取。事件不直接注入模型。
+文档变更沿用 DOC 通知。Controller 仅向有权访问该作用域的订阅者转发。按绑定修订号或运行序号丢弃重复事件，断线或跳号用 `read` 重取。事件不直接注入模型。
 
 ## 6. 给模型的工具
 

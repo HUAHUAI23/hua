@@ -207,5 +207,6 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
 
   const service = { attach, list, read, detach, sample: sampling.sample } satisfies
     Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'detach' | 'sample'>
-  return { ...service, preview: sampling.preview, currentSample: sampling.currentSample }
+  const verify = (id: ReferenceId): LocalReference => withReference(id, (_, ref) => ref)
+  return { ...service, preview: sampling.preview, currentSample: sampling.currentSample, verify }
 }

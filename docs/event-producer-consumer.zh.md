@@ -76,6 +76,7 @@
 | `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:113`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:108`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:204`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | - |
+| `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:209`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | - |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:248`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
 | `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:172`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | - |
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:166`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake` |

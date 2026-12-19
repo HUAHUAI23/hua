@@ -202,5 +202,10 @@ declare module '@deepseek-ai/cordis' {
      * @param change - 绑定修订号与操作。
      */
     'hua/reference/changed'(change: ReferenceChanged): void
+    /** 分析运行进度已提交。
+     * @mode emit
+     * @param progress - 运行序号、状态与批次进度。
+     */
+    'hua/reference/progress'(progress: RefProgress): void
   }
 }
