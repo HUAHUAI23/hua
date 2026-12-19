@@ -73,6 +73,19 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
+      - name: Unlock a disposable macOS keychain
+        if: startsWith(matrix.target, 'mac-')
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/hua-ci.keychain-db"
+          keychain_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$keychain_secret"
+          echo "HUA_CI_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "HUA_CI_KEYCHAIN_SECRET=$keychain_secret" >> "$GITHUB_ENV"
+          security create-keychain -p "$keychain_secret" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_secret" "$keychain"
+          security default-keychain -d user -s "$keychain"
       - name: Build and smoke test package
         shell: bash
         env:
@@ -82,6 +95,12 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null
           echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
           pnpm run "$PACKAGE_SCRIPT"
+      - name: Verify first saved API key can be read back
+        if: startsWith(matrix.target, 'mac-')
+        shell: bash
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null
+          pnpm exec vitest run hua/packages/foundation/hua-keychain/tests/desktop.spec.ts
       - name: Install and verify final package
         timeout-minutes: 20
         shell: bash
