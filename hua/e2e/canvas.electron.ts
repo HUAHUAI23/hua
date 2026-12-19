@@ -244,3 +244,49 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     await expect.poll(async () => Math.round((await restored.boundingBox())?.width ?? 0)).toBe(Math.round(saved))
   })
 })
+
+/**
+ * Window chrome the editor rail must coexist with. Linux runs the native chrome; macOS and Windows chrome are
+ * reproduced on the document root as their preloads mark it, so the packaged-only layouts run in CI on Linux.
+ */
+const RAIL_CHROMES = ['native', 'darwin', 'windows'] as const
+
+for (const chrome of RAIL_CHROMES) {
+  test(`画布编辑页导航以图标栏常驻，各入口与「设置」在最小窗口到 1440 宽都能按用户方式点开（${chrome}）`, async () => {
+    await withApp(async ({ openCanvas, page, resizeWindow }) => {
+      await page.evaluate((mode) => {
+        const root = document.documentElement
+        if (mode === 'darwin') root.dataset.platform = 'darwin'
+        if (mode === 'windows') {
+          root.dataset.windowsTitlebar = ''
+          root.style.setProperty('--dsh-windows-titlebar-height', '40px')
+        }
+      }, chrome)
+      await resizeWindow(1440, 900)
+      await openCanvas()
+      const rail = page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ })
+      const settings = page.getByRole('button', { name: /^(Settings|设置)$/ })
+      for (const width of [1440, 1024, 768, 520]) {
+        await resizeWindow(width, 900)
+        await expect(page.locator('[data-sidebar-rail]')).toHaveCount(1)
+        await expect(page.locator('[data-sidebar-drawer]')).toHaveCount(0)
+        // Every rail entry and Settings is the topmost element under its own centre: nothing in the editor covers it.
+        const entries = [...await rail.getByRole('button').all(), settings]
+        expect(entries.length).toBeGreaterThan(1)
+        for (const entry of entries) {
+          await expect(entry).toBeInViewport({ ratio: 1 })
+          expect(await entry.evaluate((element) => {
+            const box = element.getBoundingClientRect()
+            return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+          })).toBe(true)
+        }
+        if (width === 1440 || width === 1024) await page.screenshot({ path: test.info().outputPath(`editor-rail-${chrome}-${String(width)}.png`) })
+        await settings.click()
+        const dialog = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+        await expect(dialog).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(dialog).toHaveCount(0)
+      }
+    })
+  })
+}

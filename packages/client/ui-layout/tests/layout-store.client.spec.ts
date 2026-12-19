@@ -15,6 +15,7 @@ describe('createLayoutStore', () => {
       layoutInfo: {
         sidebar: 280,
         collapsedSidebar: null,
+        railHolds: 0,
         viewportWidth: 1920,
         narrowExpanded: false,
         rightbar: null,
@@ -73,6 +74,21 @@ describe('createLayoutStore', () => {
     actions.toggleSidebar()
     actions.collapseSidebar()
     expect(store.getSnapshot().layoutInfo).toMatchObject({ narrowExpanded: false, collapsedSidebar: null })
+  })
+
+  it('counts held rail requests across user sidebar changes until each one is released', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.collapseSidebar()
+    actions.collapseSidebar()
+    expect(store.getSnapshot().layoutInfo.railHolds).toBe(2)
+    actions.toggleSidebar()
+    actions.setViewportWidth(600)
+    expect(store.getSnapshot().layoutInfo.railHolds).toBe(2)
+    actions.restoreSidebar()
+    expect(store.getSnapshot().layoutInfo.railHolds).toBe(1)
+    actions.restoreSidebar()
+    actions.restoreSidebar()
+    expect(store.getSnapshot().layoutInfo.railHolds).toBe(0)
   })
 
   it('keeps the sidebar preference while toggling its narrow override', () => {

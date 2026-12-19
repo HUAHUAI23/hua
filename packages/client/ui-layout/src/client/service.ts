@@ -42,7 +42,9 @@ export interface ILayout {
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
   toggleSidebar(): void
   /**
-   * Collapse the sidebar to its rail while the caller holds the request.
+   * Collapse the sidebar to its rail while the caller holds the request. While any request is held, the closed
+   * sidebar stays an icon rail at every frame width and on every platform, instead of a drawer or a column hidden
+   * behind desktop window chrome.
    * @returns release function that reopens the sidebar at its previous width, unless the user changed the sidebar meanwhile.
    */
   collapseSidebar(): () => void

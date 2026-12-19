@@ -257,6 +257,11 @@ export function SidebarRoot({
   }
 
   const darwinDesktop = isDarwinDesktop()
+  // A settled closed column that the frame still gives width is an icon rail (a drawer always renders wide). Desktop window chrome normally
+  // hides the closed column; when the frame holds a rail there instead, the rail lists every entry, and on macOS
+  // its toggle moves below the traffic-light strip.
+  const desktopRail = !wide && width > 0 && (darwinDesktop || windowsTitlebar)
+  const darwinRail = desktopRail && darwinDesktop
   // Rail resting state is the whale mark; hovering swaps in the panel icon
   // (the expand affordance, figma sidebar-hover flow). Expanded it is a plain
   // panel icon.
@@ -293,7 +298,7 @@ export function SidebarRoot({
       aria-label={drawer ? t('navigation.label') : undefined}
       tabIndex={drawer ? -1 : undefined}
       className={clsx(
-        css.root, !wide && css.collapsed, !wide && animateRail.current && css.railIn,
+        css.root, !wide && css.collapsed, !wide && animateRail.current && css.railIn, desktopRail && css.desktopRail,
         !drawer && collapsed && wide && css.fading, !pointerInside && css.quietBars,
       )}
       style={wide ? { width: !drawer && collapsed ? lastWideWidth.current : width } : undefined}
@@ -304,7 +309,7 @@ export function SidebarRoot({
     >
       {/* macOS hiddenInset titlebar: the strip shares the row with the
           traffic lights and keeps the toggle at the sidebar's top-right. */}
-      {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
+      {darwinDesktop && <div className={css.topStrip} data-window-drag>{!darwinRail && toggle}</div>}
       <div className={css.logoRow} data-window-drag>
         {/* Expanded, the brand doubles as a New Session shortcut while the
             access snapshot allows `session/create` — except on
@@ -353,7 +358,7 @@ export function SidebarRoot({
               </button>
             )
         })()}
-        {!darwinDesktop && toggle}
+        {(!darwinDesktop || darwinRail) && toggle}
       </div>
 
       {/* The label fades before the hover/focus shortcut, including on translucent backgrounds. */}
