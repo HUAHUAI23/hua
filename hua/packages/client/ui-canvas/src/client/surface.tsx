@@ -1,6 +1,6 @@
 import type { Images } from './preview-host.ts'
 import { Preview } from './preview.tsx'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ReactFlow,
   applyEdgeChanges,
@@ -15,6 +15,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { CanvasAddLeaf, CanvasAddNode } from '@hua/canvas-yjs/types'
 import type { CanvasNode, EdgeInit, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
@@ -173,6 +174,68 @@ function createHighlightStore(): HighlightStore {
 }
 const noopSubscribe = () => () => {}
 
+/** Node kinds offered by the canvas add menu, in menu order. */
+export const CANVAS_ADD_MENU_KINDS = ['image_generation', 'video_generation', 'local_upload', 'text', 'node_group', 'flow_group'] as const
+/** One entry of the canvas add menu. */
+export type CanvasAddMenuKind = (typeof CANVAS_ADD_MENU_KINDS)[number]
+
+const ADD_MENU_WIDTH = 304
+const ADD_MENU_MIN_WIDTH = 248
+const ADD_MENU_MAX_HEIGHT = 384
+const ADD_MENU_MARGIN = 12
+
+function addMenuCopy(kind: CanvasAddMenuKind, t: PropsLocale<'huaFlow'>['t']): { readonly label: string; readonly hint: string } {
+  switch (kind) {
+    case 'image_generation': return { label: t('image'), hint: t('addImageHint') }
+    case 'video_generation': return { label: t('addVideo'), hint: t('addVideoHint') }
+    case 'local_upload': return { label: t('addLocalUpload'), hint: t('addLocalUploadHint') }
+    case 'text': return { label: t('addText'), hint: t('addTextHint') }
+    case 'node_group': return { label: t('addNodeGroup'), hint: t('addNodeGroupHint') }
+    case 'flow_group': return { label: t('addFlowGroup'), hint: t('addFlowGroupHint') }
+  }
+}
+
+function AddMenuIcon({ kind }: { readonly kind: CanvasAddMenuKind }) {
+  const paths = (() => {
+    switch (kind) {
+      case 'image_generation': return <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></>
+      case 'video_generation': return <><rect x="2" y="6" width="14" height="12" rx="2" /><path d="m16 10 6-3v10l-6-3" /></>
+      case 'local_upload': return <><path d="M12 15V3" /><path d="m7 8 5-5 5 5" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></>
+      case 'text': return <><path d="M4 7V4h16v3" /><path d="M9 20h6" /><path d="M12 4v16" /></>
+      case 'node_group': return <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><path d="M14 3h5a2 2 0 0 1 2 2v5" /><path d="M10 21H5a2 2 0 0 1-2-2v-5" /></>
+      case 'flow_group': return <><rect x="3" y="3" width="6" height="6" rx="1" /><rect x="15" y="15" width="6" height="6" rx="1" /><path d="M9 6h4a2 2 0 0 1 2 2v7" /></>
+    }
+  })()
+  return <svg className={css.addMenuIcon} viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+    strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths}</svg>
+}
+
+/**
+ * Place the add menu at an anchor inside the canvas area, clamped to its margins.
+ * @param anchor - preferred top-left corner relative to the canvas area.
+ * @param area - canvas area size.
+ * @returns menu geometry relative to the canvas area.
+ */
+export function addMenuLayout(
+  anchor: { readonly x: number; readonly y: number },
+  area: { readonly width: number; readonly height: number },
+): { left: number; top: number; width: number; maxHeight: number } {
+  const available = Math.max(0, area.width - ADD_MENU_MARGIN * 2)
+  const width = available < ADD_MENU_MIN_WIDTH ? available : Math.min(ADD_MENU_WIDTH, available)
+  const maxHeight = Math.min(ADD_MENU_MAX_HEIGHT, Math.max(0, area.height - ADD_MENU_MARGIN * 2))
+  return {
+    width, maxHeight,
+    left: Math.min(Math.max(ADD_MENU_MARGIN, anchor.x), Math.max(ADD_MENU_MARGIN, area.width - width - ADD_MENU_MARGIN)),
+    top: Math.min(Math.max(ADD_MENU_MARGIN, anchor.y), Math.max(ADD_MENU_MARGIN, area.height - maxHeight - ADD_MENU_MARGIN)),
+  }
+}
+
+/** Whether a pointer event hit the empty pane rather than a node, edge, handle or overlay control. */
+function isEmptyPaneTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.react-flow__pane') !== null
+    && target.closest('.react-flow__node, .react-flow__edge, .react-flow__handle, .react-flow__panel, button, input, textarea, select, [role="menu"]') === null
+}
+
 function slotTitleForRejection(slot: MediaSlotName, t: PropsLocale<'huaFlow'>['t']): string {
   switch (slot) {
     case 'inputImages': return t('slotInputImages')
@@ -257,7 +320,7 @@ export function Surface({
   const closeUpload = useCallback(() => { setUpload(false) }, [])
   const pendingSelection = useRef<string | undefined>(undefined)
   const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
-  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number }>()
+  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean }>()
   const addButton = useRef<HTMLButtonElement>(null)
   const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
@@ -603,7 +666,7 @@ export function Surface({
       if (!result.ok) throw new Error(result.error.message)
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return
       if (operation.op === 'add') setDraft('')
-      if (operation.op === 'add_image' && typeof result.value === 'object') {
+      if ((operation.op === 'add_image' || operation.op === 'add_node') && typeof result.value === 'object') {
         pendingSelection.current = result.value.nodeId
         setAddition(result.value)
       }
@@ -1137,7 +1200,7 @@ export function Surface({
     if (!contextMenu && !addMenu) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (addMenu) addButton.current?.focus()
+        if (addMenu?.toolbar) addButton.current?.focus()
         setAddMenu(undefined)
         setContextMenu(null)
       }
@@ -1237,45 +1300,85 @@ export function Surface({
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
   const disabled = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
-  const imagePosition = useCallback((clientX?: number, clientY?: number) => {
+  const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
+  /** Flow-space point under a client coordinate, or a free spot near the left third of the view for toolbar creation. */
+  const flowPoint = useCallback((clientX?: number, clientY?: number) => {
     const rect = area.current?.getBoundingClientRect()
     if (!rect || !flow.current) return
     const center = flow.current.screenToFlowPosition({
       x: clientX ?? rect.left + rect.width * 0.3,
       y: clientY ?? rect.top + rect.height / 2,
     })
-    const { w, h } = registry.get('image_generation')?.defaultSize ?? { w: 280, h: 240 }
-    const point = { x: center.x - w / 2, y: center.y - h / 2 }
     if (clientX === undefined) {
-      while (graph?.nodes.some(node => Math.abs(node.position.x - point.x) < 20 && Math.abs(node.position.y - point.y) < 20)) {
-        point.x += 32
-        point.y += 32
+      const { w, h } = registry.get('image_generation')?.defaultSize ?? { w: 280, h: 240 }
+      while (graph?.nodes.some(node => Math.abs(node.position.x - (center.x - w / 2)) < 20 && Math.abs(node.position.y - (center.y - h / 2)) < 20)) {
+        center.x += 32
+        center.y += 32
       }
     }
-    return point
+    return center
   }, [graph, registry])
-  const createImage = (point = imagePosition()) => {
+  const createImage = (point = flowPoint()) => {
     if (!point || disabled) return
+    const { w, h } = registry.get('image_generation')?.defaultSize ?? { w: 280, h: 240 }
     setAddMenu(undefined)
     area.current?.focus({ preventScroll: true })
-    void edit({ op: 'add_image', title: t('image'), x: point.x, y: point.y, ...(imageModel && { model: imageModel.key }) })
+    void edit({ op: 'add_image', title: t('image'), x: point.x - w / 2, y: point.y - h / 2, ...(imageModel && { model: imageModel.key }) })
+  }
+  const addLeaf = (kind: CanvasAddLeaf['nodeType']): CanvasAddLeaf => {
+    switch (kind) {
+      case 'image_generation': return { nodeType: kind, title: t('image'), ...(imageModel && { model: imageModel.key }) }
+      case 'video_generation': return { nodeType: kind, title: t('addVideo'), ...(videoModel && { model: videoModel.key }) }
+      case 'local_upload': return { nodeType: kind, title: t('addLocalUpload') }
+      case 'text': return { nodeType: kind, title: t('addText') }
+    }
+  }
+  const createFromMenu = (kind: CanvasAddMenuKind, point: { readonly x: number; readonly y: number }) => {
+    if (disabled) return
+    if (kind === 'image_generation') {
+      createImage(point)
+      return
+    }
+    const node: CanvasAddNode = kind === 'flow_group' ? { nodeType: kind, member: addLeaf('image_generation') }
+      : kind === 'node_group' ? { nodeType: kind, member: addLeaf('text') }
+      : addLeaf(kind)
+    const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? { w: 280, h: 240 }
+    setAddMenu(undefined)
+    area.current?.focus({ preventScroll: true })
+    void edit({ op: 'add_node', node, x: point.x - w / 2, y: point.y - h / 2 })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     const toolbar = event.currentTarget === addButton.current
     event.preventDefault()
     const rect = area.current?.getBoundingClientRect()
-    const point = toolbar ? imagePosition() : imagePosition(event.clientX, event.clientY)
+    const point = toolbar ? flowPoint() : flowPoint(event.clientX, event.clientY)
     if (!rect || !point || disabled) return
     const button = toolbar ? addButton.current?.getBoundingClientRect() : undefined
-    const width = Math.min(304, Math.max(0, rect.width - 24))
-    const maxHeight = Math.min(88, Math.max(0, rect.height - 24))
+    const anchor = button
+      ? { x: button.left - rect.left, y: button.bottom - rect.top + 6 }
+      : { x: event.clientX - rect.left, y: event.clientY - rect.top }
     setContextMenu(null)
-    setAddMenu({
-      ...point, width, maxHeight,
-      left: Math.max(12, Math.min((button?.left ?? event.clientX) - rect.left, rect.width - width - 12)),
-      top: Math.max(12, Math.min((button ? button.bottom + 6 : event.clientY) - rect.top, rect.height - maxHeight - 12)),
-    })
-  }, [disabled, imagePosition])
+    setAddMenu({ ...point, ...addMenuLayout(anchor, rect), toolbar })
+  }, [disabled, flowPoint])
+  const openAddMenuOnPane = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!isEmptyPaneTarget(event.target)) return
+    openAddMenu(event)
+  }, [openAddMenu])
+  const addMenuItems = useRef<(HTMLButtonElement | null)[]>([])
+  const moveAddMenuFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = addMenuItems.current.filter((item): item is HTMLButtonElement => item !== null)
+    if (!items.length) return
+    const current = items.findIndex(item => item === document.activeElement)
+    const last = items.length - 1
+    const next = event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey) ? (current >= last ? 0 : current + 1)
+      : event.key === 'ArrowUp' || event.key === 'Tab' ? (current <= 0 ? last : current - 1)
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? last
+      : undefined
+    if (next === undefined) return
+    event.preventDefault()
+    items[next]?.focus()
+  }
   const edgeContext = useMemo(
     () => ({
       t,
@@ -1285,6 +1388,7 @@ export function Surface({
     [disabled, handleDisconnectEdge, hasDisconnectAction, t],
   )
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1}
+    onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onKeyDown={event => {
       if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
         !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return
@@ -1306,18 +1410,28 @@ export function Surface({
           deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
           isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart}
           onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}
+          zoomOnDoubleClick={false}
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu} onPaneClick={focusPane} onMoveStart={closeContextMenu}>
           {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
         </ReactFlow>
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
+      data-canvas-add-menu="true" onKeyDown={moveAddMenuFocus}
       style={{ left: addMenu.left, top: addMenu.top, width: addMenu.width, maxHeight: addMenu.maxHeight }}>
       <div className={css.contextMenuHeader}>{t('newNode')}</div>
-      <button type="button" role="menuitem" autoFocus className={css.contextMenuItem} disabled={disabled}
-        onKeyDown={event => {
-          if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(event.key)) event.preventDefault()
-        }} onClick={() => { createImage(addMenu) }}>{t('image')}</button>
+      {CANVAS_ADD_MENU_KINDS.map((kind, index) => {
+        const copy = addMenuCopy(kind, t)
+        return <button key={kind} type="button" role="menuitem" autoFocus={index === 0} className={`${css.contextMenuItem} ${css.addMenuItem}`}
+          disabled={disabled} data-node-kind={kind} ref={element => { addMenuItems.current[index] = element }}
+          onClick={() => { createFromMenu(kind, addMenu) }}>
+          <span className={css.addMenuIconBox}><AddMenuIcon kind={kind} /></span>
+          <span className={css.addMenuText}>
+            <span className={css.addMenuLabel}>{copy.label}</span>
+            <span className={css.addMenuHint}>{copy.hint}</span>
+          </span>
+        </button>
+      })}
     </div>}
     {showSelectionBar && (
       <div

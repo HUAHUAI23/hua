@@ -186,10 +186,15 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         break
       }
       case 'group': {
-        if (new Set(op.nodeIds).size !== op.nodeIds.length) {
+        const memberIds = [...op.nodeIds, ...(op.memberTempIds ?? []).map(tempId => {
+          const id = created.get(tempId)
+          if (!id) throw invalidOperation('Group member temporary id was not created in this batch')
+          return id
+        })]
+        if (new Set(memberIds).size !== memberIds.length) {
           throw invalidOperation('Group requires distinct members')
         }
-        const members = op.nodeIds.map(edit)
+        const members = memberIds.map(edit)
         const first = members[0]
         if (!first) throw invalidOperation('Group requires members')
         const parentId = first.frame.parentId
