@@ -72,3 +72,73 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     }
   })
 })
+
+test('右键、双击空白处与「新建节点」按钮打开同一新建菜单，并在点击处新建各类节点', async () => {
+  await withApp(async ({ openCanvas, page }) => {
+    await openCanvas()
+    const pane = page.locator('.react-flow__pane')
+    const menu = page.getByRole('menu', { name: /New node|新建节点/ })
+    const items = menu.getByRole('menuitem')
+    const kinds = ['image_generation', 'video_generation', 'local_upload', 'text', 'node_group', 'flow_group']
+    const box = await pane.boundingBox()
+    if (!box) throw new Error('canvas pane is not visible')
+    const point = (fx: number, fy: number) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy })
+    const expectCenteredAt = async (selector: string, at: { x: number; y: number }) => {
+      const node = page.locator(selector)
+      await expect(node).toHaveCount(1)
+      const rect = await node.boundingBox()
+      expect(rect && Math.abs(rect.x + rect.width / 2 - at.x)).toBeLessThan(48)
+      expect(rect && Math.abs(rect.y + rect.height / 2 - at.y)).toBeLessThan(48)
+    }
+
+    const video = point(0.3, 0.35)
+    await page.mouse.dblclick(video.x, video.y)
+    await expect(items).toHaveCount(6)
+    expect(await items.evaluateAll(elements => elements.map(element => element.getAttribute('data-node-kind')))).toEqual(kinds)
+    const menuBox = await menu.boundingBox()
+    expect(menuBox && Math.abs(menuBox.x - video.x) < 16 && menuBox.y <= video.y && video.y <= menuBox.y + menuBox.height).toBe(true)
+    await page.screenshot({ path: test.info().outputPath('add-menu-double-click.png') })
+    await menu.getByRole('menuitem', { name: /Generate video|生成视频/ }).click()
+    await expect(menu).toBeHidden()
+    await expectCenteredAt('.react-flow__node-video_generation', video)
+    await expect(page.locator('.react-flow__node-video_generation.selected')).toHaveCount(1)
+
+    // Selecting the new node opens its inspector on the right; clear the selection before using that side of the pane.
+    await page.mouse.click(box.x + box.width * 0.04, box.y + box.height * 0.6)
+    await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
+    const text = point(0.7, 0.35)
+    await page.mouse.click(text.x, text.y, { button: 'right' })
+    await expect(items).toHaveCount(6)
+    await menu.getByRole('menuitem', { name: /^(Text|文本)/ }).click()
+    await expectCenteredAt('.react-flow__node-text', text)
+
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await expect(items).toHaveCount(6)
+    await menu.getByRole('menuitem', { name: /Local upload|本地上传/ }).click()
+    await expect(page.locator('.react-flow__node-local_upload')).toHaveCount(1)
+
+    const flow = point(0.3, 0.75)
+    await page.mouse.dblclick(flow.x, flow.y)
+    await menu.getByRole('menuitem', { name: /Flow group|流程组/ }).click()
+    await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(1)
+    await expect(page.locator('.react-flow__node-image_generation')).toHaveCount(1)
+    const group = point(0.7, 0.75)
+    await page.mouse.dblclick(group.x, group.y)
+    await menu.getByRole('menuitem', { name: /Node group|节点组/ }).click()
+    await expect(page.locator('.react-flow__node-node_group')).toHaveCount(1)
+    await expect(page.locator('.react-flow__node-text')).toHaveCount(2)
+    // The selection bar covers the zoom controls, so the click is dispatched to the button directly.
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).dispatchEvent('click')
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: test.info().outputPath('add-menu-created.png') })
+
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(page.locator('.react-flow__node-node_group')).toHaveCount(0)
+    await expect(page.locator('.react-flow__node-text')).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(0)
+    await expect(page.locator('.react-flow__node-image_generation')).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(1)
+  })
+})

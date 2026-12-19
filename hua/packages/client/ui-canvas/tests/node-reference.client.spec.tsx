@@ -314,17 +314,68 @@ it('opens the image menu, restores focus on Escape and submits a canvas edit fro
   const button = screen.getByRole('button', { name: 'newNode' })
   await vi.waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
   fireEvent.click(button)
-  const item = screen.getByRole('menuitem', { name: 'image' })
+  const item = screen.getByRole('menuitem', { name: /^image/ })
   expect(document.activeElement).toBe(item)
   fireEvent.keyDown(item, { key: 'Escape' })
   expect(screen.queryByRole('menu')).toBeNull()
   expect(document.activeElement).toBe(button)
   fireEvent.click(button)
-  await act(async () => { fireEvent.click(screen.getByRole('menuitem')) })
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^image/ })) })
   expect(edit).toHaveBeenCalledWith(canvasId, expect.objectContaining({ op: 'add_image', title: 'image' }))
   await act(async () => { fireEvent.click(screen.getByText('Node preview')) })
   expect(edit).toHaveBeenCalledTimes(2)
   expect(run).not.toHaveBeenCalled()
+})
+
+it('opens the same six-item add menu from the toolbar, a pane right-click and a pane double-click', async () => {
+  stubFlowViewport()
+  const canvasId = newCanvasId()
+  const actions = createStaticActions(Y.encodeStateAsUpdate(new Y.Doc()))
+  const edit = vi.spyOn(actions, 'edit').mockResolvedValue({ ok: true, value: { seq: 2, nodeId: newNodeId() } })
+  const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
+  const button = screen.getByRole('button', { name: 'newNode' })
+  await vi.waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
+  const pane = view.container.querySelector('.react-flow__pane')!
+  const kinds = () => screen.getAllByRole('menuitem').map(item => item.getAttribute('data-node-kind'))
+  const all = ['image_generation', 'video_generation', 'local_upload', 'text', 'node_group', 'flow_group']
+
+  fireEvent.click(button)
+  expect(kinds()).toEqual(all)
+  const items = screen.getAllByRole('menuitem')
+  expect(document.activeElement).toBe(items[0])
+  fireEvent.keyDown(items[0]!, { key: 'ArrowUp' })
+  expect(document.activeElement).toBe(items[5])
+  fireEvent.keyDown(items[5]!, { key: 'ArrowDown' })
+  expect(document.activeElement).toBe(items[0])
+  fireEvent.keyDown(items[0]!, { key: 'End' })
+  expect(document.activeElement).toBe(items[5])
+  fireEvent.keyDown(window, { key: 'Escape' })
+
+  fireEvent.contextMenu(pane, { clientX: 200, clientY: 150 })
+  expect(kinds()).toEqual(all)
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^addVideo/ })) })
+  expect(edit).toHaveBeenLastCalledWith(canvasId, expect.objectContaining({
+    op: 'add_node', node: { nodeType: 'video_generation', title: 'addVideo' },
+  }))
+
+  fireEvent.doubleClick(pane, { clientX: 300, clientY: 200 })
+  expect(kinds()).toEqual(all)
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^addText/ })) })
+  expect(edit).toHaveBeenLastCalledWith(canvasId, expect.objectContaining({ op: 'add_node', node: { nodeType: 'text', title: 'addText' } }))
+  for (const [name, node] of [
+    [/^addLocalUpload/, { nodeType: 'local_upload', title: 'addLocalUpload' }],
+    [/^addNodeGroup/, { nodeType: 'node_group', member: { nodeType: 'text', title: 'addText' } }],
+    [/^addFlowGroup/, { nodeType: 'flow_group', member: { nodeType: 'image_generation', title: 'image' } }],
+  ] as const) {
+    fireEvent.doubleClick(pane, { clientX: 300, clientY: 200 })
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name })) })
+    expect(edit).toHaveBeenLastCalledWith(canvasId, expect.objectContaining({ op: 'add_node', node }))
+  }
+
+  const toolbarEdits = edit.mock.calls.length
+  fireEvent.doubleClick(button)
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(edit).toHaveBeenCalledTimes(toolbarEdits)
 })
 
 it('routes history shortcuts only from the focused canvas, preserving native text editing', async () => {
