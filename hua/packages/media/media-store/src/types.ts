@@ -1,7 +1,7 @@
 import type { ReadableStream } from 'node:stream/web'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { MediaObjectIdSchema } from '@hua/contracts'
-import type { MediaObjectId } from '@hua/ids'
+import type { MediaObjectId, ProjectId } from '@hua/ids'
 import type { SqliteSession } from '@hua/db'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
@@ -51,6 +51,11 @@ export type MediaObject = Readonly<z.output<typeof objectSchema>>
 export type MediaMetadata = Pick<MediaObject, 'mime' | 'width' | 'height' | 'durationMs' | 'fps' | 'hasAudio'>
 export type MediaPurpose = MediaObject['purpose']
 export interface MediaOwnerRef { readonly kind: string; readonly id: string; readonly role: string }
+/**
+ * Resolves one owner ID of a registered kind to its project. Undefined means the owner grants no project access,
+ * for example after its entity was deleted or when the owner is not project-scoped.
+ */
+export type MediaOwnerScope = (ownerId: string) => ProjectId | undefined
 /** Generation outputs reject plain text, Markdown and PDF before publication. */
 export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal; maxDurationMs?: number }
 /** Inclusive byte offsets. */
@@ -72,13 +77,21 @@ export interface MediaStore {
   restore(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): MediaObject
   urlFor(id: MediaObjectId, variant?: MediaVariant): string
   registerOwnerKind(kind: string, persistence: 'backup' | 'local'): () => void
+  /** The domain that owns `kind` maps its owner IDs to projects. A second active resolver for one kind conflicts. */
+  registerOwnerScope(kind: string, resolve: MediaOwnerScope): () => void
+  /**
+   * True when at least one active `media_refs` or `media_runtime_refs` owner resolves to `projectId`. Ignores object
+   * status; callers read availability through `get`. Throws `HUA_MEDIA_OWNER_SCOPE_MISSING` when an active owner kind
+   * has no registered resolver.
+   */
+  projectAccess(projectId: ProjectId, mediaId: MediaObjectId): boolean
 }
 export interface MediaStoreHost extends MediaStore { pathFor(id: MediaObjectId): string }
 
 export type MediaErrorCode = 'HUA_MEDIA_NOT_FOUND' | 'HUA_MEDIA_UNAVAILABLE' | 'HUA_MEDIA_FILE_MISSING'
   | 'HUA_MEDIA_UNSUPPORTED_TYPE' | 'HUA_MEDIA_TOO_LARGE' | 'HUA_MEDIA_IMPORT_FAILED'
   | 'HUA_MEDIA_DURATION_LIMIT' | 'HUA_MEDIA_REFERENCE_CONFLICT' | 'HUA_MEDIA_IN_USE' | 'HUA_MEDIA_REMOTE_URL_BLOCKED'
-  | 'HUA_MEDIA_REMOTE_FETCH_FAILED' | 'HUA_MEDIA_DERIVE_FAILED'
+  | 'HUA_MEDIA_REMOTE_FETCH_FAILED' | 'HUA_MEDIA_DERIVE_FAILED' | 'HUA_MEDIA_OWNER_SCOPE_MISSING'
 
 /** Foreign error messages may contain paths, signed URLs or HTTP headers. */
 export class MediaError extends HarnessError {

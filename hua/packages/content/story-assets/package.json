@@ -28,6 +28,7 @@
   "dependencies": {
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:^",
+    "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/ids": "workspace:~",

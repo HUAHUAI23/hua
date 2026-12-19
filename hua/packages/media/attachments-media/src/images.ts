@@ -32,6 +32,8 @@ function imageOwner(id: string) {
 /** 卸载只撤销所有者类型注册。明确的附件释放信号到来前保留引用。 */
 export function registerImages(ctx: Context): void {
   ctx.effect(() => ctx.mediaStore.registerOwnerKind(ownerKind, 'backup'), 'attachment image owner')
+  // 附件按内容寻址并跨 Session 共享，不属于任何项目。
+  ctx.effect(() => ctx.mediaStore.registerOwnerScope(ownerKind, () => undefined), 'attachment image project scope')
   const migrations: readonly ModuleMigration[] = [imageIndex, {
     version: 2,
     up(db) {

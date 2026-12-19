@@ -10,7 +10,7 @@ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted
 import * as SqlitePersistence from '@deepseek-ai/dsh-session-persistence-sqlite'
 import { Session } from '@deepseek-ai/dsh-session-store'
 import { MediaObjectIdSchema } from '@hua/contracts'
-import { uuidv7 } from '@hua/ids'
+import { newProjectId, uuidv7 } from '@hua/ids'
 import * as Database from '@hua/db'
 import * as Media from '@hua/media-store'
 import sharp from 'sharp'
@@ -228,6 +228,7 @@ it('shares one immutable media object across names, repeated batches and another
     media_id: shared.id, owner_kind: 'chat_attachment', owner_id: ref.attachmentId, role: 'image',
     rev: 1, deleted_at: null, op: 'upsert',
   }])
+  expect(ctx.mediaStore.projectAccess(newProjectId(), shared.id)).toBe(false)
   const stored = await ctx.attachments.readImage(ref)
   expect(stored.ref).toEqual(ref)
   expect(Buffer.from(stored.data)).toEqual(input.data)

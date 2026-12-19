@@ -21,6 +21,9 @@
       "path": "../../foundation/ids"
     },
     {
+      "path": "../../canvas/canvas"
+    },
+    {
       "path": "../../foundation/contracts"
     },
     {

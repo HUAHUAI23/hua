@@ -282,3 +282,14 @@ it('拒绝越界、空区间、小数和跨域采样，未通过校验时不启�
   await expect(service.sample(referenceId, range)).rejects.toMatchObject({ code: 'HUA_REF_SAMPLE_FAILED' })
   expect(run).not.toHaveBeenCalled()
 })
+
+it('MED 经绑定作用域判断原片的项目访问权，缺少画布服务时显式失败，解除绑定后失去访问', async () => {
+  const { ctx, attach, original, service } = await setup()
+  const first = attach()
+  expect(() => ctx.mediaStore.projectAccess(scope.id, original.id)).toThrow(expect.objectContaining({ code: 'HUA_MEDIA_OWNER_SCOPE_MISSING' }))
+  ctx.provide('canvas', { get: () => { throw new Error('project scope does not read canvases') } } as never)
+  await vi.waitFor(() => { expect(ctx.mediaStore.projectAccess(scope.id, original.id)).toBe(true) })
+  expect(ctx.mediaStore.projectAccess(newProjectId(), original.id)).toBe(false)
+  service.detach(first.referenceId)
+  expect(ctx.mediaStore.projectAccess(scope.id, original.id)).toBe(false)
+})

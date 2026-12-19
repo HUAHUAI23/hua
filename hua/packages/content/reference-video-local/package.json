@@ -19,6 +19,7 @@
     "@deepseek-ai/dsh-jobs": "workspace:^",
     "@deepseek-ai/dsh-llm": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:~",
+    "@hua/canvas": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
