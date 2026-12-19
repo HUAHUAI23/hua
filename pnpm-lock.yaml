@@ -2249,6 +2249,40 @@ importers:
         specifier: workspace:~
         version: link:../../generation/usage
 
+  hua/packages/agent/tool-compose:
+    dependencies:
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
+      '@hua/compose':
+        specifier: workspace:~
+        version: link:../../media/compose
+      '@hua/compose-planner':
+        specifier: workspace:~
+        version: link:../../content/compose-planner
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+
   hua/packages/agent/tool-documents:
     dependencies:
       '@deepseek-ai/dsh-brand':
