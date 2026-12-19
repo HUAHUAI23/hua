@@ -76,6 +76,7 @@ import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopAccountPlatformChannel } from './account-platform-channel.ts'
 import { createSafeStorageChannel } from './safe-storage-channel.ts'
+import { desktopStartupFailureScript } from './startup-failure-page.ts'
 
 app.setName(brand.productName)
 process.env.HUA_HOME = resolveHuaHome()
@@ -96,6 +97,7 @@ let windowsLanguage: string | undefined = readDesktopLocaleCache(app.getPath('us
  * failure while tearing down a ready backend still reads as `running`.
  */
 let backendReady = false
+let startupFailurePresented = false
 /** Error-level console output of the primary window, attached to crash reports. */
 const rendererConsole = new RendererConsoleTail()
 
@@ -195,6 +197,7 @@ function persistCrashReport(error: unknown, source: CrashReportSource): Promise<
 }
 
 function reportFatal(error: unknown, source: CrashReportSource): void {
+  if (startupFailurePresented) return
   console.error(error)
   if (shuttingDown) {
     // No dialog during shutdown, but the report still records what failed on the way out.
@@ -207,6 +210,30 @@ function reportFatal(error: unknown, source: CrashReportSource): void {
     await stopOperationReports()
     app.exit(1)
   })
+}
+
+function presentStartupFailure(error: unknown, source: CrashReportSource, window: BrowserWindow | null): void {
+  if (startupFailurePresented || shuttingDown) return
+  startupFailurePresented = true
+  const messages = currentDesktopLocale().messages
+  const failure = error instanceof DesktopHostFatalError && error.failureKind === 'hua-profile'
+    ? messages.startupHuaBundleUnavailable
+    : desktopErrorState(error).message
+  const script = desktopStartupFailureScript({ title: messages.startupFailed, summary: messages.fatalSummary,
+    detail: failure, nextStep: messages.startupReinstallAdvice })
+  if (window !== null && !window.isDestroyed()) {
+    window.show()
+    window.focus()
+    void window.webContents.executeJavaScript(script).catch((presentationError: unknown) => {
+      startupFailurePresented = false
+      console.error('desktop: startup failure page could not be rendered', presentationError)
+      reportFatal(error, source)
+    })
+  } else {
+    startupFailurePresented = false
+    reportFatal(error, source)
+  }
+  void persistCrashReport(error, source)
 }
 
 protocol.registerSchemesAsPrivileged([{
@@ -529,6 +556,25 @@ async function main(): Promise<void> {
   })
   const appPreload = fileURLToPath(new URL('./preload-app.cjs', import.meta.url))
   const applicationUrl = `${SCHEME}://app/`
+  let hasShownApplicationWindow = false
+  let resolveApplicationWindowShown: () => void = () => {}
+  const applicationWindowShown = new Promise<void>((resolve) => { resolveApplicationWindowShown = resolve })
+  const noteApplicationWindowShown = (): void => {
+    if (hasShownApplicationWindow) return
+    hasShownApplicationWindow = true
+    resolveApplicationWindowShown()
+  }
+  // Choosing the startup window reads stored credentials, so a keychain request can precede every product window.
+  // Show the starting main window before the synchronous keychain call; a later welcome decision hides it again.
+  const showWindowForSecureStorage = (): Promise<void> => {
+    const window = mainWindow
+    if (!hasShownApplicationWindow && !quitting && !recovery.active && window !== undefined && !window.isDestroyed()) {
+      if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
+      window.show()
+      noteApplicationWindowShown()
+    }
+    return applicationWindowShown
+  }
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
@@ -588,7 +634,8 @@ async function main(): Promise<void> {
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [textures.channel, accountChannel, createSafeStorageChannel(safeStorage, process.platform)],
+      channels: [textures.channel, accountChannel,
+        createSafeStorageChannel(safeStorage, process.platform, showWindowForSecureStorage)],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
@@ -678,7 +725,11 @@ async function main(): Promise<void> {
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
     }
   }, (state) => {
-    if (state.phase === 'error') reportFatal(state.failure, 'host')
+    if (state.phase === 'error') {
+      if (!backendReady && state.failure instanceof DesktopHostFatalError && state.failure.failureKind === 'hua-profile') {
+        presentStartupFailure(state.failure, 'host', mainWindow ?? null)
+      } else reportFatal(state.failure, 'host')
+    }
     else if (!shuttingDown) backendReady = state.phase === 'ready'
   })
 
@@ -1518,6 +1569,7 @@ async function main(): Promise<void> {
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
     if (activate) window.show()
     else window.showInactive()
+    noteApplicationWindowShown()
     const wasInWorkspace = enteredWorkspace
     enteredWorkspace = true
     if (!wasInWorkspace) refreshApplicationMenu()
@@ -1578,6 +1630,7 @@ async function main(): Promise<void> {
         },
         skip: enterWorkspace,
       }, { byokOnly: brand.byokOnly, keyAvailable })
+      noteApplicationWindowShown()
       const window = welcomeWindow
       if (accountEnabled) window.once('closed', () => {
         void welcomeBackend?.account.state().then((state) => {

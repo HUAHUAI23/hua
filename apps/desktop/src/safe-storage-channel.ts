@@ -14,43 +14,68 @@ function failure(code: Failure['code']): Failure {
 }
 
 function available(storage: Storage, platform: NodeJS.Platform): boolean {
+  diagnostic('safeStorage availability check started')
   try {
-    if (!storage.isEncryptionAvailable()) return false
+    if (!storage.isEncryptionAvailable()) {
+      diagnostic('safeStorage availability check unavailable')
+      return false
+    }
     // Linux can report encryption available with a shared, hardcoded password.
-    return platform !== 'linux' || ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'].includes(storage.getSelectedStorageBackend())
+    const isAvailable = platform !== 'linux' || ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'].includes(storage.getSelectedStorageBackend())
+    diagnostic(`safeStorage availability check completed (${String(isAvailable)})`)
+    return isAvailable
   } catch (_keyringUnavailable) {
+    diagnostic('safeStorage availability check failed')
     return false
   }
 }
 
 function handle(storage: Storage, platform: NodeJS.Platform, request: SafeStorageRequest): SafeStorageResult {
   if (!available(storage, platform)) return failure('SAFE_STORAGE_UNAVAILABLE')
+  diagnostic(`safeStorage ${request.op} started`)
   switch (request.op) {
-    case 'probe': return { op: 'probe' }
+    case 'probe':
+      diagnostic('safeStorage probe completed')
+      return { op: 'probe' }
     case 'encrypt':
       try {
         const bytes = storage.encryptString(request.plaintext)
         if (bytes.length === 0) return failure('SAFE_STORAGE_ENCRYPT_FAILED')
+        diagnostic('safeStorage encrypt completed')
         return { op: 'encrypt', ciphertext: bytes.toString('base64') }
       } catch (_encryptionFailed) {
+        diagnostic('safeStorage encrypt failed')
         return failure('SAFE_STORAGE_ENCRYPT_FAILED')
       }
     case 'decrypt':
       try {
-        return { op: 'decrypt', plaintext: storage.decryptString(Buffer.from(request.ciphertext, 'base64')) }
+        const plaintext = storage.decryptString(Buffer.from(request.ciphertext, 'base64'))
+        diagnostic('safeStorage decrypt completed')
+        return { op: 'decrypt', plaintext }
       } catch (_decryptionFailed) {
+        diagnostic('safeStorage decrypt failed')
         return failure('SAFE_STORAGE_DECRYPT_FAILED')
       }
     default: return assertNever(request)
   }
 }
 
+function diagnostic(message: string): void {
+  if (process.env.DSH_DESKTOP_HOST_STDERR === '1') console.error(`desktop secure storage: ${message}`)
+}
+
 /**
  * @param storage - Main's Electron safeStorage.
  * @param platform - OS selecting the keyring availability check.
+ * @param waitForVisibleWindow - Resolves once a product window is visible, showing one when none has been shown yet, before
+ * synchronous Electron storage APIs run.
  * @returns A receiver per child. Only an uncorrelatable request or broken transport fails the Host.
  */
-export function createSafeStorageChannel(storage: Storage, platform: NodeJS.Platform): DesktopHostChannel {
+export function createSafeStorageChannel(
+  storage: Storage,
+  platform: NodeJS.Platform,
+  waitForVisibleWindow: () => Promise<void> = () => Promise.resolve(),
+): DesktopHostChannel {
   return {
     attach(child, host) {
       return (message) => {
@@ -63,20 +88,27 @@ export function createSafeStorageChannel(storage: Storage, platform: NodeJS.Plat
           return true
         }
         const request = safeStorageRequest.safeParse('request' in message ? message.request : undefined)
-        let result: SafeStorageResult
-        if (host.stopping()) result = failure('SAFE_STORAGE_UNAVAILABLE')
-        else if (!request.success) result = failure('SAFE_STORAGE_INVALID_REQUEST')
-        else result = handle(storage, platform, request.data)
+        void (async () => {
+          let result: SafeStorageResult
+          if (host.stopping()) result = failure('SAFE_STORAGE_UNAVAILABLE')
+          else if (!request.success) result = failure('SAFE_STORAGE_INVALID_REQUEST')
+          else {
+            await waitForVisibleWindow()
+            result = host.stopping() ? failure('SAFE_STORAGE_UNAVAILABLE') : handle(storage, platform, request.data)
+          }
 
-        // A transport error can retain the decrypted reply.
-        const failed = (): void => { host.fail(new Error('Desktop safeStorage reply could not be sent')) }
-        try {
-          child.send({ type: SAFE_STORAGE_MESSAGE, requestId: id.data, result }, (error) => {
-            if (error !== null) failed()
-          })
-        } catch (_sendFailed) {
-          failed()
-        }
+          // A transport error can retain the decrypted reply.
+          const failed = (): void => { host.fail(new Error('Desktop safeStorage reply could not be sent')) }
+          try {
+            child.send({ type: SAFE_STORAGE_MESSAGE, requestId: id.data, result }, (error) => {
+              if (error !== null) failed()
+            })
+          } catch (_sendFailed) {
+            failed()
+          }
+        })().catch(() => {
+          host.fail(new Error('Desktop safeStorage request could not be completed'))
+        })
         return true
       }
     },

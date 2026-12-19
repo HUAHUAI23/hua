@@ -34,6 +34,8 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
+      - name: Check Hua runtime package files
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec tsx hua/scripts/check-runtime-package-files.ts
       - name: Review gate regression tests
         run: source hua/scripts/engineer-env.sh CI >/dev/null && PYTHONPATH=hua/scripts/dispatch python3 -B -m unittest test_review_gate
       - name: Build and check TypeScript

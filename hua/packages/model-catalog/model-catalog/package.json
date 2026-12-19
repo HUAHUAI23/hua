@@ -3,7 +3,26 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": { ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" }, "./package.json": "./package.json" },
-  "peerDependencies": { "@deepseek-ai/cordis": "workspace:~" },
-  "dependencies": { "@hua/contracts": "workspace:~", "@hua/generation": "workspace:~", "@hua/ids": "workspace:~", "zod": "4.6.6" }
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "lib/**/*.d.ts.map",
+    "src"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@hua/contracts": "workspace:~",
+    "@hua/generation": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "zod": "4.6.6"
+  }
 }

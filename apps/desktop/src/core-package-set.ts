@@ -29,7 +29,7 @@ export interface DesktopCorePackageRecord {
   readonly integrity: string
 }
 
-/** Complete union of the first-party package closures rooted at dsh and its private Desktop Host. */
+/** Complete first-party package closure for dsh, its private Host, and the Hua profile bundle. */
 export interface DesktopCorePackageSet {
   readonly schemaVersion: 1
   readonly packages: readonly DesktopCorePackageRecord[]
@@ -41,6 +41,7 @@ const FILE_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tgz$/u
 const INTEGRITY_PATTERN = /^sha512-[A-Za-z0-9+/]+={0,2}$/u
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 const RELEASE_PACKAGES = [DSH_PACKAGE, DESKTOP_HOST_PACKAGE] as const
+const REQUIRED_RUNTIME_PACKAGES = [...RELEASE_PACKAGES, '@hua/hua-base'] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -84,10 +85,11 @@ export function parseDesktopCorePackageSet(
   if (JSON.stringify(sorted) !== JSON.stringify(packages)) {
     throw new Error('desktop package set: packages must be sorted by name')
   }
-  for (const name of RELEASE_PACKAGES) {
+  for (const name of REQUIRED_RUNTIME_PACKAGES) {
     const entry = packages.find(candidate => candidate.name === name)
     if (entry === undefined) throw new Error(`desktop package set: missing ${name}`)
-    if (expectedReleaseVersion !== undefined && entry.version !== expectedReleaseVersion) {
+    if (RELEASE_PACKAGES.includes(name as typeof RELEASE_PACKAGES[number])
+      && expectedReleaseVersion !== undefined && entry.version !== expectedReleaseVersion) {
       throw new Error(`desktop package set: ${name}@${entry.version} does not match Desktop ${expectedReleaseVersion}`)
     }
   }

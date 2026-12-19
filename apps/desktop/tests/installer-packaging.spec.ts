@@ -117,4 +117,17 @@ describe('installer preparation preserves application dependencies', () => {
     const packaged = new Set(config.files.filter((entry): entry is string => typeof entry === 'string'))
     for (const name of referenced) expect(packaged.has(`lib/${name}`)).toBe(true)
   })
+
+  it('takes the Hua bundle from the packaged dsh runtime', async () => {
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const config = createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1' }, 'win32', 'x64')
+    expect(config.files).not.toContainEqual(expect.objectContaining({ to: 'node_modules/@hua/hua-base' }))
+    const manifest = JSON.parse(readFileSync(new URL('../../../hua/bundle/hua-base/package.json', import.meta.url), 'utf8')) as {
+      name?: string
+      dsh?: { bundle?: { patch?: string } }
+    }
+    expect(manifest.name).toBe('@hua/hua-base')
+    expect(manifest.dsh?.bundle?.patch).toBe('./cordis.patch.yml')
+    expect(readFileSync(new URL('../../../hua/bundle/hua-base/cordis.patch.yml', import.meta.url)).byteLength).toBeGreaterThan(0)
+  })
 })

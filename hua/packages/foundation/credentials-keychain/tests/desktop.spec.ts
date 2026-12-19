@@ -219,6 +219,16 @@ it('keeps BYOK and rotated desktop tokens out of files, SQLite, Session events, 
   await checkFiles(home, secrets)
 })
 
+it('saves the first API key through Desktop safeStorage and reads it back', async () => {
+  const { ctx, remote } = await desktop()
+  const ref = 'HUA_FIRST_SAVE_KEY'
+  const value = `sk-${randomUUID()}`
+
+  await remote.set(ref, value)
+
+  expect(await ctx.credentials.resolve(credentialRef(ref))).toEqual({ value, source: 'keychain' })
+})
+
 it('lists and calls hua-mock with an empty desktop keychain', async () => {
   const { ctx } = await desktop()
   const apiKey = randomUUID()
@@ -252,8 +262,10 @@ it('rejects writes without a keyring and never substitutes an environment key or
   const write = remote.set(ref, key)
   await expect(write).rejects.toMatchObject({ code: 'credential/rejected' })
   await expect(platform.writeRefreshToken(token)).rejects.toThrow('secure storage is unavailable')
+  vi.mocked(safeStorage.isEncryptionAvailable).mockClear()
   await ctx.plugin(account, { apiBaseUrl: 'https://account.test' })
-  await vi.waitFor(() => { expect(ctx.huaAccount.state()).toMatchObject({ phase: 'error', error: 'keychain' }) })
+  await vi.waitFor(() => { expect(ctx.huaAccount.state()).toMatchObject({ phase: 'signed-out', error: null }) })
+  expect(safeStorage.isEncryptionAvailable).not.toHaveBeenCalled()
   const preview = await remote.describe([ref])
   expect(preview[ref]?.configured).toBe(false)
   expect(await ctx.credentials.resolve(credentialRef(ref))).toBeUndefined()

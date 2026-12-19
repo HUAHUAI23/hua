@@ -62,6 +62,14 @@ it('stores refresh tokens only as safeStorage ciphertext and rejects invalid rec
   await expect(harness.request('write', { token: 'short' })).rejects.toThrow('invalid')
 })
 
+it('does not query the system keychain when no account token exists', async () => {
+  const harness = await setup()
+  electron.safeStorage.isEncryptionAvailable.mockClear()
+
+  expect(await harness.request('read')).toBe(null)
+  expect(electron.safeStorage.isEncryptionAvailable).not.toHaveBeenCalled()
+})
+
 it('delivers a callback once and rejects untrusted or repeated callbacks', async () => {
   const harness = await setup()
   const pending = harness.request('wait', { attemptId: 'a'.repeat(32), expiresAt: Date.now() + 10_000 })
