@@ -6,7 +6,7 @@ import { catServer, draw, orange, place, redraw } from './cat-script.ts'
 import { withApp } from './fixtures.ts'
 
 test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
-  test('第 1–2 步：配置 mock BYOK 后新建画布，主区画布与右侧对话并排展示', async () => {
+  test('第 1–2 步：配置 mock BYOK 后新建画布，左侧对话与右侧画布并排展示', async () => {
     await withApp(async ({ openCanvas, home, page }) => {
       const profilePatch = await readFile(join(home, 'providers.yml'), 'utf8')
       expect(profilePatch).toContain('hua-mock')
@@ -31,7 +31,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       if (surfaceBox && conversationBox) {
         expect(surfaceBox.width).toBeGreaterThan(0)
         expect(conversationBox.width).toBeGreaterThan(0)
-        expect(surfaceBox.x + surfaceBox.width).toBeLessThanOrEqual(conversationBox.x + 24)
+        expect(conversationBox.x + conversationBox.width).toBeLessThanOrEqual(surfaceBox.x + 24)
       }
 
       await page.screenshot({ path: test.info().outputPath('draw-a-cat-step1-2-layout.png') })

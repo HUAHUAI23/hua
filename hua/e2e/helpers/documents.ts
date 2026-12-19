@@ -22,7 +22,7 @@ export interface EditDocumentOptions {
  * @returns Locator for the document list container.
  */
 export async function openDocumentsPanel(page: Page): Promise<Locator> {
-  await page.getByText(DOCUMENTS_SIDEBAR_PATTERN).first().click()
+  await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: DOCUMENTS_SIDEBAR_PATTERN }).click()
   const list = page.getByTestId('documents-list')
   await expect(list).toBeVisible()
   return list
