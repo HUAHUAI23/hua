@@ -173,6 +173,7 @@ function createHighlightStore(): HighlightStore {
   }
 }
 const noopSubscribe = () => () => {}
+const REVEAL_DURATION_MS = 300
 
 /** Node kinds offered by the canvas add menu, in menu order. */
 export const CANVAS_ADD_MENU_KINDS = ['image_generation', 'video_generation', 'local_upload', 'text', 'node_group', 'flow_group'] as const
@@ -326,6 +327,7 @@ export function Surface({
   const [graph, setGraph] = useState<Graph>()
   const [loadedModels, setLoadedModels] = useState<readonly GenerationModelOption[]>([])
   const [highlightStore] = useState(createHighlightStore)
+  const [reveal, setReveal] = useState<{ readonly ids: readonly string[] }>()
   const [runtimeStore] = useState(createNodeRuntimeStore)
   const [pendingEdits] = useState(createPendingNodeEditStore)
   const [offline, setOffline] = useState(false)
@@ -415,6 +417,7 @@ export function Surface({
         if (highlighted.length) {
           clearHighlightTimer()
           highlightStore.replace(highlighted)
+          setReveal({ ids: highlighted })
           highlightTimer.current = setTimeout(() => {
             highlightStore.clear()
             highlightTimer.current = null
@@ -584,6 +587,34 @@ export function Surface({
       ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === focus.nodeId })),
     })
   }, [focus, graph, ready])
+
+  // Bring Agent-written nodes into view once React Flow has measured them, keeping the zoom unless they cannot fit.
+  useEffect(() => {
+    if (!reveal || !ready || !graph) return
+    const ids = reveal.ids.filter(id => graph.nodes.some(node => node.id === id && !node.hidden))
+    if (!ids.length) return
+    const frame = requestAnimationFrame(() => {
+      const instance = flow.current
+      const element = area.current
+      if (!instance || !element) return
+      setReveal(current => (current === reveal ? undefined : current))
+      const bounds = instance.getNodesBounds(ids)
+      const view = instance.getViewport()
+      const visible = {
+        x: -view.x / view.zoom, y: -view.y / view.zoom,
+        width: element.clientWidth / view.zoom, height: element.clientHeight / view.zoom,
+      }
+      const inside = bounds.x >= visible.x && bounds.y >= visible.y
+        && bounds.x + bounds.width <= visible.x + visible.width && bounds.y + bounds.height <= visible.y + visible.height
+      if (inside) return
+      if (bounds.width * 1.2 > visible.width || bounds.height * 1.2 > visible.height) {
+        void instance.fitBounds(bounds, { padding: 0.15, duration: REVEAL_DURATION_MS })
+        return
+      }
+      void instance.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom: view.zoom, duration: REVEAL_DURATION_MS })
+    })
+    return () => { cancelAnimationFrame(frame) }
+  }, [graph, ready, reveal])
 
   useEffect(() => {
     if (!addition || !mirror || mirror.seq < addition.seq) return

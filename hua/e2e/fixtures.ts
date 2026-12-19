@@ -100,18 +100,38 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
   }
 }
 
-function workspace(page: Page, home: string, requests: unknown[], restart: () => Promise<Page>) {
+/**
+ * Wait until the canvas editor has collapsed the app navigation to its rail and the editor stopped moving,
+ * so coordinates measured afterwards stay valid.
+ * @param page - Main window.
+ */
+async function waitForEditorLayout(page: Page) {
+  await expect(page.locator('[data-sidebar-collapsed]')).toHaveCount(1)
+  const editor = page.locator('main[data-mode]')
+  let previous = ''
+  await expect.poll(async () => {
+    const box = await editor.boundingBox()
+    const current = box ? `${String(box.x)},${String(box.width)}` : ''
+    const settled = current !== '' && current === previous
+    previous = current
+    return settled
+  }, { intervals: [150] }).toBe(true)
+}
+
+function workspace(page: Page, home: string, requests: unknown[], restart: () => Promise<Page>, resize: (width: number, height: number) => Promise<void>) {
   const handle = {
     page, home, requests,
     async openCanvas() {
-      await handle.page.getByText(/^(Canvas|画布)$/).first().click()
+      await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
       await handle.page.getByRole('button', { name: /^(New canvas|新建画布)$/ }).click()
       await expect(handle.page.getByRole('heading', { name: /Untitled canvas|未命名画布/ })).toBeVisible()
+      await waitForEditorLayout(handle.page)
     },
     async reopenCanvas(title: RegExp = /Untitled canvas 1|未命名画布 1/) {
-      await handle.page.getByText(/^(Canvas|画布)$/).first().click()
+      await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
       await handle.page.getByRole('button', { name: title }).click()
       await expect(handle.page.getByRole('heading', { name: title })).toBeVisible()
+      await waitForEditorLayout(handle.page)
     },
     async chat(text: string) {
       const input = handle.page.getByPlaceholder(/Describe what you want to create|描述你想创作的内容/)
@@ -156,6 +176,10 @@ function workspace(page: Page, home: string, requests: unknown[], restart: () =>
     async restart() {
       handle.page = await restart()
       return handle.page
+    },
+    /** Resize the main window's content area, for screenshots at a fixed width. */
+    resizeWindow(width: number, height: number) {
+      return resize(width, height)
     },
   }
   return handle
@@ -228,6 +252,11 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           await current.app.close()
           current = await launch()
           return current.page
+        }, async (width, height) => {
+          await current.app.evaluate(({ BrowserWindow }, size) => {
+            BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height)
+          }, { width, height })
+          await expect.poll(() => current.page.evaluate(() => window.innerWidth)).toBe(width)
         }))
       } finally {
         await current.app.close()

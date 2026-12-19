@@ -42,6 +42,11 @@ export interface ILayout {
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
   toggleSidebar(): void
   /**
+   * Collapse the sidebar to its rail while the caller holds the request.
+   * @returns release function that reopens the sidebar at its previous width, unless the user changed the sidebar meanwhile.
+   */
+  collapseSidebar(): () => void
+  /**
    * Report the right panel's presentation without changing its expanded state.
    * @param track - whether the normal panel width reserves a grid track,
    *   including beneath a fullscreen overlay.
@@ -92,6 +97,17 @@ export class LayoutController implements ILayout {
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
   toggleSidebar(): void {
     this.panels.toggleSidebar()
+  }
+
+  /** @returns idempotent release function that restores the width the collapse replaced. */
+  collapseSidebar(): () => void {
+    this.panels.collapseSidebar()
+    let held = true
+    return () => {
+      if (!held) return
+      held = false
+      this.panels.restoreSidebar()
+    }
   }
 
   /** Report the right panel's track and fullscreen presentation. */

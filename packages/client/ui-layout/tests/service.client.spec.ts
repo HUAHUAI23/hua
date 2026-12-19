@@ -9,6 +9,8 @@ function fakePanels(): PanelActions {
     retainMainPanels: vi.fn(),
     setSidebar: vi.fn(),
     toggleSidebar: vi.fn(),
+    collapseSidebar: vi.fn(),
+    restoreSidebar: vi.fn(),
     setViewportWidth: vi.fn(),
     setRightbar: vi.fn(),
     openRightbar: vi.fn(),
@@ -32,6 +34,16 @@ describe('LayoutController', () => {
     expect(panels.closeRightbar).toHaveBeenCalledTimes(1)
     // The drag width stays the frame's own business, never the caller's.
     expect(panels.setRightbar).not.toHaveBeenCalled()
+  })
+
+  it('releases a sidebar collapse once', () => {
+    const panels = fakePanels()
+    const service = new LayoutController(panels, () => true, createSnapshotStore({ activePanelId: null }))
+    const release = service.collapseSidebar()
+    expect(panels.collapseSidebar).toHaveBeenCalledTimes(1)
+    release()
+    release()
+    expect(panels.restoreSidebar).toHaveBeenCalledTimes(1)
   })
 
   it('can toggle the sidebar immediately after construction', () => {

@@ -65,6 +65,8 @@ export interface CanvasPanelInjected {
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
   readonly retain: (sessionId: SessionId) => SessionReference
   readonly openConversation: () => void
+  /** Collapse the app navigation sidebar to its rail while the editor is open; returns the release function. */
+  readonly collapseNavigation?: () => () => void
 }
 
 function toFallbackNodeReference(item: CanvasNodeReferenceItem): ReferenceInsert {
@@ -88,6 +90,25 @@ function escapeCssAttr(value: string): string {
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
     ? CSS.escape(value)
     : value.replace(/["\\]/g, '\\$&')
+}
+
+/** Narrowest docked conversation column. */
+const CONVERSATION_MIN_WIDTH = 280
+/** Widest docked conversation column as a share of the editor. */
+const CONVERSATION_MAX_RATIO = 0.45
+/** Narrowest canvas column beside the docked conversation. */
+const CANVAS_MIN_WIDTH = 360
+const RESIZE_HANDLE_WIDTH = 6
+
+/**
+ * Clamp a docked conversation width to the editor's bounds.
+ * @param width - requested width in px.
+ * @param total - editor width in px; 0 before the first layout skips the upper bound.
+ * @returns width between 280 px and the smaller of 45 % of the editor and the space left for a 360 px canvas.
+ */
+export function clampConversationWidth(width: number, total: number): number {
+  const max = total > 0 ? Math.min(total * CONVERSATION_MAX_RATIO, total - RESIZE_HANDLE_WIDTH - CANVAS_MIN_WIDTH) : Infinity
+  return Math.round(Math.max(CONVERSATION_MIN_WIDTH, Math.min(max, width)))
 }
 
 const MAX_HISTORY_LOAD_PAGES = 50
@@ -345,19 +366,29 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [mode, setMode] = useState<CanvasView['mode']>(initial?.mode ?? 'docked')
-  const [conversationWidth, setConversationWidth] = useState(initial?.width ?? 360)
+  // Undefined until resized or restored: the column then follows the one-third default in CSS.
+  const [conversationWidth, setConversationWidth] = useState<number | undefined>(initial?.width)
   const [saveFailed, setSaveFailed] = useState(false)
   const revision = useRef(0)
   const collapsed = mode === 'collapsed' || mode === 'canvas'
   const full = mode === 'conversation'
-  const save = useCallback((next: CanvasView['mode'], width = conversationWidth) => {
+  const workspaceRef = useRef<HTMLElement>(null)
+  const conversationRef = useRef<HTMLElement>(null)
+  const currentWidth = useCallback((): number => {
+    if (conversationWidth !== undefined) return conversationWidth
+    const measured = conversationRef.current?.getBoundingClientRect().width ?? 0
+    const total = workspaceRef.current?.getBoundingClientRect().width ?? 0
+    return clampConversationWidth(measured > 0 ? measured : total / 3, total)
+  }, [conversationWidth])
+  const save = useCallback((next: CanvasView['mode'], width = currentWidth()) => {
     setMode(next)
     setSaveFailed(false)
     const current = ++revision.current
     void actions.saveView({ canvasId: canvas.id, width, mode: next }).catch(() => {
       if (current === revision.current) setSaveFailed(true)
     })
-  }, [actions, canvas.id, conversationWidth])
+  }, [actions, canvas.id, currentWidth])
+  useEffect(() => actions.collapseNavigation?.(), [actions])
   useEffect(() => {
     if (focus) setMode(current => current === 'conversation' ? 'docked' : current)
   }, [focus])
@@ -377,9 +408,17 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   activeSessionRef.current = activeSession
   const sendingRef = useRef(sending)
   sendingRef.current = sending
-  const conversationRef = useRef<HTMLElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const draftTextareaRef = useRef<HTMLTextAreaElement>(null)
+  // Expanding the conversation moves the first-message composer into it, so focus waits for that commit.
+  const [draftFocus, setDraftFocus] = useState(0)
+  useEffect(() => {
+    const textarea = draftTextareaRef.current
+    if (draftFocus === 0 || !textarea || textarea.disabled) return
+    textarea.focus()
+    const end = textarea.value.length
+    textarea.setSelectionRange(end, end)
+  }, [draftFocus])
   const retrySession = useCallback(() => {
     if (form.current) {
       form.current.requestSubmit()
@@ -390,7 +429,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   }, [])
   const empty = useCallback(() => <div className={css.conversationEmpty}>{t('conversation')}</div>, [t])
   const resize = (width: number) => {
-    const next = Math.round(Math.max(280, Math.min(640, width)))
+    const next = clampConversationWidth(width, workspaceRef.current?.getBoundingClientRect().width ?? 0)
     setConversationWidth(next)
     if (!drag.current) save(mode, next)
   }
@@ -508,15 +547,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       if (activeSessionRef.current === null && !boundOnOpen) {
         const text = inserts.map(item => item.clipboardText).join(' ')
         setDraft(previous => (previous.trim().length > 0 ? `${previous.trimEnd()} ${text} ` : `${text} `))
-        const focusDraft = () => {
-          const textarea = draftTextareaRef.current
-          if (!textarea || textarea.disabled || !textarea.isConnected) return
-          textarea.focus()
-          const end = textarea.value.length
-          textarea.setSelectionRange(end, end)
-        }
-        focusDraft()
-        queueMicrotask(focusDraft)
+        setDraftFocus(value => value + 1)
         return { ok: true, count: inserts.length, expanded }
       }
 
@@ -591,7 +622,36 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
     }
   }
 
-  return <main className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => { if (event.key === 'Escape' && (full || mode === 'canvas')) save('docked') }} style={{ '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties}>
+  const draftForm = activeSession === null && !boundOnOpen ? <form ref={form} className={css.draft} onSubmit={event => { void submit(event) }}>
+    <textarea ref={draftTextareaRef} disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
+    <button disabled={sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
+  </form> : null
+  const widthStyle = conversationWidth === undefined ? undefined : { '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties
+
+  return <main ref={workspaceRef} className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => { if (event.key === 'Escape' && (full || mode === 'canvas')) save('docked') }} style={widthStyle}>
+    {!collapsed ? <>
+      <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
+        <header className={css.tools}>
+          {!full && <button onClick={() => { save(mode === 'floating' ? 'docked' : 'floating') }}>{t(mode === 'floating' ? 'dock' : 'float')}</button>}
+          <button aria-pressed={full} onClick={() => { save(full ? 'docked' : 'conversation') }}>{t(full ? 'restore' : 'fullscreen')}</button>
+        </header>
+        <div className={css.conversationBody}>
+          <SessionProvider session={activeSession ?? undefined} empty={empty}>
+            {renderSlot('hua.canvas.conversation', {})}
+          </SessionProvider>
+        </div>
+        {draftForm}
+      </aside>
+      <button className={css.resize} aria-label={t('resize')} onPointerDown={event => {
+        event.currentTarget.setPointerCapture(event.pointerId)
+        drag.current = { x: event.clientX, width: currentWidth() }
+      }} onLostPointerCapture={() => { drag.current = null; save(mode) }} onPointerMove={event => {
+        if (drag.current) resize(drag.current.width + event.clientX - drag.current.x)
+      }} onKeyDown={event => {
+        if (event.key === 'ArrowRight') resize(currentWidth() + 20)
+        if (event.key === 'ArrowLeft') resize(currentWidth() - 20)
+      }} />
+    </> : null}
     <section className={css.canvasArea} inert={full}>
       <header className={css.canvasHeader}>
         <button disabled={sending} onClick={home}>{t('home')}</button>
@@ -603,31 +663,8 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, ...(focus && { focus }) })}</div>
       {restoring && <p role="status">{t('loading')}</p>}
       {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
-      {activeSession === null && !boundOnOpen ? <form ref={form} className={css.draft} onSubmit={event => { void submit(event) }}>
-        <textarea ref={draftTextareaRef} disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
-        <button disabled={sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
-      </form> : null}
+      {collapsed ? draftForm : null}
     </section>
-    {!collapsed ? <>
-      <button className={css.resize} aria-label={t('resize')} onPointerDown={event => {
-        event.currentTarget.setPointerCapture(event.pointerId)
-        drag.current = { x: event.clientX, width: conversationWidth }
-      }} onLostPointerCapture={() => { drag.current = null; save(mode) }} onPointerMove={event => {
-        if (drag.current) resize(drag.current.width + drag.current.x - event.clientX)
-      }} onKeyDown={event => {
-        if (event.key === 'ArrowLeft') resize(conversationWidth + 20)
-        if (event.key === 'ArrowRight') resize(conversationWidth - 20)
-      }} />
-      <aside className={css.conversation} ref={conversationRef}>
-        <header className={css.tools}>
-          {!full && <button onClick={() => { save(mode === 'floating' ? 'docked' : 'floating') }}>{t(mode === 'floating' ? 'dock' : 'float')}</button>}
-          <button aria-pressed={full} onClick={() => { save(full ? 'docked' : 'conversation') }}>{t(full ? 'restore' : 'fullscreen')}</button>
-        </header>
-        <SessionProvider session={activeSession ?? undefined} empty={empty}>
-          {renderSlot('hua.canvas.conversation', {})}
-        </SessionProvider>
-      </aside>
-    </> : null}
     {saveFailed && <Failure t={t} message="saveError" retry={retrySave} />}
   </main>
 }

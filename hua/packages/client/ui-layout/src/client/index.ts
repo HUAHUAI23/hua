@@ -1,3 +1,4 @@
+import { IconHubOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import layoutRemote from '@hua/ui-layout-host/remote'
 import canvasRemote from '@hua/canvas-yjs/remote'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -178,6 +179,7 @@ function registerCanvas(ctx: Context): void {
       facets: { conversation: true },
     }),
     openConversation: () => { ctx.layout.selectPanel(null) },
+    collapseNavigation: () => ctx.layout.collapseSidebar(),
   }
   ctx.slots.inject('main', () => {
     const release = ctx.slots.register({
@@ -201,5 +203,5 @@ function registerCanvas(ctx: Context): void {
     order: 5,
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
-  }, () => null))
+  }, IconHubOutlineRegular))
 }
