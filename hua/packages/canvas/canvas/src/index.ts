@@ -22,6 +22,7 @@ export type { InsertPlanResult } from '@hua/contracts'
 
 export * from './error.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
+export { canvasProject } from './project.ts'
 
 /** Origin assigned by the authenticated Host caller. */
 export type CanvasOrigin =

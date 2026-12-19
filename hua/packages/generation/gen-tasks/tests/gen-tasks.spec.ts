@@ -7,12 +7,13 @@ import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
-import { newConnectionId, newGenTaskId } from '@hua/ids'
+import { newConnectionId, newGenTaskId, newProjectId } from '@hua/ids'
+import { CanvasError } from '@hua/canvas'
 import { ConnectionIdSchema, ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
 import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
-import { GenTasksService, type GenTaskDependencies } from '../src/index.ts'
+import { GenTasksService, taskProjectScope, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
 import { GenerationError, HuaGenerationService, RetryableSubmissionRejection } from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
@@ -1281,5 +1282,18 @@ describe('@hua/gen-tasks', () => {
     })
     expect(poll).toHaveBeenCalledOnce()
     service.dispose()
+  })
+
+  it('resolves task media owners to the project of the origin canvas', async () => {
+    const { env, service } = await fixture()
+    const task = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'project-scope' })
+    service.dispose()
+    const projectId = newProjectId()
+    const get = vi.fn((id: typeof origin.canvasId) => ({ id, title: 'c', projectId, createdAt: 1, updatedAt: 1 }))
+    const scope = taskProjectScope(env.database, { get })
+    expect(scope(task.id)).toBe(projectId)
+    expect(get).toHaveBeenCalledWith(origin.canvasId)
+    expect(scope(newGenTaskId())).toBeUndefined()
+    expect(taskProjectScope(env.database, { get() { throw new CanvasError('gone', 'HUA_CANVAS_NOT_FOUND') } })(task.id)).toBeUndefined()
   })
 })
