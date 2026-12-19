@@ -66,6 +66,9 @@ class Policy(unittest.TestCase):
     def test_streams(self):
         self.assertFalse(agy_available("Gemini Models 0%\nGemini Models 95%"))
         self.assertTrue(agy_available("Gemini Models 93%"))
+        quota = "Gemini Models 0%\nClaude and GPT models 99%\nClaude and GPT models 100%"
+        self.assertTrue(agy_available(quota, "claude-opus-5-5"))
+        self.assertFalse(agy_available(quota, "gemini-4-neon"))
         self.assertEqual(error_kind("failed to spawn code-mode host"), "host")
         self.assertEqual(usage({"usage": {"input_tokens": 7, "output_tokens": 2}}), 9)
         self.job.update(sid="abc", reason="429")

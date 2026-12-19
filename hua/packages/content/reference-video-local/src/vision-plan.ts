@@ -19,6 +19,13 @@ export interface VisionRoute {
   readonly outputPerMillion: number
 }
 
+/** 固定币种与每百万 token 单价快照，用于根据真实用量核算费用。 */
+export interface VisionPricing {
+  readonly currency: string
+  readonly inputPerMillion: number
+  readonly outputPerMillion: number
+}
+
 /** 本批独立发送的提示词、附件顺序及费用上限。 */
 export interface VisionBatch {
   readonly prompt: string
@@ -90,5 +97,8 @@ export function planVision(
     fingerprint: brandString<InputFingerprint>(hash), frameCount, cost: { amount: total.toNumber(), currency },
     summary: `向 ${model.provider}/${model.id} 分 ${batches.length} 批发送 ${frameCount} 张静帧（含重复帧）、采样时间、侧重和改编要求，不发送原片或音轨。`,
   }
-  return { quote, batches, provider: model.provider, model: model.id, maxOutputTokens }
+  return {
+    quote, batches, provider: model.provider, model: model.id, maxOutputTokens,
+    pricing: { currency, inputPerMillion, outputPerMillion } satisfies VisionPricing,
+  }
 }

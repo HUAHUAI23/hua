@@ -6652,6 +6652,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'change', description: '绑定修订号与操作。' }],
   },
   {
+    name: 'hua/reference/progress',
+    mode: 'emit',
+    signature: '\'hua/reference/progress\'(progress: RefProgress): void',
+    summary: '分析运行进度已提交。',
+    description: '分析运行进度已提交。',
+    parameters: [{ name: 'progress', description: '运行序号、状态与批次进度。' }],
+  },
+  {
     name: 'hua/story-assets/changed',
     mode: 'emit',
     signature: '\'hua/story-assets/changed\'(change: StoryAssetsChange): void',

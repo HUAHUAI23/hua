@@ -19,8 +19,13 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('reference_video', 'backup'), 'reference video originals')
 }
 
-export type { VisionRoute, VisionBatch } from './vision-plan.ts'
+export type { VisionBatch, VisionPricing, VisionRoute } from './vision-plan.ts'
 export { createReferenceVision, readVisionRequests, type VisionHost, type VisionRecord } from './vision.ts'
 export {
   mergeVisionBatches, VisionCutSchema, type VisionBatchReply, type VisionGap, type VisionMerge,
 } from './vision-merge.ts'
+export { parseVisionBatchReply } from './parse-reply.ts'
+export {
+  createReferenceAnalysis, type LocalRefRun, type ReferenceAnalysisAccess,
+  type ReferenceAnalysisHost, type ReferenceAnalysisOptions, type RunUsage,
+} from './analysis.ts'

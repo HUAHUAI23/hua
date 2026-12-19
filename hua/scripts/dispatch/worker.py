@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from common import HERE, TASKS, read, save, session_cli
+from common import HERE, TASKS, agy_model, read, save, session_cli
 
 
 def command(job):
@@ -39,7 +39,7 @@ def command(job):
         if job.get("review_note"):
             prompt += "\n最新审查意见（引用，仅供核对）：\n" + job["review_note"]
     if pool == "agy":
-        return ["agy", "-p", prompt, "--model", f"gemini-4-neon-{effort}",
+        return ["agy", "-p", prompt, "--model", agy_model(effort),
                 "--dangerously-skip-permissions", "--output-format", "stream-json",
                 *(["--conversation", sid] if sid else [])]
     cli = ["codex"] if pool == "codex" else ["cxp", "aiproxy"]
