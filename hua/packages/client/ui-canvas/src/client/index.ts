@@ -336,7 +336,12 @@ export type {
 }
 
 const en = {
-  newNode: 'New node', undoImage: 'Undo creation', preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
+  newNode: 'New node', addVideo: 'Generate video', addLocalUpload: 'Local upload', addText: 'Text', addNodeGroup: 'Node group', addFlowGroup: 'Flow group',
+  addImageHint: 'Create images from text or media.', addVideoHint: 'Create video from text or media.',
+  addLocalUploadHint: 'Upload an image or video as a reusable source node.', addTextHint: 'Add a note to the canvas.',
+  addNodeGroupHint: 'Organize nodes and run only the ones you choose, without automatic follow-up.',
+  addFlowGroupHint: 'Run the group from start to finish, following its connections automatically.',
+  undoImage: 'Undo creation', preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
   prompt: 'Prompt', model: 'Model', run: 'Run', remove: 'Remove', cancel: 'Cancel',
   invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', cancelling: 'Cancelling…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
   taskError: 'Generation failed. Check your connection and try again.', succeeded: 'Completed', versions: 'Versions', body: 'Text content',
@@ -460,7 +465,12 @@ const en = {
   rerunDownstream: 'Rerun downstream',
 }
 const zh: Record<keyof typeof en, string> = {
-  newNode: '新建节点', undoImage: '撤销新建', preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
+  newNode: '新建节点', addVideo: '生成视频', addLocalUpload: '本地上传', addText: '文本', addNodeGroup: '节点组', addFlowGroup: '流程组',
+  addImageHint: '用提示词或输入媒体生成图像。', addVideoHint: '用提示词或媒体生成视频。',
+  addLocalUploadHint: '上传图片或视频，作为可复用的输入节点。', addTextHint: '在画布上添加备注。',
+  addNodeGroupHint: '整理节点，点击哪个就运行哪个，不自动接续。',
+  addFlowGroupHint: '运行整组时，从起点到终点，按连线自动接续。',
+  undoImage: '撤销新建', preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
   prompt: '提示词', model: '模型', run: '运行', remove: '移除', cancel: '取消',
   invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
   taskError: '生成失败，请检查模型连接后重试。', succeeded: '已完成', versions: '版本', body: '正文',

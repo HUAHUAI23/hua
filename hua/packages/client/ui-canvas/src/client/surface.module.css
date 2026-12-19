@@ -1572,3 +1572,21 @@
   font-size: 11px;
   cursor: pointer;
 }
+.contextMenu.addMenu { gap: 1px; }
+.surface .addMenuItem { gap: 10px; padding: 6px 8px; border: 0; background: transparent; box-shadow: none; }
+.surface .addMenuItem:hover, .surface .addMenuItem:focus-visible { background: var(--dsw-alias-interactive-bg-hover); outline: none; }
+.addMenuIconBox {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+.addMenuText { display: grid; min-width: 0; flex: 1; }
+.addMenuLabel, .addMenuHint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.addMenuLabel { font-size: 13px; font-weight: 500; line-height: 20px; }
+.addMenuHint { font-size: 11px; font-weight: 400; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+.addMenuIcon { display: block; }

@@ -67,6 +67,48 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.read(id).nodes).toHaveLength(2)
   })
 
+  it('creates every add-menu node kind at the requested point as one person undo step', () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const context = Object.assign(new Context(), { huaDb: database.database })
+    contexts.push(context)
+    apply(context, config)
+    const { id } = context.canvas.create({ title: 'Menu' })
+    const signal = new AbortController().signal
+    const invocation: RemoteInvocation = {
+      request: { namespace: 'canvas', method: 'edit', args: {} }, service: 'canvasRemote', signal,
+      peer: { id: 'peer' as PeerId, ctx: context, principal: { kind: 'owner' }, interactions: 'answer', signal, dispose: async () => {} },
+      uplinkWindow: { maxBytes: 256, frameOverheadBytes: 54 },
+      uplink: () => (async function* () {})(),
+    }
+    const remote = new CanvasRemoteController(context.extend({ invocation }), config)
+    const target = { canvasId: id }
+    const video = remote.edit(target, { op: 'add_node', node: { nodeType: 'video_generation', title: 'Video', model: 'vid' }, x: 10, y: 20 })
+    remote.edit(target, { op: 'add_node', node: { nodeType: 'text', title: 'Text' }, x: 30, y: 40 })
+    remote.edit(target, { op: 'add_node', node: { nodeType: 'local_upload', title: 'Upload' }, x: 50, y: 60 })
+    const flow = remote.edit(target, {
+      op: 'add_node', node: { nodeType: 'flow_group', member: { nodeType: 'image_generation', title: 'Image' } }, x: 70, y: 80,
+    })
+    const nodes = context.canvas.read(id).nodes
+    expect(video).toEqual({ seq: 1, nodeId: nodes.find(node => node.data.nodeType === 'video_generation')?.id })
+    expect(nodes.map(node => [node.data.nodeType, node.frame.position])).toEqual(expect.arrayContaining([
+      ['video_generation', { x: 10, y: 20 }], ['text', { x: 30, y: 40 }], ['local_upload', { x: 50, y: 60 }],
+      ['flow_group', { x: 70, y: 80 }], ['image_generation', { x: 70, y: 80 }],
+    ]))
+    expect(nodes.find(node => node.data.nodeType === 'video_generation')?.data).toMatchObject({ model: 'vid', prompt: '' })
+    expect(typeof flow === 'object' && flow.seq).toBe(4)
+    const group = nodes.find(node => node.data.nodeType === 'flow_group')
+    expect(typeof flow === 'object' && flow.nodeId).toBe(group?.id)
+    expect(nodes.find(node => node.data.nodeType === 'image_generation')?.frame.parentId).toBe(group?.id)
+    remote.undo(target)
+    expect(context.canvas.read(id).nodes.map(node => node.data.nodeType).sort()).toEqual(['local_upload', 'text', 'video_generation'])
+    remote.redo(target)
+    expect(context.canvas.read(id).nodes).toHaveLength(5)
+    const node = remote.edit(target, { op: 'add_node', node: { nodeType: 'node_group', member: { nodeType: 'text', title: 'Note' } }, x: 0, y: 0 })
+    expect(typeof node === 'object' && remote.edit(target, { op: 'undo_add_image', seq: node.seq })).toBe(8)
+    expect(context.canvas.read(id).nodes).toHaveLength(5)
+  })
+
   it('registers the module migration and internal service through the plugin entry', () => {
     const database = openTestDatabase()
     databases.push(database)

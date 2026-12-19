@@ -20,11 +20,20 @@ export interface CanvasView {
   readonly mode: 'docked' | 'floating' | 'conversation' | 'canvas' | 'collapsed'
 }
 
+/** A standalone node a person can create from the canvas add menu. */
+export type CanvasAddLeaf =
+  | { readonly nodeType: 'image_generation' | 'video_generation'; readonly title: string; readonly model?: string }
+  | { readonly nodeType: 'text' | 'local_upload'; readonly title: string }
+
+/** A node or group created from the canvas add menu. A group always starts with one `member`, because a canvas group cannot be empty. */
+export type CanvasAddNode = CanvasAddLeaf | { readonly nodeType: 'node_group' | 'flow_group'; readonly member: CanvasAddLeaf }
+
 /** M0 mutations omit caller identity and preserve stored node sizes. */
 export type CanvasEdit =
   | { readonly op: 'add'; readonly title: string; readonly text: string }
   | { readonly op: 'undo_add_image'; readonly seq: number }
   | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }
+  | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly x: number; readonly y: number }
   | { readonly op: 'move'; readonly positions: readonly { readonly id: string; readonly x: number; readonly y: number }[] }
 
 /** A Host-confirmed delta for the renderer mirror. */

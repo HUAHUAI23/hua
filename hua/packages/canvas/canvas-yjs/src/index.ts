@@ -14,12 +14,12 @@ import { type RemoteStream, Remote, TypertRemoteService } from '@deepseek-ai/dsh
 import type { AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot, ChangeOptions, UndoScope } from '@hua/canvas'
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
-import type { CanvasTarget, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
+import type { CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
-import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
+import type { CanvasEdge, CanvasNode, NodeFrame, NodeInit } from '@hua/contracts'
 import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
 import { newCanvasId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow, SqliteSession } from '@hua/db'
@@ -195,6 +195,18 @@ export function apply(ctx: Context, config: Config): void {
   }, 'canvas-yjs.lifecycle')
 }
 
+function addLeafInit(leaf: CanvasAddLeaf): NodeInit {
+  switch (leaf.nodeType) {
+    case 'image_generation':
+    case 'video_generation':
+      return { nodeType: leaf.nodeType, title: leaf.title, ...(leaf.model !== undefined && { model: ModelKeySchema.parse(leaf.model) }) }
+    case 'text':
+      return { nodeType: 'text', title: leaf.title, text: '' }
+    case 'local_upload':
+      return { nodeType: 'local_upload', title: leaf.title }
+  }
+}
+
 async function acknowledged(acknowledgements: AsyncIterator<CanvasAck>, seq: number, signal: AbortSignal, timeoutMs: number): Promise<boolean> {
   if (signal.aborted) return false
   const deadline = Promise.withResolvers<null>()
@@ -212,7 +224,7 @@ async function acknowledged(acknowledgements: AsyncIterator<CanvasAck>, seq: num
 
 /** Canvas metadata and view preferences for Home. */
 export class CanvasRemoteController extends TypertRemoteService {
-  private readonly lastImage = new WeakMap<AbortSignal, Map<CanvasId, { seq: number; nodeId: CanvasNode['id'] }>>()
+  private readonly lastImage = new WeakMap<AbortSignal, Map<CanvasId, { seq: number; nodeId: NodeId; undo: readonly CanvasOp[] }>>()
 
   static inject = ['huaDb', 'canvasYjs', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
 
@@ -240,22 +252,35 @@ export class CanvasRemoteController extends TypertRemoteService {
       if (!last || last.seq !== edit.seq || this.ctx.canvas.read(id).seq !== last.seq) {
         throw invalidOperation('Image creation is no longer the latest edit for this connection')
       }
-      const result = this.ctx.canvas.apply(id, [{ op: 'remove_node', nodeId: last.nodeId }], origin)
+      const result = this.ctx.canvas.apply(id, last.undo, origin)
       additions?.delete(id)
       return result.seq
     }
-    if (edit.op === 'add_image') {
-      const result = this.ctx.canvas.apply(id, [{
-        op: 'add_node', tempId: 'image',
-        node: { nodeType: 'image_generation', title: edit.title,
-          ...(edit.model !== undefined && { model: ModelKeySchema.parse(edit.model) }) },
-        frame: { position: { x: edit.x, y: edit.y } },
-      }], origin)
-      const receipt = { seq: result.seq, nodeId: NodeIdSchema.parse(result.created.image) }
+    if (edit.op === 'add_image' || edit.op === 'add_node') {
+      const node: CanvasAddNode = edit.op === 'add_image'
+        ? { nodeType: 'image_generation', title: edit.title, ...(edit.model !== undefined && { model: edit.model }) }
+        : edit.node
+      const frame = { position: { x: edit.x, y: edit.y } }
+      const ops: CanvasOp[] = 'member' in node
+        ? [
+          { op: 'add_node', tempId: 'member', node: addLeafInit(node.member), frame },
+          { op: 'group', kind: node.nodeType, nodeIds: [], memberTempIds: ['member'] },
+        ]
+        : [{ op: 'add_node', tempId: 'node', node: addLeafInit(node), frame }]
+      const result = this.ctx.canvas.apply(id, ops, origin)
+      const member = result.created.member ? NodeIdSchema.parse(result.created.member) : undefined
+      const nodeId = member
+        ? this.ctx.canvas.read(id).nodes.find(item => item.id === member)?.frame.parentId
+        : NodeIdSchema.parse(result.created.node)
+      if (!nodeId) throw invalidOperation('Created canvas group was not found')
+      const undo: CanvasOp[] = member
+        ? [{ op: 'remove_node', nodeId: member }, { op: 'ungroup', groupId: nodeId }]
+        : [{ op: 'remove_node', nodeId }]
+      const receipt = { seq: result.seq, nodeId, undo }
       const additions = this.lastImage.get(peer.signal) ?? new Map<CanvasId, typeof receipt>()
       additions.set(id, receipt)
       this.lastImage.set(peer.signal, additions)
-      return receipt
+      return { seq: receipt.seq, nodeId: receipt.nodeId }
     }
     if (edit.op === 'add') {
       return this.ctx.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }], origin).seq
