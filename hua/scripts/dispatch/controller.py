@@ -473,6 +473,21 @@ def cycle(only=None):
             launch(job, pool, slot)
 
 
+def check_nightly():
+    """遍历所有已完成的定时运行，按运行 ID 补报错过的失败。"""
+    try:
+        pages = gh("api", "--paginate", "--slurp",
+                   "repos/{owner}/{repo}/actions/workflows/hua-full-checks.yml/runs"
+                   "?event=schedule&status=completed&per_page=100")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        traceback.print_exc()
+        return
+    for page in pages:
+        for item in page["workflow_runs"]:
+            if item["conclusion"] in ("failure", "timed_out", "startup_failure"):
+                alert(f"nightly#{item['id']}", f"夜间全量检查失败 {item['html_url']}")
+
+
 def maintenance(only=None):
     if only is not None:
         target = read(STATE / f"issue-{only}.json", {})
@@ -483,6 +498,7 @@ def maintenance(only=None):
         traceback.print_exc()
     if only is not None:
         return
+    check_nightly()
     for line in run(HERE.parent / "b0-pending.sh").splitlines():
         key, _, text = line.partition(" ")
         alert(key, text)

@@ -473,6 +473,18 @@ process.send({ type: 'starting', runId: randomUUID() })
     expect(message.length).toBeLessThan(66_000)
   })
 
+  it('forwards child stderr when the smoke-test diagnostic option is enabled', async () => {
+    const runtime = projectWithHost('process.stderr.write("desktop-host-smoke-diagnostic", () => process.exit(7))')
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      await hostProcess(runtime, runtime, undefined, { ...process.env, DSH_DESKTOP_HOST_STDERR: '1' })
+        .start().catch(() => undefined)
+      expect(write).toHaveBeenCalledWith('desktop-host-smoke-diagnostic')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
   it('settles teardown when the executable cannot be spawned', async () => {
     const runtime = projectWithHost()
     const host = new DesktopHostProcess(join(runtime, 'missing-node'), runtime, runtime)
