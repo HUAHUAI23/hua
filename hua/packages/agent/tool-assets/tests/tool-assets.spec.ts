@@ -45,6 +45,7 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) 
   ctx.provide('mediaStore', {
     get: getMedia, importFile: vi.fn(), importStream: vi.fn(), importUrl: vi.fn(), open: vi.fn(),
     ref: vi.fn(), unref: vi.fn(), restore: vi.fn(), urlFor: vi.fn(), registerOwnerKind: vi.fn(), pathFor: vi.fn(),
+    registerOwnerScope: vi.fn(), projectAccess: vi.fn(),
   })
   ctx.provide('canvas', canvas)
   ctx.provide('storyAssets', storyAssets)
