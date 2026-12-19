@@ -101,6 +101,9 @@
     - id: hua-ui-documents
       name: '@hua/ui-documents'
 
+    - id: hua-ui-playbooks
+      name: '@hua/ui-playbooks'
+
     - id: hua-ui-free-chat
       name: '@hua/ui-free-chat'
 

@@ -38,6 +38,7 @@
       "@hua/ui-assets/types": ["./hua/packages/client/ui-assets/src/types.ts"],
       "@hua/ui-assets/client": ["./hua/packages/client/ui-assets/src/client/index.ts"],
       "@hua/ui-documents/client": ["./hua/packages/client/ui-documents/src/client/index.ts"],
+      "@hua/ui-playbooks/client": ["./hua/packages/client/ui-playbooks/src/client/index.ts"],
       "@hua/ui-tasks/types": ["./hua/packages/client/ui-tasks/src/types.ts"],
       "@hua/ui-tasks/client": ["./hua/packages/client/ui-tasks/src/client/index.ts"],
       "@hua/ui-layout-host": ["./hua/packages/client/ui-layout-host/src"],
@@ -57,6 +58,7 @@
       "@hua/story-assets/types": ["./hua/packages/content/story-assets/src/types.ts"],
       "@hua/documents/types": ["./hua/packages/content/documents/src/types.ts"],
       "@hua/playbooks/types": ["./hua/packages/content/playbooks/src/types.ts"],
+      "@hua/playbooks/sync": ["./hua/packages/content/playbooks/src/sync.ts"],
       "@hua/tool-canvas": ["./hua/packages/agent/tool-canvas/src/index.ts"],
       "@hua/tool-assets": ["./hua/packages/agent/tool-assets/src/index.ts"],
       "@hua/tool-canvas/client": ["./hua/packages/agent/tool-canvas/src/client/index.ts"],
@@ -819,6 +821,7 @@
       "@hua/ui-hello": ["./hua/packages/client/ui-hello/src"],
       "@hua/ui-layout": ["./hua/packages/client/ui-layout/src"],
       "@hua/ui-media": ["./hua/packages/client/ui-media/src"],
+      "@hua/ui-playbooks": ["./hua/packages/client/ui-playbooks/src"],
       "@hua/ui-settings-models": ["./hua/packages/client/ui-settings-models/src"],
       "@hua/ui-tasks": ["./hua/packages/client/ui-tasks/src"],
       "@hua/usage": ["./hua/packages/generation/usage/src"]

@@ -1,0 +1,26 @@
+{
+  "extends": "../../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../packages/api/session-controller/tsconfig.client.json" },
+    { "path": "../../../../packages/client/locale/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-layout/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-renderer/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-session/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-sidebar" },
+    { "path": "../../../../packages/client/ui-slots" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../canvas/canvas-yjs" },
+    { "path": "../../content/documents" },
+    { "path": "../../content/playbooks" },
+    { "path": "../../foundation/ids" },
+    { "path": "../ui-layout-host" }
+  ]
+}

@@ -35,6 +35,7 @@
     "@hua/ui-media": "workspace:^",
     "@hua/ui-assets": "workspace:~",
     "@hua/ui-documents": "workspace:~",
+    "@hua/ui-playbooks": "workspace:~",
     "@hua/ui-free-chat": "workspace:~",
     "@hua/ui-tasks": "workspace:~",
     "@hua/ui-layout": "workspace:^",

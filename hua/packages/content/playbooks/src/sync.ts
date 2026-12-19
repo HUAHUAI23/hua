@@ -89,6 +89,7 @@ export class PlaybookScriptSync {
   private refreshQueued = false
   private pendingRevision = 0
   private pendingRunRefresh = false
+  private lastReadError: Error | undefined
 
   /**
    * @param options - 传输适配、初始目标与回调。
@@ -130,7 +131,7 @@ export class PlaybookScriptSync {
     const opened = await this.openWatch()
     if (!opened) throw new Error('PlaybookScriptSync stopped before initial read completed')
     const view = await this.refresh()
-    if (!view) throw new Error('PlaybookScriptSync stopped before initial read completed')
+    if (!view) throw this.lastReadError ?? new Error('PlaybookScriptSync stopped before initial read completed')
     return view
   }
 
@@ -248,6 +249,7 @@ export class PlaybookScriptSync {
   }
 
   private async runRead(): Promise<{ readonly failed: boolean; readonly view: ScriptView | undefined }> {
+    this.lastReadError = undefined
     const focusToken = this.focusToken
     const requestToken = ++this.requestCounter
     const targetId = this.scriptId
@@ -257,6 +259,7 @@ export class PlaybookScriptSync {
     try {
       view = await this.transport.read(targetId, targetFocus)
     } catch (error) {
+      this.lastReadError = error instanceof Error ? error : new Error(String(error))
       if (!this.disposed && focusToken === this.focusToken) {
         this.onError?.(error)
       }
@@ -272,6 +275,7 @@ export class PlaybookScriptSync {
       return { failed: false, view: undefined }
     }
     this.appliedRequest = requestToken
+    this.lastReadError = undefined
     this.currentView = view
     if (view.revision >= this.pendingRevision) this.pendingRevision = view.revision
     this.onView(view)

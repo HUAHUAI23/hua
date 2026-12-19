@@ -1,0 +1,221 @@
+/** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
+import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { DocumentScope, DocumentView } from '@hua/documents/types'
+import type { CanvasId } from '@hua/ids'
+import type {
+  CreateScriptInput,
+  MethodId,
+  MethodSnapshot,
+  MethodSummary,
+  Page,
+  PageOf,
+  PlaybookWatchFrame,
+  PlaybookWatchRequest,
+  Position,
+  ScriptId,
+  ScriptSummary,
+  ScriptView,
+} from '@hua/playbooks/types'
+
+/** Minimal canvas metadata needed for workspace scope selection and conversation retention. */
+export interface PlaybookCanvasSummary {
+  readonly id: CanvasId
+  readonly title: string
+  readonly sessionId?: SessionId
+}
+
+/** Target payload for cross-panel navigation into the Playbooks workbench. */
+export interface PlaybookNavigateTarget {
+  readonly view?: 'scripts' | 'methods' | 'script'
+  readonly scriptId?: ScriptId
+  readonly methodId?: MethodId
+  readonly scope?: DocumentScope
+}
+
+/** Host remote and client navigation operations consumed by `PlaybooksWorkspace`. */
+export interface PlaybooksActions {
+  listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
+  listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
+  readScript(id: ScriptId, focus?: Position): Promise<ScriptView>
+  createScript(scope: DocumentScope, input: CreateScriptInput): Promise<ScriptView>
+  listMethods(scope: DocumentScope, page?: Page): Promise<PageOf<MethodSummary>>
+  readMethod(id: MethodId): Promise<MethodSnapshot>
+  listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
+  watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
+  ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
+  retainSession?(sessionId: SessionId): SessionReference
+  openCanvas(canvasId?: CanvasId): void
+  openDocuments?(scope?: DocumentScope): void
+  onNavigate?(listener: (target: PlaybookNavigateTarget) => void): () => void
+  onReset?(listener: () => void): () => void
+}
+
+/** Variables for creating a new script. */
+export interface CreateScriptVariables {
+  readonly scope: DocumentScope
+  readonly input: CreateScriptInput
+}
+
+/** Hierarchical TanStack Query keys for the Playbooks client plugin. */
+export const playbooksKeys = {
+  all: ['hua', 'playbooks'] as const,
+  canvases: () => ['hua', 'playbooks', 'canvases'] as const,
+  scripts: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'scripts', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
+  script: (id: ScriptId | undefined, focusKey?: string) => ['hua', 'playbooks', 'script', id ?? 'none', focusKey ?? 'default'] as const,
+  methods: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'methods', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
+  method: (id: MethodId | undefined) => ['hua', 'playbooks', 'method', id ?? 'none'] as const,
+  sources: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'sources', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
+}
+
+/**
+ * Create a QueryClient configured for local Host RPC queries with deterministic test behavior.
+ * @returns Configured `QueryClient` instance.
+ */
+export function createPlaybooksQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        refetchOnWindowFocus: false,
+      },
+      mutations: {
+        retry: false,
+      },
+    },
+  })
+}
+
+/**
+ * Query available canvas workspaces for scope selection.
+ * @param actions - Playbooks client actions.
+ * @returns TanStack Query result of canvas summaries.
+ */
+export function useCanvasScopesQuery(actions: PlaybooksActions) {
+  return useQuery({
+    queryKey: playbooksKeys.canvases(),
+    queryFn: () => actions.listCanvases(),
+  })
+}
+
+/**
+ * Paginated query for script summaries in the active scope.
+ * @param actions - Playbooks client actions.
+ * @param scope - Active document scope.
+ * @returns TanStack infinite query result.
+ */
+export function useScriptsPagesQuery(actions: PlaybooksActions, scope: DocumentScope | undefined) {
+  return useInfiniteQuery({
+    queryKey: playbooksKeys.scripts(scope),
+    enabled: scope !== undefined,
+    initialPageParam: undefined as Page | undefined,
+    queryFn: ({ pageParam }) => {
+      if (!scope) return Promise.resolve({ items: [] } as PageOf<ScriptSummary>)
+      return actions.listScripts(scope, pageParam)
+    },
+    getNextPageParam: (lastPage) => lastPage.next,
+  })
+}
+
+/**
+ * Paginated query for published method summaries in the active scope.
+ * @param actions - Playbooks client actions.
+ * @param scope - Active document scope.
+ * @param enabled - Whether loading should run immediately.
+ * @returns TanStack infinite query result.
+ */
+export function useMethodsPagesQuery(
+  actions: PlaybooksActions,
+  scope: DocumentScope | undefined,
+  enabled = true,
+) {
+  return useInfiniteQuery({
+    queryKey: playbooksKeys.methods(scope),
+    enabled: enabled && scope !== undefined,
+    initialPageParam: undefined as Page | undefined,
+    queryFn: ({ pageParam }) => {
+      if (!scope) return Promise.resolve({ items: [] } as PageOf<MethodSummary>)
+      return actions.listMethods(scope, pageParam)
+    },
+    getNextPageParam: (lastPage) => lastPage.next,
+  })
+}
+
+/**
+ * Query a single published method snapshot by id.
+ * @param actions - Playbooks client actions.
+ * @param methodId - Method snapshot identifier.
+ * @returns TanStack query result.
+ */
+export function useMethodSnapshotQuery(actions: PlaybooksActions, methodId: MethodId | undefined) {
+  return useQuery({
+    queryKey: playbooksKeys.method(methodId),
+    enabled: methodId !== undefined,
+    queryFn: () => {
+      if (!methodId) throw new Error('HUA_PLY_NOT_FOUND')
+      return actions.readMethod(methodId)
+    },
+  })
+}
+
+/**
+ * Query eligible DOC source documents (`text` and `script`) in the active scope.
+ * @param actions - Playbooks client actions.
+ * @param scope - Active document scope.
+ * @param enabled - Whether the query should execute.
+ * @returns TanStack query result.
+ */
+export function useSourceDocumentsQuery(
+  actions: PlaybooksActions,
+  scope: DocumentScope | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: playbooksKeys.sources(scope),
+    enabled: enabled && scope !== undefined,
+    queryFn: () => {
+      if (!scope) return Promise.resolve([] as readonly DocumentView[])
+      return actions.listSourceDocuments(scope)
+    },
+  })
+}
+
+/**
+ * Query a script view snapshot by id and optional focused position.
+ * @param actions - Playbooks client actions.
+ * @param scriptId - Script identifier.
+ * @param focus - Optional focused step position.
+ * @returns TanStack query result.
+ */
+export function useScriptViewQuery(
+  actions: PlaybooksActions,
+  scriptId: ScriptId | undefined,
+  focus?: Position,
+) {
+  const focusKey = focus ? `${focus.stageId}:${focus.stepId}:${String(focus.episode)}` : 'default'
+  return useQuery({
+    queryKey: playbooksKeys.script(scriptId, focusKey),
+    enabled: scriptId !== undefined,
+    queryFn: () => {
+      if (!scriptId) throw new Error('HUA_PLY_NOT_FOUND')
+      return actions.readScript(scriptId, focus)
+    },
+  })
+}
+
+/**
+ * Mutation creating a script and invalidating the active scope's script list.
+ * @param actions - Playbooks client actions.
+ * @returns TanStack mutation result.
+ */
+export function useCreateScriptMutation(actions: PlaybooksActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ scope, input }: CreateScriptVariables) => actions.createScript(scope, input),
+    onSuccess: (created, variables) => {
+      queryClient.setQueryData(playbooksKeys.script(created.id), created)
+      void queryClient.invalidateQueries({ queryKey: playbooksKeys.scripts(variables.scope) })
+    },
+  })
+}

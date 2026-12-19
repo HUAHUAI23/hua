@@ -1,0 +1,265 @@
+/** Client plugin registering the Hua Playbooks workbench main panel, sidebar entry, and retained conversation slot. */
+import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@hua/documents/remote'
+import type {} from '@hua/ui-layout-host/remote'
+import playbooksRemote from '@hua/playbooks/remote'
+import type { Context } from '@deepseek-ai/cordis'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { CreateScriptModal, type CreateScriptModalProps } from './CreateScriptModal.tsx'
+import {
+  buildInitialEpisodes,
+  buildMethodPickerItems,
+  computeBookCompletedStages,
+  extractPlaybookErrorCode,
+  filterMethods,
+  filterScripts,
+  isSamePlaybookScope,
+  isSourceDocumentEligible,
+  mapPlaybookErrorKey,
+  MAX_SCRIPT_TITLE_LENGTH,
+  MAX_WIZARD_EPISODES,
+  removeEpisodeAt,
+  resizeEpisodeList,
+  resolveCanvasPlaybookScope,
+  validateCreateScriptForm,
+  type CreateScriptDraft,
+  type CreateScriptValidationResult,
+} from './domain.ts'
+import { en, formatMessage, zh, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
+import { MethodLibraryView, type MethodLibraryViewProps } from './MethodLibraryView.tsx'
+import { MethodPicker, type MethodPickerProps } from './MethodPicker.tsx'
+import { PlaybookBookCover, type PlaybookBookCoverProps } from './PlaybookBookCover.tsx'
+import {
+  PlaybooksWorkspace,
+  type PlaybooksPanelView,
+  type PlaybooksWorkspaceProps,
+} from './PlaybooksWorkspace.tsx'
+import {
+  createPlaybooksQueryClient,
+  playbooksKeys,
+  useCanvasScopesQuery,
+  useCreateScriptMutation,
+  useMethodSnapshotQuery,
+  useMethodsPagesQuery,
+  useScriptsPagesQuery,
+  useScriptViewQuery,
+  useSourceDocumentsQuery,
+  type CreateScriptVariables,
+  type PlaybookCanvasSummary,
+  type PlaybookNavigateTarget,
+  type PlaybooksActions,
+} from './queries.ts'
+import { ScriptDetailShell, type ScriptDetailShellProps } from './ScriptDetailShell.tsx'
+
+export {
+  buildInitialEpisodes,
+  buildMethodPickerItems,
+  computeBookCompletedStages,
+  createPlaybooksQueryClient,
+  CreateScriptModal,
+  en,
+  extractPlaybookErrorCode,
+  filterMethods,
+  filterScripts,
+  formatMessage,
+  isSamePlaybookScope,
+  isSourceDocumentEligible,
+  mapPlaybookErrorKey,
+  MAX_SCRIPT_TITLE_LENGTH,
+  MAX_WIZARD_EPISODES,
+  MethodLibraryView,
+  MethodPicker,
+  PlaybookBookCover,
+  playbooksKeys,
+  PlaybooksWorkspace,
+  removeEpisodeAt,
+  resizeEpisodeList,
+  resolveCanvasPlaybookScope,
+  ScriptDetailShell,
+  useCanvasScopesQuery,
+  useCreateScriptMutation,
+  useMethodSnapshotQuery,
+  useMethodsPagesQuery,
+  useScriptsPagesQuery,
+  useScriptViewQuery,
+  useSourceDocumentsQuery,
+  validateCreateScriptForm,
+  zh,
+  type CreateScriptDraft,
+  type CreateScriptModalProps,
+  type CreateScriptValidationResult,
+  type CreateScriptVariables,
+  type MethodLibraryViewProps,
+  type MethodPickerProps,
+  type PlaybookBookCoverProps,
+  type PlaybookCanvasSummary,
+  type PlaybookNavigateTarget,
+  type PlaybooksActions,
+  type PlaybooksLocaleKey,
+  type PlaybooksPanelView,
+  type PlaybooksWorkspaceProps,
+  type ScriptDetailShellProps,
+  type TranslateFn,
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Open the Playbooks workbench panel at the script list, method library, or a specific script.
+     * @mode emit
+     * @param target - Optional view, script, method, and workspace scope target.
+     */
+    'hua/playbooks/navigate'(target: PlaybookNavigateTarget): void
+  }
+}
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap { huaPlaybooks: PlaybooksLocaleKey }
+  interface SlotMap {
+    'hua.playbooks.conversation': { kind: 'single'; scope: 'session-maybe' }
+  }
+}
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap { huaPlaybooks: unknown }
+}
+
+/** Main panel identifier registered with `ctx.layout.selectPanel`. */
+export const PLAYBOOKS_PANEL_ID = 'hua-playbooks' as MainPanelId
+
+const CANVAS_PANEL_ID = 'hua-canvas' as MainPanelId
+const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
+const NS = 'huaPlaybooks'
+
+/** Required Client services; canvas, layout, and documents remotes are mounted by their owning plugins. */
+export const inject = ['slots', 'locale', 'remote', 'layout', 'sessions', 'remote.canvas', 'remote.canvasLayout', 'remote.documents']
+
+function isClientSessions(value: object): value is ISessions {
+  return 'retain' in value && typeof (value as { readonly retain?: unknown }).retain === 'function'
+}
+
+function unwrap<T>(result: RemoteResult<T>): T {
+  if (!result.ok) {
+    const error = new Error(result.error.message) as Error & { code?: string }
+    if (typeof result.error.code === 'string') error.code = result.error.code
+    throw error
+  }
+  return result.value
+}
+
+/**
+ * Mount the `@hua/playbooks` remote, then register the Playbooks main panel,
+ * embedded conversation slot, and sidebar switcher entry.
+ * @param ctx - Client Cordis context.
+ * @returns Cleanup releasing the mounted playbooks remote descriptor.
+ */
+export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  const disposePlaybooks = await ctx.remote.$mount(playbooksRemote)
+  try {
+    ctx.inject(['remote.playbooks'], registerPlaybooks)
+    return disposePlaybooks
+  } catch (error) {
+    await disposePlaybooks()
+    throw error
+  }
+}
+
+function registerPlaybooks(ctx: Context): void {
+  ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-playbooks: locales')
+
+  const queryClient = createPlaybooksQueryClient()
+  ctx.effect(() => () => { queryClient.clear() }, 'hua-ui-playbooks: query client')
+
+  const resetListeners = new Set<() => void>()
+  ctx.on('connection/reset', () => {
+    void queryClient.invalidateQueries({ queryKey: playbooksKeys.all })
+    for (const listener of resetListeners) listener()
+  })
+
+  let queuedNavigate: PlaybookNavigateTarget | undefined
+  let navigateListener: ((target: PlaybookNavigateTarget) => void) | undefined
+  ctx.on('hua/playbooks/navigate', target => {
+    if (navigateListener) navigateListener(target)
+    else queuedNavigate = target
+    ctx.layout.selectPanel(PLAYBOOKS_PANEL_ID)
+  })
+
+  const actions: PlaybooksActions = {
+    listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
+    listScripts: (scope, page) => ctx.remote.playbooks.list(scope, page).then(unwrap),
+    readScript: (id, focus) => ctx.remote.playbooks.read(id, focus).then(unwrap),
+    createScript: (scope, input) => ctx.remote.playbooks.create(scope, input).then(unwrap),
+    listMethods: (scope, page) => ctx.remote.playbooks.methods(scope, page).then(unwrap),
+    readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
+    listSourceDocuments: (scope) => ctx.remote.documents.list(scope).then(unwrap),
+    watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
+    ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
+    retainSession: (sessionId: SessionId) => {
+      const sessions = ctx.get('sessions')
+      if (!sessions || !isClientSessions(sessions)) {
+        throw new Error('HUA_PLY_STORAGE_FAILED')
+      }
+      return sessions.retain(sessionId, {
+        source: 'huaPlaybooks',
+        facets: { conversation: true },
+      })
+    },
+    openCanvas: () => {
+      ctx.layout.selectPanel(CANVAS_PANEL_ID)
+    },
+    openDocuments: () => {
+      ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
+    },
+    onNavigate: (listener) => {
+      navigateListener = listener
+      if (queuedNavigate) {
+        const target = queuedNavigate
+        queuedNavigate = undefined
+        listener(target)
+      }
+      return () => {
+        if (navigateListener === listener) navigateListener = undefined
+      }
+    },
+    onReset: (listener) => {
+      resetListeners.add(listener)
+      return () => {
+        resetListeners.delete(listener)
+      }
+    },
+  }
+
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main',
+    key: PLAYBOOKS_PANEL_ID,
+    children: { 'hua.playbooks.conversation': { kind: 'single', scope: 'session-maybe' } },
+    locale: NS,
+    inject: () => ({ actions, queryClient }),
+  }, PlaybooksWorkspace))
+
+  ctx.slots.inject('hua.playbooks.conversation', () => ctx.slots.register({
+    name: 'hua.playbooks.conversation',
+  }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', {
+    variant: 'embedded',
+    phase: 'active',
+    hero: false,
+    onWorkspaceSelected: async () => {},
+  })))
+
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist',
+    id: PLAYBOOKS_PANEL_ID,
+    order: 8,
+    locale: NS,
+    label: () => ctx.locale.bind(NS)('panel'),
+  }, () => null))
+}
