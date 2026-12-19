@@ -95,7 +95,7 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null
           echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
           pnpm run "$PACKAGE_SCRIPT"
-      # On macOS this also saves an API key through the installed welcome window into the disposable keychain
+      # On macOS this also saves an API key through the installed Models settings into the disposable keychain
       # and reads it back after a relaunch.
       - name: Install and verify final package
         timeout-minutes: 20
@@ -116,13 +116,15 @@ jobs:
           path: hua-acceptance-screenshots-${{ matrix.target }}
           retention-days: 14
           if-no-files-found: ignore
+      # Publish any built installer for trial downloads even when acceptance fails; the acceptance step still fails the job.
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: hua-unsigned-${{ matrix.target }}
           path: apps/desktop/.desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/*.${{ matrix.extension }}
           retention-days: 14
           compression-level: 0
-          if-no-files-found: error
+          if-no-files-found: ignore
       - name: Delete disposable macOS keychain
         if: always() && startsWith(matrix.target, 'mac-')
         shell: bash

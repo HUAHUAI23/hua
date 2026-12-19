@@ -201,7 +201,8 @@ describe('Hua CI workflows', () => {
     expect(run).toContain('pnpm run "$PACKAGE_SCRIPT"')
     expect(verify).toMatchObject({ 'timeout-minutes': 20 })
     expect(screenshotsUpload).toMatchObject({ if: 'always()', with: { 'retention-days': 14, 'if-no-files-found': 'ignore' } })
-    expect(installerUpload).toMatchObject({ with: { 'retention-days': 14, 'if-no-files-found': 'error' } })
+    expect(installerUpload).toMatchObject({ if: '${{ !cancelled() }}', with: { 'retention-days': 14, 'if-no-files-found': 'ignore' } })
+    expect(verify).not.toHaveProperty('continue-on-error')
   })
 
   it('checks both Electron and Desktop Host readiness and tears down the launcher', () => {
