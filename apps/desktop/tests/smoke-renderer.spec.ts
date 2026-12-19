@@ -186,6 +186,7 @@ it('waits for a delayed welcome window to close before interacting with the main
     waitForLoadState: vi.fn(async () => {}),
     waitForEvent: vi.fn(async () => {}),
     locator: vi.fn((selector: string) => {
+      if (selector === '#api-key') return { isVisible: vi.fn(async () => true), click: vi.fn(async () => {}) }
       expect(selector).toBe('#skip-key')
       return { waitFor: vi.fn(async () => {}), click: welcomeSkipClick }
     }),
@@ -222,6 +223,7 @@ it('waits for a delayed welcome window to close before interacting with the main
   }))
 
   await smokeRenderer('Hua')
+  expect(welcomeWindow.locator).toHaveBeenCalledWith('#api-key')
   expect(welcomeSkipClick).toHaveBeenCalledOnce()
   expect(canvasNavClick).toHaveBeenCalledOnce()
   expect(close).toHaveBeenCalledOnce()

@@ -118,14 +118,19 @@ function watchWelcomeWindow(app, mainPage) {
         const url = typeof win.url === 'function' ? win.url() : ''
         if (!/welcome\.html(?:[?#]|$)/u.test(url)) return
         const skipButton = win.locator('#skip-key')
+        const apiKeyButton = win.locator('#api-key')
+        if (typeof apiKeyButton.isVisible === 'function' && await apiKeyButton.isVisible()) {
+          await apiKeyButton.click({ timeout: 15_000 })
+        }
         await skipButton.waitFor({ state: 'visible', timeout: 30_000 })
         const closed = typeof win.waitForEvent === 'function'
           ? win.waitForEvent('close', { timeout: 15_000 }).catch(() => undefined)
           : Promise.resolve()
         await skipButton.click({ timeout: 15_000 })
         await closed
-      } catch (_welcomeError) {
-        // Welcome window may close on its own or never appear on startup-failure runs.
+      } catch (welcomeError) {
+        if (win.isClosed?.()) return
+        throw new Error(`desktop acceptance: could not enter workspace from welcome window: ${String(welcomeError)}`, { cause: welcomeError })
       }
     })().finally(() => { pending.delete(task) })
     pending.add(task)
@@ -141,7 +146,7 @@ function watchWelcomeWindow(app, mainPage) {
     async settle() {
       scan()
       if (pending.size === 0) return
-      await withTimeout(Promise.allSettled([...pending]), 30_000, 'welcome window dismissal timed out').catch(() => undefined)
+      await withTimeout(Promise.all([...pending]), 30_000, 'welcome window dismissal timed out')
     },
     dispose() {
       if (typeof app.off === 'function') app.off('window', inspectWindow)

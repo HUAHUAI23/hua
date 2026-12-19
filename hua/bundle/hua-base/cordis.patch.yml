@@ -57,9 +57,6 @@
     - id: hua-hello
       name: '@hua/hello'
 
-    - id: hua-account-typert
-      name: '@hua/account/typert'
-
     - id: hua-account-platform
       name: '@hua/account-platform'
 
