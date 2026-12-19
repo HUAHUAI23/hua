@@ -56,6 +56,7 @@
     "@hua/tool-generate": "workspace:~",
     "@hua/tool-documents": "workspace:~",
     "@hua/tool-media": "workspace:~",
+    "@hua/tool-compose": "workspace:~",
     "@hua/flows": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/agent-wake": "workspace:~",

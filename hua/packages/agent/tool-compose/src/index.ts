@@ -97,7 +97,11 @@ export function apply(ctx: Context): void {
       const canvas = canvasId ? ctx.canvas.get(canvasId) : undefined
       const projectId = ProjectIdSchema.safeParse(canvas?.projectId)
       if (!projectId.success) throw new HarnessError('请先打开项目画布，再提交成片合成。', 'HUA_COMPOSE_NOT_FOUND')
-      const shotIds = args.shotIds?.map(id => ShotIdSchema.parse(id))
+      const shotIds = args.shotIds?.map(id => {
+        const parsed = ShotIdSchema.safeParse(id)
+        if (!parsed.success) throw new ToolArgsError(['镜头 ID 无效，请从当前分镜重新选择。'])
+        return parsed.data
+      })
       const plan = ctx.composePlanner.plan({
         scope: { kind: 'project', id: projectId.data },
         ...(canvasId ? { canvasId } : {}),

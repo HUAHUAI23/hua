@@ -6,11 +6,64 @@ import {
 import type { BasisRef, DocumentId, DocumentKind } from '@hua/documents'
 import type { FlowRunId, FlowRunStatus } from '@hua/flows'
 import { isUuidV7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
+import { ComposeTaskIdSchema, type ComposeTaskId } from '@hua/compose'
+import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { AssetType } from '@hua/story-assets/types'
 import {
   readCanvasNodesAddedPresentation, readCanvasReadPresentation, readCanvasUpdateNodePresentation,
 } from '@hua/tool-canvas/types'
 import type { CardTaskSource } from '../types.ts'
+
+/** Versioned, Session-recorded metadata for a local composition task. */
+export interface ComposePresentation {
+  readonly schema: 'hua.compose.final-cut.v1'
+  readonly version: 1
+  readonly taskId: ComposeTaskId
+  readonly jobId: JobId
+  readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  readonly statusVersion: number
+  readonly durationMs: number
+  readonly progress: { readonly stage: string; readonly completed: number; readonly total: number }
+  readonly outputMediaId?: MediaObjectId
+  readonly error?: { readonly code: string; readonly stage: string; readonly itemIndex?: number }
+  readonly summary: string
+}
+
+/**
+ * Read a local composition card from its recorded tool result metadata.
+ * @param value - Raw result metadata or the persisted result envelope.
+ * @returns Valid version-one metadata or null when it is missing or invalid.
+ */
+export function readComposePresentation(value: unknown): ComposePresentation | null {
+  if (!isRecord(value)) return null
+  const raw = 'presentationMeta' in value ? value.presentationMeta : value
+  if (!isRecord(raw) || raw.schema !== 'hua.compose.final-cut.v1' || raw.version !== 1) return null
+  const taskId = ComposeTaskIdSchema.safeParse(raw.taskId)
+  if (!taskId.success || !isNonEmptyString(raw.jobId) || !isNonEmptyString(raw.summary)) return null
+  if (!['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(String(raw.status))) return null
+  if (!isNonnegativeInteger(raw.statusVersion) || !isNonnegativeInteger(raw.durationMs)) return null
+  if (!isRecord(raw.progress) || !isNonEmptyString(raw.progress.stage)
+    || !isNonnegativeInteger(raw.progress.completed) || !isNonnegativeInteger(raw.progress.total)) return null
+  if (raw.outputMediaId !== undefined && !MediaObjectIdSchema.safeParse(raw.outputMediaId).success) return null
+  let error: ComposePresentation['error']
+  if (raw.error !== undefined) {
+    if (!isRecord(raw.error) || !isNonEmptyString(raw.error.code) || !isNonEmptyString(raw.error.stage)
+      || raw.error.itemIndex !== undefined && !isNonnegativeInteger(raw.error.itemIndex)) return null
+    error = {
+      code: raw.error.code, stage: raw.error.stage,
+      ...(raw.error.itemIndex === undefined ? {} : { itemIndex: raw.error.itemIndex }),
+    }
+  }
+  return {
+    schema: 'hua.compose.final-cut.v1', version: 1,
+    taskId: taskId.data, jobId: raw.jobId as JobId, status: raw.status as ComposePresentation['status'],
+    statusVersion: raw.statusVersion, durationMs: raw.durationMs,
+    progress: { stage: raw.progress.stage, completed: raw.progress.completed, total: raw.progress.total },
+    ...(raw.outputMediaId === undefined ? {} : { outputMediaId: raw.outputMediaId as MediaObjectId }),
+    ...(error ? { error } : {}),
+    summary: raw.summary,
+  }
+}
 
 /** Approved cost estimate recorded in a generation or flow presentation payload. */
 export interface GenerateImageEstimate {
@@ -297,6 +350,7 @@ export function routeCanvasCard(tool: string, value: unknown) {
     case 'canvas_read': return readCanvasReadPresentation(value)
     case 'generate_image': return readGenerateImagePresentation(value)
     case 'generate_video': return readGenerateVideoPresentation(value)
+    case 'compose_final_cut': return readComposePresentation(value)
     case 'flow_run': return readFlowRunPresentation(value)
     case 'asset_upsert': {
       const parsed = readAssetChangedPresentation(value)

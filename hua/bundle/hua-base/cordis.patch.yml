@@ -194,6 +194,8 @@
             name: '@hua/tool-flows'
           - id: hua-tool-generate
             name: '@hua/tool-generate'
+          - id: hua-tool-compose
+            name: '@hua/tool-compose'
           - id: hua-tool-assets
             name: '@hua/tool-assets'
           - id: hua-tool-chains
