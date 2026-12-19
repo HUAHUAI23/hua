@@ -270,15 +270,21 @@ for (const chrome of RAIL_CHROMES) {
         await resizeWindow(width, 900)
         await expect(page.locator('[data-sidebar-rail]')).toHaveCount(1)
         await expect(page.locator('[data-sidebar-drawer]')).toHaveCount(0)
-        // Every rail entry and Settings is the topmost element under its own centre: nothing in the editor covers it.
+        // Every rail entry and Settings is fully opaque once the collapse settles, and is the topmost element under
+        // its own centre: nothing in the editor covers it.
         const entries = [...await rail.getByRole('button').all(), settings]
         expect(entries.length).toBeGreaterThan(1)
         for (const entry of entries) {
           await expect(entry).toBeInViewport({ ratio: 1 })
-          expect(await entry.evaluate((element) => {
+          await expect.poll(() => entry.evaluate((element) => {
             const box = element.getBoundingClientRect()
-            return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-          })).toBe(true)
+            if (!element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return 'covered'
+            for (let node: Element | null = element; node !== null; node = node.parentElement) {
+              if (getComputedStyle(node).opacity !== '1') return 'transparent'
+              if (node.getAnimations().some(animation => animation.playState === 'running')) return 'animating'
+            }
+            return 'visible'
+          })).toBe('visible')
         }
         if (width === 1440 || width === 1024) await page.screenshot({ path: test.info().outputPath(`editor-rail-${chrome}-${String(width)}.png`) })
         await settings.click()
