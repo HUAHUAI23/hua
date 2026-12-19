@@ -35,6 +35,11 @@
 - id: authentication-token
   disabled: true
 
+# Desktop offers no remote QR or pairing login. The remote-connection Host service initializes its persistent
+# cookie signing secret through credentials at startup, which would reach the system keychain before anything is saved.
+- id: remote-connection
+  disabled: true
+
 - insert:
     - id: credentials-keychain
       name: '@hua/credentials-keychain'

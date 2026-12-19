@@ -17,8 +17,12 @@ it('replaces the local credential store only in the Hua profile', () => {
   expect(providers).toContainEqual(expect.objectContaining({ name: '@deepseek-ai/dsh-credentials-local', disabled: true }))
 })
 
-it('keeps the persistent browser signing secret out of the Hua keychain at Host startup', () => {
-  expect(huaEntries().filter(entry => entry.name === '@deepseek-ai/dsh-host-authentication-token')).toEqual([
+it('keeps persistent browser signing secrets out of the Hua keychain at Host startup', () => {
+  const entries = huaEntries()
+  expect(entries.filter(entry => entry.name === '@deepseek-ai/dsh-host-authentication-token')).toEqual([
     expect.objectContaining({ id: 'authentication-token', disabled: true }),
+  ])
+  expect(entries.filter(entry => entry.name === '@deepseek-ai/dsh-client-remote-connection')).toEqual([
+    expect.objectContaining({ id: 'remote-connection', disabled: true }),
   ])
 })
