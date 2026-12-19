@@ -67,9 +67,14 @@ function diagnostic(message: string): void {
 /**
  * @param storage - Main's Electron safeStorage.
  * @param platform - OS selecting the keyring availability check.
+ * @param waitForVisibleWindow - Waits until a product window is visible before invoking synchronous Electron storage APIs.
  * @returns A receiver per child. Only an uncorrelatable request or broken transport fails the Host.
  */
-export function createSafeStorageChannel(storage: Storage, platform: NodeJS.Platform): DesktopHostChannel {
+export function createSafeStorageChannel(
+  storage: Storage,
+  platform: NodeJS.Platform,
+  waitForVisibleWindow: () => Promise<void> = () => Promise.resolve(),
+): DesktopHostChannel {
   return {
     attach(child, host) {
       return (message) => {
@@ -82,20 +87,27 @@ export function createSafeStorageChannel(storage: Storage, platform: NodeJS.Plat
           return true
         }
         const request = safeStorageRequest.safeParse('request' in message ? message.request : undefined)
-        let result: SafeStorageResult
-        if (host.stopping()) result = failure('SAFE_STORAGE_UNAVAILABLE')
-        else if (!request.success) result = failure('SAFE_STORAGE_INVALID_REQUEST')
-        else result = handle(storage, platform, request.data)
+        void (async () => {
+          let result: SafeStorageResult
+          if (host.stopping()) result = failure('SAFE_STORAGE_UNAVAILABLE')
+          else if (!request.success) result = failure('SAFE_STORAGE_INVALID_REQUEST')
+          else {
+            await waitForVisibleWindow()
+            result = host.stopping() ? failure('SAFE_STORAGE_UNAVAILABLE') : handle(storage, platform, request.data)
+          }
 
-        // A transport error can retain the decrypted reply.
-        const failed = (): void => { host.fail(new Error('Desktop safeStorage reply could not be sent')) }
-        try {
-          child.send({ type: SAFE_STORAGE_MESSAGE, requestId: id.data, result }, (error) => {
-            if (error !== null) failed()
-          })
-        } catch (_sendFailed) {
-          failed()
-        }
+          // A transport error can retain the decrypted reply.
+          const failed = (): void => { host.fail(new Error('Desktop safeStorage reply could not be sent')) }
+          try {
+            child.send({ type: SAFE_STORAGE_MESSAGE, requestId: id.data, result }, (error) => {
+              if (error !== null) failed()
+            })
+          } catch (_sendFailed) {
+            failed()
+          }
+        })().catch(() => {
+          host.fail(new Error('Desktop safeStorage request could not be completed'))
+        })
         return true
       }
     },

@@ -556,6 +556,14 @@ async function main(): Promise<void> {
   })
   const appPreload = fileURLToPath(new URL('./preload-app.cjs', import.meta.url))
   const applicationUrl = `${SCHEME}://app/`
+  let hasShownApplicationWindow = false
+  let resolveApplicationWindowShown: () => void = () => {}
+  const applicationWindowShown = new Promise<void>((resolve) => { resolveApplicationWindowShown = resolve })
+  const noteApplicationWindowShown = (): void => {
+    if (hasShownApplicationWindow) return
+    hasShownApplicationWindow = true
+    resolveApplicationWindowShown()
+  }
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
@@ -615,7 +623,8 @@ async function main(): Promise<void> {
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [textures.channel, accountChannel, createSafeStorageChannel(safeStorage, process.platform)],
+      channels: [textures.channel, accountChannel,
+        createSafeStorageChannel(safeStorage, process.platform, () => applicationWindowShown)],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
@@ -1549,6 +1558,7 @@ async function main(): Promise<void> {
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
     if (activate) window.show()
     else window.showInactive()
+    noteApplicationWindowShown()
     const wasInWorkspace = enteredWorkspace
     enteredWorkspace = true
     if (!wasInWorkspace) refreshApplicationMenu()
@@ -1609,6 +1619,7 @@ async function main(): Promise<void> {
         },
         skip: enterWorkspace,
       }, { byokOnly: brand.byokOnly, keyAvailable })
+      noteApplicationWindowShown()
       const window = welcomeWindow
       if (accountEnabled) window.once('closed', () => {
         void welcomeBackend?.account.state().then((state) => {
