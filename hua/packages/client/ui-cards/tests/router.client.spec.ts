@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { newDocumentId } from '@hua/documents'
+import { ComposeTaskIdSchema } from '@hua/compose'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { routeCanvasCard } from '../src/client/router.ts'
 
@@ -11,6 +12,28 @@ const node = { id: nodeId, type: 'text', title: 'Draft' }
 const common = { canvasId, seq: 2, version: 1 }
 
 describe('routeCanvasCard', () => {
+  it('replays a composition card from recorded metadata without querying task services', () => {
+    const meta = {
+      schema: 'hua.compose.final-cut.v1' as const,
+      version: 1 as const,
+      taskId: ComposeTaskIdSchema.parse(newCanvasId()),
+      jobId: 'job-compose-1',
+      status: 'succeeded' as const,
+      statusVersion: 4,
+      durationMs: 8_000,
+      progress: { stage: 'import', completed: 2, total: 2 },
+      outputMediaId: mediaId,
+      summary: '合成完成。',
+    }
+    expect(routeCanvasCard('compose_final_cut', meta)).toEqual(meta)
+    expect(routeCanvasCard('compose_final_cut', { presentationMeta: meta })).toEqual(meta)
+    expect(routeCanvasCard('compose_final_cut', { ...meta, status: 'unknown' })).toBeNull()
+    expect(routeCanvasCard('compose_final_cut', { ...meta, taskId: 'invalid' })).toBeNull()
+    expect(routeCanvasCard('compose_final_cut', { ...meta, progress: { ...meta.progress, completed: -1 } })).toBeNull()
+    expect(routeCanvasCard('compose_final_cut', { ...meta, outputMediaId: 'invalid' })).toBeNull()
+    expect(routeCanvasCard('compose_status', meta)).toBeNull()
+  })
+
   it.each([
     ['canvas_add_nodes', { ...common, schema: 'hua.canvas.nodes-added.v1', nodes: [{ ...node, summary: 'Notes' }] }],
     ['canvas_update_node', { ...common, schema: 'hua.canvas.node-updated.v1', nodeId, fields: ['title'] }],

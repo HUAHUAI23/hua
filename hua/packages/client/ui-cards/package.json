@@ -41,9 +41,11 @@
   "dependencies": {
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-jobs": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/canvas": "workspace:~",
+    "@hua/compose": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/documents": "workspace:~",

@@ -1531,6 +1531,9 @@ importers:
       '@hua/tool-chains':
         specifier: workspace:~
         version: link:../../packages/agent/tool-chains
+      '@hua/tool-compose':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-compose
       '@hua/tool-documents':
         specifier: workspace:~
         version: link:../../packages/agent/tool-documents
@@ -2811,6 +2814,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../../../packages/core/session
@@ -2823,6 +2829,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
+      '@hua/compose':
+        specifier: workspace:~
+        version: link:../../media/compose
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
