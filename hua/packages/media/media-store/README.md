@@ -8,7 +8,7 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 `open(id, { start, end }, signal)` 读取闭区间，返回 object、range 和 stream。消费者须读完或取消流。urlFor 返回同源相对路径，缩略图带有生成器版本参数。pathFor 仅供 Host 内部进程使用。读取原件时拒绝指向库外的符号链接和目录联接。
 
-桌面 Host 通过 `ctx.subprocess` 在独立子进程中运行 sharp，处理元数据、缩略图和视频帧校验。开发启动器和桌面测试通过 `HUA_IMAGE_NODE` 传入普通 Node 的路径。Linux 未指定时使用 PATH 中的 node，macOS 和 Windows 安装包使用独立的 Electron Node 模式进程。子进程沿用导入或派生任务的取消信号和期限。解码失败或子进程崩溃会使本次操作失败，Host 不在进程内重试。普通 Node 下的非桌面调用仍在当前进程解码。
+桌面 Host 通过 `ctx.subprocess` 在独立子进程中运行 sharp，处理元数据、缩略图和视频帧校验。开发启动器和桌面测试通过 `HUA_IMAGE_NODE` 传入普通 Node 的路径。Linux 未指定时使用 PATH 中的 node，macOS 和 Windows 安装包使用独立的 Electron Node 模式进程。子进程以 Host 可执行文件所在的磁盘目录为工作目录，通过模块 URL 加载解码代码，避免将 app.asar 内的虚拟目录传给操作系统。子进程沿用导入或派生任务的取消信号和期限。解码失败或子进程崩溃会使本次操作失败，Host 不在进程内重试。普通 Node 下的非桌面调用仍在当前进程解码。
 
 导入时先检查文件头。PNG、JPEG、GIF 和 WebP 的元数据由 sharp 读取。支持的音视频容器仅凭文件头无法确定所有轨道信息，使用 [@hua/ffmpeg](../ffmpeg/README.md) 的 `ctx.ffmpeg.probe(path, signal)` 探测，未安装或资源校验失败时返回 HUA_MEDIA_UNAVAILABLE。PDF 通过 `%PDF-` 文件头识别并只记录字节和类型元数据。纯文本与 Markdown 由调用方提供 MIME 提示，导入时校验完整 UTF-8 内容、拒绝 NUL 字节和已识别的二进制文件头。`ImportOptions.maxDurationMs` 可在发布文件和写入索引前拒绝超时音视频。
 

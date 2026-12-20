@@ -1,4 +1,5 @@
 /** Desktop runs native image decoding in a disposable, subprocess-owned address space. */
+import { dirname } from 'node:path'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { z } from 'zod'
 
@@ -50,7 +51,8 @@ export async function processImage(runtime: ImageRuntime | undefined, input: str
   const child = runtime.spawn({
     argv: [node || (bundled || !process.versions.electron ? process.execPath : 'node'),
       '--input-type=module', '-e', worker, import.meta.url],
-    cwd: import.meta.dirname, signal, graceMs: 1000,
+    // The module URL can point inside app.asar, but the OS needs a real directory.
+    cwd: dirname(process.execPath), signal, graceMs: 1000,
     env: { ELECTRON_RUN_AS_NODE: bundled ? '1' : undefined, NODE_OPTIONS: undefined },
     stdio: { stdin: { data: JSON.stringify({ ...source, operation }) },
       stdout: { maxBytes: 2 * 1024 * 1024 }, stderr: { maxBytes: 4096 } },
