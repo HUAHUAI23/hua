@@ -50,6 +50,26 @@ it('replays before eligibility checks and uses the original rates and validated 
   ])
 })
 
+it('rounds the exact sum once for both the reservation and the final charge', async () => {
+  const { ledger, account, orderId } = setup()
+  await ledger.grant(undefined, account, { kind: 'top_up', orderId })
+  const { rules } = ledger.pricing
+  rules.get('input_tokens')!.unit = '5'
+  rules.get('cached_tokens')!.unit = '5'
+  rules.get('output_tokens')!.unit = '3'
+  const model = { ...image, taskKind: 'llm' }
+  const limits = { input_tokens: 1n, output_tokens: 4n }
+  const quote = await ledger.pricing.quote(model, 'free', limits)
+  expect(quote.H).toBe(2n) // ceil(2/5 + 4/3)
+  expect(quote.items.map(item => item.amount)).toEqual([1n, 0n, 1n])
+  const ref = { kind: 'llm', id: uuidv7() } as const
+  const hold = await ledger.reserve(undefined, account, ref, 1n, model, limits)
+  expect(hold.H).toBe(quote.H)
+  const usage = { input_tokens: 1n, cached_tokens: 0n, output_tokens: 1n }
+  const paid = await ledger.settle(undefined, hold.holdId, usage, 'receipt')
+  expect(paid).toMatchObject({ C: 1n, releasedAmount: 1n }) // ceil(2/5 + 1/3)
+})
+
 it('matches active exact rules before default, rounds up milliseconds and rejects ambiguity', async () => {
   const { ledger, now } = setup()
   const pricing = ledger.pricing

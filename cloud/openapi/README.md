@@ -24,7 +24,7 @@
 
 ### 网关接入和账本测试
 
-[ledger.ts](../api/src/contracts/ledger.ts) 定义进程内的 `Pricing` 和 `Ledger<Tx>`。网关传入共享事务、已认证账号、调用引用、权益版本、模型和用量上限。重新确认报价时用 `model.priceVersion` 指定预期版本。金额以 bigint 计算。LLM 上限传 `input_tokens` 与代表 max_tokens 的 `output_tokens`，结算时再传已计入输入的 `cached_tokens`。视频用整数毫秒。fake 采用 CLD-API §3.2 的分项向上取整。
+[ledger.ts](../api/src/contracts/ledger.ts) 定义进程内的 `Pricing` 和 `Ledger<Tx>`。网关传入共享事务、已认证账号、调用引用、权益版本、模型和用量上限。重新确认报价时用 `model.priceVersion` 指定预期版本。金额以 bigint 计算。LLM 上限传 `input_tokens` 与代表 max_tokens 的 `output_tokens`，结算时再传已计入输入的 `cached_tokens`。视频用整数毫秒。fake 按 CLD-API §3.2 合计后向上取整。报价明细先取各项整数部分，再按余数从大到小分配剩余额度，余数相同时按规则顺序分配。
 
 `createFakeCloud(now).ledger` 使用内存状态，事务参数传 `undefined`。预置免费账号使用权益版本 1，测试渠道为 `fake`。先调用 `seedGrant(accountId, source, credits)` 准备已核实的商品快照，再按同一来源调用 `grant`。相同账号与调用引用只能冻结一次，重试必须复用原参数。超时先 `lookup`，仍在运行且有进展时 `renew`。只有确认未计费才 `release`。错误计量保留冻结。真实账本可复用 [ledgerContract](../api/test/ledger-contract.ts)，每个用例提供独立账号、已核实的订单和事务执行器。
 

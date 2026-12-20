@@ -6,20 +6,31 @@ export function checked(value: bigint) {
   return value
 }
 
-/** Compute each line using its frozen unit and rate. */
+/** Round the exact total once, then allocate whole credits by largest remainder. */
 export function measure(rules: PricingRule[], usage: Usage) {
   if (Object.keys(usage).length !== rules.length) throw new Error('Incomplete usage')
-  let total = 0n
-  const items = rules.map(({ metric, unit, unit_price }) => {
+  const denominator = rules.reduce((product, rule) => product * BigInt(rule.unit), 1n)
+  let numerator = 0n
+  const lines = rules.map(({ metric, unit, unit_price }) => {
     const value = usage[metric]
     if (value === undefined) throw new Error('Incomplete usage')
     const quantity = checked(value)
-    const divisor = BigInt(unit)
-    const amount = checked((quantity * BigInt(unit_price) + divisor - 1n) / divisor)
-    total = checked(total + amount)
-    return { metric, quantity, amount }
+    const cost = quantity * BigInt(unit_price) * (denominator / BigInt(unit))
+    numerator += cost
+    return { item: { metric, quantity, amount: cost / denominator }, remainder: cost % denominator }
   })
-  return { items, H: total }
+  const H = checked((numerator + denominator - 1n) / denominator)
+  const items = lines.map(line => line.item)
+  let remaining = H - items.reduce((sum, item) => sum + item.amount, 0n)
+  for (const { item } of lines.sort((a, b) => {
+    if (a.remainder === b.remainder) return 0
+    return a.remainder > b.remainder ? -1 : 1
+  })) {
+    if (remaining === 0n) break
+    item.amount++
+    remaining--
+  }
+  return { items, H }
 }
 
 const metrics = {
