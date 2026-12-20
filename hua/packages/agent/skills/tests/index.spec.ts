@@ -44,7 +44,7 @@ it('routes seven chains to versioned instructions and stops at the requested del
     ['director-brief', 2, '剧本', ['screenplay'], '剧本版本'],
     ['director-look', 2, '风格', ['style', 'assets_extract'], '@ref'],
     ['director-board', 2, '分镜', ['storyboard', 'shots_compile'], 'PlanGraph'],
-    ['director-finish', 1, '看片', ['watch', 'review'], '成片媒体引用'],
+    ['director-finish', 2, '看片', ['watch', 'review'], '成片媒体引用'],
   ] as const) {
     const guide = await get(name)
     expect(guide?.description).toContain(trigger)
@@ -56,7 +56,7 @@ it('routes seven chains to versioned instructions and stops at the requested del
   }
 })
 
-it.each(['director-brief', 'director-look', 'director-board'])('publishes the packaged %s body with its catalog description', async (name) => {
+it.each(['director-brief', 'director-look', 'director-board', 'director-finish'])('publishes the packaged %s body with its catalog description', async (name) => {
   const get = await directorGuides()
   const guide = await get(name)
   const file = await readFile(new URL(`../${name}/SKILL.md`, import.meta.url), 'utf8')
@@ -132,4 +132,62 @@ it('keeps blocked or manually edited shots off the canvas until a new preview is
   expect(insertion).toContain('用户明确确认本次预览后，用计划的 `runId` 调用 `chain_apply`')
   expect(insertion).toContain('插入只写画布草稿，不自动运行流程或生成视频')
   expect(insertion).toContain('另有执行授权且费用审批通过后')
+})
+
+it('limits a paid redo to the authorized shot and keeps the other accepted versions', async () => {
+  const get = await directorGuides()
+  const guide = await get('director-finish')
+  expect(guide?.description).toContain('重做镜头')
+  const [generation, tracking] = (guide?.content ?? '').split('## 跟踪原任务')
+  expect(generation).toContain('只对用户明确授权的镜头调用 `flow_run`')
+  expect(generation).toContain('仅当整组生成节点都获准时才用 `groupId`')
+  expect(generation).toContain('每次生成和重做都重新估价，经费用策略放行后才派发')
+  const example = tracking?.split('## 交接示例')[1]?.split('\n').find(line => line.includes('《夜渡》'))
+  expect(example).toContain('只授权重做第二镜 sh_c3d4')
+  expect(example).toContain('重新估价获批后只提交节点 N2')
+  expect(example).toContain('第一镜 sh_a1b2 和第三镜 sh_e5f6 保留原版')
+})
+
+it('queries the original flow and task without resubmitting an uncertain result', async () => {
+  const get = await directorGuides()
+  const content = (await get('director-finish'))?.content ?? ''
+  const tracking = content.split('## 跟踪原任务')[1]?.split('## 看片与审阅')[0]
+  expect(tracking).toContain('`flow_status`')
+  expect(tracking).toContain('`genTaskId` 作为 `task_status` 的 `taskId`')
+  expect(tracking).toContain('按原调用和任务 ID 只读查询')
+  expect(tracking).toContain('「待核实」，请用户核实，禁止重发或换 ID 重试')
+  expect(tracking).toContain('仅对已确认失败且获准重做的镜头重新估价')
+  const timeout = content.split('\n').find(line => line.includes('流程 F2'))
+  expect(timeout).toContain('任务 T2，查询超时，结果待核实')
+  expect(timeout).toContain('继续查原任务 T2，未重新提交')
+})
+
+it('ties watch evidence to the reviewed shot and trims the selected version in source milliseconds', async () => {
+  const get = await directorGuides()
+  const content = (await get('director-finish'))?.content ?? ''
+  const [review, handoff = ''] = content.split('## 选版与成片')
+  expect(review).toContain('无法判断，请用户补充可读素材')
+  expect(review).toContain('只要看片时交付观察后停止')
+  expect(review).toContain('同一作品内成功的看片运行 ID')
+  expect(review).toContain('多镜观察无法唯一归到镜号时暂停核实')
+  expect(review).toContain('等用户选择保留、修改或重做')
+  expect(handoff).toContain('仅将选定的可用片段按 `shotIds` 顺序交给 `compose_final_cut`')
+  const selection = handoff.match(/选用 (M\d+) 的 (\d+)–(\d+) 秒/)
+  if (!selection) throw new Error('Missing source range in the selected shot')
+  const [, mediaId, from, to] = selection
+  const clips = [...handoff.matchAll(/(M\d+)（(\d+)–(\d+) 毫秒）/g)]
+  expect(clips.map(clip => clip[1])).toEqual(['M1', 'M2', 'M3'])
+  expect(clips[1]?.slice(1)).toEqual([mediaId, String(Number(from) * 1000), String(Number(to) * 1000)])
+})
+
+it('withholds delivery until the same composition succeeds with an output media receipt', async () => {
+  const get = await directorGuides()
+  const content = (await get('director-finish'))?.content ?? ''
+  const [instructions, example = ''] = content.split('## 交接示例')
+  expect(instructions).toContain('按合成 `taskId` 用 `compose_status` 查进度')
+  expect(instructions).toContain('只有本次合成状态为 `succeeded` 且回执含成片媒体引用 `outputMediaId` 时才报告交付')
+  const [pending, delivered] = example.split('> C7 查询成功')
+  expect(pending).toContain('任务 C7 已受理，尚无成片媒体回执，暂不能交付')
+  expect(pending).not.toContain('M7')
+  expect(delivered).toContain('状态为 succeeded，成片媒体 ID 为 M7')
 })

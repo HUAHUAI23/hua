@@ -175,7 +175,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(restrictedFailure?.content).toEqual([{ type: 'text', text: 'Error: unknown tool "skill"' }])
 })
 
-it('rebuilds recorded guide history without loading a replacement body', async () => {
+it.each(['director-board', 'director-finish'])('rebuilds recorded %s history without loading a replacement body', async name => {
   const { ctx, open } = await host()
   const director = await open('director-history')
   await ctx.agentPresets.select(director, directorId)
@@ -190,7 +190,7 @@ it('rebuilds recorded guide history without loading a replacement body', async (
   for (const message of decision.messages) director.session.append('user/message', message, { surfaceOp: 'append' })
   const callId = ToolCallId('director-history-guide')
   const loaded = await executeModelToolFixture(ctx, {
-    agent: director, name: 'skill', callId, arguments: { name: 'director-board' }, signal: new AbortController().signal,
+    agent: director, name: 'skill', callId, arguments: { name }, signal: new AbortController().signal,
   })
   expect(loaded.isError).toBe(false)
   director.session.append('tool/result', {
@@ -200,13 +200,13 @@ it('rebuilds recorded guide history without loading a replacement body', async (
   const events = await director.session.readEvents()
   expect(events.some(event => event.type === 'user/message' && event.data.source.kind === 'skill-catalog')).toBe(true)
   expect(events.some(event => event.type === 'tool/result')).toBe(true)
-  expect(JSON.stringify(events)).toContain('# director-board/v2')
+  expect(JSON.stringify(events)).toContain(`# ${name}/v2`)
 
   const replacement = vi.spyOn(ctx.skills, 'get').mockImplementation(async () => ({
-    name: 'director-board', description: 'replacement', invocation: { modelInvocable: true, userInvocable: false },
-    source: 'bundled', provider: 'replacement', content: '# director-board/v3', metadata: { version: 'director-board/v3' },
+    name, description: 'replacement', invocation: { modelInvocable: true, userInvocable: false },
+    source: 'bundled', provider: 'replacement', content: `# ${name}/v3`, metadata: { version: `${name}/v3` },
   }))
-  await expect(ctx.skills.get('director-board', { scope: director })).resolves.toMatchObject({ metadata: { version: 'director-board/v3' } })
+  await expect(ctx.skills.get(name, { scope: director })).resolves.toMatchObject({ metadata: { version: `${name}/v3` } })
   replacement.mockClear()
   const seed = structuredClone(events)
   const data = await ctx.sessionData.create(SessionId('director-history-restored'), { agentPreset: directorId }, { seed })
@@ -216,8 +216,10 @@ it('rebuilds recorded guide history without loading a replacement body', async (
       await ctx.agentPresets.mount(scoped, ctx.agentPresets.presetForSession(restoredAgent.session) ?? directorId)
     },
   })
-  expect(JSON.stringify(restored.agent.session.deriveMessages())).toContain('# director-board/v2')
-  expect(JSON.stringify(restored.agent.session.deriveMessages())).not.toContain('# director-board/v3')
+  const result = restored.agent.session.deriveMessages().find(message => message.role === 'tool')
+  expect(result?.content).toEqual(loaded.content)
+  expect(JSON.stringify(result?.content)).toContain(`# ${name}/v2`)
+  expect(JSON.stringify(restored.agent.session.deriveMessages())).not.toContain(`# ${name}/v3`)
   expect(replacement).not.toHaveBeenCalled()
 })
 
