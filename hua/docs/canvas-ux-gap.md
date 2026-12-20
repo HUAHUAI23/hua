@@ -20,3 +20,16 @@
 | 已具备 | 连线与槽位校验、多选、节点运行与组运行、参数面板、版本画廊、对话面板收起与全屏画布 | 有 | — | — |
 
 未逐一核实的项：hua 中文本节点是否另有创建入口、节点下载按钮是否存在、mina 的节点复制与粘贴是否存在。各任务实现时先核实。
+
+## 第二轮：视觉与表单全面对齐（2026-12-20）
+
+第一轮（UX-CNV）对齐了操作入口，所有任务都已合并。产品负责人要求进一步把样式、节点样式、节点操作、快捷键、节点表单输入方式全部对齐 mina（DECISIONS 2026-12-20）。
+
+| 范围 | mina 依据 | 任务 | 依赖 |
+|---|---|---|---|
+| 画布整体样式：背景、连线、选中、视口控件、保存状态 | `styles/*.css`、`components/edges/`、`CanvasViewportControls.tsx`、`SaveStatusPill.tsx` | [UX-ALN-1 #580](https://github.com/HUAHUAI23/hua/issues/580) | — |
+| 节点样式：生图、生视频、文本、上传、文档、组、连接点 | `components/nodes/` | [UX-ALN-2 #581](https://github.com/HUAHUAI23/hua/issues/581) | #580 |
+| 节点操作：工具条、右键菜单、历史版本、运行控制、全屏查看 | `StructuralNodeToolbarButton.tsx`、`panels/`、`assets/NodeAssetContextMenu` | [UX-ALN-3 #582](https://github.com/HUAHUAI23/hua/issues/582) | #581 |
+| 快捷键与快捷键说明 | `KeyboardGuideDialog.tsx` | [UX-ALN-4 #583](https://github.com/HUAHUAI23/hua/issues/583) | — |
+| 节点表单：停靠面板加提示词编辑器 | `components/dock/CanvasDock.tsx`、`composer/` | [UX-ALN-5a #584](https://github.com/HUAHUAI23/hua/issues/584) | #581 |
+| 节点表单：模型参数字段 | `forms/registry/`、`forms/field-groups/` | [UX-ALN-5b #585](https://github.com/HUAHUAI23/hua/issues/585) | #584 |
