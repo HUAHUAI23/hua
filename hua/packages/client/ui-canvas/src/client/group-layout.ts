@@ -147,8 +147,8 @@ export function projectGroupedGraph<E extends Edge = Edge>(
       const compact = group.data.nodeType === 'flow_group'
         ? COLLAPSED_FLOW_GROUP_SIZE
         : COLLAPSED_NODE_GROUP_SIZE
-      const measuredHeight = groupMetrics?.get(groupId)?.collapsedHeight ?? 0
-      const height = Math.max(compact.height, measuredHeight)
+      // Moving header actions to the toolbar can make the card shorter than its initial estimate.
+      const height = groupMetrics?.get(groupId)?.collapsedHeight ?? compact.height
       map.set(groupId, {
         ...group,
         width: compact.width,
@@ -156,7 +156,7 @@ export function projectGroupedGraph<E extends Edge = Edge>(
         style: {
           ...group.style,
           width: compact.width,
-          minHeight: compact.height,
+          minHeight: height,
           height: 'auto',
         },
       })

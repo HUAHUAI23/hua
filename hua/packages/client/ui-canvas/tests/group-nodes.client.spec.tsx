@@ -232,9 +232,11 @@ describe('group-layout pure helpers', () => {
     expect(collapsedTall.nodes.find(node => node.id === flowId)?.height).toBe(168)
     expect(collapsedTall.nodes.find(node => node.id === flowId)?.style).toMatchObject({
       width: 320,
-      minHeight: 84,
+      minHeight: 168,
       height: 'auto',
     })
+    const selected = projectGroupedGraph(cards, edges, new Set([flowId]), new Map([[flowId, { collapsedHeight: 74 }]]))
+    expect(selected.nodes.find(node => node.id === flowId)).toMatchObject({ height: 74, style: { minHeight: 74 } })
   })
 
   it('propagates group drag deltas to descendants and collects all final positions on drag end', () => {
@@ -679,8 +681,17 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       expect(container.querySelector(`[data-group-id="${createdGroupId}"]`)?.getAttribute('data-group-collapsed')).toBe('false')
     })
 
-    // Ungroup from the group header.
-    const ungroupBtn = container.querySelector(`[data-group-id="${createdGroupId}"] [data-action="ungroup"]`) as HTMLButtonElement
+    // The selected group's toolbar waits for cancellation of both the run and its members.
+    const ungroupBtn = screen.getByRole('button', { name: 'ungroup' }) as HTMLButtonElement
+    expect(ungroupBtn.disabled).toBe(true)
+    act(() => {
+      runUpdates.push(
+        { nodeId: createdGroupId, runId: 'flow-run-99', status: 'cancelled', createdAt: 1000, updatedAt: 1020 },
+        { nodeId: nodeB, runId: 'flow-run-99', status: 'cancelled', createdAt: 1000, updatedAt: 1020 },
+      )
+      wakeRunStream?.()
+    })
+    await waitFor(() => { expect(ungroupBtn.disabled).toBe(false) })
     fireEvent.click(ungroupBtn)
     await waitFor(() => {
       expect(ungroupNodeSpy).toHaveBeenCalledWith(canvasId, createdGroupId)
@@ -961,11 +972,9 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     expect(runBtn.disabled).toBe(true)
 
     fireEvent.click(confirmBtn)
-    await waitFor(() => {
-      expect(runBtn.disabled).toBe(false)
-    })
-
-    fireEvent.click(runBtn)
+    const toolbarRun = await screen.findByRole('button', { name: 'runGroup' })
+    await waitFor(() => { expect(toolbarRun.hasAttribute('disabled')).toBe(false) })
+    fireEvent.click(toolbarRun)
     await waitFor(() => {
       expect(runGroupSpy).toHaveBeenCalledWith(canvasId, groupId)
     })
