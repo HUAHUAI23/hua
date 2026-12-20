@@ -22,6 +22,7 @@ import * as db from '@hua/db'
 import { createFakeDocuments, type DocumentId } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import { newMediaObjectId, newNodeId, type CanvasId, type MediaObjectId } from '@hua/ids'
+import * as packs from '@hua/prompt-packs'
 import * as policy from '@hua/policy'
 import { createFakeStoryAssets } from '@hua/story-assets'
 import { createFakeStyleProfiles } from '@hua/style-profiles'
@@ -57,7 +58,7 @@ export function modelKey(value: string): ModelKey {
 export interface ChainTestOptions {
   readonly sessionBudget?: { USD: number; CNY: number }
   readonly missingApproval?: boolean
-  readonly local?: boolean
+  readonly local?: boolean | 'priced'
   readonly mountChains?: boolean
   readonly unavailable?: Partial<Record<ChainKey, 'HUA_CHAIN_MODEL_UNAVAILABLE' | 'HUA_CHAIN_PACK_INVALID'>>
   readonly quote?: (request: ChainRequest) => CostEstimate | undefined
@@ -293,8 +294,18 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
         capabilities: { outputKind: 'video' }, pricing: { currency: 'CNY' },
       }),
     })
-    ctx.provide('jobs', { start: vi.fn() })
-    await ctx.plugin(chainHost)
+    ctx.provide('jobs', { start: vi.fn<Context['jobs']['start']>(spec => {
+      const id = brandString<ReturnType<Context['jobs']['start']>>('job-paid')
+      spec.run({ id, append() {}, updateProgress() {} })
+      return id
+    }) })
+    await ctx.plugin(packs)
+    await ctx.plugin(chainHost, {
+      routes: options.local === 'priced' ? [{
+        ...route, price: { currency: 'CNY', input: 2, cacheRead: 1, cacheWrite: 2, output: 8 },
+        limits: { maxRepairs: 1, maxInputTokens: 128000, maxTokens: 1000 }, messageOverheadTokens: 10,
+      }] : [],
+    })
   } else if (options.mountChains !== false) ctx.provide('chains', chains)
   await mountAgentLoopTestHarness(ctx)
 

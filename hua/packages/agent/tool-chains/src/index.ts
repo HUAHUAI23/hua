@@ -9,7 +9,7 @@ import type { ApplyReceipt, AssetCandidateId, ChainRun, Selection } from '@hua/c
 import { isPlanItemBlocked } from '@hua/contracts'
 import { assertNever, rejectExtraKeys, spendDenied, toChainToolError } from './errors.ts'
 import { buildChainReadView, extractPlanSkipped, receiptToJson, type ChainReadMeta, type PlanSkippedSummary } from './read.ts'
-import { parseChainRunRequest, quoteChainRun, requireScopedRun, resolveBinding, type ChainRunQuote } from './request.ts'
+import { parseChainRunRequest, prepareChainRun, requireScopedRun, resolveBinding, type ChainRunQuote } from './request.ts'
 
 export { buildChainReadView, DEFAULT_ITEM_LIMIT, DEFAULT_TEXT_LIMIT, MAX_ITEM_LIMIT, MAX_TEXT_LIMIT } from './read.ts'
 export type { ChainReadMeta, ChainReadOptions, ChainReadPage, ChainReadView, PlanSkippedSummary, ReceiptSummary } from './read.ts'
@@ -215,12 +215,12 @@ function registerChainTools(ctx: Context): void {
       kind: 'job',
       requires: ['canvas', 'chains'],
       produces: ['chain-run'],
-      estimate(args, exec) {
+      async estimate(args, exec) {
         exec.signal.throwIfAborted()
-        const latest = quoteChainRun(ctx, args, exec)
+        const { snapshot: latest } = await prepareChainRun(ctx, args, exec)
         const previous = quotes.get(exec)
         quotes.set(exec, { initial: previous?.initial ?? latest, latest })
-        return Promise.resolve(structuredClone(latest.estimate))
+        return structuredClone(latest.estimate)
       },
       approvalDetails(_args, exec) {
         const current = quotes.get(exec)?.latest
@@ -234,6 +234,7 @@ function registerChainTools(ctx: Context): void {
             canvasId: current.canvasId,
             request: current.request,
             estimate: current.estimate,
+            ...(current.digest && { digest: current.digest }),
           },
         })
       },
@@ -267,22 +268,28 @@ function registerChainTools(ctx: Context): void {
         }
       },
     },
-    execute(args, exec) {
+    async execute(args, exec) {
       const saved = quotes.get(exec)
       quotes.delete(exec)
       if (!saved) throw spendDenied()
-      let current: ChainRunQuote
+      let prepared
       try {
-        current = quoteChainRun(ctx, args, exec)
+        prepared = await prepareChainRun(ctx, args, exec)
       } catch (error) {
         if (exec.signal.aborted) throw error
         throw spendDenied()
       }
+      const { snapshot: current, dispatch } = prepared
       if (!isDeepStrictEqual(saved.initial, current)) throw spendDenied()
       exec.signal.throwIfAborted()
       let run: ChainRun
       try {
-        run = ctx.chains.run(current.request, exec.agent, current.sessionId)
+        if (dispatch) {
+          if (!saved.initial.digest) throw spendDenied()
+          run = dispatch(saved.initial.digest)
+        } else {
+          run = ctx.chains.run(current.request, exec.agent, current.sessionId)
+        }
       } catch (error) {
         throw toChainToolError(error)
       }

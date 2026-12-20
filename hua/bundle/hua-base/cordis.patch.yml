@@ -221,6 +221,8 @@
 
     - id: hua-chains
       name: '@hua/chains'
+      config:
+        routes: []
 
     - id: hua-reference-host
       name: '@hua/tool-reference/host'

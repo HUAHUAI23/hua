@@ -9,6 +9,7 @@ import { ChainError } from './errors.ts'
 import { resolveContext, type ChainInputServices } from './input.ts'
 import { localChains } from './local.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
+import { createSpendHandler, type Routes } from './spend.ts'
 import { fingerprint, requestHash } from './stored-input.ts'
 import { workUnits } from './work-units.ts'
 
@@ -40,7 +41,7 @@ function resources(ctx: Context): NonNullable<ChainInputServices['shotResources'
 }
 
 /** 在 Cordis 注入域内捕获持久服务，运行和应用均复核画布归属。 */
-export function createChains(ctx: Context): Chains {
+export function createChains(ctx: Context, routes: Routes): Chains {
   const store = ctx.chainStore
   const jobs = ctx.chainJobs
   const readers = {
@@ -91,6 +92,9 @@ export function createChains(ctx: Context): Chains {
   }
 
   const chains: Chains = {
+    prepareSpend: createSpendHandler(ctx, routes, {
+      ...readers, chains: { get: id => access(id).run, outcome: id => chains.outcome(id) },
+    }, compilerVersion, (request, sessionId) => authorize(ctx, request, sessionId)),
     list: () => localChains.list(),
     estimate(request, sessionId) {
       authorize(ctx, request, sessionId)

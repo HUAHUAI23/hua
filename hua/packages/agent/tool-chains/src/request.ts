@@ -31,6 +31,7 @@ export interface ChainRunQuote {
   readonly canvasId: CanvasId
   readonly scope: ChainScope
   readonly request: ChainRequest
+  readonly digest?: string
   readonly estimate: CostEstimate
   readonly quotaSource: 'byok' | 'cloud'
   readonly model?: string
@@ -313,34 +314,45 @@ function resolveQuotaSource(ctx: Context): 'byok' | 'cloud' {
 }
 
 /**
- * 校验输入、核对绑定并调用 ctx.chains.estimate，返回冻结的报价快照。
+ * 校验输入并核对 Host 的模型报价，返回可供审批比较的快照。
  * @param ctx - Host 上下文。
  * @param args - 模型传入的 chain_run 参数。
  * @param exec - 当前工具执行上下文。
  * @returns 包含请求、费用估算、目标描述与额度来源的报价快照。
  */
-export function quoteChainRun(ctx: Context, args: object, exec: ToolExecution): ChainRunQuote {
+export async function quoteChainRun(ctx: Context, args: object, exec: ToolExecution): Promise<ChainRunQuote> {
+  return (await prepareChainRun(ctx, args, exec)).snapshot
+}
+
+/** 只有可序列化的报价摘要进入审批，派发函数留在 Host。 */
+export async function prepareChainRun(ctx: Context, args: object, exec: ToolExecution) {
   const bound = resolveBinding(ctx, exec, true)
   const request = parseChainRunRequest(args, bound)
+  let prepared
   let estimate: CostEstimate
   try {
-    estimate = ctx.chains.estimate(request, bound.sessionId)
+    prepared = await ctx.chains.prepareSpend?.(request, bound.agent, {
+      callId: exec.callId, rootCallId: exec.rootCallId,
+    }, exec.signal)
+    estimate = prepared?.estimate ?? ctx.chains.estimate(request, bound.sessionId)
   } catch (error) {
     throw toChainToolError(error, true)
   }
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
     throw new ChainToolInputError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', '无法确认本次运行费用，请检查模型计价配置，禁止按零元放行。')
   }
-  const model = resolveModelLabel(request, exec)
-  return structuredClone({
+  const model = prepared?.model ?? resolveModelLabel(request, exec)
+  const snapshot: ChainRunQuote = structuredClone({
     sessionId: bound.sessionId,
     canvasId: bound.canvasId,
     scope: bound.scope,
     request,
     estimate,
-    quotaSource: resolveQuotaSource(ctx),
+    quotaSource: prepared?.source ?? resolveQuotaSource(ctx),
+    ...(prepared && { digest: prepared.digest }),
     ...(model ? { model } : {}),
     target: approvalTarget(request),
     ...(request.chain === 'watch' ? { watchSegments: request.intent.segments } : {}),
   })
+  return { snapshot, dispatch: prepared?.dispatch }
 }

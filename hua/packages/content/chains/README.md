@@ -136,3 +136,5 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 `localChains` 按目录顺序加载七个真实执行器。分镜预览直接使用 DOC 中的正文、首帧和时长，按镜号覆盖手改字段。需要模型补写时另行报价和审批，两条路径共用选镜、引用解析、能力检查及逐镜报告。
 
 `hua-base` 装配风格档案与链插件。参考片面板通过 `chains.estimate/run/watch` 预览已存分镜，工具通过 `preview` 获取同一计划的运行 ID 和计划 ID。预览在单个 SQLite 事务内提交，费用与模型调用数为零，保留可审阅的阻塞项。仅在明确应用计划时调用 `canvas.insertPlan`，首次应用前按登记的摘要复核材料与画布指纹，旧记录缺少摘要时须重新预览。草稿与模型运行不能复用同一幂等键。
+
+模型调用通过 Host 专用的 `prepareSpend` 报价，`chain_run` 审批后用同一摘要派发。由 `hua-chains` 的 `routes` 按当前 Session 的 `provider` 与 `model` 精确匹配。每条路由提供 `price`（currency 与每百万 token 的 input、output、cacheRead、cacheWrite）、`limits`（maxRepairs、maxInputTokens、maxTokens）及 `messageOverheadTokens`。视觉输入另配 `vision` 的 tokensPerImage、maxFramesPerSegment 和 frameIntervalMs。输入按请求 UTF-8 字节数、逐消息开销和图片用量预检。基础配置不预设付费渠道，缺少报价时报 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`，本地预览仍可用。

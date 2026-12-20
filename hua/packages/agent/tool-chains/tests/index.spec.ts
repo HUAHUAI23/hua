@@ -95,7 +95,55 @@ describe('@hua/tool-chains', () => {
     })
     expect(await invoke(agent, 'chain_compile', { ...input, chain: 'screenplay' })).toMatchObject({ isError: true })
     expect(await invoke(agent, 'chain_compile', { ...input, intent: { ...input.intent, rewrite: true } })).toMatchObject({ isError: true })
+    const approve = vi.spyOn(ctx.approval, 'request')
+    expect(await invoke(agent, 'chain_run', { ...input, chain: 'shots_compile', idempotencyKey: 'unpriced' }))
+      .toMatchObject({ isError: true, error: { info: { code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' } } })
+    expect(approve).not.toHaveBeenCalled()
     expect(ctx.jobs.start).not.toHaveBeenCalled()
+  })
+
+  it('同一份分镜的模型补写单独报价，拒批零派发，批准后走已绑定的七链 job', async () => {
+    const { ctx, documents, openAgent, invoke } = await createChainToolHost({ local: 'priced' })
+    const agent = await openAgent('paid-plan')
+    const canvas = ctx.canvas.create({ title: '补写' })
+    ctx.canvas.bindSession(canvas.id, agent.session.id)
+    const doc = documents.create({ kind: 'canvas', id: canvas.id }, {
+      title: '渡口', kind: 'storyboard', author: 'person', content: '#shot 1 [sh_aaaa]\nduration: 4s\n---\n渡口',
+    })
+    const request = {
+      chain: 'shots_compile', locale: 'zh-Hans', idempotencyKey: 'paid',
+      intent: {
+        storyboard: { documentId: doc.id, version: 1 }, shotIds: ['sh_aaaa'],
+        assets: { includeImages: true }, video: { model: 'video', params: {} },
+      },
+    }
+    vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({ provider: route.provider, id: route.model, name: '录制' })
+    const approve = vi.spyOn(ctx.approval, 'request').mockResolvedValueOnce('rejected').mockResolvedValue('allowed-once')
+    vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true)
+    const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {
+      const text = 'duration: 4s\n---\n晨雾中的渡口'
+      yield { type: 'text-delta', index: 0, text }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+      yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 20 } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    const run = vi.spyOn(ctx.chainJobs, 'run')
+    expect(await invoke(agent, 'chain_run', request)).toMatchObject({ isError: true })
+    expect(approve).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
+    expect(await invoke(agent, 'chain_run', request)).toMatchObject({
+      isError: false, value: { chain: 'shots_compile', estimate: { amount: 0.528, currency: 'CNY' } },
+    })
+    expect(approve).toHaveBeenCalledTimes(2)
+    expect(run).toHaveBeenCalledOnce()
+    expect(ctx.jobs.start).toHaveBeenCalledOnce()
+    await vi.waitFor(() => {
+      const paid = ctx.chains.findByKey({ kind: 'canvas', id: canvas.id }, 'paid')
+      expect(paid && ctx.chains.outcome(paid.id)).toMatchObject({
+        status: 'succeeded', usage: { metrics: { calls: 1 } }, candidate: { chain: 'shots_compile' },
+      })
+    })
+    expect(stream).toHaveBeenCalledOnce()
   })
 
   it('blocks chain_run with zero service calls on rejection, budget exceeded, missing approval, missing quote, and drift', async () => {

@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-agent": "workspace:~",
+    "@deepseek-ai/dsh-attachment": "workspace:~",
     "@deepseek-ai/dsh-brand": "workspace:~",
     "@deepseek-ai/dsh-error": "workspace:~",
     "@deepseek-ai/dsh-jobs": "workspace:~",
@@ -36,14 +37,17 @@
     "@deepseek-ai/dsh-util-values": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/compiler": "workspace:~",
+    "@hua/connections": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~",
     "@hua/prompt-packs": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@hua/style-profiles": "workspace:~",
+    "@hua/usage": "workspace:~",
     "zod": "4.6.6"
   },
   "devDependencies": {

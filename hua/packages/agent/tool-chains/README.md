@@ -4,7 +4,7 @@
 
 - `chain_list`（`instant` / `read`）：按注册顺序返回七链目录、所需输入、结果类别与可用状态。
 - `chain_compile`（`instant` / `draft`）直接预览已存分镜，返回计划 ID、运行 ID、镜头数与阻塞镜号。画布与幂等键取自调用会话，逐镜报告通过 `chain_read` 查询。禁止自动补写。
-- `chain_run`（`job` / `spend`）：复用 `ctx.chains.estimate` 报价，经 `@hua/agent-kit` 与 `@hua/policy` 预算及审批门控放行后，再调用 `ctx.chains.run` 启动后台运行；看片链审批前明确列出待发送媒体与区间，拒批、超预算或审批期间输入/报价变化时零调用。
+- `chain_run`（`job` / `spend`）：通过 `ctx.chains.prepareSpend` 冻结实际模型、提示词、输入与额度。经 `@hua/agent-kit` 与 `@hua/policy` 预算及审批门控放行后，重新报价并核对摘要，再派发后台运行；看片链审批前明确列出待发送媒体与区间，拒批、超预算或审批期间输入/报价变化时零调用。
 - `chain_read`（`instant` / `read`）：默认返回紧凑状态与结果摘要（稳定键、版本、进度、用量与诊断）；长正文、资产列表、编译报告、审阅报告与看片观察通过 `itemKey`、`offset`、`limit` 分页读取。
 - `chain_apply`（`instant` / `draft`）：本地确认整份候选或单个资产项，不重新调用模型、不走付费审批；报告类链、工作台候选及跨画布编译计划禁止直接应用。
 - `chain_cancel`（`instant` / `draft`）：显式停止当前作用域内尚未完成的运行，终态保持不变。
