@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
@@ -52,8 +54,10 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
     const card = await waitForNode('画一只猫')
     await page.screenshot({ path: test.info().outputPath('prompt.png') })
-    await page.getByRole('button', { name: /^(Run|运行)$/ }).click()
+    await page.getByRole('dialog', { name: /Node preview|节点预览/ }).getByRole('button', { name: /^(Close|关闭)$/ }).click()
+    await page.locator('[data-node-toolbar]').getByRole('button', { name: /Run node|运行节点/ }).click()
     await expect(card).toContainText(/Completed|已完成/)
+    await expect(page.getByRole('button', { name: /Download original|下载原文件/ })).toBeEnabled()
     const image = card.getByRole('img')
     await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     const bar = await page.locator('[data-canvas-selection-bar]').boundingBox()
@@ -82,7 +86,7 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     const pane = page.locator('.react-flow__pane')
     const menu = page.getByRole('menu', { name: /New node|新建节点/ })
     const items = menu.getByRole('menuitem')
-    const kinds = ['image_generation', 'video_generation', 'local_upload', 'text', 'node_group', 'flow_group']
+    const kinds = ['image_generation', 'video_generation', 'local_upload', 'audio', 'text', 'node_group', 'flow_group']
     const box = await pane.boundingBox()
     if (!box) throw new Error('canvas pane is not visible')
     const point = (fx: number, fy: number) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy })
@@ -96,7 +100,7 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
 
     const video = point(0.3, 0.35)
     await page.mouse.dblclick(video.x, video.y)
-    await expect(items).toHaveCount(6)
+    await expect(items).toHaveCount(kinds.length)
     expect(await items.evaluateAll(elements => elements.map(element => element.getAttribute('data-node-kind')))).toEqual(kinds)
     const menuBox = await menu.boundingBox()
     expect(menuBox && Math.abs(menuBox.x - video.x) < 16 && menuBox.y <= video.y && video.y <= menuBox.y + menuBox.height).toBe(true)
@@ -111,13 +115,13 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
     const text = point(0.7, 0.35)
     await page.mouse.click(text.x, text.y, { button: 'right' })
-    await expect(items).toHaveCount(6)
+    await expect(items).toHaveCount(kinds.length)
     await menu.getByRole('menuitem', { name: /^(Text|文本)/ }).click()
     await expectCenteredAt('.react-flow__node-text', text)
 
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
-    await expect(items).toHaveCount(6)
     const picker = page.waitForEvent('filechooser')
+    await expect(items).toHaveCount(kinds.length)
     await menu.getByRole('menuitem', { name: /Local upload|本地上传/ }).click()
     await (await picker).setFiles({ name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') })
     await expect(page.locator('.react-flow__node-local_upload')).toHaveCount(1)
@@ -561,5 +565,162 @@ test('大图概览框选松手保留选区，单击空白处后 Delete 不删除
       if (blocks.some(block => block.text?.includes(prompt))) return { name: 'canvas_add_nodes', input: { nodes } }
       return options.defaultReply
     }),
+  })
+})
+
+test('节点工具条与快捷键复制参数、错位粘贴，撤销后可再创建副本', async () => {
+  await withApp(async ({ openCanvas, page }) => {
+    await openCanvas()
+    const pane = page.locator('.react-flow__pane')
+    const box = (await pane.boundingBox())!
+    await page.mouse.dblclick(box.x + box.width * 0.3, box.y + box.height * 0.48)
+    await page.getByRole('menuitem', { name: /Generate image|生成图片/ }).click()
+    const nodes = page.locator('.react-flow__node-image_generation')
+    const toolbar = page.locator('[data-node-toolbar]')
+    const prompt = page.getByTestId('generation-node-inspector').locator('textarea').first()
+    const run = toolbar.getByRole('button', { name: /Run node|运行节点/ })
+    await expect(run).toBeDisabled()
+    await prompt.fill('雨后街道，远处有一盏暖黄色的路灯')
+    await prompt.press('ControlOrMeta+a')
+    await prompt.press('ControlOrMeta+c')
+    await prompt.press('ControlOrMeta+v')
+    await expect(nodes).toHaveCount(1)
+    await expect(run).toBeEnabled()
+    const quality = page.locator('[data-param-key="quality"] select')
+    await quality.selectOption('high')
+    const original = (await nodes.boundingBox())!
+    await nodes.click({ position: { x: 18, y: 18 } })
+    await page.keyboard.press('ControlOrMeta+c')
+    await page.keyboard.press('ControlOrMeta+v')
+    await expect(nodes).toHaveCount(2)
+    const selected = page.locator('.react-flow__node-image_generation.selected')
+    await expect(selected).toContainText('雨后街道')
+    await expect(prompt).toHaveValue('雨后街道，远处有一盏暖黄色的路灯')
+    await expect(quality).toHaveValue('high')
+    await expect.poll(async () => (await selected.boundingBox())?.x).toBeGreaterThan(original.x)
+    expect((await selected.boundingBox())!.y).toBeGreaterThan(original.y)
+    await page.screenshot({ path: test.info().outputPath('node-toolbar.png') })
+    await expect(toolbar.getByRole('button', { name: /Download original|下载原文件/ })).toBeDisabled()
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(nodes).toHaveCount(1)
+    await nodes.click({ position: { x: 18, y: 18 } })
+    await toolbar.getByRole('button', { name: /Duplicate|创建副本/ }).click()
+    await expect(nodes).toHaveCount(2)
+    await toolbar.getByRole('button', { name: /Delete|删除/ }).click()
+    await expect(nodes).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(nodes).toHaveCount(2)
+  })
+})
+
+test('复制节点后从系统剪贴板粘贴图片只导入一次，不粘贴旧节点', async () => {
+  await withApp(async ({ openCanvas, page }) => {
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="text"]').click()
+    const text = page.locator('.react-flow__node-text')
+    await expect(text).toHaveCount(1)
+    await text.click({ position: { x: 16, y: 14 } })
+    await page.keyboard.press('ControlOrMeta+c')
+    await expect(page.getByText(/Nodes copied|已复制节点/)).toBeVisible()
+    await page.evaluate(async png => {
+      const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })])
+    }, MOCK_PNG_BASE64.scene)
+    await page.keyboard.press('ControlOrMeta+v')
+    const images = page.locator('.react-flow__node-local_upload img')
+    await expect(images).toHaveCount(1)
+    await expect(text).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(images).toHaveCount(0)
+    await expect(page.locator('.react-flow__node')).toHaveCount(1)
+    await text.click({ position: { x: 16, y: 14 } })
+    await page.keyboard.press('ControlOrMeta+c')
+    await page.keyboard.press('ControlOrMeta+v')
+    await expect(text).toHaveCount(2)
+    await expect(images).toHaveCount(0)
+  })
+})
+
+test('手动新建音频节点，播放原件并随撤销重做恢复媒体引用', async () => {
+  const root = process.env.HUA_FFMPEG_ROOT || '/usr'
+  const ffmpeg = join(root, 'bin', 'ffmpeg')
+  await withApp(async ({ openCanvas, page, home, resizeWindow }) => {
+    await resizeWindow(1024, 720)
+    await page.emulateMedia({ colorScheme: 'dark' })
+    const wav = join(home, 'sine.wav')
+    execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', wav])
+    const buffer = readFileSync(wav)
+    await openCanvas()
+    const choose = async (data: Buffer) => {
+      await page.getByRole('button', { name: /New node|新建节点/ }).click()
+      const chooser = page.waitForEvent('filechooser')
+      await page.locator('[data-node-kind="audio"]').click()
+      await (await chooser).setFiles({ name: 'Rain sound effect — long original audio track.wav', mimeType: 'audio/wav', buffer: data })
+    }
+    const audio = page.locator('.react-flow__node-local_upload audio')
+    await choose(Buffer.from('not audio'))
+    const error = page.getByRole('alert').filter({ hasText: /Some files could not be imported|部分文件导入失败/ })
+    await expect(error).toBeVisible()
+    await expect(audio).toHaveCount(0)
+    await error.getByRole('button').click()
+    await choose(buffer)
+    await expect(audio).toHaveCount(1)
+    await audio.evaluate(async element => {
+      const player = element as HTMLAudioElement
+      player.muted = true
+      await player.play()
+    })
+    await expect.poll(() => audio.evaluate(el => (el as HTMLAudioElement).currentTime)).toBeGreaterThan(0)
+    await audio.evaluate(el => { (el as HTMLAudioElement).pause() })
+    await expect(page.locator('.react-flow__node-local_upload')).toContainText('0:04')
+    await expect(page.locator('.react-flow__node-local_upload.selected')).toHaveCount(1, { timeout: 5000 })
+    await expect(page.getByRole('button', { name: /Download original|下载原文件/ })).toBeEnabled()
+    await page.screenshot({ path: test.info().outputPath('node-audio.png') })
+    await page.getByRole('button', { name: /Download original|下载原文件/ }).click()
+    await expect(async () => {
+      expect(readFileSync(join(home, 'download.wav')).equals(buffer)).toBe(true)
+    }).toPass({ timeout: 5000 })
+    await page.locator('.react-flow__node-local_upload').click({ position: { x: 22, y: 18 } })
+    const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT duration_ms FROM media_objects WHERE mime = 'audio/wav'").get()).toMatchObject({ duration_ms: 4000 })
+      const refs = () => db.prepare("SELECT id FROM media_refs WHERE owner_kind = 'canvas_node' AND role = 'source' AND deleted_at IS NULL").all()
+      const original = refs()
+      expect(original).toHaveLength(1)
+      await page.locator('[data-node-toolbar]').getByRole('button', { name: /^(Copy|复制)$/ }).click()
+      await page.keyboard.press('ControlOrMeta+v')
+      await expect(audio).toHaveCount(2)
+      expect(refs()).toHaveLength(2)
+      await page.keyboard.press('ControlOrMeta+z')
+      await expect(audio).toHaveCount(1)
+      expect(refs()).toEqual(original)
+      await page.keyboard.press('ControlOrMeta+z')
+      await expect(audio).toHaveCount(0)
+      expect(refs()).toHaveLength(0)
+      await page.keyboard.press('ControlOrMeta+Shift+z')
+      await expect(audio).toHaveCount(1)
+      expect(refs()).toEqual(original)
+    } finally {
+      db.close()
+    }
+  }, { mediaImport: true, downloadFile: 'download.wav' })
+})
+
+test('从工具条移出最后一个成员会解组，撤销恢复原组', async () => {
+  await withApp(async ({ openCanvas, page }) => {
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="node_group"]').click()
+    const group = page.locator('.react-flow__node-node_group')
+    const member = page.locator('.react-flow__node-text')
+    await expect(group).toHaveCount(1)
+    await member.click()
+    const before = await member.boundingBox()
+    await page.locator('[data-node-toolbar]').getByRole('button', { name: /Remove from group|移出组/ }).click()
+    await expect(group).toHaveCount(0)
+    expect(await member.boundingBox()).toEqual(before)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(group).toHaveCount(1)
   })
 })

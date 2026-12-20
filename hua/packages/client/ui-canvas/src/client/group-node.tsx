@@ -1,3 +1,4 @@
+import { ToolbarRun } from './node-toolbar.tsx'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasNode, GenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
@@ -329,6 +330,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
       data-group-status={summary.status}
       data-selected={selected ? 'true' : 'false'}
     >
+      {isFlowGroup && selected && <ToolbarRun id={id} label={t('runGroup')} disabled={!canRunGroup} run={handleRunGroup} />}
       <div ref={chromeRef} className={css.groupChrome} data-group-chrome="true">
         <header className={css.groupHeader} data-group-header="true">
         <button

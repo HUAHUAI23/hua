@@ -1,0 +1,190 @@
+/** 关闭并重开同一 SQLite 文件，保留 CHN、DOC 和 PLY 各自已提交的数据。 */
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import {
+  applyStoredCandidate, CHAIN_MIGRATIONS, ChainJobs, ChainStore, recoverStoredApplications,
+  type ChainApplicationHost, type PlaybookChains,
+} from '@hua/chains'
+import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
+import { createDocumentsService, DOCUMENT_MIGRATIONS } from '@hua/documents'
+import { newCanvasId, uuidv7 } from '@hua/ids'
+import {
+  createPlaybookRunner, PLAYBOOK_MIGRATIONS, type RequestId, type StageId, type StepId,
+} from '@hua/playbooks'
+import { expect, it, onTestFinished, vi } from 'vitest'
+
+const person = { author: 'person' } as const
+const usage = { amount: 1, currency: 'CNY', metrics: { calls: 1 } }
+const session = brandString<Parameters<ChainStore['reserve']>[1]>('session')
+const stageId = brandString<StageId>('draft')
+const stepId = brandString<StepId>('write')
+
+function unused(): never {
+  throw new Error('不应调用其他目标')
+}
+
+function setup() {
+  const { database, path, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  const scope = { kind: 'canvas', id: newCanvasId() } as const
+  const dispatch = vi.fn()
+  const apply = vi.fn()
+  const checkpoint = vi.fn()
+
+  function open(connection: HuaDatabase) {
+    connection.registerMigrations('documents', DOCUMENT_MIGRATIONS)
+    connection.registerMigrations('chains', CHAIN_MIGRATIONS)
+    connection.registerMigrations('playbooks', PLAYBOOK_MIGRATIONS)
+    for (const entityType of ['document', 'document_version', 'script_method', 'script', 'script_checkpoint']) {
+      connection.registerBackupTable({ table: `${entityType}s`, entityType })
+    }
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.provide('huaDb', connection)
+    const documents = createDocumentsService(ctx)
+    const store = new ChainStore(connection, event => { ctx.emit('hua/chains/applied', event) })
+    ctx.provide('chainStore', store)
+    const jobs = new ChainJobs(ctx)
+    const host: ChainApplicationHost = {
+      authorize: () => {},
+      verify: () => undefined,
+      targets: {
+        documents, storyAssets: { get: unused, manifest: unused, upsert: unused },
+        styleProfiles: { read: unused, save: unused }, generation: { spec: unused },
+        resolveBinding: unused, insertPlan: unused,
+      },
+      context(id) {
+        const { request } = store.get(id)
+        if (request.chain !== 'screenplay' || !request.intent.source) return unused()
+        const source = request.intent.source
+        const { content } = documents.read(source.documentId, { version: source.version })
+        return { documents: [{ ...source, content }], media: [] }
+      },
+    }
+    const playbookChains: PlaybookChains = {
+      run(playbookRunId, request) {
+        dispatch()
+        return store.reserve({ playbookRunId, request, initiator: person, packDigest: 'test' }, session, usage.currency).run
+      },
+      apply(owner, id, origin) {
+        apply()
+        const receipt = applyStoredCandidate(store, host, id, { kind: 'all' }, origin, owner)
+        if (receipt.kind !== 'document') return unused()
+        return receipt
+      },
+    }
+    const runner = createPlaybookRunner({
+      ctx, database: connection, documents, playbookChains, recoverOnStart: true,
+      chains: {
+        estimate: () => usage, get: id => jobs.get(id), findByKey: (s, key) => jobs.findByKey(s, key),
+        outcome: id => jobs.outcome(id), cancel: id => jobs.cancel(id),
+      },
+      approved: () => true, canAccess: s => s.kind === scope.kind && s.id === scope.id, origin: () => person,
+      onCheckpoint: checkpoint,
+    })
+    function sql(statement: string) {
+      connection.transaction(db => { db.exec(statement) })
+    }
+    async function restart() {
+      await ctx.fiber.dispose()
+      connection.close()
+      const next = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
+      onTestFinished(() => { next.close() })
+      return open(next)
+    }
+    return { documents, store, host, runner, sql, restart }
+  }
+
+  const first = open(database)
+  const method = first.runner.publish(scope, {
+    name: '全剧', language: 'zh-Hans', formatVersion: 1, delivery: { stageId, stepId },
+    stages: [{ id: stageId, title: '初稿', steps: [{
+      id: stepId, title: '剧本', instruction: '写全剧', scope: 'series', context: [{ kind: 'source' }],
+    }] }],
+  })
+  const doc = first.documents.create(scope, { kind: 'text', title: '原文', content: '雨夜', ...person })
+  const source = { documentId: doc.id, version: 1 }
+  const work = first.runner.create(scope, {
+    methodId: method.id, title: '相遇', source, episodes: [{ episode: 1, title: '雨夜' }],
+  })
+  const step = { scriptId: work.id, expectedRevision: work.revision, ...work.focus }
+  const quote = first.runner.estimate(step)
+  const key = brandString<RequestId>(uuidv7())
+  const started = first.runner.run(step, quote.id, key)
+  function settle() {
+    first.store.settle(started.chainRunId!, {
+      status: 'succeeded', usage, diagnostics: [],
+      candidate: { chain: 'screenplay', content: '雨夜相遇。', basisRefs: [source] },
+    })
+  }
+  return { first, work, step, settle, started, dispatch, apply, checkpoint }
+}
+
+it('重启前候选尚未提交，由 CHN 确认中断，原请求重放不再次派发', async () => {
+  const { first, work, step, started, dispatch, apply } = setup()
+  const { runner } = await first.restart()
+  expect(runner.read(work.id).activeRun).toBeNull()
+  expect(runner.run(step, started.quoteId, started.requestId)).toMatchObject({ id: started.id, state: 'interrupted' })
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  expect(apply).not.toHaveBeenCalled()
+})
+
+it('DOC 提交前中断且没有唯一回执时保留未知状态，不再次写入', async () => {
+  const { first, work, step, settle, started, dispatch, apply, checkpoint } = setup()
+  const id = started.chainRunId!
+  settle()
+  first.runner.reconcile(started.id)
+  first.sql("CREATE TRIGGER stop_doc BEFORE INSERT ON document_versions BEGIN SELECT RAISE(ABORT, 'offline'); END")
+  expect(() => first.runner.decide(step, started.id, 'adopt')).toThrow('HUA_PLY_OUTCOME_UNKNOWN')
+  first.sql('DROP TRIGGER stop_doc')
+  const next = await first.restart()
+  expect(recoverStoredApplications(next.store, next.host, id)).toEqual([])
+  expect(next.runner.reconcile(started.id).state).toBe('unknown')
+  expect(next.runner.read(work.id)).toMatchObject({ revision: 1, actions: ['reconcile'], checkpoints: [] })
+  expect(() => next.runner.estimate(step)).toThrow('HUA_PLY_BUSY')
+  expect(next.documents.list(work.scope, { kind: 'script' })).toEqual([])
+  expect(checkpoint).not.toHaveBeenCalled()
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  expect(apply).toHaveBeenCalledTimes(1)
+})
+
+it('候选、DOC 回执和检查点分次中断，反复重启仅计费一次并提交一份稿件和一个检查点', async () => {
+  const { first, work, step, settle, started, dispatch, apply, checkpoint } = setup()
+  const id = started.chainRunId!
+  settle()
+  first.sql(`CREATE TRIGGER stop_candidate BEFORE UPDATE ON script_runs WHEN NEW.state='awaiting_checkpoint'
+    BEGIN SELECT RAISE(ABORT, 'offline'); END`)
+  expect(() => first.runner.reconcile(started.id)).toThrow('HUA_PLY_STORAGE_FAILED')
+  first.sql('DROP TRIGGER stop_candidate')
+  const second = await first.restart()
+  expect(second.runner.read(work.id).activeRun).toMatchObject({ state: 'awaiting_checkpoint', usage })
+
+  second.sql(`CREATE TRIGGER stop_receipt BEFORE UPDATE ON chain_applications WHEN NEW.state='applied'
+    BEGIN SELECT RAISE(ABORT, 'offline'); END`)
+  expect(() => second.runner.decide(step, started.id, 'adopt')).toThrow('HUA_PLY_OUTCOME_UNKNOWN')
+  second.sql('DROP TRIGGER stop_receipt')
+  const third = await second.restart()
+  expect(third.runner.read(work.id)).toMatchObject({ revision: 1, activeRun: { state: 'unknown' }, actions: ['reconcile'] })
+  expect(() => third.runner.decide(step, started.id, 'adopt')).toThrow('HUA_PLY_BUSY')
+  expect(third.documents.list(work.scope, { kind: 'script' })).toHaveLength(1)
+
+  third.sql(`CREATE TRIGGER stop_checkpoint AFTER UPDATE ON script_runs WHEN NEW.state='adopted'
+    BEGIN SELECT RAISE(ABORT, 'offline'); END`)
+  expect(recoverStoredApplications(third.store, third.host, id)).toHaveLength(1)
+  expect(() => third.runner.reconcile(started.id)).toThrow('HUA_PLY_OUTCOME_UNKNOWN')
+  expect(third.runner.read(work.id)).toMatchObject({ revision: 1, activeRun: { state: 'unknown' }, checkpoints: [] })
+  expect(checkpoint).not.toHaveBeenCalled()
+  third.sql('DROP TRIGGER stop_checkpoint')
+  const fourth = await third.restart()
+  expect(fourth.runner.read(work.id)).toMatchObject({ revision: 2, activeRun: null, checkpoints: [{ runId: started.id }] })
+
+  const last = await fourth.restart()
+  expect(last.runner.reconcile(started.id).state).toBe('adopted')
+  expect(last.runner.decide(step, started.id, 'adopt').checkpoints).toHaveLength(1)
+  expect(last.runner.run(step, started.quoteId, started.requestId).id).toBe(started.id)
+  expect(last.store.outcome(id)).toMatchObject({ usage, receipts: [{ kind: 'document', version: 1 }] })
+  expect(last.documents.list(work.scope, { kind: 'script' })).toEqual([expect.objectContaining({ currentVersion: 1 })])
+  expect(checkpoint).toHaveBeenCalledTimes(1)
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  expect(apply).toHaveBeenCalledTimes(1)
+})

@@ -33,6 +33,7 @@ interface ReplayOptions {
   beforePoll?: () => Promise<void>
   asyncImage?: boolean
   mediaImport?: boolean
+  downloadFile?: string
 }
 
 const root = resolve(import.meta.dirname, '../..')
@@ -256,7 +257,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           if (options.mediaImport) {
             await app.evaluate(({ session }, destination) => {
               session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(destination) })
-            }, join(home, 'download.png'))
+            }, join(home, options.downloadFile ?? 'download.png'))
           }
           await waitForClientActivation(page)
           return { app, page }

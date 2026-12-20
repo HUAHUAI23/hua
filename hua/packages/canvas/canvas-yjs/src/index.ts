@@ -25,6 +25,7 @@ import type { CanvasId, MediaObjectId, NodeId, ProjectId } from '@hua/ids'
 import { newCanvasId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
+import { captureNodes, pasteNodes } from './clipboard.ts'
 import { invalidOperation, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
@@ -262,6 +263,7 @@ function removalOps(nodes: readonly CanvasNode[], ids: readonly string[]): Canva
 
 /** Canvas metadata and view preferences for Home. */
 export class CanvasRemoteController extends TypertRemoteService {
+  private readonly clipboard = new WeakMap<AbortSignal, { canvasId: CanvasId; nodes: CanvasNode[] }>()
   private readonly lastImage = new WeakMap<AbortSignal, Map<CanvasId, { seq: number; nodeId: NodeId; undo: readonly CanvasOp[] }>>()
 
   static inject = ['huaDb', 'canvasYjs', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
@@ -326,6 +328,32 @@ export class CanvasRemoteController extends TypertRemoteService {
     }
     if (edit.op === 'add') {
       return this.ctx.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }], origin).seq
+    }
+    if (edit.op === 'copy_nodes' || edit.op === 'duplicate_nodes' || edit.op === 'paste_nodes') {
+      const snapshot = this.ctx.canvas.read(id)
+      const saved = this.clipboard.get(peer.signal)
+      const copied = edit.op === 'paste_nodes'
+        ? saved?.canvasId === id ? saved.nodes : undefined
+        : captureNodes(snapshot.nodes, edit.nodeIds)
+      if (!copied) throw invalidOperation('Clipboard is empty for this canvas')
+      if (edit.op === 'copy_nodes') {
+        this.clipboard.set(peer.signal, { canvasId: id, nodes: copied })
+        return snapshot.seq
+      }
+      const { ops, first } = pasteNodes(copied, snapshot.nodes)
+      const result = this.ctx.canvas.apply(id, ops, origin)
+      return { seq: result.seq, nodeId: NodeIdSchema.parse(result.created[first]) }
+    }
+    if (edit.op === 'detach') {
+      const nodes = this.ctx.canvas.read(id).nodes
+      const member = nodes.find(node => node.id === edit.nodeId)
+      if (!member?.frame.parentId) throw invalidOperation('Select a grouped node')
+      const { parentId, ...frame } = member.frame
+      const hasSibling = nodes.some(node => node.id !== member.id && node.frame.parentId === parentId)
+      const op: CanvasOp = hasSibling
+        ? { op: 'move', detach: true, frames: { [member.id]: frame } }
+        : { op: 'ungroup', groupId: parentId }
+      return this.ctx.canvas.apply(id, [op], origin).seq
     }
     if (edit.op === 'remove_nodes') {
       const ops = removalOps(this.ctx.canvas.read(id).nodes, edit.nodeIds)
@@ -1615,7 +1643,7 @@ function deriveChanges(before: CanvasSnapshot, writes: readonly CanvasWrite[], s
           add({ kind: 'field_changed', nodeId: write.node.id, field, ...(summary === undefined ? {} : { summary }) })
         }
         if (!jsonEqual(prior.frame, write.node.frame)) {
-          add({ kind: 'field_changed', nodeId: write.node.id, field: 'frame', summary: summarizeFrame(write.node) })
+          add({ kind: 'field_changed', nodeId: write.node.id, field: 'frame', summary: summarizeFrame(write.node, prior.frame.parentId) })
         }
       }
       nodes.set(write.node.id, write.node)
@@ -1669,9 +1697,11 @@ function readDataField(data: CanvasNode['data'], field: string): string | number
   }
 }
 
-function summarizeFrame(node: CanvasNode): string {
+function summarizeFrame(node: CanvasNode, previousParent: NodeId | undefined): string {
   const { x, y } = node.frame.position
-  return `position (${x}, ${y})`
+  const position = `position (${x}, ${y})`
+  if (node.frame.parentId === previousParent) return position
+  return node.frame.parentId ? `${position}, group ${node.frame.parentId}` : `${position}, ungrouped`
 }
 
 function boundSummary(value: string): string {
