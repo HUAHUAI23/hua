@@ -276,7 +276,7 @@ it.each([
   agent.ctx.on('approval/request', ask)
   const pending = invoke('generate_image', { nodeId: a })
   if (decision === 'require_approval') {
-    await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce())
+    await vi.waitFor(() => { expect(ask).toHaveBeenCalledOnce() })
     expect(create).not.toHaveBeenCalled()
     answer.resolve('allowed-once')
     expect((await pending).isError).toBe(false)
@@ -337,7 +337,7 @@ async function concurrentApprovals(state: 'reserved' | 'settled' | 'in-flight') 
     })
   }
   const pending = [invoke('generate_image', { nodeId: a }, 'a'), invoke('generate_image', { nodeId: b }, 'b')] as const
-  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => { expect(ask).toHaveBeenCalledTimes(2) })
   expect(create).not.toHaveBeenCalled()
   first.resolve('allowed-once')
   if (state === 'settled') {
