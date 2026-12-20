@@ -139,6 +139,11 @@ describe('Hua CI workflows', () => {
     expect(commandText).toContain('xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh')
     expect(commandText).toContain('xvfb-run -a pnpm --filter @hua/e2e test')
     expect(commandText).not.toContain('--changed')
+    const upload = steps(full, 'full-checks').find(step => step.uses === 'actions/upload-artifact@v4')
+    expect(upload).toMatchObject({
+      if: 'failure()',
+      with: { name: 'hua-e2e-results', path: 'hua/e2e/.results', 'include-hidden-files': true },
+    })
   })
 
   // The POSIX fixture treats D:/ as a synthetic path without touching a real drive.

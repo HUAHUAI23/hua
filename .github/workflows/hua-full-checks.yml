@@ -60,5 +60,6 @@ jobs:
         with:
           name: hua-e2e-results
           path: hua/e2e/.results
+          include-hidden-files: true
           retention-days: 7
-          if-no-files-found: ignore
+          if-no-files-found: warn
