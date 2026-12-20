@@ -16,6 +16,7 @@ class Dispatch(unittest.TestCase):
         state = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         (state / "pools.conf").write_text("codex 2\naiproxy 2\n")
         self.enterContext(patch("controller.STATE", state))
+        self.enterContext(patch("common.AGY_MODEL", state / "agy-model"))
         self.enterContext(patch("controller.HEALTH", state / "health.json"))
         self.enterContext(patch("controller.slots", return_value={
             f"E{i}": f"E{i}-test" for i in range(1, 5)}))
@@ -25,7 +26,7 @@ class Dispatch(unittest.TestCase):
         self.issues = self.enterContext(patch("controller.gh"))
         self.enterContext(patch("controller.recorded_branch", return_value=None))
         self.idle = self.enterContext(patch("controller.idle", return_value=True))
-        self.pull = self.enterContext(patch("controller.pull", return_value=dict(comments=[])))
+        self.pull = self.enterContext(patch("controller.pull", return_value=dict(comments=[], isDraft=False)))
         self.start = self.enterContext(patch("controller.start"))
         self.enterContext(patch("controller.store"))
         self.enterContext(patch("controller.run"))
@@ -47,6 +48,95 @@ class Dispatch(unittest.TestCase):
             job = new_task(dict(issue, labels=set()), "E2", "codex", "E1-test")
             job.update(kind="review", slot="E1", pr=number + 10, pool=None, sid="old-session", sid_cli="codex")
             self.jobs.return_value.append(job)
+
+    @patch("controller.close_later")
+    @patch("rebase.read", return_value={})
+    def test_return_routes_to_branch_with_full_instruction(self, read_sync, close):
+        self.queue_reviews(1)
+        job = self.jobs.return_value[0]
+        for state, who in (("queued", "B0-claude"), ("waiting", "E1-test"), ("queued", "E4-other")):
+            with self.subTest(state=state, who=who):
+                job.update(state=state, kind="review", slot="E1", pool=None, sid="review")
+                note = f"/changes {who}\n修复超时"
+                self.pull.return_value = dict(number=11, state="OPEN", isDraft=False, headRefName="e2/T-fix",
+                                              headRefOid="head", commits=[dict(committedDate="1")],
+                                              comments=[dict(createdAt="2", body=note)])
+                cycle()
+                self.assertEqual((job["kind"], job["slot"], job["review_note"]), ("fix", "E2", note))
+                self.assertIn(note, command(dict(job, directory="checkout", id="E2-test"))[-1])
+
+    @patch("controller.time.time")
+    def test_same_pool_waits_and_requires_another_slot(self, clock):
+        self.queue_reviews(1)
+        (self.root / "pools.conf").write_text("codex 2\n")
+        clock.side_effect = [100, 1900, 1901, 1902]
+        cycle()
+        cycle()
+        self.idle.side_effect = lambda slot, alert: slot == "E2"
+        cycle()
+        self.start.assert_not_called()
+        self.idle.side_effect = None
+        with patch("controller.run") as run, patch("builtins.print") as log:
+            cycle()
+        job, reviewer = self.start.call_args.args
+        self.assertEqual((job["pool"], job["slot"], reviewer), ("codex", "E1", "E1-test"))
+        self.assertIn("同池审查（降级）", str(run.call_args_list))
+        self.assertIn("同池审查（降级）", str(log.call_args_list))
+
+    @patch("controller.time.time")
+    def test_cross_pool_recovery_takes_priority_after_cooldown(self, clock):
+        self.queue_reviews(1)
+        save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2000)))
+        clock.side_effect = [100, 2001]
+        cycle()
+        self.start.assert_not_called()
+        cycle()
+        job = self.start.call_args.args[0]
+        self.assertEqual(job["pool"], "aiproxy")
+        self.assertNotIn("cross_unavailable", job)
+
+    @patch("controller.time.time")
+    def test_repeated_quota_probes_preserve_review_wait(self, clock):
+        self.queue_reviews(1)
+        job = self.jobs.return_value[0]
+        path = self.root / "health.json"
+        save(path, dict(codex={}, agy={}, aiproxy=dict(probe=True, until=110)))
+        clock.return_value = 100
+        cycle()
+        pause = self.root / "pause-codex"
+        pause.touch()
+        for now in (110, 1911):
+            clock.return_value = now
+            cycle()
+            self.start.assert_called_once()
+            self.start.reset_mock()
+            self.assertEqual(job["pool"], "aiproxy")
+            health = read(path)
+            retry(job, health["aiproxy"], "quota", now + 1, "额度耗尽")
+            save(path, health)
+        pause.unlink()
+        clock.return_value = 3712
+        cycle()
+        self.start.assert_called_once()
+        self.assertEqual((job["pool"], job["slot"]), ("codex", "E1"))
+        self.assertEqual(read(path)["aiproxy"]["until"], 3712)
+
+    @patch("controller.time.time")
+    def test_recovery_while_slots_busy_restarts_wait(self, clock):
+        self.queue_reviews(1)
+        clock.side_effect = [100, 1500, 2001]
+        pause = self.root / "pause-aiproxy"
+        self.idle.return_value = False
+        pause.touch()
+        cycle()
+        self.assertEqual(self.jobs.return_value[0]["cross_unavailable"], 100)
+        pause.unlink()
+        cycle()
+        pause.touch()
+        self.idle.return_value = True
+        cycle()
+        self.start.assert_not_called()
+        self.assertEqual(self.jobs.return_value[0]["cross_unavailable"], 2001)
 
     def test_worker_distinguishes_resume_failure_from_quoted_error(self):
         job = dict(number=42, slot="E1", pool="agy", effort="high", kind="work",
@@ -265,7 +355,7 @@ class FixSlot(unittest.TestCase):
         self.job.update(kind="fix", head="ee13e29a", retries=2)
         self.pr.update(headRefOid="ee13e29a", commits=[dict(committedDate="03:06")],
                        comments=[dict(createdAt="02:26", body="/changes E3-codex"),
-                                 dict(createdAt="03:07", body="/changes E4-other")])
+                                 dict(createdAt="03:05", body="/changes E4-other")])
         self.finish_session()
         self.assertEqual((self.job["state"], self.job["kind"], self.job["slot"]),
                          ("queued", "review", None))

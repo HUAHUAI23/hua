@@ -64,6 +64,7 @@ def new_task(issue, slot, pool, reviewer):
 
 
 def next_stage(job, kind, slot, *, rebase_head=None):
+    job.pop("cross_unavailable", None)
     review = kind == "review"
     effort = "high" if review else job["level"]
     job.update(kind=kind, state="queued", sid=None, sid_cli=None, reason="", after=0, slot=slot,
@@ -72,7 +73,7 @@ def next_stage(job, kind, slot, *, rebase_head=None):
 
 
 def latest_review(pr, reviewer, *, changes_only=False):
-    """自审接受作者的批准和所有退回。交叉审查认指定审查人的结论和 B0 的退回。"""
+    """接受所有退回，批准须由指定审查人或自审作者给出。"""
     for comment in reversed(pr["comments"]):
         vote = re.match(r"^/(approve|changes)\s+(\S+)", comment["body"])
         if not vote or (changes_only and vote[1] != "changes"):
@@ -80,7 +81,7 @@ def latest_review(pr, reviewer, *, changes_only=False):
         if reviewer == "self":
             if vote[1] == "changes" or (vote[2] == "self" and by_author(pr, comment)):
                 return vote[1], comment
-        elif vote[2] == reviewer or (vote[1] == "changes" and vote[2].startswith("B0-")):
+        elif vote[2] == reviewer or vote[1] == "changes":
             return vote[1], comment
     return None, None
 

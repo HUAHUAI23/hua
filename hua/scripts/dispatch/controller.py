@@ -282,6 +282,12 @@ def reconcile(job, issue, health, now):
     elif state == "running" and error == "missing_session" and job.get("sid") and not job.get("timeout"):
         job.update(state="queued", after=0, sid=None, sid_cli=None)
     elif state == "queued":
+        if job["kind"] == "review":
+            pr = pull(job)
+            if pr and not pr["isDraft"] and decision(pr, job["reviewer"]):
+                stage(job, issue, pr)
+                close_later(job, now)
+                store(job)
         # 等待槽位期间，失败的检查可能已经重跑。
         if job["kind"] == "fix" and job.get("fix_for") == "checks":
             pr = pull(job)
@@ -337,7 +343,6 @@ def paused(pool):
 def cycle(only=None):
     now = int(time.time())
     config = limits((STATE / "pools.conf").read_text())
-    limits_conf = dict(config)
     health = read(HEALTH, {pool: {} for pool in POOLS})
     for pool in POOLS:
         reset = STATE / f"reset-{pool}"
@@ -382,9 +387,7 @@ def cycle(only=None):
 
     def choose(preference, review=False, exclude=None):
         order = ("agy", "codex", "aiproxy") if review else POOLS
-        # 只配置了一个池时无法跨池审查，降级为同池另一槽位审查（审查人仍不是作者）。
-        if exclude and not any(limits_conf.get(p, 0) > 0 for p in POOLS if p != exclude):
-            exclude = None
+        probe = None
         for pool in order:
             h = health[pool]
             if (pool == exclude or preference not in (pool, "any", None) or config[pool] <= 0
@@ -401,11 +404,11 @@ def cycle(only=None):
                     save(HEALTH, health)
                     continue
                 h.pop("probe", None)
-            if h.get("probe"):
-                # 恢复期仅放行一个探测任务。
-                h.update(until=now + 1800)
-                save(HEALTH, health)
+            if exclude and h.get("probe"):
+                probe = probe or pool
+                continue
             return pool
+        return probe
 
     def launch(job, pool, slot):
         free.remove(slot)
@@ -413,6 +416,10 @@ def cycle(only=None):
             print(f"{slot} 已被占用，推迟 #{job['number']}")
             return
         review = job["kind"] == "review"
+        if review and pool == job["original"]:
+            note = f"同池审查（降级）：跨池不可用超过 30 分钟，使用 {pool} 池的 {slot} 槽位。"
+            run("gh", "pr", "comment", str(job["pr"]), "--body", note)
+            print(f"#{job['number']} {note}", flush=True)
         # 旧任务没有记录来源，手动改派后无法从当前池推断。
         if job["slot"] != slot or job.get("sid_cli") != session_cli(pool):
             job.update(sid=None, sid_cli=None)
@@ -426,6 +433,10 @@ def cycle(only=None):
             _, comment = latest_review(pull(job), reviewer)
             if comment:
                 job["review_note"] = comment["body"]
+        if health[pool].get("probe"):
+            # 仅实际派出的探测任务占用冷却期。
+            health[pool].update(until=now + 1800)
+            save(HEALTH, health)
         config[pool] -= 1
         set_label(issues[job["number"]], "in-review" if review else "in-progress")
         start(job, job["reviewer"] if review else roster[slot])
@@ -436,17 +447,35 @@ def cycle(only=None):
         review = job["kind"] == "review"
         slot = job["slot"]
         if review:
-            if not free:
+            pool = choose(None, True, job["original"])
+            candidates = free
+            if pool and not health[pool].get("probe"):
+                if job.pop("cross_unavailable", None) is not None:
+                    store(job)
+            else:
+                # 冷却到期只允许探测，尚未确认额度恢复。
+                if "cross_unavailable" not in job:
+                    job["cross_unavailable"] = now
+                    store(job)
+                if now - job["cross_unavailable"] > 1800 and not job["reviewer"].startswith(job["author"] + "-"):
+                    others = [s for s in free if s != job["author"]]
+                    fallback = choose(job["original"], True) if others else None
+                    if fallback:
+                        pool, candidates = fallback, others
+                if not pool:
+                    continue
+            if not candidates:
                 continue
-            if not job.get("sid") or slot not in free:
-                slot = next((s for s in free if s != job["author"]), free[0])
-        elif slot not in free:
-            continue
-        elif job["reviewer"].startswith(slot + "-"):
-            if len(roster) < 2:
+            if not job.get("sid") or slot not in candidates:
+                slot = next((s for s in candidates if s != job["author"]), candidates[0])
+        else:
+            if slot not in free:
                 continue
-            job["reviewer"] = next(name for s, name in roster.items() if s != slot)
-        pool = choose(job["pool"], review, job["original"] if review else None)
+            if job["reviewer"].startswith(slot + "-"):
+                if len(roster) < 2:
+                    continue
+                job["reviewer"] = next(name for s, name in roster.items() if s != slot)
+            pool = choose(job["pool"])
         if pool:
             launch(job, pool, slot)
     known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}
