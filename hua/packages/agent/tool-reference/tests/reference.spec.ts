@@ -1,4 +1,5 @@
 /** 无密钥的真实工具、审批、分批分析和 Session 回放。 */
+import { verifyHandoff } from './handoff.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -55,7 +56,7 @@ class Vision extends LlmAdapter {
   }
 }
 
-async function setup(content = '') {
+async function setup(content = '', sampleFromPanel = false) {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   const home = await mkdtemp(join(tmpdir(), 'hua-419-'))
@@ -79,8 +80,8 @@ async function setup(content = '') {
   await ctx.plugin(policy)
   await ctx.plugin(documents)
   await ctx.plugin(canvas)
-  ctx.provide('storyAssets', { resolveRef: vi.fn() })
-  ctx.provide('connections', { sourceFor: () => 'byok' })
+  ctx.provide('storyAssets', { resolveRef: vi.fn((_scope, token) => token === '@char_lin') })
+  ctx.provide('connections', { sourceFor: () => 'byok', resolveSource: () => 'byok' })
   ctx.provide('ffmpeg', {
     resolve: vi.fn(),
     probe: async () => ({ format: { duration: '6', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 64, height: 32 }] }),
@@ -146,8 +147,10 @@ async function setup(content = '') {
   const attached = await invoke('attach', { mediaId, documentId: doc.id })
   expect(attached.isError, JSON.stringify(attached)).toBe(false)
   const { referenceId } = z.object({ referenceId: z.string() }).parse(attached.meta)
-  const sampled = await invoke('sample', { referenceId, startMs: 0, endMs: 6000 })
-  expect(sampled.meta).toMatchObject({ frameCount: 4, timesMs: [0, 1000, 2000, 3000] })
+  const sampled = sampleFromPanel
+    ? { meta: await ownerPanel(ctx).sample(sessionId, referenceId, 0, 6000) }
+    : await invoke('sample', { referenceId, startMs: 0, endMs: 6000 })
+  expect(sampled.meta).toMatchObject(sampleFromPanel ? { times: [0, 1000, 2000, 3000] } : { frameCount: 4, timesMs: [0, 1000, 2000, 3000] })
   const { sampleId } = z.object({ sampleId: z.string() }).parse(sampled.meta)
   const input = { referenceId, sampleId, model: 'recorded/vision', focus: ['camera'], instructions: '保留节奏' }
   async function replay() {
@@ -167,7 +170,7 @@ async function setup(content = '') {
     expect(cache.size).toBe(0)
     return { results, requests }
   }
-  return { ctx, agent, invoke, input, referenceId, probe, metadata, doc, jobs, start, vision, approval, replay, readCanvas }
+  return { canvasId: id, ctx, agent, invoke, input, referenceId, probe, metadata, doc, jobs, start, vision, approval, replay, readCanvas }
 }
 
 it('拒绝越权媒体、模型注入的审批与拒批，清缓存后保留拒绝摘要', async () => {
@@ -376,3 +379,68 @@ it('工具分析期间拒绝面板换区间和较早发起的采样写回，两�
   expect(panel.read(sessionId, input.referenceId).run).toMatchObject({ state: 'succeeded', done: 2 })
   expect((await panel.sample(sessionId, input.referenceId, 1000, 6000)).sampleId).not.toBe(input.sampleId)
 })
+
+it('参考片三镜从面板采样、Agent 分析到人改、插入、独立运行与重编', async () => {
+  const { ctx, canvasId, input, invoke, jobs, vision, referenceId, readCanvas } = await setup('', true)
+  const panel = ownerPanel(ctx)
+  const submitted = await invoke('analyze', input)
+  expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
+  await jobs[0]!.done
+  const candidate = panel.readEditor(sessionId, referenceId)
+  const { runId, shots } = candidate
+  if (!runId || !shots[1]) throw new Error('未收到候选')
+  expect(shots).toHaveLength(3)
+  const version = panel.save(sessionId, referenceId, candidate.version, [
+    ...shots.map(({ shotId }) => ({ kind: 'adopt' as const, shotId, runId })),
+    ...shots.map(({ shotId }) => ({ kind: 'update' as const, shotId, fields: { imagePrompt: '港口' } })),
+    { kind: 'update', shotId: shots[1].shotId, fields: { refs: ['@char_lin'], imagePrompt: '@char_lin 侧脸', videoPrompt: '雨夜推近' } },
+  ])
+  const draft = panel.readEditor(sessionId, referenceId)
+  expect(draft).toMatchObject({ source: 'document', version })
+  readCanvas.mockRestore()
+  await verifyHandoff(ctx, canvasId, draft)
+  expect(jobs).toHaveLength(1)
+  expect(vision.calls).toBe(2)
+})
+
+it.runIf(process.env.HUA_REF_BENCH === '1')('参考片热缓存 500 镜首屏与分析入队 P95', async () => {
+  const { ctx, jobs, invoke, referenceId, input } = await setup()
+  const edits = Array.from({ length: 500 }, (_, i) => {
+    const { timeMs, ...fields } = cut(i * 12)
+    return { kind: 'add', shot: { ...fields, startMs: timeMs, endMs: timeMs + 12, frameMs: [timeMs] } }
+  })
+  const saved = await invoke('save', { referenceId, expectedVersion: 1, edits })
+  expect(saved.isError, JSON.stringify(saved)).toBe(false)
+  const reads: number[] = []
+  const toolsMs: number[] = []
+  const read = ctx.referenceVideo.read.bind(ctx.referenceVideo)
+  vi.spyOn(ctx.referenceVideo, 'read').mockImplementation((...args) => {
+    const start = performance.now()
+    const page = read(...args)
+    reads.push(performance.now() - start)
+    return page
+  })
+  const starts: number[] = []
+  const analyze = ctx.referenceVideo.analyze.bind(ctx.referenceVideo)
+  vi.spyOn(ctx.referenceVideo, 'analyze').mockImplementation((...args) => {
+    const start = performance.now()
+    const run = analyze(...args)
+    starts.push(performance.now() - start)
+    return run
+  })
+  for (let i = 0; i <= 20; i++) {
+    const start = performance.now()
+    const page = await invoke('read', { referenceId })
+    toolsMs.push(performance.now() - start)
+    expect(page.meta).toMatchObject({ shots: Array.from({ length: 5 }, () => ({})) })
+    const submitted = await invoke('analyze', input)
+    expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
+    await jobs[i]!.done
+  }
+  expect(reads).toHaveLength(21)
+  expect(starts).toHaveLength(21)
+  const p95 = (values: number[]) => values.slice(1).sort((a, b) => a - b)[18]!
+  console.info({ toolMs: p95(toolsMs), readMs: p95(reads), analyzeMs: p95(starts) })
+  expect(p95(reads)).toBeLessThanOrEqual(100)
+  expect(p95(starts)).toBeLessThanOrEqual(200)
+}, 30000)
