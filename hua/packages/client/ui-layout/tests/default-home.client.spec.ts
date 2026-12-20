@@ -6,6 +6,7 @@ function createContext(initialPanel: string | null) {
   let activePanelId = initialPanel
   const selectPanel = vi.fn((panelId: string | null) => { activePanelId = panelId })
   const context = {
+    sessions: { list: {} },
     remote: { $mount: vi.fn(async () => vi.fn(async () => {})) },
     inject: (_services: readonly string[], register: (ctx: Context) => void) => { register(context as never) },
     effect: vi.fn(),
