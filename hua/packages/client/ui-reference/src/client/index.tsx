@@ -65,7 +65,8 @@ function Body({ data, cancel, t }: Copy & Actions & { data: CardData }) {
       {'version' in data && <small>{t('version', { n: data.version })}</small>}
       {run && <span>{t(run.state)} · {t('batches', run)}</span>}
     </header>
-    {run?.errorCode && <p>{run.errorCode === 'HUA_REF_INVALID_OUTPUT' ? t('badBatch', { batch: run.done + 1 }) : run.errorCode}</p>}
+    {run?.errorCode && <p>{run.errorCode === 'HUA_REF_INVALID_OUTPUT' ? t('badBatch') : run.errorCode}</p>}
+    {run?.limitations?.map(note => <small key={note}>{note}</small>)}
     {selected && <Preview key={selected.mediaId + selected.at} {...selected} t={t} />}
     {data.tool === 'reference_attach' && jump(data.mediaId, 0, `${t('preview')} · ${timecode(data.durationMs)}`)}
     {data.tool === 'reference_sample' && <>

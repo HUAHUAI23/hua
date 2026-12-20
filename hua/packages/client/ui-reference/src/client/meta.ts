@@ -6,7 +6,7 @@ const id = z.string().min(1)
 const ms = z.int().nonnegative()
 const binding = { referenceId: id, mediaId: MediaObjectIdSchema, documentId: id }
 const run = {
-  runId: id, jobId: id, done: ms, total: ms, errorCode: id.optional(),
+  runId: id, jobId: id, done: ms, total: ms, errorCode: id.optional(), limitations: z.array(z.string()).optional(),
   state: z.enum(['queued', 'running', 'succeeded', 'failed', 'interrupted', 'cancelling', 'cancelled']),
 }
 const cost = { amount: z.number().nonnegative(), currency: id }

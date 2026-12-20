@@ -44,7 +44,7 @@ it('从清缓存后的结果重建费用、外发范围、成功和坏批镜头�
   const view = render(<>{records.map((record, i) => <div key={i}>{row(record)}</div>)}</>)
   expect(view.getByText(/费用上限 0.004068 CNY/)).toBeTruthy()
   expect(view.getByText(/发送 5 张静帧.*不发送原片或音轨/)).toBeTruthy()
-  expect(view.getByText(/第 2 批返回无效/)).toBeTruthy()
+  expect(view.getByText(/第 2 批分析失败/)).toBeTruthy()
   expect(view.getByText(/用户已拒绝/)).toBeTruthy()
   expect(view.getAllByText(/中景 · 固定 · 推门/)).toHaveLength(5)
   expect(view.container.querySelector('video')).toBeNull()

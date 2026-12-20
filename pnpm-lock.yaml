@@ -2571,6 +2571,9 @@ importers:
       '@hua/reference-video-local':
         specifier: workspace:~
         version: link:../../content/reference-video-local
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -2614,9 +2617,6 @@ importers:
       '@hua/policy':
         specifier: workspace:~
         version: link:../policy
-      '@hua/usage':
-        specifier: workspace:~
-        version: link:../../generation/usage
 
   hua/packages/canvas/canvas:
     dependencies:

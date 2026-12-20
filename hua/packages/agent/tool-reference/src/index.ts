@@ -161,7 +161,7 @@ export function apply(ctx: Context): void {
     output: output('reference_read', {
       bindings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: binding } },
       referenceId: text, mediaId: text, documentId: text, version: integer, nextCursor: text,
-      run: { type: 'object', additionalProperties: false, properties: run }, shots: { type: 'array', items: pageShot },
+      run: { type: 'object', additionalProperties: false, properties: { ...run, limitations: strings } }, shots: { type: 'array', items: pageShot },
     }),
     execute: (args, exec) => invoke(exec, read, args, scope => {
       if (args.referenceId === undefined) {
@@ -170,7 +170,7 @@ export function apply(ctx: Context): void {
       }
       const { reference, version, shots, nextCursor, run } = service.read(brandString<ReferenceId>(args.referenceId), query(args))
       return { referenceId: reference.referenceId, documentId: reference.documentId, mediaId: reference.mediaId, version,
-        ...run && { run: status(run) }, ...nextCursor && { nextCursor }, shots: shots.map(item => view(item, args.shotId !== undefined)) }
+        ...run && { run: { ...status(run), ...run.errorCode && { limitations: [...tools.getRun(run.runId).limitations] } } }, ...nextCursor && { nextCursor }, shots: shots.map(item => view(item, args.shotId !== undefined)) }
     }),
   }))
 

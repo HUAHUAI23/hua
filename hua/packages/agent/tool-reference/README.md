@@ -7,3 +7,5 @@ Host 的 `routes` 数组逐项设置 `provider`、`model`、`maxFrames`、`maxOu
 在通用 Agent 中注册 `@hua/tool-reference`。先 `reference_attach` 绑定分镜，`reference_sample` 本地采样。只有 `reference_analyze` 需要花费审批。Host 用 Session ID 和调用 ID 生成请求键，核对采样、报价、外发内容和额度来源后提交。用 `reference_cancel` 取消，按已确认金额显示用量。
 
 `reference_read` 无参数列出绑定，传绑定 ID 读取分镜，另传运行 ID 查看候选。每页最多五镜，长字段用 `truncated` 标记，按 `shotId` 读取完整一镜。`reference_save` 校验版本并一次写入编辑，`reference_detach` 解除绑定并保留分镜。
+
+正常运行到终态时按运行 ID 将已确认用量计入会话预算，包含已发送但输出无法解析的批次。失败批次的缺口以 Host 保存的时间和批号为准。

@@ -35,7 +35,6 @@
     "@hua/media-store": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
     "@hua/policy": "workspace:~",
-    "@hua/usage": "workspace:~",
     "@deepseek-ai/dsh-attachment": "workspace:~",
     "@deepseek-ai/dsh-user-approval": "workspace:~"
   },
@@ -52,6 +51,7 @@
     "@hua/ids": "workspace:~",
     "@hua/reference-video": "workspace:~",
     "@hua/reference-video-local": "workspace:~",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "@hua/usage": "workspace:~"
   }
 }

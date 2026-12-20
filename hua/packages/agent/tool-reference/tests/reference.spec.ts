@@ -183,7 +183,7 @@ it('拒绝越权媒体、模型注入的审批与拒批，清缓存后保留拒�
 })
 
 it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审批、请求和工具卡片', async bad => {
-  const { agent, invoke, input, referenceId, jobs, vision, replay } = await setup()
+  const { ctx, agent, invoke, input, referenceId, jobs, vision, replay } = await setup()
   vision.bad = bad
   const submitted = await invoke('analyze', input)
   expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
@@ -192,8 +192,9 @@ it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审�
   expect(approval?.data).toMatchObject({ target: expect.stringContaining('5 张静帧'), estimate: { currency: 'CNY' } })
   const { runId } = z.object({ runId: z.string() }).parse(submitted.meta)
   await jobs[0]!.done
+  expect(ctx.huaUsage.summary({ sessionId }).groups).toMatchObject([{ currency: 'CNY', costRef: 0.0003, quantity: 250 }])
   const page = await invoke('read', { referenceId, runId })
-  expect(page.meta).toMatchObject({ run: bad ? { state: 'failed', done: 1, errorCode: 'HUA_REF_INVALID_OUTPUT' } : { state: 'succeeded', done: 2 } })
+  expect(page.meta).toMatchObject({ run: bad ? { state: 'failed', done: 1, errorCode: 'HUA_REF_INVALID_OUTPUT', limitations: expect.arrayContaining([expect.stringContaining('第 2 批分析失败')]) } : { state: 'succeeded', done: 2 } })
   expect(z.object({ shots: z.array(z.object({})) }).parse(page.meta).shots).toHaveLength(bad ? 2 : 3)
   const { results, requests } = await replay()
   expect(requests).toHaveLength(2)

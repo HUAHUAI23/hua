@@ -8,11 +8,12 @@ import type {} from '@hua/connections'
 import type { DocumentScope } from '@hua/documents'
 import { ReferenceVideoError, type AnalysisInput } from '@hua/reference-video'
 import * as local from '@hua/reference-video-local'
+import { recordUsage } from '@hua/usage'
 
 export const name = 'hua-reference-host'
 export const inject = [
   'canvas', 'documents', 'mediaStore', 'mediaDerive', 'ffmpeg', 'storyAssets', 'huaDb',
-  'jobs', 'attachments', 'llm', 'sessions', 'huaPolicy', 'connections',
+  'jobs', 'attachments', 'llm', 'sessions', 'huaPolicy', 'huaUsage', 'connections',
 ]
 
 const count = () => Schema.number().min(1).step(1).required()
@@ -28,6 +29,7 @@ export const Config = Schema.object({
 
 type Invocation = Pick<ToolExecution, 'callId' | 'rootCallId'> & {
   session: NonNullable<ToolExecution['agent']>['session']
+  startedAt: number
   route?: local.VisionRoute
   quotaSource?: 'byok' | 'cloud'
 }
@@ -79,13 +81,29 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
     const { route, quotaSource } = call()
     if (route && key === `${route.model.provider}/${route.model.id}` && quotaSource === ctx.connections.sourceFor('llm')) return route
   })
+  // REF 在终态提交费用，后续 POL 审批按同一 Session 的实际用量计算。
+  ctx.on('hua/reference/progress', ({ runId, state }) => {
+    if (state === 'queued' || state === 'running' || state === 'cancelling') return
+    const invocation = calls.getStore()
+    if (!invocation?.route || !invocation.quotaSource) return
+    const { sessionId, usage } = analysis.getRun(runId)
+    if (!usage.batchesSent || sessionId !== invocation.session.id) return
+    const { model } = invocation.route
+    recordUsage(ctx, {
+      callRef: `reference:${runId}`, operation: 'llm', sessionId, source: invocation.quotaSource,
+      modelKey: `${model.provider}/${model.id}`, currency: usage.currency, costRef: usage.actualAmount,
+      metric: 'token', quantity: usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens,
+      latencyMs: Math.max(0, Date.now() - invocation.startedAt),
+      outcome: usage.unknownSpend || state === 'interrupted' ? 'unknown' : state,
+    })
+  })
   ctx.effect(() => () => analysis.dispose(), 'reference analysis jobs')
   ctx.provide('referenceVideo', { ...storage, ...analysis })
 
   async function invoke<T>(exec: ToolExecution, run: (scope: DocumentScope) => T): Promise<Awaited<T>> {
     if (!exec.agent) throw new ToolArgsError(['请先绑定画布会话。'])
     const { agent, callId, rootCallId } = exec
-    return await calls.run({ session: agent.session, callId, rootCallId }, () => run(current()))
+    return await calls.run({ startedAt: Date.now(), session: agent.session, callId, rootCallId }, () => run(current()))
   }
 
   async function quote(input: AnalysisInput, signal: AbortSignal) {
