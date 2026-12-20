@@ -33,4 +33,6 @@ it('无法保留的手写行、缺失的来源和提示词内的协议段均拒�
     .toThrow(expect.objectContaining({ ...invalid, line: 1, shotId: shot.shotId }))
   expect(() => writeStoryboard([{ ...shot, videoPrompt: '动作\n--- keyframe ---\n首帧' }]))
     .toThrow(expect.objectContaining(invalid))
+  expect(() => writeStoryboard([{ ...shot, imagePrompt: ' 保留前导空格' }]))
+    .toThrow(expect.objectContaining(invalid))
 })

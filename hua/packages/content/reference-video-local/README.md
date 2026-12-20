@@ -48,6 +48,8 @@ Host 通过 `currentSample(id, sampleId)` 鉴权并读取当前绑定和采样�
 
 Host 先调用 `previewSave(id, expectedVersion, edits)`，按镜号展示 `changes` 中的 `before` 和 `after`。只有本绑定的成功运行可按镜采纳。采纳与手动添加都只插入，遇到重复镜号或区间重叠时整批停止。调整分界与合并要求前后两镜首尾相接。按半开区间重分帧，拆分保留左镜号，合并沿用首镜描述与提示词、末镜转场，并合并引用和局限。可在同批用 `update` 明确修改首镜字段。
 
+`update` 省略 `imagePrompt` 时沿用原首帧提示词，显式传入空字符串或 `undefined` 时清除。预览差异和保存正文都省略空首帧，非空提示词必须能原样回读。
+
 `refs` 可以保留角色文字、替换成带 @ 的规范资产键，或用空数组清除。描述和提示词内的资产引用也要通过 `ctx.storyAssets.resolveRef` 在当前项目或画布内解析。保存时重新校验整稿，失效引用须先修正。
 
 确认后用同一批操作调用 `save(id, expectedVersion, edits, author)`。只向 DOC 追加一次版本，沿用原有文档依据。原版本过期时返回 `HUA_DOC_VERSION_CONFLICT`，重新读取并核对差异。若响应丢失，用 `findSavedVersion(id, expectedVersion, preview.content, author)` 对照 DOC 历史中紧随预期版本的作者和全文，即使已有人继续修改也能读取匹配稿。未匹配时返回 `undefined`，不自动重提。

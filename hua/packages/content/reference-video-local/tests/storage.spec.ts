@@ -59,7 +59,7 @@ async function host(database: HuaDb, home: string) {
   return { ctx, service, plugin, changed, revoked, video, probe, select: (value: documents.DocumentScope) => { current = value } }
 }
 
-async function setup() {
+async function setup(runShots: readonly Shot[] = candidates) {
   const { database, path, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   const fixture = await host(database, dirname(path))
@@ -76,7 +76,7 @@ async function setup() {
       (id,scope_kind,scope_id,reference_id,session_id,request_key,input_hash,input_json,state,usage_json,
         seq,done,total,job_id,candidate_json,created_at,updated_at)
       VALUES (?,?,?,?,'session',?,'hash','{}',?,'{}',1,0,1,'job',?,1,1)`, [
-      runId, scope.kind, scope.id, id, key, state, JSON.stringify({ version: 1, shots: candidates, limitations: [] }),
+      runId, scope.kind, scope.id, id, key, state, JSON.stringify({ version: 1, shots: runShots, limitations: [] }),
     ]))
     return runId
   }
@@ -339,6 +339,35 @@ it('只插入本绑定成功候选，重复采纳不能覆盖手改，失败批�
   service.save(id, 3, [next], 'agent')
   expect(service.read(id, { limit: 2 }).shots).toEqual([{ ...candidates[0], videoPrompt: '手动改稿' }, candidates[1]])
   expect(service.read(id, { runId, limit: 2 }).shots).toEqual(candidates)
+})
+
+it('采纳空首帧候选时预览与保存回读均省略首帧，不改原候选', async () => {
+  const { ctx, service, attach, run, doc } = await setup(candidates.map(shot => ({ ...shot, imagePrompt: '' })))
+  const { referenceId: id } = attach()
+  ctx.documents.save(doc.id, '', { expectedVersion: 1, author: 'person' })
+  const runId = run(id)
+  const edits = [{ kind: 'adopt', runId, shotId: left }] as const
+  const preview = service.previewSave(id, 2, edits)
+  expect(preview.changes).toStrictEqual([{ shotId: left, after: candidates[0] }])
+  expect(service.save(id, 2, edits, 'person').content).toBe(preview.content)
+  expect(service.read(id, { shotId: left }).shots).toStrictEqual([candidates[0]])
+  expect(service.read(id, { runId, shotId: left }).shots[0]?.imagePrompt).toBe('')
+})
+
+it.each(['', undefined])('显式传入 %j 清除首帧，省略字段保留原值', async imagePrompt => {
+  const { service, attach } = await setup()
+  const { referenceId: id } = attach()
+  const update = { kind: 'update', shotId: left } as const
+  service.save(id, 1, [{ ...update, fields: { imagePrompt: '旧提示词' } }], 'person')
+  expect(service.previewSave(id, 2, [{ ...update, fields: {} }]).changes).toEqual([])
+  const edits = [{ ...update, fields: { imagePrompt } }]
+  const preview = service.previewSave(id, 2, edits)
+  expect(preview.changes).toStrictEqual([{
+    shotId: left, before: { ...shots[0], imagePrompt: '旧提示词' }, after: shots[0],
+  }])
+  expect(service.save(id, 2, edits, 'person').content).toBe(preview.content)
+  expect(service.read(id, { limit: 2 }).shots).toStrictEqual(shots)
+  expect(service.previewSave(id, 3, edits).changes).toEqual([])
 })
 
 it('同域资产可替换、清除，跨域或已删除的引用在提交时阻止整批保存', async () => {

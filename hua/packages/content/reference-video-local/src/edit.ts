@@ -7,7 +7,7 @@ import {
   ReferenceVideoError, ShotSchema, type Reference, type RefRunId, type Shot, type ShotEdit,
 } from '@hua/reference-video'
 import { checkTimeline } from './page.ts'
-import { writeStoryboard } from './storyboard.ts'
+import { normalizeFirstFrame, writeStoryboard } from './storyboard.ts'
 
 function invalid(shotId: ShotId): never {
   throw new ReferenceVideoError('HUA_REF_INVALID_SHOT', { shotId })
@@ -41,9 +41,10 @@ export interface ShotChange {
 }
 
 function diff(before: readonly Shot[], after: readonly Shot[]): ShotChange[] {
-  const original = new Map(before.map(shot => [shot.shotId, shot]))
+  const original = new Map(before.map(shot => [shot.shotId, normalizeFirstFrame(shot)]))
   const changes: ShotChange[] = []
-  for (const shot of after) {
+  for (const edited of after) {
+    const shot = normalizeFirstFrame(edited)
     const previous = original.get(shot.shotId)
     original.delete(shot.shotId)
     if (!isDeepStrictEqual(previous, shot)) {

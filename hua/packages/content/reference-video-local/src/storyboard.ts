@@ -16,6 +16,16 @@ const source = z.strictObject({
   startMs: z.int(), endMs: z.int(), frameMs: z.array(z.int()), limitations: z.array(z.string()),
 })
 
+/**
+ * @param shot - 已合并所有字段修改的镜头。
+ * @returns 与 CHN 一致的首帧表示。保留非空原文供往返校验。
+ */
+export function normalizeFirstFrame(shot: Shot): Shot {
+  if (!('imagePrompt' in shot) || (shot.imagePrompt !== '' && shot.imagePrompt !== undefined)) return shot
+  const { imagePrompt: _imagePrompt, ...rest } = shot
+  return rest
+}
+
 function render(shots: readonly Shot[]): string {
   return formatStoryboardDocument(shots.map(shot => {
     const { startMs, endMs, frameMs, limitations } = shot
@@ -94,9 +104,10 @@ export function readStoryboard(content: string): Shot[] {
  * @returns CHN 可直接读取的分镜全文，拒绝会改变字段或插入镜头的提示词。
  */
 export function writeStoryboard(shots: readonly Shot[]): string {
-  const content = render(shots)
+  const normalized = shots.map(normalizeFirstFrame)
+  const content = render(normalized)
   const decoded = readStoryboard(content)
-  for (const [index, shot] of shots.entries()) {
+  for (const [index, shot] of normalized.entries()) {
     if (!isDeepStrictEqual(decoded[index], shot)) throw new ReferenceVideoError('HUA_REF_INVALID_SHOT', { shotId: shot.shotId })
   }
   return content
