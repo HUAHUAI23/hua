@@ -502,6 +502,34 @@ describe('持久单步写作运行与候选决策', () => {
     expect(runSpy).toHaveBeenCalledTimes(1)
   })
 
+  it('撤销作品权限后，对账和决定均隐藏已采纳的运行与反向决定冲突', async () => {
+    const { runner, work, chains, policy, applySpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    runner.decide(step, started.id, 'adopt')
+
+    policy.allowed = false
+    expect(() => runner.read(work.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.reconcile(started.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.decide(step, started.id, 'reject')).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(applySpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('撤销作品权限后，决定隐藏运行忙碌状态，对账不查询链', () => {
+    const { runner, work, chains, policy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    const get = vi.spyOn(chains, 'get')
+    policy.allowed = false
+    expect(() => runner.decide(step, started.id, 'reject')).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.reconcile(started.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(get).not.toHaveBeenCalled()
+  })
+
   it('持久运行核对候选后采纳一次并登记父检查点，相同决定重放且反向决定冲突', async () => {
     const { runner, work, sourceDoc, chains, applySpy, seedCheckpoint } = setup()
     const parent = seedCheckpoint(work.id, work.focus, [

@@ -119,10 +119,13 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return storage(() => database.transaction(db => updateRunState(db, id, patch)))
   }
 
-  function storedRun(id: RunId): StoredScriptRun {
-    const run = storage(() => database.read(db => findRunById(db, id)))
-    if (!run) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-    return run
+  function authorizedRun(id: RunId) {
+    return storage(() => database.read(db => {
+      const run = findRunById(db, id)
+      if (!run) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      const { scope } = scriptMeta(db, run.scriptId)
+      return { run, scope }
+    }))
   }
 
   function updateRun(
@@ -147,20 +150,18 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function commitReceipt(run: StoredScriptRun, receipt: DocumentReceipt): void {
-    const applying = run.state === 'applying' ? run : updateRun(run, 'applying', { errorCode: null })
+    if (run.state !== 'applying') updateRun(run, 'applying', { errorCode: null })
     try {
       catalog.commitAdoption({ scriptId: run.scriptId, expectedRevision: run.expectedRevision }, run.id, receipt)
     } catch (cause) {
       throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId: run.id }, { cause })
     }
-    storedRun(applying.id)
   }
 
   function reconcile(runId: RunId) {
-    const run = storedRun(runId)
+    const { run, scope } = authorizedRun(runId)
     if (run.state === 'adopted' || run.state === 'rejected' || run.state === 'failed'
       || run.state === 'cancelled' || run.state === 'interrupted') return toRunView(run, runMeta.get(run.id))
-    const { scope } = storage(() => database.read(db => scriptMeta(db, run.scriptId)))
     let chain: ChainRun | undefined
     try {
       chain = run.chainRunId
@@ -231,7 +232,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         }
         throw error
       }
-      return toRunView(storedRun(run.id), meta)
+      return toRunView(authorizedRun(run.id).run, meta)
     }
     const awaiting = run.state === 'awaiting_checkpoint' && run.chainRunId === chain.id
       ? run : updateRun(run, 'awaiting_checkpoint', { chainRunId: chain.id, errorCode: null })
@@ -239,7 +240,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function decide(edit: Parameters<Playbooks['decide']>[0], runId: RunId, action: 'adopt' | 'reject') {
-    const run = storedRun(runId)
+    const { run } = authorizedRun(runId)
     if (run.scriptId !== edit.scriptId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
     if (run.state === 'adopted' || run.state === 'rejected') {
       if (run.state !== (action === 'adopt' ? 'adopted' : 'rejected')) {
