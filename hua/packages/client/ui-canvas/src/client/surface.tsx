@@ -1585,13 +1585,15 @@ export function Surface({
   }, [enterUpload])
   const toolbarNode = hoveredUpload ? effectiveGetNode(hoveredUpload) ?? selectedNode : selectedNode
   const toolbarMedia = toolbarNode && nodeMedia(toolbarNode)
+  const detachNode = (nodeId: NodeId) => {
+    focusPane()
+    void edit({ op: 'detach', nodeId })
+  }
   const toolbarActions = {
     enter: enterUpload, leave: leaveUpload, historyOpen,
     history: () => { setHistoryId(historyOpen ? undefined : selectedId) },
     detach: () => {
-      if (!toolbarNode) return
-      focusPane()
-      void edit({ op: 'detach', nodeId: toolbarNode.id })
+      if (toolbarNode) detachNode(toolbarNode.id)
     },
     fullscreen: () => {
       if (!toolbarMedia?.mediaId || !toolbarMedia.kind) return
@@ -2008,6 +2010,12 @@ export function Surface({
             onClick={() => { void handleGroupSelection(contextTargetCards, 'node_group') }}
           >
             <span>{t('createNodeGroup')}</span>
+          </button>
+        )}
+        {contextNode?.data.nodeType === 'flow_group' && contextNode.frame.parentId && (
+          <button type="button" role="menuitem" className={css.contextMenuItem} disabled={disabled}
+            onClick={() => { detachNode(contextNode.id) }}>
+            {t('detachNode')}
           </button>
         )}
         {contextCanUngroup && (
