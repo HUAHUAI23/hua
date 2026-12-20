@@ -629,6 +629,36 @@ describe('持久单步写作运行与候选决策', () => {
     expect(runner.reconcile(started.id).state).toBe('adopted')
   })
 
+  it('DOC 写入后丢失响应时显示核对入口，重启后只补记一次检查点', async () => {
+    const { runner, makeRunner, work, chains, privileged, applySpy, runSpy, documents, onRun } = setup()
+    const step = stepOf(work)
+    const quote = runner.estimate(step)
+    const id = reqId()
+    const started = runner.run(step, quote.id, id)
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    applySpy.mockImplementationOnce((...args) => {
+      privileged.apply(...args)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
+    expect(chains.outcome(started.chainRunId!)).toMatchObject({ receipts: [{ kind: 'document' }] })
+    const unknown = { id: started.id, state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' }
+    expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'unknown', errorCode: unknown.errorCode }))
+    expect(runner.read(work.id)).toMatchObject({ activeRun: unknown, actions: ['reconcile'], checkpoints: [] })
+    const resumed = makeRunner()
+    expect(resumed.read(work.id)).toMatchObject({ activeRun: unknown, actions: ['reconcile'], checkpoints: [] })
+    expect(resumed.run(step, quote.id, id)).toMatchObject(unknown)
+    expect(resumed.reconcile(started.id).state).toBe('adopted')
+    expect(resumed.reconcile(started.id).state).toBe('adopted')
+    expect(resumed.read(work.id, work.focus)).toMatchObject({
+      revision: 2, activeRun: null, checkpoints: [{ runId: started.id, version: 1 }],
+    })
+    expect(documents.list(work.scope, { kind: 'script' })).toHaveLength(1)
+    expect(applySpy).toHaveBeenCalledTimes(1)
+    expect(runSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('应用结果不明时重启和反复对账保持冻结，收到 CHN 回执后补记检查点且不重复应用', async () => {
     const { runner, makeRunner, work, chains, privileged, applySpy } = setup()
     const step = stepOf(work)
@@ -642,8 +672,11 @@ describe('持久单步写作运行与候选决策', () => {
     expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
     const resumed = makeRunner()
     vi.spyOn(chains, 'get').mockImplementationOnce(() => { throw new ChainError('HUA_CHAIN_RUN_NOT_FOUND') })
-    expect(resumed.reconcile(started.id).state).toBe('applying')
-    expect(resumed.reconcile(started.id).state).toBe('applying')
+    const unknown = { state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' }
+    expect(resumed.reconcile(started.id)).toMatchObject(unknown)
+    expect(resumed.reconcile(started.id)).toMatchObject(unknown)
+    expect(resumed.read(work.id)).toMatchObject({ activeRun: unknown, actions: ['reconcile'], checkpoints: [] })
+    expect(() => resumed.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
     expect(() => resumed.decide(step, started.id, 'reject')).toThrow(plyError('HUA_PLY_BUSY'))
     expect(() => resumed.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_BUSY'))
 
@@ -923,7 +956,8 @@ describe('持久单步写作运行与候选决策', () => {
     const find = vi.spyOn(chains, 'findByKey')
     const resumed = makeRunner().reconcile(queued!.id)
     expect(find).toHaveBeenCalledExactlyOnceWith(work.scope, `ply:${queued!.id}`)
-    expect(resumed).toMatchObject({ id: queued!.id, state: 'running', chainRunId: expect.any(String) })
+    expect(resumed).toMatchObject({ id: queued!.id, state: 'running' })
+    expect(resumed.chainRunId).toBeDefined()
     expect(runSpy).toHaveBeenCalledTimes(4)
   })
 
