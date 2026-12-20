@@ -93,7 +93,7 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
       const nodes = ctx.canvas.read(id).nodes
       const draft = nodes.find(node => node.data.title === '分镜')
       expect(draft).toMatchObject({
-        createdBy: 'agent', frame: { position: { x: 960, y: 0 } },
+        createdBy: 'agent', frame: { position: { x: 390 + 2 * 224 + 3 * 240, y: 0 } },
         data: { nodeType: 'image_generation', prompt: '橘猫午睡', params: { size: '1024x1024' } },
       })
       expect(nodes.some(node => node.data.nodeType === 'text' && node.data.text === '午睡')).toBe(true)
