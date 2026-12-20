@@ -748,9 +748,9 @@ async function select(actions: CanvasPanelInjected, id: SessionId, value: string
 }
 
 function Picker({ t, value, disabled, change }: {
-  t: Translate; value: string; disabled: boolean; change(value: string): void
+  t: Translate; value: string; disabled: boolean; change: (value: string) => void
 }) {
-  return <select aria-label={t('assistant')} value={value} disabled={disabled} onChange={e => change(e.target.value)}>
+  return <select aria-label={t('assistant')} value={value} disabled={disabled} onChange={e => { change(e.target.value) }}>
     <option value="hua-general">{t('general')}</option>
     <option value="hua-director">{t('director')}</option>
   </select>
@@ -759,7 +759,8 @@ function Picker({ t, value, disabled, change }: {
 function BoundPreset({ sessions, id, actions, t }: {
   sessions: ISessions['list']; id: SessionId; actions: CanvasPanelInjected; t: Translate
 }) {
-  const summary = useSyncExternalStore(sessions.subscribe, sessions.getSnapshot).byId[id]
+  const subscribe = useCallback((notify: () => void) => sessions.subscribe(notify), [sessions])
+  const summary = useSyncExternalStore(subscribe, () => sessions.getSnapshot()).byId[id]
   const value = summary?.projectionValues?.agentPreset
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<'locked' | 'presetError'>()

@@ -274,7 +274,7 @@ export function FlowRunCard({ meta, callId, t, actions }: FlowRunCardProps) {
       )}
     </div>
     {counts.failed > 0 && <label>
-      <input type="checkbox" checked={failedOnly} onChange={event => setFailedOnly(event.target.checked)} />
+      <input type="checkbox" checked={failedOnly} onChange={event => { setFailedOnly(event.target.checked) }} />
       {t('failedOnly')}
     </label>}
     {run.nodes.length > 0 && (

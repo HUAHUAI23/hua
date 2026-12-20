@@ -81,7 +81,7 @@ it.each(['Enter', 'Send'])('keeps the draft through a failed switch and allows %
   expect(send).toHaveProperty('disabled', false)
   if (trigger === 'Enter') fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
   else fireEvent.click(send)
-  await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(prompt).toHaveBeenCalledOnce() })
   expect(prompt.mock.calls[0]?.[0]).toEqual([{ type: 'text', text: 'Keep this draft' }])
 })
 

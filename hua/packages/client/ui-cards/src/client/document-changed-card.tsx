@@ -128,7 +128,7 @@ export function DocumentChangedCard({
       {basisLabel && <details>
         <summary>{t('inspectBasis')}</summary>
         <div className={css.playbookActions}>
-          {meta.basisRefs.map(({ documentId, version }) => <button type="button" key={documentId + ':' + version}
+          {meta.basisRefs.map(({ documentId, version }) => <button type="button" key={documentId + ':' + String(version)}
             disabled={opening} onClick={() => { void open(documentId, version) }}>
             {documentId} · {t('documentVersion', { version: String(version) })}
           </button>)}
