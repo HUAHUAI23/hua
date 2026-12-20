@@ -79,6 +79,7 @@ async function launchElectron(primaryRuntime: string): Promise<void> {
   const { home, userData } = prepareDevelopmentState(APP_ROOT)
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
+    HUA_IMAGE_NODE: process.execPath,
     HUA_HOME: home,
     DSH_HOME: join(home, 'dsh'),
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR

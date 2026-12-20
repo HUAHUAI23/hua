@@ -239,6 +239,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             ...process.env, ...providers.env,
             ...(options.mediaImport && mediaImportEnv()),
             HOME: home,
+            HUA_IMAGE_NODE: process.execPath,
             HUA_HOME: home,
             DSH_HOME: join(home, 'dsh'),
             DSH_DESKTOP_USER_DATA_DIR: userData,

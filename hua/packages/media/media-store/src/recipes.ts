@@ -37,7 +37,7 @@ export function resolveRecipe(store: Store, object: MediaObject, request: Derive
   if (!width || !height || !durationMs) throw new MediaError('HUA_MEDIA_DERIVE_FAILED')
   const recipe = videoRecipe(request, durationMs, store.config)
   const directory = join(store.home, 'media-derived', object.sha256)
-  const files = new VideoFiles(directory, { width, height, durationMs }, recipe, store.config.maxFrameBytes)
+  const files = new VideoFiles(directory, { width, height, durationMs }, recipe, store.config.maxFrameBytes, store.imageRuntime)
   async function prepare() {
     await mkdir(directory, { recursive: true })
     checkLocation(store.home, directory)

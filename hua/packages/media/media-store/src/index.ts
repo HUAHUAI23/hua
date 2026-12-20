@@ -14,7 +14,7 @@ export * from './types.ts'
 export type { DeriveRequest, DerivedEvent, DerivationId, MediaDerive, MediaDerivative } from './derive.ts'
 export { MEDIA_MIGRATIONS }
 export const name = 'hua-media-store'
-export const inject = ['huaDb']
+export const inject = process.versions.electron ? ['huaDb', 'subprocess'] : ['huaDb']
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -74,6 +74,7 @@ export async function apply(ctx: Context, config: Config) {
   const store = new Store(ctx.huaDb, home, config, undefined, ({ id, sha256, bytes, mime, purpose }) => {
     ctx.emit('hua/media/imported', { id, sha256, bytes, mime, purpose })
   }, id => { ctx.emit('hua/media/restored', id) })
+  if (process.versions.electron) store.imageRuntime = ctx.subprocess
   ctx.effect(() => () => { store.stopNotifications() }, 'media store notifications')
   const logger = ctx.logger(name)
   const gc = new MediaGc(store, {

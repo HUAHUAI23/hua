@@ -17,6 +17,7 @@
     "src"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-subprocess": "workspace:^",
     "@hua/ffmpeg": "workspace:~",
     "sharp": "0.35.5",
     "zod": "4.6.6"
