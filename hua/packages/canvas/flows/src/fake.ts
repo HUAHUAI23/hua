@@ -1,4 +1,5 @@
 /** In-memory flow fixtures for Host consumers without a generation provider. */
+import { selectGroupMembers } from './graph.ts'
 import { checkSelection, effectiveOutput } from './media.ts'
 import type { NodeMediaView } from '@hua/contracts'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
@@ -75,12 +76,13 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
     run(canvasId, target, origin, confirm) {
       // The fake has no draft or billing source to confirm.
       if (confirm) throw new FlowError('HUA_FLOW_TARGET_INVALID')
-      const members = 'nodeId' in target ? [target.nodeId] : options.groupNodes?.(canvasId, target.groupId)
-      if (!members?.length || new Set(members).size !== members.length) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+      const members = 'nodeId' in target
+        ? [target.nodeId]
+        : selectGroupMembers(options.groupNodes?.(canvasId, target.groupId) ?? [], target.memberIds)
       const id = newFlowRunId()
       const now = Date.now()
       const run: FlowRun = {
-        id, canvasId, target: { ...target }, origin: { ...origin },
+        id, canvasId, target: 'nodeId' in target ? { nodeId: target.nodeId } : { groupId: target.groupId }, origin: { ...origin },
         status: 'running', createdAt: now, updatedAt: now,
       }
       const nodes = members.map((nodeId): NodeRunState => ({

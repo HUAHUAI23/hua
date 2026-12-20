@@ -36,6 +36,12 @@ it('orders generators by execution dependencies and counts repeated media source
   ])
 })
 
+it('rejects empty, duplicate, non-generator and stale group selections before submission', () => {
+  for (const ids of [[], [a.id, a.id], [a.id, upload.id], [a.id, outside.id]]) {
+    expect(() => planGroup(snapshot, groupId, ids)).toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+  }
+})
+
 it('rejects a cycle even when another component is ready', () => {
   const edges = [ab, { ...ab, id: newEdgeId(), source: b.id, target: a.id }]
   expect(() => planGroup({ ...snapshot, edges }, groupId)).toThrow(expect.objectContaining({ code: 'HUA_FLOW_CYCLE_DETECTED' }))

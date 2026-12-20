@@ -51,6 +51,9 @@ export type NodeTaskRequest = Pick<Parameters<GenTasks['create']>[0], 'draft' | 
 /** A group is itself a canvas node. */
 export type FlowTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId }
 
+/** Only group invocations can restrict the persisted plan to specific generators. */
+export type FlowRunRequest = { readonly nodeId: NodeId } | { readonly groupId: NodeId; readonly memberIds?: readonly NodeId[] }
+
 /** An unknown generation outcome requires confirmation before retrying. */
 export type FlowRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'
 
@@ -116,12 +119,12 @@ export interface Flows {
   /**
    * Starts a new, potentially billable invocation on every call.
    * @param canvasId - canvas containing the target.
-   * @param target - runnable node or nonempty group.
+   * @param target - runnable node or group, optionally restricted to an explicit nonempty member list.
    * @param origin - initiator assigned by the Host.
    * @param approval - Return the approved digest for a final image request or supply a prepared video quote.
    * @returns The newly accepted run. With approval, the task is bound before returning.
    */
-  run(canvasId: CanvasId, target: FlowTarget, origin: CanvasOrigin, approval?: NodeApproval | ((request: NodeTaskRequest) => string | undefined)): FlowRun
+  run(canvasId: CanvasId, target: FlowRunRequest, origin: CanvasOrigin, approval?: NodeApproval | ((request: NodeTaskRequest) => string | undefined)): FlowRun
   /**
    * Requests cancellation of unfinished members. Repeated cancellation is safe.
    * @param runId - existing invocation.

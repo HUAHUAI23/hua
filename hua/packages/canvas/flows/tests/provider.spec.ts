@@ -356,6 +356,31 @@ it('runs A before B and uses the committed output when B starts', async () => {
   expect(ctx.flows.status(run.id).status).toBe('succeeded')
 })
 
+it.each(['succeeded', 'failed'])('runs only selected members and gates both consumers on A (%s)', async outcome => {
+  const { ctx, canvasId, create, groupId, id, task, settle, succeed, submitted } = await setupGroup(
+    ['A', 'B', 'C', 'D'], [['A', 'B'], ['A', 'C'], ['A', 'D']],
+  )
+  const run = ctx.flows.run(canvasId, { groupId, memberIds: [id('C'), id('B'), id('A')] }, origin)
+  expect(submitted()).toEqual(['A'])
+  if (outcome === 'succeeded') {
+    const mediaObjectId = succeed('A')
+    expect(submitted()).toEqual(['A', 'B', 'C'])
+    for (const [request] of create.mock.calls.slice(1)) {
+      expect(request.draft.media).toMatchObject([{ kind: 'image', mediaObjectId }])
+    }
+    succeed('B')
+    succeed('C')
+  } else {
+    settle(task('A').id, 'failed')
+    expect(submitted()).toEqual(['A'])
+    for (const label of ['B', 'C']) {
+      expect(ctx.flows.nodeState(canvasId, id(label))).toMatchObject({ status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' })
+    }
+  }
+  expect(ctx.flows.status(run.id).status).toBe(outcome)
+  expect(ctx.flows.nodeState(canvasId, id('D'))).toBeUndefined()
+})
+
 it('runs the ready branches of a diamond in parallel and waits for both before the join', async () => {
   const { ctx, succeed, submitted, runGroup } = await setupGroup(['A', 'B', 'C', 'D'], [['A', 'B'], ['A', 'C'], ['B', 'D'], ['C', 'D']])
   const run = runGroup()
