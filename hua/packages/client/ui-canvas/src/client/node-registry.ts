@@ -47,6 +47,7 @@ export interface CanvasNodeRuntimeState {
   stale?: boolean
   createdAt?: number
   updatedAt?: number
+  uploadingMedia?: boolean
   submitting?: boolean
   cancelling?: boolean
   unknownConfirmed?: boolean
@@ -90,6 +91,7 @@ export interface CanvasNodeUiProps {
 
 /** Props passed to an optional bottom composer when the node is selected. */
 export interface CanvasComposerProps {
+  setMediaUploading?: (nodeId: NodeId, uploading: boolean) => void
   nodes?: readonly CanvasNode[] | undefined
   edges?: readonly CanvasEdge[] | undefined
   disconnect?: ((id: CanvasEdge['id']) => Promise<void>) | undefined

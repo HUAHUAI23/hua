@@ -135,7 +135,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   if ((!displayStatus && !isStale) || !runtime) return null
 
-  const canRetry = Boolean(flows) && runStateSync === 'ready' && !retrying
+  const canRetry = Boolean(flows) && !runtime?.uploadingMedia && runStateSync === 'ready' && !retrying
   const progressValue = active
     ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
     : undefined

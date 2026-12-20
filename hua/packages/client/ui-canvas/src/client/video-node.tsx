@@ -225,7 +225,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const isUnknownUnconfirmed = Boolean(
     !busyStatus && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const canQuickRun = Boolean(flows) && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
+  const canQuickRun = Boolean(flows) && !runtime?.uploadingMedia && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
   const missingConnection = Boolean(flows) && Boolean(readiness.selectedModel) && !readiness.hasConnection
   const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && !readiness.paramsValid
 

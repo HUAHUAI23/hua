@@ -40,7 +40,8 @@ export function useMediaSlots(
 ) {
   const { t, edges = [], nodes = [], urlFor, disconnect, onChangeNode } = props
   const [selected, select] = useState<MediaSlotName>()
-  const [uploading, setUploading] = useState(false)
+  const [localUpload, setLocalUpload] = useState(false)
+  const uploading = props.setMediaUploading ? !!props.runtime?.uploadingMedia : localUpload
   const [error, setError] = useState<string>()
   const [choices, setChoices] = useState<Choice[]>()
   const [loading, setLoading] = useState(false)
@@ -95,7 +96,9 @@ export function useMediaSlots(
     }
     const controller = new AbortController()
     active.current = controller
-    setUploading(true)
+    if (props.setMediaUploading) props.setMediaUploading(props.id, true)
+    else setLocalUpload(true)
+    controller.signal.onabort = () => props.setMediaUploading?.(props.id, false)
     setError(undefined)
     try {
       const response = await fetch(CANVAS_UPLOAD_PATH, { method: 'POST', body: file, signal: controller.signal })
@@ -106,7 +109,10 @@ export function useMediaSlots(
       if (!controller.signal.aborted) setError(t('mediaImportFailed'))
     } finally {
       active.current = undefined
-      if (!controller.signal.aborted) setUploading(false)
+      if (!controller.signal.aborted) {
+        if (props.setMediaUploading) props.setMediaUploading(props.id, false)
+        else setLocalUpload(false)
+      }
     }
   }
   async function pick() {

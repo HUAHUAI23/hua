@@ -34,6 +34,7 @@ function extractErrorCode(error: unknown): string | undefined {
  */
 export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVideo: boolean): string {
   const code = typeof error === 'string' ? error : extractErrorCode(error)
+  if (code === 'HUA_CANVAS_MEDIA_UPLOADING') return t('importingMedia')
   if (code === 'HUA_CANVAS_SAVE_FAILED') return t('failed')
   if (code === 'HUA_FLOW_STATE_SYNC_PENDING') return t('syncingRunState')
   if (code === 'HUA_FLOW_STATE_SYNC_FAILED') return t('runStateSyncFailed')

@@ -2171,6 +2171,7 @@ export function Surface({
         t={t}
         models={resolvedModels}
         runtime={selectedRuntime}
+        setMediaUploading={runtimeStore.setMediaUploading}
         runStateSync={runStateSync}
         onRetryRunStateSync={generation?.nodeRunStates ? handleRetryRunStateSync : undefined}
         onRefreshModels={generation && !models ? handleRefreshModels : undefined}

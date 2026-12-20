@@ -19,6 +19,7 @@ export interface WrapFlowsOptions {
 
 /** Per-node runtime store shared by canvas cards and the selected node inspector. */
 export interface NodeRuntimeStore {
+  setMediaUploading(nodeId: NodeId, uploading: boolean): void
   get(nodeId: NodeId): CanvasNodeRuntimeState | undefined
   getRemote(nodeId: NodeId): CanvasNodeRuntimeState | undefined
   subscribe(nodeId: NodeId, listener: () => void): () => void
@@ -75,6 +76,7 @@ function stripCancelling(state: CanvasNodeRuntimeState): CanvasNodeRuntimeState 
  * @returns Shared NodeRuntimeStore instance.
  */
 export function createNodeRuntimeStore(): NodeRuntimeStore {
+  const uploads = new Set<NodeId>()
   const optimistic = new Map<NodeId, CanvasNodeRuntimeState>()
   const remote = new Map<NodeId, CanvasNodeRuntimeState>()
   const liveEpochByNode = new Map<NodeId, number>()
@@ -142,9 +144,11 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
     ) {
       return cached.value
     }
-    const value = base && ((needsCancelling && !base.cancelling) || (unknownConfirmed && !base.unknownConfirmed))
+    const uploadingMedia = uploads.has(nodeId)
+    const value = uploadingMedia || (base && ((needsCancelling && !base.cancelling) || (unknownConfirmed && !base.unknownConfirmed)))
       ? {
         ...base,
+        ...(uploadingMedia ? { uploadingMedia } : {}),
         ...(needsCancelling ? { cancelling: true } : {}),
         ...(unknownConfirmed ? { unknownConfirmed: true } : {}),
       }
@@ -298,6 +302,12 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
   }
 
   return {
+    setMediaUploading(nodeId, uploading) {
+      if (uploading) uploads.add(nodeId)
+      else uploads.delete(nodeId)
+      notify(nodeId)
+    },
+
     get(nodeId) {
       return merge(nodeId, optimistic.get(nodeId), remote.get(nodeId))
     },
@@ -337,6 +347,9 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       ): Promise<CanvasFlowRunHandle> => {
         const existing = inFlightRuns.get(targetId)
         if (existing) return existing
+        if (uploads.has(targetId) || memberIds?.some(id => uploads.has(id))) {
+          throw new Error('HUA_CANVAS_MEDIA_UPLOADING')
+        }
         const current = resolveCurrent(targetId)
         if (isBusyRuntimeState(current) && current?.runId) {
           return { id: current.runId }
