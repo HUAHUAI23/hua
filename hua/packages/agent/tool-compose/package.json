@@ -7,6 +7,12 @@
     ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" },
     "./package.json": "./package.json"
   },
+  "files": [
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "lib/**/*.d.ts.map",
+    "src"
+  ],
   "peerDependencies": { "@deepseek-ai/cordis": "workspace:~" },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
