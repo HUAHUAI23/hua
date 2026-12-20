@@ -1,3 +1,4 @@
+import type { PreparedThreeShotVideoChain } from './fixtures/three-shot-video-chain.ts'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -5,6 +6,11 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { newConnectionId } from '../packages/foundation/ids/src/index.ts'
+import {
+  startAsyncProviderReplay,
+  type AsyncProviderReplayOptions,
+  type AsyncProviderReplayServer,
+} from './fixtures/async-providers.ts'
 import { replayImages } from './images.ts'
 import {
   approveSpend,
@@ -27,14 +33,21 @@ import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desk
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
 import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 
+interface ReplayLlmServer {
+  readonly baseURL: string
+  readonly close: () => Promise<void>
+}
+
 interface ReplayOptions {
-  llm?: typeof startHuaMockLlmServer
+  llm?: (options: { readonly apiKey: string; readonly defaultReply: string }) => Promise<ReplayLlmServer>
   beforeImage?: () => Promise<void>
   beforePoll?: () => Promise<void>
   asyncImage?: boolean
   mediaImport?: boolean
   downloadFile?: string
   expectHostExit?: boolean
+  /** Enable full M2 image + async video provider replay (`startAsyncProviderReplay`). */
+  asyncProviders?: AsyncProviderReplayOptions
 }
 
 const root = resolve(import.meta.dirname, '../..')
@@ -86,6 +99,7 @@ export async function generatedThumbnail(image: Locator) {
 export async function configureByok(home: string, options: ReplayOptions = {}) {
   const patch = join(home, 'providers.yml')
   const llmPatch = await readFile(join(root, 'hua/profiles/hua/mock.patch.yml'), 'utf8')
+  const useAsyncProviders = options.asyncProviders !== undefined
   await writeFile(patch, llmPatch + `
 - id: workspace-controller
   config:
@@ -94,14 +108,45 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
   disabled: true
 - id: hua-generation-openai-images
   disabled: true
+${useAsyncProviders ? `- id: hua-generation-volcengine-ark
+  disabled: true
 - insert:
+    - id: hua-async-provider-replay
+      name: ${JSON.stringify(join(import.meta.dirname, 'async-provider-plugin.mjs'))}
+` : `- insert:
     - id: hua-image-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'image-provider.mjs'))}
-`)
+`}`)
 
   const apiKey = randomUUID()
   const connectionId = newConnectionId()
+  const videoConnectionId = newConnectionId()
   const llm = await (options.llm ?? startHuaMockLlmServer)({ apiKey, defaultReply: 'Hua mock reply' })
+
+  if (useAsyncProviders) {
+    const providerReplay = await startAsyncProviderReplay(apiKey, options.asyncProviders).catch(async error => {
+      await llm.close()
+      throw error
+    })
+    const env: Record<string, string> = {
+      HUA_MODEL_MODE: 'mock',
+      HUA_MOCK_LLM_URL: llm.baseURL,
+      HUA_MOCK_API_KEY: apiKey,
+      HUA_MOCK_CONNECTION_ID: connectionId,
+      HUA_MOCK_VIDEO_CONNECTION_ID: videoConnectionId,
+      HUA_MOCK_IMAGE_ASYNC: options.asyncImage ? '1' : '0',
+      HUA_DESKTOP_MODEL_PATCH: patch,
+      HUA_MOCK_PROVIDER_URL: providerReplay.endpoint,
+      HUA_MOCK_PROVIDER_ORIGIN: providerReplay.logicalOrigin,
+    }
+    return {
+      requests: providerReplay.imageRequests,
+      providerReplay,
+      env,
+      close: () => Promise.all([llm.close(), providerReplay.close()]),
+    }
+  }
+
   const image = await replayImages(apiKey, {
     beforeImage: options.beforeImage,
     beforePoll: options.beforePoll,
@@ -111,6 +156,7 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
   })
   return {
     requests: image.requests,
+    providerReplay: undefined,
     env: {
       HUA_MODEL_MODE: 'mock',
       ...(options.expectHostExit ? { HUA_TEST_HOST_PID_FILE: join(home, 'host.pid') } : {}),
@@ -143,9 +189,29 @@ async function waitForEditorLayout(page: Page) {
   }, { intervals: [150] }).toBe(true)
 }
 
-function workspace(page: Page, home: string, requests: unknown[], restart: () => Promise<Page>, resize: (width: number, height: number) => Promise<void>) {
+function workspace(
+  page: Page,
+  home: string,
+  requests: unknown[],
+  providerReplay: AsyncProviderReplayServer | undefined,
+  restart: () => Promise<Page>,
+  resize: (width: number, height: number) => Promise<void>,
+) {
   const handle = {
-    page, home, requests,
+    page, home, requests, providerReplay,
+    async prepareVideoChain(canvasId: string, shot1ImageNodeId?: string): Promise<PreparedThreeShotVideoChain> {
+      const raw = await readFile(join(home, 'e2e-control.json'), 'utf8')
+      const { port, token } = JSON.parse(raw) as { port: number; token: string }
+      const response = await fetch(`http://127.0.0.1:${String(port)}/prepare-video-chain`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ canvasId, ...(shot1ImageNodeId ? { shot1ImageNodeId } : {}) }),
+      })
+      if (!response.ok) {
+        throw new Error(`prepareVideoChain failed with HTTP ${String(response.status)}: ${await response.text()}`)
+      }
+      return await response.json() as PreparedThreeShotVideoChain
+    },
     async openCanvas() {
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
       await handle.page.getByRole('button', { name: /^(New canvas|新建画布)$/ }).click()
@@ -298,7 +364,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
       }
       let current = await launch()
       try {
-        await run(workspace(current.page, home, providers.requests, async () => {
+        await run(workspace(current.page, home, providers.requests, providers.providerReplay, async () => {
           await current.app.close()
           current = await launch()
           return current.page

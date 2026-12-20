@@ -1,0 +1,378 @@
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { expect, test, type Locator, type Page } from 'playwright/test'
+import { withApp } from '../fixtures.ts'
+import {
+  THREE_SHOT_PROMPTS,
+  createThreeShotLlmServer,
+  type RecordedVideoRequest,
+} from '../fixtures/index.ts'
+
+test.describe('「三镜头短片」M2 主流程端到端自动化（不登录、纯 BYOK）', () => {
+  test('完整闭环：文案→资产抽取→审批拒绝与同意→分镜编辑→三镜头首帧→三段视频尾帧接续→重启恢复→版本替换感知', async () => {
+    test.setTimeout(240_000)
+
+    const shot3Polling = Promise.withResolvers<void>()
+    const shot3Gate = Promise.withResolvers<void>()
+    let shot3GateArmed = false
+
+    await withApp(async app => {
+      const { home, providerReplay } = app
+      expect(providerReplay).toBeDefined()
+
+      try {
+        // ── 步骤 1：冷启动与 BYOK 配置（不登录、不读写 ~/.dsh、无第三方品牌） ──
+        const profilePatch = await readFile(join(home, 'providers.yml'), 'utf8')
+        expect(profilePatch).toContain('hua-mock')
+        expect(profilePatch).toContain('hua-async-provider-replay')
+        expect(existsSync(join(home, '.dsh'))).toBe(false)
+
+        const initialBodyText = await app.page.locator('body').innerText()
+        expect(initialBodyText).not.toMatch(/deepseek/i)
+
+        // ── 步骤 2：新建画布并发送 200 字初始文案 ──
+        await app.openCanvas()
+
+        const workspace = app.page.locator('main[data-mode]')
+        await expect(workspace).toHaveAttribute('data-mode', 'docked')
+        await expect(workspace).toHaveAttribute('data-collapsed', 'false')
+
+        const surface = app.page.locator('[data-canvas-surface="true"]')
+        const conversation = workspace.locator('> aside')
+        await expect(surface).toBeVisible()
+        await expect(conversation).toBeVisible()
+
+        await app.chat(THREE_SHOT_PROMPTS.extractAssets)
+
+        // Agent 抽取角色/场景资产并添加 2 个资产生图节点，随后触发首次生图审批
+        const charAssetNode = await app.waitForNode('角色资产：林岚')
+        const sceneAssetNode = await app.waitForNode('场景资产：雨夜老港口')
+        await expect(charAssetNode.locator('[data-author="agent"]')).toBeVisible()
+        await expect(sceneAssetNode.locator('[data-author="agent"]')).toBeVisible()
+
+        // ── 步骤 3：花钱前审批（拒绝与同意双路径）与资产板核验 ──
+        await app.waitForApprovalPrompt()
+
+        // 断言：未审批前无任何生成任务创建
+        expect(countGenTasks(home)).toBe(0)
+        expect(providerReplay!.imageRequests).toHaveLength(0)
+
+        // 拒绝路径：点击拒绝后仍无生成任务创建，Agent 确认已取消
+        await app.rejectSpend()
+        await expect(app.page.getByText(/已收到拒绝审批，未提交角色资产图生成任务/)).toBeVisible()
+        expect(countGenTasks(home)).toBe(0)
+        expect(providerReplay!.imageRequests).toHaveLength(0)
+        await app.page.screenshot({ path: test.info().outputPath('three-shot-step3-rejected.png') })
+
+        // 同意路径：用户确认后依次同意角色与场景资产图审批
+        await sendFollowUp(app.page, THREE_SHOT_PROMPTS.confirmAssetImages)
+        await app.approveSpend()
+        await expectImageNodeCompleted(charAssetNode)
+        await app.approveSpend()
+        await expectImageNodeCompleted(sceneAssetNode)
+
+        await expect(app.page.getByText(/资产参考图均已生成并绑定完成/)).toBeVisible()
+        expect(countSucceededTasks(home)).toBe(2)
+
+        // 打开故事资产板核验角色与场景资产及主参考图缩略图
+        const assetsBoard = await app.openAssetsBoard()
+        const linLanItem = await app.expectAssetVisible('林岚')
+        const harborItem = await app.expectAssetVisible('雨夜老港口')
+        await expectAssetDetailHasLoadedImage(assetsBoard, linLanItem)
+        await expectAssetDetailHasLoadedImage(assetsBoard, harborItem)
+        await app.page.screenshot({ path: test.info().outputPath('three-shot-step3-assets.png') })
+
+        // ── 步骤 4：Agent 撰写分镜文档 + Plate 编辑器人工修改保存 ──
+        await returnToCanvas(app.page)
+        await sendFollowUp(app.page, THREE_SHOT_PROMPTS.writeStoryboard)
+        await expect(app.page.getByText(/已创建分镜文档「雨夜老港口三镜头分镜」/)).toBeVisible()
+
+        await app.openDocumentsPanel()
+        await app.selectDocument(/雨夜老港口三镜头分镜/)
+        await expect(app.page.getByTestId('document-version-badge')).toContainText(/v1/i)
+
+        const manualEditText = '镜头二补充：船灯在雾中闪烁亮起。'
+        await app.editDocument({ text: manualEditText, mode: 'append', save: true })
+        await expect(app.page.getByTestId('document-version-badge')).toContainText(/v2/i)
+        await expect(app.page.getByTestId('document-conflict-dialog')).toHaveCount(0)
+        expect(readLatestDocumentVersion(home)).toMatchObject({
+          version: 2,
+          containsEdit: true,
+        })
+        await app.page.screenshot({ path: test.info().outputPath('three-shot-step4-document.png') })
+
+        // ── 步骤 5：生成三个镜头的首帧图片 ──
+        await returnToCanvas(app.page)
+        await sendFollowUp(app.page, THREE_SHOT_PROMPTS.generateShotImages)
+
+        const shot1ImageNode = await app.waitForNode('镜头一首帧')
+        const shot2ImageNode = await app.waitForNode('镜头二首帧')
+        const shot3ImageNode = await app.waitForNode('镜头三首帧')
+
+        await app.approveSpend()
+        await expectImageNodeCompleted(shot1ImageNode)
+        await app.approveSpend()
+        await expectImageNodeCompleted(shot2ImageNode)
+        await app.approveSpend()
+        await expectImageNodeCompleted(shot3ImageNode)
+
+        await expect(app.page.getByText(/三个镜头的首帧图片已全部生成并回写到画布节点/)).toBeVisible()
+        expect(countSucceededTasks(home)).toBe(5)
+        await app.page.screenshot({ path: test.info().outputPath('three-shot-step5-shot-images.png') })
+
+        // ── 步骤 6：生成三段视频，第 2、3 镜接续上一镜尾帧 + 媒体播放器验证 ──
+        const canvasId = readLatestCanvasId(home)
+        const shot1ImageNodeId = await shot1ImageNode.getAttribute('data-id')
+        expect(shot1ImageNodeId).toBeTruthy()
+
+        const videoChain = await app.prepareVideoChain(canvasId, shot1ImageNodeId!)
+        expect(videoChain.nodeIds).toHaveLength(3)
+
+        const shot1VideoNode = await app.waitForNode('镜头一视频')
+        const shot2VideoNode = await app.waitForNode('镜头二视频')
+        const shot3VideoNode = await app.waitForNode('镜头三视频')
+
+        await sendFollowUp(app.page, THREE_SHOT_PROMPTS.generateShotVideos)
+
+        // 镜头 1 视频审批与完成
+        await app.approveSpend()
+        await expectVideoNodeCompleted(shot1VideoNode)
+
+        // 在媒体播放器中验证镜头 1 视频可正常加载播放
+        await shot1VideoNode.locator('button[aria-haspopup="dialog"][aria-label="镜头一视频"]').click()
+        const videoElement = app.page.locator('video').first()
+        await expect(videoElement).toBeVisible()
+        await expect(videoElement).toHaveAttribute('src', /\/hua\/media\//)
+        await expect.poll(() => videoElement.evaluate(el => (el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(1)
+        await app.page.screenshot({ path: test.info().outputPath('three-shot-step6-video-player.png') })
+        await app.page.keyboard.press('Escape')
+        await expect(videoElement).toHaveCount(0)
+
+        // 镜头 2 视频审批与完成（首帧接续镜头 1 尾帧）
+        await app.approveSpend()
+        await expectVideoNodeCompleted(shot2VideoNode)
+
+        // 镜头 3 视频审批，并通过 beforeVideoPoll 门控停在 running 状态以测试重启恢复
+        shot3GateArmed = true
+        await app.approveSpend()
+        await shot3Polling.promise
+        await expect(shot3VideoNode.locator('[data-run-status="running"]').first()).toBeVisible()
+        await expect(app.page.getByText(/三段视频均已完成生成/)).toHaveCount(0)
+
+        expect(readRunningTaskCount(home)).toBe(1)
+        await app.page.screenshot({ path: test.info().outputPath('three-shot-step7-before-restart.png') })
+
+        // ── 步骤 7：视频任务运行中关闭应用并重启，自动恢复且不重复提交 ──
+        const pageAfterRestart = await app.restart()
+        shot3Gate.resolve()
+        await app.reopenCanvas()
+
+        const recoveredShot3VideoNode = await app.waitForNode('镜头三视频')
+        await expectVideoNodeCompleted(recoveredShot3VideoNode)
+        await expect(pageAfterRestart.getByText(/三段视频均已完成生成，第 2、3 镜已接续上一镜尾帧/)).toBeVisible()
+
+        // 断言：重启前后不重复向厂商提交第 3 镜视频任务
+        expect(providerReplay!.videoTaskIds).toHaveLength(3)
+        expect(providerReplay!.videoRequests.filter(req => !req.duplicate)).toHaveLength(3)
+
+        // 断言：第 2、3 镜视频请求分别消费了第 1、2 镜视频的尾帧媒体对象（非第 1 镜首帧图）
+        const derivedTailFrames = readTailFrameDerivations(home)
+        expect(derivedTailFrames.length).toBeGreaterThanOrEqual(1)
+
+        const nonDuplicateVideoRequests = providerReplay!.videoRequests.filter(req => !req.duplicate)
+        const shot1FirstFrameMediaId = extractFirstFrameMediaId(nonDuplicateVideoRequests[0]!)
+        const shot2FirstFrameMediaId = extractFirstFrameMediaId(nonDuplicateVideoRequests[1]!)
+        const shot3FirstFrameMediaId = extractFirstFrameMediaId(nonDuplicateVideoRequests[2]!)
+        expect(shot1FirstFrameMediaId).toBeTruthy()
+        expect(shot2FirstFrameMediaId).toBeTruthy()
+        expect(shot3FirstFrameMediaId).toBeTruthy()
+        const tailFrameMediaIds = derivedTailFrames.map(row => row.derivedMediaId)
+        expect(tailFrameMediaIds).toContain(shot2FirstFrameMediaId)
+        expect(tailFrameMediaIds).toContain(shot3FirstFrameMediaId)
+        expect(shot2FirstFrameMediaId).not.toBe(shot1FirstFrameMediaId)
+        expect(shot3FirstFrameMediaId).not.toBe(shot1FirstFrameMediaId)
+
+        // 断言：数据库任务与投递状态完整，资产与文档 v2 均保留
+        expect(countSucceededTasks(home)).toBe(8)
+        expect(readPendingDeliveries(home)).toBe(0)
+        expect(readLatestDocumentVersion(home)).toMatchObject({
+          version: 2,
+          containsEdit: true,
+        })
+        await pageAfterRestart.screenshot({ path: test.info().outputPath('three-shot-step7-restarted-complete.png') })
+
+        // ── 步骤 8：人在画布上替换第 2 镜生效版本，Agent 通过事实注入感知 ──
+        const recoveredShot2VideoNode = await app.waitForNode('镜头二视频')
+        await recoveredShot2VideoNode.click()
+        const inspector = pageAfterRestart.getByTestId('generation-node-inspector')
+        await expect(inspector).toBeVisible()
+        await inspector.getByRole('button', { name: /^(Run|运行)$/ }).click()
+
+        const versionItems = inspector.getByTestId(/^version-item-/)
+        await expect(versionItems).toHaveCount(2)
+
+        await app.selectNodeVersion(recoveredShot2VideoNode, 0)
+        await sendFollowUp(pageAfterRestart, THREE_SHOT_PROMPTS.verifyShot2Version)
+        await expect(pageAfterRestart.getByText(new RegExp(`已感知到第 2 镜（${videoChain.shot2VideoId}）`))).toBeVisible()
+        await pageAfterRestart.screenshot({ path: test.info().outputPath('three-shot-step8-version-awareness.png') })
+
+        // 终态再次确认未读写 ~/.dsh
+        expect(existsSync(join(home, '.dsh'))).toBe(false)
+      } finally {
+        shot3Polling.resolve()
+        shot3Gate.resolve()
+      }
+    }, {
+      llm: createThreeShotLlmServer,
+      mediaImport: true,
+      asyncProviders: {
+        videoPollsBeforeSuccess: 1,
+        beforeVideoPoll: async (taskId, pollAttempt) => {
+          if (shot3GateArmed && taskId === 'cgt-e2e-003' && pollAttempt === 0) {
+            shot3Polling.resolve()
+            await shot3Gate.promise
+          }
+        },
+      },
+    })
+  })
+})
+
+async function sendFollowUp(page: Page, text: string): Promise<void> {
+  const textbox = page.getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
+  await expect(textbox).toBeVisible()
+  await textbox.fill(text)
+  await page.getByRole('button', { name: /Send message|发送消息/ }).click()
+}
+
+async function returnToCanvas(page: Page): Promise<void> {
+  await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
+  const surface = page.locator('[data-canvas-surface="true"]')
+  if (await surface.isVisible().catch(() => false)) return
+  const canvasButton = page.getByRole('button', { name: /Untitled canvas 1|未命名画布 1/ }).first()
+  if (await canvasButton.isVisible().catch(() => false)) {
+    await canvasButton.click()
+  }
+  await expect(surface).toBeVisible()
+}
+
+async function expectAssetDetailHasLoadedImage(assetsBoard: Locator, assetItem: Locator): Promise<void> {
+  await assetItem.click()
+  const detailPanel = assetsBoard.getByTestId('hua-asset-detail-panel')
+  await expect(detailPanel).toBeVisible()
+  const galleryImg = detailPanel.getByTestId('hua-asset-gallery-section').locator('img').first()
+  await expect(galleryImg).toBeVisible()
+  await expect.poll(() =>
+    galleryImg.evaluate(el => (el as HTMLImageElement).naturalWidth),
+  ).toBeGreaterThan(0)
+}
+
+async function expectImageNodeCompleted(node: Locator): Promise<void> {
+  await expect(node).toContainText(/Completed|已完成/)
+  await expect.poll(() =>
+    node.getByRole('img').first().evaluate(el => (el as HTMLImageElement).naturalWidth),
+  ).toBeGreaterThan(0)
+}
+
+async function expectVideoNodeCompleted(node: Locator): Promise<void> {
+  await expect(node.locator('button[aria-haspopup="dialog"]')).toBeVisible()
+  await expect(node.locator('[data-run-status="running"], [data-run-status="submitting"], [data-run-status="queued"]')).toHaveCount(0)
+}
+
+function countGenTasks(home: string): number {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const row = db.prepare('SELECT COUNT(*) AS count FROM gen_tasks').get() as { count: number }
+    return Number(row.count)
+  } finally {
+    db.close()
+  }
+}
+
+function countSucceededTasks(home: string): number {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const row = db.prepare("SELECT COUNT(*) AS count FROM gen_tasks WHERE status = 'succeeded'").get() as { count: number }
+    return Number(row.count)
+  } finally {
+    db.close()
+  }
+}
+
+function readRunningTaskCount(home: string): number {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const row = db.prepare("SELECT COUNT(*) AS count FROM gen_tasks WHERE status IN ('queued', 'submitting', 'running')").get() as { count: number }
+    return Number(row.count)
+  } finally {
+    db.close()
+  }
+}
+
+function readPendingDeliveries(home: string): number {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const row = db.prepare("SELECT COUNT(*) AS count FROM gen_task_deliveries WHERE state != 'delivered'").get() as { count: number }
+    return Number(row.count)
+  } finally {
+    db.close()
+  }
+}
+
+function readLatestCanvasId(home: string): string {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const row = db.prepare('SELECT id FROM canvases ORDER BY created_at DESC LIMIT 1').get() as { id: string } | undefined
+    if (!row?.id) throw new Error('Expected a canvas row in hua.db')
+    return row.id
+  } finally {
+    db.close()
+  }
+}
+
+function readLatestDocumentVersion(home: string): { version: number; containsEdit: boolean } {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const row = db.prepare(
+      'SELECT version, content FROM document_versions ORDER BY version DESC LIMIT 1',
+    ).get() as { version: number; content: string } | undefined
+    if (!row) throw new Error('Expected a document_versions row in hua.db')
+    return {
+      version: Number(row.version),
+      containsEdit: row.content.includes('船灯在雾中闪烁亮起'),
+    }
+  } finally {
+    db.close()
+  }
+}
+
+function readTailFrameDerivations(home: string): Array<{ sourceMediaId: string; derivedMediaId: string }> {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const rows = db.prepare(
+      `SELECT d.media_id AS sourceMediaId, m.id AS derivedMediaId
+       FROM media_derivations d
+       JOIN media_objects m ON m.sha256 = d.output_sha256
+       WHERE d.kind = 'tail_frame' AND d.status = 'ready'`,
+    ).all() as Array<{ sourceMediaId: string; derivedMediaId: string }>
+    return rows
+  } finally {
+    db.close()
+  }
+}
+
+function extractFirstFrameMediaId(request: RecordedVideoRequest): string | undefined {
+  const content = request.body.content
+  if (!Array.isArray(content)) return undefined
+  for (const item of content) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = item as { type?: unknown; role?: unknown; image_url?: { url?: unknown } }
+    if (entry.type === 'image_url' && entry.role === 'first_frame' && typeof entry.image_url?.url === 'string') {
+      const match = /\/inputs\/([^/?#]+)$/.exec(entry.image_url.url)
+      if (match?.[1]) return decodeURIComponent(match[1])
+    }
+  }
+  return undefined
+}
