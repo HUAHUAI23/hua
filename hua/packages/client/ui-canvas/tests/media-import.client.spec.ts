@@ -12,7 +12,7 @@ async function upload(sizes: [number, number][], defaultSize?: { w: number; h: n
     fetch.mockResolvedValueOnce(Response.json({
       mediaObjectId: newMediaObjectId(), kind: 'image', mimeType: 'image/png', width, height,
     }))
-    return new File(['image'], index + '.png', { type: 'image/png' })
+    return new File(['image'], `${index}.png`, { type: 'image/png' })
   })
   vi.stubGlobal('fetch', fetch)
   const positions: { x: number; y: number }[] = []
