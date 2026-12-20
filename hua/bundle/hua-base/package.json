@@ -45,6 +45,8 @@
     "@hua/ui-layout": "workspace:^",
     "@hua/ui-brand": "workspace:~",
     "@hua/prompt-presets": "workspace:~",
+    "@hua/chains": "workspace:~",
+    "@hua/style-profiles": "workspace:~",
     "@hua/prompt-packs": "workspace:~",
     "@hua/skills": "workspace:~",
     "@hua/preset-general": "workspace:~",

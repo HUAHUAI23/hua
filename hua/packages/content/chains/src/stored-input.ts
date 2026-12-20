@@ -16,12 +16,14 @@ export interface ChainInput {
   readonly request: ChainRequest
   readonly initiator: TaskInitiator
   readonly playbookRunId?: PlaybookRunId
+  /** Host 保存输入摘要，应用时对照当前快照。旧记录没有摘要时禁止首次应用。 */
+  readonly basis?: { readonly contextHash: string; readonly canvasFingerprint?: string; readonly draft?: true }
   readonly packDigest: string
 }
 
 /** 业务键涵盖原请求和采纳权限，重试时不随当前提示词或会话变动。 */
-export function requestHash({ request, playbookRunId }: ChainInput): string {
-  return fingerprint([request, playbookRunId])
+export function requestHash({ request, playbookRunId, basis }: ChainInput): string {
+  return fingerprint(basis?.draft ? [request, playbookRunId, 'draft'] : [request, playbookRunId])
 }
 
 /** JSON 对象字段顺序不影响内容指纹。 */
@@ -85,6 +87,9 @@ const inputSchema = z.strictObject({
     ]),
     locale: z.enum(['zh-Hans', 'en']), idempotencyKey: z.string().min(1), intent: z.unknown(),
   }),
+  basis: z.strictObject({
+    contextHash: z.string().regex(/^[a-f0-9]{64}$/), canvasFingerprint: z.string().optional(), draft: z.literal(true).optional(),
+  }).optional(),
   initiator: TaskInitiatorSchema, playbookRunId: z.string().min(1).optional(), packDigest: z.string().min(1),
 })
 

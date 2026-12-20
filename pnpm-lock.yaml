@@ -1450,6 +1450,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../../packages/content/chains
       '@hua/compose':
         specifier: workspace:~
         version: link:../../packages/media/compose
@@ -1528,6 +1531,9 @@ importers:
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../packages/content/story-assets
+      '@hua/style-profiles':
+        specifier: workspace:~
+        version: link:../../packages/content/style-profiles
       '@hua/tool-assets':
         specifier: workspace:~
         version: link:../../packages/agent/tool-assets

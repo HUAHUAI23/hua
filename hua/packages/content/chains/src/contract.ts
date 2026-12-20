@@ -25,6 +25,11 @@ export type ChainDescriptor = ChainDefinition & (
 
 /** 所有查询均复核当前访问权。只读查询不启动 job。 */
 export interface Chains {
+  /** 仅供本地草稿工具。没有该能力的服务不能通过 run 代替。 */
+  preview?(input: ChainRequest<'shots_compile'>, origin: Extract<TaskInitiator, { author: 'agent' }>): {
+    readonly run: ChainRun
+    readonly planId: Branded<'HuaPlanId'>
+  }
   /** @returns 按注册顺序排列的七链目录。 */
   list(): readonly ChainDescriptor[]
   /**
