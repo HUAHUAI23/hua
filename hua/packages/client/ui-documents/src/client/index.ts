@@ -247,6 +247,7 @@ function registerDocuments(ctx: Context): void {
   })
 
   const actions: DocumentsActions = {
+    deferLeave: prompt => ctx.layout.deferPanelLeave?.(DOCUMENTS_PANEL_ID, prompt) ?? (() => {}),
     listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
     listDocuments: (scope, filter) => ctx.remote.documents.list(scope, filter).then(unwrap),
     readDocument: (id, options) => ctx.remote.documents.read(id, options).then(unwrap),

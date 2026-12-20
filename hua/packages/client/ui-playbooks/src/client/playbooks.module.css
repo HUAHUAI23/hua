@@ -1096,3 +1096,81 @@
   min-height: 56px;
   resize: vertical;
 }
+
+.detailShell {
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.detailColumn,
+.detailHeaderControls,
+.detailHeaderControls .scopeLabel,
+.detailHeaderControls .scopeSelect {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.drawerControls {
+  display: none;
+}
+
+.detailStepButton:hover {
+  background: var(--dsw-alias-bg-base);
+}
+
+@container (max-width: 780px) {
+  .detailThreeColumn,
+  .detailSkeletonGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drawerControls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    order: -2;
+  }
+
+  .detailColumn[data-open='false'] {
+    display: none;
+  }
+
+  .detailColumn[data-open='true'] {
+    order: -1;
+    max-height: 40vh;
+    overflow: auto;
+  }
+}
+
+.manuscripts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+
+.manuscripts pre {
+  max-height: 50vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.65;
+}
+
+.detailHeaderControls .scopeLabel > span {
+  white-space: nowrap;
+}
+
+.detailHeaderControls .scopeSelect {
+  max-width: min(32ch, 65cqi);
+  text-overflow: ellipsis;
+}
+
+.detailFocusSummary,
+.detailColumn > .warningBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

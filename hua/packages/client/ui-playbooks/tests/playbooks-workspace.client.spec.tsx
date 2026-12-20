@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
 import { createFakeDocuments, type DocumentScope } from '@hua/documents'
-import { newCanvasId, newMediaObjectId, newProjectId, type CanvasId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newProjectId, uuidv7, type CanvasId } from '@hua/ids'
 import {
   createFakePlaybooks,
   type CreateScriptInput,
@@ -21,6 +21,7 @@ import {
   type PageOf,
   type MethodSummary,
   type Position,
+  type RequestId,
   type ScriptId,
   type ScriptView,
   type StageId,
@@ -84,12 +85,16 @@ function createFakeSessionRef(sessionId: SessionId) {
 function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
   const documents = createFakeDocuments()
   const unused = (): never => { throw new Error('unused') }
-  const execute = vi.fn(async (_request: ChainRequest): Promise<ChainCompletion> => ({
-    status: 'succeeded',
-    usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } },
-    diagnostics: [],
-    candidate: { chain: 'screenplay', content: 'draft', basisRefs: [] },
-  }))
+  const execute = vi.fn(async (request: ChainRequest): Promise<ChainCompletion> => {
+    if (request.chain !== 'screenplay') return unused()
+    const { source, continuity = [] } = request.intent
+    return {
+      status: 'succeeded',
+      usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } },
+      diagnostics: [],
+      candidate: { chain: 'screenplay', content: 'draft', basisRefs: [...(source ? [source] : []), ...continuity] },
+    }
+  })
   const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
     key,
     execute,
@@ -137,6 +142,13 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
     publishMethod,
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
+    readDraft: async (id, version) => documents.read(id, version === undefined ? undefined : { version }),
+    draftStaleness: async id => documents.staleness(id),
+    draftHistory: async id => documents.history(id),
+    restoreDraft: async (id, version, expectedVersion) => {
+      documents.restoreVersion(id, version, { expectedVersion, author: 'person' })
+    },
+    amend: async (step, draft) => playbooks.amend(step, draft),
     ensureMainSession,
     retainSession,
     openCanvas,
@@ -242,6 +254,91 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(select.value).toBe('')
     fireEvent.change(select, { target: { value: b.id } })
     await screen.findByTestId('playbooks-scripts-empty')
+  })
+
+  it('locates the earliest stale episode, compares unconfirmed edits and explicitly adopts a restored DOC revision', async () => {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
+    const { documents, playbooks, actions } = bench
+    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
+    const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const work = playbooks.create(scope, {
+      title: 'Rain', methodId: method.id, source: { documentId: source.id, version: 1 },
+      episodes: [{ episode: 1, title: 'First' }, { episode: 2, title: 'Second' }],
+    })
+    const first = { stageId, stepId, episode: 1 }
+    const second = { stageId, stepId, episode: 2 }
+    for (const position of [first, second]) {
+      const step = { ...position, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
+      const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+      await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+      playbooks.decide(step, run.id, 'adopt')
+    }
+    const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
+    documents.save(id, 'First edit', { expectedVersion: 1, author: 'person' })
+    documents.save(playbooks.read(work.id, second).checkpoints[0]!.documentId, 'Second edit', { expectedVersion: 1, author: 'person' })
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
+    fireEvent.change(await screen.findByLabelText('Episode'), { target: { value: '2' } })
+    expect(await screen.findByText('Second edit')).toBeTruthy()
+    const steps = screen.getByRole('button', { name: 'Stages & steps' })
+    const currentStep = screen.getByRole('button', { current: 'step' })
+    const scrollIntoView = vi.fn()
+    currentStep.scrollIntoView = scrollIntoView
+    fireEvent.click(steps)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' })
+    expect(document.activeElement?.getAttribute('aria-current')).toBe('step')
+    const basis = screen.getByRole('button', { name: /Basis & review/ })
+    fireEvent.click(basis)
+    expect(basis.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /First change.*Ep 1.*v1 → v2/ }))
+    expect(await screen.findByText('First edit')).toBeTruthy()
+    expect(document.activeElement?.textContent).toContain('Ep 1')
+    expect(await screen.findByText('draft')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit in Documents' }))
+    expect(bench.openDocuments).toHaveBeenCalledWith(scope, id)
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Restore v1 as a new draft' }).hasAttribute('disabled')).toBe(false) })
+    fireEvent.click(screen.getByRole('button', { name: 'Restore v1 as a new draft' }))
+    expect(await screen.findByText(/Current v3 · unconfirmed/)).toBeTruthy()
+    expect(documents.read(id).content).toBe('draft')
+    expect(playbooks.read(work.id, first).checkpoints).toHaveLength(1)
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Confirm v3' }).hasAttribute('disabled')).toBe(false) })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm v3' }))
+    expect(await screen.findByText('Adopted v3')).toBeTruthy()
+    expect(playbooks.read(work.id, first).checkpoints.map(cp => cp.version)).toEqual([1, 3])
+    expect(playbooks.read(work.id, second).checkpoints).toHaveLength(1)
+  })
+
+  it('keeps restored source references and requires DOC sync before confirmation', async () => {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const { documents, playbooks, actions, openDocuments } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
+    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
+    const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const work = playbooks.create(scope, {
+      title: 'Rain', methodId: method.id, source: { documentId: source.id, version: 1 },
+      episodes: [{ episode: 1, title: 'First' }],
+    })
+    const first = { stageId, stepId, episode: 1 }
+    for (const version of [1, 2]) {
+      if (version === 2) documents.save(source.id, 'Updated', { expectedVersion: 1, author: 'person' })
+      const step = { ...first, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
+      const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+      await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+      playbooks.decide(step, run.id, 'adopt')
+    }
+    const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
+    const restore = await screen.findByRole('button', { name: 'Restore v1 as a new draft' })
+    await waitFor(() => { expect(restore.hasAttribute('disabled')).toBe(false) })
+    fireEvent.click(restore)
+    expect(await screen.findByRole('button', { name: /First change.*Source.*v1 → v2/ })).toBeTruthy()
+    expect(screen.getByText('Inputs for adopted v2')).toBeTruthy()
+    expect(screen.getByText('Inputs for unconfirmed v3')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Confirm v3' }).hasAttribute('disabled')).toBe(true)
+    expect(documents.read(id).basisRefs).toEqual([{ documentId: source.id, version: 1 }])
+    fireEvent.click(screen.getByRole('button', { name: /sync basis in Documents/ }))
+    expect(openDocuments).toHaveBeenCalledWith(scope, id)
   })
 
   it('renders empty states (no scope, empty scripts, empty methods, no source doc -> open DOC)', async () => {
