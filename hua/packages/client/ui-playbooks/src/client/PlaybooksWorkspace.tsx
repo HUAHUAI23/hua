@@ -85,7 +85,7 @@ function PlaybooksWorkspaceInner({
 
   const activeSession = boundSession && boundSession.canvasId === activeCanvas?.id ? boundSession.reference : null
   useEffect(() => {
-    if (view === 'script' && activeCanvas && !workspace.canvasId) {
+    if (view === 'script' && activeCanvas && activeScope && !workspace.canvasId) {
       setWorkspace({ canvasId: activeCanvas.id, scope: activeScope })
     }
   }, [activeCanvas, activeScope, view, workspace.canvasId])
