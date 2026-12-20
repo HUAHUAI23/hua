@@ -13,13 +13,14 @@ function ownsFiles(target: EventTarget | null) {
 /** Keep file gestures scoped to the active canvas. A cancelled picker creates no draft. */
 export function useMediaImport(
   canvasId: string, disabled: boolean, pointAt: (x?: number, y?: number) => Point | undefined,
-  create: (media: LocalUploadMedia, point: Point) => Promise<void>,
+  create: (media: LocalUploadMedia, point: Point) => Promise<boolean>,
   focus: () => void,
 ) {
   const picker = useRef<HTMLInputElement>(null)
   const anchor = useRef<Point | undefined>(undefined)
   const active = useRef<AbortController | undefined>(undefined)
-  const [state, setState] = useState<'idle' | 'uploading' | 'error'>('idle')
+  type Failure = 'mediaImportFailed' | 'mediaUnavailable' | 'mediaFfmpegUnavailable' | 'mediaWriteFailed'
+  const [state, setState] = useState<'idle' | 'uploading' | Failure>('idle')
   useEffect(() => {
     setState('idle')
     anchor.current = undefined
@@ -35,33 +36,38 @@ export function useMediaImport(
     const controller = new AbortController()
     active.current = controller
     setState('uploading')
-    let failed = false
+    let failure: Failure | undefined
     let index = 0
     for (const file of files) {
       if (controller.signal.aborted) return
       try {
         if (!file.size || (file.type && !/^(image|video|audio)\//.test(file.type))) {
-          failed = true
+          failure ??= 'mediaImportFailed'
           continue
         }
         const response = await fetch(CANVAS_UPLOAD_PATH, { method: 'POST', body: file, signal: controller.signal })
         if (!response.ok) {
-          failed = true
+          const body: unknown = await response.json()
+          if (body && typeof body === 'object' && 'code' in body && body.code === 'HUA_MEDIA_UNAVAILABLE') {
+            if (/^(audio|video)\//.test(file.type) || !file.type) failure = 'mediaFfmpegUnavailable'
+            else failure ??= 'mediaUnavailable'
+          } else failure ??= 'mediaImportFailed'
           continue
         }
         const media = LocalUploadMediaSchema.parse(await response.json())
         controller.signal.throwIfAborted()
-        await create({ ...media, name: file.name.trim() || media.mediaObjectId }, {
+        const created = await create({ ...media, name: file.name.trim() || media.mediaObjectId }, {
           x: point.x + index % 3 * 320, y: point.y + Math.floor(index / 3) * 260,
         })
-        index++
+        if (created) index++
+        else failure ??= 'mediaWriteFailed'
       } catch {
-        failed = true
+        failure ??= 'mediaImportFailed'
       }
     }
     if (controller.signal.aborted) return
     active.current = undefined
-    setState(failed ? 'error' : 'idle')
+    setState(failure ?? 'idle')
   }
 
   const handlers: HTMLAttributes<HTMLDivElement> = {

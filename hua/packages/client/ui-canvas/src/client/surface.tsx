@@ -699,7 +699,7 @@ export function Surface({
     try {
       const result = await actions.edit(canvasId, operation)
       if (!result.ok) throw new Error(result.error.message)
-      if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return
+      if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
       if (operation.op === 'add') setDraft('')
       if ((operation.op === 'add_image' || operation.op === 'add_node') && typeof result.value === 'object') {
@@ -707,9 +707,11 @@ export function Surface({
         setAddition(result.value)
       }
       if (operation.op === 'undo_add_image') setAddition(undefined)
+      return true
     } catch {
       setFailed(true)
       if (confirmed.current) setGraph(confirmed.current)
+      return false
     } finally {
       setSaving(false)
     }
@@ -1370,7 +1372,7 @@ export function Surface({
   }, [graph, registry])
   const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, async (media, point) => {
     const { w, h } = registry.get('local_upload')?.defaultSize ?? { w: 280, h: 220 }
-    await edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
+    return edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
       x: point.x - w / 2, y: point.y - h / 2 })
   }, focusPane)
   const disabled = blocked || mediaImport.state === 'uploading'
@@ -1390,7 +1392,10 @@ export function Surface({
   }
   const createFromMenu = (kind: CanvasAddMenuKind, point: { readonly x: number; readonly y: number }) => {
     if (disabled) return
-    if (kind === 'local_upload') return mediaImport.choose(point)
+    if (kind === 'local_upload') {
+      mediaImport.choose(point)
+      return
+    }
     if (kind === 'image_generation') {
       createImage(point)
       return
@@ -1738,7 +1743,7 @@ export function Surface({
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>
       : mediaImport.state === 'uploading' ? <div className={css.notice} role="status">{t('importingMedia')}</div>
-      : mediaImport.state === 'error' ? <div className={css.notice} role="alert">{t('mediaImportFailed')} <button type="button" onClick={mediaImport.dismiss}>{t('close')}</button></div>
+      : mediaImport.state !== 'idle' ? <div className={css.notice} role="alert">{t(mediaImport.state)} <button type="button" onClick={mediaImport.dismiss}>{t('close')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
       : removalSeq !== undefined && mirror?.seq === removalSeq ? <div className={css.notice} role="status">
         {t('nodesRemoved')}
