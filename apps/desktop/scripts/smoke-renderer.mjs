@@ -13,7 +13,7 @@ const SCREENSHOT_TIMEOUT_MS = 10_000
 const DIAGNOSTIC_TIMEOUT_MS = 5_000
 const CLOSE_TIMEOUT_MS = 10_000
 const WORKSPACE_VISIBLE_TIMEOUT_MS = 60_000
-const BASELINE_DSH_PATTERN = /DSH local build|DSH 本地构建/iu
+const BASELINE_DSH_PATTERN = /deepseek|\bDSH\b|深度求索/iu
 const CANVAS_LOAD_ERROR_PATTERN = /Could not load canvases|无法加载画布/iu
 const CANVAS_CREATE_ERROR_PATTERN = /Could not create canvas|无法新建画布/iu
 const CANVAS_HOME_READY_PATTERN = /Create a canvas to begin\.|新建画布以开始创作。|Open canvas|打开画布/u
@@ -255,8 +255,49 @@ function assertNoCanvasOrBrandErrors(text, stage) {
 }
 
 /**
+ * Check the installed product's visible sidebar, Plugins page and Settings dialog and return to Canvas.
+ * @param {any} app Playwright Electron application.
+ * @param {any} page Workspace page with the expanded sidebar.
+ * @param {string} directory Screenshot destination.
+ */
+export async function captureBrandPages(app, page, directory) {
+  const timeout = 15_000
+  const capture = async stage => {
+    const text = await page.evaluate(() => [
+      document.title, document.body.innerText,
+      ...Array.from(document.querySelectorAll('[aria-label],[title],[alt],[placeholder]'), element =>
+        ['aria-label', 'title', 'alt', 'placeholder'].map(key => element.getAttribute(key)).join(' ')),
+    ].join('\n'))
+    await captureScreenshot({ app, page, path: join(directory, stage + '.png') })
+    assertNoCanvasOrBrandErrors(text, stage)
+  }
+  const version = await app.evaluate(({ app }) => app.getVersion())
+  const badge = page.locator('[data-hua-version]')
+  await badge.waitFor({ state: 'visible', timeout })
+  if (await badge.innerText() !== version) throw new Error('desktop acceptance: sidebar version differs from the installed app')
+  await page.waitForFunction(() => {
+    const image = document.querySelector('img[src="./favicon.svg"]')
+    return image instanceof HTMLImageElement && image.naturalWidth > 0 && image.getBoundingClientRect().width > 0
+  }, undefined, { timeout })
+  await capture('sidebar')
+  await page.getByRole('button', { name: /^(Plugins|插件)$/u }).first().click({ timeout })
+  await page.locator('[data-plugin-panel][aria-busy="false"] [data-plugin-group="basic"]').waitFor({ state: 'visible', timeout })
+  await capture('plugins')
+  if (await page.locator('[data-plugin-group="extensions"]').count()) {
+    throw new Error('desktop acceptance: unexpected optional plugin offers in the Hua profile')
+  }
+  await page.getByRole('button', { name: new RegExp(SETTINGS_LABEL, 'u') }).first().click({ timeout })
+  const settings = page.getByRole('dialog', { name: new RegExp(SETTINGS_LABEL, 'u') })
+  await settings.getByRole('button', { name: /^(Models & connections|模型与连接)$/u }).waitFor({ state: 'visible', timeout })
+  await capture('settings')
+  await page.keyboard.press('Escape')
+  await settings.waitFor({ state: 'hidden', timeout })
+  await page.getByRole('button', { name: /^(Canvas|画布)$/u }).first().click({ timeout })
+}
+
+/**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, screenshotPath?: string, editorScreenshotPath?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
+ * @param {{ home?: string, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
  * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with a settled navigation rail showing Settings, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
@@ -395,6 +436,9 @@ export async function smokeRenderer(executablePath, options = {}) {
                 screenshotCaptured = true
               }
 
+              if (options.brandScreenshotDirectory !== undefined) {
+                await captureBrandPages(app, page, options.brandScreenshotDirectory)
+              }
               await newCanvasButton.click({ timeout: 15_000 })
               const editorHeading = page.getByRole('heading', { name: CANVAS_EDITOR_HEADING_PATTERN })
               const editorReady = (async () => {
