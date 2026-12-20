@@ -29,10 +29,14 @@ export const method: MethodDefinition = {
 
 function unused(): never { throw new Error('意外调用其他写入目标') }
 
-export function studio(scope: DocumentScope, onCheckpoint = () => {}) {
+export function studio(
+  scope: DocumentScope,
+  onCheckpoint = () => {},
+  registerCleanup: (cleanup: () => Promise<void>) => void = onTestFinished,
+) {
   const { database, cleanup } = openTestDatabase()
   const ctx = new Context()
-  onTestFinished(async () => {
+  registerCleanup(async () => {
     try { await ctx.fiber.dispose() } finally { cleanup() }
   })
   database.registerMigrations('documents', DOCUMENT_MIGRATIONS)
