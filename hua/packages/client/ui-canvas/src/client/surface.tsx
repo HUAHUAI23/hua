@@ -10,6 +10,7 @@ import {
   applyNodeChanges,
   getNodesBounds,
   Position,
+  ViewportPortal,
   getViewportForBounds,
   type Connection,
   type EdgeChange,
@@ -106,7 +107,7 @@ export interface CanvasGenerationBridge {
   followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
 }
 
-const mapStyle = { width: 260, height: 160, bottom: 120, left: 12, margin: 0 }
+const mapStyle = { width: 260, height: 160, right: 18, margin: 0 }
 
 function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
@@ -1544,7 +1545,7 @@ export function Surface({
     if (!point) return
     const line = {
       fromX: state.from.x, fromY: state.from.y, fromPosition: state.fromPosition,
-      toX: clientX - rect.left, toY: clientY - rect.top,
+      toX: point.x, toY: point.y,
     }
     const drop = { line, sourceId: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, previewId: newNodeId() }
     if (!CANVAS_ADD_MENU_KINDS.some(kind => edgeForDrop(drop, kind))) return
@@ -1631,6 +1632,8 @@ export function Surface({
     }),
     [disabled, focusedEdges, handleDisconnectEdge, hasDisconnectAction, t],
   )
+  const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || !ready ? 'syncing' : 'synced'
+  const focused = focus && selectedNodes.length === 1 && selectedNodes[0]?.id === focus.nodeId ? selectedNodes[0] : undefined
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   function ownsShortcut(target: EventTarget | null) {
     return target instanceof Element && area.current?.contains(target) &&
@@ -1716,7 +1719,12 @@ export function Surface({
           onSelectionContextMenu={openSelectionMenu}
           onNodeDragStop={focusPane} onMoveStart={closeContextMenu}
           onPaneClick={onPaneClick}>
-          {mapOpen && !overview && <MiniMap style={mapStyle} position="bottom-left" pannable zoomable ariaLabel={t('miniMap')}
+          {addMenu?.drop && <ViewportPortal>
+            <svg aria-hidden="true" className={css.floatingLine}>
+              <ConnectionPreview {...addMenu.drop.line} toPosition={Position.Left} connectionStatus={null} />
+            </svg>
+          </ViewportPortal>}
+          {mapOpen && !overview && <MiniMap style={mapStyle} position="bottom-right" pannable zoomable ariaLabel={t('miniMap')}
             className={css.miniMap} nodeColor={miniMapColor}
             maskColor="color-mix(in srgb, var(--dsw-alias-bg-l2) 65%, transparent)" />}
           {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
@@ -1726,9 +1734,6 @@ export function Surface({
         </ReactFlow>
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
-    {addMenu?.drop && <svg aria-hidden="true" className={css.floatingLine}>
-      <ConnectionPreview {...addMenu.drop.line} toPosition={Position.Left} connectionStatus={null} />
-    </svg>}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
       data-canvas-add-menu="true" onKeyDown={moveAddMenuFocus}
       style={{ left: addMenu.left, top: addMenu.top, transform: addMenu.above ? 'translateY(-100%)' : undefined, width: addMenu.width, maxHeight: addMenu.maxHeight }}>
@@ -1947,10 +1952,16 @@ export function Surface({
     </svg>}
     <ViewportControls t={t} zoom={zoom} mapOpen={mapOpen} toggleMap={toggleMap}
       zoomIn={increaseZoom} zoomOut={decreaseZoom} zoomTo={setScale} fit={fit} focusPane={focusPane} />
+    {focused && <div className={css.breadcrumb}>
+      <button type="button" aria-label={t('exitFocus')} title={t('exitFocus')}
+        onClick={() => { selectNodes(new Set()); fit(); focusPane() }}>←</button>
+      <span>{t('focusRoot')}</span><span aria-hidden="true">›</span><strong>{focused.data.title}</strong>
+    </div>}
     <form className={css.entry} onSubmit={event => {
       event.preventDefault()
       if (!disabled && draft.trim()) void edit({ op: 'add', text: draft, title: t('title') })
     }}>
+      <span className={css.saveStatus} data-sync={syncStatus}>{t(syncStatus)}</span>
       {addition && <button type="button" disabled={disabled} onClick={() => {
         void edit({ op: 'undo_add_image', seq: addition.seq })
       }}>{t('undoImage')}</button>}

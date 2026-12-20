@@ -581,7 +581,7 @@ test('视口导航支持框选、空格平移、小地图和键盘缩放', async
     }
     await page.getByRole('button', { name: /Keyboard shortcuts|快捷键说明/ }).click()
     const guide = page.getByRole('dialog', { name: /Shortcuts and canvas gestures|快捷键与画布操作/ })
-    await expect(guide.getByText(/Click the zoom percentage|点左下角百分比/)).toBeVisible()
+    await expect(guide.getByText(/Click the zoom percentage|点击缩放百分比/)).toBeVisible()
     await expect(guide.locator('h3')).toHaveCount(4)
     await expect(guide.locator('dt')).toHaveCount(23)
     await expect(guide.locator('kbd')).toHaveText([
