@@ -154,13 +154,13 @@ it('引用修改与拆合按顺序预览，确认时提交 Host 分配的镜号'
   const view = render(panel)
   const base = await api.readEditor('ref')
   const shot = base.shots[0]!
-  const left = { ...shot, refs: ['@hero'], endMs: 4700 }
+  const left = { ...shot, refs: ['@char_hero'], endMs: 4700 }
   const right = { ...left, shotId: ShotIdSchema.parse('sh_new'), startMs: 4700, endMs: shot.endMs }
   api.compare.mockResolvedValueOnce({ shots: [left, right], changes: [{ shotId: right.shotId, after: right }] })
   const merged = { ...shot, refs: left.refs }
   api.compare.mockResolvedValueOnce({ shots: [merged], changes: [{ shotId: shot.shotId, before: shot, after: merged }] })
   api.save.mockResolvedValue(4)
-  fireEvent.change(await view.findByLabelText(zh.refs), { target: { value: '@hero' } })
+  fireEvent.change(await view.findByLabelText(zh.refs), { target: { value: '@char_hero' } })
   fireEvent.change(view.getByLabelText(zh.cut), { target: { value: '4700' } })
   fireEvent.click(view.getByText(zh.split))
   fireEvent.click(await view.findByText(zh.merge))
@@ -168,7 +168,7 @@ it('引用修改与拆合按顺序预览，确认时提交 Host 分配的镜号'
   fireEvent.click(view.getByText(zh.save))
   await view.findByText('第 4 版')
   expect(api.save).toHaveBeenCalledWith('ref', 3, [
-    { kind: 'update', shotId: 'R2', fields: { refs: ['@hero'] } },
+    { kind: 'update', shotId: 'R2', fields: { refs: ['@char_hero'] } },
     { kind: 'split', shotId: 'R2', atMs: 4700 },
     { kind: 'merge', left: 'R2', right: 'sh_new' },
   ])
@@ -207,4 +207,19 @@ it('只编译选中的已存手改，另行授权，报价与运行均不携带�
     edits: [{ shotId: 'R2', body: '手动改稿', firstFrame: '晨光' }],
   })
   expect(api.compile).toHaveBeenCalledWith(request, expect.any(AbortSignal))
+})
+
+it('按完整引用替换本镜的清单和提示词，保留相似名称', async () => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  const shot = { ...base.shots[0]!, refs: ['@char_lin'], videoPrompt: '@char_lin 与 @char_lin2' }
+  api.readEditor.mockResolvedValue({ ...base, shots: [shot] })
+  const view = render(panel)
+  fireEvent.change(await view.findByLabelText('@char_lin'), { target: { value: '@char_yun' } })
+  fireEvent.click(view.getAllByText(zh.replace)[0]!)
+  expect(view.getByDisplayValue('@char_yun 与 @char_lin2')).toBeTruthy()
+  expect(view.getByDisplayValue('@char_yun')).toBeTruthy()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  view.unmount()
+  confirm.mockRestore()
 })

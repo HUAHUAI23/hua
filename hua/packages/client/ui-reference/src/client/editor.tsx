@@ -1,5 +1,6 @@
 /** 本地修改按顺序提交，拆合后的镜号只取自 Host 预览。 */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { extractReferences, ReferenceTokenSchema } from '@hua/contracts'
 import type { Comparison, EditorDraft, PanelEdit } from '@hua/reference-video-local/types'
 import { useEffect, useState } from 'react'
 import type { Connection } from './actions.ts'
@@ -25,6 +26,23 @@ function initial(base: EditorDraft): Draft {
 
 const fields = ['framing', 'camera', 'action', 'transition', 'refs', 'imagePrompt', 'videoPrompt'] as const
 
+type Patch = Extract<PanelEdit, { kind: 'update' }>['fields']
+
+function replaceToken(shot: Shot, from: string, to: string): Patch {
+  function replace(text: string) {
+    let result = text
+    for (const ref of extractReferences(text).reverse()) {
+      if (ref.token === from) result = result.slice(0, ref.start) + to + result.slice(ref.end)
+    }
+    return result
+  }
+  return {
+    refs: shot.refs.map(replace), framing: replace(shot.framing), action: replace(shot.action),
+    transition: replace(shot.transition), camera: replace(shot.camera), videoPrompt: replace(shot.videoPrompt),
+    ...(shot.imagePrompt && { imagePrompt: replace(shot.imagePrompt) }),
+  }
+}
+
 export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
   const [draft, setDraft] = useState(() => target.drafts?.get(id))
   const [preview, compare] = useState<Comparison>()
@@ -32,6 +50,7 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
   const [busy, pending] = useState(false)
   const [error, fail] = useState(false)
   const [epoch, reload] = useState(0)
+  const [replacements, replace] = useState<Record<string, string>>({})
   const [cuts, setCuts] = useState<Record<string, string>>({})
   useEffect(() => {
     let active = true
@@ -101,6 +120,16 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
     <fieldset className={css.editor} disabled={busy}>
       {shots.map((shot, index) => {
         const { shotId, startMs, endMs } = shot
+        const tokens = new Set(fields.flatMap(key =>
+          extractReferences(key === 'refs' ? shot.refs.join(' ') : shot[key] ?? '').map(ref => ref.token)))
+        function update(patch: Patch) {
+          const previous = edits.at(-1)
+          const combine = previous?.kind === 'update' && previous.shotId === shotId
+          const updates = combine ? edits.slice(0, -1) : edits
+          const values = combine ? { ...previous.fields, ...patch } : patch
+          change({ base, shots: shots.map(item => item === shot ? { ...item, ...patch } : item),
+            edits: [...updates, { kind: 'update', shotId, fields: values }] })
+        }
         const right = shots[index + 1]
         const cut = cuts[shotId] ?? String(Math.floor((startMs + endMs) / 2))
         return <details key={shotId} className={css.card}>
@@ -114,16 +143,21 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
             {right && <button type="button" disabled={disabled || endMs !== right.startMs}
               onClick={() => void submit({ kind: 'merge', left: shotId, right: right.shotId })}>{t('merge')}</button>}
           </div>
+          {Array.from(tokens, token => {
+            const key = shotId + ':' + token
+            const value = replacements[key] ?? ''
+            return <div className={css.row} key={token}>
+              <label>{token}<input value={value} placeholder={t('replace')}
+                onChange={event => replace({ ...replacements, [key]: event.target.value })} /></label>
+              <button type="button" disabled={value === token || !ReferenceTokenSchema.safeParse(value).success}
+                onClick={() => update(replaceToken(shot, token, value))}>{t('replace')}</button>
+            </div>
+          })}
           <div className={css.fields}>{fields.map(key => <label key={key}>{t(key)}
             <textarea rows={2} value={key === 'refs' ? shot.refs.join('\n') : shot[key] ?? ''} onChange={event => {
               const value = event.target.value
               const patch = key === 'refs' ? { refs: value ? value.split('\n') : [] } : { [key]: value }
-              const previous = edits.at(-1)
-              const combine = previous?.kind === 'update' && previous.shotId === shotId
-              const updates = combine ? edits.slice(0, -1) : edits
-              const values = combine ? { ...previous.fields, ...patch } : patch
-              change({ base, shots: shots.map(item => item === shot ? { ...item, ...patch } : item),
-                edits: [...updates, { kind: 'update', shotId, fields: values }] })
+              update(patch)
             }} />
           </label>)}</div>
         </details>
