@@ -715,7 +715,7 @@
 .nodeShell[data-run-status=queued] .card {
   border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill));
 }
-.nodeShell[data-run-status=failed] .card {
+.nodeShell[data-run-status=failed] .card:not(.mediaCard) {
   border-color: var(--dsw-alias-state-error-primary);
 }
 .nodeShell[data-run-status=unknown] .card {
@@ -934,7 +934,7 @@
   font-weight: 500;
 }
 .continuationPreview:not([data-continuation-state=ready]) {
-  color: var(--dsw-alias-state-warning-primary);
+  color: var(--dsw-alias-state-warn-label, light-dark(#b07d2b, #d3a45f));
   box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
 }
 .continuationThumbFrame { flex: none; width: 22px; height: 16px; border-radius: 3px; overflow: hidden; }
@@ -1182,7 +1182,7 @@
   color: var(--dsw-alias-label-secondary);
 }
 .groupTitleBlock {
-  flex: 1 1 120px;
+  flex: 1 1 150px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1340,10 +1340,10 @@
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
 }
-.docRefCard[data-doc-status='deleted'] {
+.docRefCard:not([data-selected=true])[data-doc-status='deleted'] {
   border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 45%, var(--dsw-alias-border-l3));
 }
-.docRefCard[data-doc-status='error'] {
+.docRefCard:not([data-selected=true])[data-doc-status='error'] {
   border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 45%, var(--dsw-alias-border-l3));
 }
 .docRefHeader {
@@ -1517,7 +1517,7 @@
 .nodeHandle[data-media-kind=image] { --slot: light-dark(#2563aa, #80baff); }
 .nodeHandle[data-media-kind=video] { --slot: light-dark(#7954af, #bd9afa); }
 .nodeHandle[data-media-kind=audio] { --slot: light-dark(#117b6c, #59d6bc); }
-.nodeHandle[data-edge-kind=continuation] { --slot: var(--dsw-alias-state-warning-primary); }
+.nodeHandle[data-edge-kind=continuation] { --slot: var(--dsw-alias-state-warn-label, light-dark(#b07d2b, #d3a45f)); }
 .nodeHandle[class~="react-flow__handle-left"] { left: 0; --offset: -18px; }
 .nodeHandle[class~="react-flow__handle-right"] { right: 0; }
 /* The hit area belongs to the handle so React Flow can identify the target under the pointer. */
@@ -1867,7 +1867,6 @@
 .nodeShell .runOverlayStack[data-media-overlay] {
   inset: 1px;
   z-index: 1;
-  pointer-events: none;
 }
 .runOverlayStack[data-media-overlay] .runStatusBar {
   display: flex;
@@ -1888,12 +1887,11 @@
   box-shadow: none;
 }
 .nodeShell:has(.outputStrip) .runOverlayStack[data-media-overlay] .staleStatusBar { margin-top: 68px; }
-.runOverlayStack[data-media-overlay] :is(button,.staleStatusBar) { pointer-events: auto; }
 .runOverlayStack[data-media-overlay] .runBadgeSpinner { width: 15px; height: 15px; }
 .runOverlayStack[data-media-overlay] .runProgressRow { width: 50%; }
 .runOverlayStack[data-media-overlay] .runProgressTrack { background: var(--node-border); }
 .runOverlayStack[data-media-overlay] .runStatusBar > svg { color: var(--invalid); }
-.runOverlayStack[data-media-overlay] .runStatusBar[data-refused] > svg { color: var(--dsw-alias-state-warning-primary); }
+.runOverlayStack[data-media-overlay] .runStatusBar[data-refused] > svg { color: var(--dsw-alias-state-warn-label, light-dark(#b07d2b, #d3a45f)); }
 .runOverlayStack[data-media-overlay] .runBarRow { flex-direction: column; gap: 6px; max-width: 100%; }
 .runOverlayStack[data-media-overlay] .runBarRow .runBarText {
   display: -webkit-box;
