@@ -320,6 +320,7 @@ export function Surface({
   const [upload, setUpload] = useState(false)
   const closeUpload = useCallback(() => { setUpload(false) }, [])
   const pendingSelection = useRef<string | undefined>(undefined)
+  const [removalSeq, setRemovalSeq] = useState<number>()
   const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
   const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean }>()
   const addButton = useRef<HTMLButtonElement>(null)
@@ -371,6 +372,7 @@ export function Surface({
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
     activeCanvasRef.current = canvasId
+    setRemovalSeq(undefined)
     setAddition(undefined)
     setAddMenu(undefined)
     setPreview(false)
@@ -630,6 +632,12 @@ export function Surface({
     })
   }, [addition, graph, mirror])
 
+  useEffect(() => {
+    if (removalSeq === undefined) return
+    const timer = setTimeout(() => { setRemovalSeq(undefined) }, 5000)
+    return () => { clearTimeout(timer) }
+  }, [removalSeq])
+
   const projectedGraph = useMemo(() => {
     if (!graph) return undefined
     const grouped = projectGroupedGraph(graph.nodes, graph.edges, collapsedGroupIds, groupLayoutMetrics)
@@ -696,6 +704,7 @@ export function Surface({
       const result = await actions.edit(canvasId, operation)
       if (!result.ok) throw new Error(result.error.message)
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return
+      if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
       if (operation.op === 'add') setDraft('')
       if ((operation.op === 'add_image' || operation.op === 'add_node') && typeof result.value === 'object') {
         pendingSelection.current = result.value.nodeId
@@ -1274,25 +1283,38 @@ export function Surface({
   }, [actions.referenceNodes, canvasId, referencing])
 
   const openNodeContextMenu = useCallback((event: ReactMouseEvent, node: Card) => {
-    if (!actions.referenceNodes && !hasGroupAction && !hasUngroupAction) return
+    if (preview) return
     event.preventDefault()
     const rect = area.current?.getBoundingClientRect()
     const rawX = rect ? event.clientX - rect.left : event.clientX
     const rawY = rect ? event.clientY - rect.top : event.clientY
     const maxX = rect ? Math.max(8, rect.width - 236) : rawX
-    const maxY = rect ? Math.max(8, rect.height - 160) : rawY
+    const maxY = rect ? Math.max(8, rect.height - 252) : rawY
     setContextMenu({
       node,
       x: Math.max(8, Math.min(rawX, maxX)),
       y: Math.max(8, Math.min(rawY, maxY)),
     })
-  }, [actions.referenceNodes, hasGroupAction, hasUngroupAction])
+  }, [preview])
 
+  const openSelectionMenu = useCallback((event: ReactMouseEvent, cards: Card[]) => {
+    if (cards[0]) openNodeContextMenu(event, cards[0])
+  }, [openNodeContextMenu])
   const closeContextMenu = useCallback(() => { setContextMenu(null); setAddMenu(undefined) }, [])
   const focusPane = useCallback(() => {
     closeContextMenu()
     area.current?.focus({ preventScroll: true })
   }, [closeContextMenu])
+
+  function removableIds(cards: readonly Card[]) {
+    return cards.filter(card => card.data.nodeType !== 'document_ref').map(card => card.data.nodeId)
+  }
+
+  function removeNodes(nodeIds: readonly string[]) {
+    if (!nodeIds.length) return
+    focusPane()
+    void edit({ op: 'remove_nodes', nodeIds })
+  }
 
   const contextIncludesSelection = Boolean(
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
@@ -1300,6 +1322,7 @@ export function Surface({
   const contextTargetCards = contextMenu
     ? (contextIncludesSelection ? selectedNodes : [contextMenu.node])
     : []
+  const contextRemoval = removableIds(contextTargetCards)
   const contextCanGroupFlow = hasGroupAction && canGroupSelection(contextTargetCards, 'flow_group', effectiveGetNode)
   const contextCanGroupNode = hasGroupAction && canGroupSelection(contextTargetCards, 'node_group', effectiveGetNode)
   const contextCanUngroup = Boolean(
@@ -1421,15 +1444,31 @@ export function Surface({
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onKeyDown={event => {
-      if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
-        !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return
+      if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
+      const key = event.key.toLowerCase()
+      const modifier = event.ctrlKey || event.metaKey
+      const remove = !modifier && (key === 'backspace' || key === 'delete')
+      const selectAll = modifier && key === 'a'
+      const redo = (modifier && event.shiftKey && key === 'z') || (event.ctrlKey && key === 'y')
+      if (!remove && !selectAll && !redo && !(modifier && key === 'z')) return
       const target = event.target
       if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
         target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')) return
       event.preventDefault()
       event.stopPropagation()
-      event.currentTarget.focus({ preventScroll: true })
-      void edit(event.shiftKey ? 'redo' : 'undo')
+      if (remove) {
+        if (!event.repeat) removeNodes(removableIds(selectedNodes))
+        return
+      }
+      focusPane()
+      if (selectAll) {
+        const ids = new Set(visibleProjectedNodes.map(node => node.id))
+        setGraph(current => current && {
+          ...current, nodes: current.nodes.map(node => ({ ...node, selected: ids.has(node.id) })),
+        })
+        return
+      }
+      void edit(redo ? 'redo' : 'undo')
     }}
     role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
@@ -1442,7 +1481,9 @@ export function Surface({
           isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart}
           onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}
           zoomOnDoubleClick={false}
-          onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu} onPaneClick={focusPane} onMoveStart={closeContextMenu}>
+          onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
+          onSelectionContextMenu={openSelectionMenu}
+          onNodeDragStop={focusPane} onPaneClick={focusPane} onMoveStart={closeContextMenu}>
           {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
         </ReactFlow>
       </CanvasEdgeProvider>
@@ -1525,7 +1566,7 @@ export function Surface({
         )}
       </div>
     )}
-    {contextMenu && (actions.referenceNodes || contextCanGroupFlow || contextCanGroupNode || contextCanUngroup) && (
+    {contextMenu && (
       <div
         ref={menuRef}
         className={css.contextMenu}
@@ -1609,6 +1650,11 @@ export function Surface({
             <span>{t('sendToAgent')}</span>
           </button>
         ))}
+        <button type="button" role="menuitem" className={css.contextMenuItem} data-action="delete-nodes"
+          disabled={disabled || !contextRemoval.length}
+          onClick={() => { removeNodes(contextRemoval) }}>
+          {t('deleteNodes')}{contextIncludesSelection ? ` (${contextRemoval.length})` : ''}
+        </button>
       </div>
     )}
     {connectionHint && (
@@ -1687,6 +1733,10 @@ export function Surface({
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
+      : removalSeq !== undefined && mirror?.seq === removalSeq ? <div className={css.notice} role="status">
+        {t('nodesRemoved')}
+        <button type="button" disabled={disabled} onClick={() => { focusPane(); void edit('undo') }}>{t('undoRemoval')}</button>
+      </div>
       : !graph || !graph.nodes.length ? <div className={css.notice} role="status">{t(graph ? 'empty' : 'loading')}</div> : null}
   </div>
 }

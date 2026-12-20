@@ -222,6 +222,36 @@ async function acknowledged(acknowledgements: AsyncIterator<CanvasAck>, seq: num
   }
 }
 
+// Expand selected groups on the authoritative graph and dissolve groups left empty.
+function removalOps(nodes: readonly CanvasNode[], ids: readonly string[]): CanvasOp[] {
+  const selected = new Set(ids.map(id => NodeIdSchema.parse(id)))
+  const children = new Map<NodeId, CanvasNode[]>()
+  for (const node of nodes) {
+    const parent = node.frame.parentId
+    if (!parent) continue
+    const members = children.get(parent) ?? []
+    members.push(node)
+    children.set(parent, members)
+  }
+  const ops: CanvasOp[] = []
+  function visit(node: CanvasNode, inherited: boolean): boolean {
+    const remove = selected.delete(node.id) || inherited
+    if (node.data.nodeType === 'document_ref') return false
+    const members = children.get(node.id)
+    if (members) {
+      const empty = members.map(member => visit(member, remove)).every(Boolean)
+      if (remove || empty) ops.push({ op: 'ungroup', groupId: node.id })
+      return remove || empty
+    }
+    if (remove) ops.push({ op: 'remove_node', nodeId: node.id })
+    return remove
+  }
+  for (const node of nodes) if (!node.frame.parentId) visit(node, false)
+  if (selected.size) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
+  if (!ops.length) throw invalidOperation('Select a removable canvas node')
+  return ops
+}
+
 /** Canvas metadata and view preferences for Home. */
 export class CanvasRemoteController extends TypertRemoteService {
   private readonly lastImage = new WeakMap<AbortSignal, Map<CanvasId, { seq: number; nodeId: NodeId; undo: readonly CanvasOp[] }>>()
@@ -284,6 +314,10 @@ export class CanvasRemoteController extends TypertRemoteService {
     }
     if (edit.op === 'add') {
       return this.ctx.canvas.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }], origin).seq
+    }
+    if (edit.op === 'remove_nodes') {
+      const ops = removalOps(this.ctx.canvas.read(id).nodes, edit.nodeIds)
+      return this.ctx.canvas.apply(id, ops, origin).seq
     }
     const nodes = new Map(this.ctx.canvas.read(id).nodes.map(node => [node.id, node]))
     const frames: Record<string, NodeFrame> = {}
