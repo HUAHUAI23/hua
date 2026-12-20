@@ -187,9 +187,9 @@ function registerComposeTools(ctx: Context): void {
       render: (_, v) => huaToolText(`${v.taskId} [${v.status}] ${v.stage} ${v.completed}/${v.total}，${v.durationMs} ms。${v.summary}`),
       presentationMeta: (_, value) => presentation('hua.compose.status.v1', value),
     },
-    async execute(args, exec) {
+    execute(args, exec) {
       const { projectId, taskId } = taskForSession(ctx, args, exec)
-      return result(ctx.compose.get(projectId, taskId))
+      return Promise.resolve(result(ctx.compose.get(projectId, taskId)))
     },
   }))
 
