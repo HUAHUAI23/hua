@@ -7,6 +7,7 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "test": "bun test",
+    "openapi": "bun src/contracts/openapi.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:migrate": "bun src/db/migrate.ts",
     "db:seed-test-user": "bun src/scripts/seed-test-user.ts"
