@@ -34,6 +34,24 @@ const veo31Spec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/goog
 const veo31FastSpec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-fast-generate-preview')
 
 describe('ModelSpec parameter validation & reconciliation against real catalog specs', () => {
+  it('keeps shared Gemini fields and resets incompatible count, size and ratio on switching to Imagen', () => {
+    const imagen = GOOGLE_GENAI_MODEL_SPECS.find(model => model.displayName === 'Imagen 4')!
+    const previous = { count: 10, aspectRatio: '21:9', imageSize: '4K', webSearch: true }
+    expect(reconcileModelParams(previous, imagen.ui!, imagen.paramsSchema)).toEqual({
+      count: 1, aspectRatio: '1:1', imageSize: '1K', personGeneration: 'allow_adult',
+    })
+    expect(reconcileModelParams({ ...previous, count: 3, aspectRatio: '9:16' }, imagen.ui!, imagen.paramsSchema))
+      .toMatchObject({ count: 3, aspectRatio: '9:16' })
+  })
+
+  it('permits automatic size only for layer decomposition when reconciling and validating', () => {
+    const { ui, paramsSchema } = volcengineSeedream55Spec
+    const params = { size: 'auto', layerDecomposition: true }
+    expect(validateModelParams(params, ui!, paramsSchema).valid).toBe(true)
+    expect(validateModelParams({ size: 'auto' }, ui!, paramsSchema).valid).toBe(false)
+    expect(reconcileModelParams(params, ui!, paramsSchema).size).toBe('auto')
+  })
+
   it('validates defaults and converts numeric select options for Seedance 2.0 mini, 2.5 and 2.5 Flash', () => {
     const specs = [
       volcengineSeedance20MiniSpec,

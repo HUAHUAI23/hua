@@ -5,7 +5,6 @@ import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
 import { newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
 import { GenerationComposer, localizeGenerationError } from '../src/client/generation-composer.tsx'
-import { volcengineSeedance25Spec, volcengineSeedream55Spec } from '@hua/model-catalog'
 import { ModelControls } from '../src/client/model-toolbar.tsx'
 import { ModelParamsForm } from '../src/client/model-params-form.tsx'
 import {
@@ -392,7 +391,7 @@ describe('GenerationComposer & video run/cancel', () => {
   it('switches to a compatible connected model without removing a first frame or losing the prompt', () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse', params: { durationSeconds: 15 } })
     if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
-    const mediaSlots = { firstFrame: [{ id: newSlotItemId(), order: 0,
+    const mediaSlots = { firstFrame: [{ id: newSlotItemId(), order: 0, required: true,
       source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() } }] }
     const onChangeNode = vi.fn()
     const current = { ...seedance20Model, capabilities: { outputKind: 'video' as const } }
@@ -412,11 +411,18 @@ describe('GenerationComposer & video run/cancel', () => {
 
   it('applies edit and layer mode dependencies in one change', () => {
     const onChange = vi.fn()
-    const { rerender } = render(<ModelControls t={translate} onChange={onChange} ui={volcengineSeedance25Spec.ui!}
+    const { rerender } = render(<ModelControls t={translate} onChange={onChange} ui={{
+      defaults: { omniReferenceTaskType: 'auto' },
+      fields: [{ key: 'omniReferenceTaskType', label: 'Mode', kind: 'select', section: 'basic',
+        options: ['auto', 'edit'].map(value => ({ value, label: value })) }],
+    }}
       values={{ ratio: '16:9', durationSeconds: 8 }} />)
     fireEvent.change(screen.getByLabelText('omniReferenceTaskType'), { target: { value: 'edit' } })
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ omniReferenceTaskType: 'edit', ratio: 'adaptive', durationSeconds: -1 })
-    rerender(<ModelControls t={translate} onChange={onChange} ui={volcengineSeedream55Spec.ui!}
+    rerender(<ModelControls t={translate} onChange={onChange} ui={{
+      defaults: { maxImages: 4, layerDecomposition: false },
+      fields: [{ key: 'layerDecomposition', label: 'Layers', kind: 'boolean', section: 'basic' }],
+    }}
       values={{ size: '2368x1776', background: 'opaque' }} />)
     fireEvent.click(screen.getByLabelText('layerDecomposition'))
     expect(onChange).toHaveBeenLastCalledWith({ layerDecomposition: true, size: 'auto', background: 'auto' })
