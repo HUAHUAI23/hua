@@ -1,5 +1,13 @@
 /** 参考片回放和交互文案。 */
 export const zh = {
+  insert: '确认插入画布',
+  inserted: '已插入，尚未生成。请到画布预览，另行批准运行。',
+  goCanvas: '去画布预览',
+  stalePlan: '文档、资产或画布已变化。请核对画布和最新输入后重新编译。',
+  pendingReceipt: '请核对画布和原运行。回执恢复后，再次确认即可取回，无需重新编译。',
+  insertError: '无法确认插入结果，请核对画布或重试同一计划。',
+  preserved: '保留手改提示词',
+  staleOutput: '输出待更新',
   replace: '替换本镜引用', compile: '编译所选镜头', quoteCompile: '估算编译费用', authorize: '确认费用并编译', report: '编译报告',
   videoModel: '视频模型 ID', imageModel: '首帧模型 ID', compileError: '请核对已存版本、模型与授权，再重新估价。',
   textOnly: '仅按已存提示词和资产引用编译，不使用原片或抽帧。', discard: '分镜尚未保存。要放弃本地改动吗？', candidate: '分析候选 · 尚未保存', split: '拆分', merge: '合并下一镜',
@@ -39,6 +47,14 @@ export const zh = {
 }
 
 export const en: Record<keyof typeof zh, string> = {
+  insert: 'Confirm insertion',
+  inserted: 'Inserted. Preview on the canvas and approve generation separately.',
+  goCanvas: 'Preview on canvas',
+  stalePlan: 'The document, assets or canvas changed. Check the canvas and latest inputs and compile again.',
+  pendingReceipt: 'Check the canvas and the original run. Confirm again when the receipt is available to retrieve it without recompiling.',
+  insertError: 'Insertion unconfirmed. Check the canvas or retry this plan.',
+  preserved: 'Edited prompt preserved',
+  staleOutput: 'Output out of date',
   replace: 'Replace in this shot', compile: 'Compile selected shots', quoteCompile: 'Estimate compilation', authorize: 'Approve cost and compile', report: 'Compilation report',
   videoModel: 'Video model ID', imageModel: 'First frame model ID', compileError: 'Check the saved version, models and permissions before estimating again.',
   textOnly: 'Use saved prompts and asset references only. Exclude the video and sampled frames.', discard: 'Discard unsaved storyboard edits?', candidate: 'Unsaved analysis', split: 'Split', merge: 'Merge with next',
