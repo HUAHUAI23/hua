@@ -1,6 +1,6 @@
+/** Opened script workbench shell preserving title/skeleton on load and synchronizing its focused view. */
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { CandidateDiff } from './CandidateDiff.tsx'
-/** Opened script workbench shell preserving title/skeleton on load and synchronizing its focused view. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'

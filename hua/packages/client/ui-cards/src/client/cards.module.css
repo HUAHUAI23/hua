@@ -268,3 +268,5 @@
 .card[data-card-kind="compose"] details code { display: block; margin-top: 4px; }
 .card[data-card-kind="compose"] p { text-wrap: balance; }
 .chainText { white-space: pre-wrap; }
+.card[data-card-kind="chain"] :is(select, button) { max-width: 100%; overflow-wrap: anywhere; }
+.card[data-card-kind="chain"] article { margin-block: 8px; }

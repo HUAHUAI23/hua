@@ -41,7 +41,7 @@ export function ChainCard({ meta, session, actions, t }: Props) {
   const usage = 'usage' in meta && meta.usage
   return <section className={css.card} data-card-kind="chain">
     <header><strong>{meta.chain}</strong>{'status' in meta ? t(status[meta.status]) : t('chainApplied')}</header>
-    {'progress' in meta && <small>{meta.stage} · {meta.progress.completed}/{meta.progress.total}</small>}
+    {'progress' in meta && <small>{meta.status === 'running' && meta.stage !== 'running' && t(meta.stage === 'repair' ? 'chainRepair' : 'statusQueued') + ' · '}{meta.progress.completed}/{meta.progress.total}</small>}
     {estimate && <small>{t('estimateLabel', { amount: estimate.amount + ' ' + estimate.currency })}</small>}
     {usage && <small>{t('plyUsed', { amount: usage.amount + ' ' + usage.currency })}</small>}
     {'application' in meta && meta.application !== 'direct' && <p>{t(meta.application === 'playbook' ? 'chainPly' : 'chainReport')}</p>}
@@ -65,6 +65,8 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
   const [snapshot, update] = useState<ChainSnapshot>()
   const [failed, fail] = useState(false)
   const [busy, lock] = useState(false)
+  const [position, select] = useState('')
+  const [submitted, mark] = useState<number>()
   const id = meta.runId
   useEffect(() => {
     if (!attempt) return
@@ -84,7 +86,7 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
   }, [attempt, session, actions, id, meta.chain])
   if (failed || !attempt) return <footer className={css.playbookActions}>
     {failed && <p role="alert">{t('chainError')}</p>}
-    <button type="button" onClick={() => { update(undefined); fail(false); retry(n => n + 1) }}>{t(failed ? 'retry' : 'chainLive')}</button>
+    <button type="button" onClick={() => { update(undefined); mark(undefined); fail(false); retry(n => n + 1) }}>{t(failed ? 'retry' : 'chainLive')}</button>
   </footer>
   if (!snapshot) return <p role="status">{t('chainLoading')}</p>
   const { run, outcome } = snapshot
@@ -101,31 +103,46 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
       lock(false)
     }
   }
-  const blocked = candidate?.chain === 'shots_compile' && candidate.graph.items.filter(isPlanItemBlocked)
+  const plan = candidate?.chain === 'shots_compile'
+  const blocked = plan && candidate.graph.items.some(isPlanItemBlocked)
+  const pending = busy || submitted === run.seq
+  const submit = (task: () => Promise<void>) => {
+    mark(run.seq)
+    void perform(task)
+  }
+  const locations = candidate?.chain === 'review' ? candidate.shots.map(s => s.shotId)
+    : candidate?.chain === 'watch' ? candidate.observations.map(s => s.mediaId + ' · ' + s.fromMs + '–' + s.toMs + ' ms') : []
   const receipts = outcome?.receipts ?? []
   return <article>
     <strong>{t(status[run.status])} · {run.progress.completed}/{run.progress.total}</strong>
     {run.status === 'running' && <>
       {run.stage === 'repair' && t('chainRepair')}
-      {run.application !== 'playbook' && <button type="button" disabled={busy}
-        onClick={() => { void perform(() => actions.cancelChain(session, id)) }}>{t('cancelTask')}</button>}
+      {run.application !== 'playbook' && <button type="button" disabled={pending}
+        onClick={() => { submit(() => actions.cancelChain(session, id)) }}>{t('cancelTask')}</button>}
     </>}
     {outcome && <small>{t('plyUsed', { amount: outcome.usage.amount + ' ' + outcome.usage.currency })}</small>}
+    {outcome && 'errorCode' in outcome && <p role="alert">{outcome.errorCode}</p>}
     {outcome?.diagnostics.map((d, i) => <p key={i}>{d.shotId} {d.code} · {d.message}</p>)}
     {candidate && 'content' in candidate && <>
       {candidate.basisRefs.map(ref => <button type="button" key={ref.documentId} disabled={busy}
         onClick={() => { void perform(() => actions.openDocument(ref.documentId, ref.version)) }}>{ref.documentId} v{ref.version}</button>)}
       <p className={css.chainText}>{candidate.content}</p>
     </>}
+    {candidate?.chain === 'storyboard' && candidate.shots.map(shot =>
+      <small key={shot.shotId}>{shot.shotId} · {shot.durationSeconds} s · {shot.body}</small>)}
     {candidate?.chain === 'style' && <p>{candidate.profile.summary}</p>}
-    {candidate?.chain === 'review' && candidate.shots.map(s =>
+    {locations.length > 1 && <label>{t('locate')} <select value={position} onChange={event => select(event.target.value)}>
+      <option value="">{t('chainAll')}</option>
+      {locations.map((location, i) => <option key={i} value={i}>{location}</option>)}
+    </select></label>}
+    {candidate?.chain === 'review' && candidate.shots.map((s, i) => (!position || Number(position) === i) &&
       <p key={s.shotId}>{s.shotId} · {[s.evidence, ...s.deviations, ...s.suggestions, ...s.unknowns].join(' · ')}</p>)}
-    {candidate?.chain === 'watch' && candidate.observations.map((s, i) =>
+    {candidate?.chain === 'watch' && candidate.observations.map((s, i) => (!position || Number(position) === i) &&
       <p key={i}>{s.mediaId} {s.fromMs}–{s.toMs} ms · {[s.observation, ...s.matches, ...s.differences, ...s.unknowns].join(' · ')}</p>)}
     {candidate?.chain === 'assets_extract' && candidate.items.map(item => <p key={item.itemId}>
       {item.input.name} · {item.evidence}
-      {direct && <button type="button" disabled={busy || receipts.some(r => r.kind === 'asset' && r.itemId === item.itemId)}
-        onClick={() => { void perform(() => actions.applyChain(session, id, { kind: 'asset', itemId: item.itemId })) }}>{t('chainApply')}</button>}
+      {direct && <button type="button" disabled={pending || receipts.some(r => r.kind === 'asset' && r.itemId === item.itemId)}
+        onClick={() => { submit(() => actions.applyChain(session, id, { kind: 'asset', itemId: item.itemId })) }}>{t('chainApply')}</button>}
     </p>)}
     {candidate?.chain === 'shots_compile' && candidate.graph.items.map(({ identity, report }) => <article key={identity.shotId}>
       <button type="button" disabled={busy} onClick={() => { void perform(() => actions.openDocument(identity.documentId)) }}>{identity.shotId}</button>
@@ -143,9 +160,9 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
           onClick={() => { void perform(() => actions.locate(r.result.canvasId, node.nodeId)) }}>{t('locate')} {item.identity.shotId} {'skipReason' in node && node.skipReason}</button>))
           : <small key={i}>{r.id} v{r.rev}</small>)}
     {direct && candidate.chain !== 'assets_extract' && <footer>
-      <button type="button" disabled={busy || receipts.length > 0 || Boolean(blocked && blocked.length)}
-        onClick={() => { void perform(() => actions.applyChain(session, id, { kind: 'all' })) }}>
-        {t(receipts.length ? 'chainApplied' : blocked ? 'chainInsert' : 'chainApply')}
+      <button type="button" disabled={pending || receipts.length > 0 || blocked}
+        onClick={() => { submit(() => actions.applyChain(session, id, { kind: 'all' })) }}>
+        {t(receipts.length ? 'chainApplied' : plan ? 'chainInsert' : 'chainApply')}
       </button>
     </footer>}
   </article>

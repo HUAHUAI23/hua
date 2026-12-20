@@ -303,6 +303,7 @@ it('requires a separate click to confirm a direct candidate', async () => {
   expect(applyChain).not.toHaveBeenCalled()
   await act(async () => { fireEvent.click(button) })
   expect(applyChain).toHaveBeenCalledWith('session', runId, { kind: 'all' })
+  expect(button.hasAttribute('disabled')).toBe(true)
 })
 
 it('allows explicit cancellation but no confirmation during generation', async () => {
@@ -311,4 +312,23 @@ it('allows explicit cancellation but no confirmation during generation', async (
   expect(view.queryByText(en.chainApply)).toBeNull()
   await act(async () => { fireEvent.click(button) })
   expect(cancelChain).toHaveBeenCalledWith('session', runId)
+})
+
+it('locates a report entry without offering a write action', async () => {
+  const shots = ['s01', 's02'].map(shotId => ({ shotId, evidence: 'rain', deviations: [], suggestions: [], unknowns: [] }))
+  const { view } = review('review', 'none', { shots })
+  fireEvent.change(await view.findByRole('combobox'), { target: { value: '1' } })
+  expect(view.queryByText(/s01 · rain/)).toBeNull()
+  expect(view.getByText('s02 · rain')).toBeTruthy()
+  expect(view.queryByRole('button')).toBeNull()
+})
+
+it('shows the insertion action for a graph with no blocking diagnostics', async () => {
+  const { view, applyChain, runId } = review('shots_compile', 'direct', {
+    graph: { items: [{ identity: { shotId: 's01', documentId: 'doc' },
+      report: { issues: [], blockedRefs: [], adjustments: [] } }] },
+  })
+  const insert = await view.findByText(en.chainInsert)
+  await act(async () => { fireEvent.click(insert) })
+  expect(applyChain).toHaveBeenCalledWith('session', runId, { kind: 'all' })
 })
