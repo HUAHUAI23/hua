@@ -405,16 +405,17 @@ it('selects visible cards and sends one removal for the whole selection', async 
   stubFlowViewport()
   const doc = new Y.Doc()
   const ids = [newNodeId(), newNodeId()]
-  ids.forEach((id, index) => { addTextNode(doc, id, 'Card ' + index, 'Body', index * 320, 40) })
+  ids.forEach((id, index) => { addTextNode(doc, id, `Card ${index}`, 'Body', index * 320, 40) })
   const canvasId = newCanvasId()
   const actions = createStaticActions(Y.encodeStateAsUpdate(doc))
+  const edit = vi.spyOn(actions, 'edit')
   const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
   const card = (await screen.findByText('Card 0')).closest('.react-flow__node')!
   const surface = view.container.querySelector('[data-canvas-surface]')!
   fireEvent.keyDown(card, { key: 'a', metaKey: true })
   expect(view.container.querySelectorAll('.react-flow__node.selected')).toHaveLength(2)
   await act(async () => { fireEvent.keyDown(surface, { key: 'Backspace' }) })
-  expect(actions.edit).toHaveBeenCalledWith(canvasId, { op: 'remove_nodes', nodeIds: ids })
+  expect(edit).toHaveBeenCalledWith(canvasId, { op: 'remove_nodes', nodeIds: ids })
   await act(async () => { fireEvent.keyDown(surface, { key: 'y', ctrlKey: true }) })
-  expect(actions.edit).toHaveBeenLastCalledWith(canvasId, 'redo')
+  expect(edit).toHaveBeenLastCalledWith(canvasId, 'redo')
 })
