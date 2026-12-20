@@ -99,14 +99,11 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   /** Begin a browser login and return the short user code. */
   @Remote
   async startSignIn(): Promise<AccountSnapshot> {
-    await this.restorePromise
+    if (this.attempt?.controller.signal.aborted) await this.attempt.completion
+    // Claim the attempt without yielding once no restore owns the saved credentials.
+    while (this.restorePromise) await this.restorePromise
     if (this.signingOut) return this.signingOut
-    const activeAttempt = this.attempt
-    if (activeAttempt !== null) {
-      if (!activeAttempt.controller.signal.aborted) return this.snapshot
-      await activeAttempt.completion
-      if (this.attempt !== null) return this.snapshot
-    }
+    if (this.attempt) return this.snapshot
     const verifier = randomBytes(32).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const id = randomBytes(16).toString('hex')
@@ -146,10 +143,11 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     return this.snapshot
   }
 
-  /** Restore or refresh the saved session. */
+  /** Restore the saved session unless browser authorization already owns the credentials. */
   @Remote
   async retry(): Promise<AccountSnapshot> {
     if (this.signingOut) return this.signingOut
+    if (this.attempt) return this.snapshot
     await this.restore(this.lifecycleAbort.signal)
     return this.snapshot
   }

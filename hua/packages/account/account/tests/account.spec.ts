@@ -280,6 +280,62 @@ it('keeps the six CLD-0 endpoints and exposes no authorized requests over RPC', 
 const identity = { userId: profile.user.id, accountId: profile.account.id, environment: 'https://cloud.example.test' }
 const read = { name: 'getEntitlements' } as const
 
+it.each(['before device response', 'while awaiting callback'])('isolates a new login from a late profile when retry runs %s', async timing => {
+  const platform = new FakePlatform([])
+  platform.stored = tokenSet.refresh_token
+  mockCloud([])
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.current()?.accountId).toBe(profile.account.id) })
+  const first = account.current()
+  if (!first) throw new Error('Expected the restored account')
+
+  const secondTokens = { ...tokenSet, access_token: 'b'.repeat(48), refresh_token: 's'.repeat(48) }
+  const secondProfile = { ...profile, user: { ...profile.user, id: 'user-2' }, account: { id: 'account-2' } }
+  const started = Promise.withResolvers<undefined>()
+  const lateProfile = Promise.withResolvers<Response>()
+  const cloud = fetch
+  const reads: string[] = []
+  vi.stubGlobal('fetch', async (input: URL | RequestInfo, init?: RequestInit) => {
+    const path = new URL(input instanceof Request ? input.url : input).pathname
+    const bearer = new Headers(init?.headers).get('Authorization')
+    if (path === '/v1/auth/token') return Response.json(secondTokens)
+    if (path === '/v1/me') {
+      if (bearer === 'Bearer ' + secondTokens.access_token) return Response.json(secondProfile)
+      started.resolve(undefined)
+      return lateProfile.promise
+    }
+    if (path === '/v1/entitlements') {
+      const owner = bearer === 'Bearer ' + secondTokens.access_token ? secondProfile.account.id : profile.account.id
+      reads.push(owner)
+      return Response.json({ owner })
+    }
+    return cloud(input, init)
+  })
+
+  const login = account.startSignIn()
+  if (timing === 'while awaiting callback') await login
+  const retry = account.retry()
+  await login
+  await Promise.race([retry, started.promise])
+  try {
+    platform.callback?.('single-use-code-with-at-least-32-bytes')
+    await vi.waitFor(() => { expect(account.current()?.accountId).toBe(secondProfile.account.id) })
+  } finally {
+    lateProfile.resolve(Response.json(profile))
+  }
+  await retry
+  const second = account.current()
+  if (!second) throw new Error('Expected the new account')
+  expect(second).toMatchObject({ userId: 'user-2', accountId: 'account-2', generation: first.generation + 1 })
+  expect(account.state().accountId).toBe(second.accountId)
+  expect(platform.stored).toBe(secondTokens.refresh_token)
+  const signal = new AbortController().signal
+  await expect(account.request(first, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  expect(reads).toEqual([])
+  const response = await account.request(second, read, signal)
+  expect(await response.json()).toEqual({ owner: second.accountId })
+})
+
 it.each(['fake', 'host'])('limits %s reads to the online login that started them', async provider => {
   const reply = Promise.withResolvers<Response>()
   const respond = vi.fn(async () => reply.promise)
