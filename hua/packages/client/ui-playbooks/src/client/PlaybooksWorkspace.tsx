@@ -84,6 +84,11 @@ function PlaybooksWorkspaceInner({
   )
 
   const activeSession = boundSession && boundSession.canvasId === activeCanvas?.id ? boundSession.reference : null
+  useEffect(() => {
+    if (view === 'script' && activeCanvas && activeScope && !workspace.canvasId) {
+      setWorkspace({ canvasId: activeCanvas.id, scope: activeScope })
+    }
+  }, [activeCanvas, activeScope, view, workspace.canvasId])
   const scriptsQuery = useScriptsPagesQuery(actions, activeScope)
   const allScripts = useMemo(
     () => scriptsQuery.data?.pages.flatMap(page => page.items) ?? [],
@@ -209,17 +214,20 @@ function PlaybooksWorkspaceInner({
   }, [])
 
   const openScriptSummary = useCallback((script: ScriptSummary) => {
+    if (!activeCanvas) return
+    setWorkspace({ canvasId: activeCanvas.id, scope: script.scope })
     setOpenedScript({ id: script.id, title: script.title })
     setView('script')
-  }, [])
+  }, [activeCanvas])
 
   const handleScriptCreated = useCallback((created: ScriptView) => {
     setCreateOpen(false)
     setCreateInitialTitle('')
     setCreateInitialMethod(undefined)
+    if (activeCanvas) setWorkspace({ canvasId: activeCanvas.id, scope: created.scope })
     setOpenedScript({ id: created.id, title: created.title, snapshot: created })
     setView('script')
-  }, [])
+  }, [activeCanvas])
 
   const handleBackToList = useCallback(() => {
     setView('scripts')
@@ -373,7 +381,7 @@ function PlaybooksWorkspaceInner({
             scopeError
           ) : !activeScope ? (
             <div className={styles.stateBox} data-testid="playbooks-no-scope">
-              <p className={styles.stateTitle}>{t('noScopeTitle')}</p>
+              <p className={styles.stateTitle}>{workspace.canvasId || workspace.scope ? t('canvasUnavailable') : t('noScopeTitle')}</p>
               <p className={styles.stateDesc}>{t('noScopeDescription')}</p>
               <button
                 className={styles.primaryButton}
@@ -385,8 +393,9 @@ function PlaybooksWorkspaceInner({
             </div>
           ) : view === 'script' && openedScript ? (
             <ScriptDetailShell
+              key={JSON.stringify([activeScope.kind, activeScope.id, activeCanvas?.id, openedScript.id])}
+              canvasId={activeCanvas?.id}
               actions={actions}
-              key={openedScript.id}
               initialFocus={openedScript.position}
               initialTitle={openedScript.title}
               initialView={openedScript.snapshot}

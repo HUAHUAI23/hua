@@ -32,11 +32,13 @@ export type ComposeErrorCode = typeof HUA_COMPOSE_ERROR_CODES[number]
 export class ComposeError extends HarnessError {
   readonly stage: Stage | undefined
   readonly itemIndex: number | undefined
+  readonly section: 'clips' | 'tracks' | undefined
 
-  constructor(override readonly code: ComposeErrorCode, options?: ErrorOptions & { stage?: Stage; itemIndex?: number }) {
+  constructor(override readonly code: ComposeErrorCode, options?: ErrorOptions & { stage?: Stage; itemIndex?: number; section?: 'clips' | 'tracks' }) {
     super(code, code, options)
     this.stage = options?.stage
     this.itemIndex = options?.itemIndex
+    this.section = options?.section
   }
 }
 

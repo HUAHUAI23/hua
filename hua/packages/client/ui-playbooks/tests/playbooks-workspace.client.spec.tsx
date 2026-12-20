@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
 import { createFakeDocuments, type DocumentScope } from '@hua/documents'
-import { newCanvasId, type CanvasId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newProjectId, type CanvasId } from '@hua/ids'
 import {
   createFakePlaybooks,
   type CreateScriptInput,
@@ -163,6 +163,87 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
 }
 
 describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-trip flows', () => {
+  async function openProjectScript() {
+    const a = { id: newCanvasId(), projectId: newProjectId(), title: 'A' }
+    const b = { id: newCanvasId(), projectId: newProjectId(), title: 'B' }
+    const canvases = [a, b]
+    const bench = createFakeWorkbench(canvases)
+    const scope: DocumentScope = { kind: 'project', id: a.projectId }
+    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const source = bench.documents.create(scope, { title: 'Novel', kind: 'text', content: 'Story', author: 'person' })
+    const script = bench.playbooks.create(scope, {
+      title: 'Script A', methodId: method.id,
+      source: { documentId: source.id, version: source.currentVersion },
+      episodes: [{ episode: 1, title: 'One' }, { episode: 2, title: 'Two' }],
+    })
+    let reset: () => void
+    const compose = {
+      plan: vi.fn().mockResolvedValue({ kind: 'planned', draft: {
+        version: 1, tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },
+        clips: [{ mediaId: newMediaObjectId(), inMs: 0, outMs: 4000, audio: 'keep', dissolveMs: 0 }],
+      } }),
+      validate: vi.fn().mockResolvedValue({ kind: 'validated', durationMs: 3770, requiredBytes: 1024 }),
+      create: vi.fn().mockResolvedValue({ kind: 'submitted', taskId: 'receipt-A' }),
+    }
+    const actions: PlaybooksActions = {
+      ...bench.actions, compose, listCanvases: async () => [...canvases],
+      onReset: listener => { reset = listener; return () => {} },
+    }
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${script.id}`))
+    fireEvent.click(await screen.findByText(en.composeTitle))
+    return { a, b, canvases, compose, reset: () => { reset() } }
+  }
+
+  it('切换分集保留成片草稿、任务回执和只读快照', async () => {
+    const { compose } = await openProjectScript()
+    const switchEpisode = async (value: string) => {
+      fireEvent.change(screen.getByLabelText(en.detailEpisodeLabel), { target: { value } })
+      await waitFor(() => { expect(screen.getByLabelText<HTMLSelectElement>(en.detailEpisodeLabel).value).toBe(value) })
+    }
+    fireEvent.click(screen.getByText(en.composeLoad))
+    fireEvent.change(await screen.findByLabelText(en.composeIn), { target: { value: '230' } })
+    await switchEpisode('2')
+    expect(screen.getByLabelText<HTMLInputElement>(en.composeIn).value).toBe('230')
+    fireEvent.click(screen.getByText(en.composeCheck))
+    await screen.findByText(/3770 ms/)
+    fireEvent.click(screen.getByText(en.composeCreate))
+    await screen.findByText(/receipt-A/)
+    await switchEpisode('1')
+    expect(screen.getByText(/receipt-A/)).toBeTruthy()
+    expect(screen.getByLabelText(en.composeIn).matches(':disabled')).toBe(true)
+    expect(screen.getByLabelText<HTMLInputElement>(en.composeIn).value).toBe('230')
+    expect(compose.plan).toHaveBeenCalledTimes(1)
+  })
+
+  it('重连换序后继续使用作品原画布，画布改属或移除后要求重新选择', async () => {
+    const { a, b, canvases, compose, reset } = await openProjectScript()
+    canvases.reverse()
+    act(reset)
+    const select = screen.getByTestId<HTMLSelectElement>('playbooks-scope-select')
+    await waitFor(() => { expect(select.options[0]?.value).toBe(b.id) })
+    expect(select.value).toBe(a.id)
+    fireEvent.click(screen.getByText(en.composeLoad))
+    await screen.findByText(en.composeCheck)
+    expect(compose.plan).toHaveBeenCalledWith({ projectId: a.projectId, canvasId: a.id })
+    fireEvent.click(screen.getByText(en.composeCheck))
+    await screen.findByText(/3770 ms/)
+    fireEvent.click(screen.getByText(en.composeCreate))
+    await screen.findByText(/receipt-A/)
+    expect(compose.create).toHaveBeenCalledWith(expect.objectContaining({ projectId: a.projectId }), expect.any(String))
+
+    canvases[1] = { ...a, projectId: b.projectId }
+    act(reset)
+    await screen.findByText(en.canvasUnavailable)
+    expect(screen.queryByText(en.composeTitle)).toBeNull()
+    canvases.pop()
+    act(reset)
+    await waitFor(() => { expect(select.options).toHaveLength(2) })
+    expect(select.value).toBe('')
+    fireEvent.change(select, { target: { value: b.id } })
+    await screen.findByTestId('playbooks-scripts-empty')
+  })
+
   it('renders empty states (no scope, empty scripts, empty methods, no source doc -> open DOC)', async () => {
     const t = createTranslator('en')
     const emptyCanvasBench = createFakeWorkbench([])
@@ -543,6 +624,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
       playbooks: {
         list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),
         read: vi.fn(async (id: ScriptId, focus?: Position) => ({ ok: true as const, value: bench.playbooks.read(id, focus) })),
@@ -576,8 +658,8 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 
     await runtime.mount(uiPlaybooks)
 
-    // Only playbooksRemote is mounted (never re-mounting canvasRemote or documentsRemote)
-    expect(mountRemote).toHaveBeenCalledTimes(1)
+    // Mount playbooks and compose (never re-mounting canvasRemote or documentsRemote)
+    expect(mountRemote).toHaveBeenCalledTimes(2)
 
     // Emit hua/playbooks/navigate -> selects PLAYBOOKS_PANEL_ID
     ctx.emit('hua/playbooks/navigate', { view: 'scripts' })

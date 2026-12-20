@@ -3,7 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
-import { mapPlaybookErrorKey } from './domain.ts'
+import type { CanvasId } from '@hua/ids'
+import { ComposeEditor } from './ComposeEditor.tsx'
+import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
@@ -16,6 +18,7 @@ function sameFocus(left: Position | undefined, right: Position | undefined): boo
 
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
+  readonly canvasId?: CanvasId | undefined
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
   readonly scriptId: ScriptId
@@ -35,6 +38,7 @@ export interface ScriptDetailShellProps {
  */
 export function ScriptDetailShell({
   actions,
+  canvasId,
   scope,
   scriptId,
   initialFocus,
@@ -104,11 +108,8 @@ export function ScriptDetailShell({
     void sync.select(focus ? { focus } : {}).catch(setSyncError)
   }, [focus, sync])
 
-  const view = syncedView?.id === scriptId && (!focus || sameFocus(syncedView.focus, focus))
-    ? syncedView
-    : initialView?.id === scriptId && (!focus || sameFocus(initialView.focus, focus))
-      ? initialView
-      : undefined
+  const view = syncedView?.id === scriptId ? syncedView : initialView?.id === scriptId ? initialView : undefined
+  const focusPending = !view || (focus !== undefined && !sameFocus(view.focus, focus))
   const displayTitle = view?.title ?? initialTitle ?? ''
   const activeFocus = view?.focus ?? focus
 
@@ -138,8 +139,12 @@ export function ScriptDetailShell({
     void sync.refresh().catch(setSyncError)
   }
 
-  const hasError = !view && syncError !== undefined
+  const hasError = focusPending && syncError !== undefined
   const activeError = syncError
+
+  if (view && !isSamePlaybookScope(view.scope, scope)) {
+    return <p className={styles.stateBox} role="alert">{t('canvasUnavailable')}</p>
+  }
 
   return (
     <div className={styles.detailShell} data-testid="playbook-script-detail">
@@ -154,7 +159,7 @@ export function ScriptDetailShell({
             ← {t('detailBackToList')}
           </button>
           <h2 className={styles.detailTitle} data-testid="script-detail-title">{displayTitle}</h2>
-          {view ? (
+          {!focusPending ? (
             <>
               <button
                 className={styles.methodChipButton}
@@ -169,7 +174,7 @@ export function ScriptDetailShell({
             </>
           ) : null}
         </div>
-        {view ? (
+        {!focusPending ? (
           <div className={styles.detailHeaderControls}>
             <label className={styles.scopeLabel}>
               <span>{t('detailEpisodeLabel')}</span>
@@ -200,14 +205,17 @@ export function ScriptDetailShell({
             {t('detailReload')}
           </button>
         </div>
-      ) : !view ? (
+      ) : focusPending ? (
         <div className={styles.detailSkeletonGrid} data-testid="script-detail-loading" role="status">
           <div className={styles.skeletonColumn}>{t('detailLoading')}</div>
           <div className={styles.skeletonColumn} />
           <div className={styles.skeletonColumn} />
         </div>
-      ) : (
-        <div className={styles.detailThreeColumn}>
+      ) : null}
+
+      {/* Keep the script's editor mounted while the next focus loads or retries. */}
+      {view && (
+        <div hidden={focusPending} className={focusPending ? undefined : styles.detailThreeColumn}>
           <nav aria-label={t('detailStagesHeading')} className={styles.detailColumn}>
             <h3 className={styles.detailColumnTitle}>{t('detailStagesHeading')}</h3>
             <ul className={styles.detailStageList}>
@@ -269,6 +277,19 @@ export function ScriptDetailShell({
                 ? formatMessage(t('detailCheckpointsCount'), { count: view.checkpoints.length })
                 : t('detailNoCheckpoints')}
             </p>
+            {actions.compose && (
+              <details>
+                <summary className={styles.detailStepButton}>{t('composeTitle')}</summary>
+                {scope.kind === 'project' && canvasId ? (
+                  <ComposeEditor
+                    key={`${scope.id}:${canvasId}:${scriptId}`}
+                    actions={actions.compose}
+                    scope={{ projectId: scope.id, canvasId }}
+                    t={t}
+                  />
+                ) : <p className={styles.stateDesc}>{t('composeProject')}</p>}
+              </details>
+            )}
           </section>
 
           <aside aria-label={t('detailBasisHeading')} className={styles.detailColumn}>

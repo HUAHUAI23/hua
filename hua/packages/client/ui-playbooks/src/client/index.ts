@@ -4,6 +4,7 @@ import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
 import type {} from '@hua/ui-layout-host/remote'
+import composeRemote from '@hua/compose/remote'
 import playbooksRemote from '@hua/playbooks/remote'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -158,18 +159,27 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount the `@hua/playbooks` remote, then register the Playbooks main panel,
+ * Mount the playbooks and compose remotes, then register the Playbooks main panel,
  * embedded conversation slot, and sidebar switcher entry.
  * @param ctx - Client Cordis context.
- * @returns Cleanup releasing the mounted playbooks remote descriptor.
+ * @returns Cleanup releasing both remote descriptors.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposePlaybooks = await ctx.remote.$mount(playbooksRemote)
+  let disposeCompose: (() => Promise<void>) | undefined
+  const dispose = async () => {
+    try {
+      await disposeCompose?.()
+    } finally {
+      await disposePlaybooks()
+    }
+  }
   try {
-    ctx.inject(['remote.playbooks'], registerPlaybooks)
-    return disposePlaybooks
+    disposeCompose = await ctx.remote.$mount(composeRemote)
+    ctx.inject(['remote.playbooks', 'remote.compose'], registerPlaybooks)
+    return dispose
   } catch (error) {
-    await disposePlaybooks()
+    await dispose()
     throw error
   }
 }
@@ -195,6 +205,11 @@ function registerPlaybooks(ctx: Context): void {
   })
 
   const actions: PlaybooksActions = {
+    compose: {
+      plan: scope => ctx.remote.compose.plan(scope).then(unwrap),
+      validate: input => ctx.remote.compose.validate(input).then(unwrap),
+      create: (input, key) => ctx.remote.compose.create(input, key).then(unwrap),
+    },
     listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
     listScripts: (scope, page) => ctx.remote.playbooks.list(scope, page).then(unwrap),
     readScript: (id, focus) => ctx.remote.playbooks.read(id, focus).then(unwrap),

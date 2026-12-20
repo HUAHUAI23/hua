@@ -122,10 +122,10 @@ export async function preflightCompose(options: ComposePreflightOptions, project
     for (const [itemIndex, item] of items.entries()) {
       const media = options.media(projectId, item.mediaId)
       if (!media || media.kind !== kind || media.status !== undefined && media.status !== 'ready' || media.readable === false) {
-        throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE', { stage: 'check', itemIndex })
+        throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE', { stage: 'check', itemIndex, section: kind === 'video' ? 'clips' : 'tracks' })
       }
       if (!Number.isSafeInteger(media.durationMs) || media.durationMs < 0 || item.outMs > media.durationMs) {
-        throw new ComposeError('HUA_COMPOSE_INVALID_EDL', { stage: 'check', itemIndex })
+        throw new ComposeError('HUA_COMPOSE_INVALID_EDL', { stage: 'check', itemIndex, section: kind === 'video' ? 'clips' : 'tracks' })
       }
     }
   }
