@@ -21,3 +21,5 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 在仓库根目录运行 `pnpm run test:snapshot hua/packages/client/ui-cards/tests/cards.snapshot.client.tsx`。用例读取 `tests/session.v4.jsonl`、`tests/generate-image.session.v4.jsonl`、`tests/asset-document.session.v4.jsonl`、`tests/approval.session.v4.jsonl`、`tests/video-flow.session.v4.jsonl` 和 `tests/compose.session.v4.jsonl`，通过 Harness 的 `parseSessionLog` 恢复事件，再由 Conversation、Chat 和 Tool 插件配对调用与结果并选择卡片。冷恢复回放仅通过 `ctx.remote` 读取撤销状态、持久任务/流程快照以及资产/文档只读摘要，不触发画布写入、资产或文档写入、任务创建、流程启动、取消、重试、审批授权或媒体派生。成片卡仅使用记录的结果元数据，不需要外部服务。
 
 剧本工作台的九个工具共用 `hua.playbook.v1`。审批记录由 `hua/approval` 按调用 ID 还原。工具名、版本或操作不匹配时使用通用工具行。卡片只显示当时的步骤、费用、候选状态、依据变化与版本回执，不订阅最新稿。点击「打开工作台」后按来源画布、作用域和回执中的作品位置、方法或列表导航。缺少来源的旧回执仍显示摘要，隐藏工作台跳转。点击「在编辑器打开」后按回执版本打开文档。
+
+链工具卡按工具名验证五种 v1 记录。回放保留记录时的费用、阶段和阻塞镜号。点击「审阅最新结果」后才通过当前 Session 订阅 Host，订阅使用基础配置中 ui-reference 挂载的 chains 服务。看片按匹配、差异、未知项分组，审阅按偏差、建议、未知项分组。报告只读，工作台稿件在 PLY 检查点决定。普通候选需显式确认，确认前展示资产新增或更新的描述与变体、风格档案的正负提示词与参考说明，资产逐项确认，有阻塞的计划整图禁用。镜号打开来源文档，阻塞引用只在运行所属项目或画布内定位，资产回执还须匹配资产 ID，已插入节点按回执定位。

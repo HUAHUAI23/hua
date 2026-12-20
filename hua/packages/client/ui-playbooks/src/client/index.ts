@@ -1,4 +1,5 @@
 /** Client plugin registering the Hua Playbooks workbench main panel, sidebar entry, and retained conversation slot. */
+import type {} from '@hua/chains/remote'
 import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
@@ -226,6 +227,7 @@ function registerPlaybooks(ctx: Context): void {
     readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope).then(unwrap),
+    readChainOutcome: (session, id) => ctx.remote.chains.outcome(session, id).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
     draftStaleness: id => ctx.remote.documents.staleness(id).then(unwrap),
     draftHistory: id => ctx.remote.documents.history(id).then(unwrap),

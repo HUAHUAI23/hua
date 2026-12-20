@@ -22,7 +22,8 @@ interface AssetChangedCardProps {
   readonly actions: AssetCardActions
 }
 
-const ASSET_TYPE_KEYS: Readonly<Record<AssetType, CanvasCardsLocaleKey>> = {
+/** Locale keys shared by saved assets and proposed changes. */
+export const ASSET_TYPE_KEYS: Readonly<Record<AssetType, CanvasCardsLocaleKey>> = {
   character: 'assetCharacter',
   scene: 'assetScene',
   prop: 'assetProp',

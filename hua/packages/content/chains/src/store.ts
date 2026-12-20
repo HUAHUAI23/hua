@@ -45,6 +45,7 @@ function snapshot(row: SqliteRow): StoredChainRun {
     run: {
       id, jobId: job_id, scope, chain, seq, stage, attempt, status: state, progress: { completed, total },
       ...(input.request.chain === 'shots_compile' && { targetCanvasId: input.request.intent.canvasId }),
+      ...(input.request.chain === 'style' && input.request.intent.current && { styleBaseRev: input.request.intent.current.rev }),
       application: chain === 'review' || chain === 'watch' ? 'none' : input.playbookRunId ? 'playbook' : 'direct',
     },
   }

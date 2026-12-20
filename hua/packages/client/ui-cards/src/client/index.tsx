@@ -1,3 +1,6 @@
+import type {} from '@hua/chains/remote'
+import { chainTools, type ChainMeta } from './chain.ts'
+import { ChainCard, type ChainActions } from './chain-card.tsx'
 import { Context } from '@deepseek-ai/cordis'
 import type { AgentUndoStatus } from '@hua/canvas/types'
 import type { DocumentKind } from '@hua/documents'
@@ -77,7 +80,7 @@ const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
-interface Actions extends TaskCardActions, FlowRunCardActions, AssetCardActions, DocumentCardActions {
+interface Actions extends ChainActions, TaskCardActions, FlowRunCardActions, AssetCardActions, DocumentCardActions {
   openPlaybook(target: PlaybookNavigateTarget): void
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
@@ -90,7 +93,7 @@ const COMPOSE_STATUS_KEYS = {
   queued: 'composeStatusQueued', running: 'composeStatusRunning', succeeded: 'composeStatusSucceeded',
   failed: 'composeStatusFailed', cancelled: 'composeStatusCancelled',
 } as const
-type CanvasOnlyMeta = Exclude<CanvasCardMeta, {
+type CanvasOnlyMeta = Exclude<CanvasCardMeta, ChainMeta | {
   schema: 'hua.generate-image.v1' | 'hua.generate-video.v1' | 'hua.flow.run.v1'
     | 'hua.compose.final-cut.v1' | 'hua.compose.status.v1' | 'hua.compose.cancel.v1'
     | 'hua.playbook.v1' | 'hua.asset.changed.v1' | 'hua.document.changed.v1'
@@ -121,6 +124,9 @@ export function Card(props: Props) {
   if (props.phase !== 'result' || props.block.isError) return props.fallback
   const meta = routeCanvasCard(props.toolName, props.block.meta)
   if (!meta) return props.fallback
+  if ('chains' in meta || 'chain' in meta) {
+    return <ChainCard key={props.callId} meta={meta} session={props.sessionId} t={props.t} actions={props.actions} />
+  }
   if (meta.schema === 'hua.playbook.v1') {
     return <PlaybookCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
@@ -291,6 +297,9 @@ function registerCards(ctx: Context): void {
     for (const refresh of resetListeners) refresh()
   })
   const actions: Actions = {
+    watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
+    cancelChain: async (session, id) => { unwrap(await ctx.remote.chains.cancel(session, id)) },
+    applyChain: async (session, id, selection) => { unwrap(await ctx.remote.chains.apply(session, id, selection)) },
     openPlaybook: target => { ctx.emit('hua/playbooks/navigate', target) },
     tasks,
     flows,
@@ -410,6 +419,7 @@ function registerCards(ctx: Context): void {
     'generate_image',
     'generate_video',
     ...playbookTools,
+    ...chainTools,
     'compose_final_cut',
     'compose_status',
     'compose_cancel',

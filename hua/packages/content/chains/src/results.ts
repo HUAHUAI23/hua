@@ -103,6 +103,8 @@ export interface ChainRun {
   readonly chain: ChainKey
   /** 编译计划只能在冻结请求指定的画布上应用。 */
   readonly targetCanvasId?: CanvasId
+  /** 修订已有风格时，冻结请求指定的档案版本。 */
+  readonly styleBaseRev?: number
   readonly application: 'direct' | 'playbook' | 'none'
   readonly status: 'running' | ChainCompletion['status']
   readonly progress: { readonly completed: number; readonly total: number }

@@ -72,7 +72,7 @@ Host 用 `estimateChainRun` 计算同步费用上限。每个镜头或看片区�
 
 ## style 链
 
-`styleChain` 实现 `style`（对应 `style.bind` 提示词包）的单链提炼与局部修订，内置中英文系统协议和输出协议（`styleProtocols`），并复用 `runChainOutput` 做确定性 JSON 校验与有限修复。
+`styleChain` 实现 `style`（对应 `style.bind` 提示词包）的单链提炼与局部修订，内置中英文系统协议和输出协议（`styleProtocols`），并复用 `runChainOutput` 做确定性 JSON 校验与有限修复。 运行快照从冻结请求读取修订依据版本 `styleBaseRev`，新增档案时省略。
 
 - **空档案首次提炼**：请求不带 `current` 时，冻结输入阶段若域内已存在风格档案即提前报 `HUA_CHAIN_STALE_INPUT`；模型必须返回完整档案（`summary`、`image.prompt`、`video.prompt`，以及可选的 `image.negativePrompt`、`video.negativePrompt`、`referenceNotes`）。确认应用后以 `expectedRev: null` 保存为第 1 版。
 - **已有档案局部修订**：请求携带 `current: { id, rev }` 时，执行器只读取报价时通过 `model.context(0)` 冻结的 `StyleProfile`，用 `parseStyleBindPatch` 解析差量并经 `applyStyleBindPatch` 按字段覆盖；省略字段原样保留，`negativePrompt: null` 显式清空避用元素，`referenceNotes` 整体替换；无实际字段变化（如返回 `{}` 或字段值均未变化）时保留原 `sourceText`、标记 `candidate.unchanged: true` 并附 `STYLE_NO_CHANGES` 诊断，确认应用时跳过写库并返回原 `{ id, rev }` 回执，不递增修订号也不使基于同版的其他有效候选过期。

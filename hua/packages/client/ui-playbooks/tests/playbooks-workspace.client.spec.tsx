@@ -142,6 +142,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
     publishMethod,
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
+    readChainOutcome: async (_session, id) => chains.outcome(id) ?? null,
     readDraft: async (id, version) => documents.read(id, version === undefined ? undefined : { version }),
     draftStaleness: async id => documents.staleness(id),
     draftHistory: async id => documents.history(id),
@@ -259,6 +260,33 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(select.value).toBe('')
     fireEvent.change(select, { target: { value: b.id } })
     await screen.findByTestId('playbooks-scripts-empty')
+  })
+
+  it('reviews the focused chain candidate without consuming its checkpoint', async () => {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
+    const { documents, playbooks, actions } = bench
+    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
+    const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const work = playbooks.create(scope, {
+      title: 'Rain', methodId: method.id, source: { documentId: source.id, version: 1 },
+      episodes: [{ episode: 1, title: 'First' }, { episode: 2, title: 'Second' }],
+    })
+    const first = { stageId, stepId, episode: 1 }
+    const step = { ...first, scriptId: work.id, expectedRevision: work.revision }
+    const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+    await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+    const read = vi.spyOn(actions, 'readChainOutcome')
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
+    const toggle = await screen.findByText(en.chainDiff)
+    expect(read).not.toHaveBeenCalled()
+    fireEvent.click(toggle)
+    expect(await screen.findByText(/Used 1 CNY/)).toBeTruthy()
+    expect(screen.getByText(en.chainAfter).nextElementSibling?.textContent).toBe('draft')
+    expect(read).toHaveBeenCalledWith(SessionId(`sess-${scope.id}`), playbooks.read(work.id).activeRun?.chainRunId)
+    expect(playbooks.read(work.id, first).checkpoints).toHaveLength(0)
+    expect(playbooks.read(work.id).activeRun?.state).toBe('awaiting_checkpoint')
   })
 
   it('locates the earliest stale episode, compares unconfirmed edits and explicitly adopts a restored DOC revision', async () => {

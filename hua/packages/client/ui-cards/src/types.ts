@@ -38,6 +38,8 @@ export interface CardTaskSnapshot {
 
 /** Lookup request identifying a story asset referenced by a tool card. */
 export interface CardAssetTarget {
+  readonly scope?: AssetScope
+  readonly assetId?: AssetId
   readonly ref: string
   readonly mediaId?: MediaObjectId
 }

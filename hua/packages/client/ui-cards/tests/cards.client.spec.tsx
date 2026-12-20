@@ -237,3 +237,154 @@ it('reconstructs compact cards from paired Session calls and results without wri
   expect(actions.undo).not.toHaveBeenCalled()
   expect(actions.locate).not.toHaveBeenCalled()
 })
+
+function review(chain: string, application: string, details: object, running = false, receipts: object[] = [], styleBaseRev?: number) {
+  const { props } = fixture()
+  const runId = newCanvasId()
+  const scope = { kind: 'canvas', id: newCanvasId() } as const
+  const meta = {
+    schema: 'hua.chain.read.v1', version: 1, runId, chain, application, stage: 'running',
+    status: running ? 'running' : 'succeeded', progress: { completed: running ? 0 : 1, total: 1 },
+    attempt: 1, blockedShotIds: [], diagnosticCount: 0, receiptCount: 0,
+  }
+  const applyChain = vi.fn()
+  const cancelChain = vi.fn()
+  const openDocument = vi.fn()
+  const locateAsset = vi.fn()
+  const actions = {
+    applyChain, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
+    async *watchChain(_session: string, _id: string, signal: AbortSignal) {
+      yield {
+        run: { ...meta, scope, styleBaseRev, id: runId, seq: 1 },
+        outcome: running ? null : {
+          runId, status: 'succeeded', candidate: { chain, ...details }, receipts, diagnostics: [],
+          usage: { amount: 3, currency: 'CNY' },
+        },
+      }
+      if (!signal.aborted) await new Promise(resolve => { signal.addEventListener('abort', resolve) })
+    },
+  }
+  const input = { ...props, sessionId: 'session', actions, toolName: 'chain_read', block: { meta: { presentationMeta: meta } } }
+  const view = render(<Card {...input as ComponentProps<typeof Card>} />)
+  fireEvent.click(view.getByText(en.chainLive))
+  return { view, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
+}
+
+it.each([
+  ['review', 'none', { shots: [{ shotId: 's01', evidence: 'rain', deviations: ['sun'], suggestions: [], unknowns: [] }] }],
+  ['screenplay', 'playbook', { content: 'rain', basisRefs: [] }],
+] as const)('keeps %s outside direct confirmation', async (chain, mode, details) => {
+  const { view, applyChain } = review(chain, mode, details)
+  expect(await view.findByText(/rain/)).toBeTruthy()
+  expect(view.queryByRole('button')).toBeNull()
+  expect(applyChain).not.toHaveBeenCalled()
+})
+
+it('disables the entire graph and locates a blocked reference and source document', async () => {
+  const { view, applyChain, locateAsset, openDocument, scope } = review('shots_compile', 'direct', {
+    graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, report: {
+      issues: [], blockedRefs: [{ refKey: 'char_lin', reason: 'missing' }],
+      adjustments: [{ code: 'duration', before: 7, after: 8 }],
+    } }] },
+  })
+  const insert = await view.findByText(en.chainInsert)
+  expect(insert.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(insert)
+  expect(applyChain).not.toHaveBeenCalled()
+  expect(view.getByText(/7 → 8/)).toBeTruthy()
+  await act(async () => { fireEvent.click(view.getByText('char_lin')) })
+  expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin' })
+  await act(async () => { fireEvent.click(view.getByText('s02')) })
+  expect(openDocument).toHaveBeenCalledWith('doc')
+})
+
+it('requires a separate click to confirm a direct candidate', async () => {
+  const { view, applyChain, runId } = review('screenplay', 'direct', { content: 'rain', basisRefs: [] })
+  const button = await view.findByText(en.chainApply)
+  expect(applyChain).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(button) })
+  expect(applyChain).toHaveBeenCalledWith('session', runId, { kind: 'all' })
+  expect(button.hasAttribute('disabled')).toBe(true)
+})
+
+it('allows explicit cancellation but no confirmation during generation', async () => {
+  const { view, cancelChain, runId } = review('screenplay', 'direct', {}, true)
+  const button = await view.findByText(en.cancelTask)
+  expect(view.queryByText(en.chainApply)).toBeNull()
+  await act(async () => { fireEvent.click(button) })
+  expect(cancelChain).toHaveBeenCalledWith('session', runId)
+})
+
+it('locates a report entry without offering a write action', async () => {
+  const shots = ['s01', 's02'].map(shotId => ({ shotId, evidence: 'rain', deviations: [], suggestions: [], unknowns: [] }))
+  const { view } = review('review', 'none', { shots })
+  fireEvent.change(await view.findByRole('combobox'), { target: { value: '1' } })
+  expect(view.queryByText(/s01 · rain/)).toBeNull()
+  expect(view.getByText('s02 · rain')).toBeTruthy()
+  expect(view.queryByRole('button')).toBeNull()
+})
+
+it('shows the insertion action for a graph with no blocking diagnostics', async () => {
+  const { view, applyChain, runId } = review('shots_compile', 'direct', {
+    graph: { items: [{ identity: { shotId: 's01', documentId: 'doc' },
+      report: { issues: [], blockedRefs: [], adjustments: [] } }] },
+  })
+  const insert = await view.findByText(en.chainInsert)
+  await act(async () => { fireEvent.click(insert) })
+  expect(applyChain).toHaveBeenCalledWith('session', runId, { kind: 'all' })
+})
+
+it('locates an applied asset by scope, reference and receipt identity', async () => {
+  const receipt = { kind: 'asset', refKey: 'char_lin', assetId: 'lin', itemId: 'item' }
+  const { view, locateAsset, scope } = review('assets_extract', 'direct', { items: [] }, false, [receipt])
+  const target = await view.findByText('char_lin')
+  await act(async () => { fireEvent.click(target) })
+  expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin', assetId: 'lin' })
+})
+
+it('shows description-only and variant-only changes before confirming an asset', async () => {
+  const base = { name: 'Lin', type: 'character' }
+  const items = [
+    { ...base, id: 'one', description: 'Red scarf' },
+    { ...base, id: 'two', variants: [{ stateKey: 'winter', title: 'Snow coat' }] },
+    { ...base, createOnly: true, name: 'Mei' },
+  ].map((input, i) => ({ input, evidence: 'script', itemId: String(i) }))
+  const { view, applyChain } = review('assets_extract', 'direct', { items })
+  expect(await view.findAllByText('Update · Character · Lin')).toHaveLength(2)
+  expect(view.getByText(/Red scarf/)).toBeTruthy()
+  expect(view.getByText(/winter · Snow coat/)).toBeTruthy()
+  expect(view.getByText('Create · Character · Mei')).toBeTruthy()
+  expect(applyChain).not.toHaveBeenCalled()
+})
+
+it('previews both prompt pairs and cleared exclusions for a style revision', async () => {
+  const profile = {
+    summary: 'Ink', image: { prompt: 'Matte', negativePrompt: 'Gloss' },
+    video: { prompt: 'Still' }, referenceNotes: ['Palette'],
+  }
+  const { view, applyChain } = review('style', 'direct', { profile }, false, [], 3)
+  expect(await view.findByText('Update · v3')).toBeTruthy()
+  for (const value of ['Matte', 'Gloss', 'Still', 'Palette']) expect(view.getByText(new RegExp(value))).toBeTruthy()
+  expect(view.getByText(en.chainNegativeVideo).parentElement?.textContent).toContain(en.chainEmpty)
+  expect(applyChain).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['watch', 'observations', 'matches', 'differences', en.chainMatches, en.chainDifferences],
+  ['review', 'shots', 'deviations', 'suggestions', en.chainDeviations, en.chainSuggestions],
+] as const)('keeps identical %s conclusions distinct when locating entries', async (chain, list, first, second, a, b) => {
+  const entries = [0, 1].map(i => ({
+    shotId: String(i), evidence: 'source', mediaId: 'video', fromMs: i, toMs: i + 1, observation: 'frame',
+    [first]: i === 0 ? ['rain'] : [], [second]: i === 1 ? ['rain'] : [], unknowns: ['light'],
+  }))
+  const { view } = review(chain, 'none', { [list]: entries })
+  const select = await view.findByRole('combobox')
+  fireEvent.change(select, { target: { value: '0' } })
+  expect(view.getByText(a).parentElement?.textContent).toContain('rain')
+  expect(view.queryByText(b)).toBeNull()
+  fireEvent.change(select, { target: { value: '1' } })
+  expect(view.getByText(b).parentElement?.textContent).toContain('rain')
+  expect(view.queryByText(a)).toBeNull()
+  expect(view.getByText(en.chainUnknowns).parentElement?.textContent).toContain('light')
+  expect(view.queryByRole('button')).toBeNull()
+})
