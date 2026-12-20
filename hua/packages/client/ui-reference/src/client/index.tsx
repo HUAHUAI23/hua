@@ -132,7 +132,7 @@ export async function apply(ctx: Context) {
   catch (error) { await dispose(); throw error }
   const panel = 'hua-reference' as MainPanelId
   const target = {}
-  ctx.inject(['remote.reference'], scope => {
+  ctx.inject(['remote.reference', 'remote.chains'], scope => {
     const actions = createPanelActions(scope)
     scope.slots.inject('main', () => scope.slots.register({
       name: 'main', key: panel, locale: 'huaReference', inject: () => ({ actions, target }),

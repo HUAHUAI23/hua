@@ -1450,6 +1450,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../../packages/content/chains
       '@hua/compose':
         specifier: workspace:~
         version: link:../../packages/media/compose
@@ -1528,6 +1531,9 @@ importers:
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../packages/content/story-assets
+      '@hua/style-profiles':
+        specifier: workspace:~
+        version: link:../../packages/content/style-profiles
       '@hua/tool-assets':
         specifier: workspace:~
         version: link:../../packages/agent/tool-assets
@@ -3705,6 +3711,9 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:~
         version: link:../../../../packages/core/agent
+      '@deepseek-ai/dsh-attachment':
+        specifier: workspace:~
+        version: link:../../../../packages/attachment/attachment
       '@deepseek-ai/dsh-brand':
         specifier: workspace:~
         version: link:../../../../packages/util/brand
@@ -3732,6 +3741,9 @@ importers:
       '@hua/compiler':
         specifier: workspace:~
         version: link:../compiler
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -3747,6 +3759,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
       '@hua/prompt-packs':
         specifier: workspace:~
         version: link:../prompt-packs
@@ -3756,6 +3771,9 @@ importers:
       '@hua/style-profiles':
         specifier: workspace:~
         version: link:../style-profiles
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
       zod:
         specifier: 4.6.6
         version: 4.6.6

@@ -12,15 +12,18 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import * as kit from '@hua/agent-kit'
 import * as canvas from '@hua/canvas-yjs'
+import * as chainHost from '@hua/chains'
 import {
   chainDefinitions, ChainRegistry, createFakeChains,
   type AssetCandidateId, type ChainCompletion, type ChainExecutor, type ChainKey, type ChainModule, type ChainRequest, type ChainScope,
 } from '@hua/chains'
+import type {} from '@hua/connections'
 import type { InsertPlanResult, ModelKey, PlanGraph, PlanNodeKey, ShotId } from '@hua/contracts'
 import * as db from '@hua/db'
 import { createFakeDocuments, type DocumentId } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import { newMediaObjectId, newNodeId, type CanvasId, type MediaObjectId } from '@hua/ids'
+import * as packs from '@hua/prompt-packs'
 import * as policy from '@hua/policy'
 import { createFakeStoryAssets } from '@hua/story-assets'
 import { createFakeStyleProfiles } from '@hua/style-profiles'
@@ -56,6 +59,7 @@ export function modelKey(value: string): ModelKey {
 export interface ChainTestOptions {
   readonly sessionBudget?: { USD: number; CNY: number }
   readonly missingApproval?: boolean
+  readonly local?: boolean | 'priced'
   readonly mountChains?: boolean
   readonly unavailable?: Partial<Record<ChainKey, 'HUA_CHAIN_MODEL_UNAVAILABLE' | 'HUA_CHAIN_PACK_INVALID'>>
   readonly quote?: (request: ChainRequest) => CostEstimate | undefined
@@ -281,7 +285,45 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
     approved: () => true,
   })
 
-  if (options.mountChains !== false) ctx.provide('chains', chains)
+  const startJob = vi.fn<Context['jobs']['start']>(spec => {
+    const id = brandString<ReturnType<Context['jobs']['start']>>('job-paid')
+    spec.run({ id, append() {}, updateProgress() {} })
+    return id
+  })
+  if (options.local) {
+    ctx.provide('documents', documents)
+    ctx.provide('storyAssets', storyAssets)
+    ctx.provide('styleProfiles', styleProfiles)
+    ctx.provide('generation', {
+      spec: (key: ModelKey) => ({
+        key, kind: 'video', displayName: '视频', apiFormats: [],
+        capabilities: { outputKind: 'video' }, pricing: { currency: 'CNY' },
+      }),
+    })
+    ctx.provide('jobs', { start: startJob })
+    await ctx.plugin(packs)
+    await ctx.plugin(chainHost, {
+      routes: options.local === 'priced' ? [{
+        ...route, price: { currency: 'CNY', input: 2, cacheRead: 1, cacheWrite: 2, output: 8 },
+        limits: { maxRepairs: 1, maxInputTokens: 128000, maxTokens: 1000 }, messageOverheadTokens: 10,
+      }] : [],
+    })
+  } else if (options.mountChains !== false) {
+    ctx.provide('chains', chains)
+    ctx.provide('chainSpend', {
+      async prepareSpend(request, owner) {
+        const estimate = chains.estimate(request, owner.session.id)
+        const digest = JSON.stringify({ request, estimate })
+        return {
+          estimate, digest, source: sourceFor(), model: `${route.provider}/${route.model}`,
+          dispatch(approvedDigest) {
+            if (approvedDigest !== digest) throw new chainHost.ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
+            return chains.run(request, owner, owner.session.id)
+          },
+        }
+      },
+    } satisfies chainHost.ChainSpend)
+  }
   await mountAgentLoopTestHarness(ctx)
 
   const openAgent = async (id: string) => {
@@ -305,5 +347,5 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
       signal: new AbortController().signal,
     })
 
-  return { ctx, home, chains, playbooks, documents, storyAssets, styleProfiles, insertPlan, sourceFor, mediaIds, openAgent, invoke }
+  return { ctx, home, chains, playbooks, documents, storyAssets, styleProfiles, insertPlan, sourceFor, mediaIds, openAgent, invoke, startJob }
 }

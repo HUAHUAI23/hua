@@ -1,5 +1,5 @@
 /** Host 独占的单链存储，调用前由 provider 复核访问权限。 */
-import { brandString } from '@deepseek-ai/dsh-brand'
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { TaskInitiator } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
@@ -11,7 +11,7 @@ import { ChainError } from './errors.ts'
 import { newChainRunId, type ChainRunId, type ChainScope } from './requests.ts'
 import { readCompletion, settleRun } from './stored-outcome.ts'
 import type { ApplyReceipt, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
-import { requestHash, runId, storage, storedInput, usageSchema, type ChainInput } from './stored-input.ts'
+import { requestHash, runId, storage, uuid, storedInput, usageSchema, type ChainInput } from './stored-input.ts'
 import { workUnits } from './work-units.ts'
 
 type SessionId = Extract<TaskInitiator, { author: 'agent' }>['sessionId']
@@ -81,26 +81,46 @@ export class ChainStore {
 
   /** 同域同键重放返回首个快照，只有 created 为 true 时可以派发。 */
   reserve(input: ChainInput, sessionId: SessionId, currency: string): StoredChainRun & { created: boolean } {
+    return storage(() => this.database.transaction(db => this.#reserve(db, input, sessionId, currency)))
+  }
+
+  #reserve(db: SqliteSession, input: ChainInput, sessionId: SessionId, currency: string) {
     const { scope, chain, idempotencyKey } = input.request
     const hash = requestHash(input)
+    const existing = byKey(db, scope, idempotencyKey)
+    if (existing) {
+      if (existing.request_hash !== hash) throw new ChainError('HUA_CHAIN_KEY_CONFLICT')
+      return { created: false, ...snapshot(existing) }
+    }
+    const id = newChainRunId()
+    const now = Date.now()
+    const total = workUnits(input.request)
+    db.run(`INSERT INTO chain_runs
+      (id, created_at, updated_at, scope_kind, scope_id, chain_key, idempotency_key, request_hash,
+       session_id, input_json, state, seq, completed, total, usage_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 1, 0, ?, ?)`, [
+      id, now, now, scope.kind, scope.id, chain, idempotencyKey, hash, sessionId,
+      JSON.stringify(input), total, JSON.stringify({ currency, amount: 0, metrics: {} }),
+    ])
+    return { created: true, ...lookup(db, id) }
+  }
+
+  /** 本地预览不派发 job，登记、逐镜计划和终态在同一事务内提交。 */
+  saveDraft(input: ChainInput, sessionId: SessionId, result: ChainCompletion, compilerVersion: string): { created: boolean; run: ChainRun } {
     return storage(() => this.database.transaction(db => {
-      const existing = byKey(db, scope, idempotencyKey)
-      if (existing) {
-        if (existing.request_hash !== hash) throw new ChainError('HUA_CHAIN_KEY_CONFLICT')
-        return { created: false, ...snapshot(existing) }
+      const entry = this.#reserve(db, input, sessionId, result.usage.currency)
+      if (entry.created) {
+        db.run("UPDATE chain_runs SET stage='running' WHERE id=?", [entry.run.id])
+        settleRun(db, entry, result, compilerVersion)
       }
-      const id = newChainRunId()
-      const now = Date.now()
-      const total = workUnits(input.request)
-      db.run(`INSERT INTO chain_runs
-        (id, created_at, updated_at, scope_kind, scope_id, chain_key, idempotency_key, request_hash,
-         session_id, input_json, state, seq, completed, total, usage_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 1, 0, ?, ?)`, [
-        id, now, now, scope.kind, scope.id, chain, idempotencyKey, hash, sessionId,
-        JSON.stringify(input), total, JSON.stringify({ currency, amount: 0, metrics: {} }),
-      ])
-      return { created: true, ...lookup(db, id) }
+      return { created: entry.created, run: lookup(db, entry.run.id).run }
     }))
+  }
+
+  /** 返回与运行一一对应的持久计划 ID。 */
+  planId(id: ChainRunId): Branded<'HuaPlanId'> {
+    return storage(() => this.database.read(db =>
+      brandString<Branded<'HuaPlanId'>>(uuid.parse(db.get('SELECT id FROM plans WHERE run_id=?', [id])?.id))))
   }
 
   /** 按首个请求的归属和幂等键恢复，缺失时返回 undefined。 */

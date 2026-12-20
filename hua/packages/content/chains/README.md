@@ -42,7 +42,7 @@ Host 用 `ctx.on('hua/chains/progress', listener)` 订阅 `ChainProgressEvent`�
 
 ## 候选应用与回执恢复
 
-首次应用按冻结输入核对 DOC 来源和保存目标、风格修订号、AST 清单及 GEN 能力。文档依据按实际读取顺序保留 ID 与版本，区间只用于读取。提取资产时另存清单内每项的内容指纹，更新只比较选中项。选中资产被修改或删除时返回 `HUA_CHAIN_STALE_INPUT`。输入过期时保留原候选供查看。
+首次应用按冻结输入核对 DOC 来源和保存目标、风格修订号、AST 清单及 GEN 能力。文档依据按实际读取顺序保留 ID 与版本，区间只用于读取。资产提取在派发前复核完整材料，报价时另存剧本与所引用风格的摘要及清单内每项的内容指纹。确认时复核该摘要，更新只比较选中项的原始指纹。旧运行只有整份摘要时仍须完整材料匹配。选中资产被修改或删除时返回 `HUA_CHAIN_STALE_INPUT`。输入过期时保留原候选供查看。
 
 计划插入前，Host 复核分镜文档版本、视频参数、媒体绑定及目标画布授权。请求画幅优先于镜头画幅，报告时长优先于请求时长。模型下架时返回 `HUA_CHAIN_MODEL_UNAVAILABLE`。Host 的 `resolveBinding` 按当前镜头、生成节点、分集与媒体授权重新解析每个键，无法确认时返回 `undefined`。即使多个键合并到同一媒体槽，也须逐个匹配。有效计划只有在显式 `apply` 时交给 `insertPlan`，其节点映射和输入指纹随应用回执保存；重放返回原回执。目标写入后回执提交中断时，Host 只能依据唯一的镜头身份和输入指纹补记，无法唯一确认时保留待核对状态，不得重复插入。
 
@@ -132,3 +132,9 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 看片区间没有结构化镜号。先按观察正文定位区间，再逐条核对匹配项、差异和未知项的镜号。多镜审阅要求正文和采用的每个条目都唯一指向当前镜头。单镜审阅也可使用未标镜号的内容。报告保留源时间和本镜的看片未知项，不重新读取媒体。
 
 无法定位分镜或没有可归属证据时，Host 直接填写无法判断项，该镜不调用模型。其余镜头逐一核对返回镜号和依据原文，依据为空时只允许列出无法判断项。输出修复耗尽后不发布部分报告。成功的 `ShotReview` 按请求顺序返回，应用请求报 `HUA_CHAIN_FORBIDDEN`。
+
+`localChains` 按目录顺序加载七个真实执行器。分镜预览直接使用 DOC 中的正文、首帧和时长，按镜号覆盖手改字段。需要模型补写时另行报价和审批，两条路径共用选镜、引用解析、能力检查及逐镜报告。
+
+`hua-base` 装配风格档案与链插件。参考片面板通过 `chains.estimate/run/watch` 预览已存分镜，工具通过 `ctx.chainPreview.preview` 获取同一计划的运行 ID 和计划 ID。预览在单个 SQLite 事务内提交，费用与模型调用数为零，保留可审阅的阻塞项。仅在明确应用计划时调用 `canvas.insertPlan`，首次应用前按登记的摘要复核材料与画布指纹，旧记录缺少摘要时须重新预览。草稿与模型运行不能复用同一幂等键。
+
+Host 单独提供 `ChainPreview` 与 `ChainSpend`，两个服务均不经 Remote 暴露。模型调用通过 `ctx.chainSpend.prepareSpend` 报价，`chain_run` 审批后用同一摘要派发。由 `hua-chains` 的 `routes` 按当前 Session 的 `provider` 与 `model` 精确匹配。每条路由提供 `price`（currency 与每百万 token 的 input、output、cacheRead、cacheWrite）、`limits`（maxRepairs、maxInputTokens、maxTokens）及 `messageOverheadTokens`。视觉输入另配 `vision` 的 tokensPerImage、maxFramesPerSegment 和 frameIntervalMs。输入按请求 UTF-8 字节数、逐消息开销和图片用量预检。基础配置不预设付费渠道，缺少报价时报 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`，本地预览仍可用。

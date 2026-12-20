@@ -19,26 +19,26 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('@hua/tool-chains', () => {
-  it('registers all five tools with fixed side effects and stays inactive until ctx.chains is provided', async () => {
+  it('仅装配共享 Chains 时只注册目录、读取、应用与取消工具', async () => {
     const withoutChains = await createChainToolHost({ mountChains: false })
     const dormant = await withoutChains.openAgent('without-chains')
     expect(withoutChains.ctx.tools.getAll(dormant).map(tool => tool.name)).toEqual([])
 
+    withoutChains.ctx.provide('chains', withoutChains.chains)
+    await vi.waitFor(() => {
+      expect(withoutChains.ctx.tools.getAll(dormant).map(tool => tool.name).sort()).toEqual([
+        'chain_apply', 'chain_cancel', 'chain_list', 'chain_read',
+      ])
+    })
+  })
+
+  it('lists unavailable chains and rejects scope overrides', async () => {
     const { ctx, openAgent, invoke } = await createChainToolHost({
       unavailable: { watch: 'HUA_CHAIN_MODEL_UNAVAILABLE' },
     })
     const agent = await openAgent('catalog')
     const canvas = ctx.canvas.create({ title: '目录画布' })
     ctx.canvas.bindSession(canvas.id, agent.session.id)
-
-    expect(ctx.tools.getAll(agent).map(tool => tool.name).sort()).toEqual([
-      'chain_apply', 'chain_cancel', 'chain_list', 'chain_read', 'chain_run',
-    ])
-    expect(ctx.huaTools.get('chain_list', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
-    expect(ctx.huaTools.get('chain_run', agent)).toMatchObject({ kind: 'job', sideEffect: 'spend' })
-    expect(ctx.huaTools.get('chain_read', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
-    expect(ctx.huaTools.get('chain_apply', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
-    expect(ctx.huaTools.get('chain_cancel', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
 
     const listed = await invoke(agent, 'chain_list', {})
     expect(listed).toMatchObject({
@@ -65,6 +65,94 @@ describe('@hua/tool-chains', () => {
 
     const extra = await invoke(agent, 'chain_list', { scope: { kind: 'canvas', id: canvas.id } })
     expect(extra).toMatchObject({ isError: true, error: { info: { code: 'HUA_CHAIN_INVALID_INPUT' } } })
+  })
+
+  it('本地工具只能编译当前画布已存的分镜，读回计划与阻塞项，禁止借草稿补写', async () => {
+    const { ctx, documents, openAgent, invoke, startJob } = await createChainToolHost({ local: true })
+    const agent = await openAgent('local-plan')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name).sort()).toEqual([
+      'chain_apply', 'chain_cancel', 'chain_compile', 'chain_list', 'chain_read', 'chain_run',
+    ])
+    expect(ctx.huaTools.get('chain_list', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
+    expect(ctx.huaTools.get('chain_run', agent)).toMatchObject({ kind: 'job', sideEffect: 'spend' })
+    expect(ctx.huaTools.get('chain_compile', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
+    expect(ctx.huaTools.get('chain_read', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
+    expect(ctx.huaTools.get('chain_apply', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
+    expect(ctx.huaTools.get('chain_cancel', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
+
+    const canvas = ctx.canvas.create({ title: '预览' })
+    ctx.canvas.bindSession(canvas.id, agent.session.id)
+    const doc = documents.create({ kind: 'canvas', id: canvas.id }, {
+      title: '渡口', kind: 'storyboard', author: 'person',
+      content: '#shot 1 [sh_aaaa]\nduration: 4s\n---\n@char_lin 走向岸边',
+    })
+    const input = {
+      locale: 'zh-Hans',
+      intent: {
+        storyboard: { documentId: doc.id, version: 1 }, shotIds: ['sh_aaaa'],
+        assets: { includeImages: true }, video: { model: 'video', params: {} },
+      },
+    }
+    const preview = await invoke(agent, 'chain_compile', input)
+    const run = ctx.chains.findByKey({ kind: 'canvas', id: canvas.id }, 'local-plan:chain_compile-1')
+    if (!run) throw new Error('未登记预览')
+    expect(preview).toMatchObject({
+      isError: false, value: { runId: run.id, planId: ctx.chainStore.planId(run.id), shotCount: 1, blockedShotIds: ['sh_aaaa'] },
+    })
+    expect(await invoke(agent, 'chain_read', { runId: run.id })).toMatchObject({
+      isError: false, value: { usage: { amount: 0 } },
+    })
+    expect(await invoke(agent, 'chain_compile', { ...input, chain: 'screenplay' })).toMatchObject({ isError: true })
+    expect(await invoke(agent, 'chain_compile', { ...input, intent: { ...input.intent, rewrite: true } })).toMatchObject({ isError: true })
+    const approve = vi.spyOn(ctx.approval, 'request')
+    expect(await invoke(agent, 'chain_run', { ...input, chain: 'shots_compile', idempotencyKey: 'unpriced' }))
+      .toMatchObject({ isError: true, error: { info: { code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' } } })
+    expect(approve).not.toHaveBeenCalled()
+    expect(startJob).not.toHaveBeenCalled()
+  })
+
+  it('同一份分镜的模型补写单独报价，拒批零派发，批准后走已绑定的七链 job', async () => {
+    const { ctx, documents, openAgent, invoke, startJob } = await createChainToolHost({ local: 'priced' })
+    const agent = await openAgent('paid-plan')
+    const canvas = ctx.canvas.create({ title: '补写' })
+    ctx.canvas.bindSession(canvas.id, agent.session.id)
+    const doc = documents.create({ kind: 'canvas', id: canvas.id }, {
+      title: '渡口', kind: 'storyboard', author: 'person', content: '#shot 1 [sh_aaaa]\nduration: 4s\n---\n渡口',
+    })
+    const request = {
+      chain: 'shots_compile', locale: 'zh-Hans', idempotencyKey: 'paid',
+      intent: {
+        storyboard: { documentId: doc.id, version: 1 }, shotIds: ['sh_aaaa'],
+        assets: { includeImages: true }, video: { model: 'video', params: {} },
+      },
+    }
+    vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({ provider: route.provider, id: route.model, name: '录制' })
+    const approve = vi.spyOn(ctx.approval, 'request').mockResolvedValueOnce('rejected').mockResolvedValue('allowed-once')
+    vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true)
+    const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {
+      const text = 'duration: 4s\n---\n晨雾中的渡口'
+      yield { type: 'text-delta', index: 0, text }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+      yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 20 } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    const run = vi.spyOn(ctx.chainJobs, 'run')
+    expect(await invoke(agent, 'chain_run', request)).toMatchObject({ isError: true })
+    expect(approve).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
+    expect(await invoke(agent, 'chain_run', request)).toMatchObject({
+      isError: false, value: { chain: 'shots_compile', estimate: { amount: 0.528, currency: 'CNY' } },
+    })
+    expect(approve).toHaveBeenCalledTimes(2)
+    expect(run).toHaveBeenCalledOnce()
+    expect(startJob).toHaveBeenCalledOnce()
+    await vi.waitFor(() => {
+      const paid = ctx.chains.findByKey({ kind: 'canvas', id: canvas.id }, 'paid')
+      expect(paid && ctx.chains.outcome(paid.id)).toMatchObject({
+        status: 'succeeded', usage: { metrics: { calls: 1 } }, candidate: { chain: 'shots_compile' },
+      })
+    })
+    expect(stream).toHaveBeenCalledOnce()
   })
 
   it('blocks chain_run with zero service calls on rejection, budget exceeded, missing approval, missing quote, and drift', async () => {

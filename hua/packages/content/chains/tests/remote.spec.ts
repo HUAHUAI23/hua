@@ -78,6 +78,15 @@ async function setup() {
   return { ctx, canvas, service, store, approved, plugin, peer, invoke, watch }
 }
 
+it('Remote 不提供 Host 工具的报价与草稿入口', async () => {
+  const { ctx, peer, invoke } = await setup()
+  for (const [namespace, method] of [['chainSpend', 'prepareSpend'], ['chainPreview', 'preview']] as const) {
+    await expect(invoke(method)).rejects.toMatchObject({ code: 'gateway/invocation-unavailable' })
+    await expect(ctx.typertGateway.invoke({ namespace, method, args: {}, peer }))
+      .rejects.toMatchObject({ code: 'gateway/invocation-unavailable' })
+  }
+})
+
 it('只按已绑定的界面会话估价、审批和恢复运行，拒绝伪造身份、审批和域', async () => {
   const { invoke, approved, service, store } = await setup()
   await expect(invoke('list')).resolves.toHaveLength(7)

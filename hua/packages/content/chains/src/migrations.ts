@@ -3,6 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
 import { ChainsController } from './controller.ts'
 import { ChainJobs } from './jobs.ts'
+import { createChains } from './provider.ts'
+import { routesSchema } from './spend.ts'
 import { ChainStore } from './store.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -96,9 +98,19 @@ export const name = 'hua-chains'
 export const inject = ['huaDb']
 
 /** @param ctx - 已安装 huaDb 的 Host 上下文。 */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: object = {}): void {
+  const { routes } = routesSchema.parse(config)
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
   ctx.provide('chainStore', new ChainStore(ctx.huaDb, event => { ctx.emit('hua/chains/applied', event) }))
+  const dependencies = ['canvas', 'chainJobs', 'documents', 'storyAssets', 'styleProfiles', 'generation']
+  if (routes.length) dependencies.push('llm', 'sessions', 'connections', 'promptPacks', 'huaUsage')
+  if (routes.some(route => route.vision)) dependencies.push('mediaStore', 'mediaDerive', 'attachments')
+  ctx.inject(dependencies, scope => {
+    const { chains, chainPreview, chainSpend } = createChains(scope, routes)
+    scope.provide('chains', chains)
+    scope.provide('chainPreview', chainPreview)
+    scope.provide('chainSpend', chainSpend)
+  })
   ctx.inject(['canvas', 'chains'], scope => { new ChainsController(scope) })
   ctx.inject(['jobs'], scope => {
     const jobs = new ChainJobs(scope)

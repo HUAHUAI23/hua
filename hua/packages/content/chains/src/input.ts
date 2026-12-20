@@ -11,7 +11,7 @@ import type { AssetId, AssetType, RemoteAssetManifest, StoryAssets, VariantId } 
 import type { StyleProfile, StyleProfiles } from '@hua/style-profiles'
 import { shotAssets, videoTiming } from './chains/shots-compile/snapshot.ts'
 import type { Chains } from './contract.ts'
-import { fingerprint } from './stored-input.ts'
+import { fingerprint, type ExtractionBasis } from './stored-input.ts'
 import { ChainError } from './errors.ts'
 import { reviewMaterials, type ReviewMaterial } from './production/review/evidence.ts'
 import { preflightWatchModalities, validateWatchSegments } from './production/watch/preflight.ts'
@@ -84,6 +84,38 @@ function checkScope(actual: ChainScope, expected: ChainScope): void {
 
 type Readers = Pick<ChainInputServices, 'documents' | 'storyAssets' | 'styleProfiles' | 'generation' | 'chains' | 'shotResources'>
 
+function readDocument(services: Readers, scope: ChainScope, { documentId, version, range }: DocumentSource) {
+  const { document, content } = services.documents.read(documentId, { version, ...(range && { range }) })
+  checkScope(document.scope, scope)
+  return { documentId, version, ...(range && { range }), content }
+}
+
+function readProfile(services: Readers, scope: ChainScope, source: StyleSource) {
+  const profile = services.styleProfiles.read(scope)
+  if (!profile || profile.id !== source.id || profile.rev !== source.rev) throw new ChainError('HUA_CHAIN_STALE_INPUT')
+  checkScope(profile.scope, scope)
+  return profile
+}
+
+/** 提取后 AST 会随逐项确认改变，只有剧本与引用的风格是所有候选共用的上游依据。 */
+export function extractionSourceHash({ documents, profile }: ChainContext): string {
+  return fingerprint({ documents, profile })
+}
+
+/** 复核提取依据，保留报价时的目标指纹供 revalidate 检查所选项。 */
+export function extractionContext(
+  { scope, intent }: ChainRequest<'assets_extract'>, services: Readers,
+  extraction: ExtractionBasis,
+): ChainContext {
+  const context = {
+    documents: [readDocument(services, scope, intent.script)],
+    ...(intent.style && { profile: readProfile(services, scope, intent.style) }),
+    media: [], assetFingerprints: extraction.fingerprints,
+  }
+  if (extractionSourceHash(context) !== extraction.sourceHash) throw new ChainError('HUA_CHAIN_STALE_INPUT')
+  return context
+}
+
 /** 内存执行器与模型请求共用同一份资源读取规则。 */
 export function resolveContext(input: ChainRequest, services: Readers) {
   const { scope } = input
@@ -98,17 +130,13 @@ export function resolveContext(input: ChainRequest, services: Readers) {
   let media: readonly ChainMediaSource[] = []
 
   function read(source: DocumentSource) {
-    const { documentId, version, range } = source
-    const { document, content } = services.documents.read(documentId, { version, ...(range && { range }) })
-    checkScope(document.scope, scope)
-    documents.push({ documentId, version, ...(range && { range }), content })
-    return content
+    const document = readDocument(services, scope, source)
+    documents.push(document)
+    return document.content
   }
 
   function style(source: StyleSource) {
-    profile = services.styleProfiles.read(scope)
-    if (!profile || profile.id !== source.id || profile.rev !== source.rev) throw new ChainError('HUA_CHAIN_STALE_INPUT')
-    checkScope(profile.scope, scope)
+    profile = readProfile(services, scope, source)
     const { summary, image, video, referenceNotes, sourceText } = profile
     return { summary, image, video, referenceNotes, sourceText }
   }

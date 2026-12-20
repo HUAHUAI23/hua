@@ -216,6 +216,14 @@
     - id: hua-compose-planner
       name: '@hua/compose-planner'
 
+    - id: hua-style-profiles
+      name: '@hua/style-profiles'
+
+    - id: hua-chains
+      name: '@hua/chains'
+      config:
+        routes: []
+
     - id: hua-reference-host
       name: '@hua/tool-reference/host'
       config:
