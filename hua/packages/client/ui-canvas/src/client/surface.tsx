@@ -84,6 +84,7 @@ import css from './surface.module.css'
 
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
 export interface CanvasGenerationBridge {
+  assets?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
   models(): Promise<readonly GenerationModelOption[]>
   reconcileParams?(
     model: ModelKey,
@@ -836,7 +837,9 @@ export function Surface({
   const moved = useCallback((_: unknown, view: { zoom: number }) => {
     setSmall(view.zoom < 0.45)
   }, [])
-  const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom) }, [])
+  const [moving, setMoving] = useState(false)
+  const [marquee, setMarquee] = useState(false)
+  const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom); setMoving(false) }, [])
   const toggleMap = useCallback(() => { setMapOpen(open => !open) }, [])
   const increaseZoom = useCallback(() => { void flow.current?.zoomIn() }, [])
   const decreaseZoom = useCallback(() => { void flow.current?.zoomOut() }, [])
@@ -1314,7 +1317,7 @@ export function Surface({
     [effectiveGetNode, selectedId],
   )
   const selectedNode = useSyncExternalStore(subscribeSelectedNode, getSelectedNode, getSelectedNode)
-  const SelectedInspector = selectedNode ? registry.get(selectedNode.data.nodeType)?.inspector : undefined
+  const SelectedComposer = selectedNode ? registry.get(selectedNode.data.nodeType)?.composer : undefined
   const selectedNodeId = selectedNode?.id
   const subscribeSelectedRuntime = useCallback(
     (listener: () => void) => (selectedNodeId ? effectiveSubscribeRuntime(selectedNodeId, listener) : noopSubscribe()),
@@ -1325,7 +1328,7 @@ export function Surface({
     [effectiveGetRuntime, selectedNodeId],
   )
   const selectedRuntime = useSyncExternalStore(subscribeSelectedRuntime, getSelectedRuntime, getSelectedRuntime)
-  const handleInspectorNodeChange = useCallback(
+  const handleComposerNodeChange = useCallback(
     (nextData: CanvasNode['data']) => {
       if (selectedNode && resolvedOnChangeNode) resolvedOnChangeNode(selectedNode.id, nextData)
     },
@@ -1483,14 +1486,14 @@ export function Surface({
     && !contextIncludesSelection
     && isGroupNodeType(contextMenu.node.data.nodeType),
   )
-  const showSelectionBar = selectedNodes.length > 0 && Boolean(
+  const showSelectionBar = !SelectedComposer && selectedNodes.length > 0 && Boolean(
     actions.referenceNodes || canGroupFlow || canGroupNode,
   )
   useLayoutEffect(() => {
     const surface = area.current
     if (!surface || typeof ResizeObserver === 'undefined') return
     const controls = surface.querySelector(`.${css.controls}`)
-    const selection = surface.querySelector(`.${css.selectionBar}`)
+    const selection = surface.querySelector('[data-canvas-dock], [data-canvas-selection-bar]')
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) {
         const height = entry.borderBoxSize[0]?.blockSize
@@ -1506,7 +1509,7 @@ export function Surface({
       surface.style.removeProperty('--controls-height')
       surface.style.removeProperty('--selection-height')
     }
-  }, [showSelectionBar])
+  }, [showSelectionBar, SelectedComposer, selectedNodeId])
 
 
   const visibleProjectedNodes = useMemo(
@@ -1551,6 +1554,13 @@ export function Surface({
     if (overview) selectNodes(new Set())
     focusPane()
   }, [overview, selectNodes, focusPane])
+  const startMove = useCallback(() => { closeContextMenu(); setMoving(true) }, [closeContextMenu])
+  const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
+  const loadAssets = useMemo(() => {
+    const assets = generation?.assets
+    return assets && (() => assets(canvasId))
+  }, [canvasId, generation])
+  const dockPassive = moving || marquee || selectedNodes.some(node => node.dragging)
   const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
   const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
@@ -1703,7 +1713,7 @@ export function Surface({
       return
     }
     if (kind === 'image_generation' && !point.drop) {
-      createImage(point)
+      createImage(point.toolbar ? { ...point, y: point.y - 80 / zoom } : point)
       return
     }
     const edge = point.drop && edgeForDrop(point.drop, kind)
@@ -1717,7 +1727,8 @@ export function Surface({
       : kind === 'node_group' ? { nodeType: kind, member: addLeaf('text') }
       : addLeaf(kind)
     const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? nodeSizes.image_generation
-    void edit({ op: 'add_node', node, x: point.x - w / 2, y: point.y - h / 2, ...(incoming && { incoming }) })
+    const centerY = point.toolbar && kind === 'video_generation' ? point.y - 80 / zoom : point.y
+    void edit({ op: 'add_node', node, x: point.x - w / 2, y: centerY - h / 2, ...(incoming && { incoming }) })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     const toolbar = event.currentTarget === addButton.current
@@ -1769,7 +1780,7 @@ export function Surface({
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   function ownsShortcut(target: EventTarget | null) {
     return target instanceof Element && area.current?.contains(target) &&
-      !target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')
+      !target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], [data-canvas-dock], .react-flow__handle, .react-flow__panel')
   }
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
     onFocusCapture={event => {
@@ -1879,7 +1890,7 @@ export function Surface({
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
           onSelectionContextMenu={openSelectionMenu}
           onNodeMouseEnter={hoverNode} onNodeMouseLeave={leaveUpload}
-          onNodeDragStop={focusPane} onMoveStart={closeContextMenu}
+          onNodeDragStop={focusPane} onMoveStart={startMove}
           onPaneClick={onPaneClick}>
           {addMenu?.drop && <ViewportPortal>
             <svg aria-hidden="true" className={css.floatingLine}>
@@ -1920,6 +1931,7 @@ export function Surface({
         role="toolbar"
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"
+        data-passive={dockPassive}
         data-audio-selected={selectedNode?.data.nodeType === 'local_upload' && selectedNode.data.media?.kind === 'audio'}
         data-selected-count={selectedNodes.length}
       >
@@ -2107,12 +2119,18 @@ export function Surface({
     {historyOpen && selectedNode && <NodeHistoryRail key={selectedNode.id} node={selectedNode} canvasId={canvasId}
       runtime={selectedRuntime} load={generation?.nodeHistory} select={selectHistory} close={closeHistory}
       disabled={disabled} t={t} urlFor={urlFor} />}
-    {SelectedInspector && selectedNode && <div style={historyOpen ? { display: 'none' } : undefined} className={css.surfaceInspector} data-canvas-inspector>
-      <SelectedInspector
+    {SelectedComposer && selectedNode && <div style={historyOpen ? { display: 'none' } : undefined} className={css.canvasDock} data-canvas-dock data-passive={dockPassive}>
+      <SelectedComposer
         key={selectedNode.id}
         hasDownstream={Boolean(mirror && hasDownstreamRunnableNodes(selectedNode.id, effectiveGetNode, mirror.listEdges()))}
         id={selectedNode.id}
         node={selectedNode}
+        nodes={mirror?.listNodes()}
+        edges={mirror?.listEdges()}
+        assets={loadAssets}
+        disconnect={hasDisconnectAction ? handleDisconnectEdge : undefined}
+        disabled={disabled}
+        sendToAgent={actions.referenceNodes && !referencing ? sendSelection : undefined}
         urlFor={urlFor}
         t={t}
         models={resolvedModels}
@@ -2123,7 +2141,7 @@ export function Surface({
         reconcileParams={bridgeReconcileParams}
         validateParams={bridgeValidateParams}
         flows={effectiveFlows}
-        onChangeNode={resolvedOnChangeNode ? handleInspectorNodeChange : undefined}
+        onChangeNode={resolvedOnChangeNode ? handleComposerNodeChange : undefined}
         {...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {})}
       />
     </div>}

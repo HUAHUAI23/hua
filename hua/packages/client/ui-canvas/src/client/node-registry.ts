@@ -88,8 +88,14 @@ export interface CanvasNodeUiProps {
   continuationPreview?: ContinuationPreviewInfo | undefined
 }
 
-/** Props passed to an optional node inspector panel when the node is selected. */
-export interface CanvasInspectorProps {
+/** Props passed to an optional bottom composer when the node is selected. */
+export interface CanvasComposerProps {
+  nodes?: readonly CanvasNode[] | undefined
+  edges?: readonly CanvasEdge[] | undefined
+  disconnect?: ((id: CanvasEdge['id']) => Promise<void>) | undefined
+  assets?: (() => Promise<readonly { title: string; id: MediaObjectId }[]>) | undefined
+  sendToAgent?: (() => void) | undefined
+  disabled?: boolean | undefined
   hasDownstream?: boolean
   id: NodeId
   node: CanvasNode
@@ -113,11 +119,11 @@ export interface CanvasInspectorProps {
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
 }
 
-/** Registration entry describing how a node type renders on the canvas and in the inspector. */
+/** Registration entry describing how a node type renders on the canvas and in the dock. */
 export interface NodeUiDefinition {
   type: string
   render: ComponentType<CanvasNodeUiProps>
-  inspector?: ComponentType<CanvasInspectorProps>
+  composer?: ComponentType<CanvasComposerProps>
   defaultSize: { w: number; h: number }
   handles(node: CanvasNode, capabilities?: ModelMediaCapabilities, edges?: readonly CanvasEdge[]): HandleSpec[]
 }

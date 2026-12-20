@@ -123,7 +123,7 @@ interface ToolbarProps extends Pick<CanvasNodeUiProps, 't'> {
   leave: () => void
 }
 
-// The inspector covers part of React Flow without changing the viewport transform.
+// The history panel covers part of React Flow without changing the viewport transform.
 function useToolbarPosition(id: NodeId, historyOpen: boolean) {
   const toolbar = useRef<HTMLDivElement>(null)
   const { x, y, zoom } = useViewport()
@@ -131,12 +131,12 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
     const bar = toolbar.current
     const surface = bar?.closest('[data-canvas-surface]')
     if (!bar || !surface) return
-    const inspector = surface.querySelector('[data-canvas-inspector]')
+    const historyPanel = surface.querySelector('[data-node-history]')
     const place = () => {
       const anchor = bar.parentElement?.getBoundingClientRect()
       if (!anchor) return
       const bounds = surface.getBoundingClientRect()
-      const panel = inspector?.getBoundingClientRect()
+      const panel = historyPanel?.getBoundingClientRect()
       const right = panel?.width ? panel.left : bounds.right
       const dx = Math.max(bounds.left + 8 - anchor.left, Math.min(0, right - 8 - anchor.right))
       bar.style.translate = `${dx}px`
@@ -146,7 +146,7 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
     const observer = new ResizeObserver(place)
     observer.observe(surface)
     observer.observe(bar)
-    if (inspector) observer.observe(inspector)
+    if (historyPanel) observer.observe(historyPanel)
     return () => { observer.disconnect() }
   }, [id, x, y, zoom, historyOpen])
   return { toolbar, zoom }

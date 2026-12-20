@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
 import { newNodeId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
-import { GenerationNodeInspector, localizeGenerationError } from '../src/client/generation-inspector.tsx'
+import { GenerationComposer, localizeGenerationError } from '../src/client/generation-composer.tsx'
 import { ModelParamsForm } from '../src/client/model-params-form.tsx'
 import {
   collectValidatedModelParams,
@@ -386,9 +386,9 @@ describe('ModelParamsForm', () => {
   })
 })
 
-describe('GenerationNodeInspector & video run/cancel', () => {
-  it('wires videoNodeDefinition.inspector, switches models with param reconciliation, and reuses for image_generation', () => {
-    expect(videoNodeDefinition.inspector).toBe(GenerationNodeInspector)
+describe('GenerationComposer & video run/cancel', () => {
+  it('wires videoNodeDefinition.composer, switches models with param reconciliation, and reuses for image_generation', () => {
+    expect(videoNodeDefinition.composer).toBe(GenerationComposer)
 
     const onChangeNode = vi.fn()
     const videoNode = makeVideoNode({
@@ -398,7 +398,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
     })
 
     render(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={videoNode.id}
         node={videoNode}
         urlFor={defaultMediaUrlFor}
@@ -429,7 +429,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
 
     const imageNode = makeImageNode({ model: seedreamImageModel.key })
     render(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={imageNode.id}
         node={imageNode}
         urlFor={defaultMediaUrlFor}
@@ -452,7 +452,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
 
     const emptyPromptNode = makeVideoNode({ model: seedance20Model.key, prompt: '' })
     const { rerender } = render(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={emptyPromptNode.id}
         node={emptyPromptNode}
         urlFor={defaultMediaUrlFor}
@@ -461,7 +461,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
         flows={flows}
       />,
     )
-    expect(screen.getByTestId('inspector-missing-prompt').textContent).toBe('missing')
+    expect(screen.getByPlaceholderText('composeVideo')).toBeTruthy()
     expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
 
     const noConnModel: GenerationModelOption = { ...seedance20Model, hasConnection: false }
@@ -471,7 +471,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
       params: { durationSeconds: 6, ratio: '16:9', resolution: '720p' },
     })
     rerender(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={readyNode.id}
         node={readyNode}
         urlFor={defaultMediaUrlFor}
@@ -484,7 +484,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
     expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
 
     rerender(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={readyNode.id}
         node={readyNode}
         urlFor={defaultMediaUrlFor}
@@ -518,7 +518,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
     })
 
     rerender(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={readyNode.id}
         node={readyNode}
         urlFor={defaultMediaUrlFor}
@@ -541,7 +541,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
       cancel: vi.fn(async () => {}),
     }
     rerender(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={readyNode.id}
         node={readyNode}
         urlFor={defaultMediaUrlFor}

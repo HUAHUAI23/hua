@@ -11,7 +11,7 @@ type Point = { x: number; y: number }
 
 function ownsFiles(target: EventTarget | null) {
   return target instanceof Element && !target.closest(
-    'input, textarea, select, [contenteditable], [role="textbox"], [role="menu"], .react-flow__panel, aside',
+    'input, textarea, select, [contenteditable], [role="textbox"], [role="menu"], .react-flow__panel, aside, [data-canvas-dock]',
   ) && (target.matches('[data-canvas-surface]') || target.closest('.react-flow__pane, .react-flow__node, .react-flow__edge'))
 }
 

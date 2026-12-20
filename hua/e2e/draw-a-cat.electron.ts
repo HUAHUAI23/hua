@@ -63,7 +63,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       await cards.getByRole('button', { name: /Locate|定位/ }).click()
       await expect(node).toHaveClass(/selected/)
       await page.screenshot({ path: test.info().outputPath('agent.png') })
-      await page.getByTestId('generation-node-inspector').getByRole('textbox', { name: /Prompt|提示词/ }).fill('黑猫')
+      await page.getByTestId('generation-composer').getByRole('textbox', { name: /Prompt|提示词/ }).fill('黑猫')
       await expect(node).toContainText('黑猫')
       await page.getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ }).fill(redraw)
       await page.getByRole('button', { name: /Send message|发送消息/ }).click()

@@ -54,7 +54,7 @@ const VIRTUAL_ENTRY_ID = '/@hua-version-gallery-fixture.ts'
 const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-version-gallery-fixture.ts'
 
 function fixturePlugin(repoRoot: string): Plugin {
-  const inspectorPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/generation-inspector.tsx')
+  const inspectorPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/generation-composer.tsx')
   const mirrorPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/mirror.ts')
   const uiMediaPath = resolve(repoRoot, 'hua/packages/client/ui-media/src/client/index.ts')
 
@@ -63,7 +63,7 @@ import React, { useMemo, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as Y from 'yjs'
 import { newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
-import { GenerationNodeInspector } from ${JSON.stringify(inspectorPath)}
+import { GenerationComposer } from ${JSON.stringify(inspectorPath)}
 import { Mirror } from ${JSON.stringify(mirrorPath)}
 import { MediaViewer, en as mediaEn } from ${JSON.stringify(uiMediaPath)}
 
@@ -212,7 +212,7 @@ function App() {
         borderRadius: '12px',
         overflow: 'hidden',
       },
-    }, h(GenerationNodeInspector, {
+    }, h(GenerationComposer, {
       id: videoNode.id,
       node: videoNode,
       urlFor,
@@ -227,7 +227,7 @@ function App() {
         borderRadius: '12px',
         overflow: 'hidden',
       },
-    }, h(GenerationNodeInspector, {
+    }, h(GenerationComposer, {
       id: emptyNode.id,
       node: emptyNode,
       urlFor,

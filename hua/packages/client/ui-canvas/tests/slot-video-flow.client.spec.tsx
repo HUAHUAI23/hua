@@ -636,7 +636,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     )
 
     // Inspector opens for the focused video node and loads video models from the generation bridge.
-    const inspector = await screen.findByTestId('generation-node-inspector')
+    const inspector = await screen.findByTestId('generation-composer')
     const modelSelect = await waitFor(() => {
       const select = within(inspector).getByLabelText<HTMLSelectElement>('model')
       expect([...select.options].map(option => option.text)).toEqual(['Seedance 2.0 mini', 'Seedance 2.5'])
@@ -758,9 +758,9 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       )
 
       // Wait for Shot A inspector to load models and become runnable, then start A's run without resolving it yet.
-      const inspectorA = await screen.findByTestId('generation-node-inspector')
+      const inspectorA = await screen.findByTestId('generation-composer')
       await waitFor(() => {
-        expect(within(inspectorA).getByText('Shot A')).toBeTruthy()
+        expect(inspectorA.getAttribute('aria-label')).toBe('Shot A')
         expect(within(inspectorA).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
       })
       fireEvent.click(within(inspectorA).getByTestId('node-run-button'))
@@ -779,8 +779,8 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         />,
       )
       await waitFor(() => {
-        const inspectorB = screen.getByTestId('generation-node-inspector')
-        expect(within(inspectorB).getByText('Shot B')).toBeTruthy()
+        const inspectorB = screen.getByTestId('generation-composer')
+        expect(inspectorB.getAttribute('aria-label')).toBe('Shot B')
         expect(within(inspectorB).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
       })
 
@@ -790,8 +790,8 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       await Promise.resolve()
 
       // Shot B's inspector must stay idle and MUST NOT show Cancel for Shot A's run.
-      const inspectorB = screen.getByTestId('generation-node-inspector')
-      expect(within(inspectorB).getByText('Shot B')).toBeTruthy()
+      const inspectorB = screen.getByTestId('generation-composer')
+      expect(inspectorB.getAttribute('aria-label')).toBe('Shot B')
       expect(within(inspectorB).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
       expect(within(inspectorB).queryByTestId('node-cancel-button')).toBeNull()
       expect(harness.cancelRunSpy).not.toHaveBeenCalled()
@@ -806,11 +806,11 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         />,
       )
       await waitFor(() => {
-        const backToA = screen.getByTestId('generation-node-inspector')
-        expect(within(backToA).getByText('Shot A')).toBeTruthy()
+        const backToA = screen.getByTestId('generation-composer')
+        expect(backToA.getAttribute('aria-label')).toBe('Shot A')
         expect(within(backToA).getByTestId<HTMLButtonElement>('node-cancel-button').disabled).toBe(false)
       })
-      fireEvent.click(within(screen.getByTestId('generation-node-inspector')).getByTestId('node-cancel-button'))
+      fireEvent.click(within(screen.getByTestId('generation-composer')).getByTestId('node-cancel-button'))
       await waitFor(() => {
         expect(harness.cancelRunSpy).toHaveBeenCalledWith({ runId: 'run-slot-1' })
       })
@@ -844,7 +844,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         />,
       )
 
-      const inspector = await screen.findByTestId('generation-node-inspector')
+      const inspector = await screen.findByTestId('generation-composer')
       await waitFor(() => {
         expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
       })
@@ -922,7 +922,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         />,
       )
 
-      const inspector = await screen.findByTestId('generation-node-inspector')
+      const inspector = await screen.findByTestId('generation-composer')
       await waitFor(() => {
         expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
       })
@@ -1014,7 +1014,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -1085,7 +1085,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         />,
       )
 
-      const inspector = await screen.findByTestId('generation-node-inspector')
+      const inspector = await screen.findByTestId('generation-composer')
       await waitFor(() => {
         expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
       })
@@ -1142,7 +1142,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -1235,7 +1235,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -1297,7 +1297,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(syncCalls).toBe(1)
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
@@ -1412,7 +1412,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         />,
       )
 
-      const inspector = await screen.findByTestId('generation-node-inspector')
+      const inspector = await screen.findByTestId('generation-composer')
       await waitFor(() => {
         expect(within(inspector).getByTestId('inspector-no-connection').textContent).toBe('noConnection')
         expect(screen.getByTestId('video-card-no-connection').textContent).toBe('noConnection')
@@ -1464,7 +1464,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(resolveSnapshot).toBeDefined()
         })
@@ -1545,7 +1545,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -1643,7 +1643,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
             />,
           )
 
-          const inspector = await screen.findByTestId('generation-node-inspector')
+          const inspector = await screen.findByTestId('generation-composer')
           await waitFor(() => {
             expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
             expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -1790,7 +1790,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -1881,7 +1881,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         />,
       )
 
-      const inspector = await screen.findByTestId('generation-node-inspector')
+      const inspector = await screen.findByTestId('generation-composer')
       await waitFor(() => {
         expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
       })
@@ -1991,7 +1991,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -2115,7 +2115,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -2338,7 +2338,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         const modelSelect = await waitFor(() => {
           const select = within(inspector).getByLabelText<HTMLSelectElement>('model')
           expect(select.value).toBe(seedance20Model.key)
@@ -2501,7 +2501,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -2574,7 +2574,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
@@ -2662,7 +2662,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           />,
         )
 
-        const inspector = await screen.findByTestId('generation-node-inspector')
+        const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
           expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)

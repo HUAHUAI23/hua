@@ -12,7 +12,7 @@ export type NodeVersionTarget = number | { readonly versionKey: string }
 export async function listNodeVersions(page: Page, node: Locator): Promise<Locator> {
   await expect(node).toBeVisible()
   await node.click()
-  const inspector = page.getByTestId('generation-node-inspector')
+  const inspector = page.getByTestId('generation-composer')
   await expect(inspector).toBeVisible()
   return inspector.getByTestId(/^version-item-/)
 }
@@ -30,7 +30,7 @@ export async function selectNodeVersion(
   target: NodeVersionTarget,
 ): Promise<Locator> {
   const items = await listNodeVersions(page, node)
-  const inspector = page.getByTestId('generation-node-inspector')
+  const inspector = page.getByTestId('generation-composer')
   const item = typeof target === 'number'
     ? items.nth(target)
     : inspector.getByTestId(`version-item-${target.versionKey}`)
