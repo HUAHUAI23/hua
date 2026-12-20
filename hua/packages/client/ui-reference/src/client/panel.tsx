@@ -24,11 +24,12 @@ export function ReferencePanel({ actions, target, t }: Props) {
   }, [actions])
   useEffect(() => {
     let closed = false
+    const isClosed = () => closed
     let active: Connection | undefined
     setConnection(undefined)
     setFailure(false)
     void actions.canvases().then(async items => {
-      if (closed) return
+      if (isClosed()) return
       setChoices(items)
       const item = items.find(row => target.session ? row.sessionId === target.session : row.id === target.canvas)
       const id = item?.id ?? (target.session ? undefined : items[0]?.id)
@@ -36,7 +37,7 @@ export function ReferencePanel({ actions, target, t }: Props) {
       target.canvas = id
       setCanvas(id)
       active = await actions.connect(id)
-      if (closed) active.release()
+      if (isClosed()) active.release()
       else setConnection(active)
     }).catch(() => { if (!closed) setFailure(true) })
     return () => { closed = true; active?.release() }
@@ -77,7 +78,7 @@ function Library({ api, target, t }: Copy & { api: Connection; target: Target })
         if (signal.aborted) return
         if (event === 'catalog') {
           const value = await api.list()
-          if (signal.aborted) return
+          signal.throwIfAborted()
           setCatalog(value)
           if (!target.id && value.bindings[0]) choose(value.bindings[0].id)
         }
