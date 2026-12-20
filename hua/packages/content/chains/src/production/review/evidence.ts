@@ -84,3 +84,13 @@ export function reviewMaterials(intent: ChainIntents['review'], content: string,
     }
   })
 }
+
+/**
+ * @param material - 报价中冻结的单镜材料。
+ * @returns 分镜可定位时能直接引用的计划或观察原文。空集由 Host 直接报告缺口。
+ */
+export function reviewSources(material: ReviewMaterial): readonly string[] {
+  if (!material.storyboard) return []
+  const { subject } = material
+  return subject.chain === 'watch' ? subject.observations : subject.plan
+}
