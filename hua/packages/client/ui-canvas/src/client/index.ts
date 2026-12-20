@@ -551,7 +551,7 @@ const zh: Record<keyof typeof en, string> = {
   keyboard_guide_move_zoom_out: "缩小",
   keyboard_guide_move_fit: "全部内容适应屏幕",
   keyboard_guide_move_zoom_exact: "缩放到精确比例",
-  keyboard_guide_move_zoom_exact_how: "点右下角百分比",
+  keyboard_guide_move_zoom_exact_how: "点左下角百分比",
   keyboard_guide_group_select: "选择",
   keyboard_guide_select_open: "打开节点设置",
   keyboard_guide_select_open_how: "点击节点",

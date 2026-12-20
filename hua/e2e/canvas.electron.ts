@@ -35,6 +35,28 @@ test('画布首条消息由本地模型回放', async () => {
     await draft.fill('你好')
     await draft.press('Enter')
     await expect(page.getByText(/已在画布上添加文本节点「(Untitled canvas 1|未命名画布 1)」。/)).toBeVisible()
+
+    const workspace = page.locator('main[data-mode]')
+    const composer = workspace.locator('aside [data-composer-input]')
+    const menu = workspace.locator('[data-composer-overlay]').getByRole('listbox')
+    await composer.fill('你')
+    await composer.press('/')
+    await expect(menu).toBeVisible()
+    await composer.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(composer).toHaveText('你')
+
+    await workspace.getByRole('button', { name: /^(Full screen|全屏对话)$/ }).click()
+    await expect(workspace).toHaveAttribute('data-mode', 'conversation')
+    await composer.fill('')
+    await composer.press('/')
+    await expect(menu).toBeVisible()
+    await composer.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(composer).toHaveText('')
+    await expect(workspace).toHaveAttribute('data-mode', 'conversation')
+    await composer.press('Escape')
+    await expect(workspace).toHaveAttribute('data-mode', 'docked')
   })
 })
 
@@ -559,6 +581,7 @@ test('视口导航支持框选、空格平移、小地图和键盘缩放', async
     }
     await page.getByRole('button', { name: /Keyboard shortcuts|快捷键说明/ }).click()
     const guide = page.getByRole('dialog', { name: /Shortcuts and canvas gestures|快捷键与画布操作/ })
+    await expect(guide.getByText(/Click the zoom percentage|点左下角百分比/)).toBeVisible()
     await expect(guide.locator('h3')).toHaveCount(4)
     await expect(guide.locator('dt')).toHaveCount(23)
     await expect(guide.locator('kbd')).toHaveText([

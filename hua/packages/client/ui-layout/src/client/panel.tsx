@@ -657,7 +657,18 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   </form> : null
   const widthStyle = conversationWidth === undefined ? undefined : { '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties
 
-  return <main ref={workspaceRef} className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => { if (event.key === 'Escape' && (full || mode === 'canvas')) save('docked') }} style={widthStyle}>
+  return <main ref={workspaceRef} className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return
+    if (event.key === 'Escape' && (full || mode === 'canvas')) save('docked')
+    if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return
+    const target = event.target
+    if (!(target instanceof HTMLElement) || !target.matches('[data-composer-input][contenteditable="true"]')) return
+    // Conversation's launcher opens at the current selection without inserting a trigger into the draft.
+    const launcher = target.closest('[data-composer-card]')?.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]:enabled')
+    if (!launcher) return
+    event.preventDefault()
+    if (launcher.getAttribute('aria-expanded') !== 'true') launcher.click()
+  }} style={widthStyle}>
     {!collapsed ? <>
       <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
         <header className={css.tools}>
