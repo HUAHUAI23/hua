@@ -1,5 +1,7 @@
 /** 仅接受生产工具与操作相符的 v1 摘要。历史记录不含正文和方法提示词。 */
-import { isUuidV7 } from '@hua/ids'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
+import type { PlaybookNavigateTarget } from '@hua/ui-playbooks/client'
 import { z } from 'zod'
 
 const runs = ['queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown', 'failed', 'cancelled', 'interrupted', 'adopted', 'rejected'] as const
@@ -19,13 +21,24 @@ export const playbookTools = Object.keys(statuses)
 const id = z.string().refine(isUuidV7)
 const name = z.string().trim().min(1)
 const positive = z.int().positive()
-const position = z.object({ stageId: name, stepId: name, episode: positive.nullable() })
+type Position = NonNullable<PlaybookNavigateTarget['position']>
+const position = z.object({
+  stageId: name.transform(brandString<Position['stageId']>),
+  stepId: name.transform(brandString<Position['stepId']>),
+  episode: positive.nullable(),
+})
+const canvasId = id.transform(brandString<CanvasId>)
+const scope = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('canvas'), id: canvasId }),
+  z.object({ kind: z.literal('project'), id: id.transform(brandString<ProjectId>) }),
+])
 const price = z.object({ amount: z.number().nonnegative(), currency: name })
 const document = z.object({ documentId: id, version: positive })
 const change = document.extend({ currentVersion: positive.nullable() })
 const recorded = z.object({
   schema: z.literal('hua.playbook.v1'), version: z.literal(1), tool: z.enum(Object.keys(statuses) as (keyof typeof statuses)[]),
   status: z.enum([...statuses.playbook_read, 'created', 'amended', 'handoff', 'blocked']),
+  canvasId: canvasId.optional(), scope: scope.optional(),
   methodId: id.optional(),
   scriptId: id.optional(),
   revision: positive.optional(), position: position.optional(), runId: id.optional(), jobId: name.optional(),
@@ -50,6 +63,8 @@ export function readPlaybook(tool: string, value: unknown): PlaybookCardMeta | n
   const parsed = recorded.safeParse(value)
   if (!parsed.success || parsed.data.tool !== tool) return null
   const card = parsed.data
+  if (Boolean(card.scope) !== Boolean(card.canvasId)) return null
+  if (card.scope?.kind === 'canvas' && card.scope.id !== card.canvasId) return null
   const allowed: readonly string[] = statuses[card.tool]
   if (!allowed.includes(card.status)) return null
   if (card.status === 'method') return card.methodId && card.items ? card : null

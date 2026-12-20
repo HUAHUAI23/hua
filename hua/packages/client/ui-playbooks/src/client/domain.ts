@@ -1,6 +1,6 @@
 /** Pure domain helpers for `@hua/ui-playbooks` (scope matching, search, method pinning, episode directory, validation, error mapping). */
 import type { BasisRef, DocumentScope, DocumentView } from '@hua/documents/types'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   EpisodeSpec,
   MethodId,
@@ -18,11 +18,13 @@ export const MAX_WIZARD_EPISODES = 100
 export const MAX_SCRIPT_TITLE_LENGTH = 300
 
 /**
- * Resolve the canvas-scoped `DocumentScope` for a canvas id.
+ * Resolve the same workspace as the Host session binding.
  * @param canvasId - Canvas identifier.
- * @returns Canvas document scope.
+ * @param projectId - Owning project, if any.
+ * @returns Project or standalone canvas scope.
  */
-export function resolveCanvasPlaybookScope(canvasId: CanvasId): DocumentScope {
+export function resolveCanvasPlaybookScope(canvasId: CanvasId, projectId?: ProjectId): DocumentScope {
+  if (projectId) return { kind: 'project', id: projectId }
   return { kind: 'canvas', id: canvasId }
 }
 

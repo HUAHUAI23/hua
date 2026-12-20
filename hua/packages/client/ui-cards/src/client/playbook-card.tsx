@@ -15,6 +15,16 @@ interface Props {
   readonly actions: Pick<DocumentCardActions, 'openDocument'> & { openPlaybook(target: PlaybookNavigateTarget): void }
 }
 
+function navigationTarget({ canvasId, scope, scriptId, methodId, position, status }: PlaybookCardMeta): PlaybookNavigateTarget | undefined {
+  if (!canvasId || !scope) return undefined
+  if (scriptId) return {
+    canvasId, scope, scriptId: brandString<NonNullable<PlaybookNavigateTarget['scriptId']>>(scriptId),
+    ...(position && { position }),
+  }
+  if (methodId) return { canvasId, scope, methodId: brandString<NonNullable<PlaybookNavigateTarget['methodId']>>(methodId) }
+  return { canvasId, scope, view: status === 'methods' ? 'methods' : 'scripts' }
+}
+
 /** @param props - 当次工作台摘要和导航入口。
  * @returns 不订阅当前稿的历史卡片。
  */
@@ -22,10 +32,7 @@ export function PlaybookCard({ meta, t, callId, actions }: Props) {
   const [opening, setOpening] = useState(false)
   const [failed, setFailed] = useState(false)
   const { position, document, methodId, scriptId, estimate, usage } = meta
-  const target: PlaybookNavigateTarget = scriptId
-    ? { scriptId: brandString<NonNullable<PlaybookNavigateTarget['scriptId']>>(scriptId) }
-    : methodId ? { methodId: brandString<NonNullable<PlaybookNavigateTarget['methodId']>>(methodId) }
-    : { view: meta.status === 'methods' ? 'methods' : 'scripts' }
+  const target = navigationTarget(meta)
   const version = (n: number | null) => n === null ? t('plyMissing') : t('documentVersion', { version: String(n) })
   const references = [
     [t('plyScript'), scriptId], [t('plyMethod'), methodId], [t('plyRun'), meta.runId],
@@ -76,7 +83,7 @@ export function PlaybookCard({ meta, t, callId, actions }: Props) {
       </details>}
       <footer className={css.playbookActions}>
         {document && <button type="button" disabled={opening} onClick={() => { void open() }}>{t(opening ? 'locating' : 'openInEditor')}</button>}
-        <button type="button" onClick={() => actions.openPlaybook(target)}>{t('plyOpen')}</button>
+        {target && <button type="button" onClick={() => actions.openPlaybook(target)}>{t('plyOpen')}</button>}
       </footer>
       {failed && <p role="status">{t('documentUnavailable')}</p>}
     </section>

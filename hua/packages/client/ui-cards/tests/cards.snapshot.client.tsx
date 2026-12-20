@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { act, fireEvent } from '@testing-library/react'
+import { act, fireEvent, waitFor } from '@testing-library/react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -14,6 +14,7 @@ import * as menus from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import * as conversation from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as chat from '@deepseek-ai/dsh-client-ui-chat/client'
 import * as tool from '@deepseek-ai/dsh-client-ui-tool/client'
+import * as workbench from '@hua/ui-playbooks/client'
 import type { CanvasId } from '@hua/ids'
 import type {
   CardAssetSnapshot,
@@ -28,6 +29,13 @@ import * as cards from '../src/client/index.tsx'
 
 function Root({ renderSlot }: PropsRenderSlots<'main'>) {
   return <>{renderSlot('main', {}, { entryKey: 'conversation' })}</>
+}
+
+function WritingRoot({ renderSlot }: PropsRenderSlots<'main'>) {
+  return <>
+    {renderSlot('main', {}, { entryKey: 'conversation' })}
+    {renderSlot('main', {}, { entryKey: workbench.PLAYBOOKS_PANEL_ID })}
+  </>
 }
 
 function stubDomApis() {
@@ -49,6 +57,7 @@ async function mountReplay(
   fixtureFile: string,
   sessionName: string,
   namespaces: Readonly<Record<string, object>>,
+  withWorkbench = false,
 ) {
   const log = readFileSync(join(import.meta.dirname, fixtureFile), 'utf8')
   const events = parseSessionLog(log)
@@ -76,7 +85,16 @@ async function mountReplay(
     events: events.map(event => ({ type: 'event', event })),
   })
   await sessions.retainFor(ctx, id, { source: 'mainView', facets: { conversation: true } }).ready
-  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, Root)
+  if (withWorkbench) {
+    await sessions.add({ id: SessionId('canvas-a') })
+    ctx.provide('layout', { selectPanel: vi.fn() } as never)
+    await runtime.root.declare({
+      main: { kind: 'keyed', scope: 'root' },
+      'sidebar.panellist': { kind: 'list', scope: 'root' },
+    }, WritingRoot)
+  } else {
+    await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, Root)
+  }
   await runtime.mount(conversation, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
   await runtime.mount(chat)
   await runtime.mount(tool)
@@ -90,6 +108,10 @@ async function mountReplay(
   })
   await runtime.mount(approvalUi)
   await runtime.mount(cards)
+  if (withWorkbench) {
+    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    await runtime.mount(workbench)
+  }
   return { runtime, view: runtime.renderRoot(), approvalListener }
 }
 
@@ -657,6 +679,13 @@ it('cold-recovers video generation and flow run cards from Session events and ct
   expect(write).not.toHaveBeenCalled()
 })
 
+const writingTarget = {
+  scriptId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101',
+  canvasId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b106',
+  scope: { kind: 'project', id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b107' },
+  position: { stageId: 'drafts', stepId: 'write', episode: 1 },
+}
+
 it('replays writing approval, candidate, stale inputs and rejection without resolving the latest draft', async () => {
   stubDomApis()
   const read = vi.fn(() => { throw new Error('Current manuscript unavailable') })
@@ -681,7 +710,56 @@ it('replays writing approval, candidate, stale inputs and rejection without reso
   fireEvent.click(candidate.querySelector('summary')!)
   expect(candidate.querySelector('details')?.open).toBe(true)
   fireEvent.click(candidate.querySelector('button')!)
-  expect(navigate).toHaveBeenCalledWith({ scriptId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101' })
+  expect(navigate).toHaveBeenCalledWith(writingTarget)
   expect(read).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()
+})
+
+it('opens the recorded episode and the source canvas conversation from a playbook_read replay', async () => {
+  stubDomApis()
+  const { canvasId, scope, scriptId, position } = writingTarget
+  const first = { id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b105', title: 'Canvas A', sessionId: SessionId('canvas-a') }
+  const second = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId: SessionId('canvas-b') }
+  const list = vi.fn(async () => ({ ok: true, value: { items: [] } }))
+  const watch = vi.fn(async function* () {})
+  const read = vi.fn(async (id: string, focus = { ...position, episode: 2 }) => ({
+    ok: true,
+    value: {
+      id, scope, focus, title: 'Two episodes', revision: 2, source: { version: 1 },
+      episodes: [{ episode: 1, title: 'Arrival' }, { episode: 2, title: 'Return' }],
+      method: { name: 'Episodic', stages: [{
+        id: 'drafts', title: 'Drafts', steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
+      }] },
+      stages: [], checkpoints: [], changes: [], waiting: [],
+    },
+  }))
+  const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', second.sessionId, {
+    canvas: { list: async () => ({ ok: true, value: { items: [first, second], views: [] } }) },
+    canvasLayout: {}, documents: {}, cardTasks: {}, playbooks: { list, watch, read },
+  }, true)
+  onTestFinished(() => runtime.dispose())
+  const workspace = await view.findByTestId('playbooks-scope-select')
+  expect(workspace).toHaveProperty('value', first.id)
+  const refs = (id: SessionId) => runtime.sessions.retainInfo(id).getSnapshot().referenceCount
+  await waitFor(() => expect(refs(first.sessionId)).toBeGreaterThan(0))
+  const before = refs(second.sessionId)
+  const card = (await view.findByText('Writing · Outdated inputs')).closest('section')!
+  expect(read).not.toHaveBeenCalled()
+  expect(watch).not.toHaveBeenCalled()
+  fireEvent.click(card.querySelector('button')!)
+  const episode = await view.findByLabelText('Episode')
+  expect(workspace).toHaveProperty('value', second.id)
+  expect(list).toHaveBeenLastCalledWith(scope, undefined)
+  expect(watch).toHaveBeenCalledWith({ scriptId, scope }, expect.anything())
+  expect(read).toHaveBeenNthCalledWith(1, scriptId, position)
+  expect(episode).toHaveProperty('value', '1')
+  expect(view.getByRole('button', { name: 'Write' }).getAttribute('aria-current')).toBe('step')
+  await waitFor(() => expect(refs(second.sessionId)).toBe(before + 1))
+  expect(refs(first.sessionId)).toBe(0)
+
+  fireEvent.change(episode, { target: { value: '2' } })
+  await waitFor(() => expect(view.getByLabelText('Episode')).toHaveProperty('value', '2'))
+  fireEvent.click(card.querySelector('button')!)
+  await waitFor(() => expect(view.getByLabelText('Episode')).toHaveProperty('value', '1'))
+  expect(watch).toHaveBeenCalledTimes(1)
 })

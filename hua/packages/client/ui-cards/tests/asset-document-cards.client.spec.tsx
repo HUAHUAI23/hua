@@ -485,6 +485,7 @@ it('opens only the recorded playbook handoff version on click and retains it if 
   actions.openDocument.mockResolvedValue(false)
   const view = render(<Card {...props as ComponentProps<typeof Card>} />)
   expect(view.getByText('第 3 版 · ' + documentId)).toBeTruthy()
+  expect(view.queryByRole('button', { name: zh.plyOpen })).toBeNull()
   expect(actions.getDocument).not.toHaveBeenCalled()
   expect(actions.openDocument).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole('button', { name: zh.openInEditor }))

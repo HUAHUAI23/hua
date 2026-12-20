@@ -5,7 +5,8 @@ import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/c
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsRenderSlots, SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DocumentScope } from '@hua/documents/types'
-import type { MethodId, MethodSummary, ScriptId, ScriptSummary, ScriptView } from '@hua/playbooks/types'
+import type { CanvasId } from '@hua/ids'
+import type { MethodId, MethodSummary, Position, ScriptId, ScriptSummary, ScriptView } from '@hua/playbooks/types'
 import { CreateScriptModal } from './CreateScriptModal.tsx'
 import {
   computeBookCompletedStages,
@@ -22,6 +23,7 @@ import {
   useCanvasScopesQuery,
   useScriptsPagesQuery,
   type PlaybooksActions,
+  type PlaybookNavigateTarget,
 } from './queries.ts'
 import { ScriptDetailShell } from './ScriptDetailShell.tsx'
 import styles from './playbooks.module.css'
@@ -46,12 +48,15 @@ function PlaybooksWorkspaceInner({
   renderSlot,
 }: PlaybooksWorkspaceProps) {
   const canvasesQuery = useCanvasScopesQuery(actions)
-  const [selectedScope, setSelectedScope] = useState<DocumentScope | undefined>()
+  const [workspace, setWorkspace] = useState<Pick<PlaybookNavigateTarget, 'canvasId' | 'scope'>>({})
   const [view, setView] = useState<PlaybooksPanelView>('scripts')
   const [searchQuery, setSearchQuery] = useState('')
-  const [openedScriptId, setOpenedScriptId] = useState<ScriptId | undefined>()
-  const [openedScriptTitle, setOpenedScriptTitle] = useState<string | undefined>()
-  const [openedScriptSnapshot, setOpenedScriptSnapshot] = useState<ScriptView | undefined>()
+  const [openedScript, setOpenedScript] = useState<{
+    id: ScriptId
+    title?: string
+    snapshot?: ScriptView
+    position?: Position
+  }>()
   const [focusedMethodId, setFocusedMethodId] = useState<MethodId | undefined>()
 
   const [createOpen, setCreateOpen] = useState(false)
@@ -60,25 +65,25 @@ function PlaybooksWorkspaceInner({
 
   // Right-hand conversation column state (retained across list / methods / script views).
   const [conversationCollapsed, setConversationCollapsed] = useState(false)
-  const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
+  const [boundSession, setBoundSession] = useState<{
+    canvasId: CanvasId
+    reference: SessionReference
+  } | null>(null)
   const [sessionRestoring, setSessionRestoring] = useState(false)
   const [sessionError, setSessionError] = useState(false)
   const retainRef = useRef<SessionReference | null>(null)
 
   const canvases = canvasesQuery.data ?? []
-  const activeCanvas = useMemo(() => {
-    if (selectedScope) {
-      const match = canvases.find(canvas => isSamePlaybookScope(resolveCanvasPlaybookScope(canvas.id), selectedScope))
-      if (match) return match
-    }
-    return canvases[0]
-  }, [canvases, selectedScope])
-
+  const activeCanvas = canvases.find(canvas =>
+    (!workspace.canvasId || canvas.id === workspace.canvasId)
+    && (!workspace.scope || isSamePlaybookScope(resolveCanvasPlaybookScope(canvas.id, canvas.projectId), workspace.scope)),
+  )
   const activeScope = useMemo<DocumentScope | undefined>(
-    () => (activeCanvas ? resolveCanvasPlaybookScope(activeCanvas.id) : undefined),
-    [activeCanvas],
+    () => activeCanvas && resolveCanvasPlaybookScope(activeCanvas.id, activeCanvas.projectId),
+    [activeCanvas?.id, activeCanvas?.projectId],
   )
 
+  const activeSession = boundSession && boundSession.canvasId === activeCanvas?.id ? boundSession.reference : null
   const scriptsQuery = useScriptsPagesQuery(actions, activeScope)
   const allScripts = useMemo(
     () => scriptsQuery.data?.pages.flatMap(page => page.items) ?? [],
@@ -96,7 +101,7 @@ function PlaybooksWorkspaceInner({
     const releaseCurrent = () => {
       retainRef.current?.release()
       retainRef.current = null
-      setActiveSession(null)
+      setBoundSession(null)
     }
 
     if (!activeCanvas || !actions.retainSession) {
@@ -135,14 +140,14 @@ function PlaybooksWorkspaceInner({
           return
         }
         if (retainRef.current === reference) {
-          setActiveSession(reference)
+          setBoundSession({ canvasId: activeCanvas.id, reference })
           if (previous && previous !== reference) previous.release()
         }
       } catch {
         reference.release()
         if (!disposed && retainRef.current === reference) {
           retainRef.current = null
-          setActiveSession(null)
+          setBoundSession(null)
           setSessionError(true)
         }
       } finally {
@@ -168,21 +173,26 @@ function PlaybooksWorkspaceInner({
   useEffect(() => {
     if (!actions.onNavigate) return
     return actions.onNavigate(target => {
-      if (target.scope) setSelectedScope(target.scope)
+      if (target.canvasId || target.scope) {
+        setWorkspace(target)
+        void queryClient.invalidateQueries({ queryKey: playbooksKeys.canvases() })
+      }
+      setSearchQuery('')
+      setCreateOpen(false)
+      setFocusedMethodId(target.methodId)
       if (target.scriptId) {
-        setOpenedScriptId(target.scriptId)
-        setOpenedScriptSnapshot(undefined)
+        // Reopening the same card restores its position after a manual episode change.
+        setOpenedScript({ id: target.scriptId, ...(target.position && { position: { ...target.position } }) })
         setView('script')
         return
       }
       if (target.view === 'methods' || target.methodId) {
-        setFocusedMethodId(target.methodId)
         setView('methods')
         return
       }
       setView('scripts')
     })
-  }, [actions])
+  }, [actions, queryClient])
 
   // Refresh lists on connection reset.
   useEffect(() => {
@@ -199,9 +209,7 @@ function PlaybooksWorkspaceInner({
   }, [])
 
   const openScriptSummary = useCallback((script: ScriptSummary) => {
-    setOpenedScriptId(script.id)
-    setOpenedScriptTitle(script.title)
-    setOpenedScriptSnapshot(undefined)
+    setOpenedScript({ id: script.id, title: script.title })
     setView('script')
   }, [])
 
@@ -209,9 +217,7 @@ function PlaybooksWorkspaceInner({
     setCreateOpen(false)
     setCreateInitialTitle('')
     setCreateInitialMethod(undefined)
-    setOpenedScriptId(created.id)
-    setOpenedScriptTitle(created.title)
-    setOpenedScriptSnapshot(created)
+    setOpenedScript({ id: created.id, title: created.title, snapshot: created })
     setView('script')
   }, [])
 
@@ -298,14 +304,15 @@ function PlaybooksWorkspaceInner({
                   onChange={event => {
                     const next = canvases.find(canvas => canvas.id === event.target.value)
                     if (next) {
-                      setSelectedScope(resolveCanvasPlaybookScope(next.id))
-                      setOpenedScriptId(undefined)
-                      setOpenedScriptSnapshot(undefined)
+                      setWorkspace({ canvasId: next.id })
+                      setOpenedScript(undefined)
+                      setFocusedMethodId(undefined)
                       setView('scripts')
                     }
                   }}
                   value={activeCanvas?.id ?? ''}
                 >
+                  {!activeCanvas && <option disabled value="">{t('noScopeTitle')}</option>}
                   {canvases.map(canvas => (
                     <option key={canvas.id} value={canvas.id}>{canvas.title}</option>
                   ))}
@@ -376,21 +383,23 @@ function PlaybooksWorkspaceInner({
                 {t('backToCanvas')}
               </button>
             </div>
-          ) : view === 'script' && openedScriptId ? (
+          ) : view === 'script' && openedScript ? (
             <ScriptDetailShell
               actions={actions}
-              initialTitle={openedScriptTitle}
-              initialView={openedScriptSnapshot}
+              key={openedScript.id}
+              initialFocus={openedScript.position}
+              initialTitle={openedScript.title}
+              initialView={openedScript.snapshot}
               onBackToList={handleBackToList}
               onOpenMethodLibrary={handleOpenMethodLibrary}
               scope={activeScope}
-              scriptId={openedScriptId}
+              scriptId={openedScript.id}
               t={t}
             />
           ) : view === 'methods' ? (
             <MethodLibraryView
-              key={activeScope.id}
               scopeError={scopeError}
+              key={activeCanvas?.id}
               actions={actions}
               initialMethodId={focusedMethodId}
               onUseMethod={handleUseMethod}
