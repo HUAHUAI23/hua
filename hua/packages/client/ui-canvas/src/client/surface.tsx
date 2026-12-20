@@ -1809,7 +1809,9 @@ export function Surface({
         return
       }
       if (event.clipboardData.types.length && !event.clipboardData.types.includes(NODE_CLIPBOARD_TYPE)) return
-      if (disabled || preview || event.defaultPrevented || !clipboard.current || !ownsShortcut(event.target)) return
+      // Chromium can dispatch paste to the last text caret after focus has returned to the canvas.
+      const focusTarget = area.current?.contains(document.activeElement) ? document.activeElement : event.target
+      if (disabled || preview || event.defaultPrevented || !clipboard.current || !ownsShortcut(focusTarget)) return
       event.preventDefault()
       event.stopPropagation()
       void edit({ op: 'paste_nodes' })
