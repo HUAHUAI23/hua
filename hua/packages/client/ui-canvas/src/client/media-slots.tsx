@@ -12,6 +12,19 @@ import css from './surface.module.css'
 type MediaData = Extract<CanvasNode['data'], { nodeType: 'image_generation' | 'video_generation' }>
 type Choice = { id: MediaObjectId; title: string }
 
+/** A slot drag carries a single existing draft item, never an external file. */
+export const SLOT_DRAG_TYPE = 'application/x-hua-slot'
+
+const DRAG_OUTSIDE_DELETE_MARGIN = 120
+
+function outsideSlot(element: Element, x: number, y: number) {
+  const bounds = element.closest('[data-media-slot]')?.getBoundingClientRect()
+  return bounds && (
+    x < bounds.left - DRAG_OUTSIDE_DELETE_MARGIN || x > bounds.right + DRAG_OUTSIDE_DELETE_MARGIN ||
+    y < bounds.top - DRAG_OUTSIDE_DELETE_MARGIN || y > bounds.bottom + DRAG_OUTSIDE_DELETE_MARGIN
+  )
+}
+
 function ordered(items: readonly MediaSlotItem[] = []) {
   return [...items].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
 }
@@ -149,12 +162,24 @@ export function useMediaSlots(
         const upstream = source.type === 'node_output' ? nodes.find(node => node.id === source.nodeId) : undefined
         const id = source.type === 'media_object' ? source.mediaObjectId : output(upstream)
         const edge = edges.find(entry => entry.kind === 'media' && entry.targetSlotItemId === item.id)
-        return <div className={css.slotItem} key={item.id} draggable={!disabled && items.length > 1}
+        const removable = !disabled && (source.type === 'media_object' || Boolean(edge && disconnect))
+        const remove = () => {
+          if (!removable) return
+          if (source.type === 'node_output') {
+            if (edge) void disconnect?.(edge.id)
+          } else save(items.filter(entry => entry.id !== item.id))
+        }
+        return <div className={css.slotItem} key={item.id} draggable={removable || (!disabled && items.length > 1)}
           title={upstream?.data.title ?? t('reorderMedia')}
-          onDragStart={event => { event.dataTransfer.setData('application/x-hua-slot', item.id) }}
-          onDragOver={event => { if (event.dataTransfer.types.includes('application/x-hua-slot')) event.preventDefault() }}
+          onDragStart={event => {
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData(SLOT_DRAG_TYPE, item.id)
+          }}
+          onDragEnd={event => {
+            if (event.dataTransfer.dropEffect === 'move' && outsideSlot(event.currentTarget, event.clientX, event.clientY)) remove()
+          }}
           onDrop={event => {
-            const from = items.findIndex(entry => entry.id === event.dataTransfer.getData('application/x-hua-slot'))
+            const from = items.findIndex(entry => entry.id === event.dataTransfer.getData(SLOT_DRAG_TYPE))
             if (disabled || from < 0 || from === index) return
             event.preventDefault()
             const next = [...items]
@@ -164,12 +189,8 @@ export function useMediaSlots(
           {id && kind !== 'audio' ? <img src={urlFor(id, kind === 'video' ? 'poster' : 'thumb')} draggable={false} alt={label} />
             : <span>{upstream?.data.title ?? label}</span>}
           {items.length > 1 && <b>{index + 1}</b>}
-          <button type="button" aria-label={t('remove')} title={t('remove')} disabled={disabled || (source.type === 'node_output' && (!edge || !disconnect))}
-            onClick={() => {
-              if (source.type === 'node_output') {
-                if (edge) void disconnect?.(edge.id)
-              } else save(items.filter(entry => entry.id !== item.id))
-            }}><IconCloseOutlineRegular size={12} /></button>
+          <button type="button" aria-label={t('remove')} title={t('remove')} disabled={!removable}
+            onClick={remove}><IconCloseOutlineRegular size={12} /></button>
         </div>
       })}
       {(!full || !items.length) && <>

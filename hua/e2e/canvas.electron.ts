@@ -1171,6 +1171,11 @@ test('停靠面板保存提示词与参考图，切换选区后提交视频生�
       name: 'sea.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
     })
     await expect(image).toBeVisible()
+    await image.locator('..').dragTo(pane, { targetPosition: { x: 24, y: 100 } })
+    await expect(image).toHaveCount(0)
+    await slot.locator('input[type=file]').setInputFiles({
+      name: 'sea.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
+    })
     await image.hover()
     await slot.getByRole('button', { name: /Remove|移除/ }).click()
     await expect(image).toHaveCount(0)

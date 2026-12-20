@@ -4,6 +4,7 @@ import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
 import { NodeHistoryRail } from './node-history.tsx'
 import { hasDownstreamRunnableNodes } from './continuation.ts'
+import { SLOT_DRAG_TYPE } from './media-slots.tsx'
 import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
@@ -1801,6 +1802,15 @@ export function Surface({
     }}
     onBlurCapture={event => {
       if (event.target.closest('.react-flow__node-local_upload')) leaveUpload()
+    }}
+    onDragOver={event => {
+      if (!event.dataTransfer.types.includes(SLOT_DRAG_TYPE)) return mediaImport.handlers.onDragOver?.(event)
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+    }}
+    onDrop={event => {
+      if (!event.dataTransfer.types.includes(SLOT_DRAG_TYPE)) return mediaImport.handlers.onDrop?.(event)
+      event.preventDefault()
     }}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onPaste={event => {
