@@ -24,7 +24,10 @@ async function* reply(text: string): AsyncGenerator<StreamChunk> {
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 
-async function setup() {
+async function setup(
+  content = '#shot 1 [sh_aaaa]\n---\n日出。\n#shot 2 [sh_bbbb]\nduration: 4s\n---\n街道。',
+  range?: chains.ChainIntents['review']['storyboard']['range'],
+) {
   const { database, open, services, model } = fixture()
   const { ctx, session, close } = await open()
   const done = Promise.withResolvers<undefined>()
@@ -41,10 +44,7 @@ async function setup() {
   const registry = new chains.ChainRegistry(chains.chainDefinitions.map(({ key }) => ({ ...chains.reviewChain, key })))
   const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(() => { throw new Error('未录制的请求') })
   const insertPlan = vi.fn<chains.ChainTargets['insertPlan']>()
-  const doc = services.documents.create(scope, {
-    kind: 'storyboard', title: '分镜', author: 'person',
-    content: '#shot 1 [sh_aaaa]\n---\n日出。\n#shot 2 [sh_bbbb]\nduration: 4s\n---\n街道。',
-  })
+  const doc = services.documents.create(scope, { kind: 'storyboard', title: '分镜', author: 'person', content })
   const plan = {
     chain: 'shots_compile',
     graph: PlanGraphSchema.parse({
@@ -69,7 +69,7 @@ async function setup() {
     })
     const request: chains.ChainRequest<'review'> = {
       ...base, chain: 'review', locale, intent: {
-        storyboard: { documentId: doc.id, version: 1 }, shotIds, requirements: '检查节奏',
+        storyboard: { documentId: doc.id, version: 1, ...(range && { range }) }, shotIds, requirements: '检查节奏',
         subject: { kind: candidate.chain === 'watch' ? 'watch' : 'plan', runId },
       },
     }
@@ -176,6 +176,27 @@ it('未标镜号的看片区间不能按顺序分配给多镜，整份报告零�
     })) },
   })
   expect(host.stream).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('前驱在读取范围外仅影响接续判断，仍审阅第二、三镜（范围读取 %s）', async partial => {
+  const c = ShotIdSchema.parse('sh_cccc')
+  const previous = '#shot 1 [sh_aaaa]\n---\n日出。\n'
+  const continuation = '#shot 2 [sh_bbbb]\ncontinues: sh_aaaa\n---\n街道。'
+  const independent = '#shot 3 [sh_cccc]\n---\n车站。'
+  const content = previous + continuation + '\n' + independent
+  const host = await setup(content, partial ? { from: previous.length, to: content.length } : undefined)
+  const observations = ['sh_bbbb 街道', 'sh_cccc 车站'].map(observation => ({ ...watched.observations[0], observation, unknowns: [] }))
+  const reviews = [b, c].map((shotId, i) => ({
+    shotId, evidence: `0.5s–2s ${observations[i]!.observation}`, deviations: [], suggestions: [], unknowns: [],
+  }))
+  const { quote, outcome } = await host.run({ chain: 'watch', observations }, [b, c], reviews)
+  expect(quote.units.map(unit => unit.context.review?.storyboard)).toEqual([continuation, independent])
+  expect(outcome).toMatchObject({
+    status: 'succeeded', usage: { metrics: { calls: 2 } },
+    candidate: { shots: [
+      { ...reviews[0], unknowns: partial ? [expect.stringContaining('接续')] : [] }, reviews[1],
+    ] },
+  })
 })
 
 it('同镜号的其他文档计划不能作为依据', async () => {

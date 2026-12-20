@@ -32,6 +32,13 @@ it('选镜顺序独立于文档和观察顺序，不把无镜号或跨镜观察�
   ])
 })
 
+it('重复镜号或混入其他镜头的正文不可引用，不影响独立镜头', () => {
+  const repeated = '#shot 3 [sh_aaaa]\n---\n走廊'
+  const malformed = '#shot 4 [sh_cccc]\n---\n车站\n[sh_dddd]\n码头'
+  const shots = reviewMaterials(intent, [content, repeated, malformed].join('\n'), { chain: 'watch', observations: [] })
+  expect(shots.map(shot => shot.storyboard)).toEqual([second, '', ''])
+})
+
 it('单镜保留已观察的区间和未知项，排除其他镜号、缺画面标记和无效参考范围', () => {
   const observations = [
     { ...segment('推镜'), unknowns: ['声音'] }, segment('sh_bbbb 摇镜'), segment('NO_VIDEO_RECEIVED'),

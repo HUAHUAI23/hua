@@ -49,7 +49,12 @@ export const executeReviewChain: ChainExecutor = async (input, execution) => {
     const material = model.context(unit).review
     if (material?.shotId !== shotId) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
     const { subject } = material
-    const gaps = subject.chain === 'watch' ? subject.unknowns : []
+    const gaps = subject.chain === 'watch' ? [...subject.unknowns] : []
+    if (material.unverifiedContinuation) {
+      gaps.push(locale === 'zh-Hans'
+        ? '当前分镜片段无法核对本镜与前驱镜头的接续。'
+        : 'The available storyboard excerpt cannot verify continuity with the previous shot.')
+    }
     if (!reviewSources(material).length) {
       const reason = material.storyboard
         ? locale === 'zh-Hans' ? '没有可归属到本镜的计划或看片证据。' : 'No plan or observation can be attributed to this shot.'

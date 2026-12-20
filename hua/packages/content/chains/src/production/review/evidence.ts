@@ -11,6 +11,7 @@ type Subject = Extract<ChainCandidate, { chain: 'watch' | 'shots_compile' }>
 export interface ReviewMaterial {
   readonly shotId: ShotId
   readonly storyboard: string
+  readonly unverifiedContinuation?: boolean
   readonly referenceShots: readonly number[]
   readonly requirements?: string
   readonly subject:
@@ -69,6 +70,14 @@ function watchLines(observed: readonly WatchObservation[], shotId: ShotId, singl
 export function reviewMaterials(intent: ChainIntents['review'], content: string, subject: Subject): ReviewMaterial[] {
   const parsed = parseStoryboardDocument(content)
   const blocks = new Map(parsed.shots.map(shot => [shot.shotId, shot]))
+  // 解析器保留首个同号块，后续重复块的镜号只保留在错误中。
+  for (const error of parsed.errors) {
+    if (error.code === 'duplicate_shot_id') blocks.delete(error.shotId)
+  }
+  // 损坏的镜头头可能被读入前一镜正文，且错误未必带镜号。
+  const brokenHeader = (error: { code: string }) =>
+    error.code === 'invalid_shot_header' || error.code === 'unanchored_shot_header'
+  const checkHeaders = parsed.errors.some(brokenHeader)
   const plans = new Map<ShotId, PlanItem>()
   if (subject.chain === 'shots_compile') {
     for (const item of subject.graph.items) {
@@ -77,10 +86,12 @@ export function reviewMaterials(intent: ChainIntents['review'], content: string,
   }
   return intent.shotIds.map(shotId => {
     const shot = blocks.get(shotId)
-    const storyboard = parsed.ok && shot?.body.trim() ? shot.raw : ''
+    const ambiguous = checkHeaders && shot && parseStoryboardDocument(shot.raw).errors.some(brokenHeader)
+    const storyboard = !ambiguous && shot?.body.trim() ? shot.raw : ''
     const item = plans.get(shotId)
     return {
       shotId, storyboard, referenceShots: followedReferenceShots(storyboard),
+      ...(storyboard && shot?.unreadContinuation && { unverifiedContinuation: true }),
       ...(intent.requirements && { requirements: intent.requirements }),
       subject: subject.chain === 'watch'
         ? watchLines(subject.observations, shotId, intent.shotIds.length === 1)
