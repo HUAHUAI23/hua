@@ -52,7 +52,7 @@ async function setup(service?: Ffmpeg) {
       }
     },
   }
-  const run = vi.fn(ffmpeg.run)
+  const run = vi.fn<Ffmpeg['run']>((args, options) => ffmpeg.run(args, options))
   async function boot(dispatch = false) {
     await current?.fiber.dispose()
     const ctx = new Context()
@@ -98,11 +98,11 @@ it('排队重启在调度前恢复输入权限，成功后再次启动不重复�
   ctx.mediaStore.unref(video.id, { kind: 'compose_job', id: taskId, role: 'input' })
   expect(ctx.mediaStore.projectAccess(projectId, video.id)).toBe(false)
   const restarted = await boot(true)
-  await vi.waitFor(() => expect(settled).toEqual(['succeeded']))
+  await vi.waitFor(() => { expect(settled).toEqual(['succeeded']) })
   const result = restarted.compose.get(projectId, taskId)
   expect(result.outputMediaId).toBeDefined()
   expect(imports).toEqual([result.outputMediaId])
-  await vi.waitFor(async () => expect(await readdir(root)).toEqual([]))
+  await vi.waitFor(async () => { expect(await readdir(root)).toEqual([]) })
   const again = await boot()
   expect(await again.compose.create(projectId, edl, agent, key)).toEqual(result)
   expect(again.ctx.mediaStore.projectAccess(projectId, result.outputMediaId!)).toBe(true)
@@ -113,14 +113,16 @@ it('排队重启在调度前恢复输入权限，成功后再次启动不重复�
 })
 
 it('MED 导入后终态提交失败，重启两次只结算一次中断，保留未引用原件', async () => {
-  const { ctx, tasks, submit, projectId, refs, receipts, boot, settled, imports, root, run } = await setup()
+  const { ctx, tasks, submit, projectId, refs, receipts, boot, settled, imports, root, run, video } = await setup()
   const { taskId } = await submit()
-  ctx.huaDb.transaction(db => db.exec(`CREATE TRIGGER reject_success BEFORE UPDATE OF status ON local_tasks
-    WHEN NEW.status='succeeded' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`))
+  ctx.huaDb.transaction(db => {
+    db.exec(`CREATE TRIGGER reject_success BEFORE UPDATE OF status ON local_tasks
+      WHEN NEW.status='succeeded' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`)
+  })
   await expect(tasks.run(projectId, taskId)).rejects.toThrow()
   expect(imports).toHaveLength(1)
   expect(settled).toEqual([])
-  expect(refs()).toEqual([{ media_id: expect.any(String), role: 'input' }])
+  expect(refs()).toEqual([{ media_id: video.id, role: 'input' }])
   expect(receipts()).toEqual([])
   expect(existsSync(join(root, taskId, '1', 'output.mp4'))).toBe(true)
   run.mockClear()
@@ -234,7 +236,7 @@ it.skipIf(process.platform === 'win32')('恢复时终止本代次的常驻命令
     Config({ resourceRoot: directory }), stop.signal, process.execPath, ['-e', resident, part], {}))
     .catch((error: unknown) => error)
   try {
-    await vi.waitFor(() => expect(existsSync(part)).toBe(true), { timeout: 5000 })
+    await vi.waitFor(() => { expect(existsSync(part)).toBe(true) }, { timeout: 5000 })
     const child = spawn.mock.results[0]
     if (child?.type !== 'return') throw new Error('Expected a managed child process')
     expect(await child.value.waitForExit(AbortSignal.timeout(50))).toBe(false)
@@ -257,7 +259,7 @@ it.skipIf(process.platform === 'win32')('恢复时终止本代次的常驻命令
 })
 
 it.skipIf(process.platform === 'win32')('仅命令行匹配时不杀进程，不清理或结算未确认退出的任务', async () => {
-  const { ctx, tasks, submit, projectId, refs, receipts, settled, root } = await setup()
+  const { ctx, tasks, submit, projectId, refs, receipts, settled, root, video } = await setup()
   const { taskId } = await submit()
   tasks.claim(projectId, taskId)
   const directory = await createWorkspace(root, { taskId, generation: 1 })
@@ -267,14 +269,14 @@ it.skipIf(process.platform === 'win32')('仅命令行匹配时不杀进程，不
     stdio: { stdin: 'ignore', stdout: { maxBytes: 1024 }, stderr: { maxBytes: 1024 } },
   })
   try {
-    await vi.waitFor(() => expect(existsSync(part)).toBe(true), { timeout: 5000 })
+    await vi.waitFor(() => { expect(existsSync(part)).toBe(true) }, { timeout: 5000 })
     await expect(Compose.apply(ctx, { recoveryProbeTimeoutMs: 1000 })).rejects.toMatchObject({
       code: 'HUA_COMPOSE_PERSISTENCE_FAILED',
     })
     expect(await child.waitForExit(AbortSignal.timeout(50))).toBe(false)
     expect(existsSync(part)).toBe(true)
     expect(tasks.get(projectId, taskId)?.status).toBe('running')
-    expect(refs()).toEqual([{ media_id: expect.any(String), role: 'input' }])
+    expect(refs()).toEqual([{ media_id: video.id, role: 'input' }])
     expect(receipts()).toEqual([])
     expect(settled).toEqual([])
   } finally {

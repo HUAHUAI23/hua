@@ -86,7 +86,12 @@ export function createComposeExecutor(options: ComposeRenderOptions,
         const directory = await createWorkspace(workRoot, execution)
         let retained = false
         try {
-          return await runInWorkspace(directory, render)
+          const outcome = await runInWorkspace(directory, render)
+          if (outcome.status === 'succeeded' && options.retainUntilSettled) {
+            options.retainUntilSettled(execution)
+            retained = true
+          }
+          return outcome
         } finally {
           if (!retained) await removeWorkspace(workRoot, execution)
         }
@@ -141,10 +146,6 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           })
           if (outcome.status === 'succeeded') {
             execution.reportProgress({ stage, completed: 1, total: 1 })
-            if (options.retainUntilSettled) {
-              options.retainUntilSettled(execution)
-              retained = true
-            }
           }
           return outcome
         }

@@ -108,7 +108,7 @@ describe.skipIf(process.platform === 'win32')('managed media commands', { timeou
     const child = spawn.mock.results[0]
     if (child?.type !== 'return') throw new Error('Expected a managed child process')
     try {
-      await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 5000 })
+      await vi.waitFor(() => { expect(existsSync(ready)).toBe(true) }, { timeout: 5000 })
       if (loss === 'pipe') child.value.stdin!.end()
       else await rm(path)
       expect(await child.value.waitForExit(AbortSignal.timeout(5000))).toBe(true)

@@ -120,16 +120,16 @@ it('成功终态在同一事务记录结果 ID 并登记结果引用', async () 
   const task = await compose.create(projectId, edl, person, uuidv7())
   const local = tasks.get(projectId, task.taskId)
   const outputMediaId = newMediaObjectId()
-  database.transaction(db => db.writeSyncable('media_objects', {
-    id: outputMediaId, mime: 'video/mp4', sha256: 'f'.repeat(64), bytes: 1,
-    purpose: 'compose_output', source_kind: 'file', status: 'ready',
-  }))
-  const settle = createComposeResultSettlement({
-    ref: (id, owner, db) => ctx.mediaStore.ref(id, owner, db),
+  database.transaction(db => {
+    db.writeSyncable('media_objects', {
+      id: outputMediaId, mime: 'video/mp4', sha256: 'f'.repeat(64), bytes: 1,
+      purpose: 'compose_output', source_kind: 'file', status: 'ready',
+    })
   })
-  database.transaction(db => settle(db, {
-    ...local, status: 'succeeded', outputMediaId,
-  }))
+  const settle = createComposeResultSettlement(ctx.mediaStore)
+  database.transaction(db => {
+    settle(db, { ...local, status: 'succeeded', outputMediaId })
+  })
   expect(database.read(db => db.get('SELECT output_media_id FROM compose_jobs WHERE task_id=?', [task.taskId])))
     .toEqual({ output_media_id: outputMediaId })
   expect(database.read(db => db.all('SELECT media_id,owner_kind,owner_id,role FROM media_runtime_refs WHERE owner_id=?', [task.taskId])))

@@ -68,8 +68,9 @@ async function stopPrevious(ctx: Context, root: string, { taskId, generation }: 
       stdio: { stdin: 'ignore', stdout: { maxBytes: 1 }, stderr: { maxBytes: 1 } },
     })
     const { exitCode } = await probe.done
-    if (exitCode === 1 && !signal.aborted) return
-    if (exitCode !== 0 || signal.aborted) break
+    signal.throwIfAborted()
+    if (exitCode === 1) return
+    if (exitCode !== 0) break
     await delay(config.recoveryProbeIntervalMs, undefined, { signal })
   }
   throw new ComposeError('HUA_COMPOSE_PERSISTENCE_FAILED')
