@@ -10,13 +10,14 @@ import type {} from '../src/client/index.ts'
 import { CanvasHome, type CanvasPanelInjected } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
-it('retains the first draft on failure and releases the bound Session on return home', async () => {
+it.each(['hua-general', 'hua-director'])('retains the first draft on failure and restores the locked %s session', async preset => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('canvas-test')
   const send = vi.fn(async () => ({ ok: true, value: { accepted: true } } as const))
   send.mockRejectedValueOnce(new Error('Prompt refused'))
-  await runtime.sessions.add({ id: sessionId, session: { prompt: send } })
+  await runtime.sessions.add({ id: sessionId, summary: { projectionValues: { agentPreset: preset } }, session: { prompt: send } })
+  const selectPreset = vi.fn(async () => undefined as 'locked' | undefined).mockResolvedValueOnce('locked')
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
@@ -24,13 +25,14 @@ it('retains the first draft on failure and releases the bound Session on return 
   const id = newCanvasId()
   const ensure = vi.fn(async () => ({ sessionId })).mockRejectedValueOnce(new Error('Offline'))
   const saveView = vi.fn(async () => {})
-  const listCanvases = vi.fn(async () => ({ views: [], items: [{ id, title: 'Storyboard', createdAt: 0, updatedAt: 0 }] }))
+  const listCanvases = vi.fn<CanvasPanelInjected['listCanvases']>(async () => ({ views: [], items: [{ id, title: 'Storyboard', createdAt: 0, updatedAt: 0 }] }))
     .mockRejectedValueOnce(new Error('Offline'))
   let navigate: Parameters<CanvasPanelInjected['onNavigate']>[0]
   const releaseNavigation = vi.fn()
   const actions: CanvasPanelInjected = {
     onNavigate: listener => { navigate = listener; return vi.fn() },
     onReset: () => vi.fn(),
+    sessions: runtime.sessions.list, selectPreset,
     saveView,
     listCanvases,
     createCanvas: async () => ({ id }),
@@ -66,22 +68,40 @@ it('retains the first draft on failure and releases the bound Session on return 
   expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'collapsed', width: 300 })
   fireEvent.click(view.getByRole('button', { name: /Show conversation|展开对话/ }))
   expect(ensure).not.toHaveBeenCalled()
+  const picker = view.getByRole('combobox')
+  expect(picker).toHaveProperty('value', 'hua-general')
+  if (preset === 'hua-director') fireEvent.change(picker, { target: { value: preset } })
   const input = view.getByRole('textbox')
   fireEvent.change(input, { target: { value: 'Draw a cat' } })
   fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
   await view.findByRole('alert')
   expect(view.getByDisplayValue('Draw a cat')).toBe(input)
-  fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
+  if (preset === 'hua-director') {
+    fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
+    await view.findByText(/Start a new session|首轮已开始/)
+    expect(send).not.toHaveBeenCalled()
+    expect(view.getByDisplayValue('Draw a cat')).toBe(input)
+    fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
+  } else {
+    fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
+  }
   await view.findByRole('alert')
   expect(view.getByDisplayValue('Draw a cat')).toBe(input)
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
   fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   await view.findByText(sessionId)
   expect(send).toHaveBeenCalledWith([{ type: 'text', text: 'Draw a cat' }], 'queue')
+  listCanvases.mockResolvedValue({ views: [], items: [{ id, title: 'Storyboard', createdAt: 0, updatedAt: 0, sessionId }] })
   expect(releaseNavigation).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole('button', { name: /Your canvases|你的画布/ }))
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
   expect(releaseNavigation).toHaveBeenCalledTimes(1)
+  if (preset === 'hua-general') expect(selectPreset).not.toHaveBeenCalled()
+  else expect(selectPreset).toHaveBeenCalledWith(sessionId, preset)
+  fireEvent.click(await view.findByText('Storyboard'))
+  await view.findByText(sessionId)
+  expect(view.getByRole('combobox')).toMatchObject({ disabled: true, value: preset })
+  expect(send).toHaveBeenCalledTimes(2)
 })
 
 it('expands conversation, pages older history to locate agent calls, and reports missing plan or failed session', async () => {

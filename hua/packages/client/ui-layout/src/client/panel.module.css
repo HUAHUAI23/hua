@@ -46,3 +46,8 @@
 .workspace[data-mode=conversation] .conversation { position: absolute; z-index: 2; inset: 0; width: auto; }
 .conversation .draft { flex: none; width: auto; margin: 0; padding: 12px; border-top: 1px solid var(--dsw-alias-border-l3); }
 .conversation .draft textarea { min-height: 88px; }
+.draft { flex-wrap: wrap; }
+.preset { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 12px; }
+.draft .preset { flex-basis: 100%; padding: 0; }
+.preset select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: inherit; }
+.preset small { color: var(--dsw-alias-label-secondary); }
