@@ -62,6 +62,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     'hua/chain-request': true
   }
   interface SessionEventMap {
+    /** 记录一次链调用派发前冻结的提示词、上下文、模型路由和完整请求，供会话回放。 */
     'hua/chain-request': ChainInputSnapshot
   }
 }

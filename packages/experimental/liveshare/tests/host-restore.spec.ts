@@ -295,8 +295,7 @@ describe('liveshare owner host', () => {
 
   it('stops the running turn when the Relay stops admitting a viewer', async () => {
     const cancel = vi.fn()
-    // A Relay whose committed snapshot the owner host re-reads through the management route. The first
-    // answer admits the viewer; the second narrows the share so that viewer is no longer admitted.
+    // The gateway must stay connected. A failed upgrade independently cancels the running turn.
     let authority: Record<string, unknown> = {
       version: 1, accessMode: 'open', allowedSubjectIds: [], sessionMode: 'write',
     }
@@ -308,6 +307,8 @@ describe('liveshare owner host', () => {
     })
     await new Promise<void>((resolve) => { relay.listen(0, '127.0.0.1', resolve) })
     closers.push(async () => { await new Promise<void>((resolve) => { relay.close(() => { resolve() }) }) })
+    const gateway = new WebSocketServer({ server: relay })
+    closers.push(async () => { await new Promise<void>((resolve) => { gateway.close(() => { resolve() }) }) })
     const port = (relay.address() as AddressInfo).port
     const { host } = ownerRoutes({
       agents: { get: () => liveAgent('session-1', cancel) },
@@ -319,17 +320,18 @@ describe('liveshare owner host', () => {
     } satisfies Config)
     closers.push(dispose)
 
+    // Registration clears cached access. Read v1 after the host has processed the connection.
+    await expect.poll(async () => (await host.liveshareShares.list()).shares[0]?.online, { timeout: 15_000 }).toBe(true)
     await expect(host.liveshareShares.list()).resolves.toMatchObject({
-      shares: [expect.objectContaining({ shareId: 'share-1' })],
+      shares: [expect.objectContaining({ shareId: 'share-1', online: true })],
     })
-    // The first snapshot states access this host already held, so nothing is cancelled.
     expect(cancel).not.toHaveBeenCalled()
 
     // The Relay narrows the share to a stored allowlist that does not name this viewer, and this turn has
     // no origin record, so the host cannot place it: it stops the turn the Session is running now.
     authority = { version: 2, accessMode: 'selected', allowedSubjectIds: [], sessionMode: 'write' }
     await host.liveshareShares.list()
-    await expect.poll(() => cancel.mock.calls.length, { timeout: 5_000 }).toBe(1)
+    expect(cancel).toHaveBeenCalledTimes(1)
     expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
   }, 20_000)
 

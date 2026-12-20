@@ -785,20 +785,6 @@ export class CanvasImages extends TypertRemoteService {
     }
   }
 
-  private rehydrateDownloadRecoveries(canvasId: CanvasId): void {
-    const flows = this.ctx.get('flows')
-    if (!flows || typeof this.ctx.canvas.read !== 'function') return
-    for (const node of this.ctx.canvas.read(canvasId).nodes) {
-      const state = flows.nodeState(canvasId, node.id)
-      if (!state) continue
-      const task = this.readTask(state)
-      if (!task || !isRecoverableFlowTaskFailure(state, task)) continue
-      if (task.status === 'downloading') {
-        this.downloadRecoveries.set(task.id, { canvasId, nodeId: node.id, runId: state.runId })
-      }
-    }
-  }
-
   private emitRecoveryUpdate(canvasId: CanvasId, update: CanvasNodeRunStateUpdate): void {
     const listeners = this.recoverySubscribers.get(canvasId)
     if (!listeners) return
@@ -840,7 +826,10 @@ export class CanvasImages extends TypertRemoteService {
   /** Return the latest flow run state for each node and flow_group currently in the canvas. */
   @Remote('nodeRunStates')
   nodeRunStates(target: CanvasRunTarget): CanvasNodeRunStateUpdate[] {
-    const canvasId = CanvasIdSchema.parse(target.canvasId)
+    return this.currentRunStates(CanvasIdSchema.parse(target.canvasId), 'snapshot')
+  }
+
+  private currentRunStates(canvasId: CanvasId, source: 'snapshot' | 'subscription'): CanvasNodeRunStateUpdate[] {
     const flows = this.ctx.get('flows')
     if (!flows) return []
     const updates: CanvasNodeRunStateUpdate[] = []
@@ -853,10 +842,12 @@ export class CanvasImages extends TypertRemoteService {
       const task = this.readTask(state)
       let recoveryError = task ? this.recoveryErrors.get(task.id) : undefined
       let recoveredOutputPersisted = false
+      // Opening the stream must not repeat a failed save from the snapshot request.
+      const canRetrySave = source === 'snapshot' || !recoveryError
       if (task && isRecoverableFlowTaskFailure(state, task)) {
         if (task.status === 'downloading') {
           this.downloadRecoveries.set(task.id, { canvasId, nodeId: node.id, runId: state.runId })
-        } else if (task.status === 'succeeded') {
+        } else if (task.status === 'succeeded' && canRetrySave) {
           recoveryError = this.reconcileRecoveredTaskOutput(canvasId, node.id, state.runId, task)
           recoveredOutputPersisted = recoveryError === undefined
         }
@@ -865,7 +856,7 @@ export class CanvasImages extends TypertRemoteService {
           this.recoveryErrors.delete(task.id)
           recoveryError = undefined
           recoveredOutputPersisted = true
-        } else if (this.canBackfillTaskOutput(node, task)) {
+        } else if (canRetrySave && this.canBackfillTaskOutput(node, task)) {
           recoveryError = this.reconcileRecoveredTaskOutput(canvasId, node.id, state.runId, task)
           recoveredOutputPersisted = recoveryError === undefined
         }
@@ -898,13 +889,12 @@ export class CanvasImages extends TypertRemoteService {
     return updates
   }
 
-  /** Stream committed per-node and flow_group run-state updates for one canvas until aborted. */
+  /** Emit current node and group states, then committed updates until aborted. */
   @Remote({ mode: 'stream' })
   async *followRuns(target: CanvasRunTarget, signal: AbortSignal): RemoteStream<CanvasNodeRunStateUpdate> {
     const canvasId = CanvasIdSchema.parse(target.canvasId)
     const flows = this.ctx.get('flows')
     if (typeof flows?.observe === 'function') flows.observe(canvasId)
-    this.rehydrateDownloadRecoveries(canvasId)
     const queue: CanvasNodeRunStateUpdate[] = []
     let wake: (() => void) | undefined
     const notify = (): void => {
@@ -974,6 +964,13 @@ export class CanvasImages extends TypertRemoteService {
     const onAbort = (): void => { notify() }
     signal.addEventListener('abort', onAbort, { once: true })
     try {
+      // A recovered run can settle after nodeRunStates but before this subscription.
+      // Register first so commits during delivery of the initial states stay queued.
+      const initial = signal.aborted ? [] : this.currentRunStates(canvasId, 'subscription')
+      for (const state of initial) {
+        if (signal.aborted) return
+        yield state
+      }
       while (!signal.aborted) {
         const item = queue.shift()
         if (item) {
