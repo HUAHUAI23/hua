@@ -271,7 +271,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     for (const position of [first, second]) {
       const step = { ...position, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
       const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
-      await vi.waitFor(() => expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint'))
+      await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
       playbooks.decide(step, run.id, 'adopt')
     }
     const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
@@ -282,7 +282,11 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.change(await screen.findByLabelText('Episode'), { target: { value: '2' } })
     expect(await screen.findByText('Second edit')).toBeTruthy()
     const steps = screen.getByRole('button', { name: 'Stages & steps' })
+    const currentStep = screen.getByRole('button', { current: 'step' })
+    const scrollIntoView = vi.fn()
+    currentStep.scrollIntoView = scrollIntoView
     fireEvent.click(steps)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' })
     expect(document.activeElement?.getAttribute('aria-current')).toBe('step')
     const basis = screen.getByRole('button', { name: /Basis & review/ })
     fireEvent.click(basis)
@@ -293,12 +297,12 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(await screen.findByText('draft')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Edit in Documents' }))
     expect(bench.openDocuments).toHaveBeenCalledWith(scope, id)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Restore v1 as a new draft' }).hasAttribute('disabled')).toBe(false))
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Restore v1 as a new draft' }).hasAttribute('disabled')).toBe(false) })
     fireEvent.click(screen.getByRole('button', { name: 'Restore v1 as a new draft' }))
     expect(await screen.findByText(/Current v3 · unconfirmed/)).toBeTruthy()
     expect(documents.read(id).content).toBe('draft')
     expect(playbooks.read(work.id, first).checkpoints).toHaveLength(1)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm v3' }).hasAttribute('disabled')).toBe(false))
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Confirm v3' }).hasAttribute('disabled')).toBe(false) })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm v3' }))
     expect(await screen.findByText('Adopted v3')).toBeTruthy()
     expect(playbooks.read(work.id, first).checkpoints.map(cp => cp.version)).toEqual([1, 3])
@@ -319,14 +323,14 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       if (version === 2) documents.save(source.id, 'Updated', { expectedVersion: 1, author: 'person' })
       const step = { ...first, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
       const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
-      await vi.waitFor(() => expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint'))
+      await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
       playbooks.decide(step, run.id, 'adopt')
     }
     const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
     const restore = await screen.findByRole('button', { name: 'Restore v1 as a new draft' })
-    await waitFor(() => expect(restore.hasAttribute('disabled')).toBe(false))
+    await waitFor(() => { expect(restore.hasAttribute('disabled')).toBe(false) })
     fireEvent.click(restore)
     expect(await screen.findByRole('button', { name: /First change.*Source.*v1 → v2/ })).toBeTruthy()
     expect(screen.getByText('Inputs for adopted v2')).toBeTruthy()

@@ -326,7 +326,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     const layout = new LayoutController({
       selectPanel(id) {
         selectedPanel = id
-        listeners.forEach(listener => listener())
+        listeners.forEach(listener => { listener() })
       },
       retainMainPanels: vi.fn(), setSidebar: vi.fn(), toggleSidebar: vi.fn(), collapseSidebar: vi.fn(),
       restoreSidebar: vi.fn(), setViewportWidth: vi.fn(), setRightbar: vi.fn(), openRightbar: vi.fn(), closeRightbar: vi.fn(),
@@ -364,7 +364,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
 
     function MainHost({ renderSlot }: PropsRenderSlots<'main'>) {
       const active = useSyncExternalStore(subscribe, () => selectedPanel)
-      if (active === playbooks) return <button onClick={() => ctx.emit('hua/documents/navigate', { scope, documentId: doc.id })}>Edit in Documents</button>
+      if (active === playbooks) return <button onClick={() => { ctx.emit('hua/documents/navigate', { scope, documentId: doc.id }) }}>Edit in Documents</button>
       return <div data-testid="main-host">{renderSlot('main', {}, { entryKey: DOCUMENTS_PANEL_ID })}</div>
     }
 
@@ -389,15 +389,15 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     fireEvent.click(view.getByText('Edit in Documents'))
     expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
     fireEvent.change(await view.findByDisplayValue('Hello Plate'), { target: { value: 'Keep this' } })
-    act(() => ctx.layout.selectPanel(playbooks))
+    act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.cancel))
     expect(view.getByDisplayValue('Keep this')).toBeTruthy()
-    act(() => ctx.layout.selectPanel(playbooks))
+    act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.saveLeave))
     fireEvent.click(await view.findByText('Edit in Documents'))
     expect(store.read(doc.id).content).toBe('Keep this')
     fireEvent.change(await view.findByDisplayValue('Keep this'), { target: { value: 'Discard this' } })
-    act(() => ctx.layout.selectPanel(playbooks))
+    act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.discardLeave))
     expect(view.getByText('Edit in Documents')).toBeTruthy()
     expect(store.read(doc.id).version).toBe(2)

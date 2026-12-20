@@ -100,7 +100,7 @@ export function Manuscript({ actions, view, scope, saved, draft, reload, disable
       </div>}
       {base !== undefined && <div className={styles.detailHeaderControls}>
         <label>{t('compareDraft')} <select className={styles.scopeSelect} value={base} disabled={busy}
-          onChange={event => select(Number(event.target.value))}>
+          onChange={event => { select(Number(event.target.value)) }}>
           {older?.map(item => <option key={item.version} value={item.version}>v{item.version}</option>)}
         </select></label>
         <button type="button" className={styles.secondaryButton} disabled={locked || !comparison.data}

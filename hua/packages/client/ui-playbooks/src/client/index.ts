@@ -227,7 +227,7 @@ function registerPlaybooks(ctx: Context): void {
       ctx.emit('hua/documents/client-updated', { documentId: id, version: restored.version })
     },
     amend: (step, draft) => ctx.remote.playbooks.amend(step, draft).then(unwrap),
-    onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => listener(event.documentId)),
+    onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => { listener(event.documentId) }),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
     ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
     retainSession: (sessionId: SessionId) => {

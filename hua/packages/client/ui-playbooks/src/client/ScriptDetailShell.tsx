@@ -124,7 +124,7 @@ export function ScriptDetailShell({
   useEffect(() => {
     if (drawer === 'steps') {
       current.current?.focus({ preventScroll: true })
-      current.current?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
+      current.current?.scrollIntoView({ block: 'nearest', inline: 'center' })
     }
   }, [drawer])
 
@@ -249,7 +249,7 @@ export function ScriptDetailShell({
           <div className={styles.drawerControls}>
             {(['steps', 'basis'] as const).map(side => (
               <button key={side} className={styles.secondaryButton} type="button" aria-expanded={drawer === side}
-                onClick={() => setDrawer(drawer === side ? null : side)}>
+                onClick={() => { setDrawer(drawer === side ? null : side) }}>
                 {t(side === 'steps' ? 'detailStagesHeading' : 'detailBasisHeading')}
                 {side === 'basis' && view.changes.length > 0 ? ` · ${view.changes.length}` : ''}
               </button>

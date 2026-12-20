@@ -174,7 +174,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const [leave, setLeave] = useState<() => void>()
   useLayoutEffect(() => {
     if (!isDirty) return
-    return actions.deferLeave?.(resume => setLeave(() => resume))
+    return actions.deferLeave?.(resume => { setLeave(() => resume) })
   }, [actions, isDirty])
 
   const editorLabels = useMemo<DocumentEditorLabels>(() => ({
@@ -756,7 +756,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
           <h3 id="document-leave-title" className={styles.modalTitle}>{t('unsavedChanges')}</h3>
           <div className={styles.modalFooter}>
             <button type="button" className={styles.secondaryButton} disabled={saveMutation.isPending}
-              onClick={() => setLeave(undefined)}>{t('cancel')}</button>
+              onClick={() => { setLeave(undefined) }}>{t('cancel')}</button>
             <button type="button" className={styles.secondaryButton} disabled={saveMutation.isPending}
               onClick={() => { setLeave(undefined); leave() }}>{t('discardLeave')}</button>
             <button type="button" className={styles.primaryButton} disabled={saveMutation.isPending}

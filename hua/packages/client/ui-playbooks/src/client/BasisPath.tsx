@@ -49,7 +49,7 @@ export function BasisPath({ view, pending, navigate, t }: {
       </p>
       {changes.map((change, index) => (
         <button type="button" key={JSON.stringify([change.documentId, change.version, change.position])}
-          className={styles.detailStepButton} onClick={() => navigate(change.position)}>
+          className={styles.detailStepButton} onClick={() => { navigate(change.position) }}>
           {index === 0 && <strong>{t('firstChanged')} · </strong>}
           {locationLabel(view, change.position, t)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
         </button>
@@ -58,18 +58,18 @@ export function BasisPath({ view, pending, navigate, t }: {
     {view.waiting.length > 0 && <>
       <p className={styles.detailBasisItem}>{formatMessage(t('detailWaitingWarning'), { count: view.waiting.length })}</p>
       {view.waiting.map(position => (
-        <button type="button" key={JSON.stringify(position)} className={styles.detailStepButton} onClick={() => navigate(position)}>
+        <button type="button" key={JSON.stringify(position)} className={styles.detailStepButton} onClick={() => { navigate(position) }}>
           {locationLabel(view, position, t)}
         </button>
       ))}
     </>}
-    <button type="button" className={styles.detailStepButton} onClick={() => navigate(null)}>
+    <button type="button" className={styles.detailStepButton} onClick={() => { navigate(null) }}>
       {formatMessage(t('detailSourceRef'), { version: view.source.version })}
     </button>
     {pending?.basis && <>
       <strong>{formatMessage(t('pendingBasis'), { version: pending.current.version })}</strong>
       {pending.current.basisRefs.map(input => (
-        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => navigate(positionOf(input.documentId))}>
+        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => { navigate(positionOf(input.documentId)) }}>
           {locationLabel(view, positionOf(input.documentId), t)} · v{input.version}
         </button>
       ))}
@@ -77,7 +77,7 @@ export function BasisPath({ view, pending, navigate, t }: {
     {saved && saved.inputs.length > 0 && <>
       <strong>{formatMessage(t('savedBasis'), { version: saved.version })}</strong>
       {saved.inputs.map(input => (
-        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => navigate(input.position)}>
+        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => { navigate(input.position) }}>
           {locationLabel(view, input.position, t)} · v{input.version}
         </button>
       ))}
