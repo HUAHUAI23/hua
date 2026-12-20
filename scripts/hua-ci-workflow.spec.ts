@@ -130,6 +130,10 @@ describe('Hua CI workflows', () => {
     expect(job(full, 'full-checks')['runs-on']).toBe('ubuntu-24.04')
     const commands = steps(full, 'full-checks').map(step => step.run).filter((run): run is string => typeof run === 'string')
     const commandText = commands.join(' ')
+    // Process-sandbox tests refuse to run unconfined; the 24.04 image ships no bwrap.
+    const sandboxPrep = commands.findIndex(run => run.includes('bash scripts/prepare-ci-bubblewrap.sh'))
+    expect(sandboxPrep).toBeGreaterThanOrEqual(0)
+    expect(sandboxPrep).toBeLessThan(commands.findIndex(run => run.includes('pnpm run test --maxWorkers')))
     expect(commandText).toContain('pnpm run test --maxWorkers')
     expect(commandText).toContain('test:snapshot')
     expect(commandText).toContain('xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh')

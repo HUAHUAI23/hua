@@ -26,6 +26,13 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
+      - name: Prepare bubblewrap sandbox
+        # ubuntu-24.04 镜像不带 bwrap，进程沙箱测试会因无可用后端而拒绝执行（sandbox-unavailable）。
+        # 脚本解压固定版本并校验 sha256；解压出的 bwrap 没有 AppArmor 配置，需关闭非特权 user namespace 限制，最后做功能探测。
+        run: |
+          command -v bwrap || echo 'runner image has no bwrap on PATH'
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          bash scripts/prepare-ci-bubblewrap.sh
       - name: Build and check TypeScript
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
