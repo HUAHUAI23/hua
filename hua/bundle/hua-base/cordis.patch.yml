@@ -136,6 +136,9 @@
     - id: hua-ui-media
       name: '@hua/ui-media'
 
+    - id: hua-ui-reference
+      name: '@hua/ui-reference'
+
     - id: hua-ui-assets
       name: '@hua/ui-assets'
 
@@ -210,6 +213,11 @@
     - id: hua-compose-planner
       name: '@hua/compose-planner'
 
+    - id: hua-reference-host
+      name: '@hua/tool-reference/host'
+      config:
+        routes: []
+
     - id: hua-preset-general
       name: '@hua/preset-general'
       config:
@@ -244,6 +252,8 @@
             name: '@hua/tool-assets'
           - id: hua-tool-chains
             name: '@hua/tool-chains'
+          - id: hua-tool-reference
+            name: '@hua/tool-reference'
           - id: hua-tool-documents
             name: '@hua/tool-documents'
 

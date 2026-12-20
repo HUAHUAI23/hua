@@ -39,6 +39,8 @@ import * as toolCompose from '@hua/tool-compose'
 import * as toolDocuments from '@hua/tool-documents'
 import * as toolFlows from '@hua/tool-flows'
 import * as toolGenerate from '@hua/tool-generate'
+import * as referenceHost from '@hua/tool-reference/host'
+import * as toolReference from '@hua/tool-reference'
 import * as toolMedia from '@hua/tool-media'
 import * as usage from '@hua/usage'
 import * as policy from '../../policy/src/index.ts'
@@ -53,6 +55,7 @@ const modules = new Map<string, unknown>([
   ['@hua/agent-kit', kit], ['@hua/facts', facts],
   ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
   ['@hua/tool-compose', toolCompose],
+  ['@hua/tool-reference', toolReference],
   ['@hua/tool-chains', toolChains], ['@hua/tool-documents', toolDocuments], ['@hua/tool-flows', toolFlows], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
 ])
 
@@ -149,6 +152,14 @@ export async function host({ missing, sessionBudget }: {
   ctx.provide('jobs', { start, events: { subscribe: vi.fn() } })
   ctx.provide('localTasks', createFakeLocalTasks({ database: ctx.huaDb, events: ctx, startJob: start }))
   await mountAgentLoopTestHarness(ctx)
+  if (missing) {
+    // 这些场景只检查其他依赖缺失时的 preset 绑定和花费门控。
+    ctx.provide('referenceTools', { invoke: vi.fn() })
+    ctx.provide('referenceVideo', { list: vi.fn() })
+  } else {
+    ctx.provide('ffmpeg', { resolve: vi.fn(), run: vi.fn(), probe: vi.fn() })
+    await ctx.plugin(referenceHost)
+  }
   await ctx.plugin(Registry, registryConfig)
   // Use one real general tool without pulling in shell, networking or the Web UI.
   const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'tool-skill' || row.id === 'persona')

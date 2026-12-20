@@ -1549,6 +1549,9 @@ importers:
       '@hua/tool-media':
         specifier: workspace:~
         version: link:../../packages/agent/tool-media
+      '@hua/tool-reference':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-reference
       '@hua/ui-account':
         specifier: workspace:^
         version: link:../../packages/client/ui-account
@@ -1585,6 +1588,9 @@ importers:
       '@hua/ui-playbooks':
         specifier: workspace:~
         version: link:../../packages/client/ui-playbooks
+      '@hua/ui-reference':
+        specifier: workspace:~
+        version: link:../../packages/client/ui-reference
       '@hua/ui-settings-models':
         specifier: workspace:~
         version: link:../../packages/client/ui-settings-models
@@ -2018,6 +2024,9 @@ importers:
       '@hua/tool-media':
         specifier: workspace:~
         version: link:../tool-media
+      '@hua/tool-reference':
+        specifier: workspace:~
+        version: link:../tool-reference
 
   hua/packages/agent/prompt-presets:
     dependencies:

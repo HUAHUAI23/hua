@@ -57,6 +57,7 @@
     "@hua/tool-documents": "workspace:~",
     "@hua/tool-flows": "workspace:~",
     "@hua/tool-generate": "workspace:~",
+    "@hua/tool-reference": "workspace:~",
     "@hua/tool-media": "workspace:~"
   },
   "dependencies": {
