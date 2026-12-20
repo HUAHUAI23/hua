@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-brand": "workspace:~",
+    "@hua/chains": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/ui-media": "workspace:~",

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ChainRunId } from '@hua/chains/types'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { DocumentIdSchema, ShotIdSchema } from '@hua/contracts'
@@ -26,6 +28,7 @@ function fixture(models: string[] = []) {
       yield 'catalog' as const
       if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
+    canvasId: id, quoteCompile: vi.fn<Connection['quoteCompile']>(), compile: vi.fn<Connection['compile']>(),
     release: vi.fn(), upload: async () => mediaId, attach: async () => 'ref',
     list: async () => ({ videos: [{ id: mediaId, title: '视频' }], documents: [{ id: 'd', title: '分镜' }], bindings: [binding], models }),
     read: vi.fn<Connection['read']>().mockResolvedValue({
@@ -169,4 +172,39 @@ it('引用修改与拆合按顺序预览，确认时提交 Host 分配的镜号'
     { kind: 'split', shotId: 'R2', atMs: 4700 },
     { kind: 'merge', left: 'R2', right: 'sh_new' },
   ])
+})
+
+it('只编译选中的已存手改，另行授权，报价与运行均不携带原片或抽帧', async () => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  const shot = { ...base.shots[0]!, imagePrompt: '晨光', frameMs: [4400] }
+  api.readEditor.mockResolvedValue({ ...base, shots: [shot, { ...shot, shotId: ShotIdSchema.parse('R3') }] })
+  const usage = { amount: 2, currency: 'CNY', metrics: {} }
+  api.quoteCompile.mockResolvedValue(usage)
+  api.compile.mockResolvedValue({
+    status: 'succeeded', runId: brandString<ChainRunId>('run'), receipts: [], diagnostics: [], usage,
+    candidate: { chain: 'shots_compile', graph: { items: [{
+      identity: { kind: 'shot', documentId: base.documentId, shotId: shot.shotId }, inputFingerprint: 'a'.repeat(64), nodes: [], edges: [],
+      report: { adjustments: [], blockedRefs: [], issues: [{ severity: 'error', code: 'MODEL_LIMIT', message: '需调整时长' }] },
+    }] } },
+  })
+  const view = render(panel)
+  fireEvent.click(await view.findByText('R2'))
+  fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
+  fireEvent.change(view.getByLabelText(zh.imageModel), { target: { value: 'image' } })
+  fireEvent.click(view.getByText(zh.quoteCompile))
+  await view.findByText(zh.authorize)
+  expect(api.compile).not.toHaveBeenCalled()
+  fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video2' } })
+  expect(view.queryByText(zh.authorize)).toBeNull()
+  fireEvent.click(view.getByText(zh.quoteCompile))
+  fireEvent.click(await view.findByText(zh.authorize))
+  await view.findByText(/需调整时长/)
+  const request = api.quoteCompile.mock.calls[1]![0]
+  expect(request.intent).toEqual({
+    canvasId: api.canvasId, storyboard: { documentId: base.documentId, version: 3 }, shotIds: ['R2'],
+    video: { model: 'video2', params: {} }, firstFrame: { model: 'image', params: {} }, assets: { includeImages: true },
+    edits: [{ shotId: 'R2', body: '手动改稿', firstFrame: '晨光' }],
+  })
+  expect(api.compile).toHaveBeenCalledWith(request, expect.any(AbortSignal))
 })

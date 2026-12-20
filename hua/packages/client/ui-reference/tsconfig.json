@@ -11,6 +11,7 @@
     { "path": "../../../../packages/client/ui-layout" },
     { "path": "../../../../packages/client/ui-sidebar" },
     { "path": "../../../../packages/client/ui-primitives" },
+    { "path": "../../content/chains" },
     { "path": "../../content/reference-video-local" },
     { "path": "../../canvas/canvas-yjs" },
     { "path": "../ui-layout-host" },

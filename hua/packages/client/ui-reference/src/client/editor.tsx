@@ -3,6 +3,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { Comparison, EditorDraft, PanelEdit } from '@hua/reference-video-local/types'
 import { useEffect, useState } from 'react'
 import type { Connection } from './actions.ts'
+import { Compile } from './compile.tsx'
 import css from './card.module.css'
 
 type Shot = EditorDraft['shots'][number]
@@ -149,5 +150,7 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
         </>}
       </>}
     </fieldset>
+    {!edits.length && base.source === 'document' &&
+      <Compile key={base.version} api={api} base={base} t={t} disabled={disabled} />}
   </>
 }

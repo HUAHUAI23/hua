@@ -3470,6 +3470,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../../content/chains
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
