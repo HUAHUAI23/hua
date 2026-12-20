@@ -387,6 +387,7 @@ def cycle(only=None):
 
     def choose(preference, review=False, exclude=None):
         order = ("agy", "codex", "aiproxy") if review else POOLS
+        probe = None
         for pool in order:
             h = health[pool]
             if (pool == exclude or preference not in (pool, "any", None) or config[pool] <= 0
@@ -403,11 +404,11 @@ def cycle(only=None):
                     save(HEALTH, health)
                     continue
                 h.pop("probe", None)
-            if free and h.get("probe"):
-                # 恢复期仅放行一个探测任务。
-                h.update(until=now + 1800)
-                save(HEALTH, health)
+            if exclude and h.get("probe"):
+                probe = probe or pool
+                continue
             return pool
+        return probe
 
     def launch(job, pool, slot):
         free.remove(slot)
@@ -432,6 +433,10 @@ def cycle(only=None):
             _, comment = latest_review(pull(job), reviewer)
             if comment:
                 job["review_note"] = comment["body"]
+        if health[pool].get("probe"):
+            # 仅实际派出的探测任务占用冷却期。
+            health[pool].update(until=now + 1800)
+            save(HEALTH, health)
         config[pool] -= 1
         set_label(issues[job["number"]], "in-review" if review else "in-progress")
         start(job, job["reviewer"] if review else roster[slot])
@@ -443,23 +448,26 @@ def cycle(only=None):
         slot = job["slot"]
         if review:
             pool = choose(None, True, job["original"])
-            if pool:
+            candidates = free
+            if pool and not health[pool].get("probe"):
                 if job.pop("cross_unavailable", None) is not None:
                     store(job)
-                candidates = free
             else:
+                # 冷却到期只允许探测，尚未确认额度恢复。
                 if "cross_unavailable" not in job:
                     job["cross_unavailable"] = now
                     store(job)
-                if now - job["cross_unavailable"] <= 1800 or job["reviewer"].startswith(job["author"] + "-"):
+                if now - job["cross_unavailable"] > 1800 and not job["reviewer"].startswith(job["author"] + "-"):
+                    others = [s for s in free if s != job["author"]]
+                    fallback = choose(job["original"], True) if others else None
+                    if fallback:
+                        pool, candidates = fallback, others
+                if not pool:
                     continue
-                candidates = [s for s in free if s != job["author"]]
             if not candidates:
                 continue
             if not job.get("sid") or slot not in candidates:
                 slot = next((s for s in candidates if s != job["author"]), candidates[0])
-            if not pool:
-                pool = choose(job["original"], True)
         else:
             if slot not in free:
                 continue

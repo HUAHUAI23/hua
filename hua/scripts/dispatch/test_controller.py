@@ -96,6 +96,32 @@ class Dispatch(unittest.TestCase):
         self.assertNotIn("cross_unavailable", job)
 
     @patch("controller.time.time")
+    def test_repeated_quota_probes_preserve_review_wait(self, clock):
+        self.queue_reviews(1)
+        job = self.jobs.return_value[0]
+        path = self.root / "health.json"
+        save(path, dict(codex={}, agy={}, aiproxy=dict(probe=True, until=110)))
+        clock.return_value = 100
+        cycle()
+        pause = self.root / "pause-codex"
+        pause.touch()
+        for now in (110, 1911):
+            clock.return_value = now
+            cycle()
+            self.start.assert_called_once()
+            self.start.reset_mock()
+            self.assertEqual(job["pool"], "aiproxy")
+            health = read(path)
+            retry(job, health["aiproxy"], "quota", now + 1, "额度耗尽")
+            save(path, health)
+        pause.unlink()
+        clock.return_value = 3712
+        cycle()
+        self.start.assert_called_once()
+        self.assertEqual((job["pool"], job["slot"]), ("codex", "E1"))
+        self.assertEqual(read(path)["aiproxy"]["until"], 3712)
+
+    @patch("controller.time.time")
     def test_recovery_while_slots_busy_restarts_wait(self, clock):
         self.queue_reviews(1)
         clock.side_effect = [100, 1500, 2001]
