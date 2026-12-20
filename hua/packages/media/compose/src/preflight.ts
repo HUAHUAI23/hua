@@ -8,6 +8,8 @@ import type { MediaObjectId, ProjectId } from '@hua/ids'
 
 /** Host 可调的合成预检限额与配方码率。 */
 export const ComposeConfigSchema = z.strictObject({
+  recoveryProbeTimeoutMs: z.int().positive().max(2147483647).default(5000),
+  recoveryProbeGraceMs: z.int().positive().max(2147483647).default(1000),
   maxDurationMs: z.int().positive().default(2 * 60 * 60 * 1000),
   maxTracks: z.int().nonnegative().max(1024).default(32),
   maxCaptionBytes: z.int().nonnegative().default(256 * 1024),

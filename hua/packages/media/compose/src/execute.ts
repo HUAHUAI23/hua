@@ -1,6 +1,5 @@
 /** CMP 的本地任务执行器。MED 规范化文件与拼接画面仅在本次执行期间有效。 */
-import { mkdtemp, rm } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute } from 'node:path'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { LocalTaskError, type LocalTask, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
 import type { SqliteSession } from '@hua/db'
@@ -13,6 +12,7 @@ import { mixAudio } from './mix.ts'
 import { muxOutput, type ComposeOutputProbe } from './mux.ts'
 import type { ComposeExecutor } from './persistent.ts'
 import { preflightCompose, resolveComposeConfig, type ComposePreflightOptions } from './preflight.ts'
+import { createWorkspace, removeWorkspace } from './workspace.ts'
 import { burnSubtitles } from './subtitle.ts'
 
 /** Host 为执行器提供项目预检、原件定位和私有临时目录所在卷的实时空间。 */
@@ -20,6 +20,8 @@ export interface ComposeRenderOptions extends Omit<ComposePreflightOptions, 'sig
   readonly ffmpeg: Ffmpeg
   readonly mediaStore: Pick<MediaStoreHost, 'get' | 'pathFor'>
   readonly workRoot: string
+  /** Host 监听 TSK 提交事件时，成功导入的文件由该监听器释放。 */
+  readonly retainUntilSettled?: (attempt: Pick<LocalTaskExecution, 'taskId' | 'generation'>) => void
   readonly availableBytes: () => number | Promise<number>
 }
 
@@ -83,7 +85,8 @@ export function createComposeExecutor(options: ComposeRenderOptions,
         await preflightCompose({ ...options, config, signal }, projectId, edl)
         signal.throwIfAborted()
         execution.reportProgress({ stage, completed: 1, total: 1 })
-        const directory = await mkdtemp(join(workRoot, 'compose-'))
+        const directory = await createWorkspace(workRoot, execution)
+        let retained = false
         try {
           stage = 'transcode'
           const total = edl.clips.length
@@ -129,10 +132,16 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           const outcome = await finish(execution, edl, {
             directory, video, audio, output: muxed.path, probe: muxed.probe, normalized,
           })
-          if (outcome.status === 'succeeded') execution.reportProgress({ stage, completed: 1, total: 1 })
+          if (outcome.status === 'succeeded') {
+            execution.reportProgress({ stage, completed: 1, total: 1 })
+            if (options.retainUntilSettled) {
+              options.retainUntilSettled(execution)
+              retained = true
+            }
+          }
           return outcome
         } finally {
-          await rm(directory, { recursive: true, force: true })
+          if (!retained) await removeWorkspace(workRoot, execution)
         }
       } catch (cause) {
         if (cause instanceof LocalTaskError) throw cause

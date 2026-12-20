@@ -3,14 +3,15 @@ import { mkdir, realpath, statfs } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { ComposeError } from './contract.ts'
+import { ComposeError, type ComposeTaskId } from './contract.ts'
 import { createPersistentComposeExecutor, type ComposeRenderOptions } from './execute.ts'
 import { projectComposeMedia } from './media.ts'
 import { providePersistentCompose } from './persistent.ts'
 import { resolveComposeConfig, type ComposeConfig } from './preflight.ts'
+import { recoverWorkspaces, removeWorkspace } from './workspace.ts'
 
 export const name = 'hua-compose'
-export const inject = ['huaDb', 'localTasks', 'mediaStore', 'ffmpeg']
+export const inject = ['huaDb', 'localTasks', 'mediaStore', 'ffmpeg', 'subprocess']
 
 /**
  * @param ctx - 提供 TSK、MED、SQLite 和受管 FFmpeg 的 Host。
@@ -24,13 +25,28 @@ export async function apply(ctx: Context, config: Partial<ComposeConfig> = {}): 
     throw new ComposeError('HUA_COMPOSE_PERSISTENCE_FAILED')
   }
   const { mediaStore, ffmpeg } = ctx
+  const retained = new Map<ComposeTaskId, number>()
+  const resolved = resolveComposeConfig(config)
   const options: ComposeRenderOptions = {
-    config: resolveComposeConfig(config), workRoot, mediaStore, ffmpeg,
+    config: resolved, workRoot, mediaStore, ffmpeg,
+    retainUntilSettled({ taskId, generation }) { retained.set(taskId, generation) },
     media: projectComposeMedia(mediaStore),
     async availableBytes() {
       const { bavail, bsize } = await statfs(workRoot)
       return bavail * bsize
     },
   }
+  await recoverWorkspaces(ctx, workRoot, resolved)
+  const pending = new Set<Promise<void>>()
+  ctx.effect(() => async () => { await Promise.all(pending) }, 'compose workspace cleanup')
+  ctx.on('hua/task/local-settled', ({ taskId }) => {
+    const generation = retained.get(taskId)
+    if (generation === undefined) return
+    retained.delete(taskId)
+    const cleanup = removeWorkspace(workRoot, { taskId, generation }).catch((error: unknown) => {
+      ctx.logger.warn('合成临时目录清理失败，将在下次启动时重试', { taskId, error })
+    }).finally(() => { pending.delete(cleanup) })
+    pending.add(cleanup)
+  })
   providePersistentCompose(ctx, options, createPersistentComposeExecutor(options, mediaStore))
 }

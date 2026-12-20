@@ -1,0 +1,152 @@
+/** 在同一个 HUA_HOME 重开 SQLite、MED、TSK 与 CMP，覆盖终态提交两侧。 */
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import * as Compose from '@hua/compose'
+import { TaskInitiatorSchema } from '@hua/contracts'
+import * as Db from '@hua/db'
+import type { Ffmpeg } from '@hua/ffmpeg'
+import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS } from '@hua/gen-tasks'
+import { newProjectId, uuidv7 } from '@hua/ids'
+import * as Media from '@hua/media-store'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { project } from './fixture.ts'
+import { sandbox } from './render-fixture.ts'
+
+const agent = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'compose-session', callId: 'call' })
+
+async function setup() {
+  const home = await sandbox()
+  vi.stubEnv('HUA_HOME', home)
+  const root = join(home, 'tmp', 'compose')
+  const projectId = newProjectId()
+  const settled: string[] = []
+  const imports: string[] = []
+  let current: Context | undefined
+  onTestFinished(async () => {
+    try { await current?.fiber.dispose() } finally { vi.unstubAllEnvs() }
+  })
+  const run = vi.fn<Ffmpeg['run']>(async args => {
+    await writeFile(args.at(-1)!, '0000ftypmp42-rendered')
+    return ''
+  })
+  const ffmpeg: Ffmpeg = {
+    resolve: () => ({ ffmpeg: '', ffprobe: '', version: 'test' }), run,
+    async probe() {
+      return {
+        format: { duration: '4.000000', format_name: 'mov,mp4,m4a,3gp,3g2,mj2' },
+        streams: [
+          { codec_name: 'h264', codec_type: 'video', width: 1920, height: 1080, avg_frame_rate: '30/1', pix_fmt: 'yuv420p' },
+          { codec_name: 'aac', codec_type: 'audio', sample_rate: 48000, channels: 2 },
+        ],
+      }
+    },
+  }
+  async function boot(dispatch = false) {
+    await current?.fiber.dispose()
+    const ctx = new Context()
+    current = ctx
+    await ctx.plugin(LocalSubprocessRuntime).await()
+    await ctx.plugin(Db, {}).await()
+    ctx.provide('ffmpeg', ffmpeg)
+    await ctx.plugin(Media, {}).await()
+    ctx.effect(() => ctx.mediaStore.registerOwnerKind('fixture', 'local'))
+    ctx.effect(() => ctx.mediaStore.registerOwnerScope('fixture', () => projectId))
+    ctx.effect(() => ctx.huaDb.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS))
+    ctx.on('hua/task/local-settled', event => { settled.push(event.status) })
+    ctx.on('hua/media/imported', event => { if (event.purpose === 'compose_output') imports.push(event.id) })
+    const tasks = createPersistentLocalTasks({
+      database: ctx.huaDb, events: ctx, startJob: spec => ctx.jobs.start(spec),
+      ...(dispatch ? { dispatch: { onError(error: unknown) { throw error } } } : {}),
+    })
+    ctx.effect(() => () => { tasks.dispose() })
+    ctx.provide('localTasks', tasks)
+    await ctx.plugin(Compose, {}).await()
+    return { ctx, tasks, compose: ctx.compose }
+  }
+
+  const host = await boot()
+  const source = join(home, 'source.mp4')
+  await writeFile(source, '0000ftypmp42-original')
+  const owner = { kind: 'fixture', id: uuidv7(), role: 'source' }
+  const video = await host.ctx.mediaStore.importFile(source, { purpose: 'upload', owner })
+  const edl = { ...project().edl, clips: [{ mediaId: video.id, inMs: 0, outMs: 4000, audio: 'keep' as const, dissolveMs: 0 }], tracks: [], captions: [] }
+  const key = uuidv7()
+  const submit = () => host.compose.create(projectId, edl, agent, key)
+  const refs = () => current!.huaDb.read(db => db.all("SELECT media_id,role FROM media_runtime_refs WHERE owner_kind='compose_job'"))
+  const receipts = () => current!.huaDb.read(db => db.all('SELECT task_id,state FROM local_task_deliveries'))
+  return { ...host, boot, submit, refs, receipts, root, settled, imports, projectId, owner, video, edl, key, run }
+}
+
+it('排队重启在调度前恢复输入权限，成功后再次启动不重复发布', async () => {
+  const { ctx, submit, projectId, video, owner, refs, receipts, boot, settled, imports, root, edl, key } = await setup()
+  await expect(ctx.compose.validate(newProjectId(), edl)).rejects.toMatchObject({ code: 'HUA_COMPOSE_MEDIA_UNAVAILABLE' })
+  const { taskId } = await submit()
+  ctx.mediaStore.unref(video.id, owner)
+  ctx.mediaStore.unref(video.id, { kind: 'compose_job', id: taskId, role: 'input' })
+  expect(ctx.mediaStore.projectAccess(projectId, video.id)).toBe(false)
+  const restarted = await boot(true)
+  await vi.waitFor(() => expect(settled).toEqual(['succeeded']))
+  const result = restarted.compose.get(projectId, taskId)
+  expect(result.outputMediaId).toBeDefined()
+  expect(imports).toEqual([result.outputMediaId])
+  await vi.waitFor(async () => expect(await readdir(root)).toEqual([]))
+  const again = await boot()
+  expect(await again.compose.create(projectId, edl, agent, key)).toEqual(result)
+  expect(again.ctx.mediaStore.projectAccess(projectId, result.outputMediaId!)).toBe(true)
+  expect(refs()).toEqual([{ media_id: result.outputMediaId, role: 'output' }])
+  expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
+  expect(settled).toEqual(['succeeded'])
+  expect(imports).toHaveLength(1)
+})
+
+it('MED 导入后终态提交失败，重启两次只结算一次中断，保留未引用原件', async () => {
+  const { ctx, tasks, submit, projectId, refs, receipts, boot, settled, imports, root, run } = await setup()
+  const { taskId } = await submit()
+  ctx.huaDb.transaction(db => db.exec(`CREATE TRIGGER reject_success BEFORE UPDATE OF status ON local_tasks
+    WHEN NEW.status='succeeded' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`))
+  await expect(tasks.run(projectId, taskId)).rejects.toThrow()
+  expect(imports).toHaveLength(1)
+  expect(settled).toEqual([])
+  expect(refs()).toEqual([{ media_id: expect.any(String), role: 'input' }])
+  expect(receipts()).toEqual([])
+  expect(existsSync(join(root, taskId, '1', 'output.mp4'))).toBe(true)
+  run.mockClear()
+  for (let i = 0; i < 2; i++) {
+    const restored = await boot()
+    expect(restored.compose.get(projectId, taskId)).toMatchObject({
+      status: 'failed', error: { stage: 'import', code: 'HUA_COMPOSE_INTERRUPTED' },
+    })
+    expect(restored.ctx.huaDb.read(db => db.get('SELECT output_media_id FROM compose_jobs'))).toEqual({ output_media_id: null })
+    expect(restored.ctx.huaDb.read(db => db.all('SELECT * FROM compose_job_inputs'))).toEqual([])
+    expect(restored.ctx.huaDb.read(db => db.get("SELECT status FROM media_objects WHERE purpose='compose_output'"))).toEqual({ status: 'ready' })
+    expect(refs()).toEqual([])
+    expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
+    expect(settled).toEqual(['failed'])
+    expect(imports).toHaveLength(1)
+    expect(run).not.toHaveBeenCalled()
+    expect(await readdir(root)).toEqual([])
+  }
+})
+
+it('恢复已落库的取消请求，只删除对应代次，重复启动不发布迟到结果', async () => {
+  const { tasks, submit, projectId, refs, receipts, boot, settled, imports, root } = await setup()
+  const { taskId } = await submit()
+  tasks.claim(projectId, taskId)
+  await tasks.cancel(projectId, taskId)
+  const parent = join(root, taskId)
+  await mkdir(join(parent, '1'), { recursive: true })
+  await mkdir(join(parent, '2'))
+  await writeFile(join(parent, '1', 'part.mp4'), 'partial')
+  for (let i = 0; i < 2; i++) {
+    const restored = await boot()
+    expect(restored.compose.get(projectId, taskId).status).toBe('cancelled')
+    expect(refs()).toEqual([])
+    expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
+    expect(settled).toEqual(['cancelled'])
+    expect(imports).toEqual([])
+    expect(await readdir(parent)).toEqual(['2'])
+  }
+})

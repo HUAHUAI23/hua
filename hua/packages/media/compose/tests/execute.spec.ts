@@ -1,5 +1,6 @@
 /** 验证执行器复查、逐段进度、故障定位和临时文件生命周期。 */
-import { readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createComposeExecutor, createPersistentComposeExecutor, preflightCompose } from '@hua/compose'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { LocalTaskError } from '@hua/gen-tasks'
@@ -86,6 +87,19 @@ it('导入核验成片后才返回成功，并在导入失败时返回稳定错�
     status: 'failed', error: { code: 'HUA_COMPOSE_IMPORT_FAILED', stage: 'import' },
   })
   expect(await readdir(failing.home)).toEqual([])
+})
+
+it('清理时保留同任务其他代次，拒绝复用已有工作目录', async () => {
+  const { options, execution, edl, home, finish } = await setup()
+  const parent = join(home, execution.taskId)
+  await mkdir(join(parent, '2'), { recursive: true })
+  const executor = createComposeExecutor(options, finish)
+  expect(await executor.run(execution, edl)).toMatchObject({ status: 'succeeded' })
+  expect(finish.mock.calls[0]![2].directory).toBe(join(parent, '1'))
+  expect(await readdir(parent)).toEqual(['2'])
+  expect(await executor.run({ ...execution, generation: 2 }, edl)).toMatchObject({ status: 'failed' })
+  expect(await readdir(parent)).toEqual(['2'])
+  expect(finish).toHaveBeenCalledTimes(1)
 })
 
 it('导入写满时停止发布并清理文件', async () => {
