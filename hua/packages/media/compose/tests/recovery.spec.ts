@@ -150,3 +150,61 @@ it('恢复已落库的取消请求，只删除对应代次，重复启动不发�
     expect(await readdir(parent)).toEqual(['2'])
   }
 })
+
+it.each([
+  ['transcode', 'HUA_COMPOSE_NO_SPACE'],
+  ['import', 'HUA_COMPOSE_IMPORT_FAILED'],
+])('%s 失败后两次重启均不再渲染或发布结果', async (stage, code) => {
+  const { ctx, tasks, submit, projectId, refs, receipts, boot, settled, imports, root, run } = await setup()
+  const { taskId } = await submit()
+  if (stage === 'transcode') {
+    run.mockResolvedValueOnce('').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }))
+  } else {
+    vi.spyOn(ctx.mediaStore, 'importFile').mockRejectedValueOnce(new Media.MediaError('HUA_MEDIA_IMPORT_FAILED'))
+  }
+  const result = await tasks.run(projectId, taskId)
+  expect(result).toMatchObject({ status: 'failed', error: { stage, code } })
+  run.mockClear()
+  for (let i = 0; i < 2; i++) {
+    const restored = await boot()
+    expect(restored.tasks.get(projectId, taskId)).toEqual(result)
+    expect(refs()).toEqual([])
+    expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
+    expect(settled).toEqual(['failed'])
+    expect(imports).toEqual([])
+    expect(run).not.toHaveBeenCalled()
+    expect(await readdir(root)).toEqual([])
+  }
+})
+
+it.skipIf(process.platform === 'win32')('旧进程仍使用本代目录时保留文件，退出后再次启动再清理', async () => {
+  const { tasks, submit, projectId, refs, receipts, boot, settled, root } = await setup()
+  const { taskId } = await submit()
+  tasks.claim(projectId, taskId)
+  const directory = join(root, taskId, '1')
+  await mkdir(directory, { recursive: true })
+  const part = join(directory, 'part.mp4')
+  const previous = new Context()
+  onTestFinished(() => previous.fiber.dispose())
+  await previous.plugin(LocalSubprocessRuntime).await()
+  const stop = new AbortController()
+  const child = previous.subprocess.spawn({
+    argv: [process.execPath, '-e', "require('node:fs').writeFileSync(process.argv[1], 'partial'); setInterval(() => {}, 1000)", part],
+    cwd: directory, signal: stop.signal, graceMs: 1000,
+    stdio: { stdin: 'ignore', stdout: { maxBytes: 1024 }, stderr: { maxBytes: 1024 } },
+  })
+  try {
+    await vi.waitFor(() => expect(existsSync(part)).toBe(true), { timeout: 5000 })
+    await boot()
+    expect(existsSync(part)).toBe(true)
+  } finally {
+    stop.abort()
+    await child.done
+  }
+  expect(await child.waitForExit(AbortSignal.timeout(5000))).toBe(true)
+  await boot()
+  expect(await readdir(root)).toEqual([])
+  expect(settled).toEqual(['failed'])
+  expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
+  expect(refs()).toEqual([])
+})
