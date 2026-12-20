@@ -127,6 +127,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
 
   let navigateListener: ((target: PlaybookNavigateTarget) => void) | undefined
 
+  const publishMethod = vi.fn(async (scope: DocumentScope, definition: MethodDefinition) => playbooks.publish(scope, definition))
   const actions: PlaybooksActions = {
     listCanvases: vi.fn(async () => canvases),
     listScripts: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.list(scope, page)),
@@ -134,7 +135,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     createScript: vi.fn(async (scope: DocumentScope, input: CreateScriptInput) => playbooks.create(scope, input)),
     listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.listMethods(scope, page)),
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
-    publishMethod: vi.fn(async (scope: DocumentScope, definition: MethodDefinition) => playbooks.publish(scope, definition)),
+    publishMethod,
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
     ensureMainSession,
     retainSession,
@@ -151,6 +152,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
   return {
     documents,
     playbooks,
+    publishMethod,
     actions,
     openCanvas,
     openDocuments,
@@ -590,5 +592,116 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     // Round-trip back to canvas selects hua-canvas
     fireEvent.click(view.getByTestId('playbooks-back-to-canvas'))
     expect(selectedPanels).toEqual([PLAYBOOKS_PANEL_ID, 'hua-canvas' as MainPanelId])
+  })
+})
+
+describe('method editor', () => {
+  async function openEditor() {
+    // jsdom has no native modal lifecycle.
+    const proto = HTMLDialogElement.prototype
+    const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    HTMLElement.prototype.scrollIntoView = vi.fn()
+    const original = Object.getOwnPropertyDescriptors(proto)
+    Object.assign(proto, {
+      showModal(this: HTMLDialogElement) { this.open = true },
+      close(this: HTMLDialogElement) { this.open = false },
+    })
+    onTestFinished(() => {
+      if (scroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scroll)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+      Reflect.deleteProperty(proto, 'showModal')
+      Reflect.deleteProperty(proto, 'close')
+      Object.defineProperties(proto, original)
+    })
+    const t = createTranslator()
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
+    const delivery = brandString<StepId>('final')
+    const method = bench.playbooks.publish(scope, {
+      ...SAMPLE_METHOD_DEF,
+      delivery: { stageId, stepId: delivery },
+      stages: [{
+        id: stageId, title: 'Writing',
+        steps: [
+          { id: stepId, title: 'Draft', instruction: 'Write', context: [{ kind: 'source' }], scope: 'series' },
+          { id: delivery, title: 'Final', instruction: 'Polish', context: [{ kind: 'step', stageId, stepId }], scope: 'series' },
+        ],
+      }],
+    })
+    const source = bench.documents.create(scope, { title: 'Story', kind: 'text', content: 'Rain', author: 'person' })
+    const script = bench.playbooks.create(scope, {
+      title: 'Existing', methodId: method.id, source: { documentId: source.id, version: source.currentVersion },
+      episodes: [{ episode: 1, title: 'Pilot' }],
+    })
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={t} />)
+    fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
+    fireEvent.click(await screen.findByText(en.editCopy))
+    return { bench, script, method, editor: within(screen.getByRole('dialog')) }
+  }
+
+  it('keeps a deleted input visible and focuses its consumer before any RPC', async () => {
+    const { bench, editor } = await openEditor()
+    fireEvent.click(within(editor.getByRole('group', { name: /1.1 · Draft/ })).getByText(en.removeStep))
+    fireEvent.click(editor.getByText(en.publish))
+    expect(document.activeElement).toBe(editor.getByLabelText(en.inputMaterial))
+    expect(editor.getByText(en.brokenRef)).toBeTruthy()
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+  })
+
+  it('blocks a forward reference, then publishes reordered copies without changing existing scripts', async () => {
+    const { bench, method, script, editor } = await openEditor()
+    fireEvent.click(within(editor.getByRole('group', { name: /1.1 ·/ })).getByText(en.moveDown))
+    fireEvent.click(editor.getByText(en.publish))
+    expect(editor.getByText(en.brokenRef)).toBeTruthy()
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+    fireEvent.click(within(editor.getByRole('group', { name: /1.1 ·/ })).getByText(en.moveDown))
+    fireEvent.click(editor.getByText(en.copyStage))
+    const [moveStage] = editor.getAllByText(en.moveDown)
+    if (!moveStage) throw new Error('Missing stage control')
+    fireEvent.click(moveStage)
+    fireEvent.change(editor.getByLabelText(en.methodName), { target: { value: 'Revised' } })
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(bench.publishMethod).toHaveBeenCalledTimes(1)
+    const summary = bench.playbooks.listMethods(method.scope).items.find(item => item.name === 'Revised')
+    const published = summary && bench.playbooks.method(summary.id)
+    if (!published) throw new Error('Missing published snapshot')
+    expect(published.id).not.toBe(method.id)
+    expect(published.stages[1]).toEqual(method.stages[0])
+    const copy = published.stages[0]
+    if (!copy?.steps[0] || !copy.steps[1]) throw new Error('Missing copied steps')
+    expect(copy.id).not.toBe(stageId)
+    expect(copy.steps[1].context).toEqual([{ kind: 'step', stageId: copy.id, stepId: copy.steps[0].id }])
+    expect(bench.playbooks.read(script.id).method).toEqual(method)
+    expect((await screen.findByTestId('method-snapshot-detail')).textContent).toContain('Revised')
+  })
+
+  it('requires a replacement delivery and publishes the first episode step with its continuity window', async () => {
+    const { bench, editor, method } = await openEditor()
+    fireEvent.click(within(editor.getByRole('group', { name: /1.2 · Final/ })).getByText(en.removeStep))
+    fireEvent.click(editor.getByText(en.publish))
+    expect(document.activeElement).toBe(editor.getByLabelText(en.methodDelivery))
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+    fireEvent.change(editor.getByLabelText(en.methodDelivery), { target: { value: stepId } })
+    fireEvent.change(editor.getByLabelText(en.stepScope), { target: { value: 'episode' } })
+    fireEvent.change(editor.getByLabelText(en.batch), { target: { value: '3' } })
+    fireEvent.change(editor.getByLabelText(en.continuity), { target: { value: '5' } })
+    fireEvent.change(editor.getByLabelText(en.inputMaterial), { target: { value: 'continuity5' } })
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(bench.publishMethod).toHaveBeenCalledWith(method.scope, expect.objectContaining({
+      delivery: { stageId, stepId },
+      stages: [expect.objectContaining({
+        episodic: { batchSize: 3, continuity: 5, resumeStep: stepId },
+        steps: [expect.objectContaining({ context: [{ kind: 'continuity', count: 5 }] })],
+      })],
+    }))
+  })
+
+  it('handles the native Escape cancel event without publishing', async () => {
+    const { bench } = await openEditor()
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(bench.publishMethod).not.toHaveBeenCalled()
   })
 })

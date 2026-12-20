@@ -979,7 +979,7 @@
 }
 
 .editor::backdrop { background: rgb(0 0 0 / 45%); }
-.editor .modalPanel { width: 100%; box-sizing: border-box; }
+.editor .modalPanel { margin: 0; width: 100%; box-sizing: border-box; }
 .editor .modalForm { border: 0; overscroll-behavior: contain; }
 .editor .modalFooter, .methodSnapshotHeader { flex-wrap: wrap; }
 

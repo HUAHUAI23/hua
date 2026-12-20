@@ -79,7 +79,7 @@ export function inputKey(ref: ContextRef): string {
   switch (ref.kind) {
     case 'source': return ref.kind
     case 'step': return JSON.stringify([ref.stageId, ref.stepId])
-    case 'continuity': return ref.kind + ref.count
+    case 'continuity': return ref.kind + String(ref.count)
     case 'follows_delivery': return ref.kind + ref.stageId
   }
 }

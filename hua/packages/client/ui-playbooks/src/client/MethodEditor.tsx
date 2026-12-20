@@ -65,7 +65,7 @@ export function MethodEditor({ snapshot, actions, scope, t, onClose, onPublished
   }
 
   const { stages, delivery } = draft
-  const setStages = (next: readonly StageDefinition[]) => void setDraft({ ...draft, stages: next })
+  const setStages = (next: readonly StageDefinition[]) => { setDraft({ ...draft, stages: next }) }
   const positions = stages.flatMap((stage, i) => stage.steps.map((step, j) => ({
     stageId: stage.id, stepId: step.id, label: `${i + 1}.${j + 1} · ${stage.title} / ${step.title}`,
   })))
@@ -83,33 +83,33 @@ export function MethodEditor({ snapshot, actions, scope, t, onClose, onPublished
 
   function controls(index: number, length: number, reorder: (to: number) => void, remove: () => void, stage = false) {
     return <>
-      <button type="button" disabled={index === 0} onClick={() => void reorder(index - 1)}>{t('moveUp')}</button>
-      <button type="button" disabled={index === length - 1} onClick={() => void reorder(index + 1)}>{t('moveDown')}</button>
+      <button type="button" disabled={index === 0} onClick={() => { reorder(index - 1) }}>{t('moveUp')}</button>
+      <button type="button" disabled={index === length - 1} onClick={() => { reorder(index + 1) }}>{t('moveDown')}</button>
       <button type="button" onClick={remove}>{t(stage ? 'removeStage' : 'removeStep')}</button>
     </>
   }
 
   function renderStage(stage: StageDefinition, i: number) {
     const { steps, episodic } = stage
-    const update = (value: StageDefinition) => void setStages(stages.with(i, value))
-    const setSteps = (next: readonly StepDefinition[]) => void update(withSteps(stage, next))
+    const update = (value: StageDefinition) => { setStages(stages.with(i, value)) }
+    const setSteps = (next: readonly StepDefinition[]) => { update(withSteps(stage, next)) }
     const prior = stages.slice(0, i).filter(item => item.episodic)
     const broken = episodic?.follows !== undefined && !prior.some(item => item.id === episodic.follows)
 
     function renderStep(step: StepDefinition, j: number) {
-      const change = (fields: Partial<StepDefinition>) => void setSteps(steps.with(j, { ...step, ...fields }))
+      const change = (fields: Partial<StepDefinition>) => { setSteps(steps.with(j, { ...step, ...fields })) }
       const choices = inputOptions(draft, i, j)
       const wrongOrder = step.scope === 'series' && steps.slice(0, j).some(s => s.scope === 'episode')
       return <fieldset key={step.id}>
         <legend>{i + 1}.{j + 1} · {step.title || t('stepTitle')}</legend>
         <div className={styles.editRow}>
-          <label>{t('stepTitle')}<input required pattern=".*\S.*" value={step.title} onChange={e => void change({ title: e.target.value })} /></label>
-          {controls(j, steps.length, to => void setSteps(move(steps, j, to)), () => void setSteps(steps.toSpliced(j, 1)))}
+          <label>{t('stepTitle')}<input required pattern=".*\S.*" value={step.title} onChange={e => { change({ title: e.target.value }) }} /></label>
+          {controls(j, steps.length, to => { setSteps(move(steps, j, to)) }, () => { setSteps(steps.toSpliced(j, 1)) })}
         </div>
         <label>{t('instruction')}<textarea required aria-invalid={!step.instruction.trim()} value={step.instruction}
-          onChange={e => void change({ instruction: e.target.value })} /></label>
+          onChange={e => { change({ instruction: e.target.value }) }} /></label>
         <label>{t('stepScope')}
-          <select aria-invalid={wrongOrder} value={step.scope} onChange={e => void change({ scope: e.target.value === 'series' ? 'series' : 'episode' })}>
+          <select aria-invalid={wrongOrder} value={step.scope} onChange={e => { change({ scope: e.target.value === 'series' ? 'series' : 'episode' }) }}>
             <option value="series">{t('series')}</option><option value="episode">{t('episode')}</option>
           </select>
         </label>
@@ -127,14 +127,14 @@ export function MethodEditor({ snapshot, actions, scope, t, onClose, onPublished
                 {choices.map(option => <option key={inputKey(option)} value={inputKey(option)}>{material(option)}</option>)}
               </select>
             </label>
-            <button type="button" onClick={() => void change({ context: step.context.toSpliced(k, 1) })}>{t('removeMaterial')}</button>
+            <button type="button" onClick={() => { change({ context: step.context.toSpliced(k, 1) }) }}>{t('removeMaterial')}</button>
           </div>
         })}
-        <button type="button" onClick={() => void change({ context: [...step.context, { kind: 'source' }] })}>{t('addMaterial')}</button>
+        <button type="button" onClick={() => { change({ context: [...step.context, { kind: 'source' }] }) }}>{t('addMaterial')}</button>
       </fieldset>
     }
 
-    return <fieldset key={stage.id} onDragOver={e => e.preventDefault()} onDrop={e => {
+    return <fieldset key={stage.id} onDragOver={e => { e.preventDefault() }} onDrop={e => {
       e.preventDefault()
       if (dragging.current !== null) setStages(move(stages, dragging.current, i))
       dragging.current = null
@@ -144,13 +144,13 @@ export function MethodEditor({ snapshot, actions, scope, t, onClose, onPublished
         e.dataTransfer.setData('text/plain', stage.id)
       }} onDragEnd={() => { dragging.current = null }}>{i + 1} · {stage.title || t('stageTitle')}</legend>
       <div className={styles.editRow}>
-        <label>{t('stageTitle')}<input required pattern=".*\S.*" value={stage.title} onChange={e => void update({ ...stage, title: e.target.value })} /></label>
-        {controls(i, stages.length, to => void setStages(move(stages, i, to)), () => void setStages(stages.toSpliced(i, 1)), true)}
-        <button type="button" onClick={() => void setStages(stages.toSpliced(i + 1, 0, copyStage(stage)))}>{t('copyStage')}</button>
+        <label>{t('stageTitle')}<input required pattern=".*\S.*" value={stage.title} onChange={e => { update({ ...stage, title: e.target.value }) }} /></label>
+        {controls(i, stages.length, to => { setStages(move(stages, i, to)) }, () => { setStages(stages.toSpliced(i, 1)) }, true)}
+        <button type="button" onClick={() => { setStages(stages.toSpliced(i + 1, 0, copyStage(stage))) }}>{t('copyStage')}</button>
       </div>
       {episodic && <div className={styles.editRow}>
         <label>{t('batch')}<input type="number" required min={1} max={20} value={episodic.batchSize}
-          onChange={e => void update({ ...stage, episodic: { ...episodic, batchSize: Number(e.target.value) } })} /></label>
+          onChange={e => { update({ ...stage, episodic: { ...episodic, batchSize: Number(e.target.value) } }) }} /></label>
         <label>{t('continuity')}<input type="number" required min={0} max={5} value={episodic.continuity}
           onChange={e => {
             const continuity = Number(e.target.value)
@@ -169,18 +169,20 @@ export function MethodEditor({ snapshot, actions, scope, t, onClose, onPublished
         </select></label>
       </div>}
       {steps.map(renderStep)}
-      <button type="button" aria-invalid={!steps.length} onClick={() => void setSteps([...steps, newStep()])}>{t('addStep')}</button>
+      <button type="button" aria-invalid={!steps.length} onClick={() => { setSteps([...steps, newStep()]) }}>{t('addStep')}</button>
     </fieldset>
   }
 
   return <dialog ref={dialog} className={styles.editor} aria-label={t('editorTitle')} onCancel={e => { e.preventDefault(); cancel() }}>
-    <form onChange={() => void setChecked(false)} noValidate className={styles.modalPanel} onSubmit={e => {
+    <form onChange={() => { setChecked(false) }} noValidate className={styles.modalPanel} onSubmit={e => {
       e.preventDefault()
       if (publish.isPending) return
       const invalid = e.currentTarget.querySelector<HTMLElement>('input:invalid, textarea:invalid, [aria-invalid="true"]')
       setChecked(!!invalid)
-      if (invalid) invalid.focus()
-      else publish.mutate()
+      if (invalid) {
+        invalid.focus()
+        invalid.scrollIntoView({ block: 'center' })
+      } else publish.mutate()
     }}>
       <header className={styles.modalHeader}>
         <h2 className={styles.modalTitle}>{t('editorTitle')}</h2>
@@ -188,13 +190,13 @@ export function MethodEditor({ snapshot, actions, scope, t, onClose, onPublished
       </header>
       <fieldset disabled={publish.isPending} className={styles.modalForm} data-checked={checked}>
         <div className={styles.editRow}>
-          <label>{t('methodName')}<input required pattern=".*\S.*" value={draft.name} onChange={e => void setDraft({ ...draft, name: e.target.value })} /></label>
-          <label>{t('methodLanguage')}<select value={draft.language} onChange={e => void setDraft({ ...draft, language: e.target.value === 'en' ? 'en' : 'zh-Hans' })}>
+          <label>{t('methodName')}<input required pattern=".*\S.*" value={draft.name} onChange={e => { setDraft({ ...draft, name: e.target.value }) }} /></label>
+          <label>{t('methodLanguage')}<select value={draft.language} onChange={e => { setDraft({ ...draft, language: e.target.value === 'en' ? 'en' : 'zh-Hans' }) }}>
             <option value="zh-Hans" lang="zh">中文</option><option value="en" lang="en">English</option>
           </select></label>
         </div>
         {stages.map(renderStage)}
-        <button type="button" aria-invalid={!stages.length} onClick={() => void setStages([...stages, newStage()])}>{t('addStage')}</button>
+        <button type="button" aria-invalid={!stages.length} onClick={() => { setStages([...stages, newStage()]) }}>{t('addStage')}</button>
         <label>{t('methodDelivery')}<select value={target?.stepId ?? ''} aria-invalid={!target} onChange={e => {
           const pos = positions.find(item => item.stepId === e.target.value)
           if (pos) setDraft({ ...draft, delivery: { stageId: pos.stageId, stepId: pos.stepId } })

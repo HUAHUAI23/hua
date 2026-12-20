@@ -50,7 +50,7 @@ export function MethodLibraryView({
     onClose={closeEditor}
     onPublished={selectPublished}
   />
-  const create = <button type="button" className={styles.secondaryButton} onClick={() => void setEditing('new')}>{t('newMethod')}</button>
+  const create = <button type="button" className={styles.secondaryButton} onClick={() => { setEditing('new') }}>{t('newMethod')}</button>
   const methodsQuery = useMethodsPagesQuery(actions, scope, true)
 
   useEffect(() => {
@@ -181,7 +181,7 @@ export function MethodLibraryView({
                   {t('methodLanguage')}: {detailQuery.data.language} · {t('methodDelivery')}: {detailQuery.data.delivery.stageId} / {detailQuery.data.delivery.stepId}
                 </p>
               </div>
-              <button type="button" className={styles.secondaryButton} onClick={() => void setEditing(detailQuery.data)}>{t('editCopy')}</button>
+              <button type="button" className={styles.secondaryButton} onClick={() => { setEditing(detailQuery.data) }}>{t('editCopy')}</button>
               <button
                 className={styles.primaryButton}
                 data-testid="method-use-to-create"
