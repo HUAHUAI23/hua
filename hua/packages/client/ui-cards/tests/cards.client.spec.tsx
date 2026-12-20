@@ -368,3 +368,23 @@ it('previews both prompt pairs and cleared exclusions for a style revision', asy
   expect(view.getByText(en.chainNegativeVideo).parentElement?.textContent).toContain(en.chainEmpty)
   expect(applyChain).not.toHaveBeenCalled()
 })
+
+it.each([
+  ['watch', 'observations', 'matches', 'differences', en.chainMatches, en.chainDifferences],
+  ['review', 'shots', 'deviations', 'suggestions', en.chainDeviations, en.chainSuggestions],
+] as const)('keeps identical %s conclusions distinct when locating entries', async (chain, list, first, second, a, b) => {
+  const entries = [0, 1].map(i => ({
+    shotId: String(i), evidence: 'source', mediaId: 'video', fromMs: i, toMs: i + 1, observation: 'frame',
+    [first]: i === 0 ? ['rain'] : [], [second]: i === 1 ? ['rain'] : [], unknowns: ['light'],
+  }))
+  const { view } = review(chain, 'none', { [list]: entries })
+  const select = await view.findByRole('combobox')
+  fireEvent.change(select, { target: { value: '0' } })
+  expect(view.getByText(a).parentElement?.textContent).toContain('rain')
+  expect(view.queryByText(b)).toBeNull()
+  fireEvent.change(select, { target: { value: '1' } })
+  expect(view.getByText(b).parentElement?.textContent).toContain('rain')
+  expect(view.queryByText(a)).toBeNull()
+  expect(view.getByText(en.chainUnknowns).parentElement?.textContent).toContain('light')
+  expect(view.queryByRole('button')).toBeNull()
+})

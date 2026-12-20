@@ -147,9 +147,19 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
       {locations.map((location, i) => <option key={i} value={i}>{location}</option>)}
     </select></label>}
     {candidate?.chain === 'review' && candidate.shots.map((s, i) => (!position || Number(position) === i) &&
-      <p key={s.shotId}>{s.shotId} · {[s.evidence, ...s.deviations, ...s.suggestions, ...s.unknowns].join(' · ')}</p>)}
+      <article key={s.shotId}>
+        <p>{s.shotId} · {s.evidence}</p>
+        {s.deviations.length > 0 && <Field label={t('chainDeviations')} value={s.deviations.join('\n')} />}
+        {s.suggestions.length > 0 && <Field label={t('chainSuggestions')} value={s.suggestions.join('\n')} />}
+        {s.unknowns.length > 0 && <Field label={t('chainUnknowns')} value={s.unknowns.join('\n')} />}
+      </article>)}
     {candidate?.chain === 'watch' && candidate.observations.map((s, i) => (!position || Number(position) === i) &&
-      <p key={i}>{s.mediaId} {s.fromMs}–{s.toMs} ms · {[s.observation, ...s.matches, ...s.differences, ...s.unknowns].join(' · ')}</p>)}
+      <article key={i}>
+        <p>{s.mediaId} {s.fromMs}–{s.toMs} ms · {s.observation}</p>
+        {s.matches.length > 0 && <Field label={t('chainMatches')} value={s.matches.join('\n')} />}
+        {s.differences.length > 0 && <Field label={t('chainDifferences')} value={s.differences.join('\n')} />}
+        {s.unknowns.length > 0 && <Field label={t('chainUnknowns')} value={s.unknowns.join('\n')} />}
+      </article>)}
     {candidate?.chain === 'assets_extract' && candidate.items.map(item => <article key={item.itemId}>
       <strong>{t(item.input.createOnly ? 'chainCreate' : 'chainUpdate')} · {t(ASSET_TYPE_KEYS[item.input.type])} · {item.input.name}</strong>
       {item.input.description !== undefined && <Field label={t('chainDescription')} value={item.input.description || t('chainEmpty')} />}
