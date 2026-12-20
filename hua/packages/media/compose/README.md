@@ -30,7 +30,7 @@ Host 将同一份 `ComposeRenderOptions` 传给 `providePersistentCompose` 和 `
 
 拼接按累计帧位置硬切或叠化。每批至多 12 段，较长清单再拼接各批，跨批叠化保留全片时间位置。每次拼接进程结束上报一步。转码、探测和拼接共用 TSK 的取消信号和 Host 的 FFmpeg 进程限制。
 
-`finish(execution, edl, pictures)` 在 Host 内接收无声画面 `video`、含双声道原声或静音的 `normalized` 片段路径、按 EDL 时间线混合并裁齐画面的 AAC `audio` 文件，以及已完成 H.264/AAC 封装并通过流、尺寸与单帧时长偏差核验的成片 `output` 与 `probe`。字幕非空时由 Host 生成转义后的 ASS 文档，搭配隔离的 `fonts.conf` 与随包中文字体烧录；空字幕轨跳过烧录直接封装。正式执行器使用 `createPersistentComposeExecutor`，在私有目录仍有效时以 `compose_output` 导入成片。MED 写满磁盘时报告 `import` 阶段的 `HUA_COMPOSE_NO_SPACE`，其他导入错误报告 `HUA_COMPOSE_IMPORT_FAILED`。TSK 在成功终态事务中写入输出媒体 ID 并登记 `compose_job` 的 `output` 引用。取消、渲染或导入失败不会登记结果引用，MED 按未引用原件保留策略回收已导入但未提交的原件。每次执行独占 `<任务 ID>/<代次>`。取消或失败时执行器等受管进程退出后清理临时文件。导入成功后 Host 保留目录，收到 TSK 终态提交事件后删除。
+`finish(execution, edl, pictures)` 在 Host 内接收无声画面 `video`、含双声道原声或静音的 `normalized` 片段路径、按 EDL 时间线混合并裁齐画面的 AAC `audio` 文件，以及已完成 H.264/AAC 封装并通过流、尺寸与单帧时长偏差核验的成片 `output` 与 `probe`。字幕非空时由 Host 生成转义后的 ASS 文档，搭配隔离的 `fonts.conf` 与随包中文字体烧录；空字幕轨跳过烧录直接封装。正式执行器使用 `createPersistentComposeExecutor`，在私有目录仍有效时以 `compose_output` 导入成片。受管 FFmpeg 报告写满时，任务记录当前阶段、适用的片段序号和 `HUA_COMPOSE_NO_SPACE`。MED 写满磁盘时报告 `import` 阶段的 `HUA_COMPOSE_NO_SPACE`，其他导入错误报告 `HUA_COMPOSE_IMPORT_FAILED`。TSK 在成功终态事务中写入输出媒体 ID 并登记 `compose_job` 的 `output` 引用。取消、渲染或导入失败不会登记结果引用，MED 按未引用原件保留策略回收已导入但未提交的原件。每次执行独占 `<任务 ID>/<代次>`。取消或失败时执行器等受管进程退出后清理临时文件。导入成功后 Host 保留目录，收到 TSK 终态提交事件后删除。
 
 启动时只处理 TSK 已认领的对应代次。Windows 依赖受管 Job 在断连时终止进程。POSIX 上，执行预检、渲染和导入探测共用该代次目录内独占的 `.ffmpeg` 文件。Host 断连或恢复时删除该文件会让监护进程终止并等待自己的子进程。恢复时用受管 `pgrep` 确认退出，命令行匹配只用于等待。无法确认退出时，插件在注册执行器前报错，保留临时文件和未结输入引用，下次启动重试。
 

@@ -38,7 +38,10 @@ export interface RunOptions {
 export interface Ffmpeg {
   /** Verified absolute paths and common version. Throws HUA_FFMPEG_UNAVAILABLE on startup failure. */
   resolve(): Readonly<{ ffmpeg: string; ffprobe: string; version: string }>
-  /** Run trusted Host arguments for local processing and return complete UTF-8 stdout. */
+  /**
+   * Run trusted Host arguments for local processing and return complete UTF-8 stdout.
+   * Throws HUA_FFMPEG_NO_SPACE when a failed command reports a full device.
+   */
   run(args: readonly string[], options?: RunOptions): Promise<string>
   /** Read import and normalization metadata or timing for the first non-cover video stream of an absolute local file. */
   probe(path: string, signal: AbortSignal, stream?: 'V:0'): Promise<unknown>

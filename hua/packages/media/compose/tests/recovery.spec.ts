@@ -13,6 +13,7 @@ import { newProjectId, uuidv7 } from '@hua/ids'
 import * as Media from '@hua/media-store'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { execute } from '../../ffmpeg/src/process.ts'
+import { managed } from '../../ffmpeg/tests/managed.ts'
 import { createWorkspace, runInWorkspace } from '../src/workspace.ts'
 import { project } from './fixture.ts'
 import { sandbox } from './render-fixture.ts'
@@ -24,7 +25,7 @@ vi.mock(import('node:fs/promises'), async original => {
 
 const agent = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'compose-session', callId: 'call' })
 
-async function setup() {
+async function setup(service?: Ffmpeg) {
   const home = await sandbox()
   vi.stubEnv('HUA_HOME', home)
   const root = join(home, 'tmp', 'compose')
@@ -35,12 +36,12 @@ async function setup() {
   onTestFinished(async () => {
     try { await current?.fiber.dispose() } finally { vi.unstubAllEnvs() }
   })
-  const run = vi.fn<Ffmpeg['run']>(async args => {
-    await writeFile(args.at(-1)!, '0000ftypmp42-rendered')
-    return ''
-  })
-  const ffmpeg: Ffmpeg = {
-    resolve: () => ({ ffmpeg: '', ffprobe: '', version: 'test' }), run,
+  const ffmpeg: Ffmpeg = service ?? {
+    resolve: () => ({ ffmpeg: '', ffprobe: '', version: 'test' }),
+    async run(args) {
+      await writeFile(args.at(-1)!, '0000ftypmp42-rendered')
+      return ''
+    },
     async probe() {
       return {
         format: { duration: '4.000000', format_name: 'mov,mp4,m4a,3gp,3g2,mj2' },
@@ -51,13 +52,14 @@ async function setup() {
       }
     },
   }
+  const run = vi.fn(ffmpeg.run)
   async function boot(dispatch = false) {
     await current?.fiber.dispose()
     const ctx = new Context()
     current = ctx
     await ctx.plugin(LocalSubprocessRuntime).await()
     await ctx.plugin(Db, {}).await()
-    ctx.provide('ffmpeg', ffmpeg)
+    ctx.provide('ffmpeg', { ...ffmpeg, run })
     await ctx.plugin(Media, {}).await()
     ctx.effect(() => ctx.mediaStore.registerOwnerKind('fixture', 'local'))
     ctx.effect(() => ctx.mediaStore.registerOwnerScope('fixture', () => projectId))
@@ -76,7 +78,8 @@ async function setup() {
 
   const host = await boot()
   const source = join(home, 'source.mp4')
-  await writeFile(source, '0000ftypmp42-original')
+  if (service) await service.run(['-f', 'lavfi', '-i', 'color=s=320x180:d=4', '-c:v', 'h264', source])
+  else await writeFile(source, '0000ftypmp42-original')
   const owner = { kind: 'fixture', id: uuidv7(), role: 'source' }
   const video = await host.ctx.mediaStore.importFile(source, { purpose: 'upload', owner })
   const edl = { ...project().edl, clips: [{ mediaId: video.id, inMs: 0, outMs: 4000, audio: 'keep' as const, dissolveMs: 0 }], tracks: [], captions: [] }
@@ -158,35 +161,17 @@ it('恢复已落库的取消请求，只删除对应代次，重复启动不发�
   }
 })
 
-it.each([
-  ['transcode', 'HUA_COMPOSE_NO_SPACE'],
-  ['import', 'HUA_COMPOSE_IMPORT_FAILED'],
-  ['import', 'HUA_COMPOSE_NO_SPACE'],
-])('%s %s 失败后两次重启均不再渲染或发布结果', async (stage, code) => {
-  const { tasks, submit, projectId, refs, receipts, boot, settled, imports, root, run } = await setup()
+async function checkFailure(fixture: Awaited<ReturnType<typeof setup>>, error: { stage: string; code: string; itemIndex?: number }) {
+  const { tasks, submit, projectId, refs, receipts, boot, settled, imports, root, run } = fixture
   const { taskId } = await submit()
-  const folder = join(dirname(root), 'media-imports')
-  const write = vi.fn<() => Promise<void>>()
-  if (stage === 'transcode') {
-    run.mockResolvedValueOnce('').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }))
-  } else {
-    const errno = code === 'HUA_COMPOSE_NO_SPACE' ? 'ENOSPC' : 'EIO'
-    write.mockRejectedValue(Object.assign(new Error('write failed'), { code: errno }))
-    vi.mocked(open).mockImplementation(async (path, flags, mode) => {
-      const handle = await fs.open(path, flags, mode)
-      if (typeof path === 'string' && dirname(path) === folder && flags === 'wx') handle.writeFile = write
-      return handle
-    })
-    onTestFinished(() => { vi.mocked(open).mockReset() })
-  }
   const result = await tasks.run(projectId, taskId)
-  if (stage === 'import') expect(write).toHaveBeenCalledOnce()
-  expect(await readdir(folder)).toEqual([])
-  expect(result).toMatchObject({ status: 'failed', error: { stage, code } })
+  expect(result).toMatchObject({ status: 'failed', error })
   run.mockClear()
-  for (let i = 0; i < 2; i++) {
-    const restored = await boot()
-    expect(restored.tasks.get(projectId, taskId)).toEqual(result)
+  for (let i = 0; i <= 2; i++) {
+    const host = i === 0 ? fixture : await boot()
+    expect(host.tasks.get(projectId, taskId)).toEqual(result)
+    const row = host.ctx.huaDb.read(db => db.get('SELECT error_json FROM local_tasks WHERE task_id=?', [taskId]))
+    expect(JSON.parse(String(row?.error_json))).toEqual(error)
     expect(refs()).toEqual([])
     expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
     expect(settled).toEqual(['failed'])
@@ -194,6 +179,42 @@ it.each([
     expect(run).not.toHaveBeenCalled()
     expect(await readdir(root)).toEqual([])
   }
+}
+
+const hasFullDevice = ['/usr/bin/ffmpeg', '/usr/bin/ffprobe', '/dev/full'].every(path => existsSync(path))
+
+it.runIf(hasFullDevice).each([
+  ['full', 'HUA_COMPOSE_NO_SPACE'],
+  ['encoder', 'HUA_COMPOSE_RENDER_FAILED'],
+])('真实转码失败 %s 只保存错误码与片段位置，两次重启不重复结算', { timeout: 30000 }, async (mode, code) => {
+  const service = await managed(await sandbox())
+  const fixture = await setup(service)
+  const transcode = vi.fn<Ffmpeg['run']>((args, options) => {
+    const output = mode === 'full' ? ['-y', '-f', 'mp4', '/dev/full'] : ['-c:v', 'missing_encoder', args.at(-1)!]
+    return service.run([...args.slice(0, -1), ...output], options)
+  })
+  fixture.run.mockImplementation((args, options) => args.at(-1)?.endsWith('/normalized.mp4')
+    ? transcode(args, options) : service.run(args, options))
+  await checkFailure(fixture, { code, stage: 'transcode', itemIndex: 0 })
+  expect(transcode).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['EIO', 'HUA_COMPOSE_IMPORT_FAILED'],
+  ['ENOSPC', 'HUA_COMPOSE_NO_SPACE'],
+])('导入写入 %s 失败后两次重启均不再渲染或发布结果', async (errno, code) => {
+  const fixture = await setup()
+  const folder = join(dirname(fixture.root), 'media-imports')
+  const write = vi.fn<() => Promise<void>>().mockRejectedValue(Object.assign(new Error('write failed'), { code: errno }))
+  vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+    const handle = await fs.open(path, flags, mode)
+    if (typeof path === 'string' && dirname(path) === folder && flags === 'wx') handle.writeFile = write
+    return handle
+  })
+  onTestFinished(() => { vi.mocked(open).mockReset() })
+  await checkFailure(fixture, { code, stage: 'import' })
+  expect(write).toHaveBeenCalledOnce()
+  expect(await readdir(folder)).toEqual([])
 })
 
 const resident = "require('node:fs').writeFileSync(process.argv[1], 'partial'); setInterval(() => {}, 1000)"

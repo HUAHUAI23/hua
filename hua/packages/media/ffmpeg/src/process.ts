@@ -69,7 +69,7 @@ export async function execute(runtime: SubprocessRuntime, config: Config, stop: 
       argv: path ? [process.execPath, '--input-type=commonjs', '-e', posixGuardian, '--', path, ...argv] : argv,
       cwd: config.resourceRoot,
       env: {
-        PATH: bin, LD_LIBRARY_PATH: lib, DYLD_LIBRARY_PATH: lib,
+        PATH: bin, LD_LIBRARY_PATH: lib, DYLD_LIBRARY_PATH: lib, LC_ALL: 'C',
         ...(options.fontConfigFile ? { FONTCONFIG_FILE: options.fontConfigFile } : {}),
         LD_PRELOAD: undefined, DYLD_INSERT_LIBRARIES: undefined,
         ...(path || (process.platform === 'win32' && niceness) ? { ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: undefined } : {}),
@@ -79,6 +79,13 @@ export async function execute(runtime: SubprocessRuntime, config: Config, stop: 
       stdio: { stdin: path ? 'pipe' : 'ignore', stdout: { maxBytes: config.maxOutputBytes }, stderr: { maxBytes: 4096 } },
     })
     const result = await child.done
+    if (result.exitCode !== null && result.exitCode !== 0) {
+      // FFmpeg 的退出码没有唯一对应的 errno。只识别诊断行末的系统错误，排除缩进的媒体元数据。
+      const stderr = child.collected.stderr?.readFrom(0).text
+      if (stderr && /^(?:\S[^\r\n]*: )?No space left on device$/m.test(stderr)) {
+        throw new HarnessError('Insufficient space for FFmpeg output', 'HUA_FFMPEG_NO_SPACE')
+      }
+    }
     const output = child.collected.stdout?.readFrom(0)
     if (result.exitCode !== 0 || !output || output.lossy) {
       throw new HarnessError('FFmpeg failed or exceeded the output limit', 'HUA_FFMPEG_FAILED')

@@ -15,7 +15,7 @@ Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按
 
 `probe(path, signal, 'V:0')` 仅查询容器起点和首个非封面视频流的起点、时长及 DURATION 标签，供尾帧解码定位。
 
-默认 `timeoutMs` 为 30000，`graceMs` 为 1000。取消和超时交给 `ctx.subprocess` 终止进程，调用方收到 AbortSignal 的原因。非零退出或标准输出超过 `maxOutputBytes`（默认 1 MiB）时报 `HUA_FFMPEG_FAILED`。
+默认 `timeoutMs` 为 30000，`graceMs` 为 1000。取消和超时交给 `ctx.subprocess` 终止进程，调用方收到 AbortSignal 的原因。非零退出且标准错误末尾 4096 字节内有明确的磁盘写满诊断时，服务报告 `HUA_FFMPEG_NO_SPACE`，错误中不包含原始诊断。其他非零退出或标准输出超过 `maxOutputBytes`（默认 1 MiB）时报 `HUA_FFMPEG_FAILED`。
 
 Host 用 `withFfmpegLease(path, work)` 将一次执行中的编码和探测绑定到独占文件，包括导入时经 MED 发起的探测。调用方在执行前创建文件，回收时删除。POSIX 上，受管监护进程在启动命令前监听文件，文件变化或 Host 管道断开时终止自己的直接子进程，等待退出后结束。Windows 由受管 Job 处理断连。
 

@@ -57,7 +57,7 @@ function audioSourceFor(store: ComposeRenderOptions['mediaStore'], mediaId: Edit
 
 function failureCode(cause: unknown, stage: Stage): ComposeErrorCode {
   if (cause instanceof ComposeError) return cause.code
-  if (cause instanceof Error && 'code' in cause && cause.code === 'ENOSPC') return 'HUA_COMPOSE_NO_SPACE'
+  if (cause instanceof Error && 'code' in cause && (cause.code === 'ENOSPC' || cause.code === 'HUA_FFMPEG_NO_SPACE')) return 'HUA_COMPOSE_NO_SPACE'
   if (cause instanceof MediaError && cause.reason === 'ENOSPC') return 'HUA_COMPOSE_NO_SPACE'
   if (stage === 'import') return 'HUA_COMPOSE_IMPORT_FAILED'
   if (cause instanceof MediaError) return 'HUA_COMPOSE_MEDIA_UNAVAILABLE'

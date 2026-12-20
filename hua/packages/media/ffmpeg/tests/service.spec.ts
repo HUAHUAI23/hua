@@ -40,6 +40,8 @@ if [ "$1" = "-version" ]; then echo "${tool} version 7.1 test"; exit; fi
 case "$*" in
   *ready*) for arg do last="$arg"; done; echo ready > "$last"; exec /bin/sleep 30 ;;
   *wait*) exec /bin/sleep 30 ;;
+  *sample.mp4*) echo 'Error writing trailer of private.mp4: No space left on device' >&2; exit 1 ;;
+  *metadata*) echo '    title: No space left on device' >&2; exit 228 ;;
   *fail*) exit 1 ;;
   *) echo "$PATH $LD_LIBRARY_PATH $*" ;;
 esac
@@ -115,6 +117,18 @@ describe.skipIf(process.platform === 'win32')('managed media commands', { timeou
       child.value.terminate()
       await run
     }
+  })
+
+  it('distinguishes a full sample output from an exit code or input metadata', async () => {
+    const { mount } = await scripts()
+    const service = await mount('7.1')
+    await expect(service.run(['metadata'])).rejects.toMatchObject({ code: 'HUA_FFMPEG_FAILED' })
+    const check = FFmpeg.checkComposeCapabilities(service, { dissolve: false, captions: false }, new AbortController().signal)
+    await expect(check).rejects.toMatchObject({
+      code: 'HUA_COMPOSE_NO_SPACE',
+      cause: { code: 'HUA_FFMPEG_NO_SPACE' },
+    })
+    await expect(check).rejects.toHaveProperty('cause.message', expect.not.stringContaining('private.mp4'))
   })
 
   it('rejects truncated output instead of returning a partial result', async () => {
