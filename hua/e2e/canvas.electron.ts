@@ -533,6 +533,35 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
   })
 })
 
+test('生视频选区工具条避开检查器和视口控件，按钮下沿可命中', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="video_generation"]').click()
+    const bar = page.locator('[data-canvas-selection-bar]')
+    const inspector = page.locator('[data-canvas-inspector]')
+    const controls = page.getByRole('button', { name: /Minimap|小地图/ }).locator('..')
+    for (const [width, height, collapse] of [[1600, 900, false], [1050, 600, false], [1440, 900, true]] as const) {
+      await resizeWindow(width, height)
+      if (collapse) await page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
+      await expect(inspector).toBeVisible()
+      const actions = await bar.boundingBox()
+      const panel = await inspector.boundingBox()
+      const viewport = await controls.boundingBox()
+      if (!actions || !panel || !viewport) throw new Error('Missing canvas controls')
+      expect(actions.y + actions.height).toBeLessThan(viewport.y)
+      expect(Math.max(actions.x + actions.width, viewport.x + viewport.width)).toBeLessThan(panel.x)
+      for (const button of [...await bar.getByRole('button').all(), inspector.getByTestId('node-run-button')]) {
+        expect(await button.evaluate(element => {
+          const rect = element.getBoundingClientRect()
+          return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.bottom - 4))
+        })).toBe(true)
+      }
+      await page.screenshot({ path: test.info().outputPath(`video-selection-${width}.png`) })
+    }
+  })
+})
+
 test('生图选中和取消选中时小地图与视口控件均可点击', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await openCanvas()

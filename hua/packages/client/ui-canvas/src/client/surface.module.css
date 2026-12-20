@@ -1446,16 +1446,14 @@
 .surface .imageOutput { width: 100%; padding: 0; cursor: zoom-in; }
 .entry button, .entry strong { white-space: nowrap; }
 .entry { overflow-x: auto; }
-.selectionBar[data-image-selected=true] {
+.surface:has(.surfaceInspector) .selectionBar {
   left: 12px;
-  bottom: 68px;
   transform: none;
-  max-width: calc(100% - min(320px, 42%) - 60px);
-  flex-wrap: wrap;
-  border-radius: 6px;
+  box-sizing: border-box;
+  max-width: calc(100% - var(--viewport-right) - 12px);
   white-space: nowrap;
 }
-.selectionBar[data-image-selected=true] .selectionSummary { display: none; }
+.surface:has(.surfaceInspector) .selectionSummary { display: none; }
 
 /* Connection slot handles */
 .surface .nodeHandle {
@@ -1672,7 +1670,7 @@
 }
 .surface:has(.selectionBar) .miniMap { --map-bottom: 172px; }
 @container (min-width: 1000px) {
-  .selectionBar:not([data-image-selected=true], [data-audio-selected=true]) { bottom: 34px; }
+  .surface:not(:has(.surfaceInspector)) .selectionBar:not([data-audio-selected=true]) { bottom: 34px; }
 }
 @container (max-width: 400px) {
   .surface:has(.selectionBar) .miniMap { --map-bottom: 208px; }

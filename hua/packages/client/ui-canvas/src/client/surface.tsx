@@ -1760,7 +1760,6 @@ export function Surface({
         role="toolbar"
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"
-        data-image-selected={selectedNode?.data.nodeType === 'image_generation'}
         data-audio-selected={selectedNode?.data.nodeType === 'local_upload' && selectedNode.data.media?.kind === 'audio'}
         data-selected-count={selectedNodes.length}
       >
