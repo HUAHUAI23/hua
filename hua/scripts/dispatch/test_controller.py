@@ -16,6 +16,7 @@ class Dispatch(unittest.TestCase):
         state = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         (state / "pools.conf").write_text("codex 2\naiproxy 2\n")
         self.enterContext(patch("controller.STATE", state))
+        self.enterContext(patch("common.AGY_MODEL", state / "agy-model"))
         self.enterContext(patch("controller.HEALTH", state / "health.json"))
         self.enterContext(patch("controller.slots", return_value={
             f"E{i}": f"E{i}-test" for i in range(1, 5)}))
@@ -25,7 +26,7 @@ class Dispatch(unittest.TestCase):
         self.issues = self.enterContext(patch("controller.gh"))
         self.enterContext(patch("controller.recorded_branch", return_value=None))
         self.idle = self.enterContext(patch("controller.idle", return_value=True))
-        self.pull = self.enterContext(patch("controller.pull", return_value=dict(comments=[])))
+        self.pull = self.enterContext(patch("controller.pull", return_value=dict(comments=[], isDraft=False)))
         self.start = self.enterContext(patch("controller.start"))
         self.enterContext(patch("controller.store"))
         self.enterContext(patch("controller.run"))
@@ -47,6 +48,22 @@ class Dispatch(unittest.TestCase):
             job = new_task(dict(issue, labels=set()), "E2", "codex", "E1-test")
             job.update(kind="review", slot="E1", pr=number + 10, pool=None, sid="old-session", sid_cli="codex")
             self.jobs.return_value.append(job)
+
+    @patch("controller.close_later")
+    @patch("rebase.read", return_value={})
+    def test_return_routes_to_branch_with_full_instruction(self, read_sync, close):
+        self.queue_reviews(1)
+        job = self.jobs.return_value[0]
+        for state, who in (("queued", "B0-claude"), ("waiting", "E1-test"), ("queued", "E4-other")):
+            with self.subTest(state=state, who=who):
+                job.update(state=state, kind="review", slot="E1", pool=None, sid="review")
+                note = f"/changes {who}\n修复超时"
+                self.pull.return_value = dict(number=11, state="OPEN", isDraft=False, headRefName="e2/T-fix",
+                                              headRefOid="head", commits=[dict(committedDate="1")],
+                                              comments=[dict(createdAt="2", body=note)])
+                cycle()
+                self.assertEqual((job["kind"], job["slot"], job["review_note"]), ("fix", "E2", note))
+                self.assertIn(note, command(dict(job, directory="checkout", id="E2-test"))[-1])
 
     def test_worker_distinguishes_resume_failure_from_quoted_error(self):
         job = dict(number=42, slot="E1", pool="agy", effort="high", kind="work",
@@ -265,7 +282,7 @@ class FixSlot(unittest.TestCase):
         self.job.update(kind="fix", head="ee13e29a", retries=2)
         self.pr.update(headRefOid="ee13e29a", commits=[dict(committedDate="03:06")],
                        comments=[dict(createdAt="02:26", body="/changes E3-codex"),
-                                 dict(createdAt="03:07", body="/changes E4-other")])
+                                 dict(createdAt="03:05", body="/changes E4-other")])
         self.finish_session()
         self.assertEqual((self.job["state"], self.job["kind"], self.job["slot"]),
                          ("queued", "review", None))

@@ -282,6 +282,12 @@ def reconcile(job, issue, health, now):
     elif state == "running" and error == "missing_session" and job.get("sid") and not job.get("timeout"):
         job.update(state="queued", after=0, sid=None, sid_cli=None)
     elif state == "queued":
+        if job["kind"] == "review":
+            pr = pull(job)
+            if pr and not pr["isDraft"] and decision(pr, job["reviewer"]):
+                stage(job, issue, pr)
+                close_later(job, now)
+                store(job)
         # 等待槽位期间，失败的检查可能已经重跑。
         if job["kind"] == "fix" and job.get("fix_for") == "checks":
             pr = pull(job)
