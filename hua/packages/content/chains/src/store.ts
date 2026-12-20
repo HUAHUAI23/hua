@@ -106,7 +106,7 @@ export class ChainStore {
   }
 
   /** 本地预览不派发 job，登记、逐镜计划和终态在同一事务内提交。 */
-  saveDraft(input: ChainInput, sessionId: SessionId, result: ChainCompletion, compilerVersion: string) {
+  saveDraft(input: ChainInput, sessionId: SessionId, result: ChainCompletion, compilerVersion: string): { created: boolean; run: ChainRun } {
     return storage(() => this.database.transaction(db => {
       const entry = this.#reserve(db, input, sessionId, result.usage.currency)
       if (entry.created) {
