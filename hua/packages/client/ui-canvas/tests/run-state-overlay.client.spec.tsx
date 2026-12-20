@@ -138,6 +138,18 @@ describe('NodeRunOverlay states and interactions', () => {
     }
   })
 
+  it.each([
+    ['PROVIDER_CONTENT_REJECTED', 'contentRejected', 'editRejectedPrompt'],
+    ['OutputImageSensitiveContentDetected', 'contentRejected', 'editRejectedPrompt'],
+    ['InputImageSensitiveContentDetected.PrivacyInformation', 'personRejected', 'editRejectedPerson'],
+  ])('explains %s without retrying unchanged content', (errorCode, label, hint) => {
+    render(<NodeRunOverlay nodeId={nodeId} nodeType="video_generation" runtime={{ status: 'failed', errorCode }}
+      t={t} flows={{ run: vi.fn(), cancel: vi.fn() }} />)
+    expect(screen.getByRole('alert').textContent).toContain(label)
+    expect(screen.getByTestId('node-run-error-summary').textContent).toBe(hint)
+    expect(screen.queryByTestId('node-run-retry-button')).toBeNull()
+  })
+
   it('shows localized error summary and retries failed node via flows.run', async () => {
     const runSpy = vi.fn().mockResolvedValue({ id: 'run-retry-1', createdAt: 2_000 })
     const flows: CanvasFlowActions = {
