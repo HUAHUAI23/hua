@@ -99,12 +99,12 @@ export function ComposeEditor({ scope, actions, t }: Props) {
             </label>
             {draft.clips.map((clip, i) => {
               const last = i === draft.clips.length - 1
-              const patch = (changes: Partial<typeof clip>) => edit({ ...draft, clips: draft.clips.with(i, { ...clip, ...changes }) })
+              const patch = (changes: Partial<typeof clip>) => { edit({ ...draft, clips: draft.clips.with(i, { ...clip, ...changes }) }) }
               return <fieldset key={i}>
                 <legend>{t('composeClip')} {i + 1} · {clip.mediaId}</legend>
-                {number(t('composeIn'), clip.inMs, inMs => patch({ inMs }))}
-                {number(t('composeOut'), clip.outMs, outMs => patch({ outMs }))}
-                {!last && number(t('composeFade'), clip.dissolveMs, dissolveMs => patch({ dissolveMs }))}
+                {number(t('composeIn'), clip.inMs, inMs => { patch({ inMs }) })}
+                {number(t('composeOut'), clip.outMs, outMs => { patch({ outMs }) })}
+                {!last && number(t('composeFade'), clip.dissolveMs, dissolveMs => { patch({ dissolveMs }) })}
                 <label><input type="checkbox" checked={clip.audio === 'mute'}
                   onChange={event => { patch({ audio: event.target.checked ? 'mute' : 'keep' }) }} />{t('composeMute')}</label>
                 <div className={styles.composeButtons}>
@@ -115,15 +115,15 @@ export function ComposeEditor({ scope, actions, t }: Props) {
               </fieldset>
             })}
             {draft.tracks.map((track, i) => {
-              const patch = (changes: Partial<typeof track>) => edit({ ...draft, tracks: draft.tracks.with(i, { ...track, ...changes }) })
+              const patch = (changes: Partial<typeof track>) => { edit({ ...draft, tracks: draft.tracks.with(i, { ...track, ...changes }) }) }
               return <fieldset key={i}>
                 <legend>{t('composeTrack')} {i + 1}</legend>
                 <label>{t('composeMedia')}<input className={styles.textInput} value={track.mediaId}
                   onChange={event => { patch({ mediaId: event.target.value }) }} /></label>
-                {number(t('composeIn'), track.inMs, inMs => patch({ inMs }))}
-                {number(t('composeOut'), track.outMs, outMs => patch({ outMs }))}
-                {number(t('composeAt'), track.atMs, atMs => patch({ atMs }))}
-                {number(t('composeGain'), track.gain, gain => patch({ gain }), 'any')}
+                {number(t('composeIn'), track.inMs, inMs => { patch({ inMs }) })}
+                {number(t('composeOut'), track.outMs, outMs => { patch({ outMs }) })}
+                {number(t('composeAt'), track.atMs, atMs => { patch({ atMs }) })}
+                {number(t('composeGain'), track.gain, gain => { patch({ gain }) }, 'any')}
                 <button type="button" className={styles.secondaryButton}
                   onClick={() => { edit({ ...draft, tracks: draft.tracks.toSpliced(i, 1) }) }}>{t('composeRemove')}</button>
                 {errors('tracks', i)}
@@ -133,11 +133,11 @@ export function ComposeEditor({ scope, actions, t }: Props) {
               edit({ ...draft, tracks: [...draft.tracks, { mediaId: '', inMs: 0, outMs: 1000, atMs: 0, gain: 1 }] })
             }}>+ {t('composeTrack')}</button>
             {draft.captions.map((caption, i) => {
-              const patch = (changes: Partial<typeof caption>) => edit({ ...draft, captions: draft.captions.with(i, { ...caption, ...changes }) })
+              const patch = (changes: Partial<typeof caption>) => { edit({ ...draft, captions: draft.captions.with(i, { ...caption, ...changes }) }) }
               return <fieldset key={i}>
                 <legend>{t('composeCaption')} {i + 1}</legend>
-                {number(t('composeIn'), caption.startMs, startMs => patch({ startMs }))}
-                {number(t('composeOut'), caption.endMs, endMs => patch({ endMs }))}
+                {number(t('composeIn'), caption.startMs, startMs => { patch({ startMs }) })}
+                {number(t('composeOut'), caption.endMs, endMs => { patch({ endMs }) })}
                 <label>{t('composeText')}<textarea className={styles.textInput} value={caption.text}
                   onChange={event => { patch({ text: event.target.value }) }} /></label>
                 <button type="button" className={styles.secondaryButton}

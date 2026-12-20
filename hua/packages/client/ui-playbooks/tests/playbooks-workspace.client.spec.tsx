@@ -177,7 +177,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       episodes: [{ episode: 1, title: 'One' }, { episode: 2, title: 'Two' }],
     })
     let reset: () => void
-    const compose: NonNullable<PlaybooksActions['compose']> = {
+    const compose = {
       plan: vi.fn().mockResolvedValue({ kind: 'planned', draft: {
         version: 1, tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },
         clips: [{ mediaId: newMediaObjectId(), inMs: 0, outMs: 4000, audio: 'keep', dissolveMs: 0 }],
@@ -192,14 +192,14 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${script.id}`))
     fireEvent.click(await screen.findByText(en.composeTitle))
-    return { a, b, canvases, compose, reset: () => reset() }
+    return { a, b, canvases, compose, reset: () => { reset() } }
   }
 
   it('切换分集保留成片草稿、任务回执和只读快照', async () => {
     const { compose } = await openProjectScript()
     const switchEpisode = async (value: string) => {
       fireEvent.change(screen.getByLabelText(en.detailEpisodeLabel), { target: { value } })
-      await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>(en.detailEpisodeLabel).value).toBe(value))
+      await waitFor(() => { expect(screen.getByLabelText<HTMLSelectElement>(en.detailEpisodeLabel).value).toBe(value) })
     }
     fireEvent.click(screen.getByText(en.composeLoad))
     fireEvent.change(await screen.findByLabelText(en.composeIn), { target: { value: '230' } })
@@ -219,9 +219,9 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   it('重连换序后继续使用作品原画布，画布改属或移除后要求重新选择', async () => {
     const { a, b, canvases, compose, reset } = await openProjectScript()
     canvases.reverse()
-    act(() => reset())
+    act(reset)
     const select = screen.getByTestId<HTMLSelectElement>('playbooks-scope-select')
-    await waitFor(() => expect(select.options[0]?.value).toBe(b.id))
+    await waitFor(() => { expect(select.options[0]?.value).toBe(b.id) })
     expect(select.value).toBe(a.id)
     fireEvent.click(screen.getByText(en.composeLoad))
     await screen.findByText(en.composeCheck)
@@ -233,12 +233,12 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(compose.create).toHaveBeenCalledWith(expect.objectContaining({ projectId: a.projectId }), expect.any(String))
 
     canvases[1] = { ...a, projectId: b.projectId }
-    act(() => reset())
+    act(reset)
     await screen.findByText(en.canvasUnavailable)
     expect(screen.queryByText(en.composeTitle)).toBeNull()
     canvases.pop()
-    act(() => reset())
-    await waitFor(() => expect(select.options).toHaveLength(2))
+    act(reset)
+    await waitFor(() => { expect(select.options).toHaveLength(2) })
     expect(select.value).toBe('')
     fireEvent.change(select, { target: { value: b.id } })
     await screen.findByTestId('playbooks-scripts-empty')
