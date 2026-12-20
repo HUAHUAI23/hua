@@ -12,7 +12,7 @@ import { mixAudio } from './mix.ts'
 import { muxOutput, type ComposeOutputProbe } from './mux.ts'
 import type { ComposeExecutor } from './persistent.ts'
 import { preflightCompose, resolveComposeConfig, type ComposePreflightOptions } from './preflight.ts'
-import { createWorkspace, removeWorkspace } from './workspace.ts'
+import { createWorkspace, removeWorkspace, runInWorkspace } from './workspace.ts'
 import { burnSubtitles } from './subtitle.ts'
 
 /** Host 为执行器提供项目预检、原件定位和私有临时目录所在卷的实时空间。 */
@@ -83,12 +83,18 @@ export function createComposeExecutor(options: ComposeRenderOptions,
       let itemIndex: number | undefined
       try {
         signal.throwIfAborted()
-        await preflightCompose({ ...options, config, signal }, projectId, edl)
-        signal.throwIfAborted()
-        execution.reportProgress({ stage, completed: 1, total: 1 })
         const directory = await createWorkspace(workRoot, execution)
         let retained = false
         try {
+          return await runInWorkspace(directory, render)
+        } finally {
+          if (!retained) await removeWorkspace(workRoot, execution)
+        }
+
+        async function render(): Promise<LocalTaskOutcome> {
+          await preflightCompose({ ...options, config, signal }, projectId, edl)
+          signal.throwIfAborted()
+          execution.reportProgress({ stage, completed: 1, total: 1 })
           stage = 'transcode'
           const total = edl.clips.length
           execution.reportProgress({ stage, completed: 0, total })
@@ -141,8 +147,6 @@ export function createComposeExecutor(options: ComposeRenderOptions,
             }
           }
           return outcome
-        } finally {
-          if (!retained) await removeWorkspace(workRoot, execution)
         }
       } catch (cause) {
         if (cause instanceof LocalTaskError) throw cause

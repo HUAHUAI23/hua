@@ -7,11 +7,13 @@ import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as Compose from '@hua/compose'
 import { TaskInitiatorSchema } from '@hua/contracts'
 import * as Db from '@hua/db'
-import type { Ffmpeg } from '@hua/ffmpeg'
+import { Config, type Ffmpeg } from '@hua/ffmpeg'
 import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS } from '@hua/gen-tasks'
 import { newProjectId, uuidv7 } from '@hua/ids'
 import * as Media from '@hua/media-store'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { execute } from '../../ffmpeg/src/process.ts'
+import { createWorkspace, runInWorkspace } from '../src/workspace.ts'
 import { project } from './fixture.ts'
 import { sandbox } from './render-fixture.ts'
 
@@ -194,34 +196,68 @@ it.each([
   }
 })
 
-it.skipIf(process.platform === 'win32')('旧进程仍使用本代目录时保留文件，退出后再次启动再清理', async () => {
+const resident = "require('node:fs').writeFileSync(process.argv[1], 'partial'); setInterval(() => {}, 1000)"
+
+it.skipIf(process.platform === 'win32')('恢复时终止本代次的常驻命令，确认退出后清理并只结算一次', async () => {
   const { tasks, submit, projectId, refs, receipts, boot, settled, root } = await setup()
   const { taskId } = await submit()
   tasks.claim(projectId, taskId)
-  const directory = join(root, taskId, '1')
-  await mkdir(directory, { recursive: true })
+  const directory = await createWorkspace(root, { taskId, generation: 1 })
   const part = join(directory, 'part.mp4')
   const previous = new Context()
   onTestFinished(() => previous.fiber.dispose())
   await previous.plugin(LocalSubprocessRuntime).await()
   const stop = new AbortController()
-  const child = previous.subprocess.spawn({
-    argv: [process.execPath, '-e', "require('node:fs').writeFileSync(process.argv[1], 'partial'); setInterval(() => {}, 1000)", part],
-    cwd: directory, signal: stop.signal, graceMs: 1000,
+  const spawn = vi.spyOn(previous.subprocess, 'spawn')
+  const command = runInWorkspace(directory, () => execute(previous.subprocess,
+    Config({ resourceRoot: directory }), stop.signal, process.execPath, ['-e', resident, part], {}))
+    .catch((error: unknown) => error)
+  try {
+    await vi.waitFor(() => expect(existsSync(part)).toBe(true), { timeout: 5000 })
+    const child = spawn.mock.results[0]
+    if (child?.type !== 'return') throw new Error('Expected a managed child process')
+    expect(await child.value.waitForExit(AbortSignal.timeout(50))).toBe(false)
+    for (let i = 0; i < 2; i++) {
+      const restored = await boot()
+      expect(await child.value.waitForExit(AbortSignal.timeout(1000))).toBe(true)
+      expect(await command).toMatchObject({ code: 'HUA_FFMPEG_FAILED' })
+      expect(await readdir(root)).toEqual([])
+      expect(restored.tasks.get(projectId, taskId)).toMatchObject({
+        status: 'failed', error: { code: 'HUA_COMPOSE_INTERRUPTED' },
+      })
+      expect(settled).toEqual(['failed'])
+      expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
+      expect(refs()).toEqual([])
+    }
+  } finally {
+    stop.abort()
+    await command
+  }
+})
+
+it.skipIf(process.platform === 'win32')('仅命令行匹配时不杀进程，不清理或结算未确认退出的任务', async () => {
+  const { ctx, tasks, submit, projectId, refs, receipts, settled, root } = await setup()
+  const { taskId } = await submit()
+  tasks.claim(projectId, taskId)
+  const directory = await createWorkspace(root, { taskId, generation: 1 })
+  const part = join(directory, 'part.mp4')
+  const child = ctx.subprocess.spawn({
+    argv: [process.execPath, '-e', resident, part], cwd: root, graceMs: 1000,
     stdio: { stdin: 'ignore', stdout: { maxBytes: 1024 }, stderr: { maxBytes: 1024 } },
   })
   try {
     await vi.waitFor(() => expect(existsSync(part)).toBe(true), { timeout: 5000 })
-    await boot()
+    await expect(Compose.apply(ctx, { recoveryProbeTimeoutMs: 1000 })).rejects.toMatchObject({
+      code: 'HUA_COMPOSE_PERSISTENCE_FAILED',
+    })
+    expect(await child.waitForExit(AbortSignal.timeout(50))).toBe(false)
     expect(existsSync(part)).toBe(true)
+    expect(tasks.get(projectId, taskId)?.status).toBe('running')
+    expect(refs()).toEqual([{ media_id: expect.any(String), role: 'input' }])
+    expect(receipts()).toEqual([])
+    expect(settled).toEqual([])
   } finally {
-    stop.abort()
+    child.terminate()
     await child.done
   }
-  expect(await child.waitForExit(AbortSignal.timeout(5000))).toBe(true)
-  await boot()
-  expect(await readdir(root)).toEqual([])
-  expect(settled).toEqual(['failed'])
-  expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
-  expect(refs()).toEqual([])
 })

@@ -1,6 +1,8 @@
 /** 每个执行代次独占一个目录。重启清理只接受 TSK 记录的代次。 */
-import { lstat, mkdir, readdir, rm, rmdir } from 'node:fs/promises'
+import { lstat, mkdir, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { withFfmpegLease } from '@hua/ffmpeg'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocalTaskExecution } from '@hua/gen-tasks'
 import type { ComposeConfig } from './preflight.ts'
@@ -22,6 +24,16 @@ export async function createWorkspace(root: string, { taskId, generation }: Atte
   return directory
 }
 
+const leaseName = '.ffmpeg'
+
+/** 预检、渲染和 MED 探测共用本代次的私有文件。 */
+export async function runInWorkspace<T>(directory: string, work: () => Promise<T>): Promise<T> {
+  if (process.platform === 'win32') return work()
+  const lease = join(directory, leaseName)
+  await writeFile(lease, '', { flag: 'wx', mode: 0o600 })
+  return withFfmpegLease(lease, work)
+}
+
 /** 只删除自己的代次。保留并行或更新代次所在的父目录。 */
 export async function removeWorkspace(root: string, { taskId, generation }: Attempt) {
   const parent = join(root, taskId)
@@ -38,15 +50,29 @@ export async function removeWorkspace(root: string, { taskId, generation }: Atte
   }
 }
 
-/** Windows 的受管 Job 随 Host 断连终止。POSIX 另查仍使用本代目录的孤儿进程。 */
-async function released(ctx: Context, root: string, { taskId, generation }: Attempt, config: ComposeConfig) {
-  if (process.platform === 'win32') return true
-  const probe = ctx.subprocess.spawn({
-    argv: ['/usr/bin/pgrep', '-f', `/compose/${taskId}/${generation}/`],
-    cwd: root, signal: AbortSignal.timeout(config.recoveryProbeTimeoutMs), graceMs: config.recoveryProbeGraceMs,
-    stdio: { stdin: 'ignore', stdout: { maxBytes: 1 }, stderr: { maxBytes: 1 } },
-  })
-  return (await probe.done).exitCode === 1
+/** 只撤销本代次的文件。pgrep 只确认退出，绝不用它选择信号接收者。 */
+async function stopPrevious(ctx: Context, root: string, { taskId, generation }: Attempt, config: ComposeConfig) {
+  if (process.platform === 'win32') return
+  const directory = join(root, taskId, String(generation))
+  try {
+    if (!(await lstat(directory)).isDirectory()) throw new ComposeError('HUA_COMPOSE_PERSISTENCE_FAILED')
+    await unlink(join(directory, leaseName))
+  } catch (error) {
+    if (!missing(error)) throw error
+  }
+  const signal = AbortSignal.timeout(config.recoveryProbeTimeoutMs)
+  while (!signal.aborted) {
+    const probe = ctx.subprocess.spawn({
+      argv: ['/usr/bin/pgrep', '-f', `/compose/${taskId}/${generation}/`],
+      cwd: root, signal, graceMs: config.recoveryProbeGraceMs,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 1 }, stderr: { maxBytes: 1 } },
+    })
+    const { exitCode } = await probe.done
+    if (exitCode === 1 && !signal.aborted) return
+    if (exitCode !== 0 || signal.aborted) break
+    await delay(config.recoveryProbeIntervalMs, undefined, { signal })
+  }
+  throw new ComposeError('HUA_COMPOSE_PERSISTENCE_FAILED')
 }
 
 /** 在 TSK 恢复并开始调度前处理上次退出遗留的工作目录。 */
@@ -62,8 +88,13 @@ export async function recoverWorkspaces(ctx: Context, root: string, config: Comp
     if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 1) continue
     const attempt = { taskId, generation }
     try {
-      if (await released(ctx, root, attempt, config)) await removeWorkspace(root, attempt)
-      else ctx.logger.warn('合成进程尚未确认退出，保留临时目录', attempt)
+      await stopPrevious(ctx, root, attempt, config)
+    } catch (cause) {
+      ctx.logger.warn('无法确认旧合成进程退出，暂停恢复并保留输入和临时目录', { ...attempt, cause })
+      throw new ComposeError('HUA_COMPOSE_PERSISTENCE_FAILED', { cause })
+    }
+    try {
+      await removeWorkspace(root, attempt)
     } catch (error) {
       ctx.logger.warn('合成临时目录清理失败，将在下次启动时重试', { ...attempt, error })
     }
