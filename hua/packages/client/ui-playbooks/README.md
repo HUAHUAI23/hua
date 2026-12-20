@@ -7,7 +7,7 @@
 - 通过 `ctx.slots` 注册 `main` 面板（`PLAYBOOKS_PANEL_ID = 'hua-playbooks'`）与 `sidebar.panellist` 入口，并保留右栏当前画布会话（`hua.playbooks.conversation`）。
 - 提供作品列表（书本封面、搜索、分页、空态/失败态与重试）、方法库浏览（摘要列表、快照详情、直接选用创建）、作品创建向导（标题、方法选择器、DOC 原文版本选择与缺原文跳转、分集目录编辑、防重复提交）以及已打开作品的工作台外壳视图。
 - 画布列表或方法列表刷新失败时，只要当前画布未变，方法编辑弹窗保留草稿并提供重试。重试不会发布方法。
-- 支持与画布面板（`hua-canvas`）往返切换，以及经 `hua/playbooks/navigate` 打开指定视图或作品。按来源画布保留右栏会话，列表和作品订阅使用对应项目或独立画布作用域。作品首次读取使用回执的阶段、步骤和集号。
+- 支持与画布面板（`hua-canvas`）往返切换，以及经 `hua/playbooks/navigate` 打开指定视图或作品。按来源画布保留右栏会话，列表和作品订阅使用对应项目或独立画布作用域。作品首次读取使用回执的阶段、步骤和集号。方法卡片直接按回执 ID 加载详情并预选创建方法，即使列表尚未加载到该页。
 - 复用 `@hua/playbooks` 的 `PlaybooksController`（`@hua/playbooks/remote`）与 `PlaybookScriptSync`，不重复挂载 `canvasRemote` / `documentsRemote` / `layoutRemote`。
 
 ## 移植说明

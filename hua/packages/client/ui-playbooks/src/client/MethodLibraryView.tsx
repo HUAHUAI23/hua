@@ -37,18 +37,18 @@ export function MethodLibraryView({
   onUseMethod,
   t,
 }: MethodLibraryViewProps) {
-  const [selectedId, setSelectedId] = useState<MethodId | undefined>(initialMethodId)
   const [editing, setEditing] = useState<MethodSnapshot | 'new'>()
   const closeEditor = useCallback(() => { setEditing(undefined) }, [])
   const selectPublished = useCallback((result: MethodSnapshot) => {
-    setSelectedId(result.id)
+    setRequestedId(result.id)
     setEditing(undefined)
   }, [])
   const create = <button type="button" className={styles.secondaryButton} onClick={() => { setEditing('new') }}>{t('newMethod')}</button>
+  const [requestedId, setRequestedId] = useState<MethodId | undefined>(initialMethodId)
   const methodsQuery = useMethodsPagesQuery(actions, scope, true)
 
   useEffect(() => {
-    if (initialMethodId) setSelectedId(initialMethodId)
+    setRequestedId(initialMethodId)
   }, [initialMethodId])
 
   const allMethods = useMemo(
@@ -60,13 +60,7 @@ export function MethodLibraryView({
     [allMethods, searchQuery],
   )
 
-  useEffect(() => {
-    if (methodsQuery.isLoading || methodsQuery.isPending) return
-    if (selectedId && allMethods.some(item => item.id === selectedId)) return
-    const first = visibleMethods[0]
-    setSelectedId(first?.id)
-  }, [allMethods, methodsQuery.isLoading, methodsQuery.isPending, selectedId, visibleMethods])
-
+  const selectedId = requestedId ?? visibleMethods[0]?.id
   const detailQuery = useMethodSnapshotQuery(actions, selectedId)
 
   if (methodsQuery.isLoading) {
@@ -134,7 +128,7 @@ export function MethodLibraryView({
                   <button
                     aria-current={active ? 'true' : undefined}
                     className={active ? `${styles.methodListItem} ${styles.methodListItemActive}` : styles.methodListItem}
-                    onClick={() => { setSelectedId(method.id) }}
+                    onClick={() => { setRequestedId(method.id) }}
                     type="button"
                   >
                     <span className={styles.methodItemTitle}>{method.name}</span>

@@ -763,3 +763,36 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   await waitFor(() => expect(view.getByLabelText('Episode')).toHaveProperty('value', '1'))
   expect(watch).toHaveBeenCalledTimes(1)
 })
+
+it('opens and preselects the 21st method from its recorded preview before loading page two', async () => {
+  stubDomApis()
+  const { canvasId, scope } = writingTarget
+  const canvas = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId: SessionId('canvas-b') }
+  const methods = Array.from({ length: 21 }, (_, index) => ({
+    id: `018f2f4e-7a50-7cc0-8a12-0d8d4ef0b2${String(index).padStart(2, '0')}`,
+    name: `Method ${index + 1}`, scope, stageCount: 1, updatedAt: 21 - index,
+  }))
+  const target = methods[20]!
+  const last = methods[19]!
+  const listMethods = vi.fn(async () => ({ ok: true, value: {
+    items: methods.slice(0, 20), next: { limit: 20, before: { id: last.id, updatedAt: last.updatedAt } },
+  } }))
+  const method = vi.fn(async (id: string) => ({ ok: true, value: {
+    ...methods.find(item => item.id === id), language: 'en', delivery: { stageId: 'drafts', stepId: 'write' },
+    stages: [{ id: 'drafts', title: 'Drafts', steps: [{ id: 'write', title: 'Write' }] }],
+  } }))
+  const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', canvas.sessionId, {
+    canvas: { list: async () => ({ ok: true, value: { items: [canvas], views: [] } }) },
+    canvasLayout: {}, documents: { list: async () => ({ ok: true, value: [] }) }, cardTasks: {},
+    playbooks: { list: async () => ({ ok: true, value: { items: [] } }), listMethods, method },
+  }, true)
+  onTestFinished(() => runtime.dispose())
+  const card = (await view.findByText('Writing · Method preview')).closest('section')!
+  expect(method).not.toHaveBeenCalled()
+  fireEvent.click(card.querySelector('button')!)
+  await view.findByText('Method 20')
+  expect((await view.findByTestId('method-snapshot-detail')).textContent).toContain(target.name)
+  fireEvent.click(view.getByTestId('method-use-to-create'))
+  expect((await view.findByTestId('playbook-method-picker-trigger')).textContent).toContain(target.name)
+  expect(method.mock.calls).toEqual([[target.id]])
+})
