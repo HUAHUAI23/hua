@@ -1,0 +1,48 @@
+{
+  "name": "@hua/tool-playbooks",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
+    "@deepseek-ai/dsh-token-meter": "workspace:~",
+    "@deepseek-ai/dsh-tool-testkit": "workspace:~",
+    "@hua/canvas-yjs": "workspace:~",
+    "@hua/chains": "workspace:~",
+    "@hua/db": "workspace:~",
+    "@hua/policy": "workspace:~",
+    "@hua/usage": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-brand": "workspace:~",
+    "@deepseek-ai/dsh-error": "workspace:~",
+    "@deepseek-ai/dsh-tools": "workspace:~",
+    "@deepseek-ai/dsh-user-approval": "workspace:~",
+    "@deepseek-ai/dsh-util-values": "workspace:~",
+    "@hua/agent-kit": "workspace:~",
+    "@hua/canvas": "workspace:~",
+    "@hua/connections": "workspace:~",
+    "@hua/contracts": "workspace:~",
+    "@hua/documents": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "@hua/playbooks": "workspace:~"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types",
+    "src"
+  ]
+}

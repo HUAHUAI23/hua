@@ -58,7 +58,8 @@
     "@hua/tool-flows": "workspace:~",
     "@hua/tool-generate": "workspace:~",
     "@hua/tool-reference": "workspace:~",
-    "@hua/tool-media": "workspace:~"
+    "@hua/tool-media": "workspace:~",
+    "@hua/tool-playbooks": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",

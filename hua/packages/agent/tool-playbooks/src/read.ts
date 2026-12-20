@@ -1,0 +1,116 @@
+/** 只投影当次定位、版本与诊断。正文和候选分别由 DOC 和 CHN 分页读取。 */
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { InferArgs } from '@deepseek-ai/dsh-tools'
+import type { DocumentScope } from '@hua/documents'
+import {
+  PlaybookError, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
+} from '@hua/playbooks'
+import { focus, integer, position, text } from './input.ts'
+
+export const read = {
+  view: { ...text, enum: ['methods', 'scripts', 'method', 'script', 'history', 'episodes', 'changes'] },
+  id: { type: 'string', description: '列表以外必填，method 传方法 ID，其余传作品 ID。' },
+  position,
+  limit: { type: 'integer', description: '每页 1–20 条，默认 2。' },
+  before: { type: 'object', additionalProperties: false, properties: { updatedAt: integer, id: text }, description: '列表续读用 next.before。' },
+  offset: { type: 'integer', description: '详情续读用 next.offset，从 0 开始。' },
+} as const
+
+function invalid(): never {
+  throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+}
+
+/** @param scope - 会话绑定域。
+ * @param value - 由 Host 返回的记录。
+ * @returns 域内记录。
+ */
+export function scoped<T extends { scope: DocumentScope }>(scope: DocumentScope, value: T): T {
+  if (scope.kind !== value.scope.kind || scope.id !== value.scope.id) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  return value
+}
+
+function page<T>(rows: readonly T[], offset: number, limit: number) {
+  const end = offset + limit
+  return { items: rows.slice(offset, end), ...(end < rows.length && { next: { offset: end, limit } }) }
+}
+
+/** @param method - 已发布的方法。
+ * @param offset - 步骤起点。
+ * @param limit - 单页步骤数。
+ * @returns 阶段与步骤索引，省略写作指令。
+ */
+export function preview(method: MethodSnapshot, offset = 0, limit = 2) {
+  const steps = method.stages.flatMap(stage => stage.steps.map(step => ({
+    stageId: stage.id, stage: stage.title.slice(0, 24), stepId: step.id, title: step.title.slice(0, 24), scope: step.scope,
+  })))
+  return { status: 'method', methodId: method.id, stageCount: method.stageCount, ...page(steps, offset, limit) }
+}
+
+/** @param cp - 已落库的检查点。
+ * @returns 固定到该次保存的文档版本。
+ */
+export function receipt(cp: Checkpoint) {
+  return { checkpointId: cp.id, document: { documentId: cp.documentId, version: cp.version } }
+}
+
+/** @param run - 本次读取的运行。
+ * @returns 后台任务、候选链与安全诊断。
+ */
+export function running(run: RunView) {
+  return {
+    scriptId: run.scriptId, position: { ...run.position }, runId: run.id, status: run.state,
+    ...(run.jobId && { jobId: run.jobId }), ...(run.chainRunId && { chainRunId: run.chainRunId }),
+    ...(run.errorCode && { errorCode: run.errorCode }), ...(run.chainErrorCode && { causeCode: run.chainErrorCode }),
+    ...(run.usage && { usage: { amount: run.usage.amount, currency: run.usage.currency } }),
+  }
+}
+
+function summary(work: ScriptView) {
+  const latest = work.checkpoints.at(-1)
+  const active = work.activeRun
+  const here = active && active.position.stageId === work.focus.stageId && active.position.stepId === work.focus.stepId
+    && active.position.episode === work.focus.episode
+  return {
+    status: 'script', scriptId: work.id, revision: work.revision, position: { ...work.focus }, actions: [...work.actions],
+    ...(latest && receipt(latest)),
+    ...(here ? running(active) : active && { activeRunId: active.id }),
+    ...(work.waiting.length && { waiting: work.waiting.slice(0, 2).map(p => ({ ...p })) }),
+    ...(work.changes.length && { status: 'stale', changes: work.changes.slice(0, 1).map(change => ({
+      ...change, position: change.position && { ...change.position },
+    })) }),
+  }
+}
+
+/** @param service - 共享工作台。
+ * @param scope - 会话作用域。
+ * @param args - 分页和定位条件。
+ * @returns 不含正文的单页。
+ */
+export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs<typeof read>) {
+  const { view, id, before, limit = 2, offset = 0 } = args
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20 || !Number.isSafeInteger(offset) || offset < 0) invalid()
+  if (view === 'methods' || view === 'scripts') {
+    if (id !== undefined || args.position || args.offset !== undefined) invalid()
+    const cursor = { limit, ...(before && { before: { updatedAt: before.updatedAt, id: brandString<MethodId | ScriptId>(before.id) } }) }
+    const result = view === 'methods' ? service.listMethods(scope, cursor) : service.list(scope, cursor)
+    const items = result.items.map(item => 'name' in item
+      ? { id: item.id, name: item.name.slice(0, 24), stageCount: item.stageCount }
+      : { id: item.id, title: item.title.slice(0, 24), revision: item.revision })
+    const next = result.next?.before
+    return { status: view, items, ...(next && { next: { limit, before: { ...next } } }) }
+  }
+  if (!id || before) invalid()
+  if (view === 'method') {
+    if (args.position) invalid()
+    return preview(scoped(scope, service.method(brandString<MethodId>(id))), offset, limit)
+  }
+  const work = scoped(scope, service.read(brandString<ScriptId>(id), args.position && focus(args.position)))
+  if (view === 'script') {
+    if (args.offset !== undefined || args.limit !== undefined) invalid()
+    return summary(work)
+  }
+  const key = { status: view, scriptId: work.id, revision: work.revision }
+  if (view === 'episodes') return { ...key, ...page(work.episodes.map(e => ({ ...e })), offset, limit) }
+  if (view === 'changes') return { ...key, ...page(work.changes.map(c => ({ ...c, position: c.position && { ...c.position } })), offset, limit) }
+  return { ...key, ...page(work.checkpoints.map(cp => ({ ...receipt(cp), seq: cp.seq, kind: cp.kind })), offset, limit) }
+}

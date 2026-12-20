@@ -1549,6 +1549,9 @@ importers:
       '@hua/tool-media':
         specifier: workspace:~
         version: link:../../packages/agent/tool-media
+      '@hua/tool-playbooks':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-playbooks
       '@hua/tool-reference':
         specifier: workspace:~
         version: link:../../packages/agent/tool-reference
@@ -2024,6 +2027,9 @@ importers:
       '@hua/tool-media':
         specifier: workspace:~
         version: link:../tool-media
+      '@hua/tool-playbooks':
+        specifier: workspace:~
+        version: link:../tool-playbooks
       '@hua/tool-reference':
         specifier: workspace:~
         version: link:../tool-reference
@@ -2532,6 +2538,79 @@ importers:
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@22.20.1)
+
+  hua/packages/agent/tool-playbooks:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:~
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/user-approval
+      '@deepseek-ai/dsh-util-values':
+        specifier: workspace:~
+        version: link:../../../../packages/util/values
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/playbooks':
+        specifier: workspace:~
+        version: link:../../content/playbooks
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-token-meter':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/token-meter
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@hua/canvas-yjs':
+        specifier: workspace:~
+        version: link:../../canvas/canvas-yjs
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../../content/chains
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../policy
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
 
   hua/packages/agent/tool-reference:
     dependencies:
