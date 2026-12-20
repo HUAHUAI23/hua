@@ -2,8 +2,10 @@ import { z } from 'zod'
 import { deviceIdSchema } from '../auth/contracts.ts'
 import { accountSchemas, pagination } from './account.ts'
 import { commerceSchemas, idempotencyKey, orderQuery } from './commerce.ts'
+import { billingSchemas, transactionQuery } from './billing.ts'
+import { catalogQuery, clientQuery, platformSchemas } from './platform.ts'
 
-const schemas = { ...accountSchemas, ...commerceSchemas }
+const schemas = { ...accountSchemas, ...commerceSchemas, ...billingSchemas, ...platformSchemas }
 type Name = keyof typeof schemas
 const directory = new URL('../../../openapi/', import.meta.url)
 export const output = new URL('cloud.json', directory)
@@ -71,6 +73,25 @@ function browserPost(operationId: string, summary: string, body: Name, result?: 
   }
 }
 
+function latest(operationId: string, summary: string, result: Name, query: z.ZodObject) {
+  return {
+    operationId, summary, security: [],
+    parameters: [...client, ...Object.entries(query.shape).map(([name, schema]) => ({
+      ...parameter(name, 'query', schema), ...(name === 'kinds' && { style: 'form', explode: false }),
+    }))],
+    responses: { 200: response(result), 400: errors[400], 404: errors[404] },
+  }
+}
+
+function admin(operationId: string, summary: string, result: Name, parameters: ReturnType<typeof parameter>[], body?: Name) {
+  return {
+    operationId, summary, parameters, security: [{ adminAuth: [] }],
+    ...(body && { requestBody: { required: true, content: content(body) } }),
+    responses: { ...errors, 200: response(result), 403: response('ApiError'), 409: response('ApiError') },
+  }
+}
+
+const configId = parameter('id', 'path', z.string().min(1))
 const routes = {
   '/auth/login': { post: browserPost('login', 'Sign in with a password', 'LoginForm') },
   '/auth/authorize': {
@@ -105,6 +126,38 @@ const routes = {
     },
   },
   '/v1/entitlements': { get: desktop('getEntitlements', 'Get signed account entitlements', 'Entitlements') },
+  '/v1/billing/overview': { get: desktop('billingOverview', 'Get balances and monthly usage', 'BillingOverview') },
+  '/v1/billing/transactions': {
+    get: desktop('billingTransactions', 'List account transactions', 'BillingTransactions',
+      Object.entries(transactionQuery.shape).map(([name, schema]) => parameter(name, 'query', schema, false))),
+  },
+  '/v1/pricing/estimate': {
+    post: {
+      ...desktop('estimate', 'Estimate usage without reserving credits', 'Estimate'),
+      requestBody: { required: true, content: content('EstimateRequest') },
+      responses: { ...errors, 200: response('Estimate'), 409: response('ApiError') },
+    },
+  },
+  '/v1/catalog/latest': { get: latest('latestCatalog', 'Get latest signed manifests newer than since', 'Catalog', catalogQuery) },
+  '/v1/client/latest': { get: latest('latestClient', 'Get the matching client release', 'ClientRelease', clientQuery) },
+  '/v1/admin/products/{id}': {
+    put: admin('putProduct', 'Update a product at the expected version', 'ConfigurationVersion', [configId], 'PutProduct'),
+  },
+  '/v1/admin/pricing-rules/{id}': {
+    put: admin('putPricingRule', 'Update a pricing rule at the expected version', 'ConfigurationVersion', [configId], 'PutPricingRule'),
+  },
+  '/v1/admin/payment-methods/{id}': {
+    put: admin('putPaymentMethod', 'Update payment configuration by key reference', 'PaymentMethodStatus', [configId], 'PutPaymentMethod'),
+  },
+  '/v1/admin/payments/{id}/sync': {
+    post: admin('syncPayment', 'Recheck a payment without initiating a charge', 'PaymentSync', [parameter('id', 'path', z.uuid()), key]),
+  },
+  '/v1/admin/catalog/releases': {
+    post: admin('publishCatalog', 'Publish a signed public artifact', 'CatalogManifest', [key], 'PublishCatalog'),
+  },
+  '/v1/admin/client/releases': {
+    post: admin('publishClient', 'Publish a client version', 'ClientRelease', [key], 'PublishClient'),
+  },
 }
 
 /** Preserve the original operation IDs, status codes, headers and security for all M0 paths. */
@@ -122,6 +175,7 @@ export async function generateOpenApi() {
       ...auth.components,
       securitySchemes: {
         ...auth.components.securitySchemes,
+        adminAuth: { type: 'http', scheme: 'bearer', description: 'Internal network only. Requires an authorized operator role.' },
         browserSession: { type: 'apiKey', in: 'cookie', name: 'hua_browser_auth' },
       },
       schemas: Object.fromEntries(Object.entries(schemas).map(([name, schema]) => [name, jsonSchema(schema)])),
