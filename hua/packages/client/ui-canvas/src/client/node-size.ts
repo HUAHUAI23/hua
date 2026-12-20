@@ -1,18 +1,8 @@
 /** Canvas dimensions in flow coordinates. Explicit Host frames take precedence. */
 import type { CanvasNode } from '@hua/contracts'
+import { canvasNodeSizes as nodeSizes } from '@hua/canvas-yjs/types'
 
-const media = { w: 390, h: 292 }
-
-/** Default sizes shared by the registry, insertion and mirror projection. */
-export const nodeSizes = {
-  text: { w: 224, h: 160 },
-  image_generation: media,
-  video_generation: media,
-  local_upload: media,
-  document_ref: { w: 420, h: 180 },
-  flow_group: { w: 560, h: 340 },
-  node_group: { w: 520, h: 300 },
-}
+export { nodeSizes }
 
 function parseRatio(value: unknown, pattern: RegExp) {
   if (typeof value !== 'string') return
@@ -26,7 +16,7 @@ const aspectPattern = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/
 const sizePattern = /^(\d+(?:\.\d+)?)\s*[xX]\s*(\d+(?:\.\d+)?)$/
 
 /** Expand a default media frame to match its upload dimensions or generation parameters. */
-export function nodeSize(data: CanvasNode['data'] | Pick<Extract<CanvasNode['data'], { nodeType: 'local_upload' }>, 'nodeType' | 'media'>, fallback = nodeSizes[data.nodeType]) {
+export function nodeSize(data: CanvasNode['data'] | Pick<Extract<CanvasNode['data'], { nodeType: 'local_upload' }>, 'nodeType' | 'media'>, fallback: { w: number; h: number } = nodeSizes[data.nodeType]) {
   let ratio: number | undefined
   if (data.nodeType === 'local_upload') {
     const { width, height } = data.media ?? {}

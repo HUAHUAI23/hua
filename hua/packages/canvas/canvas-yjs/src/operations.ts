@@ -5,6 +5,7 @@ import {
   type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
+import { canvasNodeSizes } from './types.ts'
 import type { CanvasWrite } from './index.ts'
 
 /**
@@ -17,12 +18,11 @@ export function invalidOperation(message: string, cause?: unknown): CanvasError 
 }
 
 function defaultFrame(nodes: Iterable<CanvasNode>): NodeFrame {
-  const defaultWidth = 280
-  const gap = 40
+  const gap = 240
   let right = -Infinity
   let top = Infinity
-  for (const { frame } of nodes) {
-    right = Math.max(right, frame.position.x + (frame.size?.width ?? defaultWidth))
+  for (const { frame, data } of nodes) {
+    right = Math.max(right, frame.position.x + (frame.size?.width ?? canvasNodeSizes[data.nodeType].w))
     top = Math.min(top, frame.position.y)
   }
   if (right === -Infinity) return { position: { x: 0, y: 0 } }

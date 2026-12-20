@@ -850,8 +850,8 @@ describe('@hua/canvas-yjs', () => {
       { op: 'add_node', node, tempId: 'last' },
     ], origin)
     const nodes = service.read(id).nodes
-    const first = nodes.find(entry => entry.frame.position.x === 1780)
-    const last = nodes.find(entry => entry.frame.position.x === 2420)
+    const first = nodes.find(entry => entry.frame.position.x === 1980)
+    const last = nodes.find(entry => entry.frame.position.x === 2908)
     expect(first?.frame.position.y).toBe(-70)
     expect(last?.frame.position.y).toBe(-70)
     expect(nodes).toHaveLength(5)
