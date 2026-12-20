@@ -34,6 +34,7 @@ import { GenerationNodeInspector } from './generation-inspector.tsx'
 import { formatVideoDuration, resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
 import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
 import { isGroupNodeType } from './group-layout.ts'
+import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 /** Shared runtime context consumed by memoized node views inside React Flow. */
@@ -109,13 +110,13 @@ export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasA
 export const textNodeDefinition: NodeUiDefinition = {
   type: 'text',
   render: TextNodeCard,
-  defaultSize: { w: 280, h: 132 },
+  defaultSize: nodeSizes.text,
   handles: node => resolveNodeHandles(node),
 }
 
 const uploadNodeDefinition: NodeUiDefinition = {
   type: 'local_upload',
-  defaultSize: { w: 280, h: 220 },
+  defaultSize: nodeSizes.local_upload,
   handles: node => resolveNodeHandles(node),
   render({ node, selected, urlFor, onOpenMedia }) {
     if (node.data.nodeType !== 'local_upload') return null
@@ -144,7 +145,7 @@ const uploadNodeDefinition: NodeUiDefinition = {
 
 const imageNodeDefinition: NodeUiDefinition = {
   type: 'image_generation',
-  defaultSize: { w: 280, h: 240 },
+  defaultSize: nodeSizes.image_generation,
   handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
   inspector: GenerationNodeInspector,
   render({ node, selected, runtime, t, urlFor, onOpenMedia }) {

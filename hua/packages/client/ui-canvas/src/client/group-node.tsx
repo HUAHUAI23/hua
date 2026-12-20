@@ -5,6 +5,7 @@ import type { NodeId } from '@hua/ids'
 import { localizeGenerationError } from './generation-inspector.tsx'
 import { GROUP_PADDING_TOP } from './group-layout.ts'
 import type { CanvasNodeRuntimeState, CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
+import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 const GROUP_CHROME_GAP = 16
@@ -480,7 +481,7 @@ const NO_GROUP_HANDLES: HandleSpec[] = []
 export const flowGroupNodeDefinition: NodeUiDefinition = {
   type: 'flow_group',
   render: FlowGroupNodeCard,
-  defaultSize: { w: 360, h: 220 },
+  defaultSize: nodeSizes.flow_group,
   handles: () => NO_GROUP_HANDLES,
 }
 
@@ -488,6 +489,6 @@ export const flowGroupNodeDefinition: NodeUiDefinition = {
 export const nodeGroupNodeDefinition: NodeUiDefinition = {
   type: 'node_group',
   render: NodeGroupNodeCard,
-  defaultSize: { w: 360, h: 220 },
+  defaultSize: nodeSizes.node_group,
   handles: () => NO_GROUP_HANDLES,
 }

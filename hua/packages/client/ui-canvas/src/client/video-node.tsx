@@ -6,6 +6,7 @@ import { GenerationNodeInspector, localizeGenerationError } from './generation-i
 import { evaluateGenerationRunReadiness, type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, NodeUiDefinition } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
+import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 type VideoParams = Extract<CanvasNode['data'], { nodeType: 'video_generation' }>['params']
@@ -585,6 +586,6 @@ export const videoNodeDefinition: NodeUiDefinition = {
   type: 'video_generation',
   render: VideoGenerationCard,
   inspector: GenerationNodeInspector,
-  defaultSize: { w: 300, h: 268 },
+  defaultSize: nodeSizes.video_generation,
   handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
 }
