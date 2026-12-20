@@ -14,6 +14,7 @@
     "lib/**/*.js",
     "lib/**/*.d.ts",
     "lib/**/*.d.ts.map",
+    "director-brief/SKILL.md",
     "src"
   ],
   "peerDependencies": {
