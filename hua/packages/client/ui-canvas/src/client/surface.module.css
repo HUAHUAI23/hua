@@ -1,6 +1,7 @@
 .surface {
   --ink: var(--dsw-alias-label-primary);
   --muted-ink: var(--dsw-alias-label-secondary);
+  container-type: inline-size;
   --canvas: light-dark(#f7f6f3, #121211);
   --invalid: color-mix(in oklch, var(--dsw-alias-state-error-primary, #dc2626) 86%, var(--ink));
   position: absolute;
@@ -21,8 +22,8 @@
     0 12px 28px -24px color-mix(in oklch, var(--ink) 18%, transparent);
 }
 .surface [class~="react-flow__nodesselection-rect"] {
-  background: transparent;
-  border: none;
+  background: color-mix(in oklch, var(--ink) 5%, transparent);
+  border: 1px solid light-dark(#9b9a97, #78736f);
   border-radius: 6px;
   box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ink) 20%, transparent),
     0 14px 30px -26px color-mix(in oklch, var(--ink) 18%, transparent);
@@ -484,13 +485,14 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: min(420px, calc(100% - 32px));
-  padding: 6px 8px 6px 12px;
+  max-width: min(520px, calc(100% - 48px));
+  flex-wrap: wrap;
+  padding: 8px;
   border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
-  box-shadow: 0 8px 24px #0003;
+  box-shadow: 0 3px 14px #0001;
 }
 .selectionSummary {
   font-size: 12px;
@@ -1446,7 +1448,7 @@
   transform: none;
   max-width: calc(100% - min(320px, 42%) - 60px);
   flex-wrap: wrap;
-  border-radius: 14px;
+  border-radius: 6px;
   white-space: nowrap;
 }
 .selectionBar[data-image-selected=true] .selectionSummary { display: none; }
@@ -1545,9 +1547,9 @@
   line-height: 1.3;
   color: var(--muted-ink);
   font-weight: 500;
-  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
+  background: color-mix(in oklch, var(--dsw-alias-bg-base) 95%, transparent);
   border: 1px solid var(--dsw-alias-border-l3);
-  box-shadow: 0 2px 8px #0002;
+  box-shadow: 0 1px 3px #0001;
 }
 .edgeBadgeIncompatible {
   border-style: dashed;
@@ -1568,8 +1570,8 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--dsw-alias-state-error-primary, #dc2626);
-  font-size: 12px;
+  color: var(--muted-ink);
+  font-size: 16px;
   line-height: 1;
   font-weight: 700;
   cursor: pointer;
@@ -1641,9 +1643,18 @@
   border: 1px solid var(--dsw-alias-border-l3);
   background: var(--canvas);
 }
-.surface:has(.selectionBar) .miniMap { bottom: 128px; }
-.controls > button, .controls .zoomMenu button {
+.surface:has(.selectionBar) .miniMap { bottom: 136px; }
+@container (min-width: 1000px) {
+  .selectionBar:not([data-image-selected=true], [data-audio-selected=true]) { bottom: 34px; }
+}
+@container (max-width: 540px) {
+  .surface:has(.selectionBar) .miniMap { bottom: 172px; }
+}
+.surface .controls > button, .surface .controls .zoomMenu button {
   padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1653,23 +1664,23 @@
   color: var(--muted-ink);
   transition: background-color 120ms ease, color 120ms ease;
 }
-.controls > button[aria-expanded] {
+.surface .controls > button[aria-expanded] {
   min-width: 44px;
   padding-inline: 6px;
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.controls > button:hover, .controls .zoomMenu button:is(:hover, :focus-visible) {
+.surface .controls > button:hover, .surface .controls .zoomMenu button:is(:hover, :focus-visible) {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--ink);
 }
-.controls > button:is([aria-pressed=true], [aria-expanded=true]) {
+.surface .controls > button:is([aria-pressed=true], [aria-expanded=true]) {
   background: var(--ink);
   color: var(--dsw-alias-bg-base);
   font-weight: 600;
 }
-.controls > button:active, .controls .zoomMenu button:active { transform: scale(.96); }
+.surface .controls > button:active, .surface .controls .zoomMenu button:active { transform: scale(.96); }
 .guide, .zoomMenu {
   background: var(--dsw-alias-bg-base);
   color: var(--ink);
@@ -1699,9 +1710,10 @@
   font-size: 13.6px;
 }
 .zoomMenu label:focus-within { border-color: var(--ink); }
+.zoomMenu input::-webkit-inner-spin-button, .zoomMenu input::-webkit-outer-spin-button { appearance: none; }
 .zoomMenu input { appearance: textfield; background: transparent; color: inherit; font: inherit; min-width: 0; width: 100%; border: none; outline: none; }
-.controls .zoomMenu button { width: 100%; justify-content: space-between; height: 30px; padding-inline: 8px; font-size: 13px; font-weight: 500; }
-.controls .zoomMenu button[aria-pressed=true] { background: var(--dsw-alias-bg-l2); color: var(--ink); font-weight: 600; }
+.surface .controls .zoomMenu button { width: 100%; justify-content: space-between; height: 30px; padding-inline: 8px; font-size: 13px; font-weight: 500; }
+.surface .controls .zoomMenu button[aria-pressed=true] { background: var(--dsw-alias-bg-l2); color: var(--ink); font-weight: 600; }
 .guide { width: min(52rem, 94vw); max-width: none; max-height: min(40rem, 90dvh); padding: 0; margin: auto; overflow: hidden; font-size: 14px; }
 .guide[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .guide::backdrop { background: #0006; }

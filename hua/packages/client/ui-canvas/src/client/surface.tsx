@@ -378,6 +378,7 @@ export function Surface({
   const [highlightStore] = useState(createHighlightStore)
   const [reveal, setReveal] = useState<{ readonly ids: readonly string[] }>()
   const [runtimeStore] = useState(createNodeRuntimeStore)
+  const [pendingWrites, setPendingWrites] = useState(0)
   const [pendingEdits] = useState(createPendingNodeEditStore)
   const [offline, setOffline] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -1027,6 +1028,7 @@ export function Surface({
     (id: NodeId, nextData: CanvasNode['data']) => {
       if (!generation) return
       setFailed(false)
+      setPendingWrites(count => count + 1)
       void pendingEdits.submit(
         id,
         nextData,
@@ -1035,7 +1037,7 @@ export function Surface({
         () => mirror?.seq ?? -1,
         () => { setFailed(true) },
         () => { setFailed(false) },
-      )
+      ).finally(() => { setPendingWrites(count => count - 1) })
     },
     [canvasId, generation, mirror, pendingEdits],
   )
@@ -1632,7 +1634,7 @@ export function Surface({
     }),
     [disabled, focusedEdges, handleDisconnectEdge, hasDisconnectAction, t],
   )
-  const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || !ready ? 'syncing' : 'synced'
+  const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || pendingWrites > 0 || !ready ? 'syncing' : 'synced'
   const focused = focus && selectedNodes.length === 1 && selectedNodes[0]?.id === focus.nodeId ? selectedNodes[0] : undefined
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   function ownsShortcut(target: EventTarget | null) {
