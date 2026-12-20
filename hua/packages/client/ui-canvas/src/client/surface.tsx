@@ -66,7 +66,7 @@ import {
 } from './node-registry.ts'
 import { buildNodeTypes, CanvasNodeProvider, createDefaultNodeUiRegistry, RegisteredNodeView } from './node-renderer.tsx'
 import { createNodeRuntimeStore, isBusyRuntimeState } from './node-runtime.ts'
-import { createPendingNodeEditStore, flushClipboardEdits } from './pending-edits.ts'
+import { createNodeClipboard, createPendingNodeEditStore, flushClipboardEdits } from './pending-edits.ts'
 import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
 import { Overview } from './overview.tsx'
 import { getFlowPerformancePolicy } from './flow-performance-policy.ts'
@@ -339,7 +339,7 @@ export function Surface({
   const [preview, setPreview] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number }>()
   const [runSlot, setRunSlot] = useState<HTMLSpanElement | null>(null)
-  const clipboard = useRef<Promise<boolean> | undefined>(undefined)
+  const [clipboard] = useState(createNodeClipboard)
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -399,7 +399,6 @@ export function Surface({
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
     activeCanvasRef.current = canvasId
-    clipboard.current = undefined
     setCopied(false)
     setPendingSelection(undefined)
     setRemovalSeq(undefined)
@@ -486,6 +485,7 @@ export function Surface({
     const unsubscribe = actions.onReset(reconnect.current)
     reconnect.current()
     return () => {
+      clipboard.clear()
       activeCanvasRef.current = undefined
       unsubscribe()
       clearHighlightTimer()
@@ -494,7 +494,7 @@ export function Surface({
       current?.abort()
       nextMirror.dispose()
     }
-  }, [canvasId, actions, registry, highlightStore, pendingEdits])
+  }, [canvasId, actions, registry, highlightStore, pendingEdits, clipboard])
 
   useEffect(() => {
     if (!generation || models) {
@@ -756,7 +756,7 @@ export function Surface({
     } finally {
       setSaving(false)
     }
-  }, [actions, canvasId, mirror, pendingEdits])
+  }, [actions, canvasId, mirror, pendingEdits, clipboard])
   const changes = useCallback((items: NodeChange<Card>[]) => {
     const prevNodes = projectedNodesRef.current
     const applied = applyNodeChanges(items, [...prevNodes])
@@ -1358,20 +1358,18 @@ export function Surface({
     }
     // An immediate paste must wait for the Host snapshot, even on a slow connection.
     setFailed(false)
-    clipboard.current = (async () => {
-      try {
-        await flushClipboardEdits(mirror?.listNodes() ?? [], nodeIds, pendingEdits)
-        if (activeCanvasRef.current !== canvasId) return false
-        const result = await actions.edit(canvasId, { op: 'copy_nodes', nodeIds })
-        if (!result.ok) throw new Error(result.error.message)
-        if (activeCanvasRef.current === canvasId) setCopied(true)
-        return true
-      } catch {
-        if (activeCanvasRef.current === canvasId) setFailed(true)
-        return false
-      }
-    })()
-  }, [actions, canvasId, edit, focusPane, mirror, pendingEdits])
+    setCopied(false)
+    const saved = flushClipboardEdits(mirror?.listNodes() ?? [], nodeIds, pendingEdits)
+    const request = clipboard.copy(saved, async () => {
+      const result = await actions.edit(canvasId, { op: 'copy_nodes', nodeIds })
+      if (!result.ok) throw new Error(result.error.message)
+    })
+    void request.then(ok => {
+      if (clipboard.current !== request) return
+      if (ok) setCopied(true)
+      else setFailed(true)
+    })
+  }, [actions, canvasId, clipboard, edit, focusPane, mirror, pendingEdits])
 
   function removableIds(cards: readonly Card[]) {
     return cards.filter(card => card.data.nodeType !== 'document_ref').map(card => card.data.nodeId)

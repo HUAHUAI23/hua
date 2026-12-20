@@ -302,6 +302,30 @@ export interface PendingNodeEditStore {
 }
 
 /**
+ * A new selection supersedes pending saves. Only requests already sent to the Host must finish in order.
+ * @returns The latest copy result for immediate paste, and controls for starting or clearing a copy.
+ */
+export function createNodeClipboard() {
+  let current: Promise<boolean> | undefined
+  let sending: Promise<boolean> | undefined
+  return {
+    get current() { return current },
+    clear() { current = undefined },
+    copy(saved: Promise<void>, send: () => Promise<void>) {
+      const request: Promise<boolean> = saved.then(async () => {
+        await sending
+        if (current !== request) return false
+        sending = request
+        await send()
+        return current === request
+      }).catch(() => false)
+      current = request
+      return request
+    },
+  }
+}
+
+/**
  * Wait for every member of the subtrees the Host will capture, including collapsed groups.
  * @param nodes Complete mirror, independent of the visible cards.
  * @param selected Explicit copy or duplicate selection.

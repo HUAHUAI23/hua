@@ -3,7 +3,7 @@ import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import * as canvasYjs from '@hua/canvas-yjs'
 import { openTestDatabase } from '@hua/db'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { createPendingNodeEditStore, flushClipboardEdits, PendingEditSaveError } from '../src/client/pending-edits.ts'
+import { createNodeClipboard, createPendingNodeEditStore, flushClipboardEdits, PendingEditSaveError } from '../src/client/pending-edits.ts'
 
 async function groupedImage() {
   const ctx = new Context()
@@ -44,7 +44,7 @@ async function groupedImage() {
   }, () => data, () => 1, vi.fn())
   void save('medium')
   void save('high')
-  return { edits, gate, read, created, remote, target: { canvasId } }
+  return { edits, gate, read, created, remote, target: { canvasId }, canvas: ctx.canvas, origin }
 }
 
 it.each(['copy_nodes', 'duplicate_nodes'] as const)('waits for queued descendant edits before %s', async op => {
@@ -69,4 +69,26 @@ it('flushes overlapping selections once and rejects capture if the last save fai
   gate.reject(new Error('Save failed'))
   await expect(ready).rejects.toBeInstanceOf(PendingEditSaveError)
   expect(flush).toHaveBeenCalledTimes(3)
+})
+
+it('pastes B with its parameters after the earlier selection A finishes saving last', async () => {
+  const { canvas, origin, edits, gate, read, created, remote, target } = await groupedImage()
+  const b = canvas.apply(target.canvasId, [{
+    op: 'add_node', tempId: 'b',
+    node: { nodeType: 'image_generation', title: 'B', prompt: 'Sunrise', params: { quality: 'medium' } },
+  }], origin).created.b!
+  const clipboard = createNodeClipboard()
+  const send = vi.fn(async (id: string) => { remote.edit(target, { op: 'copy_nodes', nodeIds: [id] }) })
+  const copy = (id: string) => clipboard.copy(flushClipboardEdits(read().nodes, [id], edits), () => send(id))
+  const first = copy(created.image!)
+  expect(await copy(b)).toBe(true)
+  gate.resolve(undefined)
+  expect(await first).toBe(false)
+  expect(send.mock.calls).toEqual([[b]])
+  expect(await clipboard.current).toBe(true)
+  const pasted = remote.edit(target, { op: 'paste_nodes' })
+  if (typeof pasted !== 'object') throw new Error('Missing paste receipt')
+  expect(read().nodes.find(node => node.id === pasted.nodeId)?.data).toMatchObject({
+    title: 'B', prompt: 'Sunrise', params: { quality: 'medium' },
+  })
 })
