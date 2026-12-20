@@ -108,11 +108,8 @@ export function ScriptDetailShell({
     void sync.select(focus ? { focus } : {}).catch(setSyncError)
   }, [focus, sync])
 
-  const view = syncedView?.id === scriptId && (!focus || sameFocus(syncedView.focus, focus))
-    ? syncedView
-    : initialView?.id === scriptId && (!focus || sameFocus(initialView.focus, focus))
-      ? initialView
-      : undefined
+  const view = syncedView?.id === scriptId ? syncedView : initialView?.id === scriptId ? initialView : undefined
+  const focusPending = !view || (focus !== undefined && !sameFocus(view.focus, focus))
   const displayTitle = view?.title ?? initialTitle ?? ''
   const activeFocus = view?.focus ?? focus
 
@@ -142,7 +139,7 @@ export function ScriptDetailShell({
     void sync.refresh().catch(setSyncError)
   }
 
-  const hasError = !view && syncError !== undefined
+  const hasError = focusPending && syncError !== undefined
   const activeError = syncError
 
   if (view && !isSamePlaybookScope(view.scope, scope)) {
@@ -162,7 +159,7 @@ export function ScriptDetailShell({
             ← {t('detailBackToList')}
           </button>
           <h2 className={styles.detailTitle} data-testid="script-detail-title">{displayTitle}</h2>
-          {view ? (
+          {!focusPending ? (
             <>
               <button
                 className={styles.methodChipButton}
@@ -177,7 +174,7 @@ export function ScriptDetailShell({
             </>
           ) : null}
         </div>
-        {view ? (
+        {!focusPending ? (
           <div className={styles.detailHeaderControls}>
             <label className={styles.scopeLabel}>
               <span>{t('detailEpisodeLabel')}</span>
@@ -208,14 +205,17 @@ export function ScriptDetailShell({
             {t('detailReload')}
           </button>
         </div>
-      ) : !view ? (
+      ) : focusPending ? (
         <div className={styles.detailSkeletonGrid} data-testid="script-detail-loading" role="status">
           <div className={styles.skeletonColumn}>{t('detailLoading')}</div>
           <div className={styles.skeletonColumn} />
           <div className={styles.skeletonColumn} />
         </div>
-      ) : (
-        <div className={styles.detailThreeColumn}>
+      ) : null}
+
+      {/* Keep the script's editor mounted while the next focus loads or retries. */}
+      {view && (
+        <div hidden={focusPending} className={focusPending ? undefined : styles.detailThreeColumn}>
           <nav aria-label={t('detailStagesHeading')} className={styles.detailColumn}>
             <h3 className={styles.detailColumnTitle}>{t('detailStagesHeading')}</h3>
             <ul className={styles.detailStageList}>

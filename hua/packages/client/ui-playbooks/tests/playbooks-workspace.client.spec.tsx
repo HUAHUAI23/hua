@@ -163,7 +163,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
 }
 
 describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-trip flows', () => {
-  it('重连换序后继续使用作品原画布，画布改属或移除后要求重新选择', async () => {
+  async function openProjectScript() {
     const a = { id: newCanvasId(), projectId: newProjectId(), title: 'A' }
     const b = { id: newCanvasId(), projectId: newProjectId(), title: 'B' }
     const canvases = [a, b]
@@ -192,6 +192,32 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${script.id}`))
     fireEvent.click(await screen.findByText(en.composeTitle))
+    return { a, b, canvases, compose, reset: () => reset() }
+  }
+
+  it('切换分集保留成片草稿、任务回执和只读快照', async () => {
+    const { compose } = await openProjectScript()
+    const switchEpisode = async (value: string) => {
+      fireEvent.change(screen.getByLabelText(en.detailEpisodeLabel), { target: { value } })
+      await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>(en.detailEpisodeLabel).value).toBe(value))
+    }
+    fireEvent.click(screen.getByText(en.composeLoad))
+    fireEvent.change(await screen.findByLabelText(en.composeIn), { target: { value: '230' } })
+    await switchEpisode('2')
+    expect(screen.getByLabelText<HTMLInputElement>(en.composeIn).value).toBe('230')
+    fireEvent.click(screen.getByText(en.composeCheck))
+    await screen.findByText(/3770 ms/)
+    fireEvent.click(screen.getByText(en.composeCreate))
+    await screen.findByText(/receipt-A/)
+    await switchEpisode('1')
+    expect(screen.getByText(/receipt-A/)).toBeTruthy()
+    expect(screen.getByLabelText(en.composeIn).matches(':disabled')).toBe(true)
+    expect(screen.getByLabelText<HTMLInputElement>(en.composeIn).value).toBe('230')
+    expect(compose.plan).toHaveBeenCalledTimes(1)
+  })
+
+  it('重连换序后继续使用作品原画布，画布改属或移除后要求重新选择', async () => {
+    const { a, b, canvases, compose, reset } = await openProjectScript()
     canvases.reverse()
     act(() => reset())
     const select = screen.getByTestId<HTMLSelectElement>('playbooks-scope-select')
