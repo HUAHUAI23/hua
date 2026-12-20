@@ -45,7 +45,7 @@
     "音视频素材导入依赖安装包自带的 FFmpeg，合并后要在安装包中验收"
   ],
   "downloads": {
-    "note": "main 最新测试包：Mac 修复、左对话右画布、双击和右键新建六种节点、Mac 保存 key 不阻塞；三个平台验收全部通过（含保存 key、重启、读回）；未签名，首次打开要右键→打开",
-    "url": "https://github.com/HUAHUAI23/hua/actions/runs/50542804764"
+    "note": "main 最新测试包：画布交互对齐 mina（拖出新建、全选删除撤销、拖入或粘贴素材、小地图与键盘缩放）、安装包去除 DeepSeek 字样、左对话右画布；三个平台验收全部通过；未签名，首次打开要右键→打开",
+    "url": "https://github.com/HUAHUAI23/hua/actions/runs/50603700211"
   }
 }
