@@ -24,7 +24,7 @@ type Result = { status: string } & Record<string, JsonValue>
 function output(tool: string) {
   return {
     schema: { type: 'object', properties: { status: text }, additionalProperties: true } as const,
-    render: (_args: object, value: Result) => huaToolText(JSON.stringify(value)),
+    render: (_args: object, { scope: _scope, canvasId: _canvasId, ...summary }: Result) => huaToolText(JSON.stringify(summary)),
     presentationMeta: (_args: object, value: Result) => ({ schema: 'hua.playbook.v1', version: 1, tool, ...value }),
   }
 }
@@ -83,7 +83,8 @@ function register(ctx: Context): void {
           const access = binding(ctx, exec)
           const input = structuredClone(args)
           if (confirm) await authorize(ctx, exec, access, confirm(input))
-          return withAccess(access, () => execute(input, access.scope))
+          const result = withAccess(access, () => execute(input, access.scope))
+          return { ...result, scope: access.scope, canvasId: access.canvasId }
         } catch (error) {
           if (exec.signal.aborted) throw error
           failure(error)
@@ -153,7 +154,7 @@ function register(ctx: Context): void {
         exec.signal.throwIfAborted()
         const result = withAccess(access, () => ctx.playbooks.run(quote.step, quote.id, requestId), quote)
         if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
-        return { ...running(result), estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }
+        return { ...running(result), scope: access.scope, canvasId: access.canvasId, estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }
       } catch (error) {
         if (exec.signal.aborted) throw error
         failure(error)

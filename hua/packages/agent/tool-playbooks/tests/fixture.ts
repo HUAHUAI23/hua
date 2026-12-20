@@ -14,6 +14,7 @@ import * as canvas from '@hua/canvas-yjs'
 import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
 import * as db from '@hua/db'
 import { createFakeDocuments } from '@hua/documents'
+import type { ProjectId } from '@hua/ids'
 import { createFakePlaybooks } from '@hua/playbooks'
 import * as policy from '@hua/policy'
 import * as usage from '@hua/usage'
@@ -34,7 +35,7 @@ function unused(): never {
   throw new Error('unexpected chain target')
 }
 
-export async function host() {
+export async function host(projectId?: ProjectId) {
   const home = await mkdtemp(join(tmpdir(), 'hua-tool-playbooks-'))
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', home)
@@ -58,8 +59,9 @@ export async function host() {
     sessionId: SessionId('writing'), agentOptions: { provider: 'mock', model: 'recorded' },
     setup: async scoped => { await scoped.plugin(tools) },
   })
-  const scope = { kind: 'canvas', id: ctx.canvas.create({ title: '工作台' }).id } as const
-  ctx.canvas.bindSession(scope.id, agent.session.id)
+  const canvasId = ctx.canvas.create({ title: '工作台', ...(projectId && { projectId }) }).id
+  const scope = projectId ? { kind: 'project', id: projectId } as const : { kind: 'canvas', id: canvasId } as const
+  ctx.canvas.bindSession(canvasId, agent.session.id)
   const documents = createFakeDocuments()
   const price = { currency: 'CNY', amount: 2, metrics: { calls: 1 } }
   const execute = vi.fn(async (request: ChainRequest): Promise<ChainCompletion> => {
@@ -106,5 +108,5 @@ export async function host() {
     const scriptId = service.list(scope).items[0]!.id
     return { result, methodId, scriptId, step: { scriptId, expectedRevision: 1, position } }
   }
-  return { ctx, agent, service, scope, invoke, create, price, execute, documents, doc }
+  return { ctx, agent, service, scope, canvasId, invoke, create, price, execute, documents, doc }
 }

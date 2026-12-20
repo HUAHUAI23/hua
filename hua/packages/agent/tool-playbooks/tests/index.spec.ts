@@ -1,8 +1,17 @@
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
+import { newProjectId } from '@hua/ids'
 import { getPlaybookToolAccess } from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
+
+it('项目画布回执保留核验过的来源，模型摘要不含导航字段', async () => {
+  const projectId = newProjectId()
+  const { invoke, canvasId } = await host(projectId)
+  const list = await invoke('read', { view: 'scripts' })
+  expect(list).toMatchObject({ meta: { scope: { kind: 'project', id: projectId }, canvasId } })
+  expect(list.content).toEqual([{ type: 'text', text: JSON.stringify({ status: 'scripts', items: [] }) }])
+})
 
 it('分页返回方法、集与位置，缺稿时交接只报告阻塞位置', async () => {
   const { invoke, create } = await host()
@@ -61,11 +70,12 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
 })
 
 it('采纳与手改分别确认，重读和交接不能把历史摘要替换成新稿', async () => {
-  const { ctx, service, invoke, create, documents, execute } = await host()
+  const { ctx, service, invoke, create, documents, execute, canvasId } = await host()
   const { scriptId, step } = await create()
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   const started = await invoke('run', { ...step, requestId: 'first' })
   expect(started).toMatchObject({ isError: false, meta: {
+    scope: { kind: 'canvas', id: canvasId }, canvasId,
     status: 'running', estimate: { amount: 2, currency: 'CNY' }, jobId: expect.any(String), chainRunId: expect.any(String),
   } })
   expect(getPlaybookToolAccess()).toBeUndefined()
