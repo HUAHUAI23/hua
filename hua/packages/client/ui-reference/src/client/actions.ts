@@ -4,7 +4,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout-host/remote'
 import type {} from '@hua/reference-video-local/remote'
-import type { Offer, Proposal } from '@hua/reference-video-local/types'
+import type { PanelEdit, Offer, Proposal } from '@hua/reference-video-local/types'
 import { LocalUploadMediaSchema } from '@hua/contracts'
 import { uuidv7, type CanvasId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH } from '@hua/ui-canvas/types'
@@ -45,6 +45,9 @@ export function createPanelActions(ctx: Context) {
         },
         attach: (media: string, doc: string, title: string) => remote.attach(sessionId, media, doc, title).then(unwrap),
         read: (id: string) => remote.read(sessionId, id).then(unwrap),
+        readEditor: (id: string) => remote.readEditor(sessionId, id).then(unwrap),
+        compare: (id: string, version: number, edits: PanelEdit[]) => remote.previewSave(sessionId, id, version, edits).then(unwrap),
+        save: (id: string, version: number, edits: PanelEdit[]) => remote.save(sessionId, id, version, edits).then(unwrap),
         sample: (id: string, start: number, end: number) => remote.sample(sessionId, id, start, end).then(unwrap),
         estimate: (input: Proposal) => remote.estimate(sessionId, input).then(unwrap),
         analyze: (input: Proposal, offer: Offer) => remote.analyze(sessionId, input, offer, uuidv7()).then(unwrap),

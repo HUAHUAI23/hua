@@ -1,5 +1,8 @@
 /** 参考片回放和交互文案。 */
 export const zh = {
+  discard: '分镜尚未保存。要放弃本地改动吗？', candidate: '分析候选 · 尚未保存', split: '拆分', merge: '合并下一镜',
+  cut: '拆分点 (ms)', save: '确认保存', local: '本地修改', latest: '已存版本', reload: '放弃修改并读取新版',
+  conflict: '分镜版本已变化，请对照新版后再编辑。', editError: '请核对分界、引用和视频提示词，再试一次。', retry: '重试',
   noModel: '未配置可计价的视觉模型，仍可本地预览。',
   approve: '确认外发并分析',
   purpose: '用途为分析镜头结构与运镜',
@@ -34,6 +37,9 @@ export const zh = {
 }
 
 export const en: Record<keyof typeof zh, string> = {
+  discard: 'Discard unsaved storyboard edits?', candidate: 'Unsaved analysis', split: 'Split', merge: 'Merge with next',
+  cut: 'Cut (ms)', save: 'Confirm save', local: 'Local edits', latest: 'Saved version', reload: 'Discard edits and load latest',
+  conflict: 'The storyboard changed. Compare versions before editing.', editError: 'Check cuts, references and video prompts, then retry.', retry: 'Retry',
   noModel: 'No priced vision model. Local preview is available.',
   approve: 'Send frames and analyze',
   purpose: 'Analyze shot structure and camera movement',

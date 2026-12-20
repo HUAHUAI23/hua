@@ -4,15 +4,17 @@ import { MediaObjectIdSchema } from '@hua/contracts'
 import type { CanvasId } from '@hua/ids'
 import type { Catalog, Offer, Selection, Snapshot } from '@hua/reference-video-local/types'
 import { mediaOriginalUrl } from '@hua/ui-media/client'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Connection, PanelActions } from './actions.ts'
+import { Editor, type DraftCache } from './editor.tsx'
 import css from './card.module.css'
 
 type Copy = Pick<PropsLocale<'huaReference'>, 't'>
-type Target = { session?: string; id?: string; canvas?: CanvasId }
+type Target = { session?: string; id?: string; canvas?: CanvasId; drafts?: DraftCache; leave?: () => boolean }
 type Props = Copy & { actions: PanelActions; target: Target }
 
 export function ReferencePanel({ actions, target, t }: Props) {
+  target.drafts ??= new Map()
   const [choices, setChoices] = useState<Awaited<ReturnType<PanelActions['canvases']>>>([])
   const [canvas, setCanvas] = useState(target.canvas)
   const [connection, setConnection] = useState<Connection>()
@@ -46,13 +48,13 @@ export function ReferencePanel({ actions, target, t }: Props) {
     <header className={css.row}><h2>{t('reference_read')}</h2>
       <select aria-label={t('canvas')} value={canvas ?? ''} onChange={event => {
         const next = choices.find(item => item.id === event.target.value)
-        if (!next) return
+        if (!next || target.leave?.() === false) return
         delete target.session
         delete target.id
         target.canvas = next.id
         refresh(n => n + 1)
       }}>{choices.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
-      <button type="button" onClick={() => { refresh(n => n + 1) }}>{t('refresh')}</button>
+      <button type="button" onClick={() => { if (target.leave?.() !== false) refresh(n => n + 1) }}>{t('refresh')}</button>
     </header>
     {failure ? <p role="alert">{t('connectError')}</p> : connection
       ? <Library api={connection} t={t} target={target} /> : <p role="status">{t('loading')}</p>}
@@ -69,7 +71,7 @@ function Library({ api, target, t }: Copy & { api: Connection; target: Target })
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  const choose = (value: string) => { target.id = value; select(value) }
+  const choose = (value: string) => { if (value === target.id || target.leave?.() === false) return; target.id = value; select(value) }
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
@@ -128,16 +130,19 @@ function Library({ api, target, t }: Copy & { api: Connection; target: Target })
         <button type="button" key={item.id} aria-pressed={item.id === id} onClick={() => { choose(item.id) }}>
           {catalog.documents.find(d => d.id === item.documentId)?.title} · {catalog.videos.find(v => v.id === item.mediaId)?.title ?? item.mediaId}
         </button>)}</nav>
-      {binding ? <Analysis revision={revision} disconnected={disconnected} key={binding.id} api={api} t={t} binding={binding} models={catalog.models} /> : <p>{t('noSources')}</p>}
+      {binding ? <Analysis target={target} revision={revision} disconnected={disconnected} key={binding.id} api={api} t={t} binding={binding} models={catalog.models} /> : <p>{t('noSources')}</p>}
     </>}
   </>
 }
 
-type AnalysisProps = Copy & { revision: number; disconnected: boolean; api: Connection; binding: Catalog['bindings'][number]; models: string[] }
+type AnalysisProps = Copy & { target: Target; revision: number; disconnected: boolean; api: Connection; binding: Catalog['bindings'][number]; models: string[] }
 
-function Analysis({ revision, disconnected, api, binding, models, t }: AnalysisProps) {
+function Analysis({ target, revision, disconnected, api, binding, models, t }: AnalysisProps) {
   const { id, mediaId, durationMs } = binding
   const video = useRef<HTMLVideoElement>(null)
+  const locate = useCallback((ms: number) => {
+    if (video.current) { video.current.pause(); video.current.currentTime = ms / 1000 }
+  }, [])
   const [start, setStart] = useState(0)
   const [end, setEnd] = useState(durationMs)
   const [sample, setSample] = useState<Selection>()
@@ -240,7 +245,10 @@ function Analysis({ revision, disconnected, api, binding, models, t }: AnalysisP
       {run.unknownSpend && <p>{t('unknown')}</p>}
     </div>}
     {snapshot?.limitations.map(note => <small key={note}>{note}</small>)}
-    {snapshot?.shots.map(shot => <div key={shot.id} className={css.shot}>
+    {snapshot && !snapshot.unreadableDraft && <Editor api={api} id={id} t={t} target={target}
+      run={run?.state === 'succeeded' ? run.id : ''} disabled={offline || disconnected}
+      seek={locate} />}
+    {snapshot?.unreadableDraft && snapshot.shots.map(shot => <div key={shot.id} className={css.shot}>
       <button type="button" onClick={() => {
         video.current?.pause()
         seek(shot.startMs)
