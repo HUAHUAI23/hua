@@ -459,6 +459,55 @@ class FixSlot(unittest.TestCase):
 
 
 class OverviewSchedule(unittest.TestCase):
+    def setUp(self):
+        self.github = self.enterContext(patch("controller.gh", return_value=[{"workflow_runs": []}]))
+
+    @patch("controller.run", return_value="")
+    def test_nightly_failures_alert_once_per_run(self, run):
+        from controller import maintenance
+
+        def completed(number, conclusion):
+            return dict(id=number, conclusion=conclusion,
+                        html_url=f"https://github.com/HUAHUAI23/hua/actions/runs/{number}")
+
+        with tempfile.TemporaryDirectory() as directory, patch("controller.STATE", Path(directory)), \
+                patch("controller.LOGS", Path(directory)), patch.dict("os.environ"):
+            maintenance(only=42)
+            self.github.assert_not_called()
+            log = Path(directory) / "b0-alerts.log"
+            maintenance()
+            self.github.assert_called_once_with(
+                "api", "--paginate", "--slurp",
+                "repos/{owner}/{repo}/actions/workflows/hua-full-checks.yml/runs"
+                "?event=schedule&status=completed&per_page=100")
+            self.github.return_value = [
+                {"workflow_runs": [completed(5, "success"), completed(4, "cancelled"), completed(3, "skipped")]},
+            ]
+            maintenance()
+            self.assertFalse(log.exists())
+            self.github.return_value = [
+                {"workflow_runs": [completed(5, "success"), completed(2, "failure")]},
+                {"workflow_runs": [completed(1, "timed_out")]},
+            ]
+            maintenance()
+            maintenance()
+            self.github.return_value[0]["workflow_runs"].insert(0, completed(6, "startup_failure"))
+            maintenance()
+            self.assertEqual([line[20:] for line in log.read_text().splitlines()], [
+                f"B0 待办：夜间全量检查失败 https://github.com/HUAHUAI23/hua/actions/runs/{number}"
+                for number in (2, 1, 6)])
+
+    @patch("controller.traceback.print_exc")
+    @patch("controller.run", return_value="")
+    def test_nightly_query_failure_does_not_block_reports(self, run, log):
+        from controller import maintenance
+
+        self.github.side_effect = OSError("unavailable")
+        with tempfile.TemporaryDirectory() as directory, patch("controller.STATE", Path(directory)):
+            maintenance()
+            log.assert_called_once()
+            self.assertTrue((Path(directory) / "reported").exists())
+
     @patch("controller.traceback.print_exc")
     @patch("controller.run")
     @patch("controller.dt")

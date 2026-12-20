@@ -113,6 +113,32 @@ export const textNodeDefinition: NodeUiDefinition = {
   handles: node => resolveNodeHandles(node),
 }
 
+const uploadNodeDefinition: NodeUiDefinition = {
+  type: 'local_upload',
+  defaultSize: { w: 280, h: 220 },
+  handles: node => resolveNodeHandles(node),
+  render({ node, selected, urlFor, onOpenMedia }) {
+    if (node.data.nodeType !== 'local_upload') return null
+    const { media, title } = node.data
+    const kind = media?.kind
+    return <article className={css.card} data-node-type="local_upload" data-selected={selected}>
+      <strong className={css.uploadTitle} title={title}>{title}</strong>
+      {media && <div className={css.uploadPreview} data-media-kind={media.kind}>
+        {kind === 'audio'
+          ? <audio className="nodrag" controls preload="metadata" src={urlFor(media.mediaObjectId)} />
+          : <button type="button" aria-label={title} className={css.thumbButton} onClick={event => {
+            event.stopPropagation()
+            if (kind) onOpenMedia?.({ items: [{ mediaId: media.mediaObjectId, kind, title }], index: 0, source: 'canvas' })
+          }}>
+            {kind === 'video'
+              ? <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} />
+              : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} />}
+          </button>}
+      </div>}
+    </article>
+  },
+}
+
 const imageNodeDefinition: NodeUiDefinition = {
   type: 'image_generation',
   defaultSize: { w: 280, h: 240 },
@@ -140,6 +166,7 @@ export function createDefaultNodeUiRegistry(): NodeUiRegistry {
   const registry = new NodeUiRegistry()
   registry.register(textNodeDefinition)
   registry.register(imageNodeDefinition)
+  registry.register(uploadNodeDefinition)
   registry.register(videoNodeDefinition)
   registry.register(flowGroupNodeDefinition)
   registry.register(nodeGroupNodeDefinition)
@@ -422,6 +449,8 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   }
 
   const Component = definition.render
+  const upload = node.data.nodeType === 'local_upload' ? node.data.media : undefined
+  const downloadId = 'mediaView' in node.data ? resolveVideoMediaId(node.data.mediaView) : upload?.mediaObjectId
 
   return (
     <div
@@ -464,6 +493,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           subscribeMemberRuntime: ctx.subscribeRuntime,
         } : {})}
       />
+      {downloadId && <a className={`nodrag nopan ${css.downloadMedia}`} download={upload?.name ?? node.data.title}
+        href={ctx.urlFor(downloadId, 'original')} onClick={event => { event.stopPropagation() }}>
+        {ctx.t('downloadMedia')}
+      </a>}
     </div>
   )
 }, (previous, next) => previous.id === next.id && previous.selected === next.selected && previous.type === next.type)

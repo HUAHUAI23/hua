@@ -66,6 +66,8 @@ M0 的 `ctx.canvas` 已实现创建、列表、快照读取、主会话绑定，
 
 Client 应用快照后以 `afterSeq = seq` 开流。Host 在房间中原子登记订阅并取得持久化水位，按序重放水位前的缺失更新，再发送之后的已提交更新。下行帧携带 seq 和 base64 update，Client 应用后用 `appliedSeq` 确认，Host 收到相应确认后再发送下一笔。已应用的 seq 可丢弃。日志已压缩、单笔编码超过可用帧预算、确认超时或 seq 不连续时，结束该流并用镜像的 state vector 重新取 unary 快照。确认超时通过 Host Config 配置，帧预算按实际 transport 配置解析。
 
+`local_upload` 节点按画布 ID 和节点 ID 持有原件的持久引用（`canvas_node`，角色 `source`）。新增、替换、移除、撤销和重做时，Host 在画布更新事务内同步引用。最后一个引用释放后，原件才进入 MED 的回收等待期。撤销删除可恢复仍在回收站保留期内的原件。
+
 M1 支持 `image_generation`、`text`、`local_upload` 节点及 add/update/remove/connect/disconnect/move/replaceTextRange ops。分组、接续和 PlanGraph 在后续阶段实现。
 
 `replaceTextRange` 携带节点、字段、确认镜像的 `baseSeq`、UTF-16 半开区间 `[from, to)` 与插入文本。Host 按 seq 使用字段增量将区间映射到当前 `Y.Text`，再原位删除和插入。区间之前的编辑平移坐标，区间之后的编辑保留原坐标。与待替换区间相交的编辑、在同一点竞争的插入、字段被删除或替换、缺少用于映射的历史，均返回 `HUA_CANVAS_TEXT_CONFLICT`。初始和映射后的区间均须有效且不得切开代理对。字段增量按实际已提交事务记录，包含撤销和重做。历史保留量由 Host Config 配置。

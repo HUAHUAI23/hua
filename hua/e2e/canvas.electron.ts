@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
@@ -114,7 +116,9 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
 
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
     await expect(items).toHaveCount(6)
+    const picker = page.waitForEvent('filechooser')
     await menu.getByRole('menuitem', { name: /Local upload|本地上传/ }).click()
+    await (await picker).setFiles({ name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') })
     await expect(page.locator('.react-flow__node-local_upload')).toHaveCount(1)
 
     const flow = point(0.3, 0.75)
@@ -360,4 +364,50 @@ test('全选后删除两个节点，撤销恢复节点与连线，重做再次�
     await page.getByRole('button', { name: /^(Undo|撤销)$/ }).click()
     await expect(edges).toHaveCount(1)
   })
+})
+
+test('拖入 PNG、MP4 并下载原件，粘贴音频后可撤销', async () => {
+  await withApp(async ({ openCanvas, page, home }) => {
+    await openCanvas()
+    const pane = page.locator('.react-flow__pane')
+    const bounds = await pane.boundingBox()
+    if (!bounds) throw new Error('Canvas unavailable')
+    const files = [
+      { name: 'scene.png', type: 'image/png', bytes: MOCK_PNG_BASE64.scene, x: 0.25 },
+      { name: 'shot.mp4', type: 'video/mp4', bytes: (await readFile(SAMPLE_SHOT_MP4_PATH)).toString('base64'), x: 0.75 },
+    ]
+    for (const file of files) {
+      const clientX = Math.round(bounds.x + bounds.width * file.x)
+      const clientY = Math.round(bounds.y + bounds.height * 0.35)
+      await pane.evaluate((element, data) => {
+        const transfer = new DataTransfer()
+        const bytes = Uint8Array.from(atob(data.bytes), char => char.charCodeAt(0))
+        transfer.items.add(new File([bytes], data.name, { type: data.type }))
+        element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer,
+          clientX: data.clientX, clientY: data.clientY }))
+      }, { ...file, clientX, clientY })
+      const node = page.locator('.react-flow__node-local_upload').filter({ hasText: file.name })
+      await expect(node.locator(`article [data-media-kind="${file.type.split('/')[0]}"]`)).toBeVisible()
+      const box = await node.boundingBox()
+      expect(box && Math.abs(box.x + box.width / 2 - clientX)).toBeLessThan(5)
+      expect(box && Math.abs(box.y + box.height / 2 - clientY)).toBeLessThan(5)
+    }
+    await expect.poll(() => page.locator('.react-flow__node-local_upload video').evaluate(video => (video as HTMLVideoElement).videoWidth)).toBe(128)
+    await expect.poll(() => page.locator('.react-flow__node-local_upload img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await page.locator('a[download="scene.png"]').click()
+    await expect.poll(() => readFile(join(home, 'download.png'), 'base64').catch(() => ''), { timeout: 8000 }).toEqual(files[0]!.bytes)
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height * 0.74)
+    await page.evaluate(() => {
+      const transfer = new DataTransfer()
+      const wav = Uint8Array.from(atob('UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA=='), c => c.charCodeAt(0))
+      transfer.items.add(new File([wav], 'sound.wav', { type: 'audio/wav' }))
+      document.activeElement?.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }))
+    })
+    const audio = page.locator('.react-flow__node-local_upload audio')
+    await expect(audio).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('media-import.png') })
+    await page.keyboard.press('Control+z')
+    await expect(audio).toHaveCount(0)
+    await expect(page.locator('.react-flow__node-local_upload')).toHaveCount(2)
+  }, { mediaImport: true })
 })

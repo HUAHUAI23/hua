@@ -1,18 +1,8 @@
 name: hua-full-checks
 on:
-  push:
-    branches: [main]
-    # STATUS、DECISIONS 等纯文档提交不跑 90 分钟的全量检查；文档门禁由 PR 的 ci 负责
-    paths-ignore:
-      - 'hua/docs/STATUS.md'
-      - 'hua/docs/DECISIONS.md'
+  workflow_dispatch:
   schedule:
     - cron: '53 2 * * *'
-
-# 定时运行也使用 main 的 ref，按运行 ID 隔离，避免被推送取消。
-concurrency:
-  group: hua-full-checks-${{ github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -36,6 +26,13 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
+      - name: Prepare bubblewrap sandbox
+        # ubuntu-24.04 镜像不带 bwrap，进程沙箱测试会因无可用后端而拒绝执行（sandbox-unavailable）。
+        # 脚本解压固定版本并校验 sha256；解压出的 bwrap 没有 AppArmor 配置，需关闭非特权 user namespace 限制，最后做功能探测。
+        run: |
+          command -v bwrap || echo 'runner image has no bwrap on PATH'
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          bash scripts/prepare-ci-bubblewrap.sh
       - name: Build and check TypeScript
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
@@ -63,5 +60,6 @@ jobs:
         with:
           name: hua-e2e-results
           path: hua/e2e/.results
+          include-hidden-files: true
           retention-days: 7
-          if-no-files-found: ignore
+          if-no-files-found: warn

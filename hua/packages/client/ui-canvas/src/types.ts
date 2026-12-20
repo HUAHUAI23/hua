@@ -271,3 +271,6 @@ export interface ImageTarget {
   nodeId: NodeId
   taskId: GenTaskId
 }
+
+/** Authenticated endpoint accepting a single raw media file. */
+export const CANVAS_UPLOAD_PATH = '/api/hua.canvas.upload'

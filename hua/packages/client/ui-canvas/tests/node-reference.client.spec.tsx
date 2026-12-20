@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
 import type { UserTextTransformContext } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
@@ -363,7 +363,6 @@ it('opens the same six-item add menu from the toolbar, a pane right-click and a 
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^addText/ })) })
   expect(edit).toHaveBeenLastCalledWith(canvasId, expect.objectContaining({ op: 'add_node', node: { nodeType: 'text', title: 'addText' } }))
   for (const [name, node] of [
-    [/^addLocalUpload/, { nodeType: 'local_upload', title: 'addLocalUpload' }],
     [/^addNodeGroup/, { nodeType: 'node_group', member: { nodeType: 'text', title: 'addText' } }],
     [/^addFlowGroup/, { nodeType: 'flow_group', member: { nodeType: 'image_generation', title: 'image' } }],
   ] as const) {
@@ -373,6 +372,10 @@ it('opens the same six-item add menu from the toolbar, a pane right-click and a 
   }
 
   const toolbarEdits = edit.mock.calls.length
+  fireEvent.click(button)
+  fireEvent.click(screen.getByRole('menuitem', { name: /^addLocalUpload/ }))
+  expect(view.container.querySelector('input[type="file"]')).toBeTruthy()
+  expect(edit).toHaveBeenCalledTimes(toolbarEdits)
   fireEvent.doubleClick(button)
   expect(screen.queryByRole('menu')).toBeNull()
   expect(edit).toHaveBeenCalledTimes(toolbarEdits)
@@ -418,4 +421,38 @@ it('selects visible cards and sends one removal for the whole selection', async 
   expect(edit).toHaveBeenCalledWith(canvasId, { op: 'remove_nodes', nodeIds: ids })
   await act(async () => { fireEvent.keyDown(surface, { key: 'y', ctrlKey: true }) })
   expect(edit).toHaveBeenLastCalledWith(canvasId, 'redo')
+})
+
+async function importFiles(files: File[]) {
+  stubFlowViewport()
+  const actions = createStaticActions(Y.encodeStateAsUpdate(new Y.Doc()))
+  const edit = vi.spyOn(actions, 'edit')
+  const view = render(<Surface canvasId={newCanvasId()} actions={actions} images={imageService()} t={translate as never} />)
+  const button = screen.getByRole('button', { name: 'newNode' })
+  await vi.waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
+  return { edit, button, start: () => {
+    fireEvent.change(view.container.querySelector('input[type=file]')!, { target: { files } })
+  } }
+}
+
+it('exits loading and offers FFmpeg recovery without creating a node when video probing is unavailable', async () => {
+  const { edit, button, start } = await importFiles([new File(['video'], 'clip.mp4', { type: 'video/mp4' })])
+  vi.stubGlobal('fetch', async () => Response.json({ code: 'HUA_MEDIA_UNAVAILABLE' }, { status: 400 }))
+  start()
+  expect(screen.getByText('importingMedia')).toBeTruthy()
+  expect((await screen.findByRole('alert')).textContent).toContain('mediaFfmpegUnavailable')
+  expect(button.hasAttribute('disabled')).toBe(false)
+  expect(edit).not.toHaveBeenCalled()
+})
+
+it('keeps a partial failure notice and reuses the first position after a rejected node write', async () => {
+  const { edit, start } = await importFiles(['a.png', 'b.png'].map(name => new File(['png'], name, { type: 'image/png' })))
+  vi.stubGlobal('fetch', async () => Response.json({ mediaObjectId: newMediaObjectId(), kind: 'image', mimeType: 'image/png' }))
+  edit.mockRejectedValueOnce(new Error('write failed')).mockResolvedValueOnce({ ok: true, value: { seq: 1, nodeId: newNodeId() } })
+  start()
+  expect((await screen.findByRole('alert')).textContent).toContain('mediaWriteFailed')
+  expect(edit).toHaveBeenCalledTimes(2)
+  const first = edit.mock.calls[0]?.[1]
+  if (!first || typeof first === 'string' || first.op !== 'add_node') throw new Error('Missing first upload')
+  expect(edit.mock.calls[1]?.[1]).toMatchObject({ x: first.x, y: first.y, node: { title: 'b.png' } })
 })

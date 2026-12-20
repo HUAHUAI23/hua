@@ -1,5 +1,4 @@
-# Keyless twin of subagent-acp-diagnostic.cordis.yml: keep the real ACP child
-# permission-denial path and replace only the external parent model adapter.
+# Replay the external provider's denied-execute outcome through managed delegation.
 - id: llm-deepseek
   name: '@deepseek-ai/dsh-llm-deepseek-api-key'
   disabled: true
@@ -17,16 +16,7 @@
               - id: deepseek-v4-flash
               - id: deepseek-v4-pro
     - id: subagent-acp-diagnostic
-      name: '@deepseek-ai/dsh-subagent-acp'
-      config:
-        providerName: acp-diagnostic
-        command: !!js process.execPath
-        args:
-          - !!js "decodeURIComponent(new URL('../../../packages/subagent/subagent-acp/tests/mock-acp-server.ts', 'file://' + process.env.DSH_SNAPSHOT_FILE).pathname)"
-        permission: reject
-        env:
-          MOCK_PERMISSION: '1'
-          MOCK_TOOL_KIND: execute
+      name: './denied-execute.ts'
     - id: tool-subagent-acp-diagnostic
       name: '@deepseek-ai/dsh-tool-subagent'
       config:

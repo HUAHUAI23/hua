@@ -12,6 +12,7 @@
     "src/types.ts"
   ],
   "references": [
+    { "path": "../../../../packages/client/connection/tsconfig.host.json" },
     { "path": "../../connections/connections" },
     {
       "path": "../../../../vendor/cordis"
