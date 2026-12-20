@@ -302,6 +302,54 @@ export interface PendingNodeEditStore {
 }
 
 /**
+ * A new selection supersedes pending saves. Only requests already sent to the Host must finish in order.
+ * @returns The latest copy result for immediate paste, and controls for starting or clearing a copy.
+ */
+export function createNodeClipboard() {
+  let current: Promise<boolean> | undefined
+  let sending: Promise<boolean> | undefined
+  return {
+    get current() { return current },
+    clear() { current = undefined },
+    copy(saved: Promise<void>, send: () => Promise<void>) {
+      const request: Promise<boolean> = saved.then(async () => {
+        await sending
+        if (current !== request) return false
+        sending = request
+        await send()
+        return current === request
+      }).catch(() => false)
+      current = request
+      return request
+    },
+  }
+}
+
+/**
+ * Wait for every member of the subtrees the Host will capture, including collapsed groups.
+ * @param nodes Complete mirror, independent of the visible cards.
+ * @param selected Explicit copy or duplicate selection.
+ * @param edits Local writes that must succeed before capture.
+ */
+export async function flushClipboardEdits(
+  nodes: readonly CanvasNode[],
+  selected: readonly string[],
+  edits: PendingNodeEditStore,
+): Promise<void> {
+  const ids = new Set(selected)
+  let previousSize: number
+  do {
+    previousSize = ids.size
+    for (const node of nodes) {
+      if (node.frame.parentId && ids.has(node.frame.parentId)) ids.add(node.id)
+    }
+  } while (ids.size !== previousSize)
+  const captured = nodes.filter(node => ids.has(node.id))
+  if (captured.length !== ids.size) throw new Error('HUA_CANVAS_NODE_NOT_FOUND')
+  await Promise.all(captured.map(node => edits.flush(node.id)))
+}
+
+/**
  * Create a per-node pending edit store that keeps uncommitted inspector edits visible
  * until the matching server sequence arrives on the Yjs mirror, while serializing Host writes.
  * @returns PendingNodeEditStore instance.

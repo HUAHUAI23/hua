@@ -1,7 +1,7 @@
 /** Host operation staging. Only the final projection reaches the Yjs writer. */
 import { CanvasError, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
 import {
-  EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema,
+  EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema, NodeTitleSchema,
   type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
@@ -78,6 +78,14 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
   const changed = new Set<NodeId>()
   const writes: CanvasWrite[] = []
 
+  function register(tempId: string | undefined, id: NodeId): void {
+    if (tempId === undefined) return
+    if (typeof tempId !== 'string' || !tempId.trim() || created.has(tempId)) {
+      throw invalidOperation('Canvas temporary node id is empty or repeated')
+    }
+    created.set(tempId, id)
+  }
+
   function edit(id: NodeId): CanvasNode {
     const current = nodes.get(id)
     if (!current) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
@@ -120,13 +128,10 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         if (!init.success) throw invalidOperation('Canvas node initialization is invalid', init.error)
         if (!frame.success) throw invalidOperation('Canvas node frame is invalid', frame.error)
         if (frame.data.parentId) throw invalidOperation('Use group to set a node parent')
-        if (op.tempId !== undefined && (typeof op.tempId !== 'string' || !op.tempId.trim() || created.has(op.tempId))) {
-          throw invalidOperation('Canvas temporary node id is empty or repeated')
-        }
         const id = newNodeId()
         nodes.set(id, { id, createdBy: origin.author, data: initialize(init.data), frame: frame.data })
         changed.add(id)
-        if (op.tempId !== undefined) created.set(op.tempId, id)
+        register(op.tempId, id)
         break
       }
       case 'update_node': {
@@ -146,7 +151,11 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
           const node = edit(id.data)
           const parentId = node.frame.parentId
           if (frame.data.parentId && frame.data.parentId !== parentId) throw invalidOperation('Move cannot change groups')
-          node.frame = parentId ? { ...frame.data, parentId } : frame.data
+          if (op.detach) {
+            if (!parentId || frame.data.parentId) throw invalidOperation('Detach requires a grouped node and an absolute frame')
+            const outer = nodes.get(parentId)?.frame.parentId
+            node.frame = outer ? { ...frame.data, parentId: outer } : frame.data
+          } else node.frame = parentId ? { ...frame.data, parentId } : frame.data
         }
         break
       }
@@ -201,6 +210,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         if (!first) throw invalidOperation('Group requires members')
         const parentId = first.frame.parentId
         const id = newNodeId()
+        register(op.tempId, id)
         const position = { ...first.frame.position }
         for (const { frame } of members) {
           if (frame.parentId !== parentId) throw invalidOperation('Group members must share a parent')
@@ -209,7 +219,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
           frame.parentId = id
         }
         nodes.set(id, {
-          id, createdBy: origin.author, data: { nodeType: op.kind, title: op.kind === 'flow_group' ? '流程组' : '节点组' },
+          id, createdBy: origin.author, data: { nodeType: op.kind, title: NodeTitleSchema.parse(op.title ?? (op.kind === 'flow_group' ? '流程组' : '节点组')) },
           frame: parentId ? { position, parentId } : { position },
         })
         changed.add(id)
