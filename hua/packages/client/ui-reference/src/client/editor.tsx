@@ -16,7 +16,7 @@ type Props = Pick<PropsLocale<'huaReference'>, 't'> & {
   id: string
   disabled: boolean
   run: string
-  seek(ms: number): void
+  seek: (ms: number) => void
 }
 
 function initial(base: EditorDraft): Draft {
@@ -69,7 +69,7 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
       return true
     }
     const warn = (event: BeforeUnloadEvent) => {
-      if (target.drafts?.has(id)) { event.preventDefault(); event.returnValue = true }
+      if (target.drafts?.has(id)) event.preventDefault()
     }
     target.leave = leave
     window.addEventListener('beforeunload', warn)
@@ -79,7 +79,7 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
       leave()
     }
   }, [id, target, t])
-  if (!draft) return error ? <button type="button" onClick={() => reload(n => n + 1)}>{t('retry')}</button> : <small>{t('loading')}</small>
+  if (!draft) return error ? <button type="button" onClick={() => { reload(n => n + 1) }}>{t('retry')}</button> : <small>{t('loading')}</small>
   const { base, shots, edits } = draft
   function change(next: Draft) {
     target.drafts?.set(id, next)
@@ -135,9 +135,9 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
         return <details key={shotId} className={css.card}>
           <summary>{shot.shotId} · {shot.action}</summary>
           <div className={css.row}>
-            <button type="button" onClick={() => seek(startMs)}>{startMs / 1000}–{endMs / 1000}s</button>
+            <button type="button" onClick={() => { seek(startMs) }}>{startMs / 1000}–{endMs / 1000}s</button>
             <label>{t('cut')}<input type="number" min={startMs + 1} max={endMs - 1} value={cut}
-              onChange={event => setCuts({ ...cuts, [shotId]: event.target.value })} /></label>
+              onChange={event => { setCuts({ ...cuts, [shotId]: event.target.value }) }} /></label>
             <button type="button" disabled={disabled || !(+cut > startMs && +cut < endMs)}
               onClick={() => void submit({ kind: 'split', shotId, atMs: +cut })}>{t('split')}</button>
             {right && <button type="button" disabled={disabled || endMs !== right.startMs}
@@ -148,9 +148,9 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
             const value = replacements[key] ?? ''
             return <div className={css.row} key={token}>
               <label>{token}<input value={value} placeholder={t('replace')}
-                onChange={event => replace({ ...replacements, [key]: event.target.value })} /></label>
+                onChange={event => { replace({ ...replacements, [key]: event.target.value }) }} /></label>
               <button type="button" disabled={value === token || !ReferenceTokenSchema.safeParse(value).success}
-                onClick={() => update(replaceToken(shot, token, value))}>{t('replace')}</button>
+                onClick={() => { update(replaceToken(shot, token, value)) }}>{t('replace')}</button>
             </div>
           })}
           <div className={css.fields}>{fields.map(key => <label key={key}>{t(key)}
@@ -176,9 +176,9 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
         <button type="button" disabled={disabled || !edits.length} onClick={() => void submit()}>{t('changes')}</button>
         {preview && <>
           <div className={css.compare}><strong>{t('latest')}</strong><strong>{t('local')}</strong>
-            {preview.changes.flatMap(({ before, after }) => [
-              before ? summary(before) : <span key={'add' + after?.shotId}>{t('added')}</span>,
-              after ? <div key={'new' + after.shotId}>{summary(after)}</div> : <span key={'del' + before?.shotId}>{t('removed')}</span>,
+            {preview.changes.flatMap(({ shotId, before, after }) => [
+              before ? summary(before) : <span key={'add' + shotId}>{t('added')}</span>,
+              after ? <div key={'new' + after.shotId}>{summary(after)}</div> : <span key={'del' + shotId}>{t('removed')}</span>,
             ])}</div>
           <button type="button" disabled={disabled || !preview.changes.length} onClick={() => void submit('save')}>{t('save')}</button>
         </>}

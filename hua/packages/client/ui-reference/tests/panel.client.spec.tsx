@@ -164,7 +164,7 @@ it('引用修改与拆合按顺序预览，确认时提交 Host 分配的镜号'
   fireEvent.change(view.getByLabelText(zh.cut), { target: { value: '4700' } })
   fireEvent.click(view.getByText(zh.split))
   fireEvent.click(await view.findByText(zh.merge))
-  await waitFor(() => expect(view.queryByText(zh.merge)).toBeNull())
+  await waitFor(() => { expect(view.queryByText(zh.merge)).toBeNull() })
   fireEvent.click(view.getByText(zh.save))
   await view.findByText('第 4 版')
   expect(api.save).toHaveBeenCalledWith('ref', 3, [

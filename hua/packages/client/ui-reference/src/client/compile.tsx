@@ -58,8 +58,8 @@ export function Compile({ api, base, t, disabled }: Props) {
         select(selected.includes(shotId) ? selected.filter(id => id !== shotId) : [...selected, shotId])
       }}>{shotId}</button>)}</div>
     <div className={css.row}>
-      <label>{t('videoModel')}<input value={video} onChange={event => setVideo(event.target.value)} /></label>
-      {needsImage && <label>{t('imageModel')}<input value={image} onChange={event => setImage(event.target.value)} /></label>}
+      <label>{t('videoModel')}<input value={video} onChange={event => { setVideo(event.target.value) }} /></label>
+      {needsImage && <label>{t('imageModel')}<input value={image} onChange={event => { setImage(event.target.value) }} /></label>}
       {offer && <strong>{t('limit')} {offer.amount} {offer.currency}</strong>}
       <button type="button" disabled={!shots.length || !video.trim() || (needsImage && !image.trim())}
         onClick={() => void execute()}>{t(busy ? 'loading' : offer ? 'authorize' : 'quoteCompile')}</button>
@@ -69,7 +69,7 @@ export function Compile({ api, base, t, disabled }: Props) {
     {candidate?.chain === 'shots_compile' && <>
       <strong>{t('report')}</strong>
       {candidate.graph.items.map(({ identity, report, nodes }) => <article key={identity.shotId} className={css.card}>
-        <strong>{identity.shotId}{report.mode && ' · ' + report.mode} {report.durationSeconds && report.durationSeconds + 's'}</strong>
+        <strong>{identity.shotId}{report.mode && ' · ' + report.mode} {report.durationSeconds && String(report.durationSeconds) + 's'}</strong>
         {nodes.map(node => <p key={node.key}>{node.nodeType === 'text' ? node.text : node.prompt}</p>)}
         {report.adjustments.map((item, i) => <p key={i}>{item.code} · {String(item.before)} → {String(item.after)}</p>)}
         {report.blockedRefs.map((item, i) => <p key={i}>{item.refKey} · {item.reason}</p>)}
