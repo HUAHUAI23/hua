@@ -963,8 +963,8 @@ export class CanvasImages extends TypertRemoteService {
     try {
       // A recovered run can settle after nodeRunStates but before this subscription.
       // Register first so commits during delivery of the initial states stay queued.
-      if (signal.aborted) return
-      for (const state of this.currentRunStates(canvasId, 'subscription')) {
+      const initial = signal.aborted ? [] : this.currentRunStates(canvasId, 'subscription')
+      for (const state of initial) {
         if (signal.aborted) return
         yield state
       }
