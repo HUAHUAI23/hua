@@ -30,7 +30,8 @@ function updateParam(
   return { ...values, [key]: nextValue }
 }
 
-function renderField(
+/** Render a typed field for the preview or the generation toolbar. */
+export function renderField(
   field: ModelParamField,
   values: Readonly<GenerationNodeParams>,
   defaults: Readonly<Record<string, ModelParamValue>>,

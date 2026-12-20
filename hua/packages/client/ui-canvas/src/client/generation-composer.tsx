@@ -3,10 +3,13 @@
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ModelKeySchema, type CanvasNode, type SelectedOutput } from '@hua/contracts'
+import type { GenerationModelOption } from '../types.ts'
+import type { CanvasNode, SelectedOutput } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
-import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
+import { ModelControls, ModelPicker } from './model-toolbar.tsx'
+import { mediaSlotsForNodeType, remainingMediaInputs } from './connection-policy.ts'
+import type { GenerationNodeParams } from './model-params-form.tsx'
 import { evaluateGenerationRunReadiness, reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
 import { VersionGallery } from './version-gallery.tsx'
 import { useMediaSlots } from './media-slots.tsx'
@@ -245,35 +248,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
     || runtimeCancelling
     || (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status))
   const busy = submitting || runtimeBusy || localRunActive || localCancelling
-  const media = useMediaSlots(props, data, selectedModel?.capabilities, busy || reconcilingModel)
-  if (!data) return null
-  const busyStatusLabel = isCancelling
-    ? 'cancelling'
-    : submitting || runtime?.submitting
-      ? 'submitting'
-      : (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId))
-        ? runtime.status
-        : 'running'
-  const hasConnection = readiness?.hasConnection ?? true
-  const paramsValid = readiness?.paramsValid ?? false
-  const runStateReady = runStateSync === 'ready'
-  const unknownRunKey = runtime?.status === 'unknown' ? `${id}:${runtime.runId ?? 'unknown'}` : undefined
-  const isUnknownUnconfirmed = Boolean(
-    !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
-  )
-  const canRun = !props.disabled && !media.uploading && !media.invalid && !busy && !reconcilingModel && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
-
-  const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
-    ? (runtime.errorCode
-      ? localizeGenerationError(runtime.errorCode, t, isVideo)
-      : runtime.error || t(isVideo ? 'videoFailed' : 'taskError'))
-    : undefined
-
-  const handleModelChange = (nextModelKey: string) => {
+  const handleModelChange = useCallback((nextModel: GenerationModelOption) => {
+    if (!data) return
     setActionError(undefined)
-    const nextModel = availableModels.find(item => item.key === nextModelKey)
-    if (!nextModel) return
-    const parsedModelKey = ModelKeySchema.parse(nextModel.key)
+    const parsedModelKey = nextModel.key
     if (!reconcileParams) {
       const reconciled = reconcileModelParams(data.params, nextModel.ui)
       onChangeNode?.({
@@ -306,7 +284,43 @@ export function GenerationComposer(props: CanvasComposerProps) {
           setReconcilingModel(false)
         }
       })
-  }
+  }, [data, id, isVideo, onChangeNode, reconcileParams, t])
+
+  const media = useMediaSlots(props, data, selectedModel?.capabilities, busy || reconcilingModel)
+  if (!data) return null
+  const busyStatusLabel = isCancelling
+    ? 'cancelling'
+    : submitting || runtime?.submitting
+      ? 'submitting'
+      : (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId))
+        ? runtime.status
+        : 'running'
+  const hasConnection = readiness?.hasConnection ?? true
+  const paramsValid = readiness?.paramsValid ?? false
+  const runStateReady = runStateSync === 'ready'
+  const unknownRunKey = runtime?.status === 'unknown' ? `${id}:${runtime.runId ?? 'unknown'}` : undefined
+  const isUnknownUnconfirmed = Boolean(
+    !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
+  )
+  const continuation = props.edges?.some(edge => edge.target === id && edge.kind === 'continuation') ?? false
+  const compatibleModels = availableModels.filter(({ capabilities }) => {
+    const slots = mediaSlotsForNodeType(data.nodeType, capabilities)
+    if (continuation && !slots.some(item => item.slot === 'firstFrame')) return false
+    const remaining = remainingMediaInputs(slots, data.mediaSlots, capabilities, props.nodes ?? [], continuation)
+    return mediaSlotsForNodeType(data.nodeType).every(({ slot }) =>
+      !data.mediaSlots[slot]?.length || (remaining.get(slot) ?? -1) >= 0)
+  })
+  const mode = data.params.omniReferenceTaskType
+  const needImage = data.params.layerDecomposition === true && data.mediaSlots.inputImages?.length !== 1
+  const needVideo = (mode === 'edit' || mode === 'extend') && !data.mediaSlots.referenceVideos?.length
+  const controlsDisabled = Boolean(props.disabled || media.uploading || busy || reconcilingModel)
+  const canRun = !controlsDisabled && !media.invalid && !needImage && !needVideo && selectedModel !== undefined && compatibleModels.includes(selectedModel) && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
+
+  const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
+    ? (runtime.errorCode
+      ? localizeGenerationError(runtime.errorCode, t, isVideo)
+      : runtime.error || t(isVideo ? 'videoFailed' : 'taskError'))
+    : undefined
 
   const handleConfirmUnknown = () => {
     if (!unknownRunKey) return
@@ -423,6 +437,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
         </div>
         {media.uploading && <p className={css.inspectorStatus} role="status">{t('importingMedia')}</p>}
         {(media.error || media.invalid) && <p className={css.inspectorAlert} role="alert">{media.error ?? t('connectionSlotUnsupported')}</p>}
+        {(needImage || needVideo) && <p className={css.inspectorAlert} role="alert">{t(needImage ? 'oneImage' : 'needVideo')}</p>}
         {availableModels.length > 0 && !selectedModel && (
           <small className={css.inspectorHint} data-testid="inspector-missing-model">{t('missingModel')}</small>
         )}
@@ -490,20 +505,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
         )}
 
         <div className={css.composeToolbar}>
-          {availableModels.length > 0 && (
-            <select aria-label={t('model')} disabled={busy || props.disabled || media.uploading}
-              value={selectedModel?.key ?? ''} onChange={event => { handleModelChange(event.target.value) }}>
-              {!selectedModel && <option value="">{t('selectModel')}</option>}
-              {availableModels.map(model => <option key={model.key} value={model.key}>{model.displayName}</option>)}
-            </select>
-          )}
-          {selectedModel && (selectedModel.ui.fields.length > 0 || selectedModel.ui.frame) && (
-            <details className={css.modelSettings}>
-              <summary>{t('modelSettings')}</summary>
-              <ModelParamsForm ui={selectedModel.ui} values={data.params} disabled={busy || props.disabled || reconcilingModel}
-                t={t} onChange={handleParamsChange} />
-            </details>
-          )}
+          <ModelPicker models={compatibleModels} selected={selectedModel} disabled={controlsDisabled}
+            t={t} onSelect={handleModelChange} />
+          {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
+            disabled={controlsDisabled} t={t} onChange={handleParamsChange} />}
           {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
           <div className={css.inspectorActions}>

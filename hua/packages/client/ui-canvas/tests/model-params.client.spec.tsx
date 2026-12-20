@@ -457,10 +457,9 @@ describe('GenerationComposer & video run/cancel', () => {
       />,
     )
 
-    const modelSelect = screen.getByLabelText('model') as HTMLSelectElement
-    expect([...modelSelect.options].map(option => option.text)).toEqual(['Seedance 2.0', 'Seedance 1.5 Pro'])
-
-    fireEvent.change(modelSelect, { target: { value: seedance15ProModel.key } })
+    const choices = document.querySelectorAll<HTMLButtonElement>('[data-model-key]')
+    expect(Array.from(choices, button => button.dataset.modelKey)).toEqual([seedance20Model.key, seedance15ProModel.key])
+    fireEvent.click(choices[1]!)
     expect(onChangeNode).toHaveBeenCalledWith(expect.objectContaining({
       nodeType: 'video_generation',
       model: seedance15ProModel.key,
@@ -488,9 +487,9 @@ describe('GenerationComposer & video run/cancel', () => {
       />,
     )
 
-    const imageModelSelect = screen.getByLabelText('model') as HTMLSelectElement
-    expect([...imageModelSelect.options].map(option => option.text)).toEqual(['Seedream 5.0 Pro'])
-    expect(screen.getByLabelText('Size')).toBeTruthy()
+    expect(document.querySelectorAll('[data-model-key]')).toHaveLength(1)
+    expect(screen.getByLabelText('model').textContent).toBe(seedreamImageModel.displayName)
+    expect(screen.getByLabelText('size')).toBeTruthy()
     expect(screen.getByTestId('param-slider-value-guidanceScale').textContent).toBe('7.5')
   })
 

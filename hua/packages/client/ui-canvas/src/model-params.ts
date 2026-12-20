@@ -414,7 +414,9 @@ export function evaluateGenerationRunReadiness(input: {
   const hasPrompt = Boolean(input.prompt.trim())
   const hasConnection = selectedModel?.hasConnection !== false
   const paramsValid = validation?.valid ?? false
-  const canRun = Boolean(selectedModel) && hasPrompt && paramsValid && hasConnection
+  const promptOptional = input.kind === 'image' && input.params.layerDecomposition === true
+    && selectedModel?.ui.fields.some(field => field.key === 'layerDecomposition')
+  const canRun = Boolean(selectedModel) && (hasPrompt || !!promptOptional) && paramsValid && hasConnection
   return {
     availableModels,
     selectedModel,

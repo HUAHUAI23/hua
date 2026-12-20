@@ -22,7 +22,7 @@ Agent 新建或修改的节点高亮显示；这些节点不在视野内时，�
 
 画布聚焦时，Ctrl/Cmd+A 全选可见节点，Delete、Backspace 或右键菜单的“删除”一次移除选中节点和连线。右击未选中节点只删除该节点。删除组会同时删除成员，文档引用保留。删除后 5 秒内可点击提示中的“撤销”，提示文字所在区域仍可操作画布。Ctrl/Cmd+Z 撤销当前连接的一次操作（包括新增、移动和批量删除），Ctrl/Cmd+Shift+Z 或 Ctrl+Y 重做。输入区保留原生快捷键。Agent 调用由对话中的结果卡片单独撤销和重做。
 
-“节点预览”与主画布共享同一张图和参数面板。打开时选中已有生图节点，没有则新建。模型列表由 `canvasImages.generationModels` 提供，运行前等待编辑提交，再由 `canvasImages.runNode` 调用 `flows.run`。关闭预览保留节点、参数与输出，不取消任务。离线联调见 [Electron 夹具](../../../e2e/)。
+“节点预览”与主画布共享同一张图和模型参数。打开时选中已有生图节点，没有则新建。模型列表由 `canvasImages.generationModels` 提供，运行前等待编辑提交，再由 `canvasImages.runNode` 调用 `flows.run`。关闭预览保留节点、参数与输出，不取消任务。离线联调见 [Electron 夹具](../../../e2e/)。
 
 收到画布定位请求后，以 100% 缩放居中并选中目标节点。镜像确认更新后发出 `hua/canvas/changed`，让卡片重新查询撤销状态。
 
@@ -30,7 +30,7 @@ Agent 新建或修改的节点高亮显示；这些节点不在视野内时，�
 
 生成节点的媒体槽位和提示词共用节点编辑队列。只在槽位变化时向 `canvasImages.updateNode` 传 `mediaSlots`，Host 校验后按人员来源写入画布。运行前等待队列保存。
 
-动态参数表单 `ModelParamsForm` 按 `ModelSpec` 的 `ModelParamsUi` 描述自动渲染 `select`、`number`、`integer`、`slider`、`boolean`、`text` 控件与 `basic`/`advanced` 分组，供 `video_generation` 与 `image_generation` 节点复用；切换模型时通过 `reconcileModelParams` 保留兼容字段并重置不兼容或已移除字段。`GenerationComposer` 与 `VideoGenerationCard` 接入 `flows.run({ nodeId })` 与 `flows.cancel(runId)`，并在参数缺失、校验不通过或无可用连接时展示本地化提示。
+画布底部的 `GenerationComposer` 通过 `canvasImages.generationModels` 读取模型目录。工具条按输入槽筛选模型，按 `ModelParamsUi` 展示画幅、数量、时长等基本字段。高级参数从滑杆按钮展开。画幅可以写入比例与分辨率两个字段，也可以按尺寸矩阵写入单个像素尺寸。节点预览的 `ModelParamsForm` 与工具条复用字段控件和校验。切换模型时通过 `reconcileModelParams` 保留兼容字段并重置不兼容或已移除字段。`GenerationComposer` 与 `VideoGenerationCard` 接入 `flows.run({ nodeId })` 与 `flows.cancel(runId)`，并在参数缺失、校验不通过或无可用连接时展示本地化提示。
 
 内置分组容器节点 `flow_group`（可执行流程组）与 `node_group`（视觉分组）支持框选/多选后通过 Remote `groupNodes`/`ungroupNode`（底层调用 `canvas.apply` 的 `group`/`ungroup` op）成组与解组、拖拽组容器联动子节点移动、拖拽组内子节点自适应容器边界，以及本地折叠/展开视图。`flow_group` 头部提供「运行整组」与「取消运行」按钮，经 `canvasImages.runGroup`/`cancelRun` 调用 `ctx.flows.run({ groupId })` 与 `ctx.flows.cancel`，并汇总展示组级与成员级运行状态。
 
