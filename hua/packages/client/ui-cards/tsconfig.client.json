@@ -16,6 +16,7 @@
     { "path": "../../canvas/canvas" },
     { "path": "../../canvas/flows" },
     { "path": "../../media/compose" },
+    { "path": "../../content/chains" },
     { "path": "../../content/documents" },
     { "path": "../../content/story-assets" },
     { "path": "../../agent/tool-canvas/tsconfig.client.json" },

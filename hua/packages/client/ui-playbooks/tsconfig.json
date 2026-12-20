@@ -21,6 +21,7 @@
     { "path": "../../../../packages/client/ui-slots" },
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../canvas/canvas-yjs" },
+    { "path": "../../content/chains" },
     { "path": "../../content/documents" },
     { "path": "../../content/playbooks" },
     { "path": "../../foundation/ids" },

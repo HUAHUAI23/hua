@@ -1,3 +1,4 @@
+import { readChain } from './chain.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   CanvasIdSchema, GenTaskIdSchema, GenTaskStatusSchema, MediaObjectIdSchema, NodeIdSchema,
@@ -354,7 +355,10 @@ export function routeCanvasCard(tool: string, value: unknown) {
       const parsed = readDocumentChangedPresentation(value)
       return parsed?.action === 'saved' ? parsed : null
     }
-    default: return readPlaybook(tool, isRecord(value) && 'presentationMeta' in value ? value.presentationMeta : value)
+    default: {
+      const raw = isRecord(value) && 'presentationMeta' in value ? value.presentationMeta : value
+      return readChain(tool, raw) ?? readPlaybook(tool, raw)
+    }
   }
 }
 

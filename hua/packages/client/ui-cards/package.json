@@ -45,6 +45,7 @@
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/canvas": "workspace:~",
+    "@hua/chains": "workspace:~",
     "@hua/compose": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
     "@hua/contracts": "workspace:~",

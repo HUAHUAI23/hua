@@ -1,4 +1,6 @@
 /** Opened script workbench shell preserving title/skeleton on load and synchronizing its focused view. */
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { CandidateDiff } from './CandidateDiff.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
@@ -21,6 +23,7 @@ function sameFocus(left: Position | undefined, right: Position | undefined): boo
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
   readonly canvasId?: CanvasId | undefined
+  readonly sessionId?: SessionId | undefined
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
   readonly scriptId: ScriptId
@@ -41,6 +44,7 @@ export interface ScriptDetailShellProps {
 export function ScriptDetailShell({
   actions,
   canvasId,
+  sessionId,
   scope,
   scriptId,
   initialFocus,
@@ -323,6 +327,9 @@ export function ScriptDetailShell({
                 ) : <p className={styles.stateDesc}>{t('composeProject')}</p>}
               </details>
             )}
+            {sessionId && view.activeRun?.state === 'awaiting_checkpoint' && sameFocus(view.activeRun.position, view.focus)
+              && view.activeRun.chainRunId && !focusPending && !activeError && <CandidateDiff
+                key={view.activeRun.id} session={sessionId} id={view.activeRun.chainRunId} saved={saved} actions={actions} t={t} />}
             {activeError !== undefined && <div role="alert">
               {t(mapPlaybookErrorKey(activeError))}
               <button className={styles.secondaryButton} type="button" onClick={handleReload}>{t('detailReload')}</button>

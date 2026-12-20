@@ -1,4 +1,5 @@
 /** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
+import type { ChainRunId, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -62,6 +63,7 @@ export interface PlaybooksActions {
   readMethod(id: MethodId): Promise<MethodSnapshot>
   publishMethod(scope: DocumentScope, definition: MethodDefinition): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
+  readChainOutcome(session: SessionId, id: ChainRunId): Promise<RemoteChainOutcome | null>
   readDraft(id: DocumentId, version?: number): Promise<DocumentContent>
   draftStaleness(id: DocumentId): Promise<BasisStaleness>
   draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
