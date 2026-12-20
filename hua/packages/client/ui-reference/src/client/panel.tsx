@@ -59,6 +59,8 @@ export function ReferencePanel({ actions, target, t }: Props) {
 }
 
 function Library({ api, target, t }: Copy & { api: Connection; target: Target }) {
+  const [revision, invalidate] = useState(0)
+  const [disconnected, setDisconnected] = useState(false)
   const [catalog, setCatalog] = useState<Catalog>()
   const [id, select] = useState(target.id)
   const [media, setMedia] = useState('')
@@ -68,13 +70,23 @@ function Library({ api, target, t }: Copy & { api: Connection; target: Target })
   const [error, setError] = useState(false)
   const choose = (value: string) => { target.id = value; select(value) }
   useEffect(() => {
-    let closed = false
-    void api.list().then(value => {
-      if (closed) return
-      setCatalog(value)
-      if (!target.id && value.bindings[0]) choose(value.bindings[0].id)
-    }).catch(() => { if (!closed) setError(true) })
-    return () => { closed = true }
+    const controller = new AbortController()
+    const { signal } = controller
+    async function follow() {
+      for await (const event of api.watch(signal)) {
+        if (signal.aborted) return
+        if (event === 'catalog') {
+          const value = await api.list()
+          if (signal.aborted) return
+          setCatalog(value)
+          if (!target.id && value.bindings[0]) choose(value.bindings[0].id)
+        }
+        invalidate(n => n + 1)
+      }
+    }
+    const ended = () => { if (!signal.aborted) setDisconnected(true) }
+    void follow().then(ended, ended)
+    return () => { controller.abort() }
   }, [api])
   async function update(file?: File) {
     setBusy(true)
@@ -88,6 +100,7 @@ function Library({ api, target, t }: Copy & { api: Connection; target: Target })
   }
   const binding = catalog?.bindings.find(item => item.id === id)
   return <>
+    {disconnected && <p role="alert">{t('offline')}</p>}
     {error && <p role="alert">{t('bindError')}</p>}
     {catalog && <>
       <details open={!binding} className={css.card}>
@@ -114,14 +127,14 @@ function Library({ api, target, t }: Copy & { api: Connection; target: Target })
         <button type="button" key={item.id} aria-pressed={item.id === id} onClick={() => { choose(item.id) }}>
           {catalog.documents.find(d => d.id === item.documentId)?.title} · {catalog.videos.find(v => v.id === item.mediaId)?.title ?? item.mediaId}
         </button>)}</nav>
-      {binding ? <Analysis key={binding.id} api={api} t={t} binding={binding} models={catalog.models} /> : <p>{t('noSources')}</p>}
+      {binding ? <Analysis revision={revision} disconnected={disconnected} key={binding.id} api={api} t={t} binding={binding} models={catalog.models} /> : <p>{t('noSources')}</p>}
     </>}
   </>
 }
 
-type AnalysisProps = Copy & { api: Connection; binding: Catalog['bindings'][number]; models: string[] }
+type AnalysisProps = Copy & { revision: number; disconnected: boolean; api: Connection; binding: Catalog['bindings'][number]; models: string[] }
 
-export function Analysis({ api, binding, models, t }: AnalysisProps) {
+function Analysis({ revision, disconnected, api, binding, models, t }: AnalysisProps) {
   const { id, mediaId, durationMs } = binding
   const video = useRef<HTMLVideoElement>(null)
   const [start, setStart] = useState(0)
@@ -136,7 +149,6 @@ export function Analysis({ api, binding, models, t }: AnalysisProps) {
   const [epoch, refresh] = useState(0)
   useEffect(() => {
     let closed = false
-    let timer: ReturnType<typeof setTimeout>
     async function read() {
       try {
         const next = await api.read(id)
@@ -144,11 +156,10 @@ export function Analysis({ api, binding, models, t }: AnalysisProps) {
         setOffline(false)
         setSnapshot(old => old?.run && old.run.id === next.run?.id && old.run.seq > next.run.seq ? old : next)
       } catch { if (!closed) setOffline(true) }
-      if (!closed) timer = setTimeout(() => void read(), 2000)
     }
     void read()
-    return () => { closed = true; clearTimeout(timer) }
-  }, [api, id, epoch])
+    return () => { closed = true }
+  }, [api, id, epoch, revision])
   const run = snapshot?.run
   const active = run && ['queued', 'running', 'cancelling'].includes(run.state)
   const valid = Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start && end <= durationMs
@@ -200,7 +211,7 @@ export function Analysis({ api, binding, models, t }: AnalysisProps) {
       <div className={css.row}>{sample.times.map(ms =>
         <button type="button" key={ms} onClick={() => { seek(ms) }}>{ms / 1000}s</button>)}</div>
       <small>{sample.limitations.join(' · ')}</small>
-      {models.length ? <fieldset className={css.row} disabled={busy || active || offline}>
+      {models.length ? <fieldset className={css.row} disabled={busy || active || offline || disconnected || !snapshot}>
         <select aria-label={t('model')} value={model} onChange={event => { setOffer(undefined); setModel(event.target.value) }}>
           {models.map(name => <option key={name}>{name}</option>)}
         </select>

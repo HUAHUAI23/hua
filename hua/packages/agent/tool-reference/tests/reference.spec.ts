@@ -290,10 +290,16 @@ it('面板仅允许本机所有者复用工具采样，拒绝变价且不伪造�
     value: { peer: { principal: { kind: 'owner' }, signal: new AbortController().signal } }, configurable: true,
   })
   expect(panel.list(sessionId).bindings[0]?.id).toBe(input.referenceId)
+  const stop = new AbortController()
+  const stream = panel.watch(sessionId, stop.signal)[Symbol.asyncIterator]()
+  expect(await stream.next()).toEqual({ value: 'catalog', done: false })
   const offer = await panel.estimate(sessionId, input)
   await expect(panel.analyze(sessionId, input, { ...offer, amount: offer.amount + 1 }, 'key')).rejects.toThrow('HUA_REF_APPROVAL_REQUIRED')
   expect(start).not.toHaveBeenCalled()
   await panel.analyze(sessionId, input, offer, 'key')
+  expect(await stream.next()).toEqual({ value: 'progress', done: false })
+  stop.abort()
+  expect((await stream.next()).done).toBe(true)
   expect(start.mock.calls[0]?.[0].toolCall).toBeUndefined()
   await jobs[0]!.done
   expect(panel.read(sessionId, input.referenceId).run).toMatchObject({ state: 'succeeded' })

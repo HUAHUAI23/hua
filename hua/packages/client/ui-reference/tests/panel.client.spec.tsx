@@ -21,6 +21,10 @@ function fixture(models: string[] = []) {
   let reset: () => void
   const binding = { id: 'ref', documentId: 'd', mediaId, durationMs: 6000 }
   const api = {
+    async *watch(signal: AbortSignal) {
+      yield 'catalog' as const
+      if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    },
     release: vi.fn(), upload: async () => mediaId, attach: async () => 'ref',
     list: async () => ({ videos: [{ id: mediaId, title: '视频' }], documents: [{ id: 'd', title: '分镜' }], bindings: [binding], models }),
     read: vi.fn<Connection['read']>().mockResolvedValue({

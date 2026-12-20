@@ -30,6 +30,7 @@ export function createPanelActions(ctx: Context) {
       }
       return {
         release: () => { ref.release() },
+        watch: (signal: AbortSignal): AsyncIterable<'catalog' | 'progress'> => remote.watch(sessionId, signal),
         list: () => remote.list(sessionId).then(unwrap),
         async upload(file: File) {
           const response = await fetch(CANVAS_UPLOAD_PATH, { method: 'POST', body: file })

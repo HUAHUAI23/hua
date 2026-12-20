@@ -33,8 +33,11 @@ function inputFor(input: Proposal): AnalysisInput {
 
 /** 所有命令从已加载的主会话重新核对画布与项目。 */
 export class ReferenceController extends TypertRemoteService {
+  private readonly lifetime = new AbortController()
+
   constructor(ctx: Context, private readonly host: PanelHost) {
     super(ctx, 'referenceRemote', { namespace: 'reference' })
+    ctx.effect(() => () => { this.lifetime.abort() }, 'reference panel watchers')
   }
 
   private invoke<T>(sessionId: SessionId, run: (scope: DocumentScope, signal: AbortSignal) => T) {
@@ -43,6 +46,44 @@ export class ReferenceController extends TypertRemoteService {
     const session = this.ctx.sessions.get(sessionId)
     if (!session) throw new ReferenceVideoError('HUA_REF_NOT_FOUND')
     return this.host.invoke(session, scope => run(scope, peer.signal))
+  }
+
+  /** 合并同域通知，首次连接和跳号都由客户端读取已提交快照。 */
+  @Remote({ mode: 'stream' })
+  async *watch(sessionId: SessionId, signal: AbortSignal): AsyncIterable<'catalog' | 'progress'> {
+    const scope = this.invoke(sessionId, current => current)
+    const stop = AbortSignal.any([signal, this.lifetime.signal])
+    const matches = (current: DocumentScope) => current.kind === scope.kind && current.id === scope.id
+    let next = Promise.withResolvers<void>()
+    const wake = () => { next.resolve() }
+    let catalog = true
+    const revisions = new Map<string, number>()
+    const sequences = new Map<string, number>()
+    const changed = this.ctx.on('hua/reference/changed', event => {
+      if (!matches(event.scope) || event.rev <= (revisions.get(event.referenceId) ?? -1)) return
+      revisions.set(event.referenceId, event.rev)
+      catalog = true
+      wake()
+    })
+    const progress = this.ctx.on('hua/reference/progress', event => {
+      if (!matches(event.scope) || event.seq <= (sequences.get(event.runId) ?? -1)) return
+      sequences.set(event.runId, event.seq)
+      wake()
+    })
+    stop.addEventListener('abort', wake, { once: true })
+    try {
+      while (!stop.aborted && this.invoke(sessionId, matches)) {
+        const event = catalog ? 'catalog' : 'progress'
+        catalog = false
+        yield event
+        await next.promise
+        next = Promise.withResolvers<void>()
+      }
+    } finally {
+      stop.removeEventListener('abort', wake)
+      changed()
+      progress()
+    }
   }
 
   @Remote
