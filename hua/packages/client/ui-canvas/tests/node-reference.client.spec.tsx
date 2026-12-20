@@ -351,7 +351,14 @@ it('opens the same six-item add menu from the toolbar, a pane right-click and a 
   expect(document.activeElement).toBe(items[5])
   fireEvent.keyDown(window, { key: 'Escape' })
 
-  fireEvent.contextMenu(pane, { clientX: 200, clientY: 150 })
+  // With right-button panning, React Flow opens the menu on release without a drag.
+  for (const type of ['mousedown', 'contextmenu', 'mouseup']) {
+    const event = new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 2, buttons: type === 'mouseup' ? 0 : 2, clientX: 200, clientY: 150,
+    })
+    Object.defineProperty(event, 'view', { value: window })
+    fireEvent(pane, event)
+  }
   expect(kinds()).toEqual(all)
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^addVideo/ })) })
   expect(edit).toHaveBeenLastCalledWith(canvasId, expect.objectContaining({
