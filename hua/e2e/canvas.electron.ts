@@ -461,6 +461,32 @@ test('拖入 PNG、MP4 并下载原件，粘贴音频后可撤销', async () => 
   }, { mediaImport: true })
 })
 
+for (const kind of ['image_generation', 'video_generation']) {
+  test(`生图自连热区与相邻槽位命中 ${kind}`, async () => {
+    await withApp(async ({ openCanvas, page }) => {
+      await openCanvas()
+      await page.getByRole('button', { name: /New node|新建节点/ }).click()
+      await page.locator(`[data-node-kind="${kind}"]`).click()
+      await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
+      const inputs = page.locator('[data-side="target"]')
+      expect(await inputs.count()).toBeGreaterThanOrEqual(kind === 'video_generation' ? 2 : 1)
+      await page.locator('[data-handle-id="output"]').hover()
+      await page.mouse.down()
+      for (const input of await inputs.all()) {
+        const box = await input.boundingBox()
+        if (!box) throw new Error('Missing input handle')
+        for (const offset of [18, 30]) {
+          await page.mouse.move(box.x + box.width / 2 - offset, box.y + box.height / 2, { steps: 6 })
+          await expect(input).toHaveClass(/connectingto/)
+          await expect(page.locator('.react-flow__connection path[data-invalid]')).toHaveAttribute('data-invalid', 'true')
+        }
+      }
+      await page.mouse.up()
+      await expect(page.locator('.react-flow__edge')).toHaveCount(0)
+    })
+  })
+}
+
 test('从生图输出拖到空白处新建生视频，首帧连线与节点一起撤销', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()

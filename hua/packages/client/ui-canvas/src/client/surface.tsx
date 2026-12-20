@@ -1706,6 +1706,7 @@ export function Surface({
       <CanvasEdgeProvider value={edgeContext}>
         <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
           connectionLineComponent={ConnectionPreview}
+          connectionRadius={46}
           nodeTypes={nodeTypes} edgeTypes={canvasEdgeTypes} minZoom={0.01} maxZoom={3} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements}
           nodesConnectable={!disabled && hasConnectAction}
           elevateNodesOnSelect={false}

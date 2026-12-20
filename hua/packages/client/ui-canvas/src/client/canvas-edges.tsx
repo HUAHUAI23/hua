@@ -77,13 +77,13 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
   const ctx = useContext(CanvasEdgeContext)
   const [hovered, setHovered] = useState(false)
   const hideTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(hideTimer.current), [])
+  useEffect(() => () => { window.clearTimeout(hideTimer.current) }, [])
   function enter() {
     window.clearTimeout(hideTimer.current)
     setHovered(true)
   }
   function leave() {
-    hideTimer.current = window.setTimeout(() => setHovered(false), 70)
+    hideTimer.current = window.setTimeout(() => { setHovered(false) }, 70)
   }
   const [edgePath, labelX, labelY] = route({
     sourceX,
