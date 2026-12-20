@@ -107,7 +107,7 @@ export interface CanvasGenerationBridge {
   followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
 }
 
-const mapStyle = { width: 260, height: 160, right: 18, margin: 0 }
+const mapStyle = { width: 260, height: 160, right: 'var(--viewport-right)', bottom: 'var(--map-bottom)', margin: 0 }
 
 function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
@@ -1928,7 +1928,7 @@ export function Surface({
         <button type="button" onClick={() => { setReferenceFailed(false) }}>{t('close')}</button>
       </div>
     )}
-    {SelectedInspector && selectedNode && <div className={css.surfaceInspector}>
+    {SelectedInspector && selectedNode && <div className={css.surfaceInspector} data-canvas-inspector>
       <SelectedInspector
         key={selectedNode.id}
         id={selectedNode.id}

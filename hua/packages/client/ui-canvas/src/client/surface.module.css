@@ -1,4 +1,6 @@
 .surface {
+  --viewport-right: 18px;
+  --inspector-width: min(320px, 42%);
   --ink: var(--dsw-alias-label-primary);
   --muted-ink: var(--dsw-alias-label-secondary);
   container-type: inline-size;
@@ -166,7 +168,8 @@
 .videoRunButton { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-button-primary-fill); }
 .videoCancelButton { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-l2); border: 1px solid var(--dsw-alias-border-l3); }
 .controls, .entry, .notice { display: flex; position: absolute; align-items: center; gap: 6px; padding: 6px; }
-.surfaceInspector { position: absolute; top: 64px; right: 12px; bottom: 12px; width: min(320px, 42%); z-index: 6; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: 0 6px 20px #0002; overflow: hidden; display: flex; flex-direction: column; }
+.surface:has(.surfaceInspector) { --viewport-right: calc(var(--inspector-width) + 24px); }
+.surfaceInspector { position: absolute; top: 64px; right: 12px; bottom: 12px; width: var(--inspector-width); z-index: 6; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: 0 6px 20px #0002; overflow: hidden; display: flex; flex-direction: column; }
 .surfaceInspector .inspector { border-inline-start: 0; height: 100%; box-sizing: border-box; }
 .inspectorHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .paramsForm { display: flex; flex-direction: column; gap: 10px; }
@@ -426,8 +429,8 @@
 }
 .controls {
   bottom: 18px;
-  right: 18px;
-  max-width: calc(100% - 36px);
+  right: var(--viewport-right);
+  max-width: calc(100% - var(--viewport-right) - 18px);
   flex-wrap: wrap;
   gap: 2px;
   padding: 3px;
@@ -1660,19 +1663,19 @@
 
 .surface .miniMap {
   position: absolute;
-  bottom: 66px;
-  max-width: calc(100% - 36px);
+  --map-bottom: 66px;
+  max-width: calc(100% - var(--viewport-right) - 18px);
   overflow: hidden;
   border-radius: 6px;
   border: 1px solid var(--dsw-alias-border-l3);
   background: var(--canvas);
 }
-.surface:has(.selectionBar) .miniMap { bottom: 172px; }
+.surface:has(.selectionBar) .miniMap { --map-bottom: 172px; }
 @container (min-width: 1000px) {
   .selectionBar:not([data-image-selected=true], [data-audio-selected=true]) { bottom: 34px; }
 }
 @container (max-width: 400px) {
-  .surface:has(.selectionBar) .miniMap { bottom: 208px; }
+  .surface:has(.selectionBar) .miniMap { --map-bottom: 208px; }
 }
 .surface .controls > button, .surface .controls .zoomMenu button {
   padding: 0;

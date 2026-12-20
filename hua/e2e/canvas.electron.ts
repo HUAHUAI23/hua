@@ -533,6 +533,38 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
   })
 })
 
+test('生图选中和取消选中时小地图与视口控件均可点击', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="image_generation"]').click()
+    const toggle = page.getByRole('button', { name: /Minimap|小地图/ })
+    const map = page.locator('.react-flow__minimap')
+    const inspector = page.locator('[data-canvas-inspector]')
+    for (const selected of [true, false]) {
+      if (!selected) await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
+      await expect(inspector).toHaveCount(selected ? 1 : 0)
+      for (const [width, height] of [[1440, 900], [1050, 720]] as const) {
+        await resizeWindow(width, height)
+        await toggle.click()
+        await expect(map).toBeVisible()
+        const bounds = await map.boundingBox()
+        const controls = await toggle.locator('..').boundingBox()
+        if (!bounds || !controls) throw new Error('Missing viewport controls')
+        expect(bounds.y + bounds.height).toBeLessThan(controls.y)
+        if (selected) {
+          const panel = await inspector.boundingBox()
+          if (!panel) throw new Error('Missing inspector')
+          expect(Math.max(bounds.x + bounds.width, controls.x + controls.width)).toBeLessThan(panel.x)
+        }
+        await map.click({ trial: true })
+        await page.screenshot({ path: test.info().outputPath(`map-${width}-${selected}.png`) })
+        await toggle.click()
+      }
+    }
+  })
+})
+
 test('视口导航支持框选、空格平移、小地图和键盘缩放', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
