@@ -327,7 +327,7 @@ it('opens the image menu, restores focus on Escape and submits a canvas edit fro
   expect(run).not.toHaveBeenCalled()
 })
 
-it('opens the same six-item add menu from the toolbar, a pane right-click and a pane double-click', async () => {
+it('opens the same add menu from the toolbar, a pane right-click and a pane double-click', async () => {
   stubFlowViewport()
   const canvasId = newCanvasId()
   const actions = createStaticActions(Y.encodeStateAsUpdate(new Y.Doc()))
@@ -337,18 +337,18 @@ it('opens the same six-item add menu from the toolbar, a pane right-click and a 
   await vi.waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
   const pane = view.container.querySelector('.react-flow__pane')!
   const kinds = () => screen.getAllByRole('menuitem').map(item => item.getAttribute('data-node-kind'))
-  const all = ['image_generation', 'video_generation', 'local_upload', 'text', 'node_group', 'flow_group']
+  const all = ['image_generation', 'video_generation', 'local_upload', 'audio', 'text', 'node_group', 'flow_group']
 
   fireEvent.click(button)
   expect(kinds()).toEqual(all)
   const items = screen.getAllByRole('menuitem')
   expect(document.activeElement).toBe(items[0])
   fireEvent.keyDown(items[0]!, { key: 'ArrowUp' })
-  expect(document.activeElement).toBe(items[5])
-  fireEvent.keyDown(items[5]!, { key: 'ArrowDown' })
+  expect(document.activeElement).toBe(items.at(-1))
+  fireEvent.keyDown(items.at(-1)!, { key: 'ArrowDown' })
   expect(document.activeElement).toBe(items[0])
   fireEvent.keyDown(items[0]!, { key: 'End' })
-  expect(document.activeElement).toBe(items[5])
+  expect(document.activeElement).toBe(items.at(-1))
   fireEvent.keyDown(window, { key: 'Escape' })
 
   // With right-button panning, React Flow opens the menu on release without a drag.

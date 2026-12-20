@@ -79,11 +79,14 @@ export type CanvasOp =
     readonly op: 'group'
     readonly nodeIds: readonly NodeId[]
     readonly kind: 'flow_group' | 'node_group'
-    /** Members created earlier in the same batch by `add_node` with these `tempId` values. */
+    /** Members created earlier in the same batch by `add_node` or `group` with these `tempId` values. */
     readonly memberTempIds?: readonly string[]
+    /** Allows a new flow group to be included in a visual group in this batch. */
+    readonly tempId?: string
+    readonly title?: string
   }
   | { readonly op: 'ungroup'; readonly groupId: NodeId }
-  | { readonly op: 'move'; readonly frames: Readonly<Record<string, NodeFrame>> }
+  | { readonly op: 'move'; readonly detach?: boolean; readonly frames: Readonly<Record<string, NodeFrame>> }
   | { readonly op: 'replace_text_range'; readonly range: ReplaceTextRange }
 
 /** Data returned from read and the Y.Doc snapshot codec. */

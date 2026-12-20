@@ -31,7 +31,7 @@ import {
   type RunStateSyncStatus,
 } from './node-registry.ts'
 import { GenerationNodeInspector } from './generation-inspector.tsx'
-import { resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
+import { formatVideoDuration, resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
 import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
 import { isGroupNodeType } from './group-layout.ts'
 import css from './surface.module.css'
@@ -122,10 +122,13 @@ const uploadNodeDefinition: NodeUiDefinition = {
     const { media, title } = node.data
     const kind = media?.kind
     return <article className={css.card} data-node-type="local_upload" data-selected={selected}>
-      <strong className={css.uploadTitle} title={title}>{title}</strong>
+      <header className={css.videoHeader}>
+        <strong className={css.uploadTitle} title={title}>{title}</strong>
+        {media?.kind === 'audio' && <span>{formatVideoDuration({}, media.durationMs)}</span>}
+      </header>
       {media && <div className={css.uploadPreview} data-media-kind={media.kind}>
         {kind === 'audio'
-          ? <audio className="nodrag" controls preload="metadata" src={urlFor(media.mediaObjectId)} />
+          ? <audio className="nodrag nopan nowheel" aria-label={title} controls preload="metadata" src={urlFor(media.mediaObjectId)} />
           : <button type="button" aria-label={title} className={css.thumbButton} onClick={event => {
             event.stopPropagation()
             if (kind) onOpenMedia?.({ items: [{ mediaId: media.mediaObjectId, kind, title }], index: 0, source: 'canvas' })
