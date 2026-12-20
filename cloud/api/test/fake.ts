@@ -2,6 +2,7 @@ import { uuidv7 } from '@hua/ids'
 import { Hono } from 'hono'
 import { setCookie } from 'hono/cookie'
 import { decodeJwt, generateKeyPair, SignJWT } from 'jose'
+import { AuthError } from '../src/auth/errors.ts'
 import { accountSchemas, clientHeaders, pagination } from '../src/contracts/account.ts'
 import { commerceSchemas, idempotencyKey, orderQuery, type Order, type Plan } from '../src/contracts/commerce.ts'
 import { createAuthFixture } from './auth-fixture.ts'
@@ -39,6 +40,7 @@ export function createFakeCloud(now = new Date()) {
   const { app, auth, repository } = createAuthFixture(now)
   const keys = generateKeyPair('EdDSA')
   const phones = new Map<string, string>()
+  const nextSmsAt = new Map<string, number>()
   const challenges = new Map<string, { phone: string; purpose: string; expires: number }>()
   const accounts = new Map<string, Map<string, Order>>()
   const operations = new Map<string, { request: string; order: Order }>()
@@ -51,6 +53,13 @@ export function createFakeCloud(now = new Date()) {
     const parsed = accountSchemas.SendSmsCode.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return failure(400)
     const { phone, purpose } = parsed.data
+    const key = purpose + ':' + phone
+    const retryAt = nextSmsAt.get(key)
+    if (retryAt !== undefined && retryAt > now.getTime()) {
+      const seconds = Math.ceil((retryAt - now.getTime()) / 1000)
+      throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Wait before requesting another code', true, seconds)
+    }
+    nextSmsAt.set(key, now.getTime() + 60_000)
     const challenge_id = uuidv7()
     const expires = now.getTime() + 300_000
     challenges.set(challenge_id, { phone, purpose, expires })

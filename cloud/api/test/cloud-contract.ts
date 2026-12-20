@@ -34,12 +34,18 @@ async function registerBySms(app: App) {
   })
   const attempt = await post('/v1/auth/device', { pkce_challenge: pkceS256(verifier) })
   const { user_code } = account.CreateDeviceAuthorizationResponse.parse(await attempt.json())
-  const challenge = await post('/auth/sms/code', { phone: '+12025550123', purpose: 'register', captcha: 'test' })
+  const send = () => post('/auth/sms/code', { phone: '+12025550123', purpose: 'register', captcha: 'test' })
+  const challenge = await send()
+  expect(challenge.status).toBe(200)
   const { challenge_id } = account.SmsChallenge.parse(await challenge.json())
+  const repeated = await send()
+  expect((await error(repeated, 429)).code).toBe('HUA_AUTH_RATE_LIMITED')
+  expect(repeated.headers.get('Retry-After')).toMatch(/^[1-9][0-9]*$/)
   const verification = { challenge_id, code: '123456', user_code }
   await error(await post('/auth/sms/verify', verification), 400)
   const confirmed = { ...verification, confirm_registration: true }
   const verified = await post('/auth/sms/verify', confirmed)
+  expect(verified.status).toBe(200)
   account.BrowserIdentity.parse(await verified.json())
   await error(await post('/auth/sms/verify', confirmed), 401)
   const Cookie = verified.headers.get('set-cookie')?.split(';')[0]
