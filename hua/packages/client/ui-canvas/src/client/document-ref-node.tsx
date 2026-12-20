@@ -163,7 +163,7 @@ export const DocumentRefNodeCard = memo(function DocumentRefNodeCard({
     >
       <header className={css.docRefHeader}>
         <span className={css.docRefIcon} aria-hidden="true">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M4 2.5h5.2L12.5 5.8V13.5H4z" strokeLinejoin="round" />
             <path d="M9 2.5v3.5h3.5" strokeLinejoin="round" />
             <path d="M6 8.5h4.5M6 11h3" strokeLinecap="round" />

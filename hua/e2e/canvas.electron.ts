@@ -163,7 +163,7 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await (await picker).setFiles({ name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') })
     await expect(page.locator('.react-flow__node-local_upload')).toHaveCount(1)
 
-    const flow = point(0.3, 0.75)
+    const flow = point(0.3, 0.88)
     await page.mouse.dblclick(flow.x, flow.y)
     await menu.getByRole('menuitem', { name: /Flow group|流程组/ }).click()
     await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(1)
