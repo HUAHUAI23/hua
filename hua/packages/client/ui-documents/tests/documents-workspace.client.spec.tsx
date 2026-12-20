@@ -2,7 +2,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
-import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import { useSyncExternalStore } from 'react'
+import { LayoutController, type MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -300,7 +301,7 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
 })
 
 describe('@hua/ui-documents Cordis plugin registration', () => {
-  it('mounts the documents remote and registers the hua-documents main panel and sidebar entry', async () => {
+  it('protects edits when switching the registered Documents panel back to Playbooks', async () => {
     const runtime = await SlotTestRuntime.create()
     onTestFinished(() => runtime.dispose())
     const { ctx } = runtime
@@ -313,12 +314,26 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     const canvasId = newCanvasId()
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
     const store = createFakeDocuments()
-    store.create(scope, { kind: 'script', title: 'Plugin Script', content: 'Hello Plate', author: 'person' })
+    const doc = store.create(scope, { kind: 'script', title: 'Plugin Script', content: 'Hello Plate', author: 'person' })
 
     let selectedPanel: MainPanelId | null = null
-    ctx.provide('layout', {
-      selectPanel(id: MainPanelId | null) { selectedPanel = id },
-    } as never)
+    const playbooks = 'hua-playbooks' as MainPanelId
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    }
+    const layout = new LayoutController({
+      selectPanel(id) {
+        selectedPanel = id
+        listeners.forEach(listener => listener())
+      },
+      retainMainPanels: vi.fn(), setSidebar: vi.fn(), toggleSidebar: vi.fn(), collapseSidebar: vi.fn(),
+      restoreSidebar: vi.fn(), setViewportWidth: vi.fn(), setRightbar: vi.fn(), openRightbar: vi.fn(), closeRightbar: vi.fn(),
+    }, id => id === DOCUMENTS_PANEL_ID || id === playbooks, {
+      getSnapshot: () => ({ activePanelId: selectedPanel }), subscribe,
+    })
+    ctx.provide('layout', layout)
 
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
@@ -348,6 +363,8 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     })
 
     function MainHost({ renderSlot }: PropsRenderSlots<'main'>) {
+      const active = useSyncExternalStore(subscribe, () => selectedPanel)
+      if (active === playbooks) return <button onClick={() => ctx.emit('hua/documents/navigate', { scope, documentId: doc.id })}>Edit in Documents</button>
       return <div data-testid="main-host">{renderSlot('main', {}, { entryKey: DOCUMENTS_PANEL_ID })}</div>
     }
 
@@ -359,12 +376,30 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     await runtime.mount(uiDocuments)
     expect(mountRemote).toHaveBeenCalledTimes(1)
 
-    ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
-    expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
-
-    const view = runtime.renderRoot()
-    await waitFor(() => {
-      expect(view.getByText('Plugin Script')).toBeTruthy()
+    const prototype = HTMLDialogElement.prototype
+    const original = Object.getOwnPropertyDescriptor(prototype, 'showModal')
+    Object.defineProperty(prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+    onTestFinished(() => {
+      if (original) Object.defineProperty(prototype, 'showModal', original)
+      else Reflect.deleteProperty(prototype, 'showModal')
     })
+
+    ctx.layout.selectPanel(playbooks)
+    const view = runtime.renderRoot()
+    fireEvent.click(view.getByText('Edit in Documents'))
+    expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
+    fireEvent.change(await view.findByDisplayValue('Hello Plate'), { target: { value: 'Keep this' } })
+    act(() => ctx.layout.selectPanel(playbooks))
+    fireEvent.click(view.getByText(en.cancel))
+    expect(view.getByDisplayValue('Keep this')).toBeTruthy()
+    act(() => ctx.layout.selectPanel(playbooks))
+    fireEvent.click(view.getByText(en.saveLeave))
+    fireEvent.click(await view.findByText('Edit in Documents'))
+    expect(store.read(doc.id).content).toBe('Keep this')
+    fireEvent.change(await view.findByDisplayValue('Keep this'), { target: { value: 'Discard this' } })
+    act(() => ctx.layout.selectPanel(playbooks))
+    fireEvent.click(view.getByText(en.discardLeave))
+    expect(view.getByText('Edit in Documents')).toBeTruthy()
+    expect(store.read(doc.id).version).toBe(2)
   })
 })

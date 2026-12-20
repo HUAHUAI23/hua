@@ -1,5 +1,5 @@
 /** Main Documents workspace panel combining document list, Plate editor shell, and conflict resolution. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { DocumentAuthor, DocumentContent, DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
 import { buildDocumentConflict, type DocumentConflictState } from './conflict.ts'
@@ -171,6 +171,12 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
 
   const isDirty = Boolean(loadedDoc && draftDocId === loadedDoc.documentId && draftContent !== baseContent)
 
+  const [leave, setLeave] = useState<() => void>()
+  useLayoutEffect(() => {
+    if (!isDirty) return
+    return actions.deferLeave?.(resume => setLeave(() => resume))
+  }, [actions, isDirty])
+
   const editorLabels = useMemo<DocumentEditorLabels>(() => ({
     formatting: t('toolbarFormatting'),
     readOnly: t('toolbarReadOnly'),
@@ -221,6 +227,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
       setBaseContent(saved.content)
       setDraftContent(saved.content)
       setConflict(undefined)
+      return true
     } catch (error) {
       if (isDocumentVersionConflict(error)) {
         await openConflictFromLatest(loadedDoc.documentId, baseVersion, draftContent)
@@ -232,7 +239,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
 
   // Keyboard shortcut Ctrl+S / Cmd+S to save the active document.
   useEffect(() => {
-    if (!loadedDoc || conflict) return
+    if (!loadedDoc || conflict || leave) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
@@ -241,7 +248,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => { window.removeEventListener('keydown', handleKeyDown) }
-  }, [conflict, handleSave, loadedDoc])
+  }, [conflict, handleSave, leave, loadedDoc])
 
   const handleRefreshLatest = useCallback(() => {
     if (!conflict) return
@@ -737,6 +744,30 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
             )}
           </main>
         </div>
+      )}
+
+      {leave && (
+        <dialog ref={node => { if (node && !node.open) node.showModal() }}
+          className={styles.modalDialog} aria-labelledby="document-leave-title"
+          onCancel={event => {
+            event.preventDefault()
+            if (!saveMutation.isPending) setLeave(undefined)
+          }}>
+          <h3 id="document-leave-title" className={styles.modalTitle}>{t('unsavedChanges')}</h3>
+          <div className={styles.modalFooter}>
+            <button type="button" className={styles.secondaryButton} disabled={saveMutation.isPending}
+              onClick={() => setLeave(undefined)}>{t('cancel')}</button>
+            <button type="button" className={styles.secondaryButton} disabled={saveMutation.isPending}
+              onClick={() => { setLeave(undefined); leave() }}>{t('discardLeave')}</button>
+            <button type="button" className={styles.primaryButton} disabled={saveMutation.isPending}
+              onClick={() => {
+                void handleSave().then(saved => {
+                  setLeave(undefined)
+                  if (saved) leave()
+                })
+              }}>{t('saveLeave')}</button>
+          </div>
+        </dialog>
       )}
 
       {createOpen ? (
