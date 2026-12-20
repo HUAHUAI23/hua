@@ -1,4 +1,4 @@
-import type { AuthRepository, NewAuthorization, NewAuthorizedSession, NewSession } from '../src/auth/repository.ts'
+import type { AccountProfile, AuthRepository, NewAuthorization, NewAuthorizedSession, NewSession } from '../src/auth/repository.ts'
 import { AuthService } from '../src/auth/service.ts'
 import { createApiApp } from '../src/app.ts'
 import type { RateLimiter } from '../src/rate-limit.ts'
@@ -6,6 +6,9 @@ import type { RateLimiter } from '../src/rate-limit.ts'
 const userId = '019b0000-0000-7000-8000-000000000001'
 const accountId = '019b0000-0000-7000-8000-000000000002'
 class RouteRepository implements AuthRepository {
+  readonly profiles = new Map<string, AccountProfile>([[userId, {
+    userId, accountId, displayName: 'Hua Test', avatarUrl: null, membershipTier: 'free',
+  }]])
   readonly devices = new Map<string, NewSession>()
   readonly attempts = new Map<string, NewAuthorization & {
     status: string
@@ -62,7 +65,7 @@ class RouteRepository implements AuthRepository {
   }
 
   async createSession(input: NewSession): Promise<void> {
-    this.devices.set(input.device.device_id, input)
+    this.devices.set(input.userId + input.device.device_id, input)
     this.sessions.set(input.refreshTokenHash, {
       id: input.id,
       userId: input.userId,
@@ -92,13 +95,7 @@ class RouteRepository implements AuthRepository {
   }
 
   async findProfile(requestedUserId: string) {
-    return requestedUserId === userId ? {
-      userId,
-      displayName: 'Hua Test',
-      avatarUrl: null,
-      accountId,
-      membershipTier: 'free',
-    } : null
+    return this.profiles.get(requestedUserId) ?? null
   }
 
   async isSessionActive(sessionId: string, requestedUserId: string, requestedDeviceId: string, now: Date): Promise<boolean> {
