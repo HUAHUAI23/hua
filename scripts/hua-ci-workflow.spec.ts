@@ -121,23 +121,29 @@ describe('Hua CI workflows', () => {
     expect(command).toContain('exit 1')
   })
 
-  it('runs full tests, replay, and the Electron smoke on main and nightly', () => {
+  it('runs full tests, replay, Electron smoke and desktop E2E only nightly or on demand', () => {
     const full = workflow('.github/workflows/hua-full-checks.yml')
     const triggers = record(full.on, 'full check triggers')
-    expect(record(triggers.push, 'main push').branches).toEqual(['main'])
-    expect(Array.isArray(triggers.schedule)).toBe(true)
-    expect(full.concurrency).toEqual({
-      group: "hua-full-checks-${{ github.event_name == 'push' && github.ref || github.run_id }}",
-      'cancel-in-progress': true,
-    })
+    expect(triggers).toEqual({ workflow_dispatch: null, schedule: [{ cron: '53 2 * * *' }] })
+    expect(full).not.toHaveProperty('concurrency')
     // Ubuntu 26.04 system glib crashes sharp inside the Electron-run Desktop Host (#531).
     expect(job(full, 'full-checks')['runs-on']).toBe('ubuntu-24.04')
     const commands = steps(full, 'full-checks').map(step => step.run).filter((run): run is string => typeof run === 'string')
     const commandText = commands.join(' ')
+    // Process-sandbox tests refuse to run unconfined; the 24.04 image ships no bwrap.
+    const sandboxPrep = commands.findIndex(run => run.includes('bash scripts/prepare-ci-bubblewrap.sh'))
+    expect(sandboxPrep).toBeGreaterThanOrEqual(0)
+    expect(sandboxPrep).toBeLessThan(commands.findIndex(run => run.includes('pnpm run test --maxWorkers')))
     expect(commandText).toContain('pnpm run test --maxWorkers')
     expect(commandText).toContain('test:snapshot')
     expect(commandText).toContain('xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh')
+    expect(commandText).toContain('xvfb-run -a pnpm --filter @hua/e2e test')
     expect(commandText).not.toContain('--changed')
+    const upload = steps(full, 'full-checks').find(step => step.uses === 'actions/upload-artifact@v4')
+    expect(upload).toMatchObject({
+      if: 'failure()',
+      with: { name: 'hua-e2e-results', path: 'hua/e2e/.results', 'include-hidden-files': true },
+    })
   })
 
   // The POSIX fixture treats D:/ as a synthetic path without touching a real drive.
@@ -275,10 +281,11 @@ describe('Hua review gate', () => {
     }
   })
 
-  it('requires a new author comment after a rebase', async () => {
-    const rebased = { committed: '2026-12-12T12:00:00Z' }
-    expect((await gate(['review/self'], [self], undefined, rebased)).status).toMatchObject({ state: 'failure' })
-    expect((await gate(['review/self'], [self, self], undefined, rebased)).status).toMatchObject({ state: 'success' })
+  it('requires fresh self-approval for a new single-parent commit but retains cross-review', async () => {
+    const newCommit = { committed: '2026-12-12T12:00:00Z' }
+    expect((await gate(['review/cross'], [review], undefined, newCommit)).status).toMatchObject({ state: 'success' })
+    expect((await gate(['review/self'], [self], undefined, newCommit)).status).toMatchObject({ state: 'failure' })
+    expect((await gate(['review/self'], [self, self], undefined, newCommit)).status).toMatchObject({ state: 'success' })
   })
 
   it('still reports cross-review status when another writer already removed the self label', async () => {

@@ -105,11 +105,15 @@ describe('HMR exact config paths', () => {
       return watcher.add(paths)
     }
     const observed: string[] = []
-    await watchConfig(ctx, filename, {}, () => { observed.push(readFileSync(filename, 'utf8')) })
+    // Poll for the final file even if the new directories and atomic rename
+    // land in one native event batch. Each write waits for its own refresh.
+    await watchConfig(ctx, filename, {
+      usePolling: true,
+      awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 },
+    }, () => { observed.push(readFileSync(filename, 'utf8')) })
     const watchedEntries = () => Object.values(watcher.getWatched()).flat()
     expect(watchedEntries()).not.toContain('package.json.lock')
     expect(watchedEntries()).not.toContain('unrelated')
-    ensureNativeWatchLive(dir)
     await writeFileAtomic(filename, 'created', { mode: 0o600 })
     await eventually(() => observed.includes('created'), 'created config was not observed', test.task.timeout)
     await writeFileAtomic(filename, 'replaced', { mode: 0o600 })

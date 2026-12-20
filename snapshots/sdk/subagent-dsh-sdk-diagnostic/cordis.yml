@@ -24,7 +24,7 @@
 
 - insert:
     - id: subagent-dsh-sdk-diagnostic
-      name: '@deepseek-ai/dsh-subagent-dsh-sdk'
+      name: '../subagent-dsh-sdk-dynamic-route/sdk-provider.ts'
       config:
         providerName: dsh-sdk-diagnostic
         profile: sdk
@@ -43,7 +43,7 @@
         toolName: subagent_dsh_sdk
         maxDepth: provider-managed
     - id: subagent-dsh-sdk-diagnostic-second
-      name: '@deepseek-ai/dsh-subagent-dsh-sdk'
+      name: '../subagent-dsh-sdk-dynamic-route/sdk-provider.ts'
       config:
         providerName: dsh-sdk-diagnostic-second
         profile: sdk
