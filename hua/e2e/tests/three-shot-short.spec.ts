@@ -138,7 +138,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // 镜头 1 视频审批与完成
         await app.approveSpend()
-        await expectVideoNodeCompleted(shot1VideoNode)
+        await expectVideoNodeCompleted(shot1VideoNode, '镜头一视频')
 
         // 在媒体播放器中验证镜头 1 视频可正常加载播放
         await shot1VideoNode.locator('button[aria-haspopup="dialog"][aria-label="镜头一视频"]').click()
@@ -152,7 +152,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // 镜头 2 视频审批与完成（首帧接续镜头 1 尾帧）
         await app.approveSpend()
-        await expectVideoNodeCompleted(shot2VideoNode)
+        await expectVideoNodeCompleted(shot2VideoNode, '镜头二视频')
 
         // 镜头 3 视频审批，并通过 beforeVideoPoll 门控停在 running 状态以测试重启恢复
         shot3GateArmed = true
@@ -170,12 +170,12 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await app.reopenCanvas()
 
         const recoveredShot3VideoNode = await app.waitForNode('镜头三视频')
-        await expectVideoNodeCompleted(recoveredShot3VideoNode)
+        await expectVideoNodeCompleted(recoveredShot3VideoNode, '镜头三视频')
         await expect(pageAfterRestart.getByText(/三段视频均已完成生成，第 2、3 镜已接续上一镜尾帧/)).toBeVisible()
 
         // 断言：重启前后不重复向厂商提交第 3 镜视频任务
         expect(providerReplay!.videoTaskIds).toHaveLength(3)
-        expect(providerReplay!.videoRequests.filter(req => !req.duplicate)).toHaveLength(3)
+        expect(providerReplay!.videoRequests).toHaveLength(3)
 
         // 断言：第 2、3 镜视频请求分别消费了第 1、2 镜视频的尾帧媒体对象（非第 1 镜首帧图）
         const derivedTailFrames = readTailFrameDerivations(home)
@@ -205,15 +205,19 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // ── 步骤 8：人在画布上替换第 2 镜生效版本，Agent 通过事实注入感知 ──
         const recoveredShot2VideoNode = await app.waitForNode('镜头二视频')
-        await recoveredShot2VideoNode.click()
+        const shot2Title = recoveredShot2VideoNode.getByText('镜头二视频', { exact: true })
+        await shot2Title.click()
         const inspector = pageAfterRestart.getByTestId('generation-node-inspector')
         await expect(inspector).toBeVisible()
-        await inspector.getByRole('button', { name: /^(Run|运行)$/ }).click()
+        const originalVersion = inspector.getByTestId(/^version-item-/)
+        await expect(originalVersion).toHaveCount(1)
+        const originalKey = (await originalVersion.getAttribute('data-testid'))!.slice('version-item-'.length)
+        await pageAfterRestart.locator('[data-node-toolbar]').getByRole('button', { name: /Run node|运行节点/ }).click()
 
         const versionItems = inspector.getByTestId(/^version-item-/)
         await expect(versionItems).toHaveCount(2)
 
-        await app.selectNodeVersion(recoveredShot2VideoNode, 0)
+        await app.selectNodeVersion(shot2Title, { versionKey: originalKey })
         await sendFollowUp(pageAfterRestart, THREE_SHOT_PROMPTS.verifyShot2Version)
         await expect(pageAfterRestart.getByText(new RegExp(`已感知到第 2 镜（${videoChain.shot2VideoId}）`))).toBeVisible()
         await pageAfterRestart.screenshot({ path: test.info().outputPath('three-shot-step8-version-awareness.png') })
@@ -276,8 +280,8 @@ async function expectImageNodeCompleted(node: Locator): Promise<void> {
   ).toBeGreaterThan(0)
 }
 
-async function expectVideoNodeCompleted(node: Locator): Promise<void> {
-  await expect(node.locator('button[aria-haspopup="dialog"]')).toBeVisible()
+async function expectVideoNodeCompleted(node: Locator, title: string): Promise<void> {
+  await expect(node.getByRole('button', { name: title, exact: true })).toBeVisible()
   await expect(node.locator('[data-run-status="running"], [data-run-status="submitting"], [data-run-status="queued"]')).toHaveCount(0)
 }
 
