@@ -2,8 +2,8 @@
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { DocumentScope, DocumentView } from '@hua/documents/types'
 import type { ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
+import type { DocumentId, DocumentScope, DocumentView } from '@hua/documents/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   CreateScriptInput,
@@ -61,7 +61,7 @@ export interface PlaybooksActions {
   ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference
   openCanvas(canvasId?: CanvasId): void
-  openDocuments?(scope?: DocumentScope): void
+  openDocuments?(scope?: DocumentScope, documentId?: DocumentId): void
   onNavigate?(listener: (target: PlaybookNavigateTarget) => void): () => void
   onReset?(listener: () => void): () => void
 }

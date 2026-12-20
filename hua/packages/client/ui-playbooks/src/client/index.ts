@@ -3,6 +3,7 @@ import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
+import type {} from '@hua/ui-documents/client'
 import type {} from '@hua/ui-layout-host/remote'
 import composeRemote from '@hua/compose/remote'
 import playbooksRemote from '@hua/playbooks/remote'
@@ -233,7 +234,8 @@ function registerPlaybooks(ctx: Context): void {
     openCanvas: () => {
       ctx.layout.selectPanel(CANVAS_PANEL_ID)
     },
-    openDocuments: () => {
+    openDocuments: (scope, documentId) => {
+      if (scope && documentId) ctx.emit('hua/documents/navigate', { scope, documentId })
       ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
     },
     onNavigate: (listener) => {

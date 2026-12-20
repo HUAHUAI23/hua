@@ -24,6 +24,7 @@
     { "path": "../../content/documents" },
     { "path": "../../content/playbooks" },
     { "path": "../../foundation/ids" },
+    { "path": "../ui-documents" },
     { "path": "../ui-layout-host" }
   ]
 }
