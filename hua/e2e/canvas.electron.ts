@@ -564,7 +564,7 @@ test('生视频选区工具条避开检查器和视口控件，按钮下沿可�
       if (!actions || !panel || !viewport) throw new Error('Missing canvas controls')
       expect(actions.y + actions.height).toBeLessThan(viewport.y)
       expect(Math.max(actions.x + actions.width, viewport.x + viewport.width)).toBeLessThan(panel.x)
-      for (const button of [...await bar.getByRole('button').all(), inspector.getByTestId('node-run-button')]) {
+      for (const button of [...await bar.getByRole('button').all(), ...await page.locator('[data-node-toolbar] button').all(), inspector.getByTestId('node-run-button')]) {
         expect(await button.evaluate(element => {
           const rect = element.getBoundingClientRect()
           return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.bottom - 4))
@@ -979,6 +979,7 @@ test('节点右键保存当前图片到故事资产，避免重复保存', async
     await expect(save).toBeDisabled()
     await page.keyboard.press('Escape')
     const toolbar = page.locator('[data-node-toolbar]')
+    await node.hover()
     const originalId = await node.getAttribute('data-id')
     const originalUrl = await node.locator('img').getAttribute('src')
     await expect(toolbar.getByRole('button').nth(1)).toBeDisabled()
@@ -987,6 +988,7 @@ test('节点右键保存当前图片到故事资产，避免重复保存', async
     await (await replace).setFiles({ name: 'new.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.shot2, 'base64') })
     await expect(node).toContainText('new.png')
     expect(await node.getAttribute('data-id')).toBe(originalId)
+    await node.hover()
     await expect(toolbar.getByRole('button').nth(1)).toBeEnabled()
     await page.keyboard.press('ControlOrMeta+z')
     await expect(node).toContainText('scene.png')

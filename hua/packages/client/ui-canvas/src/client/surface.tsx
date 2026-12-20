@@ -1335,13 +1335,6 @@ export function Surface({
   )
   const canGroupFlow = hasGroupAction && canGroupSelection(selectedNodes, 'flow_group', effectiveGetNode)
   const canGroupNode = hasGroupAction && canGroupSelection(selectedNodes, 'node_group', effectiveGetNode)
-  const singleSelectedGroup = hasUngroupAction
-    && selectedNodes.length === 1
-    && selectedNodes[0]
-    && isGroupNodeType(selectedNodes[0].data.nodeType)
-    ? selectedNodes[0]
-    : undefined
-
   useEffect(() => {
     setReferenceFailed(false)
   }, [selectedNodes])
@@ -1488,7 +1481,7 @@ export function Surface({
     && isGroupNodeType(contextMenu.node.data.nodeType),
   )
   const showSelectionBar = selectedNodes.length > 0 && Boolean(
-    actions.referenceNodes || canGroupFlow || canGroupNode || singleSelectedGroup,
+    actions.referenceNodes || canGroupFlow || canGroupNode,
   )
   useLayoutEffect(() => {
     const surface = area.current
@@ -1948,17 +1941,6 @@ export function Surface({
             onClick={() => { void handleGroupSelection(selectedNodes, 'node_group') }}
           >
             {t('createNodeGroup')}
-          </button>
-        )}
-        {singleSelectedGroup && (
-          <button
-            type="button"
-            className={css.selectionSecondaryAction}
-            data-action="ungroup-selected"
-            disabled={saving}
-            onClick={() => { void handleUngroup(singleSelectedGroup.data.nodeId) }}
-          >
-            {t('ungroup')}
           </button>
         )}
         {actions.referenceNodes && (

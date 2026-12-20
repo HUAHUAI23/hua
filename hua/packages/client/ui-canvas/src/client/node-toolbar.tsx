@@ -1,7 +1,7 @@
 /** Screen-sized node actions adapted from mina's media and structural toolbars. */
-import { createContext, useCallback, useContext, useRef, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { NodeToolbar, Position } from '@xyflow/react'
+import { NodeToolbar, Position, useViewport } from '@xyflow/react'
 import {
   Tooltip, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCursorOutlineRegular,
   IconFullscreenOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
@@ -122,16 +122,46 @@ interface ToolbarProps extends Pick<CanvasNodeUiProps, 't'> {
   leave(): void
 }
 
+// The inspector covers part of React Flow without changing the viewport transform.
+function useToolbarPosition(id: NodeId, historyOpen: boolean) {
+  const toolbar = useRef<HTMLDivElement>(null)
+  const { x, y, zoom } = useViewport()
+  useLayoutEffect(() => {
+    const bar = toolbar.current
+    const surface = bar?.closest('[data-canvas-surface]')
+    if (!bar || !surface) return
+    const inspector = surface.querySelector('[data-canvas-inspector]')
+    const place = () => {
+      const anchor = bar.parentElement?.getBoundingClientRect()
+      if (!anchor) return
+      const bounds = surface.getBoundingClientRect()
+      const panel = inspector?.getBoundingClientRect()
+      const right = panel?.width ? panel.left : bounds.right
+      const dx = Math.max(bounds.left + 8 - anchor.left, Math.min(0, right - 8 - anchor.right))
+      bar.style.translate = dx + 'px'
+    }
+    place()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(place)
+    observer.observe(surface)
+    observer.observe(bar)
+    if (inspector) observer.observe(inspector)
+    return () => observer.disconnect()
+  }, [id, x, y, zoom, historyOpen])
+  return { toolbar, zoom }
+}
+
 export function CanvasNodeToolbar({ node, t, disabled, runSlot, detach, fullscreen, historyOpen, history,
   replace, save, saved, canSave, enter, leave }: ToolbarProps) {
+  const { toolbar, zoom } = useToolbarPosition(node.id, historyOpen)
   const { data } = node
   const media = nodeMedia(node)
   const group = data.nodeType === 'flow_group' || data.nodeType === 'node_group'
   const upload = data.nodeType === 'local_upload'
   if (!media && !group && !node.frame.parentId) return null
-  return <NodeToolbar style={toolbarStyle} nodeId={node.id} isVisible position={Position.Top} offset={upload ? 10 : 12} className="nodrag nopan nowheel"
+  return <NodeToolbar style={toolbarStyle} nodeId={node.id} isVisible position={Position.Top} offset={upload ? 10 : group ? 12 + 18 * zoom : 12} className="nodrag nopan nowheel"
     onMouseEnter={enter} onMouseLeave={leave} onFocusCapture={enter} onBlurCapture={leave}>
-    <div className={css.nodeToolbar} role="toolbar" aria-label={t('nodeActions')} data-node-toolbar={node.id}>
+    <div ref={toolbar} className={css.nodeToolbar} role="toolbar" aria-label={t('nodeActions')} data-node-toolbar={node.id}>
       {group && <span ref={runSlot} />}
       {'mediaView' in data && <Action label={t(historyOpen ? 'closeHistory' : 'viewHistory')} click={history}>
         <Glyph path="M3 12a9 9 0 1 0 2.6-6.4L3 8m0-5v5h5M12 7v5l4 2" />

@@ -1,6 +1,6 @@
 import { isBusyRuntimeState } from './node-runtime.ts'
-import { GroupActions } from './node-toolbar.tsx'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { GroupActions, RunSlot } from './node-toolbar.tsx'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasNode, GenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import { localizeGenerationError } from './generation-inspector.tsx'
@@ -183,6 +183,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
   const chromeRef = useRef<HTMLDivElement>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmedUnknownSignature, setConfirmedUnknownSignature] = useState<string | undefined>(undefined)
+  const hasToolbar = useContext(RunSlot)?.id === id
   const isFlowGroup = node.data.nodeType === 'flow_group'
   const runnableIds = useMemo(
     () => groupMembers.filter(isRunnableGroupMember).map(member => member.id),
@@ -395,7 +396,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
                     {t('confirmUnknownRetry')}
                   </button>
                 )}
-                <button
+                {!hasToolbar && <button
                   type="button"
                   className={`${css.groupActionButton} ${css.groupRunButton}`}
                   data-action="run-group"
@@ -408,11 +409,11 @@ const GroupContainerCard = memo(function GroupContainerCard({
                   onClick={() => { void handleRunGroup() }}
                 >
                   {t('runGroup')}
-                </button>
+                </button>}
               </>
             )
           )}
-          {onUngroup && (
+          {onUngroup && !hasToolbar && (
             <button
               type="button"
               className={css.groupActionButton}
