@@ -112,6 +112,14 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
       ALTER TABLE script_runs ADD COLUMN expected_revision INTEGER NOT NULL DEFAULT 1 CHECK (expected_revision > 0)
     `)
   },
+}, {
+  version: 3,
+  up(db) {
+    // 旧占位不能证明从未调用 CHN。
+    db.exec(`
+      ALTER TABLE script_runs ADD COLUMN dispatch_started INTEGER NOT NULL DEFAULT 1 CHECK (dispatch_started IN (0, 1))
+    `)
+  },
 }]
 
 /** 工作台 Host 插件名。 */
