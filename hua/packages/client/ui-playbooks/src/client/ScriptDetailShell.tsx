@@ -6,7 +6,7 @@ import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/ty
 import type { CanvasId } from '@hua/ids'
 import { ComposeEditor } from './ComposeEditor.tsx'
 import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
-import { BasisPath, locationLabel } from './BasisPath.tsx'
+import { BasisPath } from './BasisPath.tsx'
 import { Manuscript, useManuscript } from './Manuscript.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
