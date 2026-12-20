@@ -66,7 +66,9 @@ interface MediaDerive {
 
 `MediaObjectId` 是 UUIDv7 记录 ID。`sha256` 是不可变的字节身份。`get` 只返回元数据。`open` 为 Host 消费者与媒体路由提供有界可读流。只有需要启动 ffmpeg 等进程的 Host 代码可以调用 `MediaStoreHost.pathFor`，该方法不在通用服务定义或 Remote 注册中暴露。模块用 `registerOwnerKind` 声明引用所有者的持久性并取得 disposer；未注册的 owner kind 失败，不静默按本地或云空间处理。
 
-媒体对象按内容在账号内去重，同一对象可被多个项目引用，MED 不保存项目字段。媒体属于项目 P，当且仅当存在一条有效的 `media_refs` 或 `media_runtime_refs` 引用，其 owner 解析到 P。owner 到项目的解析由拥有该 owner kind 的领域通过 `registerOwnerScope` 注册，MED 的 `projectAccess` 只汇总；不属于任何项目的 owner（如对话附件）解析为 `undefined`。任一有效引用的 owner kind 没有解析器时，`projectAccess` 抛出 `HUA_MEDIA_OWNER_SCOPE_MISSING`。需要按项目读取素材的消费者（如 CMP 预检）先调用 `projectAccess`，再用 `get` 读取元数据与可用性。当前解析器：`task`（gen-tasks，经任务来源画布）、`compose_job`（compose，`compose_jobs.project_id`）、`story_asset_image` 与 `story_asset_voice`（story-assets）、`reference_video`（reference-video-local），三者按 `project` 作用域或画布所属项目解析；`chat_attachment`（attachments-media）恒为 `undefined`。
+媒体对象按内容在账号内去重，同一对象可被多个项目引用，MED 不保存项目字段。媒体属于项目 P，当且仅当存在一条有效的 `media_refs` 或 `media_runtime_refs` 引用，其 owner 解析到 P。owner 到项目的解析由拥有该 owner kind 的领域通过 `registerOwnerScope` 注册，MED 的 `projectAccess` 只汇总；不属于任何项目的 owner（如对话附件）解析为 `undefined`。任一有效引用的 owner kind 没有解析器时，`projectAccess` 抛出 `HUA_MEDIA_OWNER_SCOPE_MISSING`。需要按项目读取素材的消费者（如 CMP 预检）先调用 `projectAccess`，再用 `get` 读取元数据与可用性。写入活跃引用会授予对应项目访问权。除导入等明确授权的操作外，写入方应在创建引用前校验项目访问权，不能仅凭媒体 ID 授权。
+
+当前解析器：`canvas_node`（canvas-yjs，从 `<canvasId>:<nodeId>` 取画布所属项目）、`task`（gen-tasks，经任务来源画布）、`compose_job`（compose，`compose_jobs.project_id`）、`story_asset_image` 与 `story_asset_voice`（story-assets）、`reference_video`（reference-video-local），三者按 `project` 作用域或画布所属项目解析；`chat_attachment`（attachments-media）恒为 `undefined`。
 
 `importFile` 默认复制文件。`move: true` 时，只能在媒体文件与数据库记录均提交后删除源文件；遇到已存在的相同对象时，也在确认复用记录和引用提交成功后删除源文件。失败时保留调用方源文件。`importStream` 消费单个流并施加背压。`importUrl` 遵守 §5 的约束，且只有在正文校验和提交后才返回。每种导入方法都接收用途与可选的媒体引用。相同字节再次导入时复用现有 ready 对象，并至多添加一条相同的引用。`media_objects.purpose` 与 `source_kind` 记录首次提交的来源分类，后续用途与所有者由 `media_refs.role` 表达，内容寻址对象不会因复用改写来源分类。
 
@@ -149,7 +151,8 @@ GC 在应用空闲时分批执行，每批有上限。空间统计按原件、�
 | `HUA_MEDIA_UNSUPPORTED_TYPE` | 检测到的媒体类型不受支持 |
 | `HUA_MEDIA_TOO_LARGE` | 输入超过 Config 限制 |
 | `HUA_MEDIA_IMPORT_FAILED` | 输入读取、临时写入、校验或原子发布失败 |
-| `HUA_MEDIA_REFERENCE_CONFLICT` | 媒体引用与已回收或已清理对象冲突 |
+| `HUA_MEDIA_REFERENCE_CONFLICT` | 媒体引用与已回收或已清理对象冲突，或重复注册同一 owner kind 的解析器 |
+| `HUA_MEDIA_OWNER_SCOPE_MISSING` | 有效引用的 owner kind 缺少项目解析器 |
 | `HUA_MEDIA_IN_USE` | 移入回收站或清理时仍存在有效媒体引用 |
 | `HUA_MEDIA_REMOTE_URL_BLOCKED` | URL scheme、DNS 地址或重定向不允许 |
 | `HUA_MEDIA_REMOTE_FETCH_FAILED` | 下载失败、超时、取消或违反传输限制 |

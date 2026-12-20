@@ -83,7 +83,7 @@ export interface MediaStore {
   /**
    * True when at least one active `media_refs` or `media_runtime_refs` owner resolves to `projectId`. Ignores object
    * status; callers read availability through `get`. Throws `HUA_MEDIA_OWNER_SCOPE_MISSING` when an active owner kind
-   * has no registered resolver.
+   * has no registered resolver. Errors from invoked resolvers propagate to the caller.
    */
   projectAccess(projectId: ProjectId, mediaId: MediaObjectId): boolean
 }

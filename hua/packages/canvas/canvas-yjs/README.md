@@ -2,6 +2,8 @@
 
 Host provider for authoritative canvas rooms. It restores each room from its latest SQLite snapshot and subsequent Yjs updates, and stores each accepted Host transaction as an append-only update.
 
+本地上传节点以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。
+
 Canvas nodes use nested Y.Maps. Prompt and text fields use Y.Text. The provider validates node and edge projections before returning them to callers.
 
 Host 在同一快照上暂存节点、连线、分组与拆组操作，再一次性验证并提交。媒体边与目标槽位条目双向匹配，接续边只连接视频生成节点且独占下游首帧，引用边不参与执行环路检测。
