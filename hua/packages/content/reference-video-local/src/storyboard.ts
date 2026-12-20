@@ -69,7 +69,7 @@ export function readStoryboard(content: string): Shot[] {
     try {
       const shot = ShotSchema.parse({
         ...source.parse(JSON.parse(metadata)), shotId, framing, camera, action, transition,
-        refs: JSON.parse(refs), videoPrompt: body.slice(offset),
+        refs: z.array(z.string()).parse(JSON.parse(refs)), videoPrompt: body.slice(offset),
         ...(firstFrame !== undefined && { imagePrompt: firstFrame }),
       })
       line += raw.split('\n').length + 1

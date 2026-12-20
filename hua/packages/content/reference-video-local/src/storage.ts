@@ -201,7 +201,7 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
         const shot = shots.get(shotId)
         if (!shot) throw new ReferenceVideoError('HUA_REF_INVALID_SHOT', { shotId })
         return shot
-      }, token => !!ctx.storyAssets?.resolveRef(ref.scope, token))
+      }, token => !!ctx.get('storyAssets')?.resolveRef(ref.scope, token))
     })
   }
 

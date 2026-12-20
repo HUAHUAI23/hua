@@ -16,8 +16,9 @@ it('CHN 读取稳定镜号、秒数、动作、引用和首帧，REF 恢复毫�
   expect(parsed.ok).toBe(true)
   expect(parsed.shots[0]).toMatchObject({
     shotId: shot.shotId, duration: { kind: 'seconds', seconds: 1 }, firstFrame: shot.imagePrompt,
-    body: expect.stringContaining(shot.action), source: expect.stringContaining('"startMs":123'),
   })
+  expect(parsed.shots[0]?.body).toContain(shot.action)
+  expect(parsed.shots[0]?.source).toContain('"startMs":123')
   expect(parsed.shots[0]?.body).toContain('@char_lin')
   expect(readStoryboard(content)).toEqual([shot])
   expect(readStoryboard(content.replace('她回头。', '转身。'))).toEqual([{ ...shot, videoPrompt: '转身。\n镜头拉远。' }])
