@@ -12,6 +12,7 @@
     { "path": "../../canvas/canvas" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
+    { "path": "../../media/media-store" },
     { "path": "../../foundation/ids" }
   ]
 }

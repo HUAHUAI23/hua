@@ -557,8 +557,8 @@ function referenceImage(source: MediaSlotSource, nodes: ReadonlyMap<NodeId, Canv
   if (source.type === 'media_object') return source.mediaObjectId
   const upstream = nodes.get(source.nodeId)
   if (upstream?.nodeType === 'local_upload') {
-    if (upstream.media?.kind === 'video') {
-      throw new GenerationError('An image input cannot use a video', 'HUA_GEN_UNSUPPORTED')
+    if (upstream.media && upstream.media.kind !== 'image') {
+      throw new GenerationError('An image input requires an image', 'HUA_GEN_UNSUPPORTED')
     }
     return upstream.media?.mediaObjectId
   }

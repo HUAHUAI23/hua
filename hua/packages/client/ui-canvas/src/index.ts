@@ -1,3 +1,6 @@
+import { ReadableStream } from 'node:stream/web'
+import type {} from '@deepseek-ai/dsh-client-connection'
+import { CANVAS_UPLOAD_PATH } from './types.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
@@ -18,7 +21,7 @@ import { FlowError, type FlowErrorCode, type FlowRunId, type FlowRunView, type N
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
-import type {} from '@hua/media-store'
+import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
 import { collectDownstreamRunnablePlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
@@ -1034,4 +1037,26 @@ export class CanvasImages extends TypertRemoteService {
 /** Install the desktop image operations when their Host services are ready. */
 export function apply(ctx: Context): void {
   ctx.plugin(CanvasImages)
+  ctx.inject(['connection', 'mediaStore'], scope => {
+    scope.effect(() => scope.connection.fetch.register({
+      path: CANVAS_UPLOAD_PATH, methods: ['POST'], requestBody: 'streaming',
+      async fetch(request) {
+        if (!request.body) return new Response(null, { status: 400 })
+        try {
+          const media = await scope.mediaStore.importStream(ReadableStream.from(request.body), {
+            purpose: 'upload', signal: request.signal,
+          })
+          const kind = media.mime.split('/')[0]
+          if (kind !== 'image' && kind !== 'video' && kind !== 'audio') return new Response(null, { status: 415 })
+          return Response.json({ mediaObjectId: media.id, kind, mimeType: media.mime,
+            ...(media.width !== null && { width: media.width }), ...(media.height !== null && { height: media.height }),
+            ...(media.durationMs !== null && { durationMs: media.durationMs }),
+          })
+        } catch (error) {
+          if (!(error instanceof MediaError)) throw error
+          return Response.json({ code: error.code }, { status: 400 })
+        }
+      },
+    }), 'hua canvas media upload')
+  })
 }
