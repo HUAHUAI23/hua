@@ -109,7 +109,10 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     if (args.offset !== undefined || args.limit !== undefined) invalid()
     return summary(work)
   }
-  const key = { status: view, scriptId: work.id, revision: work.revision }
+  const key = {
+    status: view, scriptId: work.id, revision: work.revision,
+    ...(view !== 'episodes' && { position: { ...work.focus } }),
+  }
   if (view === 'episodes') return { ...key, ...page(work.episodes.map(e => ({ ...e })), offset, limit) }
   if (view === 'changes') return { ...key, ...page(work.changes.map(c => ({ ...c, position: c.position && { ...c.position } })), offset, limit) }
   return { ...key, ...page(work.checkpoints.map(cp => ({ ...receipt(cp), seq: cp.seq, kind: cp.kind })), offset, limit) }

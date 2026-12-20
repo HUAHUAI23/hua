@@ -70,7 +70,7 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
 })
 
 it('采纳与手改分别确认，重读和交接不能把历史摘要替换成新稿', async () => {
-  const { ctx, service, invoke, create, documents, execute, canvasId } = await host()
+  const { ctx, service, invoke, create, documents, doc, execute, canvasId } = await host()
   const { scriptId, step } = await create()
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   const started = await invoke('run', { ...step, requestId: 'first' })
@@ -110,6 +110,25 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
     'playbook_run', 'playbook_decide', 'playbook_decide', 'playbook_amend', 'playbook_amend',
   ])
   expect(execute).toHaveBeenCalledTimes(1)
+
+  expect(service.read(scriptId).focus.episode).toBe(2)
+  const page = { id: scriptId, position: step.position, limit: 1 }
+  const next = { offset: 1, limit: 1 }
+  expect(await invoke('read', { ...page, view: 'history' })).toMatchObject({
+    meta: { position: step.position, items: [{ document: original }], next },
+  })
+  expect(await invoke('read', { ...page, view: 'history', ...next })).toMatchObject({
+    meta: { position: step.position, items: [{ document: draft }] },
+  })
+
+  documents.save(draft.documentId, 'PRIVATE-NEWER-DRAFT', { author: 'person', expectedVersion: 2 })
+  documents.save(doc.id, 'PRIVATE-NEW-SOURCE', { author: 'person', expectedVersion: 1 })
+  expect(await invoke('read', { ...page, view: 'changes' })).toMatchObject({
+    meta: { position: step.position, items: [{ ...draft, currentVersion: 3 }], next },
+  })
+  expect(await invoke('read', { ...page, view: 'changes', ...next })).toMatchObject({
+    meta: { position: step.position, items: [{ documentId: doc.id, position: null }] },
+  })
 })
 
 it('取消不覆盖已完成候选，拒绝需作者确认且不推进', async () => {

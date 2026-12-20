@@ -715,7 +715,7 @@ it('replays writing approval, candidate, stale inputs and rejection without reso
   expect(write).not.toHaveBeenCalled()
 })
 
-it('opens the recorded episode and the source canvas conversation from a playbook_read replay', async () => {
+it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded episode and source canvas from %s', async title => {
   stubDomApis()
   const { canvasId, scope, scriptId, position } = writingTarget
   const first = { id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b105', title: 'Canvas A', sessionId: SessionId('canvas-a') }
@@ -743,7 +743,7 @@ it('opens the recorded episode and the source canvas conversation from a playboo
   const refs = (id: SessionId) => runtime.sessions.retainInfo(id).getSnapshot().referenceCount
   await waitFor(() => expect(refs(first.sessionId)).toBeGreaterThan(0))
   const before = refs(second.sessionId)
-  const card = (await view.findByText('Writing · Outdated inputs')).closest('section')!
+  const card = (await view.findByText(`Writing · ${title}`)).closest('section')!
   expect(read).not.toHaveBeenCalled()
   expect(watch).not.toHaveBeenCalled()
   fireEvent.click(card.querySelector('button')!)
