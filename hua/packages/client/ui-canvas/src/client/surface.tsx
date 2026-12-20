@@ -1415,7 +1415,9 @@ export function Surface({
     })
   }, [addLeaf, imageModel, mirror, pendingEdits, resolvedModels, videoModel])
   const dropTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(dropTimer.current), [canvasId])
+  useEffect(() => () => {
+    window.clearTimeout(dropTimer.current)
+  }, [canvasId])
   const handleConnectEnd = useCallback<OnConnectEnd>((event, state) => {
     if (disabled || !state.fromNode || state.fromHandle?.type !== 'source' || state.toNode || state.isValid) return
     const client = 'changedTouches' in event ? event.changedTouches[0] : event
