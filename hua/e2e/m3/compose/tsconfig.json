@@ -6,6 +6,7 @@
     { "path": "../../../../vendor/cosmokit" },
     { "path": "../../../../vendor/schemastery" },
     { "path": "../../../../vendor/include" },
-    { "path": "../../../../vendor/loader" }
+    { "path": "../../../../vendor/loader" },
+    { "path": "../../../../packages/typert/registry" }
   ]
 }
