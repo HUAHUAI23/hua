@@ -165,9 +165,9 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         ? options.chains.get(run.chainRunId)
         : options.chains.findByKey(scope, runIdempotencyKey(run.id))
     } catch (cause) {
+      const missingChain = run.chainRunId && cause instanceof ChainError && cause.code === 'HUA_CHAIN_RUN_NOT_FOUND'
       const error = mapRunError(cause)
-      if (error.code === 'HUA_PLY_NOT_FOUND') throw error
-      return toRunView(uncertain(run), runMeta.get(run.id))
+      if (error.code === 'HUA_PLY_NOT_FOUND' && !missingChain) throw error
     }
     if (!chain) return toRunView(uncertain(run), runMeta.get(run.id))
     if (chain.application !== 'playbook' || chain.chain !== 'screenplay'

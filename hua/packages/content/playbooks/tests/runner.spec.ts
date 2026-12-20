@@ -482,6 +482,26 @@ describe('持久单步写作运行与候选决策', () => {
     })
   })
 
+  it('按已登记的链运行 ID 核对时记录缺失，持久化 unknown 并保留活动名额', () => {
+    const { runner, makeRunner, work, chains, runSpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    const get = vi.spyOn(chains, 'get').mockImplementation(() => { throw new ChainError('HUA_CHAIN_RUN_NOT_FOUND') })
+
+    const resumed = makeRunner()
+    const result = resumed.reconcile(started.id)
+    expect(get).toHaveBeenCalledExactlyOnceWith(started.chainRunId)
+    expect(result).toMatchObject({
+      id: started.id, chainRunId: started.chainRunId, state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+    })
+    const reopened = makeRunner()
+    expect(reopened.read(work.id).activeRun).toEqual(result)
+    expect(reopened.reconcile(started.id)).toEqual(result)
+    expect(() => reopened.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(runSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('持久运行核对候选后采纳一次并登记父检查点，相同决定重放且反向决定冲突', async () => {
     const { runner, work, sourceDoc, chains, applySpy, seedCheckpoint } = setup()
     const parent = seedCheckpoint(work.id, work.focus, [
