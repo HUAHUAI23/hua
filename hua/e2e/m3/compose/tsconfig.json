@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["./*.mts"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/cosmokit" },
+    { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../vendor/include" },
+    { "path": "../../../../vendor/loader" }
+  ]
+}
