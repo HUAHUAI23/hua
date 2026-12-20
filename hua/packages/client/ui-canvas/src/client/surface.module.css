@@ -399,6 +399,7 @@
 .entry { top: 12px; right: 12px; max-width: calc(100% - 40px); }
 .notice { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 14px; }
 .notice[role=status] { pointer-events: none; }
+.notice[role=status] button { pointer-events: auto; }
 .selectionBar {
   position: absolute;
   bottom: 68px;

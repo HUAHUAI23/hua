@@ -182,9 +182,11 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     // Pan the empty canvas so the flow origin, where the Agent places its node, lies above and left of the view.
     const start = { x: canvasBox.x + canvasBox.width * 0.8, y: canvasBox.y + canvasBox.height * 0.8 }
     await page.mouse.move(start.x, start.y)
-    await page.mouse.down()
+    await page.mouse.down({ button: 'middle' })
     await page.mouse.move(start.x - 800, start.y - 600, { steps: 8 })
-    await page.mouse.up()
+    await page.mouse.up({ button: 'middle' })
+    const viewport = canvas.locator('.react-flow__viewport')
+    await expect.poll(async () => (await viewport.boundingBox())!.x).toBeLessThan(canvasBox.x - 700)
     let capturing = true
     let frameIndex = 0
     const capture = (async () => {
@@ -311,13 +313,19 @@ test('全选后删除两个节点，撤销恢复节点与连线，重做再次�
     const pane = page.locator('.react-flow__pane')
     const nodes = page.locator('.react-flow__node-text')
     const edges = page.locator('.react-flow__edge')
+    const newNode = page.getByRole('button', { name: /New node|新建节点/ })
+    // The mirror can render an edit before the Host reply enables keyboard commands.
+    const press = async (key: string) => {
+      await expect(newNode).toBeEnabled()
+      await page.keyboard.press(key)
+    }
     const box = await pane.boundingBox()
     if (!box) throw new Error('Canvas pane is not visible')
     for (const [index, fraction] of [0.24, 0.72].entries()) {
       await page.mouse.dblclick(box.x + box.width * fraction, box.y + box.height * 0.4)
       await page.getByRole('menuitem', { name: /^(Text|文本)/ }).click()
       await expect(nodes).toHaveCount(index + 1)
-      await expect(page.getByRole('button', { name: /New node|新建节点/ })).toBeEnabled()
+      await expect(newNode).toBeEnabled()
     }
     await expect(nodes).toHaveCount(2)
     const source = nodes.first().locator('[data-handle-id="output"]')
@@ -338,24 +346,24 @@ test('全选后删除两个节点，撤销恢复节点与连线，重做再次�
     await page.mouse.up()
     await expect.poll(y).toBeGreaterThan(original.y + 100)
     const movedY = await y()
-    await expect(page.getByRole('button', { name: /New node|新建节点/ })).toBeEnabled()
-    await page.keyboard.press('ControlOrMeta+z')
+    await press('ControlOrMeta+z')
     await expect.poll(y).toBeCloseTo(original.y, 0)
-    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await press('ControlOrMeta+Shift+z')
     await expect.poll(y).toBe(movedY)
     await expect(edges).toHaveCount(1)
     await pane.click({ position: { x: 32, y: 100 } })
-    await page.keyboard.press('ControlOrMeta+a')
+    await press('ControlOrMeta+a')
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(2)
-    await page.keyboard.press('Delete')
+    await press('Delete')
     await expect(nodes).toHaveCount(0)
     await expect(edges).toHaveCount(0)
-    await page.keyboard.press('ControlOrMeta+z')
+    await press('ControlOrMeta+z')
     await expect(nodes).toHaveCount(2)
     await expect(edges).toHaveCount(1)
-    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await press('ControlOrMeta+Shift+z')
     await expect(nodes).toHaveCount(0)
-    await page.keyboard.press('ControlOrMeta+z')
+    await press('ControlOrMeta+z')
+    await expect(nodes).toHaveCount(2)
     await expect(edges).toHaveCount(1)
     await nodes.first().click({ button: 'right', position: { x: 30, y: 12 } })
     const remove = page.getByRole('menuitem', { name: /Delete|删除/ })

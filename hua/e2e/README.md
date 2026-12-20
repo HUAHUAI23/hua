@@ -1,9 +1,11 @@
 # Hua 桌面端端到端测试
 
-在仓库根目录安装锁定的工作区依赖并完成桌面构建。以下示例使用 E2 槽位，其他工程师替换为自己的角色。
+在仓库根目录安装锁定的工作区依赖并完成桌面构建。媒体导入用例要求设置 HUA_FFMPEG_ROOT。Linux x64 首次运行时用下列脚本准备固定版本的 LGPL shared 包，后续可复用该目录。其他平台按[资源清单](../packages/media/ffmpeg/README.md)同时设置版本和两个 SHA-256。以下示例使用 E2 槽位，其他工程师替换为自己的角色。
 
 ```sh
 source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm run build:artifacts
+export HUA_FFMPEG_ROOT="$HOME/.cache/hua-e2e-ffmpeg"
+bash hua/scripts/prepare-e2e-ffmpeg.sh "$HUA_FFMPEG_ROOT"
 source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test
 ```
 
