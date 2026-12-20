@@ -1,5 +1,5 @@
 /** Draft editor for immutable method snapshots. */
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
 import type { ContextRef, MethodDefinition, MethodSnapshot, StageDefinition, StepDefinition } from '@hua/playbooks/types'
@@ -27,6 +27,7 @@ function move<T>(items: readonly T[], from: number, to: number) {
 }
 
 interface Props {
+  refreshError: ReactNode
   snapshot?: MethodSnapshot | undefined
   actions: PlaybooksActions
   scope: DocumentScope
@@ -39,7 +40,7 @@ interface Props {
  * @param props - Scoped publisher and optional template.
  * @returns A modal that submits only complete drafts with available inputs.
  */
-export function MethodEditor({ snapshot, actions, scope, t, onClose, onPublished }: Props) {
+export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClose, onPublished }: Props) {
   const [initial] = useState(() => initialDraft(snapshot))
   const [draft, setDraft] = useState(initial)
   const [checked, setChecked] = useState(false)
@@ -187,6 +188,7 @@ export function MethodEditor({ snapshot, actions, scope, t, onClose, onPublished
       <header className={styles.modalHeader}>
         <h2 className={styles.modalTitle}>{t('editorTitle')}</h2>
         <p className={styles.modalSubtitle}>{t('snapshotHint')}</p>
+        {refreshError}
       </header>
       <fieldset disabled={publish.isPending} className={styles.modalForm} data-checked={checked}>
         <div className={styles.editRow}>

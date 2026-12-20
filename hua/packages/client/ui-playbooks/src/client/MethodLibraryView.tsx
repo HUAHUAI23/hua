@@ -1,5 +1,5 @@
 /** Method library browser showing published method summaries and snapshot details. */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
 import type { MethodId, MethodSnapshot, MethodSummary } from '@hua/playbooks/types'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
@@ -16,6 +16,7 @@ import styles from './playbooks.module.css'
 export interface MethodLibraryViewProps {
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
+  readonly scopeError: ReactNode
   readonly searchQuery: string
   readonly initialMethodId?: MethodId | undefined
   readonly onUseMethod: (method: MethodSummary) => void
@@ -30,6 +31,7 @@ export interface MethodLibraryViewProps {
 export function MethodLibraryView({
   actions,
   scope,
+  scopeError,
   searchQuery,
   initialMethodId,
   onUseMethod,
@@ -42,14 +44,6 @@ export function MethodLibraryView({
     setSelectedId(result.id)
     setEditing(undefined)
   }, [])
-  const editor = editing && <MethodEditor
-    actions={actions}
-    scope={scope}
-    snapshot={editing === 'new' ? undefined : editing}
-    t={t}
-    onClose={closeEditor}
-    onPublished={selectPublished}
-  />
   const create = <button type="button" className={styles.secondaryButton} onClick={() => { setEditing('new') }}>{t('newMethod')}</button>
   const methodsQuery = useMethodsPagesQuery(actions, scope, true)
 
@@ -83,21 +77,31 @@ export function MethodLibraryView({
     )
   }
 
-  if (methodsQuery.isError) {
-    return (
-      <div className={styles.stateBox} data-testid="methods-error" role="alert">
-        <p className={styles.stateTitle}>{t('methodsError')}</p>
-        <p className={styles.stateDesc}>{t(mapPlaybookErrorKey(methodsQuery.error))}</p>
-        <button
-          className={styles.secondaryButton}
-          onClick={() => { void methodsQuery.refetch() }}
-          type="button"
-        >
-          {t('retry')}
-        </button>
-      </div>
-    )
-  }
+  const methodsError = methodsQuery.isError ? (
+    <div className={styles.stateBox} data-testid="methods-error" role="alert">
+      <p className={styles.stateTitle}>{t('methodsError')}</p>
+      <p className={styles.stateDesc}>{t(mapPlaybookErrorKey(methodsQuery.error))}</p>
+      <button
+        className={styles.secondaryButton}
+        onClick={() => { void methodsQuery.refetch() }}
+        type="button"
+      >
+        {t('retry')}
+      </button>
+    </div>
+  ) : null
+  const refreshError = scopeError ?? methodsError
+  if (refreshError && !editing) return refreshError
+
+  const editor = editing && <MethodEditor
+    actions={actions}
+    scope={scope}
+    snapshot={editing === 'new' ? undefined : editing}
+    t={t}
+    onClose={closeEditor}
+    onPublished={selectPublished}
+    refreshError={refreshError}
+  />
 
   if (allMethods.length === 0) {
     return (

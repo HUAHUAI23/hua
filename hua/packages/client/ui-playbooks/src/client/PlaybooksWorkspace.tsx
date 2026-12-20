@@ -237,6 +237,19 @@ function PlaybooksWorkspaceInner({
     [t],
   )
 
+  const scopeError = canvasesQuery.isError ? (
+    <div className={styles.stateBox} data-testid="playbooks-scope-error" role="alert">
+      <p className={styles.stateTitle}>{t('scopeError')}</p>
+      <button
+        className={styles.secondaryButton}
+        onClick={() => { void canvasesQuery.refetch() }}
+        type="button"
+      >
+        {t('retry')}
+      </button>
+    </div>
+  ) : null
+
   return (
     <main
       className={styles.shell}
@@ -349,17 +362,8 @@ function PlaybooksWorkspaceInner({
             <div className={styles.stateBox} data-testid="playbooks-loading-scopes" role="status">
               {t('loadingScopes')}
             </div>
-          ) : canvasesQuery.isError ? (
-            <div className={styles.stateBox} data-testid="playbooks-scope-error" role="alert">
-              <p className={styles.stateTitle}>{t('scopeError')}</p>
-              <button
-                className={styles.secondaryButton}
-                onClick={() => { void canvasesQuery.refetch() }}
-                type="button"
-              >
-                {t('retry')}
-              </button>
-            </div>
+          ) : scopeError && (!activeScope || view !== 'methods') ? (
+            scopeError
           ) : !activeScope ? (
             <div className={styles.stateBox} data-testid="playbooks-no-scope">
               <p className={styles.stateTitle}>{t('noScopeTitle')}</p>
@@ -386,6 +390,7 @@ function PlaybooksWorkspaceInner({
           ) : view === 'methods' ? (
             <MethodLibraryView
               key={activeScope.id}
+              scopeError={scopeError}
               actions={actions}
               initialMethodId={focusedMethodId}
               onUseMethod={handleUseMethod}

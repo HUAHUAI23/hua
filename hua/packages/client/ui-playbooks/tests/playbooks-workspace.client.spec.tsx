@@ -633,11 +633,40 @@ describe('method editor', () => {
       title: 'Existing', methodId: method.id, source: { documentId: source.id, version: source.currentVersion },
       episodes: [{ episode: 1, title: 'Pilot' }],
     })
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={t} />)
+    let reset: (() => void) | undefined
+    const actions: PlaybooksActions = {
+      ...bench.actions,
+      onReset(listener) {
+        reset = listener
+        return () => { reset = undefined }
+      },
+    }
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     fireEvent.click(await screen.findByText(en.editCopy))
-    return { bench, script, method, editor: within(screen.getByRole('dialog')) }
+    return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
+
+  it.each([
+    ['listMethods', en.methodsError],
+    ['listCanvases', en.scopeError],
+  ] as const)('keeps unpublished instructions through a failed %s refresh and retry', async (list, message) => {
+    const { bench, editor, reset } = await openEditor()
+    const instruction = editor.getByDisplayValue('Write')
+    fireEvent.change(instruction, { target: { value: 'Unsaved writing instructions' } })
+    const request = vi.mocked(bench.actions[list])
+    request.mockRejectedValueOnce(new Error('Offline'))
+    act(reset)
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText(message)).toBeTruthy()
+    expect(screen.getByDisplayValue('Unsaved writing instructions')).toBe(instruction)
+    const calls = request.mock.calls.length
+    fireEvent.click(within(screen.getByRole('dialog')).getByText(en.retry))
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+    expect(request).toHaveBeenCalledTimes(calls + 1)
+    expect(screen.getByDisplayValue('Unsaved writing instructions')).toBe(instruction)
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+  })
 
   it('keeps a deleted input visible and focuses its consumer before any RPC', async () => {
     const { bench, editor } = await openEditor()
