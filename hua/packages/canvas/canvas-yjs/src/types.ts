@@ -1,5 +1,6 @@
 /** Client-safe request and result values for the Canvas Remote namespace. */
-import type { CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
+import type { CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
+import type { LocalUploadMedia } from '@hua/contracts'
 import type { CanvasId } from '@hua/ids'
 
 /** Input for creating a canvas from Home. */
@@ -23,7 +24,8 @@ export interface CanvasView {
 /** A standalone node a person can create from the canvas add menu. */
 export type CanvasAddLeaf =
   | { readonly nodeType: 'image_generation' | 'video_generation'; readonly title: string; readonly model?: string }
-  | { readonly nodeType: 'text' | 'local_upload'; readonly title: string }
+  | { readonly nodeType: 'text'; readonly title: string }
+  | { readonly nodeType: 'local_upload'; readonly title: string; readonly media?: LocalUploadMedia }
 
 /** A node or group created from the canvas add menu. A group always starts with one `member`, because a canvas group cannot be empty. */
 export type CanvasAddNode = CanvasAddLeaf | { readonly nodeType: 'node_group' | 'flow_group'; readonly member: CanvasAddLeaf }
@@ -33,8 +35,8 @@ export type CanvasEdit =
   | { readonly op: 'add'; readonly title: string; readonly text: string }
   | { readonly op: 'undo_add_image'; readonly seq: number }
   | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }
-  | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly x: number; readonly y: number }
   | { readonly op: 'remove_nodes'; readonly nodeIds: readonly string[] }
+  | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly incoming?: CanvasIncomingEdge; readonly x: number; readonly y: number }
   | { readonly op: 'move'; readonly positions: readonly { readonly id: string; readonly x: number; readonly y: number }[] }
 
 /** A Host-confirmed delta for the renderer mirror. */

@@ -398,6 +398,7 @@
 .controls { bottom: 12px; left: 12px; }
 .entry { top: 12px; right: 12px; max-width: calc(100% - 40px); }
 .notice { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 14px; }
+.notice[role=status] { pointer-events: none; }
 .selectionBar {
   position: absolute;
   bottom: 16px;
@@ -1590,3 +1591,10 @@
 .addMenuLabel { font-size: 13px; font-weight: 500; line-height: 20px; }
 .addMenuHint { font-size: 11px; font-weight: 400; line-height: 16px; color: var(--dsw-alias-label-secondary); }
 .addMenuIcon { display: block; }
+.uploadTitle { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uploadPreview { height: 136px; display: grid; place-items: center; margin-top: 6px; }
+.uploadPreview .thumbButton { padding: 0; overflow: hidden; }
+.uploadPreview img, .uploadPreview video { width: 100%; height: 136px; object-fit: contain; border-radius: 8px; }
+.uploadPreview audio { width: 100%; min-width: 0; }
+.downloadMedia { position: absolute; inset-inline-end: 10px; bottom: 6px; padding: 4px 8px; border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
+.downloadMedia:hover { text-decoration: underline; }

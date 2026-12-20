@@ -15,7 +15,7 @@
 
 - insert:
     - id: child-mock-llm
-      name: '../../../packages/subagent/subagent-dsh-sdk/tests/fixtures/loader/child-mock-llm.ts'
+      name: '../subagent-dsh-sdk-dynamic-route/child-mock-llm.ts'
 
 # Preserve the explicitly selected pre-desktop recorded compositions.
 # New SDK default-context scenarios do not apply this patch.

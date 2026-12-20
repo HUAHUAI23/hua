@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { findRendererViolations } from './renderer-brand.ts'
 import { brand } from '../../apps/desktop/src/brand.ts'
 
 /** A source location containing a forbidden brand reference. */
@@ -13,7 +14,7 @@ export interface BrandViolation {
 
 const root = resolve(import.meta.dirname, '../..')
 const mitNotice = 'Based on DeepSeek Harness under the MIT License. Copyright (c) 2026 DeepSeek.'
-const forbidden = /deepseek|\bDSH Local Build\b/iu
+const forbidden = /deepseek/iu
 const internalPackage = /@deepseek-ai(?:\/[a-z0-9._/-]+|(?=['"]\s*,\s*['"](?:dsh|node-addon)-))/giu
 
 function collect(directory: string, extensions: ReadonlySet<string>): string[] {
@@ -54,13 +55,25 @@ export function findBrandViolations(
     const text = path === join('hua', 'brand', 'brand.json')
       ? source.replace(`"licenseNotice": "${mitNotice}"`, '') : source
     return text.split('\n').flatMap((line, index) => {
-      if (!forbidden.test(line.replaceAll(internalPackage, ''))) return []
+      if (/^\s*(?:\/\/|\/\*|\*)/u.test(line)) return []
+      const copy = line.replaceAll(internalPackage, '')
+      if (!forbidden.test(copy) && !/\bDSH\b/u.test(copy)) return []
       return [{ file: path, line: index + 1, text: line.trim() }]
     })
   })
 }
 
+/** Verify the built client assets before publishing the desktop runtime.
+ * @param modules - Node modules directory to ship.
+ */
+export function verifyRendererBrand(modules?: string): void {
+  const violations = findRendererViolations(modules)
+  if (violations.length) throw new Error('verify-brand: renderer violations\n'
+    + violations.map(v => `${v.file}:${v.line}: ${v.text}`).join('\n'))
+}
+
 function verifyBrand(): void {
+  verifyRendererBrand()
   const violations = findBrandViolations()
   if (brand.productName !== 'Hua' || brand.protocol !== 'hua' || brand.appId !== 'ai.hua.desktop'
     || brand.updatesEnabled !== false || brand.byokOnly !== true
@@ -86,4 +99,4 @@ function verifyBrand(): void {
   }
 }
 
-if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) verifyBrand()
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) verifyBrand()

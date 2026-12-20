@@ -31,6 +31,7 @@
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/media-store": "workspace:~",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "zod": "4.6.6",
     "yjs": "13.6.27"

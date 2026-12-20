@@ -1,5 +1,5 @@
 import type { Images } from './preview-host.ts'
-import { Preview } from './preview.tsx'
+import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ReactFlow,
@@ -11,16 +11,19 @@ import {
   type EdgeChange,
   type IsValidConnection,
   type NodeChange,
+  type OnConnectEnd,
   type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasAddLeaf, CanvasAddNode } from '@hua/canvas-yjs/types'
 import type { CanvasNode, EdgeInit, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
+import { newNodeId } from '@hua/ids'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import { CanvasEdgeProvider, canvasEdgeTypes } from './canvas-edges.tsx'
 import {
+  downstreamEdge,
   isCanvasEdgeIncompatible,
   validateConnectionAttempt,
   type CanvasFlowEdge,
@@ -180,6 +183,12 @@ export const CANVAS_ADD_MENU_KINDS = ['image_generation', 'video_generation', 'l
 /** One entry of the canvas add menu. */
 export type CanvasAddMenuKind = (typeof CANVAS_ADD_MENU_KINDS)[number]
 
+interface ConnectionDrop {
+  sourceId: string
+  sourceHandle: string | null
+  previewId: NodeId
+}
+
 const ADD_MENU_WIDTH = 304
 const ADD_MENU_MIN_WIDTH = 248
 const ADD_MENU_MAX_HEIGHT = 384
@@ -284,7 +293,6 @@ export function Surface({
   canvasId,
   focus,
   actions,
-  images,
   registry: providedRegistry,
   generation,
   documents,
@@ -317,12 +325,10 @@ export function Surface({
   }, [registry, registryVersion])
 
   const [preview, setPreview] = useState(false)
-  const [upload, setUpload] = useState(false)
-  const closeUpload = useCallback(() => { setUpload(false) }, [])
   const pendingSelection = useRef<string | undefined>(undefined)
   const [removalSeq, setRemovalSeq] = useState<number>()
   const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
-  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean }>()
+  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean; above?: boolean; drop?: ConnectionDrop }>()
   const addButton = useRef<HTMLButtonElement>(null)
   const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
@@ -376,7 +382,6 @@ export function Surface({
     setAddition(undefined)
     setAddMenu(undefined)
     setPreview(false)
-    setUpload(false)
     setCollapsedGroupIds(new Set())
     setGroupLayoutMetrics(new Map())
     const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
@@ -703,7 +708,7 @@ export function Surface({
     try {
       const result = await actions.edit(canvasId, operation)
       if (!result.ok) throw new Error(result.error.message)
-      if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return
+      if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
       if (operation.op === 'add') setDraft('')
       if ((operation.op === 'add_image' || operation.op === 'add_node') && typeof result.value === 'object') {
@@ -711,9 +716,11 @@ export function Surface({
         setAddition(result.value)
       }
       if (operation.op === 'undo_add_image') setAddition(undefined)
+      return true
     } catch {
       setFailed(true)
       if (confirmed.current) setGraph(confirmed.current)
+      return false
     } finally {
       setSaving(false)
     }
@@ -1352,7 +1359,7 @@ export function Surface({
     [projectedGraph],
   )
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
-  const disabled = offline || saving || !projectedGraph
+  const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
   const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
   /** Flow-space point under a client coordinate, or a free spot near the left third of the view for toolbar creation. */
@@ -1372,6 +1379,12 @@ export function Surface({
     }
     return center
   }, [graph, registry])
+  const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, async (media, point) => {
+    const { w, h } = registry.get('local_upload')?.defaultSize ?? { w: 280, h: 220 }
+    return edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
+      x: point.x - w / 2, y: point.y - h / 2 })
+  }, focusPane)
+  const disabled = blocked || mediaImport.state === 'uploading'
   const createImage = (point = flowPoint()) => {
     if (!point || disabled) return
     const { w, h } = registry.get('image_generation')?.defaultSize ?? { w: 280, h: 240 }
@@ -1379,27 +1392,81 @@ export function Surface({
     area.current?.focus({ preventScroll: true })
     void edit({ op: 'add_image', title: t('image'), x: point.x - w / 2, y: point.y - h / 2, ...(imageModel && { model: imageModel.key }) })
   }
-  const addLeaf = (kind: CanvasAddLeaf['nodeType']): CanvasAddLeaf => {
+  const addLeaf = useCallback((kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
     switch (kind) {
       case 'image_generation': return { nodeType: kind, title: t('image'), ...(imageModel && { model: imageModel.key }) }
       case 'video_generation': return { nodeType: kind, title: t('addVideo'), ...(videoModel && { model: videoModel.key }) }
-      case 'local_upload': return { nodeType: kind, title: t('addLocalUpload') }
       case 'text': return { nodeType: kind, title: t('addText') }
     }
-  }
-  const createFromMenu = (kind: CanvasAddMenuKind, point: { readonly x: number; readonly y: number }) => {
+  }, [imageModel, t, videoModel])
+  const edgeForDrop = useCallback((drop: ConnectionDrop, kind: CanvasAddMenuKind) => {
+    if (!mirror || (kind !== 'image_generation' && kind !== 'video_generation')) return
+    const model = kind === 'image_generation' ? imageModel : videoModel
+    return downstreamEdge({
+      sourceId: drop.sourceId, sourceHandle: drop.sourceHandle,
+      nodes: mirror.listNodes().map(node => pendingEdits.mergeNode(node) ?? node),
+      edges: mirror.listEdges(), models: resolvedModels,
+    }, {
+      id: drop.previewId, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+      data: {
+        nodeType: kind, title: addLeaf(kind).title, prompt: '', params: {}, mediaSlots: {}, mediaView: { versions: [] },
+        ...(model && { model: model.key }),
+      },
+    })
+  }, [addLeaf, imageModel, mirror, pendingEdits, resolvedModels, videoModel])
+  const dropTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => {
+    window.clearTimeout(dropTimer.current)
+  }, [canvasId])
+  const handleConnectEnd = useCallback<OnConnectEnd>((event, state) => {
+    if (disabled || !state.fromNode || state.fromHandle?.type !== 'source' || state.toNode || state.isValid) return
+    const client = 'changedTouches' in event ? event.changedTouches[0] : event
+    const rect = area.current?.getBoundingClientRect()
+    if (!client || !rect) return
+    const { clientX, clientY } = client
+    const hit = document.elementFromPoint(clientX, clientY)
+    if (!area.current?.contains(hit) || !isEmptyPaneTarget(hit)) return
+    const point = flowPoint(clientX, clientY)
+    if (!point) return
+    const drop = { sourceId: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, previewId: newNodeId() }
+    if (!CANVAS_ADD_MENU_KINDS.some(kind => edgeForDrop(drop, kind))) return
+    const layout = addMenuLayout({ x: clientX - rect.left, y: clientY - rect.top }, rect)
+    const anchorY = clientY - rect.top
+    const above = anchorY > rect.height / 2
+    const available = above ? anchorY : rect.height - anchorY
+    // Let React Flow finish the release gesture before the menu takes focus.
+    window.clearTimeout(dropTimer.current)
+    dropTimer.current = window.setTimeout(() => {
+      setContextMenu(null)
+      setConnectionHint(null)
+      setAddMenu({
+        ...point, ...layout, top: anchorY, above, maxHeight: Math.min(layout.maxHeight, available - ADD_MENU_MARGIN),
+        toolbar: false, drop,
+      })
+    }, 0)
+  }, [disabled, edgeForDrop, flowPoint])
+  const createFromMenu = (kind: CanvasAddMenuKind, point: NonNullable<typeof addMenu>) => {
     if (disabled) return
-    if (kind === 'image_generation') {
+    if (kind === 'local_upload') {
+      mediaImport.choose(point)
+      return
+    }
+    if (kind === 'image_generation' && !point.drop) {
       createImage(point)
       return
     }
+    const edge = point.drop && edgeForDrop(point.drop, kind)
+    setAddMenu(undefined)
+    area.current?.focus({ preventScroll: true })
+    if (point.drop && !edge) return
+    const incoming = edge && (edge.kind === 'media'
+      ? { kind: edge.kind, source: edge.source, targetSlot: edge.targetSlot }
+      : { kind: edge.kind, source: edge.source })
     const node: CanvasAddNode = kind === 'flow_group' ? { nodeType: kind, member: addLeaf('image_generation') }
       : kind === 'node_group' ? { nodeType: kind, member: addLeaf('text') }
       : addLeaf(kind)
     const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? { w: 280, h: 240 }
-    setAddMenu(undefined)
-    area.current?.focus({ preventScroll: true })
-    void edit({ op: 'add_node', node, x: point.x - w / 2, y: point.y - h / 2 })
+    void edit({ op: 'add_node', node, x: point.x - w / 2, y: point.y - h / 2, ...(incoming && { incoming }) })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     const toolbar = event.currentTarget === addButton.current
@@ -1441,7 +1508,7 @@ export function Surface({
     }),
     [disabled, handleDisconnectEdge, hasDisconnectAction, t],
   )
-  return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1}
+  return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onKeyDown={event => {
       if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
@@ -1471,6 +1538,11 @@ export function Surface({
       void edit(redo ? 'redo' : 'undo')
     }}
     role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
+    <input hidden type="file" multiple accept="image/*,video/*,audio/*" ref={mediaImport.picker} onChange={event => {
+      const files = Array.from(event.currentTarget.files ?? [])
+      event.currentTarget.value = ''
+      void mediaImport.ingest(files)
+    }} />
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
         <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
@@ -1478,7 +1550,7 @@ export function Surface({
           nodesConnectable={!disabled && hasConnectAction}
           elevateNodesOnSelect={false}
           deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
-          isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart}
+          isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart} onConnectEnd={handleConnectEnd}
           onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}
           zoomOnDoubleClick={false}
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
@@ -1490,9 +1562,9 @@ export function Surface({
     </CanvasNodeProvider>}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
       data-canvas-add-menu="true" onKeyDown={moveAddMenuFocus}
-      style={{ left: addMenu.left, top: addMenu.top, width: addMenu.width, maxHeight: addMenu.maxHeight }}>
+      style={{ left: addMenu.left, top: addMenu.top, transform: addMenu.above ? 'translateY(-100%)' : undefined, width: addMenu.width, maxHeight: addMenu.maxHeight }}>
       <div className={css.contextMenuHeader}>{t('newNode')}</div>
-      {CANVAS_ADD_MENU_KINDS.map((kind, index) => {
+      {CANVAS_ADD_MENU_KINDS.filter(kind => !addMenu.drop || edgeForDrop(addMenu.drop, kind)).map((kind, index) => {
         const copy = addMenuCopy(kind, t)
         return <button key={kind} type="button" role="menuitem" autoFocus={index === 0} className={`${css.contextMenuItem} ${css.addMenuItem}`}
           disabled={disabled} data-node-kind={kind} ref={element => { addMenuItems.current[index] = element }}
@@ -1709,7 +1781,6 @@ export function Surface({
       {preview ? <>
         <strong>{t('preview')}</strong>
         <button type="button" disabled={disabled} onClick={() => { createImage() }}>{t('image')}</button>
-        <button type="button" onClick={() => { setUpload(true) }}>{t('upload')}</button>
         <button type="button" onClick={() => { setPreview(false) }}>{t('close')}</button>
       </> : <>
         <button type="button" ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu)}
@@ -1729,9 +1800,10 @@ export function Surface({
       <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
       <button disabled={disabled || !draft.trim()}>{t('add')}</button>
     </form>
-    {upload && <Preview uploadOnly images={images} key={canvasId} canvasId={canvasId} t={t} close={closeUpload} onOpenMedia={actions.openMedia} />}
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>
+      : mediaImport.state === 'uploading' ? <div className={css.notice} role="status">{t('importingMedia')}</div>
+      : mediaImport.state !== 'idle' ? <div className={css.notice} role="alert">{t(mediaImport.state)} <button type="button" onClick={mediaImport.dismiss}>{t('close')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
       : removalSeq !== undefined && mirror?.seq === removalSeq ? <div className={css.notice} role="status">
         {t('nodesRemoved')}

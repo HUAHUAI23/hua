@@ -2504,6 +2504,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
       yjs:
         specifier: 13.6.27
         version: 13.6.27
@@ -2726,6 +2729,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../../../packages/client/connection
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:^
         version: link:../../../../packages/client/locale

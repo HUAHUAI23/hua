@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-18-hua-session-inputs.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-18-hua-session-inputs.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-18-hua-session-inputs:
+  en: 8ac13738b5f67463
+  zh: a41ca013ac387a33
+/2026-12-18-hua-session-inputs/summary:
+  en: 77de393a10160bf5
+  zh: 1c023edfb1063022
+/2026-12-18-hua-session-inputs/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-18-hua-session-inputs/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-18-hua-session-inputs/compatibility:
+  en: 3441106a31020bc1
+  zh: 1867c69dc32e0391
+/2026-12-18-hua-session-inputs/verification:
+  en: 442a6df05907199a
+  zh: 52c669bd5eb82de0
+/2026-12-18-hua-session-inputs/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

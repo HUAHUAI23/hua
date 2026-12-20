@@ -1,10 +1,15 @@
+import { ReadableStream } from 'node:stream/web'
+import { dirname } from 'node:path'
+import { Config as MediaConfig, MEDIA_MIGRATIONS } from '@hua/media-store'
+import { MediaGc } from '../../../media/media-store/src/gc.ts'
+import { Store } from '../../../media/media-store/src/store.ts'
 import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { newCanvasId, newEdgeId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
 import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
@@ -20,6 +25,62 @@ describe('@hua/canvas-yjs', () => {
     for (const context of contexts.splice(0)) await context.fiber.dispose()
     for (const provider of providers.splice(0)) provider.dispose()
     for (const entry of databases.splice(0)) entry.cleanup()
+  })
+
+  it('retains a shared upload through history and starts GC grace at the last node removal', async () => {
+    const entry = openTestDatabase()
+    databases.push(entry)
+    const { database } = entry
+    database.registerMigrations('media', MEDIA_MIGRATIONS)
+    database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
+    database.registerBackupTable({ table: 'media_refs', entityType: 'media_ref' })
+    const store = new Store(database, dirname(entry.path), MediaConfig({}))
+    const gc = new MediaGc(store, { trashed: vi.fn(), purged: vi.fn(), failed: vi.fn() })
+    const context = Object.assign(new Context(), { huaDb: database })
+    contexts.push(context)
+    context.provide('mediaStore', store)
+    apply(context, config)
+    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+    const { id: mediaObjectId } = await store.importStream(ReadableStream.from([bytes]), { purpose: 'upload' })
+    const { canvas } = context
+    const { id } = canvas.create({ title: 'Uploads' })
+    const node = { nodeType: 'local_upload', title: 'PNG', media: { mediaObjectId, kind: 'image', mimeType: 'image/png' } } as const
+    const add = () => canvas.apply(id, [{ op: 'add_node', node, tempId: 'upload' }], origin).created.upload!
+    const refs = () => database.read(db => db.all('SELECT owner_id FROM media_refs WHERE media_id=? AND deleted_at IS NULL', [mediaObjectId]))
+    const first = add()
+    canvas.undo(id, origin)
+    expect(refs()).toHaveLength(0)
+    canvas.redo(id, origin)
+    expect(refs()).toHaveLength(1)
+    const before = canvas.read(id)
+    expect(() => canvas.apply(id, [{ op: 'update_node', nodeId: first, patch: {
+      nodeType: 'local_upload', media: { ...node.media, mediaObjectId: newMediaObjectId() },
+    } }], origin)).toThrow()
+    expect(canvas.read(id)).toEqual(before)
+    expect(refs()).toHaveLength(1)
+    const second = add()
+    expect(refs()).toHaveLength(2)
+    canvas.apply(id, [{ op: 'remove_node', nodeId: first }], origin)
+    expect(refs()).toHaveLength(1)
+    const week = 7 * 86_400_000
+    let now = Date.now() + week
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    onTestFinished(() => { clock.mockRestore() })
+    await gc.batch()
+    const chunks: Uint8Array[] = []
+    for await (const chunk of (await store.open(mediaObjectId)).stream) chunks.push(chunk)
+    expect(Buffer.concat(chunks)).toEqual(bytes)
+    canvas.apply(id, [{ op: 'remove_node', nodeId: second }], origin)
+    expect(refs()).toHaveLength(0)
+    now += week - 1
+    await gc.batch()
+    expect(store.get(mediaObjectId)).toBeDefined()
+    now++
+    await gc.batch()
+    expect(store.get(mediaObjectId)).toBeUndefined()
+    canvas.undo(id, origin)
+    expect(store.get(mediaObjectId)).toBeDefined()
+    expect(refs()).toHaveLength(1)
   })
 
   it('adds an image at the requested position under the connected person origin', async () => {
@@ -145,6 +206,27 @@ describe('@hua/canvas-yjs', () => {
       remote.undo(target)
       expect(context.canvas.read(id).nodes).toHaveLength(5)
     }
+
+    const image = nodes.find(item => item.data.nodeType === 'image_generation')!
+    const downstream = {
+      op: 'add_node', node: { nodeType: 'video_generation', title: 'Video' }, x: 400, y: 20,
+      incoming: { kind: 'media', source: image.id, targetSlot: 'firstFrame' },
+    } as const
+    expect(() => remote.edit(target, { ...downstream, incoming: { ...downstream.incoming, source: newNodeId() } })).toThrow()
+    const beforeAdd = context.canvas.read(id).seq
+    const added = remote.edit(target, downstream)
+    if (typeof added !== 'object') throw new Error('Missing downstream receipt')
+    expect(added.seq).toBe(beforeAdd + 1)
+    const snapshot = context.canvas.read(id)
+    expect(snapshot.edges).toMatchObject([{ ...downstream.incoming, target: added.nodeId }])
+    expect(snapshot.nodes.find(item => item.id === added.nodeId)?.data).toMatchObject({
+      mediaSlots: { firstFrame: [{ source: { type: 'node_output', nodeId: image.id } }] },
+    })
+    remote.undo(target)
+    expect(context.canvas.read(id).nodes).toHaveLength(5)
+    expect(context.canvas.read(id).edges).toEqual([])
+    remote.redo(target)
+    expect(context.canvas.read(id).edges).toEqual(snapshot.edges)
   })
 
   it('registers the module migration and internal service through the plugin entry', () => {

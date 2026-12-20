@@ -682,6 +682,17 @@ export function validateConnectionAttempt(input: ConnectionAttemptInput): Connec
   }
 }
 
+/** Pick the first compatible input in handle order for a new downstream node. */
+export function downstreamEdge(input: Omit<ConnectionAttemptInput, 'targetId' | 'targetHandle'>, target: CanvasNode): EdgeInit | undefined {
+  const source = input.nodes.find(node => node.id === input.sourceId)
+  if (!source || !sourceMediaKindOf(source)) return
+  const nodes = [...input.nodes, target]
+  for (const { slot } of mediaSlotsForNodeType(target.data.nodeType, resolveModelCapabilities(target, input.models))) {
+    const result = validateConnectionAttempt({ ...input, nodes, targetId: target.id, targetHandle: slot })
+    if (result.valid) return result.edge
+  }
+}
+
 /** Project a confirmed Host CanvasEdge into a typed React Flow edge bound to the matching handles. */
 export function projectCanvasEdgeToFlowEdge(edge: CanvasEdge): CanvasFlowEdge {
   if (edge.kind === 'media') {

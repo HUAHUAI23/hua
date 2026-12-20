@@ -20,7 +20,8 @@ import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame, NodeInit } from '@hua/contracts'
-import type { CanvasId, NodeId, ProjectId } from '@hua/ids'
+import type { MediaStore } from '@hua/media-store'
+import type { CanvasId, MediaObjectId, NodeId, ProjectId } from '@hua/ids'
 import { newCanvasId } from '@hua/ids'
 import type { HuaDb, ModuleMigration, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
@@ -181,6 +182,13 @@ export function apply(ctx: Context, config: Config): void {
   const provider = new CanvasYjsProviderService(ctx.huaDb, config, error => {
     ctx.logger('canvas-yjs').warn('Canvas recovery stopped on invalid persisted data', { error })
   })
+  ctx.inject(['mediaStore'], scope => {
+    scope.effect(() => scope.mediaStore.registerOwnerKind('canvas_node', 'backup'), 'canvas upload references')
+    scope.effect(() => {
+      provider.mediaStore = scope.mediaStore
+      return () => { provider.mediaStore = undefined }
+    }, 'canvas media store')
+  })
   new CanvasServiceController(ctx, provider)
   new CanvasYjsService(ctx, provider)
   ctx.plugin(CanvasRemoteController, { maxFrameBytes: config.maxFrameBytes, ackTimeoutMs: config.ackTimeoutMs })
@@ -203,7 +211,7 @@ function addLeafInit(leaf: CanvasAddLeaf): NodeInit {
     case 'text':
       return { nodeType: 'text', title: leaf.title, text: '' }
     case 'local_upload':
-      return { nodeType: 'local_upload', title: leaf.title }
+      return { nodeType: 'local_upload', title: leaf.title, ...(leaf.media && { media: leaf.media }) }
   }
 }
 
@@ -297,6 +305,10 @@ export class CanvasRemoteController extends TypertRemoteService {
           { op: 'group', kind: node.nodeType, nodeIds: [], memberTempIds: ['member'] },
         ]
         : [{ op: 'add_node', tempId: 'node', node: addLeafInit(node), frame }]
+      if (edit.op === 'add_node' && edit.incoming) {
+        if ('member' in node) throw invalidOperation('Cannot connect to a group')
+        ops.push({ op: 'connect', incoming: edit.incoming, targetTempId: 'node' })
+      }
       const result = this.ctx.canvas.apply(id, ops, origin)
       const member = result.created.member ? NodeIdSchema.parse(result.created.member) : undefined
       const nodeId = member
@@ -650,6 +662,8 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
 
 /** SQLite-backed room collection, also usable with a temporary database in tests. */
 export class CanvasYjsProviderService implements CanvasYjsProvider {
+  /** Only writes changing upload references require the media plugin. */
+  mediaStore: MediaStore | undefined
   readonly #database: HuaDb
   readonly #config: Config
   readonly #steps = new WeakMap<Y.UndoManager['undoStack'][number], HistoryStep>()
@@ -873,7 +887,8 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     if (!items.length) return false
     const steps = items.map(item => this.#steps.get(item)).filter(step => step !== undefined)
     if (steps.length !== items.length) return false
-    const versions = previewHistory(readDocument(room.doc), room.writeVersions, steps, action)
+    const before = readDocument(room.doc)
+    const versions = previewHistory(before, room.writeVersions, steps, action)
     if (!versions) return false
     const planChanges = previewPlanHistory(room.plan, steps, action)
     if (!planChanges) return false
@@ -887,11 +902,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
         if (!popped || !opposite || this.#steps.get(popped) !== step) throw invalidOperation('Canvas history no longer matches the recorded edit')
         this.#steps.set(opposite, step)
       }
-      validateDocument(room.doc)
+      const after = readDocument(room.doc)
       const update = Y.encodeStateAsUpdate(room.doc, beforeVector)
       const changes: CanvasChange[] = [{ seq, origin, kind: 'field_changed', field: action,
         summary: action === 'undo' ? 'Changes reverted' : 'Changes restored' }]
-      this.persistUpdate(id, seq, timestamp, update, origin, changes, planChanges)
+      this.persistUpdate(id, seq, timestamp, update, origin, changes, planChanges, before.nodes, after.nodes)
     } catch (error) {
       // Reopen from the durable log so aborted Yjs clocks cannot reach readers.
       this.#rooms.delete(id)
@@ -1002,7 +1017,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
     const timestamp = Date.now()
     try {
-      this.persistUpdate(id, seq, timestamp, update, canonicalOrigin, changes, planChanges)
+      this.persistUpdate(id, seq, timestamp, update, canonicalOrigin, changes, planChanges, before.nodes, after.nodes)
     } catch (error) {
       nextDoc.destroy()
       throw new CanvasError('Canvas update could not be persisted', 'HUA_CANVAS_STORAGE_FAILED', { cause: error })
@@ -1063,7 +1078,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return seq
   }
 
-  private persistUpdate(id: CanvasId, seq: number, timestamp: number, update: Uint8Array, origin: CanvasOrigin, changes: readonly CanvasChange[], planChanges: readonly PlanChange[]): void {
+  private persistUpdate(id: CanvasId, seq: number, timestamp: number, update: Uint8Array, origin: CanvasOrigin, changes: readonly CanvasChange[], planChanges: readonly PlanChange[], before: readonly CanvasNode[], after: readonly CanvasNode[]): void {
     this.#database.transaction(session => {
       session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, changes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
         id, seq, update, JSON.stringify(origin), JSON.stringify(changes), timestamp,
@@ -1075,6 +1090,17 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
         ])
       }
       persistPlanChanges(session, id, planChanges)
+      const prior = uploadMedia(before)
+      const next = uploadMedia(after)
+      for (const nodeId of new Set([...prior.keys(), ...next.keys()])) {
+        const oldId = prior.get(nodeId)
+        const newId = next.get(nodeId)
+        if (oldId === newId) continue
+        if (!this.mediaStore) throw invalidOperation('Canvas upload requires the media store')
+        const owner = { kind: 'canvas_node', id: `${id}:${nodeId}`, role: 'source' }
+        if (oldId) this.mediaStore.unref(oldId, owner, session)
+        if (newId) this.mediaStore.restore(newId, owner, session)
+      }
     })
   }
 
@@ -1413,6 +1439,14 @@ function isYMap(value: unknown): value is Y.Map<unknown> {
 function getStoredNodeType(node: Y.Map<unknown>): unknown {
   const data = node.get('data')
   return isYMap(data) ? data.get('nodeType') : undefined
+}
+
+function uploadMedia(nodes: readonly CanvasNode[]) {
+  const uploads = new Map<NodeId, MediaObjectId>()
+  for (const { id, data } of nodes) {
+    if (data.nodeType === 'local_upload' && data.media) uploads.set(id, data.media.mediaObjectId)
+  }
+  return uploads
 }
 
 function readSnapshot(id: CanvasId, room: CanvasRoom): CanvasSnapshot {

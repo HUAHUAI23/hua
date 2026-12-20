@@ -1,3 +1,37 @@
+# Keep the Plugins page and installed bundles, without the upstream optional catalog.
+- id: plugin-manager
+  config:
+    listOfficialBundlesByDefault: false
+
+# Hua owns the logo, account and Models settings. Do not offer upstream onboarding,
+# data sharing, plugin creation or recommendations in the creative workspace.
+- id: ui-brand-official
+  disabled: true
+
+- id: ui-settings-models
+  disabled: true
+
+- id: ui-settings-session-log
+  disabled: true
+
+- id: ui-settings-web-search
+  disabled: true
+
+- id: ui-agent-preset
+  disabled: true
+
+- id: entry-customization
+  disabled: true
+
+- id: client-ui-creation-recommendations
+  disabled: true
+
+- id: client-ui-plugin-recommendations
+  disabled: true
+
+- id: client-ui-action-cards
+  disabled: true
+
 - id: deepseek-account
   disabled: true
 
