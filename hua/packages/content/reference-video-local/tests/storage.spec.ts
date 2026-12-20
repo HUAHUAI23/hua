@@ -12,6 +12,7 @@ import type { ReferenceChanged, ReferenceId, RefRunId, Shot, ShotEdit } from '@h
 import * as local from '@hua/reference-video-local'
 import * as assets from '@hua/story-assets'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { writeStoryboard } from '../src/storyboard.ts'
 
 const scope = { kind: 'project', id: newProjectId() } as const
 const other = { kind: 'canvas', id: newCanvasId() } as const
@@ -419,6 +420,28 @@ it('拒绝越界帧、非递增帧、重叠、非法切点及空提示词，原�
   ctx.documents.save(doc.id, content, { expectedVersion: 1, author: 'person' })
   expect(() => service.save(id, 2, [{ kind: 'split', shotId: left, atMs: 500 }], 'agent'))
     .toThrow(expect.objectContaining({ ...invalidShot, line: 2 }))
+  expect(ctx.documents.read(doc.id)).toMatchObject({ version: 2, content })
+})
+
+it.each([
+  [14, 'source: {'],
+  [14, 'source: {"startMs":1000}'],
+  [20, '转埸：切'],
+  [21, '引用：['],
+  [21, '引用：[1]'],
+  [22, '视频提示词：'],
+] as const)('第二镜多行动作后定位原文第 %i 行 %s，失败不追加 DOC 版本', async (line, replacement) => {
+  const { ctx, service, doc, attach } = await setup()
+  const { referenceId: id } = attach()
+  const lines = writeStoryboard(shots.map(shot => shot.shotId === second ? { ...shot, action: '挥手\n回头' } : shot)).split('\n')
+  lines[line - 1] = replacement
+  const content = lines.join('\n')
+  ctx.documents.save(doc.id, content, { expectedVersion: 1, author: 'person' })
+  const edits = [{ kind: 'update', shotId: left, fields: { action: '向前' } }] as const
+  const error = { ...invalidShot, line, shotId: second }
+  expect(() => service.previewSave(id, 2, edits)).toThrow(expect.objectContaining(error))
+  expect(() => service.save(id, 2, edits, 'person')).toThrow(expect.objectContaining(error))
+  expect(ctx.documents.history(doc.id)).toHaveLength(2)
   expect(ctx.documents.read(doc.id)).toMatchObject({ version: 2, content })
 })
 

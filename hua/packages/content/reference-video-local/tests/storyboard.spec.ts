@@ -24,11 +24,27 @@ it('CHN 读取稳定镜号、秒数、动作、引用和首帧，REF 恢复毫�
   expect(readStoryboard(content.replace('她回头。', '转身。'))).toEqual([{ ...shot, videoPrompt: '转身。\n镜头拉远。' }])
 })
 
+it('按原文定位第二镜的来源和引用，计入镜间空行并保留镜号', () => {
+  const first = { ...shot, action: '转身', videoPrompt: '回头', imagePrompt: '', refs: [] }
+  const shotId = ShotIdSchema.parse('sh_abc2')
+  const content = writeStoryboard([first, { ...first, shotId, startMs: 410, endMs: 800, frameMs: [410] }])
+  const lines = content.split('\n')
+  expect(lines[13]).toMatch(/^source: /)
+  expect(lines[19]).toBe('引用：[]')
+  const invalid = { code: 'HUA_REF_INVALID_SHOT', shotId }
+  expect(() => readStoryboard(lines.with(13, 'source: {').join('\n')))
+    .toThrow(expect.objectContaining({ ...invalid, line: 14 }))
+  const broken = lines.with(19, '引用：[').join('\n')
+  expect(() => readStoryboard(broken)).toThrow(expect.objectContaining({ ...invalid, line: 20 }))
+  expect(() => readStoryboard(broken.replace('\n\n', '\n\n\n')))
+    .toThrow(expect.objectContaining({ ...invalid, line: 21 }))
+})
+
 it('无法保留的手写行、缺失的来源和提示词内的协议段均拒绝覆写', () => {
   const content = writeStoryboard([shot])
   const invalid = { code: 'HUA_REF_INVALID_SHOT' }
   expect(() => readStoryboard(content.replace('duration: 1s', 'duration: 8s')))
-    .toThrow(expect.objectContaining({ ...invalid, line: 2 }))
+    .toThrow(expect.objectContaining({ ...invalid, line: 2, shotId: shot.shotId }))
   expect(() => readStoryboard(content.replace(/^source: .*\n/m, '')))
     .toThrow(expect.objectContaining({ ...invalid, line: 1, shotId: shot.shotId }))
   expect(() => writeStoryboard([{ ...shot, videoPrompt: '动作\n--- keyframe ---\n首帧' }]))
