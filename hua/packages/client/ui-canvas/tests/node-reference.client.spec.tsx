@@ -388,6 +388,9 @@ it('routes history shortcuts only from the focused canvas, preserving native tex
   const surface = view.container.querySelector('[data-canvas-surface]')!
   const undo = { key: 'z', ctrlKey: true }
   expect(fireEvent.keyDown(screen.getByRole('textbox'), undo)).toBe(true)
+  for (const key of [{ key: 'Backspace' }, { key: 'Delete' }, { key: 'a', metaKey: true }]) {
+    expect(fireEvent.keyDown(screen.getByRole('textbox'), key)).toBe(true)
+  }
   expect(fireEvent.keyDown(document.body, undo)).toBe(true)
   expect(fireEvent.keyDown(surface, { ...undo, altKey: true })).toBe(true)
   expect(fireEvent.keyDown(surface, { ...undo, isComposing: true })).toBe(true)
@@ -396,4 +399,22 @@ it('routes history shortcuts only from the focused canvas, preserving native tex
   await act(async () => { expect(fireEvent.keyDown(surface, { key: 'Z', metaKey: true, shiftKey: true })).toBe(false) })
   expect(edit).toHaveBeenNthCalledWith(1, canvasId, 'undo')
   expect(edit).toHaveBeenNthCalledWith(2, canvasId, 'redo')
+})
+
+it('selects visible cards and sends one removal for the whole selection', async () => {
+  stubFlowViewport()
+  const doc = new Y.Doc()
+  const ids = [newNodeId(), newNodeId()]
+  ids.forEach((id, index) => { addTextNode(doc, id, 'Card ' + index, 'Body', index * 320, 40) })
+  const canvasId = newCanvasId()
+  const actions = createStaticActions(Y.encodeStateAsUpdate(doc))
+  const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
+  const card = (await screen.findByText('Card 0')).closest('.react-flow__node')!
+  const surface = view.container.querySelector('[data-canvas-surface]')!
+  fireEvent.keyDown(card, { key: 'a', metaKey: true })
+  expect(view.container.querySelectorAll('.react-flow__node.selected')).toHaveLength(2)
+  await act(async () => { fireEvent.keyDown(surface, { key: 'Backspace' }) })
+  expect(actions.edit).toHaveBeenCalledWith(canvasId, { op: 'remove_nodes', nodeIds: ids })
+  await act(async () => { fireEvent.keyDown(surface, { key: 'y', ctrlKey: true }) })
+  expect(actions.edit).toHaveBeenLastCalledWith(canvasId, 'redo')
 })
