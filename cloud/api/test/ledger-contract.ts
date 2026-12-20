@@ -9,6 +9,7 @@ type Fixture<Tx> = {
   account: string
   orderId: string
   ledger: Ledger<Tx>
+  advanceTo: (date: Date) => void
   transact: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>
   overview: () => Promise<{ balance: string; held: string; available: string; monthly_usage: string }>
   deltas: () => Promise<string[]>
@@ -59,6 +60,28 @@ export function ledgerContract<Tx>(name: string, setup: () => Promise<Fixture<Tx
       expect(await ledger.lookup(account, second)).toMatchObject({ status: 'released' })
       expect(await overview()).toMatchObject({ balance: '55', held: '0', available: '55', monthly_usage: '45' })
       expect((await deltas()).reduce((sum, delta) => sum + BigInt(delta), 0n)).toBe(55n)
+    })
+
+    it('releases unverified usage only at the renewed deadline and rejects late charges', async () => {
+      const { ledger, transact, account, orderId, advanceTo, overview, deltas } = await setup()
+      await transact(tx => ledger.grant(tx, account, { kind: 'top_up', orderId }))
+      const ref = media()
+      const hold = await transact(tx => ledger.reserve(tx, account, ref, 1n, image, { images: 20n }))
+      const { holdId } = hold
+      const deadline = await transact(tx => ledger.renew(tx, holdId, new Date(hold.expiresAt.getTime() + 1000)))
+      const release = () => transact(tx => ledger.release(tx, holdId, 'expired_unverified'))
+      advanceTo(hold.expiresAt)
+      await expect(release()).rejects.toThrow()
+      advanceTo(deadline)
+      expect(await ledger.lookup(account, ref)).toMatchObject({ status: 'held' })
+      const receipt = await release()
+      expect(receipt).toEqual({ status: 'released', releasedAmount: 20n })
+      expect(await release()).toEqual(receipt)
+      await expect(transact(tx => ledger.release(tx, holdId, 'failed_unbilled'))).rejects.toThrow()
+      await expect(transact(tx => ledger.settle(tx, holdId, { images: 1n }, 'late'))).rejects.toThrow()
+      expect(await ledger.lookup(account, ref)).toMatchObject(receipt)
+      expect(await overview()).toMatchObject({ balance: '100', held: '0', available: '100', monthly_usage: '0' })
+      expect(await deltas()).toEqual(['100'])
     })
 
     it('admits only one competing reservation and one terminal transition', async () => {

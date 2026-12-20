@@ -22,7 +22,8 @@ export type Reservation = { holdId: string; H: bigint; priceVersion: bigint; exp
 export type Settlement = { status: 'settled'; transactionId: string; C: bigint; releasedAmount: bigint }
 export type Release = { status: 'released'; releasedAmount: bigint }
 export type Hold = Reservation & ({ status: 'held' } | Settlement | Release)
-export type ReleaseReason = 'failed_unbilled' | 'cancelled_unbilled'
+/** At expiry, reconciliation may close unverified usage at the platform's expense. */
+export type ReleaseReason = 'failed_unbilled' | 'cancelled_unbilled' | 'expired_unverified'
 export type Grant = { transactionId: string; balance: bigint }
 
 /** Tx belongs to the caller's gateway transaction. Only verified usage and grant sources may cross this interface. */

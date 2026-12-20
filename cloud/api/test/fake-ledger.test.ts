@@ -19,6 +19,7 @@ ledgerContract<void>('Memory ledger', async () => {
   const { ledger, account } = fixture
   return {
     ...fixture,
+    advanceTo: date => { fixture.now.setTime(date.getTime()) },
     transact: run => run(undefined),
     overview: async () => ledger.overview(account),
     deltas: async () => ledger.transactions(account).map(row => row.delta),

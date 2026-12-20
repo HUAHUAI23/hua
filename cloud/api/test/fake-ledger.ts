@@ -180,6 +180,9 @@ export class FakeLedger implements Ledger<void> {
       if (!('reason' in entry.final)) throw new Error('Already settled')
       return replay({ reason: entry.final.reason }, { reason }, entry.final.receipt)
     }
+    if (reason === 'expired_unverified' && this.now < entry.expiresAt) {
+      throw new Error('Hold has not expired')
+    }
     const receipt: Release = { status: 'released', releasedAmount: entry.reservation.H }
     entry.final = { receipt, reason }
     this.changed(entry.accountId, entry.ref.id, 'release')
