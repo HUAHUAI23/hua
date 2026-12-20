@@ -1,0 +1,173 @@
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { openAIImageSpec } from '@hua/generation-openai-images'
+import { assert, expect, it, vi } from 'vitest'
+import { Playback, replay } from '../../../../evals/run.ts'
+import { directorDefinition, directorId, presetId } from '../src/index.ts'
+import { generalConfig, host, route } from './host.ts'
+
+async function setup(options: Parameters<typeof host>[0] = {}) {
+  const env = await host({ director: true, ...options })
+  const { ctx, open } = env
+  const agent = await open('director', directorId)
+  const { id } = ctx.canvas.create({ title: '分镜' })
+  ctx.canvas.bindSession(id, agent.session.id)
+  const person = { author: 'person', clientId: 'director-test' } as const
+  const { created: { a, b } } = ctx.canvas.apply(id, ['a', 'b'].map(tempId => ({
+    op: 'add_node', tempId, node: {
+      nodeType: 'image_generation', title: tempId, prompt: '猫', model: openAIImageSpec.key,
+    },
+  })), person)
+  assert.isDefined(a)
+  assert.isDefined(b)
+  const invoke = (name: string, args: object, callId = name) => executeModelToolFixture(ctx, {
+    agent, name, callId: ToolCallId(callId), arguments: args, signal: new AbortController().signal,
+  })
+  const tools = () => ctx.tools.getAll(agent).map(tool => tool.name)
+  return { ...env, agent, invoke, tools, a, b, id, person }
+}
+
+it('rejects extra modules and refuses binding when conditional tools did not register', async () => {
+  const rows = generalConfig.directorPlugins
+  expect(() => directorDefinition([...rows, { id: 'extra', name: '@deepseek-ai/dsh-tool-shell' }])).toThrow('unexpected plugin')
+  expect(() => directorDefinition(rows.filter(row => row.name !== '@hua/tool-compose'))).toThrow('@hua/tool-compose')
+  const { ctx, open } = await host()
+  const agent = await open('general')
+  await expect(ctx.agentPresets.select(agent, directorId)).rejects.toThrow('huaDirectorTools')
+  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe(presetId)
+  expect(ctx.tools.get('todo_write', agent)).toBeDefined()
+})
+
+it('filters late registrations, shadow definitions and user-denied tools even for direct calls', async () => {
+  const { ctx, agent, tools, invoke, id, a, open } = await setup()
+  const general = await open('general')
+  const template = ctx.tools.get('todo_write', general)!
+  const execute = vi.fn(template.execute)
+  ctx.tools.register({ ...template, name: 'shell', execute })
+  agent.ctx.tools.register({ ...template, name: 'canvas_read', execute })
+  agent.ctx.tools.register({ ...template, name: 'web_fetch', execute })
+  agent.ctx.tools.restrict({ deny: ['asset_read', 'chain_run'] })
+  expect(tools()).toContain('chain_compile')
+  expect(ctx.tools.get('asset_read', await open('another', directorId))).toBeDefined()
+  expect(ctx.tools.get('shell', general)).toBeDefined()
+  const before = ctx.canvas.read(id)
+  for (const name of ['shell', 'web_fetch', 'canvas_read', 'asset_read', 'chain_run', 'canvas_remove_nodes',
+    'reference_analyze', 'todo_write', 'run_code', 'read_file', 'delegate']) {
+    expect(tools()).not.toContain(name)
+    expect(ctx.tools.get(name, agent)).toBeUndefined()
+    expect((await invoke(name, { nodeIds: [a] })).isError).toBe(true)
+  }
+  expect(execute).not.toHaveBeenCalled()
+  expect(ctx.canvas.read(id)).toEqual(before)
+  ctx.provide('playbooks', { read: vi.fn() })
+  await ctx.fiber.await()
+  expect(tools().filter(name => name.startsWith('playbook_'))).toEqual(['playbook_read', 'playbook_handoff'])
+  expect(ctx.tools.get('playbook_publish', general)).toBeDefined()
+})
+
+it('restricts read-only planning in the model request and at dispatch', async () => {
+  const { ctx, agent, tools, invoke, id, a, create, start } = await setup({ autonomy: 'read_only' })
+  expect(tools()).toEqual([
+    'skill', 'canvas_read', 'media_view', 'asset_list', 'asset_read', 'doc_list', 'doc_read',
+    'chain_list', 'chain_read', 'flow_status', 'task_status', 'compose_status',
+  ])
+  const before = ctx.canvas.read(id)
+  const write = { nodes: [{ title: '备注', text: '改写' }] }
+  const adapter = new Playback({
+    prompt: '只读查看画布', replies: [
+      { name: 'canvas_read', args: {} }, { name: 'canvas_add_nodes', args: write }, '只读规划，未更改画布。',
+    ], tools: ['canvas_read', 'canvas_add_nodes'], errors: [1],
+  })
+  const dispose = ctx.llm.registerAdapter([route.provider], adapter)
+  const result = await replay(agent, adapter)
+  dispose()
+  expect(result.errors).toEqual([1])
+  expect(adapter.requests[0]?.tools?.map(tool => tool.name).sort()).toEqual(tools().sort())
+  for (const name of ['doc_save', 'task_cancel', 'compose_final_cut', 'chain_compile', 'generate_image', 'flow_run']) {
+    expect((await invoke(name, { nodeId: a })).isError).toBe(true)
+  }
+  expect(ctx.canvas.read(id)).toEqual(before)
+  expect(create).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+})
+
+it('quotes each single node, rejects batch arguments before approval and dispatches only the approved node', async () => {
+  const { ctx, agent, invoke, a, b, id, person, create } = await setup()
+  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds: [a, b] }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  assert.isDefined(groupId)
+  expect(ctx.tools.get('flow_run', agent)?.parameters.properties).toEqual({ nodeId: { type: 'string' } })
+  const ask = vi.fn<() => Promise<'allowed-once' | 'rejected'>>(async () => {
+    expect(create).not.toHaveBeenCalled()
+    return 'allowed-once' as const
+  }).mockResolvedValueOnce('rejected')
+  agent.ctx.on('approval/request', ask)
+  agent.session.append('turn/start', { turn: 1 })
+  expect((await invoke('flow_run', { groupId }, 'batch')).isError).toBe(true)
+  expect((await invoke('flow_run', { groupId, nodeId: a }, 'mixed')).isError).toBe(true)
+  expect(ask).not.toHaveBeenCalled()
+  expect((await invoke('flow_run', { nodeId: a }, 'first')).isError).toBe(true)
+  expect(create).not.toHaveBeenCalled()
+  expect((await invoke('flow_run', { nodeId: b }, 'second')).isError).toBe(false)
+  expect(ask).toHaveBeenCalledTimes(2)
+  const events = await agent.session.readEvents()
+  expect(events.filter(event => event.type === 'hua/approval' && event.data.stage === 'request')
+    .map(event => event.data)).toMatchObject([
+    { target: a, estimate: { amount: 0.042, currency: 'USD' } },
+    { target: b, estimate: { amount: 0.042, currency: 'USD' } },
+  ])
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].origin).toMatchObject({ nodeId: b })
+})
+
+it('does not spend on a session grant, revoked tool or missing policy', async () => {
+  const { ctx, agent, invoke, a, b, create } = await setup()
+  agent.session.append('turn/start', { turn: 1 })
+  ctx.huaPolicy.grant(agent.session, 'generate_image')
+  const ask = vi.fn(async () => {
+    agent.ctx.tools.restrict({ deny: ['generate_image'] })
+    return 'allowed-once' as const
+  })
+  agent.ctx.on('approval/request', ask)
+  expect((await invoke('generate_image', { nodeId: a }, 'grant')).isError).toBe(true)
+  expect(ask).not.toHaveBeenCalled()
+  ctx.huaPolicy.revoke(agent.session, 'generate_image')
+  expect((await invoke('generate_image', { nodeId: b }, 'revoked')).isError).toBe(true)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(create).not.toHaveBeenCalled()
+  const missing = await setup({ missing: 'policy' })
+  expect(await missing.invoke('generate_image', { nodeId: missing.a })).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
+  })
+  expect(missing.create).not.toHaveBeenCalled()
+})
+
+it('refuses an edited target at the same price after the approval prompt', async () => {
+  const { ctx, agent, id, a, person, create } = await setup()
+  agent.ctx.on('approval/request', async () => {
+    ctx.canvas.apply(id, [{ op: 'update_node', nodeId: a, patch: { nodeType: 'image_generation', prompt: '海边' } }], person)
+    return 'allowed-once' as const
+  })
+  const adapter = new Playback({
+    prompt: '按当前提示词生成图片', replies: [
+      { name: 'generate_image', args: { nodeId: a } }, '提示词已变更，请重新确认。',
+    ], tools: ['generate_image'], errors: [0],
+  })
+  const dispose = ctx.llm.registerAdapter([route.provider], adapter)
+  const { events } = await replay(agent, adapter)
+  dispose()
+  expect(events.filter(event => event.type === 'approval/asked')).toHaveLength(1)
+  expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_SPEND_NOT_APPROVED')
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('stops over-budget director calls without opening an approval or a job', async () => {
+  const { agent, invoke, a, create, start } = await setup({ sessionBudget: { USD: 0, CNY: 0 } })
+  agent.session.append('turn/start', { turn: 1 })
+  expect(await invoke('generate_image', { nodeId: a })).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
+  })
+  expect((await agent.session.readEvents()).some(event => event.type === 'approval/asked')).toBe(false)
+  expect(create).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+})
