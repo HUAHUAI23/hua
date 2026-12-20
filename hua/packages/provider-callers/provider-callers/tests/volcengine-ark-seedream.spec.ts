@@ -394,7 +394,7 @@ describe('Volcengine Ark Seedream fixture replay (offline)', () => {
 describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
   it.each<{
     readonly fixture: SeedreamFixtureResponseName
-    readonly code: 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PROVIDER_RETRYABLE'
+    readonly code: ProviderCallerError['code']
     readonly statusCode: number
     readonly providerCode?: string
     readonly requestId?: string
@@ -478,7 +478,7 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     },
     {
       fixture: 'perImageRefusal',
-      code: 'HUA_GEN_PROVIDER_FAILED',
+      code: 'HUA_GEN_CONTENT_REJECTED',
       statusCode: 200,
       providerCode: 'OutputImageSensitiveContentDetected',
     },

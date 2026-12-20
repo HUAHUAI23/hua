@@ -3,6 +3,19 @@ import type { CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/t
 import type { LocalUploadMedia } from '@hua/contracts'
 import type { CanvasId } from '@hua/ids'
 
+const media = { w: 390, h: 292 }
+
+/** Default sizes shared by Host placement and client projection. */
+export const canvasNodeSizes = {
+  text: { w: 224, h: 160 },
+  image_generation: media,
+  video_generation: media,
+  local_upload: media,
+  document_ref: { w: 420, h: 180 },
+  flow_group: { w: 560, h: 340 },
+  node_group: { w: 520, h: 300 },
+} as const
+
 /** Input for creating a canvas from Home. */
 export interface CanvasCreateRequest {
   readonly title: string

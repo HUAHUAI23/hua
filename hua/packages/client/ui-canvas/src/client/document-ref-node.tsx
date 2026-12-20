@@ -3,6 +3,7 @@ import { Position } from '@xyflow/react'
 import type { DocumentId, DocumentKind } from '@hua/documents/types'
 import type { CanvasId } from '@hua/ids'
 import type { CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
+import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 /** Live summary of a document referenced by a canvas `document_ref` node. */
@@ -162,7 +163,7 @@ export const DocumentRefNodeCard = memo(function DocumentRefNodeCard({
     >
       <header className={css.docRefHeader}>
         <span className={css.docRefIcon} aria-hidden="true">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M4 2.5h5.2L12.5 5.8V13.5H4z" strokeLinejoin="round" />
             <path d="M9 2.5v3.5h3.5" strokeLinejoin="round" />
             <path d="M6 8.5h4.5M6 11h3" strokeLinecap="round" />
@@ -242,6 +243,6 @@ export const DocumentRefNodeCard = memo(function DocumentRefNodeCard({
 export const documentRefNodeDefinition: NodeUiDefinition = {
   type: 'document_ref',
   render: DocumentRefNodeCard,
-  defaultSize: { w: 300, h: 184 },
+  defaultSize: nodeSizes.document_ref,
   handles: () => DOCUMENT_REF_HANDLES,
 }

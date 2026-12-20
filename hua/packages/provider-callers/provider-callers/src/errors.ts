@@ -9,6 +9,8 @@ export const PROVIDER_ERROR_CODES = [
   'HUA_GEN_UNSUPPORTED',
   'HUA_GEN_PROVIDER_RETRYABLE',
   'HUA_GEN_PROVIDER_FAILED',
+  'HUA_GEN_CONTENT_REJECTED',
+  'HUA_GEN_REAL_PERSON_REJECTED',
 ] as const
 
 /** Machine-routable error code emitted by provider callers. */

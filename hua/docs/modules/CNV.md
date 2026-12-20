@@ -56,7 +56,7 @@ interface CanvasClientRemote {
 
 Host 的 `canvasForSession` 仅按当前执行会话查询未删除的绑定画布，未绑定时返回 `undefined`。绑定先于 Session 创建，读取 `canvases.session_id` 时须允许 Session 尚不存在。该查询与绑定均不对 Client 开放。
 
-`apply` 返回 `{ seq, created: Record<string, NodeId> }`。只有调用者给出的非空 `tempId` 会写入映射，同批重复则整批拒绝。文本节点省略 frame 时，空画布从原点开始，否则取已有节点包围盒右边界外 40 像素，纵坐标与包围盒顶部对齐。未指定宽度按 280 像素计算，同批前序操作参与计算。
+`apply` 返回 `{ seq, created: Record<string, NodeId> }`。只有调用者给出的非空 `tempId` 会写入映射，同批重复则整批拒绝。节点省略 frame 时，空画布从原点开始，否则取已有节点包围盒右边界外 240 像素，为两侧连接点留出空间，纵坐标与包围盒顶部对齐。计算右边界时优先使用显式宽度，缺省时使用与客户端共用的各类型默认宽度，同批前序操作参与计算。
 
 M0 的 `ctx.canvas` 已实现创建、列表、快照读取、主会话绑定，以及文本节点新增、修改和移动。`bindSession` 仅供 Host 内部调用，在 SQLite 事务中首次写入 `canvases.session_id`，后续调用返回已有 Session ID，不覆盖现有绑定。`ensureMainSession(canvasId)` 是 UI-LAYOUT 暴露给 Client 的首条消息命令。M0 `apply` 仅接受文本节点的 `add_node`、`update_node` 与 `move`，其他 op 整批拒绝；M1 再开放其余节点类型、连线、删除、文本区间编辑、撤销、变化记录与 fingerprint。
 

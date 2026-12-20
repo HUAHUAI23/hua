@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest'
 
 interface BrowserMouse {
   move(x: number, y: number, options?: { steps?: number }): Promise<void>
-  down(): Promise<void>
-  up(): Promise<void>
+  down(options?: { button: 'middle' }): Promise<void>
+  up(options?: { button: 'middle' }): Promise<void>
 }
 
 interface BrowserPage {
@@ -668,9 +668,9 @@ describe('canvas flow_group and node_group browser flow', () => {
         return vp?.style.transform ?? ''
       })
       await page.mouse.move(collapsedNode.probeX, collapsedNode.probeY)
-      await page.mouse.down()
+      await page.mouse.down({ button: 'middle' })
       await page.mouse.move(collapsedNode.probeX + 44, collapsedNode.probeY + 32, { steps: 6 })
-      await page.mouse.up()
+      await page.mouse.up({ button: 'middle' })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
       const afterFormerAreaDrag = await page.evaluate((gid: string) => {

@@ -1,6 +1,11 @@
 import { LocalUploadMediaSchema, type LocalUploadMedia } from '@hua/contracts'
 import { useEffect, useRef, useState, type HTMLAttributes } from 'react'
 import { CANVAS_UPLOAD_PATH } from '../types.ts'
+import { nodeSize } from './node-size.ts'
+
+const columns = 3
+const columnGap = 240
+const rowGap = 64
 
 type Point = { x: number; y: number }
 
@@ -13,8 +18,9 @@ function ownsFiles(target: EventTarget | null) {
 /** Keep file gestures scoped to the active canvas. A cancelled picker creates no draft. */
 export function useMediaImport(
   canvasId: string, disabled: boolean, pointAt: (x?: number, y?: number) => Point | undefined,
-  create: (media: LocalUploadMedia, point: Point) => Promise<boolean>,
+  create: (media: LocalUploadMedia, topLeft: Point) => Promise<boolean>,
   focus: () => void,
+  defaultSize?: { w: number; h: number },
 ) {
   const picker = useRef<HTMLInputElement>(null)
   const anchor = useRef<Point | undefined>(undefined)
@@ -37,7 +43,7 @@ export function useMediaImport(
     active.current = controller
     setState('uploading')
     let failure: Failure | undefined
-    let index = 0
+    let row: { left: number; top: number; x: number; bottom: number; count: number } | undefined
     for (const file of files) {
       if (controller.signal.aborted) return
       try {
@@ -60,11 +66,23 @@ export function useMediaImport(
           continue
         }
         controller.signal.throwIfAborted()
-        const created = await create({ ...media, name: file.name.trim() || media.mediaObjectId }, {
-          x: point.x + index % 3 * 320, y: point.y + Math.floor(index / 3) * 260,
-        })
-        if (created) index++
-        else failure ??= 'mediaWriteFailed'
+        const { w, h } = nodeSize({ nodeType: 'local_upload', media }, defaultSize)
+        // Only the first successful upload is centered on the drop point.
+        const x = row?.x ?? point.x - w / 2
+        const y = row?.top ?? point.y - h / 2
+        const created = await create({ ...media, name: file.name.trim() || media.mediaObjectId }, { x, y })
+        if (!created) {
+          failure ??= 'mediaWriteFailed'
+          continue
+        }
+        row ??= { left: x, top: y, x, bottom: y, count: 0 }
+        row.x = x + w + columnGap
+        row.bottom = Math.max(row.bottom, y + h)
+        if (++row.count === columns) {
+          row.x = row.left
+          row.top = row.bottom + rowGap
+          row.count = 0
+        }
       } catch {
         failure ??= 'mediaImportFailed'
       }

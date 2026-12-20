@@ -7,6 +7,7 @@ import type { CanvasNode, NodeMediaView, SelectedOutput } from '@hua/contracts'
 import { newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { GenerationNodeInspector } from '../src/client/generation-inspector.tsx'
+import { MediaOutputStrip } from '../src/client/media-output-strip.tsx'
 import { Mirror } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasTranslate } from '../src/client/node-registry.ts'
 import { VersionGallery } from '../src/client/version-gallery.tsx'
@@ -70,6 +71,28 @@ function makeGenerationNode(
     },
   }
 }
+
+describe('MediaOutputStrip', () => {
+  it('switches within the pinned batch and keeps the previous selection on failure', async () => {
+    const id = newNodeId()
+    const taskId = newGenTaskId()
+    const versions = [
+      { taskId, mediaIds: [newMediaObjectId(), newMediaObjectId()] },
+      { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] },
+    ]
+    const selectOutput = vi.fn().mockRejectedValue(new Error('offline'))
+    const props = { id, flows: { selectOutput, run: vi.fn(), cancel: vi.fn() }, t, urlFor: defaultMediaUrlFor }
+    const { rerender } = render(<MediaOutputStrip {...props} mediaView={{ versions }} video={false} />)
+    expect(screen.queryByRole('button')).toBeNull()
+    rerender(<MediaOutputStrip {...props} mediaView={{ versions, selected: { taskId, index: 1 } }} video />)
+    const first = screen.getByRole('button', { name: 'Use as output 1' })
+    expect(first.querySelector('img')?.src).toContain('poster')
+    fireEvent.click(first)
+    expect(selectOutput).toHaveBeenCalledWith({ nodeId: id, selected: { taskId, index: 0 } })
+    expect((await screen.findByRole('alert')).textContent).toBe(t('versionSelectFailed'))
+    expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toBe('Use as output 2')
+  })
+})
 
 describe('version-gallery-model', () => {
   it('retains task output identity across versions and falls back to media id', () => {

@@ -14,6 +14,7 @@ import { ProviderCallerError, assertNotCancelled, sanitizeProviderCode } from '.
 import {
   VOLCENGINE_ARK_FORMAT,
   VOLCENGINE_ARK_IMAGE_GENERATION_PATH,
+  arkFailureCode,
   resolveArkEndpoint,
   sendArkJsonRequest,
 } from './http.ts'
@@ -412,7 +413,7 @@ export function parseVolcengineSeedreamProResponse(
     if (refusedCode !== undefined) {
       throw new ProviderCallerError(
         `Volcengine Ark Seedream Pro refused image output (${refusedCode})`,
-        'HUA_GEN_PROVIDER_FAILED',
+        arkFailureCode(refusedCode),
         { ...meta, providerCode: refusedCode },
       )
     }
@@ -456,7 +457,7 @@ export function parseVolcengineSeedream55Response(
     if (refusedCode !== undefined) {
       throw new ProviderCallerError(
         `Volcengine Ark Seedream 5.5 refused image output (${refusedCode})`,
-        'HUA_GEN_PROVIDER_FAILED',
+        arkFailureCode(refusedCode),
         { ...meta, providerCode: refusedCode },
       )
     }

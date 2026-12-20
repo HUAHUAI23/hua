@@ -37,13 +37,13 @@ function setupPlan() {
   const provider = open()
   const id = provider.create({ title: 'Plan' }).id
   const documentId = uuidv7()
-  function insert(planRunId: string, { prompt = 'P1', fingerprint = 'a', shotId = 'shot-1', host = provider } = {}) {
+  function insert(planRunId: string, { prompt = 'P1', fingerprint = 'a', shotIds = ['shot-1'], host = provider } = {}) {
     const graph = PlanGraphSchema.parse({
-      items: [{
+      items: shotIds.map(shotId => ({
         identity: { kind: 'shot', documentId, shotId }, inputFingerprint: fingerprint.repeat(64),
-        nodes: [{ key: 'video', nodeType: 'video_generation', title: 'Shot', prompt, model: 'video', params: {}, bindings: [] }],
+        nodes: [{ key: shotId, nodeType: 'video_generation', title: 'Shot', prompt, model: 'video', params: {}, bindings: [] }],
         edges: [], report: { adjustments: [], blockedRefs: [], issues: [] },
-      }],
+      })),
     })
     return host.insertPlan(id, {
       scope: { kind: 'canvas', id }, canvasId: id, expectedFingerprint: host.fingerprint(id), graph,
@@ -89,6 +89,32 @@ describe('CanvasService.insertPlan (Yjs Host)', () => {
         }])
       },
     }
+  })
+
+  it('spaces two video shots by their default width and leaves both frames unchanged on replay', () => {
+    const { provider, id, insert } = setupPlan()
+    const shots = { shotIds: ['shot-1', 'shot-2'] }
+    const first = insert('run-1', shots)
+    const before = provider.read(id)
+    expect(first.items.map(item => before.nodes.find(node => node.id === item.nodes[0]?.nodeId)?.frame)).toEqual([
+      { position: { x: 0, y: 0 } }, { position: { x: 630, y: 0 } },
+    ])
+    const replay = insert('run-2', shots)
+    expect(replay.seq).toBe(first.seq)
+    expect(replay.items.map(item => item.nodes[0]?.action)).toEqual(['skipped', 'skipped'])
+    expect(provider.read(id)).toEqual(before)
+  })
+
+  it('appends a shot beyond the right edge of a moved and resized shot without moving it', () => {
+    const { provider, id, insert } = setupPlan()
+    insert('run-1')
+    const node = provider.read(id).nodes[0]!
+    const frame = { position: { x: 100, y: 45 }, size: { width: 750, height: 300 } }
+    provider.transact(id, person, [{ kind: 'write_node', node: { ...node, frame } }])
+    const result = insert('run-2', { shotIds: ['shot-2', 'shot-1'] })
+    const nodes = provider.read(id).nodes
+    expect(nodes.find(item => item.id === node.id)?.frame).toEqual(frame)
+    expect(nodes.find(item => item.id === result.items[0]?.nodes[0]?.nodeId)?.frame).toEqual({ position: { x: 1090, y: 0 } })
   })
 
   it('keeps nodes created by independent plan operations', () => {
@@ -156,7 +182,7 @@ describe('CanvasService.insertPlan (Yjs Host)', () => {
   it('keeps the entire run when a later edit invalidates its last write', () => {
     const { provider, id, insert } = setupPlan()
     insert('run-1')
-    const secondId = insert('run-1', { shotId: 'shot-2' }).items[0]?.nodes[0]?.nodeId
+    const secondId = insert('run-1', { shotIds: ['shot-2'] }).items[0]?.nodes[0]?.nodeId
     const second = provider.read(id).nodes.find(node => node.id === secondId)
     if (!second || !('prompt' in second.data)) throw new Error('Missing second node')
     provider.transact(id, person, [{ kind: 'write_node', node: { ...second, data: { ...second.data, prompt: 'Manual' } } }])
@@ -172,7 +198,7 @@ describe('CanvasService.insertPlan (Yjs Host)', () => {
     if (!nodeId) throw new Error('Missing plan node')
     if (action === 'undo') provider.undo(id, origin)
     else provider.transact(id, person, [{ kind: 'remove_node', nodeId }])
-    expect(insert('run-2', { shotId: 'shot-2' }).orphanNodeIds).toEqual([])
+    expect(insert('run-2', { shotIds: ['shot-2'] }).orphanNodeIds).toEqual([])
     if (action === 'undo') provider.redo(id, origin)
     else provider.undo(id, person)
     const replay = insert('run-3')

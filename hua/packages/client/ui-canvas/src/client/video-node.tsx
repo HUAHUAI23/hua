@@ -1,11 +1,13 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
+import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveNodeHandles } from './connection-policy.ts'
 import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
 import { evaluateGenerationRunReadiness, type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, NodeUiDefinition } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
+import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 type VideoParams = Extract<CanvasNode['data'], { nodeType: 'video_generation' }>['params']
@@ -355,20 +357,22 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
 
   return (
     <article
-      className={`${css.card} ${css.videoCard}`}
+      className={`${css.card} ${css.mediaCard}`}
       data-node-type="video_generation"
       data-selected={selected ? 'true' : 'false'}
       data-state={state}
       data-agent={isAgent ? 'true' : 'false'}
       data-has-continuation={continuationPreview ? 'true' : 'false'}
     >
-      <header className={css.videoHeader}>
-        <strong className={css.videoTitle} title={data.title}>{data.title}</strong>
+      <header className={css.mediaHeader}>
+        <strong title={data.title}>{data.title}</strong>
         {isAgent && !hasAttributionBadge && (
           <span className={css.staticAgentBadge} data-testid="video-agent-badge">
             {t('agentBadge')}
           </span>
         )}
+        <span data-testid="video-model-name">{data.model ?? t('noModelSelected')}</span>
+        <span title={data.prompt} data-testid="video-prompt-summary">{promptSummary ?? t('videoPromptEmpty')}</span>
       </header>
 
       {continuationPreview && continuationLabel && (
@@ -445,6 +449,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
             }}
           >
             {posterContent}
+            <span className={css.play}><IconPlayOutlineRegular size={18} aria-hidden="true" /></span>
           </button>
         ) : posterContent}
         {durationLabel && (
@@ -459,23 +464,14 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
         )}
       </div>
 
-      <div className={css.videoMeta}>
-        <span className={css.videoModel} data-testid="video-model-name">
-          {data.model ?? t('noModelSelected')}
-        </span>
-      </div>
-
-      <p className={promptSummary ? css.videoPrompt : css.videoPromptEmpty} data-testid="video-prompt-summary">
-        {promptSummary ?? t('videoPromptEmpty')}
-      </p>
-
+      <div className={css.videoActions}>
       {isUnknownUnconfirmed && (
         <div className={css.videoError} role="alert" data-testid="video-card-unknown-warning">
           {t('unknownRetryWarning')}
         </div>
       )}
       {isError && (
-        <div className={css.videoError} role="alert">
+        <div className={css.videoError} role="alert" data-runtime-error={!actionError}>
           {errorMessage}
         </div>
       )}
@@ -576,6 +572,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
           )}
         </div>
       )}
+      </div>
     </article>
   )
 })
@@ -585,6 +582,6 @@ export const videoNodeDefinition: NodeUiDefinition = {
   type: 'video_generation',
   render: VideoGenerationCard,
   inspector: GenerationNodeInspector,
-  defaultSize: { w: 300, h: 268 },
+  defaultSize: nodeSizes.video_generation,
   handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
 }

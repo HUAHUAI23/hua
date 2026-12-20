@@ -113,14 +113,21 @@ describe('Seedance HTTP replay', () => {
     await caller.start(task, context)
     await expect(caller.poll(task, context)).resolves.toMatchObject({ status: 'running' })
     const result = await caller.poll(task, context)
-    expect(result).toMatchObject({ providerTaskId: id, status: 'failed', errorCode: 'HUA_GEN_PROVIDER_FAILED' })
+    expect(result).toMatchObject({ providerTaskId: id, status: 'failed', errorCode: 'HUA_GEN_CONTENT_REJECTED' })
     expect(JSON.stringify(result)).not.toContain(rejected.error.message)
+  })
+
+  it('keeps an ordinary poll failure retryable in the canvas even if its message mentions moderation', async () => {
+    const { context } = replay({ ...rejected, error: { code: 'InvalidParameter', message: rejected.error.code } })
+    const result = await caller.poll(task, context)
+    expect(result).toMatchObject({ status: 'failed', errorCode: 'HUA_GEN_PROVIDER_FAILED' })
+    expect(JSON.stringify(result)).not.toContain(rejected.error.code)
   })
 
   it('treats moderation errors in a creation response as refusals even if an ID is present', async () => {
     const { context } = replay(rejected)
     await expect(caller.start(task, context)).rejects.toMatchObject({
-      code: 'HUA_GEN_PROVIDER_FAILED', message: 'Ark rejected the request',
+      code: 'HUA_GEN_CONTENT_REJECTED', message: 'Ark rejected the request',
     })
   })
 
@@ -142,7 +149,7 @@ describe('Seedance HTTP replay', () => {
     const operation = caller.start(task, context)
     await expect(operation).rejects.toBeInstanceOf(GenerationError)
     await expect(operation).rejects.toMatchObject({
-      code: status >= 429 ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED',
+      code: status >= 429 ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_CONTENT_REJECTED',
       message: `Ark returned HTTP ${status}`,
     })
     expect(requests).toHaveLength(1)

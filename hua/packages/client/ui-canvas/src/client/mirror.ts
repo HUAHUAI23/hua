@@ -1,3 +1,4 @@
+import { nodeSize } from './node-size.ts'
 import * as Y from 'yjs'
 import type { Node } from '@xyflow/react'
 import type { CanvasOrigin } from '@hua/canvas/types'
@@ -67,17 +68,6 @@ function parseStoredAttribution(value: unknown): AgentAttribution | undefined {
 
 /** Default card size resolver for node types without an explicit frame.size. */
 export type DefaultNodeSizeResolver = (nodeType: string) => { w: number; h: number } | undefined
-
-const FALLBACK_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
-  text: { w: 280, h: 132 },
-  video_generation: { w: 300, h: 268 },
-  image_generation: { w: 280, h: 240 },
-  flow_group: { w: 360, h: 220 },
-  node_group: { w: 360, h: 220 },
-  document_ref: { w: 300, h: 184 },
-}
-
-const DEFAULT_FALLBACK_SIZE = { w: 280, h: 160 }
 
 /** Cache immutable React Flow projections and notify per-node Y.Map subscribers on changes. */
 export class Mirror {
@@ -214,7 +204,7 @@ export class Mirror {
       if (!snapshot && (origin?.author === 'agent' || origin?.author === 'plan') && attribution?.seq === delta.seq) {
         highlightedNodeIds.push(id)
       }
-      const fallback = this.#resolveDefaultSize?.(data.nodeType) ?? FALLBACK_SIZES[data.nodeType] ?? DEFAULT_FALLBACK_SIZE
+      const fallback = nodeSize(data, this.#resolveDefaultSize?.(data.nodeType))
       const cardData: CardData = {
         nodeId: parsed.id,
         nodeType: data.nodeType,

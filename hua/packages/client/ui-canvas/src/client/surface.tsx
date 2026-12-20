@@ -73,6 +73,7 @@ import { synchronize, type Actions, type ConversationLocateTarget } from './sync
 import { Overview } from './overview.tsx'
 import { getFlowPerformancePolicy } from './flow-performance-policy.ts'
 import { ViewportControls } from './viewport-controls.tsx'
+import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
@@ -1505,12 +1506,15 @@ export function Surface({
   const flowPoint = useCallback((clientX?: number, clientY?: number) => {
     const rect = area.current?.getBoundingClientRect()
     if (!rect || !flow.current) return
+    const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
+    // Keep the whole input hit area outside React Flow's 40px auto-pan zone when space allows.
+    const clearance = (w / 2 + 18 + 36) * flow.current.getZoom() + 40
+    const toolbarX = Math.min(rect.width / 2, Math.max(rect.width * 0.3, clearance))
     const center = flow.current.screenToFlowPosition({
-      x: clientX ?? rect.left + rect.width * 0.3,
+      x: clientX ?? rect.left + toolbarX,
       y: clientY ?? rect.top + rect.height / 2,
     })
     if (clientX === undefined) {
-      const { w, h } = registry.get('image_generation')?.defaultSize ?? { w: 280, h: 240 }
       while (graph?.nodes.some(node => Math.abs(node.position.x - (center.x - w / 2)) < 20 && Math.abs(node.position.y - (center.y - h / 2)) < 20)) {
         center.x += 32
         center.y += 32
@@ -1518,15 +1522,13 @@ export function Surface({
     }
     return center
   }, [graph, registry])
-  const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, async (media, point) => {
-    const { w, h } = registry.get('local_upload')?.defaultSize ?? { w: 280, h: 220 }
-    return edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
-      x: point.x - w / 2, y: point.y - h / 2 })
-  }, focusPane)
+  const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, (media, { x, y }) =>
+    edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media }, x, y }),
+  focusPane, registry.get('local_upload')?.defaultSize)
   const disabled = blocked || mediaImport.state === 'uploading'
   const createImage = (point = flowPoint()) => {
     if (!point || disabled) return
-    const { w, h } = registry.get('image_generation')?.defaultSize ?? { w: 280, h: 240 }
+    const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
     setAddMenu(undefined)
     area.current?.focus({ preventScroll: true })
     void edit({ op: 'add_image', title: t('image'), x: point.x - w / 2, y: point.y - h / 2, ...(imageModel && { model: imageModel.key }) })
@@ -1608,7 +1610,7 @@ export function Surface({
     const node: CanvasAddNode = kind === 'flow_group' ? { nodeType: kind, member: addLeaf('image_generation') }
       : kind === 'node_group' ? { nodeType: kind, member: addLeaf('text') }
       : addLeaf(kind)
-    const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? { w: 280, h: 240 }
+    const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? nodeSizes.image_generation
     void edit({ op: 'add_node', node, x: point.x - w / 2, y: point.y - h / 2, ...(incoming && { incoming }) })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {

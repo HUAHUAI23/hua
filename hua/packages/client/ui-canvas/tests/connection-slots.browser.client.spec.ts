@@ -4,7 +4,10 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, Config } from '@hua/canvas-yjs'
+import { openTestDatabase } from '@hua/db'
 
 interface BrowserMouse {
   move(x: number, y: number, options?: { steps?: number }): Promise<void>
@@ -60,7 +63,7 @@ function loadChromium(): ChromiumLauncher | null {
 const VIRTUAL_ENTRY_ID = '/@hua-connection-slots-fixture.ts'
 const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-connection-slots-fixture.ts'
 
-function fixturePlugin(repoRoot: string): Plugin {
+function fixturePlugin(repoRoot: string, snapshot?: Uint8Array): Plugin {
   const surfacePath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/surface.tsx')
   const entrySource = `
 import React from 'react'
@@ -163,10 +166,14 @@ const textId = newNodeId()
 const shot1Id = newNodeId()
 const shot2Id = newNodeId()
 
-addUploadNode(uploadId, '港口剧照.png', 28, 56)
-addTextNode(textId, '导演镜头批注', '慢推镜头，强调晨雾层次与冷暖对比。', 28, 256)
-addVideoNode(shot1Id, '镜头 1 · 港口清晨', '晨雾笼罩港口，海鸥掠过灯塔，缓缓推近渔船。', 410, 68)
-addVideoNode(shot2Id, '镜头 2 · 接续推进', '承接上一镜头尾帧，镜头穿入船舱并聚焦航海日志。', 900, 68)
+const snapshot = ${JSON.stringify(snapshot && Array.from(snapshot))}
+if (snapshot) Y.applyUpdate(doc, new Uint8Array(snapshot))
+else {
+  addUploadNode(uploadId, '港口剧照.png', 28, 56)
+  addTextNode(textId, '导演镜头批注', '慢推镜头，强调晨雾层次与冷暖对比。', 28, 256)
+  addVideoNode(shot1Id, '镜头 1 · 港口清晨', '晨雾笼罩港口，海鸥掠过灯塔，缓缓推近渔船。', 410, 68)
+  addVideoNode(shot2Id, '镜头 2 · 接续推进', '承接上一镜头尾帧，镜头穿入船舱并聚焦航海日志。', 900, 68)
+}
 
 let seq = 1
 const subscribers = new Set()
@@ -421,8 +428,7 @@ createRoot(document.getElementById('root')).render(
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         if (req.url === '/' || req.url === '/index.html') {
-          res.setHeader('Content-Type', 'text/html; charset=utf-8')
-          res.end(`<!doctype html>
+          const rawHtml = `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
@@ -450,7 +456,11 @@ createRoot(document.getElementById('root')).render(
     <div id="root"></div>
     <script type="module" src="${VIRTUAL_ENTRY_ID}"></script>
   </body>
-</html>`)
+</html>`
+          void server.transformIndexHtml(req.url, rawHtml).then(html => {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end(html)
+          }, next)
           return
         }
         next()
@@ -488,7 +498,7 @@ async function dragHandleToHandle(
 }
 
 describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
-  it('creates media/continuation/reference edges via drag, blocks slot overflow with hint, disconnects edges, and saves screenshot', async () => {
+  async function withCanvas(check: (page: BrowserPage) => Promise<void>, snapshot?: Uint8Array) {
     const chromium = loadChromium()
     if (!chromium) return
 
@@ -498,7 +508,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       root: pkgRoot,
       configFile: false,
       logLevel: 'silent',
-      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot, snapshot)],
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
     })
 
@@ -512,6 +522,47 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       browser = await chromium.launch({ headless: true })
       const page = await browser.newPage({ viewport: { width: 1280, height: 640 } })
       await page.goto(url, { waitUntil: 'networkidle' })
+      await check(page)
+    } finally {
+      await browser?.close()
+      await server.close()
+    }
+  }
+
+  it('keeps both ports reachable between auto-placed Agent images', async () => {
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(cleanup)
+    database.registerMigrations('canvas', CANVAS_MIGRATIONS)
+    const provider = new CanvasYjsProviderService(database, Config({}))
+    const context = new Context()
+    onTestFinished(async () => { await context.fiber.dispose(); provider.dispose() })
+    const service = new CanvasServiceController(context, provider)
+    const { id } = service.create({ title: 'Batch' })
+    const node = { nodeType: 'image_generation', title: 'Image' } as const
+    const { created } = service.apply(id, [
+      { op: 'add_node', node, tempId: 'left' },
+      { op: 'add_node', node, tempId: 'right' },
+    ], { author: 'agent', sessionId: 'session', callId: 'batch' })
+    expect(service.read(id).nodes.find(item => item.id === created.right)?.frame).toEqual({ position: { x: 630, y: 0 } })
+    const left = `[data-node-id="${created.left}"]`
+    const right = `[data-node-id="${created.right}"]`
+    await withCanvas(async page => {
+      const source = left + ' [data-handle-id="output"]'
+      const target = right + ' [data-handle-id="inputImages"]'
+      await page.waitForSelector(target, { timeout: 10_000 })
+      const gap = await page.evaluate(({ left, right }) => {
+        const first = document.querySelector(left)!.getBoundingClientRect()
+        const second = document.querySelector(right)!.getBoundingClientRect()
+        return (second.left - first.right) * 390 / first.width
+      }, { left, right })
+      expect(gap).toBeGreaterThan(2 * (18 + 72 / 2))
+      await dragHandleToHandle(page, source, target)
+      await page.waitForSelector('g[data-edge-id][data-edge-slot="inputImages"]', { timeout: 5_000 })
+    }, provider.snapshot(id).update)
+  }, 30_000)
+
+  it('creates media/continuation/reference edges via drag, blocks slot overflow with hint, disconnects edges, and saves screenshot', async () => {
+    await withCanvas(async page => {
       await page.waitForSelector('[data-node-type="video_generation"]', { timeout: 15_000 })
 
       const ids = await page.evaluate(() => (window as unknown as {
@@ -524,7 +575,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
         `[data-node-id="${ids.shot1Id}"] [data-handle-id="firstFrame"]`,
       )
-      await page.waitForSelector('[data-edge-kind="media"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"]', { timeout: 5_000 })
 
       // 2. Create reference edge: text[output] -> shot1[reference]
       await dragHandleToHandle(
@@ -532,7 +583,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         `[data-node-id="${ids.textId}"] [data-handle-id="output"]`,
         `[data-node-id="${ids.shot1Id}"] [data-handle-id="reference"]`,
       )
-      await page.waitForSelector('[data-edge-kind="reference"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="reference"]', { timeout: 5_000 })
 
       // 3. Create continuation edge: shot1[continuation] -> shot2[firstFrame]
       await dragHandleToHandle(
@@ -540,7 +591,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         `[data-node-id="${ids.shot1Id}"] [data-handle-id="continuation"]`,
         `[data-node-id="${ids.shot2Id}"] [data-handle-id="firstFrame"]`,
       )
-      await page.waitForSelector('[data-edge-kind="continuation"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="continuation"]', { timeout: 5_000 })
 
       // Verify shot2's firstFrame handle reflects continuation occupancy (1/1)
       const shot2FirstFrameLabel = await page.evaluate((shot2Id: string) => {
@@ -551,7 +602,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
 
       // Save screenshot showing all three distinct edge kinds + capability-filtered handles
       const screenshotPath = resolve(
-        repoRoot,
+        process.cwd(),
         'hua/packages/client/ui-canvas/tests/__screenshots__/connection-slots-edges.png',
       )
       await page.screenshot({ path: screenshotPath })
@@ -589,7 +640,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       await page.evaluate(() => new Promise<void>(resolveCheck => {
         const start = Date.now()
         const poll = () => {
-          if (!document.querySelector('[data-edge-kind="continuation"]') || Date.now() - start > 3_000) {
+          if (!document.querySelector('g[data-edge-id][data-edge-kind="continuation"]') || Date.now() - start > 3_000) {
             resolveCheck()
             return
           }
@@ -699,7 +750,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
         `[data-node-id="${ids.shot1Id}"] [data-handle-id="referenceImages"]`,
       )
-      await page.waitForSelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]', { timeout: 5_000 })
 
       await page.evaluate((shot1Id: string) => {
         (window as unknown as {
@@ -707,7 +758,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         }).__huaConnectionFixture.switchNodeModel(shot1Id, 'video/frames-only')
       }, ids.shot1Id)
 
-      await page.waitForSelector('[data-edge-kind="media"][data-edge-slot="referenceImages"][data-incompatible="true"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"][data-incompatible="true"]', { timeout: 5_000 })
       const unsupportedHandlePresent = await page.evaluate((shot1Id: string) => {
         const handle = document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)
         return handle?.getAttribute('data-unsupported') === 'true'
@@ -735,7 +786,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       await page.evaluate((shot1Id: string) => new Promise<void>(resolveCheck => {
         const start = Date.now()
         const poll = () => {
-          const edgeGone = !document.querySelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]')
+          const edgeGone = !document.querySelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]')
           const handleGone = !document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)
           if ((edgeGone && handleGone) || Date.now() - start > 3_000) {
             resolveCheck()
@@ -756,7 +807,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         return {
           disconnectCount: fixture.disconnectCalls.length,
           refSlot: fixture.getNodeMediaSlots(shot1Id).referenceImages,
-          edgeExists: Boolean(document.querySelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]')),
+          edgeExists: Boolean(document.querySelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]')),
           handleExists: Boolean(document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)),
         }
       }, ids.shot1Id)
@@ -764,9 +815,6 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       expect(afterIncompatibleDisconnect.refSlot).toBeUndefined()
       expect(afterIncompatibleDisconnect.edgeExists).toBe(false)
       expect(afterIncompatibleDisconnect.handleExists).toBe(false)
-    } finally {
-      await browser?.close()
-      await server.close()
-    }
+    })
   }, 45_000)
 })
