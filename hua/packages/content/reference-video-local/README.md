@@ -44,6 +44,8 @@ Host 通过 `currentSample(id, sampleId)` 鉴权并读取当前绑定和采样�
 
 每批在派发模型流前于 SQLite 记下 `pending_batch`，流结束后按 `parseVisionBatchReply` 解析并校验本批切点，再调用 `mergeVisionBatches` 合并为半开分镜并写入 `candidate_json`，通过 `hua/reference/progress` 按单调 `seq` 发布进度与终态。坏批次保留已成功批次的预览缺口并将运行标为 `failed`（`HUA_REF_INVALID_OUTPUT`），流中断或无确认回执标为 `HUA_REF_OUTCOME_UNKNOWN` 并立即停止后续批次。`cancel(runId)` 幂等标记 `cancelling`、通知 job 并阻止后续批次；迟到响应不得发布为成功或写入候选，但仍核对并记录已用额度。
 
+配置 `options.accounting` 后，登记运行时将已审批的额度来源写入 `input_json`。对已派发的运行，终态写事务从运行记录读取会话、模型、额度来源和用量，调用 `record` 同步入账。旧记录缺少额度来源时跳过入账。
+
 ## 逐镜改稿与提交
 
 Host 先调用 `previewSave(id, expectedVersion, edits)`，按镜号展示 `changes` 中的 `before` 和 `after`。只有本绑定的成功运行可按镜采纳。采纳与手动添加都只插入，遇到重复镜号或区间重叠时整批停止。调整分界与合并要求前后两镜首尾相接。按半开区间重分帧，拆分保留左镜号，合并沿用首镜描述与提示词、末镜转场，并合并引用和局限。可在同批用 `update` 明确修改首镜字段。

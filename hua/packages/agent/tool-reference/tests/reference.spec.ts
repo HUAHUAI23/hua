@@ -1,4 +1,5 @@
 /** 无密钥的真实工具、审批、分批分析和 Session 回放。 */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -16,6 +17,7 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import * as kit from '@hua/agent-kit'
 import * as canvas from '@hua/canvas-yjs'
+import type {} from '@hua/connections'
 import { openTestDatabase } from '@hua/db'
 import * as documents from '@hua/documents'
 import { newMediaObjectId, newNodeId, uuidv7, type MediaObjectId } from '@hua/ids'
@@ -201,6 +203,34 @@ it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审�
   expect(results.at(-2)?.data.meta).toEqual(submitted.meta)
   expect(results.at(-1)?.data.meta).toEqual(page.meta)
   expect(vision.calls).toBe(2)
+})
+
+it.each(['failed', 'interrupted'] as const)('首批后撤权或在调用外释放作业，%s 仍只结算原会话首批', async terminal => {
+  const { ctx, invoke, input, jobs, vision } = await setup()
+  const disposeOwner = AsyncLocalStorage.bind(() => jobs[0]!.cancel('owner disposed'))
+  const states: string[] = []
+  ctx.on('hua/reference/progress', ({ state, done }) => {
+    states.push(state)
+    if (state !== 'running' || done !== 1) return
+    if (terminal === 'failed') {
+      vi.mocked(ctx.canvas.read).mockImplementation(id => ({ id, seq: 2, edges: [], nodes: [] }))
+    } else {
+      vi.spyOn(ctx.connections, 'sourceFor').mockReturnValue('cloud')
+      disposeOwner()
+    }
+  })
+  const submitted = await invoke('analyze', input)
+  expect(submitted.isError).toBe(false)
+  await jobs[0]!.done
+  expect(states.at(-1)).toBe(terminal)
+  expect(vision.calls).toBe(1)
+  disposeOwner()
+  expect(ctx.huaUsage.summary({ sessionId }).groups).toMatchObject([
+    { calls: 1, quantity: 125, costRef: 0.00015, currency: 'CNY' },
+  ])
+  expect(ctx.huaUsage.breakdown({ sessionId }).rows).toMatchObject([
+    { modelKey: input.model, source: 'byok', calls: 1, [terminal === 'failed' ? 'failed' : 'unknown']: 1 },
+  ])
 })
 
 it('草稿版本、五镜游标与按镜全文，解除后保留 DOC', async () => {

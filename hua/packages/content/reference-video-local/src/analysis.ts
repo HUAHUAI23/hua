@@ -6,7 +6,7 @@ import { JobId, type JobHandle, type JobOutcome, type JobRegistry, type JobToolC
 import { BlockAssembler } from '@deepseek-ai/dsh-llm'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm/types'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
-import type { HuaDb, SqliteRow } from '@hua/db'
+import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { DocumentScope } from '@hua/documents'
 import { createStoryboardShotId } from '@hua/chains'
 import { uuidv7 } from '@hua/ids'
@@ -69,9 +69,25 @@ export interface LocalRefRun extends RefProgress {
   readonly limitations: readonly string[]
 }
 
+type TerminalState = 'succeeded' | 'failed' | 'interrupted' | 'cancelled'
+type QuotaSource = 'byok' | 'cloud'
+
 /** 可选的 Host 运行编排配置。 */
 export interface ReferenceAnalysisOptions {
   readonly newShotId?: () => Shot['shotId']
+  /** 登记时取已审批的额度来源，终态时在同一写事务内结算，包括启动对账。 */
+  readonly accounting?: {
+    readonly quotaSource: () => QuotaSource
+    readonly record: (db: SqliteSession, entry: {
+      runId: RefRunId
+      sessionId: SessionId
+      model: string
+      source: QuotaSource
+      state: TerminalState
+      usage: RunUsage
+      latencyMs: number
+    }) => void
+  }
 }
 
 type StorageSource = Pick<ReturnType<typeof createReferenceStorage>, 'currentSample' | 'preview' | 'verify'>
@@ -85,6 +101,7 @@ const StoredInputSchema = z.strictObject({
   referenceId: z.string(),
   sampleId: z.string(),
   model: z.string(),
+  quotaSource: z.enum(['byok', 'cloud']).optional(),
   focus: z.array(z.string()),
   instructions: z.string(),
   approval: z.strictObject({
@@ -115,7 +132,7 @@ const CandidateLimitationsSchema = z.object({
 })
 
 const RUN_COLUMNS = `id,scope_kind,scope_id,reference_id,session_id,request_key,input_hash,input_json,
-  state,usage_json,seq,done,total,job_id,pending_batch,error_code,candidate_json`
+  state,usage_json,seq,done,total,job_id,pending_batch,error_code,candidate_json,created_at`
 
 class RunStoppedBeforeSend extends Error {
   constructor() {
@@ -139,7 +156,7 @@ function sameScope(a: DocumentScope, b: DocumentScope): boolean {
   return a.kind === b.kind && a.id === b.id
 }
 
-function isTerminal(state: RefProgress['state']): boolean {
+function isTerminal(state: RefProgress['state']): state is TerminalState {
   return state === 'succeeded' || state === 'failed' || state === 'interrupted' || state === 'cancelled'
 }
 
@@ -178,7 +195,7 @@ function parseUsage(raw: string, pendingBatch: number | null): RunUsage {
   throw new ReferenceVideoError('HUA_REF_STORAGE_FAILED')
 }
 
-function parseStoredApproval(raw: string): Approval {
+function parseStoredInput(raw: string) {
   let data: unknown
   try {
     data = JSON.parse(raw)
@@ -187,7 +204,11 @@ function parseStoredApproval(raw: string): Approval {
   }
   const parsed = StoredInputSchema.safeParse(data)
   if (!parsed.success) throw new ReferenceVideoError('HUA_REF_STORAGE_FAILED', { cause: parsed.error })
-  const { approval } = parsed.data
+  return parsed.data
+}
+
+function parseStoredApproval(raw: string): Approval {
+  const { approval } = parseStoredInput(raw)
   return {
     sessionId: SessionId(approval.sessionId),
     key: brandString<RequestId>(approval.key),
@@ -389,6 +410,24 @@ export function createReferenceAnalysis(
     return toRefRun(rowToLocalRun(row))
   }
 
+  function readAndRecordTerminal(db: SqliteSession, runId: RefRunId): LocalRefRun {
+    const row = db.get(`SELECT ${RUN_COLUMNS} FROM reference_runs WHERE id=?`, [runId])
+    if (!row) throw new ReferenceVideoError('HUA_REF_STORAGE_FAILED')
+    const run = rowToLocalRun(row)
+    const { state, usage, sessionId } = run
+    if (!isTerminal(state)) throw new ReferenceVideoError('HUA_REF_STORAGE_FAILED')
+    if (!options.accounting || !usage.batchesSent) return run
+    const { model, quotaSource } = parseStoredInput(String(row.input_json))
+    // 旧运行没有额度来源，不能用当前连接推断。
+    if (quotaSource) {
+      options.accounting.record(db, {
+        runId, sessionId, model, source: quotaSource, state, usage,
+        latencyMs: Math.max(0, Date.now() - Number(row.created_at)),
+      })
+    }
+    return run
+  }
+
   /**
    * 将数据库中未终结且无进程内可接管 job 的运行对账为 `interrupted`。
    * 已发出请求但响应未落库（`pending_batch` 非空）时标记 `HUA_REF_OUTCOME_UNKNOWN` 与未知费用。
@@ -413,8 +452,7 @@ export function createReferenceAnalysis(
            WHERE id=? AND ${activeRun}`,
           [JSON.stringify(nextUsage), errorCode, now, runId],
         )
-        const refreshed = db.get(`SELECT ${RUN_COLUMNS} FROM reference_runs WHERE id=?`, [runId])
-        if (refreshed) reconciled.push(rowToLocalRun(refreshed))
+        reconciled.push(readAndRecordTerminal(db, runId))
       }
       return reconciled
     }))
@@ -455,8 +493,7 @@ export function createReferenceAnalysis(
          WHERE id=? AND ${activeRun}`,
         [JSON.stringify(nextUsage), errorCode, Date.now(), runId],
       )
-      const refreshed = db.get(`SELECT ${RUN_COLUMNS} FROM reference_runs WHERE id=?`, [runId])
-      return refreshed ? rowToLocalRun(refreshed) : undefined
+      return readAndRecordTerminal(db, runId)
     }))
     if (settled) emitProgress(settled)
     return settled
@@ -520,7 +557,7 @@ export function createReferenceAnalysis(
   function settleTerminal(
     active: ActiveRun,
     params: {
-      readonly state: 'succeeded' | 'failed' | 'interrupted' | 'cancelled'
+      readonly state: TerminalState
       readonly done?: number
       readonly usage: RunUsage
       readonly pendingBatch: number | null
@@ -556,8 +593,7 @@ export function createReferenceAnalysis(
             [finalState, finalDone, params.pendingBatch, JSON.stringify(params.usage), finalError, Date.now(), active.runId],
           )
         }
-        const refreshed = db.get(`SELECT ${RUN_COLUMNS} FROM reference_runs WHERE id=?`, [active.runId])
-        return refreshed ? rowToLocalRun(refreshed) : undefined
+        return readAndRecordTerminal(db, active.runId)
       }))
       if (settled) {
         releaseActive(active, jobOutcome(settled))
@@ -800,6 +836,7 @@ export function createReferenceAnalysis(
       referenceId: input.referenceId,
       sampleId: input.sampleId,
       model: input.model,
+      quotaSource: options.accounting?.quotaSource(),
       focus: [...new Set(input.focus)].sort(),
       instructions: input.instructions,
       approval: {

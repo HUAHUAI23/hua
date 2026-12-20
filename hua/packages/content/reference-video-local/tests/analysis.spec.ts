@@ -146,6 +146,7 @@ async function createHostFixture(options: {
   frameTimes?: readonly number[]
   interrupt?: 'before' | 'after'
   visionRoute?: local.VisionRoute
+  accounting?: NonNullable<local.ReferenceAnalysisOptions['accounting']>
   onBeforeJobStart?: (spec: JobSpec) => void
 } = {}) {
   const ownTemp = !options.home
@@ -280,6 +281,7 @@ async function createHostFixture(options: {
     storage,
     { current: () => currentScope, session: () => currentSession },
     () => activeRoute,
+    options.accounting ? { accounting: options.accounting } : {},
   )
 
   async function importVideo(tag: string) {
@@ -607,7 +609,7 @@ it('启动对账覆盖入队、请求发出、响应落库与终态四种中断�
   onTestFinished(async () => { await rm(home, { recursive: true, force: true }) })
 
   // 第一次启动：构造 4 个绑定，分别停在 4 个状态点
-  const first = await createHostFixture({ database, home, durationMs: 5000, frameTimes: [0, 1000, 2000, 3000] })
+  const first = await createHostFixture({ database, home, accounting: { quotaSource: () => 'cloud', record: vi.fn() } })
   const pQueued = await first.prepareRun()
   const pSent = await first.prepareRun()
   const pPartial = await first.prepareRun()
@@ -651,11 +653,18 @@ it('启动对账覆盖入队、请求发出、响应落库与终态四种中断�
   first.analysis.dispose()
   await first.close()
 
-  const second = await createHostFixture({ database: reopened, home, restore: true, durationMs: 5000, frameTimes: [0, 1000, 2000, 3000] })
+  const record = vi.fn()
+  const second = await createHostFixture({ database: reopened, home, restore: true, accounting: { quotaSource: () => 'byok', record } })
   second.selectScope(first.scope)
 
   // 对账已自动在 createReferenceAnalysis 启动时完成，不产生任何模型调用
   expect(second.adapter.calls).toHaveLength(0)
+  expect(second.analysis.reconcile()).toEqual([])
+  expect(record).toHaveBeenCalledTimes(2)
+  expect(record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    runId: partialRun.runId, sessionId: pPartial.approval.sessionId, model: pPartial.input.model,
+    state: 'interrupted', source: 'cloud', usage: expect.objectContaining({ inputTokens: 90, outputTokens: 30 }),
+  }))
 
   // 1) 终态运行保持原样
   expect(second.analysis.getRun(doneRun.runId)).toMatchObject({ state: 'succeeded', seq: 4, done: 2, total: 2, unknownSpend: false })
