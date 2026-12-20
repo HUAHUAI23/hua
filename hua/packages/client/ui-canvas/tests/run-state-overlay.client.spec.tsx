@@ -139,6 +139,8 @@ describe('NodeRunOverlay states and interactions', () => {
   })
 
   it.each([
+    ['HUA_GEN_CONTENT_REJECTED', 'contentRejected', 'editRejectedPrompt'],
+    ['HUA_GEN_REAL_PERSON_REJECTED', 'personRejected', 'editRejectedPerson'],
     ['PROVIDER_CONTENT_REJECTED', 'contentRejected', 'editRejectedPrompt'],
     ['OutputImageSensitiveContentDetected', 'contentRejected', 'editRejectedPrompt'],
     ['InputImageSensitiveContentDetected.PrivacyInformation', 'personRejected', 'editRejectedPerson'],
@@ -150,7 +152,10 @@ describe('NodeRunOverlay states and interactions', () => {
     expect(screen.queryByTestId('node-run-retry-button')).toBeNull()
   })
 
-  it('shows localized error summary and retries failed node via flows.run', async () => {
+  it.each([
+    ['HUA_TASK_RESULT_EXPIRED', 'taskResultExpired'],
+    ['HUA_GEN_PROVIDER_FAILED', 'taskError'],
+  ])('shows a localized summary and retries %s via flows.run', async (errorCode, summary) => {
     const runSpy = vi.fn().mockResolvedValue({ id: 'run-retry-1', createdAt: 2_000 })
     const flows: CanvasFlowActions = {
       run: runSpy,
@@ -164,14 +169,14 @@ describe('NodeRunOverlay states and interactions', () => {
         runtime={{
           runId: 'run-fail-1',
           status: 'failed',
-          errorCode: 'HUA_TASK_RESULT_EXPIRED',
+          errorCode,
         }}
         t={t}
         flows={flows}
       />,
     )
 
-    expect(screen.getByTestId('node-run-error-summary').textContent).toBe('taskResultExpired')
+    expect(screen.getByTestId('node-run-error-summary').textContent).toBe(summary)
     fireEvent.click(screen.getByTestId('node-run-retry-button'))
     await waitFor(() => {
       expect(runSpy).toHaveBeenCalledWith({ nodeId })

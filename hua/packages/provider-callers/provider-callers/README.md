@@ -5,3 +5,4 @@
 - 核心契约：`ApiFormat`、`HttpTransport`、`ProviderCallContext`、`ProviderTask`、`ProviderStart`、`ProviderPoll`、`ModelCaller`。
 - 错误归一：`ProviderCallerError` 将配置校验、连接缺失、不支持参数、4xx 永久错误、408/429/5xx 可重试错误统一归一为 `HUA_GEN_*`，取消传播标准 `AbortError`，不泄漏密钥或上游原文。
 - 火山 Ark Seedream 图片 caller：`createVolcengineArkSeedreamProCaller`（`doubao-seedream-5-0-pro-260628`）、`createVolcengineArkSeedream55Caller`（`doubao-seedream-5-5-261028`）与 `createVolcengineArkSeedreamCallers`，覆盖文生图、图生图、透明背景编辑与图层拆分。包内不含认证凭据读取与重试调度策略。
+- Ark 的图片返回、视频提交与轮询都用结构化错误码区分内容拒绝（`HUA_GEN_CONTENT_REJECTED`）和真人素材拒绝（`HUA_GEN_REAL_PERSON_REJECTED`）。任务和画布仅接收稳定类别。普通失败仍允许在节点上重试。

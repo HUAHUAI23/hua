@@ -2,8 +2,9 @@
 
 import type { ModelKey } from '@hua/contracts'
 import type { ModelCaller, ProviderCallContext, ProviderOutput, ProviderPoll, ProviderStart, ProviderTask } from '../index.ts'
+import { arkFailureCode, readArkFailureCode } from './http.ts'
 
-type FailureCode = 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PROVIDER_RETRYABLE' | 'HUA_GEN_INVALID_CONFIG' | 'HUA_GEN_UNSUPPORTED'
+type FailureCode = ReturnType<typeof arkFailureCode> | 'HUA_GEN_PROVIDER_RETRYABLE' | 'HUA_GEN_INVALID_CONFIG' | 'HUA_GEN_UNSUPPORTED'
 
 /** Host services shared across calls. Credentials belong to the per-request transport. */
 export interface SeedanceCallerOptions {
@@ -123,9 +124,10 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     signal?.throwIfAborted()
     if (!response.ok) {
       const { status } = response
-      await response.body?.cancel().catch(() => undefined)
       const retryable = status === 408 || status === 429 || status >= 500
-      throw new GenerationError(`Ark returned HTTP ${status}`, retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED')
+      if (retryable) await response.body?.cancel().catch(() => undefined)
+      const code = retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : await readArkFailureCode(response, signal)
+      throw new GenerationError(`Ark returned HTTP ${status}`, code)
     }
     if (method === 'DELETE' && response.status === 204) return {}
     let data: unknown
@@ -139,7 +141,7 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     if (!record(data)) throw new GenerationError('Missing Ark response', 'HUA_GEN_PROVIDER_RETRYABLE')
     // A failed task carries its own error in a successful GET. Other error envelopes reject the request.
     if (data.error && !(method === 'GET' && terminalFailure(data.status))) {
-      throw new GenerationError('Ark rejected the request', 'HUA_GEN_PROVIDER_FAILED')
+      throw new GenerationError('Ark rejected the request', arkFailureCode(record(data.error) ? data.error.code : undefined))
     }
     return data
   }
@@ -201,7 +203,8 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     const { status, content } = data
     if (status === 'queued' || status === 'running') return { status, providerTaskId }
     if (terminalFailure(status)) {
-      return { providerTaskId, status: 'failed', errorCode: 'HUA_GEN_PROVIDER_FAILED', errorMessage: `Ark task ${status}` }
+      const errorCode = arkFailureCode(record(data.error) ? data.error.code : undefined)
+      return { providerTaskId, status: 'failed', errorCode, errorMessage: `Ark task ${status}` }
     }
     if (status !== 'succeeded' || !record(content) || !httpsUrl(content.video_url)) {
       throw new this.options.GenerationError('Invalid Ark video result', 'HUA_GEN_PROVIDER_FAILED')

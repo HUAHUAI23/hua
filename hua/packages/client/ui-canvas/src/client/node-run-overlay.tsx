@@ -83,7 +83,8 @@ function badgeLabel(status: DisplayNodeRunStatus, t: CanvasTranslate): string {
 
 function rejection(code: string | undefined) {
   if (!code) return
-  if (code === 'PROVIDER_REAL_PERSON_REJECTED' || /^Input\w*SensitiveContentDetected\.PrivacyInformation$/i.test(code)) return 'personRejected'
+  if (code === 'HUA_GEN_CONTENT_REJECTED') return 'contentRejected'
+  if (code === 'HUA_GEN_REAL_PERSON_REJECTED' || code === 'PROVIDER_REAL_PERSON_REJECTED' || /^Input\w*SensitiveContentDetected\.PrivacyInformation$/i.test(code)) return 'personRejected'
   if (/^PROVIDER_(INPUT|OUTPUT|CONTENT)_REJECTED$|SensitiveContent|ContentPolicy|ContentFilter|sensitive_words_detected|content_policy_violation|content_filter|content_blocked|ResponsibleAIPolicyViolation/i.test(code)) return 'contentRejected'
 }
 

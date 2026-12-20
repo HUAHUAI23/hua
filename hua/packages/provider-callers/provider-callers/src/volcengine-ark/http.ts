@@ -156,6 +156,33 @@ async function readBoundedText(
   return utf8Decoder.decode(mergeChunks(chunks, totalBytes))
 }
 
+/**
+ * @param code - Structured Ark error code, never a provider message.
+ * @returns The permanent failure category safe to persist in a task.
+ */
+export function arkFailureCode(code: unknown) {
+  const value = sanitizeProviderCode(code)
+  if (value && /^Input\w*SensitiveContentDetected\.PrivacyInformation$/i.test(value)) return 'HUA_GEN_REAL_PERSON_REJECTED'
+  if (value && /^\w*SensitiveContentDetected(?:\.\w+)?$/i.test(value)) return 'HUA_GEN_CONTENT_REJECTED'
+  return 'HUA_GEN_PROVIDER_FAILED'
+}
+
+/**
+ * @param response - Permanent Ark HTTP failure.
+ * @param signal - Request cancellation signal.
+ * @returns Only the safe category, even when the error body is unreadable.
+ */
+export async function readArkFailureCode(response: Response, signal?: AbortSignal) {
+  try {
+    const body = await readBoundedText(response, MAX_ARK_ERROR_BYTES, true, signal)
+    const error = extractErrorEnvelope(parseJsonObject(body), false)
+    return arkFailureCode(error?.code ?? error?.type)
+  } catch (error) {
+    assertNotCancelled(signal, error)
+    return 'HUA_GEN_PROVIDER_FAILED'
+  }
+}
+
 function isRetryableHttpStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500
 }
@@ -237,7 +264,7 @@ export async function sendArkJsonRequest(
     const detail = providerCode === undefined ? '' : ` (${providerCode})`
     throw new ProviderCallerError(
       `Volcengine Ark returned HTTP ${response.status}${detail}`,
-      retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED',
+      retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : arkFailureCode(providerCode),
       options,
     )
   }
@@ -254,11 +281,12 @@ export async function sendArkJsonRequest(
   const nestedError = extractErrorEnvelope(payload, true)
   if (nestedError !== undefined) {
     const providerCode = sanitizeProviderCode(nestedError.code ?? nestedError.type)
-    const retryable = isTransientProviderError(nestedError, providerCode)
+    const failure = arkFailureCode(providerCode)
+    const retryable = failure === 'HUA_GEN_PROVIDER_FAILED' && isTransientProviderError(nestedError, providerCode)
     const detail = providerCode === undefined ? '' : ` (${providerCode})`
     throw new ProviderCallerError(
       `Volcengine Ark returned provider error${detail}`,
-      retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED',
+      retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : failure,
       {
         statusCode: response.status,
         ...(providerCode === undefined ? {} : { providerCode }),

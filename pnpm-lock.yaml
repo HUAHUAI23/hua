@@ -2987,6 +2987,9 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../../generation/generation-volcengine-ark
       '@hua/model-catalog':
         specifier: workspace:~
         version: link:../../model-catalog/model-catalog
