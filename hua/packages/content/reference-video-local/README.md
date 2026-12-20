@@ -8,7 +8,7 @@ Host 插件在同一个 hua.db 上登记迁移 `reference_video`、备份实体 
 
 同文档同源重试不重复引用。换源前先解除，排队、运行中或正在取消时拒绝解除。解除仅写绑定和媒体引用的墓碑并清空本机候选，保留请求记录及 DOC 历史。只有提交成功且绑定发生变化时才发出 `hua/reference/changed`。
 
-`read` 读取 DOC 当前版本和最近运行摘要。当前支持空正文与 REF-1 的镜头 JSON 数组，无法无损解析的正文报 `HUA_REF_INVALID_SHOT`，不改写原文。指定 `runId` 时只读该绑定下对应的候选，`candidate_json` 格式为 `{ version: 1, shots: Shot[], limitations: string[] }`。尚未分配 job ID 的运行暂不返回摘要，指定读取时报 `HUA_REF_BUSY`。
+`read` 读取 DOC 当前版本和最近运行摘要。支持空正文、REF-1 镜头 JSON 数组及带 REF 来源的 CHN 分镜。CHN 的 `source` 行保存原片毫秒区间、帧和局限，生成时长按最近整秒且至少一秒写入。正文按景别、运镜、动作、转场、引用、视频提示词排列，图片提示词写入首帧段。无法无损重建的正文报 `HUA_REF_INVALID_SHOT`，`StoryboardReadError.line` 从 1 开始定位原文。指定 `runId` 时只读该绑定下对应的候选，`candidate_json` 格式为 `{ version: 1, shots: Shot[], limitations: string[] }`。尚未分配 job ID 的运行暂不返回摘要，指定读取时报 `HUA_REF_BUSY`。
 
 按镜号读取只返回一镜。翻页游标分别绑定 DOC 版本或运行 ID 和进度序号，跨绑定、跨来源或过期游标报 `HUA_REF_INVALID_RANGE`，从首页重读。
 

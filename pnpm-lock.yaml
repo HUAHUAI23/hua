@@ -3614,6 +3614,12 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../chains
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -3651,9 +3657,6 @@ importers:
       '@hua/attachments-media':
         specifier: workspace:~
         version: link:../../media/attachments-media
-      '@hua/contracts':
-        specifier: workspace:~
-        version: link:../../foundation/contracts
       '@types/big.js':
         specifier: ^6.2.2
         version: 6.2.2

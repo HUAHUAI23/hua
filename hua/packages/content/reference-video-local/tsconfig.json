@@ -13,6 +13,8 @@
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/jobs/jobs" },
     { "path": "../../../../packages/llm/llm" },
+    { "path": "../chains" },
+    { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
     { "path": "../documents" },
