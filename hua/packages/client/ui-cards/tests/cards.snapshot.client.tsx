@@ -67,6 +67,7 @@ async function mountReplay(
   runtime.remote.provideNamespaces({
     session: {},
     desktopFiles: {},
+    ...(withWorkbench ? { compose: {} } : {}),
     ...namespaces,
   })
   const locale = new LocaleRuntime(ctx)
