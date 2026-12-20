@@ -42,9 +42,9 @@ it('queues media imports behind attachment decoding and skips cancelled imports'
   const { ctx, input } = await desktop()
   const probe = vi.spyOn(await import('@hua/media-derive'), 'processImage')
   const release = Promise.withResolvers<undefined>()
-  const original = LocalSubprocessRuntime.prototype.spawn
-  const spawn = vi.spyOn(LocalSubprocessRuntime.prototype, 'spawn').mockImplementationOnce(function (this: LocalSubprocessRuntime, spec) {
-    const child = original.call(this, spec)
+  const original = LocalSubprocessRuntime.prototype.spawn.bind(ctx.subprocess)
+  const spawn = vi.spyOn(LocalSubprocessRuntime.prototype, 'spawn').mockImplementationOnce(spec => {
+    const child = original(spec)
     return { ...child, done: Promise.all([child.done, release.promise]).then(([result]) => result) }
   })
   const upload = ctx.attachments.validateImage(input)
@@ -54,12 +54,12 @@ it('queues media imports behind attachment decoding and skips cancelled imports'
       controller.close()
     },
   }), { purpose: 'generation_output', signal })
-  await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(spawn).toHaveBeenCalledOnce() })
   const controller = new AbortController()
   const cancelled = ingest(controller.signal)
   const pending = ingest()
   try {
-    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2), { timeout: 5000 })
+    await vi.waitFor(() => { expect(probe).toHaveBeenCalledTimes(2) }, { timeout: 5000 })
     controller.abort()
     await expect(cancelled).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
     expect(spawn).toHaveBeenCalledOnce()
