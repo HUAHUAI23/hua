@@ -238,7 +238,7 @@ it('reconstructs compact cards from paired Session calls and results without wri
   expect(actions.locate).not.toHaveBeenCalled()
 })
 
-function review(chain: string, application: string, details: object, running = false, receipts: object[] = []) {
+function review(chain: string, application: string, details: object, running = false, receipts: object[] = [], styleBaseRev?: number) {
   const { props } = fixture()
   const runId = newCanvasId()
   const scope = { kind: 'canvas', id: newCanvasId() } as const
@@ -255,7 +255,7 @@ function review(chain: string, application: string, details: object, running = f
     applyChain, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
     async *watchChain(_session: string, _id: string, signal: AbortSignal) {
       yield {
-        run: { ...meta, scope, id: runId, seq: 1 },
+        run: { ...meta, scope, styleBaseRev, id: runId, seq: 1 },
         outcome: running ? null : {
           runId, status: 'succeeded', candidate: { chain, ...details }, receipts, diagnostics: [],
           usage: { amount: 3, currency: 'CNY' },
@@ -340,4 +340,31 @@ it('locates an applied asset by scope, reference and receipt identity', async ()
   const target = await view.findByText('char_lin')
   await act(async () => { fireEvent.click(target) })
   expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin', assetId: 'lin' })
+})
+
+it('shows description-only and variant-only changes before confirming an asset', async () => {
+  const base = { name: 'Lin', type: 'character' }
+  const items = [
+    { ...base, id: 'one', description: 'Red scarf' },
+    { ...base, id: 'two', variants: [{ stateKey: 'winter', title: 'Snow coat' }] },
+    { ...base, createOnly: true, name: 'Mei' },
+  ].map((input, i) => ({ input, evidence: 'script', itemId: String(i) }))
+  const { view, applyChain } = review('assets_extract', 'direct', { items })
+  expect(await view.findAllByText('Update · Character · Lin')).toHaveLength(2)
+  expect(view.getByText(/Red scarf/)).toBeTruthy()
+  expect(view.getByText(/winter · Snow coat/)).toBeTruthy()
+  expect(view.getByText('Create · Character · Mei')).toBeTruthy()
+  expect(applyChain).not.toHaveBeenCalled()
+})
+
+it('previews both prompt pairs and cleared exclusions for a style revision', async () => {
+  const profile = {
+    summary: 'Ink', image: { prompt: 'Matte', negativePrompt: 'Gloss' },
+    video: { prompt: 'Still' }, referenceNotes: ['Palette'],
+  }
+  const { view, applyChain } = review('style', 'direct', { profile }, false, [], 3)
+  expect(await view.findByText('Update · v3')).toBeTruthy()
+  for (const value of ['Matte', 'Gloss', 'Still', 'Palette']) expect(view.getByText(new RegExp(value))).toBeTruthy()
+  expect(view.getByText(en.chainNegativeVideo).parentElement?.textContent).toContain(en.chainEmpty)
+  expect(applyChain).not.toHaveBeenCalled()
 })

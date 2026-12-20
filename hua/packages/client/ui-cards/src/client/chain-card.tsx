@@ -4,7 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainRunId, ChainSnapshot, Selection } from '@hua/chains/types'
 import { isPlanItemBlocked } from '@hua/contracts'
 import { useEffect, useState } from 'react'
-import type { AssetCardActions } from './asset-changed-card.tsx'
+import { ASSET_TYPE_KEYS, type AssetCardActions } from './asset-changed-card.tsx'
 import type { ChainMeta } from './chain.ts'
 import type { DocumentCardActions } from './document-changed-card.tsx'
 import type { FlowRunCardActions } from './flow-run-card.tsx'
@@ -112,6 +112,7 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
   }
   const locations = candidate?.chain === 'review' ? candidate.shots.map(s => s.shotId)
     : candidate?.chain === 'watch' ? candidate.observations.map(s => `${s.mediaId} · ${s.fromMs}–${s.toMs} ms`) : []
+  const style = candidate?.chain === 'style' ? candidate : undefined
   const receipts = outcome?.receipts ?? []
   return <article>
     <strong>{t(status[run.status])} · {run.progress.completed}/{run.progress.total}</strong>
@@ -130,7 +131,17 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
     </>}
     {candidate?.chain === 'storyboard' && candidate.shots.map(shot =>
       <small key={shot.shotId}>{shot.shotId} · {shot.durationSeconds} s · {shot.body}</small>)}
-    {candidate?.chain === 'style' && <p>{candidate.profile.summary}</p>}
+    {style && <article>
+      <strong>{style.unchanged ? t('chainSame') : t(run.styleBaseRev ? 'chainUpdate' : 'chainCreate')}
+        {run.styleBaseRev && <> · v{run.styleBaseRev}</>}</strong>
+      <p className={css.chainText}>{style.profile.summary}</p>
+      <Field label={t('chainImage')} value={style.profile.image.prompt} />
+      <Field label={t('chainNegativeImage')} value={style.profile.image.negativePrompt || t('chainEmpty')} />
+      <Field label={t('chainVideo')} value={style.profile.video.prompt} />
+      <Field label={t('chainNegativeVideo')} value={style.profile.video.negativePrompt || t('chainEmpty')} />
+      <Field label={t('chainNotes')} value={style.profile.referenceNotes?.join('\n') || t('chainEmpty')} />
+      {style.profile.sourceText && <Field label={t('chainSource')} value={style.profile.sourceText} />}
+    </article>}
     {locations.length > 1 && <label>{t('locate')} <select value={position} onChange={event => { select(event.target.value) }}>
       <option value="">{t('chainAll')}</option>
       {locations.map((location, i) => <option key={i} value={i}>{location}</option>)}
@@ -139,11 +150,17 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
       <p key={s.shotId}>{s.shotId} · {[s.evidence, ...s.deviations, ...s.suggestions, ...s.unknowns].join(' · ')}</p>)}
     {candidate?.chain === 'watch' && candidate.observations.map((s, i) => (!position || Number(position) === i) &&
       <p key={i}>{s.mediaId} {s.fromMs}–{s.toMs} ms · {[s.observation, ...s.matches, ...s.differences, ...s.unknowns].join(' · ')}</p>)}
-    {candidate?.chain === 'assets_extract' && candidate.items.map(item => <p key={item.itemId}>
-      {item.input.name} · {item.evidence}
+    {candidate?.chain === 'assets_extract' && candidate.items.map(item => <article key={item.itemId}>
+      <strong>{t(item.input.createOnly ? 'chainCreate' : 'chainUpdate')} · {t(ASSET_TYPE_KEYS[item.input.type])} · {item.input.name}</strong>
+      {item.input.description !== undefined && <Field label={t('chainDescription')} value={item.input.description || t('chainEmpty')} />}
+      {item.input.variants?.map(v => <section key={v.stateKey}>
+        <Field label={t('chainVariant')} value={`${v.stateKey} · ${v.title}`} />
+        {v.inheritsFromVariantId && <Field label={t('chainParent')} value={v.inheritsFromVariantId} />}
+      </section>)}
+      <Field label={t('chainEvidence')} value={item.evidence} />
       {direct && <button type="button" disabled={pending || receipts.some(r => r.kind === 'asset' && r.itemId === item.itemId)}
         onClick={() => { submit(() => actions.applyChain(session, id, { kind: 'asset', itemId: item.itemId })) }}>{t('chainApply')}</button>}
-    </p>)}
+    </article>)}
     {candidate?.chain === 'shots_compile' && candidate.graph.items.map(({ identity, report }) => <article key={identity.shotId}>
       <button type="button" disabled={busy} onClick={() => { void perform(() => actions.openDocument(identity.documentId)) }}>{identity.shotId}</button>
       {' · '}{t(isPlanItemBlocked({ report }) ? 'chainBlocked' : 'chainReady')} {report.mode}
@@ -166,4 +183,8 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
       </button>
     </footer>}
   </article>
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return <p className={css.chainText}><strong>{label}</strong> · {value}</p>
 }
