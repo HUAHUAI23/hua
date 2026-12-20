@@ -13,6 +13,7 @@ import { shotAssets, videoTiming } from './chains/shots-compile/snapshot.ts'
 import type { Chains } from './contract.ts'
 import { fingerprint } from './stored-input.ts'
 import { ChainError } from './errors.ts'
+import { reviewMaterials, type ReviewMaterial } from './production/review/evidence.ts'
 import { preflightWatchModalities, validateWatchSegments } from './production/watch/preflight.ts'
 import { chainDefinitions, type ChainExecution } from './registry.ts'
 import { chainUserMessage, freezeChainInput, type ChainAttachmentBlock, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
@@ -73,6 +74,7 @@ export interface ChainContext {
   readonly video?: ModelCapabilities
   readonly firstFrame?: ModelCapabilities
   readonly profile?: StyleProfile
+  readonly review?: ReviewMaterial
   readonly media: readonly ChainMediaSource[]
 }
 
@@ -197,10 +199,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
         if (run.chain !== expected || outcome?.status !== 'succeeded' || outcome.candidate.chain !== expected) {
           throw new ChainError('HUA_CHAIN_INVALID_INPUT')
         }
-        return {
-          storyboard: read(intent.storyboard), shotIds: intent.shotIds,
-          subject: outcome.candidate, requirements: intent.requirements,
-        }
+        return { shots: reviewMaterials(intent, read(intent.storyboard), outcome.candidate) }
       }
       case 'watch':
         validateWatchSegments(intent.segments)
@@ -272,11 +271,12 @@ export async function prepareChainMaterials(
   }
   const system = assemblePromptSnapshot(locale, modules, protocols)
   const { context, data } = resolveContext(input, services)
+  const reviews = splitShots && 'shots' in data ? data.shots : undefined
   const texts = splitShots && input.chain === 'shots_compile'
     ? input.intent.shotIds.map(shotId => JSON.stringify({
         ...data, shotIds: [shotId], edits: input.intent.edits?.filter(item => item.shotId === shotId),
       }))
-    : [JSON.stringify(data)]
+    : reviews?.map(review => JSON.stringify(review)) ?? [JSON.stringify(data)]
   const {
     temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort = model.reasoning?.defaultEffort,
   } = options
@@ -315,9 +315,11 @@ export async function prepareChainMaterials(
         ? [{ refKey: `upload_${index + 1}`, mediaId, kind: 'image' as const, authorized: true }] : []),
     },
   } : base.context
-  return texts.map(text => {
+  return texts.map((text, index) => {
+    const review = reviews?.[index]
     const messages = [chainUserMessage(text, attachments, locale)]
-    return deepFreeze({ ...base, context: resolved, attempt: 1, request: { ...base.request, messages } })
+    const unitContext = review ? { ...resolved, review } : resolved
+    return deepFreeze({ ...base, context: unitContext, attempt: 1, request: { ...base.request, messages } })
   })
 }
 

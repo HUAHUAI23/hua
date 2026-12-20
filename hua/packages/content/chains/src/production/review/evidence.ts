@@ -1,0 +1,86 @@
+/** 按稳定镜号对齐分镜和既有证据。审阅不读取媒体，也不重新执行上游链。 */
+import type { PlanItem, ShotId } from '@hua/contracts'
+import type { ChainIntents } from '../../requests.ts'
+import type { ChainCandidate, WatchObservation } from '../../results.ts'
+import { parseStoryboardDocument } from '../../writing/storyboard/protocol.ts'
+import { NO_MEDIA_MARKER, NO_VIDEO_MARKER } from '../watch/prompt.ts'
+
+type Subject = Extract<ChainCandidate, { chain: 'watch' | 'shots_compile' }>
+
+/** 同一镜的模型输入和输出引用校验依据。 */
+export interface ReviewMaterial {
+  readonly shotId: ShotId
+  readonly storyboard: string
+  readonly referenceShots: readonly number[]
+  readonly requirements?: string
+  readonly subject:
+    | { readonly chain: 'shots_compile'; readonly plan: readonly string[] }
+    | { readonly chain: 'watch'; readonly observations: readonly string[]; readonly unknowns: readonly string[] }
+}
+
+// mina production.review 的参考镜头行只指明对照范围，不代表已经看过参考画面。
+function followedReferenceShots(block: string): number[] {
+  const match = /(?:Reference shots|参考镜头)\s*[:：]\s*R(\d+)(?:\s*[–-]\s*R(\d+))?/.exec(block)
+  if (!match) return []
+  const from = Number(match[1])
+  const to = Number(match[2] ?? match[1])
+  return Number.isSafeInteger(to) && from <= to && to - from < 40
+    ? Array.from({ length: to - from + 1 }, (_, offset) => from + offset) : []
+}
+
+function planLines({ nodes, edges, report }: PlanItem): string[] {
+  const lines = nodes.map(node => node.nodeType === 'text' ? node.text : node.prompt)
+  if (report.durationSeconds !== undefined) lines.push(`duration: ${report.durationSeconds}s`)
+  if (report.mode) lines.push(report.mode)
+  for (const edge of edges) if (edge.kind === 'continuation') lines.push(`continues: ${edge.source}`)
+  for (const { code, before, after } of report.adjustments) lines.push(`${code}: ${before} → ${after}`)
+  for (const { refKey, reason } of report.blockedRefs) lines.push(`${refKey}: ${reason}`)
+  for (const { code, message } of report.issues) lines.push(message ? `${code}: ${message}` : code)
+  return lines.filter(line => line.trim())
+}
+
+function watchLines(observed: readonly WatchObservation[], shotId: ShotId, single: boolean) {
+  const observations: string[] = []
+  const unknowns: string[] = []
+  for (const { fromMs, toMs, observation, matches, differences, unknowns: gaps } of observed) {
+    // WatchSegment 没有镜号。多镜审阅不能拿区间下标猜对应关系。
+    const ids = new Set(observation.match(/\bsh_[a-z0-9]{4,8}\b/g))
+    if (ids.size ? ids.size !== 1 || !ids.has(shotId) : !single) continue
+    unknowns.push(...gaps)
+    if (!observation.trim() || observation.includes(NO_MEDIA_MARKER) || observation.includes(NO_VIDEO_MARKER)) continue
+    const range = `${fromMs / 1000}s–${toMs / 1000}s`
+    for (const line of [observation, ...matches, ...differences]) {
+      if (line.trim()) observations.push(`${range} ${line}`)
+    }
+  }
+  return { chain: 'watch' as const, observations, unknowns }
+}
+
+/**
+ * @param intent - 报价前的完整选镜顺序及参考要求。
+ * @param content - 已授权的分镜版本片段。
+ * @param subject - 同域成功的计划或看片候选。
+ * @returns 每镜独立的对照材料，缺失或有歧义的分镜不借用邻镜正文。
+ */
+export function reviewMaterials(intent: ChainIntents['review'], content: string, subject: Subject): ReviewMaterial[] {
+  const parsed = parseStoryboardDocument(content)
+  const blocks = new Map(parsed.shots.map(shot => [shot.shotId, shot]))
+  const plans = new Map<ShotId, PlanItem>()
+  if (subject.chain === 'shots_compile') {
+    for (const item of subject.graph.items) {
+      if (item.identity.documentId === intent.storyboard.documentId) plans.set(item.identity.shotId, item)
+    }
+  }
+  return intent.shotIds.map(shotId => {
+    const shot = blocks.get(shotId)
+    const storyboard = parsed.ok && shot?.body.trim() ? shot.raw : ''
+    const item = plans.get(shotId)
+    return {
+      shotId, storyboard, referenceShots: followedReferenceShots(storyboard),
+      ...(intent.requirements && { requirements: intent.requirements }),
+      subject: subject.chain === 'watch'
+        ? watchLines(subject.observations, shotId, intent.shotIds.length === 1)
+        : { chain: 'shots_compile', plan: item ? planLines(item) : [] },
+    }
+  })
+}
