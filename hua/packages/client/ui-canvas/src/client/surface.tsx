@@ -103,6 +103,8 @@ export interface CanvasGenerationBridge {
   followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
 }
 
+const mapStyle = { width: 260, height: 160, bottom: 120, left: 12, margin: 0 }
+
 function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
@@ -1370,6 +1372,11 @@ export function Surface({
     () => (projectedGraph ? getFlowPerformancePolicy(projectedGraph) : { onlyRenderVisibleElements: true }),
     [projectedGraph],
   )
+  const selectNodes = useCallback((ids: ReadonlySet<string>) => {
+    setGraph(current => current && {
+      ...current, nodes: current.nodes.map(node => ({ ...node, selected: ids.has(node.id) })),
+    })
+  }, [])
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
   const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
@@ -1520,6 +1527,7 @@ export function Surface({
     }),
     [disabled, handleDisconnectEdge, hasDisconnectAction, t],
   )
+  const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onKeyDown={event => {
@@ -1547,10 +1555,7 @@ export function Surface({
       }
       focusPane()
       if (selectAll) {
-        const ids = new Set(visibleProjectedNodes.map(node => node.id))
-        setGraph(current => current && {
-          ...current, nodes: current.nodes.map(node => ({ ...node, selected: ids.has(node.id) })),
-        })
+        selectNodes(new Set(visibleProjectedNodes.map(node => node.id)))
         return
       }
       void edit(redo ? 'redo' : 'undo')
@@ -1568,18 +1573,18 @@ export function Surface({
           nodesConnectable={!disabled && hasConnectAction}
           elevateNodesOnSelect={false}
           deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode={null}
-          selectionOnDrag={!overview} selectionMode={SelectionMode.Partial} onSelectionEnd={focusPane}
-          panOnDrag={overview ? true : [1, 2]} panActivationKeyCode="Space" nodesDraggable={!disabled}
+          selectionOnDrag selectionMode={SelectionMode.Partial} onSelectionEnd={focusPane}
+          panOnDrag={[1, 2]} panActivationKeyCode="Space" nodesDraggable={!disabled}
           isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart} onConnectEnd={handleConnectEnd}
           onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}
           zoomOnDoubleClick={false}
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
           onSelectionContextMenu={openSelectionMenu}
           onNodeDragStop={focusPane} onPaneClick={focusPane} onMoveStart={closeContextMenu}>
-          {mapOpen && !overview && <MiniMap position="bottom-left" pannable zoomable ariaLabel={t('miniMap')}
+          {mapOpen && !overview && <MiniMap style={mapStyle} position="bottom-left" pannable zoomable ariaLabel={t('miniMap')}
             className={css.miniMap} nodeColor={miniMapColor}
             maskColor="color-mix(in srgb, var(--dsw-alias-bg-l2) 65%, transparent)" />}
-          {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
+          {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
         </ReactFlow>
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
@@ -1788,8 +1793,8 @@ export function Surface({
         {...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {})}
       />
     </div>}
-    {mapOpen && overview && <svg className={css.miniMap} aria-label={t('miniMap')} role="img"
-      viewBox={Object.values(getNodesBounds(visibleProjectedNodes)).join(' ')}>
+    {mapBounds && <svg style={mapStyle} className={css.miniMap} aria-label={t('miniMap')} role="img"
+      viewBox={[mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height].join(' ')}>
       {visibleProjectedNodes.map(node => <rect key={node.id} x={node.position.x} y={node.position.y}
         width={node.width} height={node.height} fill={miniMapColor(node)} />)}
     </svg>}

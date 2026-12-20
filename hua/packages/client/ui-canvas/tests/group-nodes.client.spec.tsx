@@ -1020,7 +1020,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       const { container } = render(
         <div style={{ width: 800, height: 600 }}>
           <ReactFlow nodes={[]} edges={[]} defaultViewport={{ x: 0, y: 0, zoom: 0.39 }}>
-            <Overview nodes={projected.nodes} edges={projected.edges} />
+            <Overview onSelect={vi.fn()} nodes={projected.nodes} edges={projected.edges} />
           </ReactFlow>
         </div>,
       )
