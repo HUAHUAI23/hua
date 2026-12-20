@@ -256,6 +256,8 @@
             name: '@hua/tool-reference'
           - id: hua-tool-documents
             name: '@hua/tool-documents'
+          - id: hua-tool-playbooks
+            name: '@hua/tool-playbooks'
 
 - id: agent-preset-registry
   config:

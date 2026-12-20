@@ -3,7 +3,7 @@ import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } 
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DocumentScope, DocumentView } from '@hua/documents/types'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   CreateScriptInput,
   MethodDefinition,
@@ -23,12 +23,15 @@ import type {
 /** Minimal canvas metadata needed for workspace scope selection and conversation retention. */
 export interface PlaybookCanvasSummary {
   readonly id: CanvasId
+  readonly projectId?: ProjectId
   readonly title: string
   readonly sessionId?: SessionId
 }
 
 /** Target payload for cross-panel navigation into the Playbooks workbench. */
 export interface PlaybookNavigateTarget {
+  readonly canvasId?: CanvasId
+  readonly position?: Position
   readonly view?: 'scripts' | 'methods' | 'script'
   readonly scriptId?: ScriptId
   readonly methodId?: MethodId

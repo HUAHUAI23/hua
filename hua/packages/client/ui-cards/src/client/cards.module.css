@@ -21,6 +21,8 @@
   color: inherit;
   background: var(--dsw-alias-interactive-bg-hover);
 }
+.card[data-card-kind="playbook"] :is(small, code) { color: var(--dsw-alias-label-secondary); }
+.card .playbookActions { flex-wrap: wrap; margin-top: 8px; }
 .card summary, .card button:enabled { cursor: pointer; }
 .card button:enabled:hover { text-decoration: underline; }
 .card button:disabled { color: var(--dsw-alias-label-caption); background: transparent; }

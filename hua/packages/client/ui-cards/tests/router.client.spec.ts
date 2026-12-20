@@ -263,3 +263,22 @@ describe('routeCanvasCard', () => {
     }
   })
 })
+
+it('only routes matching workbench receipts and rejects incomplete versions or actions', () => {
+  const receipt = {
+    schema: 'hua.playbook.v1', version: 1, tool: 'playbook_handoff', scriptId: newCanvasId(),
+    status: 'handoff', position: { stageId: 'outline', stepId: 'draft', episode: null },
+    document: { documentId: newDocumentId(), version: 2 },
+  }
+  expect(routeCanvasCard(receipt.tool, { presentationMeta: receipt })).toEqual(receipt)
+  expect(routeCanvasCard('playbook_read', receipt)).toBeNull()
+  const scope = { kind: 'canvas', id: canvasId }
+  const bound = { ...receipt, canvasId, scope }
+  expect(routeCanvasCard(receipt.tool, bound)).toEqual(bound)
+  for (const patch of [{ canvasId: newCanvasId() }, { canvasId: undefined }, { scope: undefined }]) {
+    expect(routeCanvasCard(receipt.tool, { ...bound, ...patch })).toBeNull()
+  }
+  for (const patch of [{ version: 2 }, { status: 'adopted' }, { document: undefined }, { scriptId: 'x' }, { status: 'stale' }]) {
+    expect(routeCanvasCard(receipt.tool, { ...receipt, ...patch })).toBeNull()
+  }
+})

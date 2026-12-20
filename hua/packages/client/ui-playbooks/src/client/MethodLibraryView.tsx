@@ -1,5 +1,5 @@
 /** Method library browser showing published method summaries and snapshot details. */
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useMemo, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
 import type { MethodId, MethodSnapshot, MethodSummary } from '@hua/playbooks/types'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
@@ -18,7 +18,8 @@ export interface MethodLibraryViewProps {
   readonly scope: DocumentScope
   readonly scopeError: ReactNode
   readonly searchQuery: string
-  readonly initialMethodId?: MethodId | undefined
+  readonly selectedMethodId: MethodId | undefined
+  readonly onSelectMethod: (methodId: MethodId) => void
   readonly onUseMethod: (method: MethodSummary) => void
   readonly t: TranslateFn
 }
@@ -33,23 +34,19 @@ export function MethodLibraryView({
   scope,
   scopeError,
   searchQuery,
-  initialMethodId,
+  selectedMethodId,
+  onSelectMethod,
   onUseMethod,
   t,
 }: MethodLibraryViewProps) {
-  const [selectedId, setSelectedId] = useState<MethodId | undefined>(initialMethodId)
   const [editing, setEditing] = useState<MethodSnapshot | 'new'>()
   const closeEditor = useCallback(() => { setEditing(undefined) }, [])
   const selectPublished = useCallback((result: MethodSnapshot) => {
-    setSelectedId(result.id)
+    onSelectMethod(result.id)
     setEditing(undefined)
-  }, [])
+  }, [onSelectMethod])
   const create = <button type="button" className={styles.secondaryButton} onClick={() => { setEditing('new') }}>{t('newMethod')}</button>
   const methodsQuery = useMethodsPagesQuery(actions, scope, true)
-
-  useEffect(() => {
-    if (initialMethodId) setSelectedId(initialMethodId)
-  }, [initialMethodId])
 
   const allMethods = useMemo(
     () => methodsQuery.data?.pages.flatMap(page => page.items) ?? [],
@@ -60,13 +57,7 @@ export function MethodLibraryView({
     [allMethods, searchQuery],
   )
 
-  useEffect(() => {
-    if (methodsQuery.isLoading || methodsQuery.isPending) return
-    if (selectedId && allMethods.some(item => item.id === selectedId)) return
-    const first = visibleMethods[0]
-    setSelectedId(first?.id)
-  }, [allMethods, methodsQuery.isLoading, methodsQuery.isPending, selectedId, visibleMethods])
-
+  const selectedId = selectedMethodId ?? visibleMethods[0]?.id
   const detailQuery = useMethodSnapshotQuery(actions, selectedId)
 
   if (methodsQuery.isLoading) {
@@ -134,7 +125,7 @@ export function MethodLibraryView({
                   <button
                     aria-current={active ? 'true' : undefined}
                     className={active ? `${styles.methodListItem} ${styles.methodListItemActive}` : styles.methodListItem}
-                    onClick={() => { setSelectedId(method.id) }}
+                    onClick={() => { onSelectMethod(method.id) }}
                     type="button"
                   >
                     <span className={styles.methodItemTitle}>{method.name}</span>

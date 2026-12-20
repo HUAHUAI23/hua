@@ -13,6 +13,7 @@ import type { AssetType } from '@hua/story-assets/types'
 import {
   readCanvasNodesAddedPresentation, readCanvasReadPresentation, readCanvasUpdateNodePresentation,
 } from '@hua/tool-canvas/types'
+import { readPlaybook } from './playbook.ts'
 import type { CardTaskSource } from '../types.ts'
 
 const stage = z.enum(['check', 'transcode', 'join', 'mix', 'subtitle', 'mux', 'import'])
@@ -353,7 +354,7 @@ export function routeCanvasCard(tool: string, value: unknown) {
       const parsed = readDocumentChangedPresentation(value)
       return parsed?.action === 'saved' ? parsed : null
     }
-    default: return null
+    default: return readPlaybook(tool, isRecord(value) && 'presentationMeta' in value ? value.presentationMeta : value)
   }
 }
 

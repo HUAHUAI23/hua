@@ -117,7 +117,7 @@ declare module '@deepseek-ai/cordis' {
     /**
      * Open the Playbooks workbench panel at the script list, method library, or a specific script.
      * @mode emit
-     * @param target - Optional view, script, method, and workspace scope target.
+     * @param target - View, source canvas, scope, method or script and optional recorded position.
      */
     'hua/playbooks/navigate'(target: PlaybookNavigateTarget): void
   }

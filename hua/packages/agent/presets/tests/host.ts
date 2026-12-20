@@ -42,6 +42,7 @@ import * as toolGenerate from '@hua/tool-generate'
 import * as referenceHost from '@hua/tool-reference/host'
 import * as toolReference from '@hua/tool-reference'
 import * as toolMedia from '@hua/tool-media'
+import * as toolPlaybooks from '@hua/tool-playbooks'
 import * as usage from '@hua/usage'
 import * as policy from '../../policy/src/index.ts'
 import { onTestFinished, vi } from 'vitest'
@@ -56,6 +57,7 @@ const modules = new Map<string, unknown>([
   ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
   ['@hua/tool-compose', toolCompose],
   ['@hua/tool-reference', toolReference],
+  ['@hua/tool-playbooks', toolPlaybooks],
   ['@hua/tool-chains', toolChains], ['@hua/tool-documents', toolDocuments], ['@hua/tool-flows', toolFlows], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
 ])
 

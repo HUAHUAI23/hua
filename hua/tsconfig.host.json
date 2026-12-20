@@ -23,6 +23,7 @@
     { "path": "packages/agent/agent-wake" },
     { "path": "packages/agent/tool-documents" },
     { "path": "packages/agent/tool-media" },
+    { "path": "packages/agent/tool-playbooks" },
     { "path": "packages/media/media-derive" },
     { "path": "packages/generation/gen-tasks" },
     { "path": "packages/client/ui-canvas/tsconfig.host.json" },

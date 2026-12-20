@@ -19,6 +19,7 @@ export interface ScriptDetailShellProps {
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
   readonly scriptId: ScriptId
+  readonly initialFocus?: Position | undefined
   readonly initialTitle?: string | undefined
   readonly initialView?: ScriptView | undefined
   readonly onBackToList: () => void
@@ -36,13 +37,14 @@ export function ScriptDetailShell({
   actions,
   scope,
   scriptId,
+  initialFocus,
   initialTitle,
   initialView,
   onBackToList,
   onOpenMethodLibrary,
   t,
 }: ScriptDetailShellProps) {
-  const [focus, setFocus] = useState<Position | undefined>(initialView?.focus)
+  const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
   const [syncedView, setSyncedView] = useState<ScriptView | undefined>(initialView)
   const [syncError, setSyncError] = useState<unknown>(undefined)
   const syncErrorRef = useRef<unknown>(undefined)
@@ -71,10 +73,13 @@ export function ScriptDetailShell({
 
   useEffect(() => {
     setSyncedView(initialView?.id === scriptId ? initialView : undefined)
-    setFocus(initialView?.id === scriptId ? initialView.focus : undefined)
     syncErrorRef.current = undefined
     setSyncError(undefined)
   }, [initialView, scriptId])
+
+  useEffect(() => {
+    setFocus(initialFocus ?? (initialView?.id === scriptId ? initialView.focus : undefined))
+  }, [initialFocus, initialView, scriptId])
 
   useEffect(() => {
     lastFocus.current = focus
