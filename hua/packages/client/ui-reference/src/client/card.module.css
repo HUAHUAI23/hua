@@ -33,3 +33,35 @@
 .card summary, .card button:enabled { cursor: pointer; }
 .card button:hover, .card button[aria-expanded=true] { text-decoration: underline; }
 .card button:disabled { color: var(--dsw-alias-label-caption); }
+.panel {
+  height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: clamp(12px, 3vw, 32px);
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 900px);
+  justify-content: center;
+  gap: 14px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+}
+.panel h2 { margin: 0 auto 0 0; font-size: 18px; }
+.panel fieldset { border: 0; margin: 0; padding: 8px 0; min-width: 0; }
+.panel label { display: grid; gap: 4px; min-width: 0; }
+.panel input, .panel select, .panel button {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  color: inherit;
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l3);
+  padding: 6px 10px;
+  border-radius: 8px;
+  font: inherit;
+}
+.panel button:enabled { cursor: pointer; }
+.panel button:hover, .panel button[aria-pressed=true] { background: var(--dsw-alias-interactive-bg-hover); }
+.panel video { max-height: 40vh; background: black; }
+.panel input[type=number] { width: 10em; }
+.panel button:disabled { opacity: .6; }

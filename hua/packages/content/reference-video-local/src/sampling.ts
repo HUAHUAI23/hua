@@ -33,9 +33,10 @@ async function local<T>(operation: () => Promise<T>): Promise<T> {
  * @param ctx - 只使用本地 MED 和 Host 管理的 FFmpeg。
  * @param resolve - 按当前权限重新读取有效绑定。
  * @param options - 由 Host 传入的采样预算。
+ * @param requireIdle - 开始采样与发布结果前检查同一绑定的活动作业。
  * @returns 本地采样、预览和解除绑定后的清理操作。
  */
-export function createSampling(ctx: Context, resolve: (id: ReferenceId) => LocalReference, options: SamplingOptions) {
+export function createSampling(ctx: Context, resolve: (id: ReferenceId) => LocalReference, options: SamplingOptions, requireIdle: (id: ReferenceId) => void) {
   const config = SamplingConfig.parse(options)
   const selections = new Map<ReferenceId, Selection>()
 
@@ -55,6 +56,7 @@ export function createSampling(ctx: Context, resolve: (id: ReferenceId) => Local
 
   async function sample(id: ReferenceId, input: RangeMs): Promise<Sample> {
     const ref = source(id)
+    requireIdle(id)
     const plan = planSampling(input, ref.durationMs, config)
     const { range } = plan
     const meta = await local(() => ctx.mediaDerive.probe(ref.mediaId))
@@ -92,6 +94,7 @@ export function createSampling(ctx: Context, resolve: (id: ReferenceId) => Local
     const limitations = [frames.length === 1 ? '只有一帧，无法判断运镜' : '采样可能漏掉快速切换的镜头']
     if (frames.length < times.length) limitations.push(`有 ${times.length - frames.length} 帧未能解码`)
     const result = { referenceId: id, sampleId: brandString<SampleId>(uuidv7()), range, frames, limitations }
+    requireIdle(id)
     selections.set(id, { rev: ref.rev, times, sample: result })
     return structuredClone(result)
   }

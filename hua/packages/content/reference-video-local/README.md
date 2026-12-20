@@ -8,6 +8,8 @@ Host 插件在同一个 hua.db 上登记迁移 `reference_video`、备份实体 
 
 同文档同源重试不重复引用。换源前先解除，排队、运行中或正在取消时拒绝解除。解除仅写绑定和媒体引用的墓碑并清空本机候选，保留请求记录及 DOC 历史。只有提交成功且绑定发生变化时才发出 `hua/reference/changed`。
 
+面板独立读取运行摘要和候选。正文无法按 REF 格式解析时单独提示并保留原稿，仍可查看进度和取消。
+
 `read` 读取 DOC 当前版本和最近运行摘要。支持空正文、REF-1 镜头 JSON 数组及带 REF 来源的 CHN 分镜。CHN 的 `source` 行保存原片毫秒区间、帧和局限，生成时长按最近整秒且至少一秒写入。正文按景别、运镜、动作、转场、引用、视频提示词排列，图片提示词写入首帧段。无法无损重建的正文报 `HUA_REF_INVALID_SHOT`，`StoryboardReadError.line` 从 1 开始计数。来源和引用解析失败时保留镜号，行号指向原文中的对应字段，计入多行正文和镜间空行。指定 `runId` 时只读该绑定下对应的候选，`candidate_json` 格式为 `{ version: 1, shots: Shot[], limitations: string[] }`。尚未分配 job ID 的运行暂不返回摘要，指定读取时报 `HUA_REF_BUSY`。
 
 按镜号读取只返回一镜。翻页游标分别绑定 DOC 版本或运行 ID 和进度序号，跨绑定、跨来源或过期游标报 `HUA_REF_INVALID_RANGE`，从首页重读。
@@ -18,7 +20,7 @@ Host 插件在同一个 hua.db 上登记迁移 `reference_video`、备份实体 
 
 MED 探测原件后，Host 用本地 FFmpeg 读取选段的显示时间。等距目标包含起点和末端最后一毫秒，按当时正在显示的帧去重，起点前已经开始的帧由段内首帧替代。按实际时间逐帧调用 MED 的 `frames` 派生，重叠选段共用缓存。无法解码的帧计入漏采提示，全段无可用帧时报 `HUA_REF_SAMPLE_FAILED`。
 
-Host 每个绑定仅保留最近一次成功采样的时间、摘要与凭据。相同区间和帧摘要复用采样 ID。换区间或换帧后旧预览失效，后续审批应绑定新采样。`preview(id, frame.preview)` 重新鉴权并核验摘要，返回的 PNG 仅用于 Host 本地预览。采样结果不含路径或字节，采样与预览均无模型调用和网络传输。
+采样开始和替换缓存前均检查同一绑定的作业。排队、运行或取消中返回 `HUA_REF_BUSY`，保留已审批采样。Host 每个绑定仅保留最近一次成功采样的时间、摘要与凭据。相同区间和帧摘要复用采样 ID。换区间或换帧后旧预览失效，后续审批应绑定新采样。`preview(id, frame.preview)` 重新鉴权并核验摘要，返回的 PNG 仅用于 Host 本地预览。采样结果不含路径或字节，采样与预览均无模型调用和网络传输。
 
 ## 视觉报价
 
@@ -55,3 +57,7 @@ Host 先调用 `previewSave(id, expectedVersion, edits)`，按镜号展示 `chan
 `refs` 可以保留角色文字、替换成带 @ 的规范资产键，或用空数组清除。描述和提示词内的资产引用也要通过 `ctx.storyAssets.resolveRef` 在当前项目或画布内解析。保存时重新校验整稿，失效引用须先修正。
 
 确认后用同一批操作调用 `save(id, expectedVersion, edits, author)`。只向 DOC 追加一次版本，沿用原有文档依据。原版本过期时返回 `HUA_DOC_VERSION_CONFLICT`，重新读取并核对差异。若响应丢失，用 `findSavedVersion(id, expectedVersion, preview.content, author)` 对照 DOC 历史中紧随预期版本的作者和全文，即使已有人继续修改也能读取匹配稿。未匹配时返回 `undefined`，不自动重提。
+
+## 参考片面板
+
+`reference` Controller 仅接受本机所有者请求。工具 Host 用同一主会话解析当前画布、项目和可见媒体，面板和工具共用采样缓存、作业与用量。面板确认时重新估价，核对外发摘要、帧指纹、额度来源和上限。未配置计价路由时仍可绑定与采样。界面读取最近一次运行和候选镜头摘要，断开连接不会触发取消。
