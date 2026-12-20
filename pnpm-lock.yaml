@@ -2504,6 +2504,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
       yjs:
         specifier: 13.6.27
         version: 13.6.27
