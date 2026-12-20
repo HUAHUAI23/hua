@@ -122,3 +122,13 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 预检在派发前执行：`prepareChainInput`、`prepareChainQuote` 与 `createWatchMediaReader` 按顺序校验模型视觉模态（缺 `image` 模态报 `HUA_CHAIN_MODEL_UNAVAILABLE`，禁止按对照文本臆测画面）、区间语法与时长预算、作用域媒体授权（先于读取媒体库，未授权报 `HUA_CHAIN_FORBIDDEN` 不泄露跨作用域存在性）、媒体就绪状态及实际时长边界（越界报 `HUA_CHAIN_INVALID_INPUT`，不静默截断到末帧），并将采样帧持久化为可经 Session 冷恢复的图片附件块；若 `readMedia` 未返回任何图片块则报 `HUA_CHAIN_MEDIA_UNAVAILABLE`。
 
 执行器通过 `inOrder` 按 Host 配置的分段并发度（默认 `WATCH_CONCURRENCY = 3`）并发执行各区间的 `runChainOutput` 校验与修复，始终按输入区间顺序产出 `WatchObservation`（携带媒体 ID、毫秒区间、观察、匹配、差异与未知项）；识别 `NO_MEDIA_RECEIVED` / `NO_VIDEO_RECEIVED` 为不可修复的 `HUA_CHAIN_MEDIA_UNAVAILABLE` 并停止派发后续分段，取消信号同样中止在途分段并阻止新段派发。看片报告只读（`application: 'none'`），`apply` 与 `beginApplication` 均拒绝写入。
+
+## review 链
+
+`reviewChain` 使用 `reviewProtocols` 和 `production.review` 提示词包。报价时一次读取指定版本分镜和同域成功候选，按请求镜号拆分。计划按文档 ID 和稳定镜号匹配，可对照生成描述、时长、接续和编译诊断。参考镜号只说明分镜指定的对照范围，不提供参考画面。
+
+分镜只在请求的读取范围内逐镜定位。重复镜号、空正文或正文混入其他镜头时，跳过受影响的镜头。前驱不在片段内时，仍审阅本镜并将接续列为无法判断项。
+
+看片区间没有结构化镜号。先按观察正文定位区间，再逐条核对匹配项、差异和未知项的镜号。多镜审阅要求正文和采用的每个条目都唯一指向当前镜头。单镜审阅也可使用未标镜号的内容。报告保留源时间和本镜的看片未知项，不重新读取媒体。
+
+无法定位分镜或没有可归属证据时，Host 直接填写无法判断项，该镜不调用模型。其余镜头逐一核对返回镜号和依据原文，依据为空时只允许列出无法判断项。输出修复耗尽后不发布部分报告。成功的 `ShotReview` 按请求顺序返回，应用请求报 `HUA_CHAIN_FORBIDDEN`。

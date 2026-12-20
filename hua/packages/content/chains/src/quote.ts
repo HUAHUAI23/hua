@@ -83,8 +83,6 @@ export function estimateChainRun(request: ChainRequest, limits: ChainLimits, rat
 
 function split(request: ChainRequest): ChainRequest[] {
   switch (request.chain) {
-    case 'review':
-      return request.intent.shotIds.map(id => ({ ...request, intent: { ...request.intent, shotIds: [id] } }))
     case 'watch':
       return request.intent.segments.map(segment => ({ ...request, intent: { ...request.intent, segments: [segment] } }))
     default:
