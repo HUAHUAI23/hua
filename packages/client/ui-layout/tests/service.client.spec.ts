@@ -84,6 +84,31 @@ describe('LayoutController', () => {
     expect(second.closeRightbar).toHaveBeenCalledTimes(1)
   })
 
+  it('defers only departures and resumes only the latest still available destination once', () => {
+    const panels = fakePanels()
+    const editor = 'editor' as MainPanelId
+    const other = 'other' as MainPanelId
+    let available = true
+    const service = new LayoutController(panels, id => id === editor || available, createSnapshotStore({ activePanelId: editor }))
+    const pending: (() => void)[] = []
+    const remove = service.deferPanelLeave(editor, resume => pending.push(resume))
+    service.selectPanel(editor)
+    expect(pending).toHaveLength(0)
+    service.selectPanel(null)
+    service.selectPanel(other)
+    pending[0]!()
+    available = false
+    pending[1]!()
+    expect(panels.selectPanel).toHaveBeenCalledTimes(1)
+    service.selectPanel(null)
+    pending[2]!()
+    pending[2]!()
+    expect(panels.selectPanel).toHaveBeenCalledTimes(2)
+    remove()
+    service.selectPanel(null)
+    expect(panels.selectPanel).toHaveBeenCalledTimes(3)
+  })
+
   it('rejects an absent main entry without changing selection or cancelling pending navigation', () => {
     const panels = fakePanels()
     const present = new Set(['panel-a'])

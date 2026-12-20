@@ -2,8 +2,8 @@
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { DocumentScope, DocumentView } from '@hua/documents/types'
 import type { ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
+import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   CreateScriptInput,
@@ -19,6 +19,7 @@ import type {
   ScriptId,
   ScriptSummary,
   ScriptView,
+  Step,
 } from '@hua/playbooks/types'
 
 /** Minimal canvas metadata needed for workspace scope selection and conversation retention. */
@@ -57,11 +58,17 @@ export interface PlaybooksActions {
   readMethod(id: MethodId): Promise<MethodSnapshot>
   publishMethod(scope: DocumentScope, definition: MethodDefinition): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
+  readDraft(id: DocumentId, version?: number): Promise<DocumentContent>
+  draftStaleness(id: DocumentId): Promise<BasisStaleness>
+  draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
+  restoreDraft(id: DocumentId, version: number, expectedVersion: number): Promise<void>
+  amend(step: Step, draft: BasisRef): Promise<ScriptView>
+  onDocumentUpdate?(listener: (id: DocumentId) => void): () => void
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
   ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference
   openCanvas(canvasId?: CanvasId): void
-  openDocuments?(scope?: DocumentScope): void
+  openDocuments?(scope?: DocumentScope, documentId?: DocumentId): void
   onNavigate?(listener: (target: PlaybookNavigateTarget) => void): () => void
   onReset?(listener: () => void): () => void
 }

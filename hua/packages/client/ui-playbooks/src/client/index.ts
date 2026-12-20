@@ -3,6 +3,7 @@ import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
+import type {} from '@hua/ui-documents/client'
 import type {} from '@hua/ui-layout-host/remote'
 import composeRemote from '@hua/compose/remote'
 import playbooksRemote from '@hua/playbooks/remote'
@@ -218,6 +219,15 @@ function registerPlaybooks(ctx: Context): void {
     readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope).then(unwrap),
+    readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
+    draftStaleness: id => ctx.remote.documents.staleness(id).then(unwrap),
+    draftHistory: id => ctx.remote.documents.history(id).then(unwrap),
+    restoreDraft: async (id, version, expectedVersion) => {
+      const restored = unwrap(await ctx.remote.documents.restoreVersion(id, version, { expectedVersion, author: 'person' }))
+      ctx.emit('hua/documents/client-updated', { documentId: id, version: restored.version })
+    },
+    amend: (step, draft) => ctx.remote.playbooks.amend(step, draft).then(unwrap),
+    onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => { listener(event.documentId) }),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
     ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
     retainSession: (sessionId: SessionId) => {
@@ -233,7 +243,8 @@ function registerPlaybooks(ctx: Context): void {
     openCanvas: () => {
       ctx.layout.selectPanel(CANVAS_PANEL_ID)
     },
-    openDocuments: () => {
+    openDocuments: (scope, documentId) => {
+      if (scope && documentId) ctx.emit('hua/documents/navigate', { scope, documentId })
       ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
     },
     onNavigate: (listener) => {
