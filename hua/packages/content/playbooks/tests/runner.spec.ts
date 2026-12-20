@@ -7,7 +7,7 @@ import {
   screenplayProtocols, type ChainCompletion, type ChainRequest, type ChainRun,
 } from '@hua/chains'
 import { openTestDatabase } from '@hua/db'
-import { createDocumentsService, DOCUMENT_MIGRATIONS, type DocumentScope } from '@hua/documents'
+import { createDocumentsService, DOCUMENT_MIGRATIONS, DocumentError, type DocumentScope } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import { newCanvasId, newProjectId, uuidv7 } from '@hua/ids'
 import {
@@ -603,6 +603,30 @@ describe('持久单步写作运行与候选决策', () => {
     expect(applySpy).not.toHaveBeenCalled()
     policy.allowed = true
     expect(runner.decide(step, started.id, 'reject').activeRun).toBeNull()
+  })
+
+  it.each(['reject', 'adopt'] as const)('写前复核暂时读不到 DOC 时恢复待审，重启后可决定 %s', async action => {
+    const { runner, makeRunner, work, chains, documents, onRun, applySpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state === 'applying') {
+        vi.spyOn(documents, 'list').mockImplementationOnce(() => { throw new DocumentError('HUA_DOC_STORAGE_FAILED') })
+      }
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(expect.objectContaining({
+      code: 'HUA_PLY_STORAGE_FAILED', details: { causeCode: 'HUA_DOC_STORAGE_FAILED' },
+    }))
+    expect(applySpy).not.toHaveBeenCalled()
+    expect(chains.outcome(started.chainRunId!)).toMatchObject({ receipts: [] })
+    const resumed = makeRunner()
+    expect(resumed.read(work.id).activeRun).toMatchObject({
+      id: started.id, state: 'awaiting_checkpoint', errorCode: 'HUA_PLY_STORAGE_FAILED',
+    })
+    expect(resumed.decide(step, started.id, action).activeRun).toBeNull()
+    expect(applySpy).toHaveBeenCalledTimes(action === 'adopt' ? 1 : 0)
   })
 
   it('applying 通知中同步对账和拒绝不能撤销采纳，文档回执与检查点各登记一次', async () => {

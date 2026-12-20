@@ -300,13 +300,15 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     const origin = options.origin()
     const { chainRunId } = run
     commitReceipt(run, pending => {
+      let applyStarted = false
       try {
         // 同步通知可能改变访问权限或 CHN 看不到的间接依据。
         checkCandidate(pending, edit.expectedRevision, true)
+        applyStarted = true
         return options.playbookChains.apply(run.id, chainRunId, origin)
       } catch (cause) {
         const error = mapRunError(cause)
-        if (error.code === 'HUA_PLY_STORAGE_FAILED' || error.code === 'HUA_PLY_OUTCOME_UNKNOWN') {
+        if (applyStarted && (error.code === 'HUA_PLY_STORAGE_FAILED' || error.code === 'HUA_PLY_OUTCOME_UNKNOWN')) {
           throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId }, { cause })
         }
         try {
