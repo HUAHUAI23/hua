@@ -3,7 +3,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRequest } from '@hua/chains'
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
-import { inspectHistory, sameBasis } from './history.ts'
+import { type BasisCache, inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, locate, progression, type Slot } from './positions.ts'
 import { stableReferenceOrder } from './step-request.ts'
@@ -69,6 +69,7 @@ export class ScriptState {
     readonly id: ScriptId,
     public revision: number,
     public updatedAt: number,
+    private readonly basisCache?: BasisCache,
   ) {
     this.slots = expand(method, input.episodes)
   }
@@ -82,12 +83,12 @@ export class ScriptState {
   }
 
   private inspect() {
-    return inspectHistory(this.slots, this.docs, this.method.scope, this.input.source)
+    return inspectHistory(this.slots, this.docs, this.method.scope, this.input.source, this.basisCache)
   }
 
   private summary(valid: ReadonlySet<Slot>): ScriptSummary {
     return {
-      id: this.id, methodId: this.method.id, scope: this.method.scope, title: this.input.title,
+      id: this.id, methodId: this.method.id, scope: { ...this.method.scope }, title: this.input.title,
       revision: this.revision, updatedAt: this.updatedAt, progress: { completed: valid.size, total: this.slots.length },
     }
   }

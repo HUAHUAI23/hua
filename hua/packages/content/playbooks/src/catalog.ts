@@ -9,7 +9,8 @@ import { DocumentIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
-import { expand, validateMethod } from './positions.ts'
+import type { BasisCache } from './history.ts'
+import { validateMethod } from './positions.ts'
 import { basis, ScriptState, validateCreation, validateEpisodes } from './script.ts'
 import { CheckpointReader, saveCheckpoint } from './stored-checkpoints.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
@@ -98,7 +99,11 @@ function scriptSummary(row: SqliteRow): ScriptSummary {
   const methodId = brandString<MethodId>(text(row.method_id))
   const parsed = storedDefinition(row.definition_json, row.fingerprint)
   validateMethod(parsed)
-  const total = expand(parsed, episodes(row.episodes_json)).length
+  const count = episodes(row.episodes_json).length
+  let total = 0
+  for (const stage of parsed.stages) {
+    for (const step of stage.steps) total += step.scope === 'episode' ? count : 1
+  }
   return {
     id: brandString<ScriptId>(text(row.id)), scope, methodId, title: text(row.title),
     revision: number(row.revision), updatedAt: number(row.updated_at), progress: { completed: 0, total },
@@ -146,7 +151,7 @@ export function createPlaybookCatalogCore(
     return storedMethod(row, scope)
   }
 
-  function load(db: SqliteSession, row: SqliteRow, includeActive = false): ScriptState {
+  function load(db: SqliteSession, row: SqliteRow, cache?: BasisCache): ScriptState {
     const scope = storedScope(row)
     authorize(scope)
     const snapshot = method(db, brandString<MethodId>(text(row.method_id)), scope)
@@ -156,9 +161,9 @@ export function createPlaybookCatalogCore(
       episodes: episodes(row.episodes_json),
     }
     const work = new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
-      number(row.revision), number(row.updated_at))
+      number(row.revision), number(row.updated_at), cache)
     checkpoints.load(db, work)
-    if (includeActive) hydrateActive?.(db, work)
+    hydrateActive?.(db, work)
     return work
   }
 
@@ -175,7 +180,18 @@ export function createPlaybookCatalogCore(
   }
 
   function script(db: SqliteSession, id: ScriptId): ScriptState {
-    return load(db, scriptRow(db, id), true)
+    return load(db, scriptRow(db, id))
+  }
+
+  // HuaDb 的读连接独立于所有写连接。只在此连接上比较 data_version，事务和派发复核另行加载。
+  let preview: { version: number; work: Pick<ScriptState, 'id' | 'listItem' | 'view'> } | undefined
+  function previewScript(db: SqliteSession, id: ScriptId) {
+    const version = number(db.get('PRAGMA data_version')?.data_version)
+    const row = scriptRow(db, id)
+    if (preview?.version === version && preview.work.id === id) return preview.work
+    const work = load(db, row, new Map())
+    preview = { version, work }
+    return preview.work
   }
 
   const catalog: Pick<Playbooks,
@@ -224,10 +240,10 @@ export function createPlaybookCatalogCore(
     list(scope, page) {
       authorize(scope)
       return storage(() => database.read(db => pageOf(db, scriptRows, scope, page, row =>
-        row.revision === 1 ? scriptSummary(row) : script(db, brandString<ScriptId>(text(row.id))).listItem())))
+        row.revision === 1 ? scriptSummary(row) : previewScript(db, brandString<ScriptId>(text(row.id))).listItem())))
     },
     read(id, focus) {
-      return storage(() => database.read(db => script(db, id)).view(focus))
+      return storage(() => database.read(db => previewScript(db, id)).view(focus))
     },
     handoff(id, episode) {
       return storage(() => database.read(db => script(db, id).handoff(episode)))

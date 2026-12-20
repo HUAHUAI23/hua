@@ -22,6 +22,9 @@ function matches(a: Position, b: Position): boolean {
   return a.stageId === b.stageId && a.stepId === b.stepId && a.episode === b.episode
 }
 
+/** 同一数据库版本中按 DOC 文档与版本复用的直接依据，不保留正文或失败结果。 */
+export type BasisCache = Map<string, readonly BasisRef[]>
+
 type Reference = Material | Checkpoint
 
 /**
@@ -29,9 +32,12 @@ type Reference = Material | Checkpoint
  * @param docs - 与工作台共用的 DOC 服务。
  * @param scope - 已获授权的作品作用域。
  * @param source - 原文起点，后续写作可使用其新版本。
+ * @param cache - 只读视图在数据库未变时复用的依据。
  * @returns 有效位置、受影响的实际版本及缺失或循环导致的阻塞。
  */
-export function inspectHistory(slots: readonly Slot[], docs: Pick<Documents, 'list' | 'read'>, scope: DocumentScope, source: BasisRef) {
+export function inspectHistory(
+  slots: readonly Slot[], docs: Pick<Documents, 'list' | 'read'>, scope: DocumentScope, source: BasisRef, cache?: BasisCache,
+) {
   const versions = new Map(docs.list(scope).map(d => [d.id, d.currentVersion]))
   const index = new Map(slots.flatMap(slot => slot.history.map(cp => [cp.id, { slot, cp }] as const)))
   const metadata = new Map<string, readonly BasisRef[] | null>()
@@ -46,8 +52,11 @@ export function inspectHistory(slots: readonly Slot[], docs: Pick<Documents, 'li
     if (!metadata.has(id)) {
       let refs: readonly BasisRef[] | null = null
       if (versions.has(ref.documentId)) {
+        const cached = cache?.get(id)
+        if (cached) return cached
         try {
           refs = docs.read(ref.documentId, { version: ref.version, range: { from: 0, to: 0 } }).basisRefs
+          cache?.set(id, refs)
         } catch (cause) {
           if (!(cause instanceof DocumentError)) throw cause
           if (cause.code !== 'HUA_DOC_NOT_FOUND' && cause.code !== 'HUA_DOC_VERSION_NOT_FOUND') {

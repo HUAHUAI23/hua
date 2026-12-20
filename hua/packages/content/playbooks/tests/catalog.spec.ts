@@ -220,3 +220,22 @@ it('历史版本丢失或存储依据不一致时阻止相关位置交接', () =
   database.transaction(db => db.run("UPDATE script_checkpoints SET inputs_json='[{}]' WHERE episode_no=2 AND seq=2"))
   expect(() => service.read(id, step)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
 })
+
+it('列表与焦点切换复用依据，DOC 变更和历史墓碑在作品修订不变时使预览失效', () => {
+  const { database, docs, id, service, scope, step } = restored()
+  const first = service.handoff(id, 1)
+  const read = vi.spyOn(docs, 'read')
+  const summary = service.list(scope).items[0]!
+  expect(summary.progress.completed).toBe(1)
+  expect(read).toHaveBeenCalled()
+  read.mockClear()
+  expect(service.read(id, step).actions).toEqual(['amend'])
+  expect(service.read(id, { ...step, episode: 1 }).actions).toContain('handoff')
+  expect(read).not.toHaveBeenCalled()
+
+  docs.save(first.documentId, '改稿', { expectedVersion: 1, author: 'person' })
+  expect(service.list(scope).items[0]).toMatchObject({ revision: summary.revision, progress: { completed: 0 } })
+  expect(service.read(id, step).changes).toContainEqual(expect.objectContaining({ ...first, currentVersion: 2 }))
+  database.transaction(db => db.run('UPDATE document_versions SET deleted_at=1 WHERE document_id=? AND version=1', [first.documentId]))
+  expect(service.read(id, step).changes).toContainEqual(expect.objectContaining({ ...first, currentVersion: null }))
+})
