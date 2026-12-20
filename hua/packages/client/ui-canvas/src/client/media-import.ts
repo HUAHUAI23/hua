@@ -30,7 +30,7 @@ export function useMediaImport(
     }
   }, [canvasId])
 
-  async function ingest(files: File[], point = anchor.current ?? pointAt()) {
+  async function ingest(files: File[], point = anchor.current ?? pointAt(), audioOnly = false) {
     if (disabled || active.current || !point || !files.length) return
     focus()
     const controller = new AbortController()
@@ -55,6 +55,10 @@ export function useMediaImport(
           continue
         }
         const media = LocalUploadMediaSchema.parse(await response.json())
+        if (audioOnly && media.kind !== 'audio') {
+          failure = 'mediaImportFailed'
+          continue
+        }
         controller.signal.throwIfAborted()
         const created = await create({ ...media, name: file.name.trim() || media.mediaObjectId }, {
           x: point.x + index % 3 * 320, y: point.y + Math.floor(index / 3) * 260,
@@ -92,9 +96,12 @@ export function useMediaImport(
       void ingest(Array.from(event.dataTransfer.files), pointAt(event.clientX, event.clientY))
     },
   }
-  return { handlers, picker, state, ingest, dismiss: () => { setState('idle') }, choose(point: Point) {
+  return { handlers, picker, state, ingest, dismiss: () => { setState('idle') }, choose(point: Point, audioOnly: boolean) {
+    if (!picker.current) return
+    picker.current.multiple = !audioOnly
+    picker.current.accept = audioOnly ? 'audio/*,.wav,.mp3,.m4a,.ogg' : 'image/*,video/*,audio/*'
     anchor.current = point
     focus()
-    picker.current?.click()
+    picker.current.click()
   } }
 }

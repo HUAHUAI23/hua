@@ -1,3 +1,4 @@
+import { IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
@@ -189,7 +190,7 @@ const noopSubscribe = () => () => {}
 const REVEAL_DURATION_MS = 300
 
 /** Node kinds offered by the canvas add menu, in menu order. */
-export const CANVAS_ADD_MENU_KINDS = ['image_generation', 'video_generation', 'local_upload', 'text', 'node_group', 'flow_group'] as const
+export const CANVAS_ADD_MENU_KINDS = ['image_generation', 'video_generation', 'local_upload', 'audio', 'text', 'node_group', 'flow_group'] as const
 /** One entry of the canvas add menu. */
 export type CanvasAddMenuKind = (typeof CANVAS_ADD_MENU_KINDS)[number]
 
@@ -201,13 +202,14 @@ interface ConnectionDrop {
 
 const ADD_MENU_WIDTH = 304
 const ADD_MENU_MIN_WIDTH = 248
-const ADD_MENU_MAX_HEIGHT = 384
+const ADD_MENU_MAX_HEIGHT = 432
 const ADD_MENU_MARGIN = 12
 
 function addMenuCopy(kind: CanvasAddMenuKind, t: PropsLocale<'huaFlow'>['t']): { readonly label: string; readonly hint: string } {
   switch (kind) {
     case 'image_generation': return { label: t('image'), hint: t('addImageHint') }
     case 'video_generation': return { label: t('addVideo'), hint: t('addVideoHint') }
+    case 'audio': return { label: t('addAudio'), hint: t('addAudioHint') }
     case 'local_upload': return { label: t('addLocalUpload'), hint: t('addLocalUploadHint') }
     case 'text': return { label: t('addText'), hint: t('addTextHint') }
     case 'node_group': return { label: t('addNodeGroup'), hint: t('addNodeGroupHint') }
@@ -216,6 +218,7 @@ function addMenuCopy(kind: CanvasAddMenuKind, t: PropsLocale<'huaFlow'>['t']): {
 }
 
 function AddMenuIcon({ kind }: { readonly kind: CanvasAddMenuKind }) {
+  if (kind === 'audio') return <IconSpeakerOutlineRegular size={16} />
   const paths = (() => {
     switch (kind) {
       case 'image_generation': return <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></>
@@ -329,7 +332,6 @@ export function Surface({
     void registryVersion
     return {
       image_generation: RegisteredNodeView,
-      local_upload: RegisteredNodeView,
       ...buildNodeTypes(registry),
     }
   }, [registry, registryVersion])
@@ -648,9 +650,12 @@ export function Surface({
   useEffect(() => {
     if (addition && mirror && mirror.seq > addition.seq) setAddition(undefined)
     if (!pendingSelection || !mirror || mirror.seq < pendingSelection.seq) return
-    setPendingSelection(undefined)
     const target = graph?.nodes.find(node => node.id === pendingSelection.nodeId)
-    if (!target) return
+    if (!target && mirror.getNode(pendingSelection.nodeId)) return
+    if (!target || target.selected) {
+      setPendingSelection(undefined)
+      return
+    }
     setGraph(current => current && {
       ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === target.id })),
     })
@@ -1526,8 +1531,8 @@ export function Surface({
   }, [disabled, edgeForDrop, flowPoint])
   const createFromMenu = (kind: CanvasAddMenuKind, point: NonNullable<typeof addMenu>) => {
     if (disabled) return
-    if (kind === 'local_upload') {
-      mediaImport.choose(point)
+    if (kind === 'local_upload' || kind === 'audio') {
+      mediaImport.choose(point, kind === 'audio')
       return
     }
     if (kind === 'image_generation' && !point.drop) {
@@ -1630,10 +1635,10 @@ export function Surface({
       void edit(redo ? 'redo' : 'undo')
     }}
     role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
-    <input hidden type="file" multiple accept="image/*,video/*,audio/*" ref={mediaImport.picker} onChange={event => {
+    <input hidden type="file" ref={mediaImport.picker} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? [])
       event.currentTarget.value = ''
-      void mediaImport.ingest(files)
+      void mediaImport.ingest(files, undefined, !event.currentTarget.multiple)
     }} />
     <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
@@ -1686,6 +1691,7 @@ export function Surface({
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"
         data-image-selected={selectedNode?.data.nodeType === 'image_generation'}
+        data-audio-selected={selectedNode?.data.nodeType === 'local_upload' && selectedNode.data.media?.kind === 'audio'}
         data-selected-count={selectedNodes.length}
       >
         <span className={css.selectionSummary}>
