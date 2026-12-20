@@ -214,7 +214,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         const videoVersions = inspector.getByTestId(/^version-item-task:.*:0$/)
         await expect(videoVersions).toHaveCount(1)
         const originalKey = await videoVersions.getAttribute('data-version-key')
-        await pageAfterRestart.locator('[data-node-toolbar]').getByRole('button', { name: /Run node|运行节点/ }).click()
+        await inspector.getByTestId('node-run-button').click()
 
         await expect(videoVersions).toHaveCount(2)
 
