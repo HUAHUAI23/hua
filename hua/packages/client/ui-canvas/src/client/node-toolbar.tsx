@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useRef, type ReactNode } from '
 import { createPortal } from 'react-dom'
 import { NodeToolbar, Position } from '@xyflow/react'
 import {
-  IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCursorOutlineRegular,
+  Tooltip, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCursorOutlineRegular,
   IconFullscreenOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CanvasNode } from '@hua/contracts'
@@ -28,9 +28,11 @@ function Glyph({ path }: { path: string }) {
 function Action({ label, disabled, click, children, showLabel }: {
   label: string; disabled?: boolean; click(): void; children: ReactNode; showLabel?: boolean
 }) {
-  return <button type="button" aria-label={label} title={label} disabled={disabled} data-labeled={showLabel}
-    onPointerDown={event => { event.stopPropagation() }}
-    onClick={event => { event.stopPropagation(); click() }}>{children}{showLabel && <span>{label}</span>}</button>
+  return <Tooltip label={label} side="top" portal disabled={Boolean(showLabel)}>
+    <button type="button" aria-label={label} disabled={disabled} data-labeled={showLabel}
+      onPointerDown={event => { event.stopPropagation() }}
+      onClick={event => { event.stopPropagation(); click() }}>{children}{showLabel && <span>{label}</span>}</button>
+  </Tooltip>
 }
 
 function GroupModeMenu({ flow, reason, t, change }: {
@@ -57,7 +59,14 @@ function GroupModeMenu({ flow, reason, t, change }: {
       {icon(flow)}{label}<IconChevronDownOutlineRegular size={13} />
     </button>
     <div popover="auto" ref={menu} className={css.groupModes} role="menu" aria-label={t('runMode')}
-      onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+      onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
+      onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          const options = event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')
+          Array.from(options).find(button => button !== document.activeElement)?.focus()
+        }
+      }}>
       <strong>{t('runMode')}</strong>
       {[true, false].map(automatic =>
         <button key={String(automatic)} type="button" role="menuitemradio" aria-checked={automatic === flow}
@@ -94,6 +103,9 @@ export function GroupActions({ id, flow, canRun, busy, nested, run, ungroup, t }
   </>, slot.element)
 }
 
+// Groups render behind their members. Keep their controls above the interactive pane.
+const toolbarStyle = { zIndex: 5 }
+
 interface ToolbarProps extends Pick<CanvasNodeUiProps, 't'> {
   node: CanvasNode
   disabled: boolean
@@ -117,7 +129,7 @@ export function CanvasNodeToolbar({ node, t, disabled, runSlot, detach, fullscre
   const group = data.nodeType === 'flow_group' || data.nodeType === 'node_group'
   const upload = data.nodeType === 'local_upload'
   if (!media && !group && !node.frame.parentId) return null
-  return <NodeToolbar nodeId={node.id} isVisible position={Position.Top} offset={upload ? 10 : 12} className="nodrag nopan nowheel"
+  return <NodeToolbar style={toolbarStyle} nodeId={node.id} isVisible position={Position.Top} offset={upload ? 10 : 12} className="nodrag nopan nowheel"
     onMouseEnter={enter} onMouseLeave={leave} onFocusCapture={enter} onBlurCapture={leave}>
     <div className={css.nodeToolbar} role="toolbar" aria-label={t('nodeActions')} data-node-toolbar={node.id}>
       {group && <span ref={runSlot} />}

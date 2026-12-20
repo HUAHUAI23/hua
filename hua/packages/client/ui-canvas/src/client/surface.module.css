@@ -629,6 +629,8 @@
   white-space: nowrap;
 }
 .surface .contextMenuItem, .contextMenuItem {
+  border: 0;
+  background: transparent;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1825,8 +1827,9 @@
   box-shadow: 0 3px 14px #0002;
 }
 .nodeToolbar > span { display: contents; }
-.surface .nodeToolbar > button, .surface .nodeToolbar > span > button { display: flex; align-items: center; justify-content: center; gap: 6px; transition: color 150ms, background 150ms; width: 28px; height: 28px; padding: 0; border-radius: 6px; }
-.surface .nodeToolbar button:hover { color: var(--dsw-alias-label-primary); }
+.surface .nodeToolbar > button, .surface .nodeToolbar > span > button { display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; transition: color 150ms, background 150ms; width: 28px; height: 28px; padding: 0; border-radius: 6px; }
+.surface .nodeToolbar button:hover:not(:disabled) { color: var(--ink); background: var(--node-fill); }
+.surface .nodeToolbar button:disabled { color: var(--node-caption); opacity: 1; }
 
 .outputStrip {
   position: absolute;
@@ -1926,7 +1929,7 @@
 .surface .nodeToolbar button[data-mode] { width: auto; padding-inline: 8px; font-size: 12px; font-weight: 500; }
 .groupModes { margin: 0; inset: auto; width: min(320px, 100vw - 24px); max-height: calc(100dvh - 24px); padding: 4px; box-sizing: border-box; border-radius: 6px; border: 1px solid var(--node-border); color: var(--ink); background: var(--dsw-alias-bg-base); box-shadow: 0 6px 24px #0002; }
 .groupModes strong, .groupModes > small { display: block; padding: 8px; font-weight: 500; }
-.surface .groupModes button { display: grid; grid-template-columns: 16px 1fr 16px; align-items: start; gap: 8px; padding: 12px 8px; width: 100%; white-space: normal; text-align: start; font-size: 14px; }
+.surface .groupModes button { border: 0; border-radius: 6px; display: grid; grid-template-columns: 16px 1fr 16px; align-items: start; gap: 8px; padding: 12px 8px; width: 100%; white-space: normal; text-align: start; font-size: 14px; }
 .groupModes small { display: block; margin-top: 4px; color: var(--muted-ink); font-size: 12px; line-height: 20px; }
 .groupModes > small { border-top: 1px solid var(--node-border); }
 .audioViewer { position: fixed; inset: 0; max-width: none; max-height: none; width: 100vw; height: 100dvh; box-sizing: border-box; border: 0; color: white; background: #000e; }

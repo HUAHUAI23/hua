@@ -1772,6 +1772,16 @@ export function Surface({
       !target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')
   }
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
+    onFocusCapture={event => {
+      const id = event.target.closest<HTMLElement>('.react-flow__node-local_upload')?.dataset.id
+      if (id) {
+        enterUpload()
+        setHoveredUpload(effectiveGetNode(id)?.id)
+      }
+    }}
+    onBlurCapture={event => {
+      if (event.target.closest('.react-flow__node-local_upload')) leaveUpload()
+    }}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onPaste={event => {
       if (event.clipboardData.files.length || event.clipboardData.types.includes('Files')) {
