@@ -4,7 +4,8 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasIdSchema, ProjectIdSchema } from '@hua/contracts'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import { z } from 'zod'
-import { ComposeError } from './contract.ts'
+import { exportMovie } from './export.ts'
+import { ComposeError, ComposeTaskIdSchema } from './contract.ts'
 import { EditListSchema, type EditList } from './edl.ts'
 import type { ComposeDraft, ComposeScope, ComposeInput, ComposeIssue, ComposeReply } from './types.ts'
 
@@ -77,6 +78,22 @@ export class ComposeController extends TypertRemoteService {
       const task = await this.ctx.compose.create(id, edl, { author: 'person' }, z.uuid().parse(key))
       return { kind: 'submitted', taskId: task.taskId }
     })
+  }
+
+  /**
+   * @param projectId - 任务所属项目。
+   * @param taskId - 已成功的任务。
+   * @param signal - 断开时取消未完成的复制。
+   * @returns 用户确认后的保存结果。
+   */
+  @Remote
+  async save(projectId: ProjectId, taskId: string, signal: AbortSignal): Promise<'saved' | 'cancelled'> {
+    const task = this.ctx.compose.get(this.project(projectId), ComposeTaskIdSchema.parse(taskId))
+    if (task.status !== 'succeeded' || !task.outputMediaId) throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
+    const store = this.ctx.mediaStore
+    const object = store.get(task.outputMediaId)
+    if (!object) throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE')
+    return exportMovie(store.pathFor(task.outputMediaId), object.bytes, signal)
   }
 
   private async check(projectId: ProjectId, draft: ComposeDraft,
