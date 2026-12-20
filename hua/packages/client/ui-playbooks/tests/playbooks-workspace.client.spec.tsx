@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
 import { createFakeDocuments, type DocumentScope } from '@hua/documents'
-import { newCanvasId, type CanvasId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newProjectId, type CanvasId } from '@hua/ids'
 import {
   createFakePlaybooks,
   type CreateScriptInput,
@@ -163,6 +163,61 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
 }
 
 describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-trip flows', () => {
+  it('重连换序后继续使用作品原画布，画布改属或移除后要求重新选择', async () => {
+    const a = { id: newCanvasId(), projectId: newProjectId(), title: 'A' }
+    const b = { id: newCanvasId(), projectId: newProjectId(), title: 'B' }
+    const canvases = [a, b]
+    const bench = createFakeWorkbench(canvases)
+    const scope: DocumentScope = { kind: 'project', id: a.projectId }
+    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const source = bench.documents.create(scope, { title: 'Novel', kind: 'text', content: 'Story', author: 'person' })
+    const script = bench.playbooks.create(scope, {
+      title: 'Script A', methodId: method.id,
+      source: { documentId: source.id, version: source.currentVersion },
+      episodes: [{ episode: 1, title: 'One' }, { episode: 2, title: 'Two' }],
+    })
+    let reset: () => void
+    const compose: NonNullable<PlaybooksActions['compose']> = {
+      plan: vi.fn().mockResolvedValue({ kind: 'planned', draft: {
+        version: 1, tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },
+        clips: [{ mediaId: newMediaObjectId(), inMs: 0, outMs: 4000, audio: 'keep', dissolveMs: 0 }],
+      } }),
+      validate: vi.fn().mockResolvedValue({ kind: 'validated', durationMs: 3770, requiredBytes: 1024 }),
+      create: vi.fn().mockResolvedValue({ kind: 'submitted', taskId: 'receipt-A' }),
+    }
+    const actions: PlaybooksActions = {
+      ...bench.actions, compose, listCanvases: async () => [...canvases],
+      onReset: listener => { reset = listener; return () => {} },
+    }
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${script.id}`))
+    fireEvent.click(await screen.findByText(en.composeTitle))
+    canvases.reverse()
+    act(() => reset())
+    const select = screen.getByTestId<HTMLSelectElement>('playbooks-scope-select')
+    await waitFor(() => expect(select.options[0]?.value).toBe(b.id))
+    expect(select.value).toBe(a.id)
+    fireEvent.click(screen.getByText(en.composeLoad))
+    await screen.findByText(en.composeCheck)
+    expect(compose.plan).toHaveBeenCalledWith({ projectId: a.projectId, canvasId: a.id })
+    fireEvent.click(screen.getByText(en.composeCheck))
+    await screen.findByText(/3770 ms/)
+    fireEvent.click(screen.getByText(en.composeCreate))
+    await screen.findByText(/receipt-A/)
+    expect(compose.create).toHaveBeenCalledWith(expect.objectContaining({ projectId: a.projectId }), expect.any(String))
+
+    canvases[1] = { ...a, projectId: b.projectId }
+    act(() => reset())
+    await screen.findByText(en.canvasUnavailable)
+    expect(screen.queryByText(en.composeTitle)).toBeNull()
+    canvases.pop()
+    act(() => reset())
+    await waitFor(() => expect(select.options).toHaveLength(2))
+    expect(select.value).toBe('')
+    fireEvent.change(select, { target: { value: b.id } })
+    await screen.findByTestId('playbooks-scripts-empty')
+  })
+
   it('renders empty states (no scope, empty scripts, empty methods, no source doc -> open DOC)', async () => {
     const t = createTranslator('en')
     const emptyCanvasBench = createFakeWorkbench([])

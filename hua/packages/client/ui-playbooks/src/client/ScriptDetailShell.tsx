@@ -5,7 +5,7 @@ import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
 import type { CanvasId } from '@hua/ids'
 import { ComposeEditor } from './ComposeEditor.tsx'
-import { mapPlaybookErrorKey } from './domain.ts'
+import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
@@ -144,6 +144,10 @@ export function ScriptDetailShell({
 
   const hasError = !view && syncError !== undefined
   const activeError = syncError
+
+  if (view && !isSamePlaybookScope(view.scope, scope)) {
+    return <p className={styles.stateBox} role="alert">{t('canvasUnavailable')}</p>
+  }
 
   return (
     <div className={styles.detailShell} data-testid="playbook-script-detail">
