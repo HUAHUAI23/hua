@@ -39,15 +39,17 @@ export async function apply(ctx: Context, config: Partial<ComposeConfig> = {}): 
   const start = preparePersistentCompose(ctx)
   await recoverWorkspaces(ctx, workRoot, resolved)
   const pending = new Set<Promise<void>>()
-  ctx.effect(() => async () => { await Promise.all(pending) }, 'compose workspace cleanup')
-  ctx.on('hua/task/local-settled', ({ taskId }) => {
-    const generation = retained.get(taskId)
-    if (generation === undefined) return
-    retained.delete(taskId)
-    const cleanup = removeWorkspace(workRoot, { taskId, generation }).catch((error: unknown) => {
-      ctx.logger.warn('合成临时目录清理失败，将在下次启动时重试', { taskId, error })
-    }).finally(() => { pending.delete(cleanup) })
-    pending.add(cleanup)
-  })
-  start(options, createPersistentComposeExecutor(options, mediaStore))
+  ctx.effect(function* () {
+    yield async () => { await Promise.all(pending) }
+    yield ctx.on('hua/task/local-settled', ({ taskId }) => {
+      const generation = retained.get(taskId)
+      if (generation === undefined) return
+      retained.delete(taskId)
+      const cleanup = removeWorkspace(workRoot, { taskId, generation }).catch((error: unknown) => {
+        ctx.logger.warn('合成临时目录清理失败，将在下次启动时重试', { taskId, error })
+      }).finally(() => { pending.delete(cleanup) })
+      pending.add(cleanup)
+    })
+    yield start(options, createPersistentComposeExecutor(options, mediaStore))
+  }, 'compose execution and workspace cleanup')
 }

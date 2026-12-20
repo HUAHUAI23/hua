@@ -229,6 +229,83 @@ it.each([
 
 const resident = "require('node:fs').writeFileSync(process.argv[1], 'partial'); setInterval(() => {}, 1000)"
 
+it('卸载中止提交预检，迟到的预检结果和旧服务都不能入队', async () => {
+  const { composePlugin, submit, tasks, projectId, refs, run } = await setup()
+  const started = Promise.withResolvers<AbortSignal>()
+  run.mockImplementationOnce(async (_args, options) => {
+    const signal = options!.signal!
+    started.resolve(signal)
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    return ''
+  })
+  const request = expect(submit()).rejects.toMatchObject({ code: 'HUA_COMPOSE_INTERRUPTED' })
+  const signal = await started.promise
+  await composePlugin.dispose()
+  expect(signal.aborted).toBe(true)
+  await request
+  await expect(submit()).rejects.toMatchObject({ code: 'HUA_COMPOSE_INTERRUPTED' })
+  expect(tasks.list(projectId, 20)).toEqual([])
+  expect(refs()).toEqual([])
+})
+
+it('导入完成时卸载，等待终态监听清理已保留的成片目录', async () => {
+  const { ctx, composePlugin, tasks, submit, projectId, refs, receipts, settled, imports, root } = await setup()
+  const { taskId } = await submit()
+  let disposal: Promise<void> | undefined
+  ctx.on('hua/task/local-updated', ({ progress }) => {
+    if (progress.stage === 'import' && progress.completed === 1) disposal = composePlugin.dispose()
+  })
+  const result = await tasks.run(projectId, taskId)
+  expect(disposal).toBeDefined()
+  await disposal
+  expect(result).toMatchObject({ status: 'failed', error: { code: 'HUA_COMPOSE_INTERRUPTED', stage: 'import' } })
+  expect(imports).toHaveLength(1)
+  expect(settled).toEqual(['failed'])
+  expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
+  expect(refs()).toEqual([])
+  expect(await readdir(root)).toEqual([])
+})
+
+it('只卸载 CMP 会终止常驻转码并完成结算，同一 TSK 重载后不重复发布', async () => {
+  const { ctx, composePlugin, tasks, submit, projectId, refs, receipts, settled, imports, root, run, edl, key } = await setup()
+  const { taskId } = await submit()
+  const part = join(root, taskId, '1', 'partial.mp4')
+  const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+  const render = run.getMockImplementation()!
+  let signal: AbortSignal | undefined
+  run.mockImplementation((args, options) => {
+    if (!args.at(-1)?.endsWith('normalized.mp4')) return render(args, options)
+    signal = options?.signal
+    return execute(ctx.subprocess, Config({ resourceRoot: root }), AbortSignal.timeout(15000),
+      process.execPath, ['-e', resident, part], options ?? {})
+  })
+  const running = tasks.run(projectId, taskId)
+  await vi.waitFor(() => { expect(existsSync(part)).toBe(true) }, { timeout: 5000 })
+  const child = spawn.mock.results[0]
+  if (child?.type !== 'return') throw new Error('Expected a managed child process')
+  expect(signal?.aborted).toBe(false)
+  await composePlugin.dispose()
+  expect(signal?.aborted).toBe(true)
+  expect(await child.value.waitForExit(AbortSignal.timeout(1000))).toBe(true)
+  expect(settled).toEqual(['failed'])
+  expect(refs()).toEqual([])
+  expect(await readdir(root)).toEqual([])
+  const result = await running
+  expect(result).toMatchObject({ status: 'failed', error: { code: 'HUA_COMPOSE_INTERRUPTED', stage: 'transcode' } })
+  run.mockClear()
+  for (let i = 0; i < 2; i++) {
+    const plugin = await ctx.plugin(Compose, {}).await()
+    expect(await ctx.compose.create(projectId, edl, agent, key)).toMatchObject({ taskId, status: 'failed' })
+    expect(tasks.get(projectId, taskId)).toEqual(result)
+    expect(refs()).toEqual([])
+    expect(receipts()).toEqual([{ task_id: taskId, state: 'pending' }])
+    expect(settled).toEqual(['failed'])
+    expect(imports).toEqual([])
+    expect(run).not.toHaveBeenCalled()
+    await plugin.dispose()
+  }
+})
+
 it.skipIf(process.platform === 'win32')('恢复时终止本代次的常驻命令，确认退出后清理并只结算一次', async () => {
   const { tasks, submit, projectId, refs, receipts, boot, settled, root } = await setup()
   const { taskId } = await submit()

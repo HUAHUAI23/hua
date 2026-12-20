@@ -88,44 +88,73 @@ export function preparePersistentCompose(ctx: Context) {
 
 function activateCompose(ctx: Context, options: ComposePreflightOptions, executor: ComposeExecutor) {
   const { huaDb, localTasks, mediaStore } = ctx
-  ctx.effect(() => mediaStore.registerOwnerKind(ownerKind, 'local'), 'compose media owner')
-  ctx.effect(() => mediaStore.registerOwnerScope(ownerKind, id => {
-    const row = huaDb.read(db => db.get('SELECT project_id FROM compose_jobs WHERE task_id=?', [id]))
-    return row && ProjectIdSchema.parse(row.project_id)
-  }), 'compose media project scope')
-  // TSK 注册执行器时同步结算中断任务，随后调度排队任务。
-  huaDb.transaction(db => {
-    const jobs = db.all(`SELECT task_id, project_id FROM compose_jobs
-      WHERE task_id IN (SELECT task_id FROM compose_job_inputs)`)
-    for (const row of jobs) {
-      const id = ComposeTaskIdSchema.parse(row.task_id)
-      const task = localTasks.get(ProjectIdSchema.parse(row.project_id), id)
-      if (task.status !== 'queued' && task.status !== 'running') continue
-      const owner = { kind: ownerKind, id, role: 'input' }
-      for (const input of db.all('SELECT media_id FROM compose_job_inputs WHERE task_id=?', [id])) {
-        mediaStore.ref(MediaObjectIdSchema.parse(input.media_id), owner, db)
-      }
+  const stop = new AbortController()
+  const pending = new Set<Promise<unknown>>()
+  const signal = options.signal ? AbortSignal.any([stop.signal, options.signal]) : stop.signal
+
+  function track<T>(work: Promise<T>): Promise<T> {
+    pending.add(work)
+    const done = () => { pending.delete(work) }
+    void work.then(done, done)
+    return work
+  }
+
+  function preflight(projectId: ProjectId, edl: EditList) {
+    stop.signal.throwIfAborted()
+    return track(preflightCompose({ ...options, signal }, projectId, edl))
+  }
+
+  async function execute(execution: LocalTaskExecution): Promise<LocalTaskOutcome> {
+    const { projectId, taskId } = execution
+    let edl: EditList
+    try {
+      edl = huaDb.read(db => readEdl(db, projectId, taskId))
+    } catch {
+      return { status: 'failed', error: { code: 'HUA_COMPOSE_PERSISTENCE_FAILED', stage: 'check' } }
     }
-  })
-  ctx.effect(() => localTasks.registerExecutor('compose', {
-    async run(execution) {
-      const { projectId, taskId } = execution
-      let edl: EditList
-      try {
-        edl = huaDb.read(db => readEdl(db, projectId, taskId))
-      } catch {
-        return { status: 'failed', error: { code: 'HUA_COMPOSE_PERSISTENCE_FAILED', stage: 'check' } }
+    const signal = AbortSignal.any([stop.signal, execution.signal])
+    const outcome = await executor.run({ ...execution, signal }, edl)
+    if (!stop.signal.aborted) return outcome
+    const { stage } = localTasks.get(projectId, taskId).progress
+    return { status: 'failed', error: { code: 'HUA_COMPOSE_INTERRUPTED', stage } }
+  }
+
+  const dispose = ctx.effect(function* () {
+    yield mediaStore.registerOwnerKind(ownerKind, 'local')
+    yield mediaStore.registerOwnerScope(ownerKind, id => {
+      const row = huaDb.read(db => db.get('SELECT project_id FROM compose_jobs WHERE task_id=?', [id]))
+      return row && ProjectIdSchema.parse(row.project_id)
+    })
+    // TSK 注册执行器时同步结算中断任务，随后调度排队任务。
+    huaDb.transaction(db => {
+      const jobs = db.all(`SELECT task_id, project_id FROM compose_jobs
+        WHERE task_id IN (SELECT task_id FROM compose_job_inputs)`)
+      for (const row of jobs) {
+        const id = ComposeTaskIdSchema.parse(row.task_id)
+        const task = localTasks.get(ProjectIdSchema.parse(row.project_id), id)
+        if (task.status !== 'queued' && task.status !== 'running') continue
+        const owner = { kind: ownerKind, id, role: 'input' }
+        for (const input of db.all('SELECT media_id FROM compose_job_inputs WHERE task_id=?', [id])) {
+          mediaStore.ref(MediaObjectIdSchema.parse(input.media_id), owner, db)
+        }
       }
-      return executor.run(execution, edl)
-    },
-    onSettled(db, task) {
-      const owner = { kind: ownerKind, id: task.taskId, role: 'input' }
-      // 独立记录输入，清单损坏时仍可释放引用。
-      const refs = db.all('DELETE FROM compose_job_inputs WHERE task_id=? RETURNING media_id', [task.taskId])
-      for (const ref of refs) mediaStore.unref(MediaObjectIdSchema.parse(ref.media_id), owner, db)
-      return executor.onSettled?.(db, task)
-    },
-  }), 'compose executor')
+    })
+    // 逆序卸载。TSK 等待同一个执行 Promise 后同步结算，期间仍需 MED 注册。
+    yield async () => {
+      stop.abort(new ComposeError('HUA_COMPOSE_INTERRUPTED'))
+      await Promise.allSettled(pending)
+    }
+    yield localTasks.registerExecutor('compose', {
+      run(execution) { return track(execute(execution)) },
+      onSettled(db, task) {
+        const owner = { kind: ownerKind, id: task.taskId, role: 'input' }
+        // 独立记录输入，清单损坏时仍可释放引用。
+        const refs = db.all('DELETE FROM compose_job_inputs WHERE task_id=? RETURNING media_id', [task.taskId])
+        for (const ref of refs) mediaStore.unref(MediaObjectIdSchema.parse(ref.media_id), owner, db)
+        return executor.onSettled?.(db, task)
+      },
+    })
+  }, 'compose executor and media references')
 
   function summary(task: LocalTask): ComposeView {
     const row = huaDb.read(db => db.get('SELECT duration_ms FROM compose_jobs WHERE project_id=? AND task_id=?', [task.projectId, task.taskId]))
@@ -134,10 +163,11 @@ function activateCompose(ctx: Context, options: ComposePreflightOptions, executo
 
   const service: Compose = {
     async validate(projectId, edl) {
-      const { durationMs, requiredBytes } = await preflightCompose(options, projectId, edl)
+      const { durationMs, requiredBytes } = await preflight(projectId, edl)
       return { durationMs, requiredBytes }
     },
     async create(projectId, edl, initiator, idempotencyKey) {
+      stop.signal.throwIfAborted()
       const snapshot = structuredClone(edl)
       const json = canonicalJson(snapshot)
       const request: LocalTaskRequest = {
@@ -146,7 +176,8 @@ function activateCompose(ctx: Context, options: ComposePreflightOptions, executo
       try {
         const prior = localTasks.findByKey(request)
         if (prior) return summary(prior)
-        const { durationMs } = await preflightCompose(options, projectId, snapshot)
+        const { durationMs } = await preflight(projectId, snapshot)
+        stop.signal.throwIfAborted()
         const task = localTasks.enqueue(request, (db, taskId) => {
           const now = Date.now()
           db.run(`INSERT INTO compose_jobs(task_id,project_id,edl_json,edl_hash,duration_ms,created_at,updated_at)
@@ -181,4 +212,5 @@ function activateCompose(ctx: Context, options: ComposePreflightOptions, executo
     },
   }
   ctx.provide('compose', service)
+  return dispose
 }
