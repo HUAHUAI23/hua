@@ -1,4 +1,5 @@
 import { ReadableStream } from 'node:stream/web'
+import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
@@ -31,7 +32,7 @@ async function setup(options: Parameters<typeof host>[0] = {}) {
 }
 
 it('rejects extra modules and refuses binding when conditional tools did not register', async () => {
-  const rows = generalConfig.directorPlugins
+  const rows: PresetDefinition['plugins'] = generalConfig.directorPlugins
   expect(() => directorDefinition([...rows, { id: 'extra', name: '@deepseek-ai/dsh-tool-shell' }])).toThrow('unexpected plugin')
   expect(() => directorDefinition(rows.filter(row => row.name !== '@hua/tool-compose'))).toThrow('@hua/tool-compose')
   const { ctx, open } = await host()
@@ -45,7 +46,7 @@ it('filters late registrations, shadow definitions and user-denied tools even fo
   const { ctx, agent, tools, invoke, id, a, open } = await setup()
   const general = await open('general')
   const template = ctx.tools.get('todo_write', general)!
-  const execute = vi.fn(template.execute)
+  const execute = vi.fn(template.execute.bind(template))
   ctx.tools.register({ ...template, name: 'shell', execute })
   agent.ctx.tools.register({ ...template, name: 'canvas_read', execute })
   agent.ctx.tools.register({ ...template, name: 'web_fetch', execute })
