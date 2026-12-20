@@ -25,7 +25,11 @@ function decodeCandidate(content: string | null): Shot[] {
   }
 }
 
-function checkTimeline(shots: readonly Shot[], duration: number): void {
+/**
+ * @param shots - 依时间排列的完整镜头集。
+ * @param duration - 原片时长（毫秒）。
+ */
+export function checkTimeline(shots: readonly Shot[], duration: number): void {
   const ids = new Set<string>()
   let end = 0
   for (const { shotId, startMs, endMs } of shots) {

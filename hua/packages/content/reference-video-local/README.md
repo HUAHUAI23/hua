@@ -43,3 +43,11 @@ Host 通过 `currentSample(id, sampleId)` 鉴权并读取当前绑定和采样�
 `analyze(input, key, approval)` 在当前可信作用域内按 `(scope_kind, scope_id, request_key)` 去重：等价侧重且审批与原会话一致时返回原运行，异参报 `HUA_REF_KEY_CONFLICT`（优先于 `HUA_REF_BUSY`）。新请求先完成审批与预算校验，再于 SQLite 登记 `queued`，随后通过 `ctx.jobs.start`（`kind: 'hua-reference'`）登记并异步串行派发各批。
 
 每批在派发模型流前于 SQLite 记下 `pending_batch`，流结束后按 `parseVisionBatchReply` 解析并校验本批切点，再调用 `mergeVisionBatches` 合并为半开分镜并写入 `candidate_json`，通过 `hua/reference/progress` 按单调 `seq` 发布进度与终态。坏批次保留已成功批次的预览缺口并将运行标为 `failed`（`HUA_REF_INVALID_OUTPUT`），流中断或无确认回执标为 `HUA_REF_OUTCOME_UNKNOWN` 并立即停止后续批次。`cancel(runId)` 幂等标记 `cancelling`、通知 job 并阻止后续批次；迟到响应不得发布为成功或写入候选，但仍核对并记录已用额度。
+
+## 逐镜改稿与提交
+
+Host 先调用 `previewSave(id, expectedVersion, edits)`，按镜号展示 `changes` 中的 `before` 和 `after`。只有本绑定的成功运行可按镜采纳。采纳与手动添加都只插入，遇到重复镜号或区间重叠时整批停止。调整分界与合并要求前后两镜首尾相接。按半开区间重分帧，拆分保留左镜号，合并沿用首镜描述与提示词、末镜转场，并合并引用和局限。可在同批用 `update` 明确修改首镜字段。
+
+`refs` 可以保留角色文字、替换成带 @ 的规范资产键，或用空数组清除。描述和提示词内的资产引用也要通过 `ctx.storyAssets.resolveRef` 在当前项目或画布内解析。保存时重新校验整稿，失效引用须先修正。
+
+确认后用同一批操作调用 `save(id, expectedVersion, edits, author)`。只向 DOC 追加一次版本，沿用原有文档依据。原版本过期时返回 `HUA_DOC_VERSION_CONFLICT`，重新读取并核对差异。若响应丢失，用 `findSavedVersion(id, expectedVersion, preview.content, author)` 对照 DOC 历史中紧随预期版本的作者和全文，即使已有人继续修改也能读取匹配稿。未匹配时返回 `undefined`，不自动重提。

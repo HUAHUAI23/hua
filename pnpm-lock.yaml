@@ -3638,6 +3638,9 @@ importers:
       '@hua/reference-video':
         specifier: workspace:~
         version: link:../reference-video
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../story-assets
       big.js:
         specifier: ^7.0.1
         version: 7.0.1

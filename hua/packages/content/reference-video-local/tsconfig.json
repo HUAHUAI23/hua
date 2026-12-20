@@ -19,6 +19,7 @@
     { "path": "../../foundation/ids" },
     { "path": "../documents" },
     { "path": "../../media/media-store" },
-    { "path": "../reference-video" }
+    { "path": "../reference-video" },
+    { "path": "../story-assets" }
   ]
 }

@@ -2,13 +2,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SqliteRow, SqliteSession } from '@hua/db'
-import { DocumentError, type DocumentId, type DocumentScope } from '@hua/documents'
+import { DocumentError, type DocumentAuthor, type DocumentId, type DocumentScope } from '@hua/documents'
 import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { MediaError } from '@hua/media-store'
 import {
-  ReferenceVideoError, type Reference, type ReferenceChanged, type ReferenceId, type ReferenceVideo, type ShotQuery,
+  ReferenceVideoError, type Reference, type ReferenceChanged, type ReferenceId, type ReferenceVideo, type RefRunId, type Shot, type ShotEdit, type ShotQuery,
 } from '@hua/reference-video'
+import type {} from '@hua/story-assets'
 import { createSampling, type SamplingOptions } from './sampling.ts'
+import { prepareSave } from './edit.ts'
 import { readPage } from './page.ts'
 import { activeRun } from './migrations.ts'
 
@@ -48,7 +50,7 @@ function owner(id: ReferenceId) {
  * @param ctx - 已登记 REF 迁移和备份、提供 DOC 与 MED 的 Host。
  * @param access - 从可信调用上下文读取当前作用域和媒体权限。
  * @param options - Host 采样时长与帧数上限。
- * @returns 本地绑定操作、采样与仅供 Host 读取 PNG 的预览方法。
+ * @returns 本地绑定、采样、预览、差异保存及按预览全文核对历史版本的方法。
  */
 export function createReferenceStorage(ctx: Context, access: ReferenceAccess, options: SamplingOptions = {}) {
   function authorize(scope: DocumentScope): void {
@@ -182,6 +184,42 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
     return withReference(id, (db, ref, doc) => readPage(db, ref, doc, query))
   }
 
+  function previewSave(id: ReferenceId, expectedVersion: number, edits: readonly ShotEdit[]) {
+    return withReference(id, (db, ref, doc) => {
+      if (expectedVersion !== doc.version) throw new DocumentError('HUA_DOC_VERSION_CONFLICT', doc.version)
+      const all = { limit: Number.MAX_SAFE_INTEGER }
+      const current = readPage(db, ref, doc, all).shots
+      const runs = new Map<RefRunId, Map<Shot['shotId'], Shot>>()
+      return prepareSave(ref, doc.version, current, edits, (runId, shotId) => {
+        let shots = runs.get(runId)
+        if (!shots) {
+          const page = readPage(db, ref, doc, { runId, ...all })
+          if (page.run?.state !== 'succeeded') throw new ReferenceVideoError('HUA_REF_INVALID_SHOT', { shotId })
+          shots = new Map(page.shots.map(shot => [shot.shotId, shot]))
+          runs.set(runId, shots)
+        }
+        const shot = shots.get(shotId)
+        if (!shot) throw new ReferenceVideoError('HUA_REF_INVALID_SHOT', { shotId })
+        return shot
+      }, token => !!ctx.storyAssets?.resolveRef(ref.scope, token))
+    })
+  }
+
+  const save: ReferenceVideo['save'] = (id, expectedVersion, edits, author) => {
+    const { documentId, content } = previewSave(id, expectedVersion, edits)
+    return ctx.documents.save(documentId, content, { expectedVersion, author })
+  }
+
+  function findSavedVersion(id: ReferenceId, expectedVersion: number, content: string, author: DocumentAuthor) {
+    return withReference(id, (_, ref) => {
+      const version = expectedVersion + 1
+      const entry = ctx.documents.history(ref.documentId).find(row => row.version === version)
+      if (!entry || entry.author !== author) return
+      const saved = ctx.documents.read(ref.documentId, { version })
+      return saved.content === content ? saved : undefined
+    })
+  }
+
   const sampling = createSampling(ctx, id => withReference(id, (_, ref) => ref), options)
 
   function detach(id: ReferenceId): void {
@@ -205,8 +243,8 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
     if (removed) publish('detach', removed)
   }
 
-  const service = { attach, list, read, detach, sample: sampling.sample } satisfies
-    Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'detach' | 'sample'>
+  const service = { attach, list, read, save, detach, sample: sampling.sample } satisfies
+    Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'save' | 'detach' | 'sample'>
   const verify = (id: ReferenceId): LocalReference => withReference(id, (_, ref) => ref)
-  return { ...service, preview: sampling.preview, currentSample: sampling.currentSample, verify }
+  return { ...service, previewSave, findSavedVersion, preview: sampling.preview, currentSample: sampling.currentSample, verify }
 }
