@@ -10,6 +10,8 @@ import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
 import type { CanvasLocaleKey } from './locales.ts'
 import css from './panel.module.css'
 
+const draftCommands = ['screenplay', 'style', 'assetsExtract', 'storyboard', 'shotsCompile', 'review', 'watch'] as const
+
 type Translate = PropsLocale<'huaCanvas'>['t']
 type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
 
@@ -363,6 +365,7 @@ export function CanvasHome(props: Props) {
 
 function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, initial, focus }: Props & { focus: CanvasFocus | undefined; initial: CanvasView | undefined; canvas: CanvasMeta; home: () => void }) {
   const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
+  const [commandOpen, setCommandOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [mode, setMode] = useState<CanvasView['mode']>(initial?.mode ?? 'docked')
@@ -622,13 +625,50 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
     }
   }
 
-  const draftForm = activeSession === null && !boundOnOpen ? <form ref={form} className={css.draft} onSubmit={event => { void submit(event) }}>
+  const draftForm = activeSession === null && !boundOnOpen ? <form ref={form} className={css.draft}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setCommandOpen(false) }}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.defaultPrevented) return
+      if (event.key === 'Escape' && commandOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        setCommandOpen(false)
+        draftTextareaRef.current?.focus()
+      }
+      if (event.target !== draftTextareaRef.current || event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.key === '/') {
+        event.preventDefault()
+        setCommandOpen(true)
+      } else if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault()
+        event.currentTarget.requestSubmit()
+      }
+    }}
+    onSubmit={event => { setCommandOpen(false); void submit(event) }}>
     <textarea ref={draftTextareaRef} disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
+    {commandOpen && <div className={css.commands} role="group" aria-label={t('commands')}>
+      {draftCommands.map(command => <button key={command} type="button" onClick={() => {
+        setDraft(current => t(command) + ' ' + current)
+        setCommandOpen(false)
+        setDraftFocus(current => current + 1)
+      }}>{t(command)}</button>)}
+    </div>}
     <button disabled={sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
   </form> : null
   const widthStyle = conversationWidth === undefined ? undefined : { '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties
 
-  return <main ref={workspaceRef} className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => { if (event.key === 'Escape' && (full || mode === 'canvas')) save('docked') }} style={widthStyle}>
+  return <main ref={workspaceRef} className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return
+    if (event.key === 'Escape' && (full || mode === 'canvas')) save('docked')
+    if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return
+    const target = event.target
+    if (!(target instanceof HTMLElement) || !target.matches('[data-composer-input][contenteditable="true"]')) return
+    // Conversation's launcher opens at the current selection without inserting a trigger into the draft.
+    const launcher = target.closest('[data-composer-card]')?.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]:enabled')
+    if (!launcher) return
+    event.preventDefault()
+    if (launcher.getAttribute('aria-expanded') !== 'true') launcher.click()
+  }} style={widthStyle}>
     {!collapsed ? <>
       <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
         <header className={css.tools}>
