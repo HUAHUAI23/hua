@@ -1,4 +1,4 @@
-import type { LocalUploadMedia, EdgeInit, GenTaskStatus, ModelKey, SelectedOutput } from '@hua/contracts'
+import type { EdgeInit, GenTaskStatus, LocalUploadMedia, ModelKey, NodeMediaSlots, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, EdgeId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 
 /** Primitive value accepted by dynamic ModelSpec parameter fields. */
@@ -170,6 +170,7 @@ export interface UpdateCanvasNodeRequest {
   readonly prompt?: string
   readonly model?: ModelKey | null
   readonly params?: Readonly<Record<string, ModelParamJsonValue>>
+  readonly mediaSlots?: NodeMediaSlots
   readonly selectedOutput?: { readonly taskId: GenTaskId; readonly index: number } | null
 }
 

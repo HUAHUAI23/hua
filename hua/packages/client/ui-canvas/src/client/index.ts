@@ -956,6 +956,7 @@ function register(ctx: Context) {
         ...(!prev || (data.params !== prev.params && !sameJsonValue(data.params, prev.params))
           ? { params: cloneJsonParams(data.params) }
           : {}),
+        ...(!prev || !sameJsonValue(data.mediaSlots, prev.mediaSlots) ? { mediaSlots: data.mediaSlots } : {}),
         ...(!prev || !sameSelectedOutput(data.mediaView.selected, prev.mediaView.selected)
           ? { selectedOutput: data.mediaView.selected ?? null }
           : {}),
