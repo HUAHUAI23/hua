@@ -91,6 +91,8 @@ export {
   type StoryboardIdRepair,
   type FormatStoryboardShotInput,
 } from './writing/storyboard/protocol.ts'
+export { reviewChain, executeReviewChain } from './production/review/chain.ts'
+export { reviewProtocols } from './production/review/prompt.ts'
 export { NO_MEDIA_MARKER, NO_VIDEO_MARKER, watchProtocols } from './production/watch/prompt.ts'
 export {
   preflightWatchModalities, validateWatchSegment, validateWatchSegments, sampleWatchFrameTimes, createWatchMediaReader,
