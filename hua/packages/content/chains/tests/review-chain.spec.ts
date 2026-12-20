@@ -137,6 +137,35 @@ it('看片引文含源时间并保留原未知项，修复凭空给出的依据'
   expect(host.services.readMedia).not.toHaveBeenCalled()
 })
 
+it('多镜看片逐条核对镜号，跨镜引文触发修复，未知项不串镜', async () => {
+  const host = await setup()
+  const parsed = chains.parseWatchObservation(JSON.stringify({
+    observation: 'sh_aaaa 推镜',
+    matches: ['sh_aaaa 景别一致', 'sh_bbbb 静止', 'sh_aaaa 与 sh_bbbb 同景', '未标镜号'],
+    differences: ['sh_bbbb 逆光'],
+    unknowns: ['sh_bbbb 声音不明', 'sh_aaaa 台词不明', '光线不明'],
+  }), { mediaId: newMediaObjectId(), fromMs: 0, toMs: 2000 })
+  if (!parsed.ok) throw new Error('看片记录解析失败')
+  const review = { shotId: a, evidence: '0s–2s sh_aaaa 推镜', deviations: [], suggestions: [], unknowns: [] }
+  const { quote, outcome } = await host.run({ chain: 'watch', observations: [parsed.value] }, [a, b], [
+    { ...review, evidence: '0s–2s sh_bbbb 逆光' }, review,
+  ])
+  expect(quote.units[0].context.review?.subject).toEqual({
+    chain: 'watch', observations: [review.evidence, '0s–2s sh_aaaa 景别一致'], unknowns: ['sh_aaaa 台词不明'],
+  })
+  expect(outcome).toMatchObject({
+    status: 'succeeded', usage: { metrics: { calls: 2 } },
+    candidate: { shots: [
+      { ...review, unknowns: ['sh_aaaa 台词不明'] },
+      { shotId: b, evidence: '', unknowns: [expect.stringContaining('证据')] },
+    ] },
+  })
+  await host.close()
+  const restored = await host.reopen()
+  const snapshots = await chains.readChainInputSnapshots(restored.session)
+  expect(JSON.stringify(snapshots[1]?.request.messages)).toContain('REVIEW_EVIDENCE_MISMATCH')
+})
+
 it('未标镜号的看片区间不能按顺序分配给多镜，整份报告零调用', async () => {
   const host = await setup()
   const { outcome } = await host.run(watched, [a, b], [])

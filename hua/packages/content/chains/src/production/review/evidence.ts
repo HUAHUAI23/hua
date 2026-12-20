@@ -40,17 +40,21 @@ function planLines({ nodes, edges, report }: PlanItem): string[] {
 }
 
 function watchLines(observed: readonly WatchObservation[], shotId: ShotId, single: boolean) {
+  // WatchSegment 没有镜号，多镜时正文和每个附属条目都须唯一指向本镜。
+  function belongsToShot(line: string): boolean {
+    const ids = line.toLowerCase().match(/\bsh_[a-z0-9]{4,8}\b/g)
+    return ids ? ids.every(id => id === shotId) : single
+  }
   const observations: string[] = []
   const unknowns: string[] = []
   for (const { fromMs, toMs, observation, matches, differences, unknowns: gaps } of observed) {
-    // WatchSegment 没有镜号。多镜审阅不能拿区间下标猜对应关系。
-    const ids = new Set(observation.match(/\bsh_[a-z0-9]{4,8}\b/g))
-    if (ids.size ? ids.size !== 1 || !ids.has(shotId) : !single) continue
-    unknowns.push(...gaps)
+    if (!belongsToShot(observation)) continue
+    unknowns.push(...gaps.filter(belongsToShot))
     if (!observation.trim() || observation.includes(NO_MEDIA_MARKER) || observation.includes(NO_VIDEO_MARKER)) continue
     const range = `${fromMs / 1000}s–${toMs / 1000}s`
-    for (const line of [observation, ...matches, ...differences]) {
-      if (line.trim()) observations.push(`${range} ${line}`)
+    observations.push(`${range} ${observation}`)
+    for (const line of [...matches, ...differences]) {
+      if (line.trim() && belongsToShot(line)) observations.push(`${range} ${line}`)
     }
   }
   return { chain: 'watch' as const, observations, unknowns }
