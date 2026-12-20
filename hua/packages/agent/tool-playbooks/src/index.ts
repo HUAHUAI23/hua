@@ -1,30 +1,25 @@
 /** 工作台工具与 Agent 作用域一起装卸，所有读写都由 Host 的 PLY 服务执行。 */
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { InferArgs, ParameterSchemaSpec, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
-import type {} from '@hua/canvas'
+import type {} from '@deepseek-ai/dsh-user-approval'
+import type {} from '@hua/connections'
 import type { DocumentScope } from '@hua/documents'
-import { PlaybookError, type MethodId, type ScriptId } from '@hua/playbooks'
-import { checkKeys, create, definition, document, episode, publish, text } from './input.ts'
-import { lookup, preview, read, scoped } from './read.ts'
+import { PlaybookError, type MethodId, type RequestId, type RunId, type ScriptId } from '@hua/playbooks'
+import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
+import { lookup, preview, read, receipt, running, scoped } from './read.ts'
+import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
+
+export { getPlaybookToolAccess, type PlaybookToolAccess } from './access.ts'
 
 export const name = 'hua-tool-playbooks'
 export const inject = ['huaTools', 'canvas']
 
 type Result = { status: string } & Record<string, JsonValue>
-
-function binding(ctx: Context, exec: ToolExecution): DocumentScope {
-  exec.signal.throwIfAborted()
-  const sessionId = exec.agent?.session.id
-  const id = sessionId && ctx.canvas.canvasForSession(sessionId)
-  if (!id) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-  const canvas = ctx.canvas.get(id)
-  if (canvas.id !== id || canvas.sessionId !== sessionId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-  return canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id }
-}
 
 function output(tool: string) {
   return {
@@ -43,10 +38,41 @@ function failure(error: unknown): never {
   throw new HarnessError(`${error.code} ${JSON.stringify(details)} 请核对工作台状态，勿自动重试。`, error.code)
 }
 
+async function authorize(ctx: Context, exec: ToolExecution, access: PlaybookToolAccess, reason: string) {
+  const approval = ctx.get('approval')
+  if (!exec.agent || !approval) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+  const answer = await approval.request({
+    agent: exec.agent, toolName: exec.name, callId: exec.callId, signal: exec.signal,
+    reason: `请确认本次工作台操作，付费授权不包含此决定。${reason}`,
+  })
+  if (answer !== 'allowed-once' || !isDeepStrictEqual(access, binding(ctx, exec))) {
+    throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+  }
+}
+
+const edit = { scriptId: text, expectedRevision: integer } as const
+const step = { ...edit, position: { ...position, required: true } } as const
+const runInput = { ...step, requestId: { ...text, description: '非空幂等键。重做换新键，结果不明先核对。' } } as const
+
+function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExecution) {
+  checkKeys(args, runInput)
+  if (!args.requestId.trim()) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
+  const access = binding(ctx, exec)
+  const scriptId = brandString<ScriptId>(args.scriptId)
+  const location = focus(args.position)
+  const quote = withAccess(access, () => {
+    scoped(access.scope, ctx.playbooks.read(scriptId, location))
+    return ctx.playbooks.estimate({ scriptId, expectedRevision: args.expectedRevision, ...location })
+  })
+  const quotaSource = ctx.get('connections')?.sourceFor('llm') ?? 'byok'
+  return { access, quote, quotaSource, requestId: brandString<RequestId>(args.requestId) }
+}
+
 function register(ctx: Context): void {
   function instant<const S extends ParameterSchemaSpec>(
     tool: string, description: string, sideEffect: 'read' | 'draft', parameters: S,
     execute: (args: InferArgs<S>, scope: DocumentScope) => Result,
+    confirm?: (args: InferArgs<S>) => string,
   ) {
     const entry = defineHuaTool({
       name: tool, description, parameters, output: output(tool),
@@ -54,7 +80,10 @@ function register(ctx: Context): void {
       async execute(args, exec) {
         try {
           checkKeys(args, parameters)
-          return execute(args, binding(ctx, exec))
+          const access = binding(ctx, exec)
+          const input = structuredClone(args)
+          if (confirm) await authorize(ctx, exec, access, confirm(input))
+          return withAccess(access, () => execute(input, access.scope))
         } catch (error) {
           if (exec.signal.aborted) throw error
           failure(error)
@@ -94,6 +123,74 @@ function register(ctx: Context): void {
         }
       }
     })
+  const quotes = new WeakMap<ToolExecution, ReturnType<typeof estimate>>()
+  const run = defineHuaTool({
+    name: 'playbook_run', description: '估价并经审批后启动单步后台写作，返回运行与 job ID。用 playbook_reconcile 核对。付费不包含采纳，勿自动重试。',
+    parameters: runInput, output: output('playbook_run'),
+    hua: {
+      kind: 'job', sideEffect: 'spend', requires: ['canvas', 'playbooks'],
+      async estimate(args, exec) {
+        const snapshot = estimate(ctx, args, exec)
+        const prior = quotes.get(exec)
+        if (prior && !isDeepStrictEqual(prior, snapshot)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        quotes.set(exec, snapshot)
+        return structuredClone(snapshot.quote.ceiling)
+      },
+      async approvalDetails(_args, exec) {
+        const snapshot = quotes.get(exec)
+        if (!snapshot) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        const { scriptId, expectedRevision, stageId, stepId, episode } = snapshot.quote.step
+        const target = `作品 ${scriptId} r${expectedRevision} · ${stageId}/${stepId} · ${episode === null ? '全剧' : '第' + episode + '集'}`
+        return { target, quotaSource: snapshot.quotaSource, snapshot }
+      },
+    },
+    async execute(args, exec) {
+      const granted = quotes.get(exec)
+      quotes.delete(exec)
+      try {
+        if (!granted || !isDeepStrictEqual(granted, estimate(ctx, args, exec))) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        const { access, quote, requestId } = granted
+        exec.signal.throwIfAborted()
+        const result = withAccess(access, () => ctx.playbooks.run(quote.step, quote.id, requestId), quote)
+        if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
+        return { ...running(result), estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }
+      } catch (error) {
+        if (exec.signal.aborted) throw error
+        failure(error)
+      }
+    },
+  })
+  ctx.effect(() => ctx.huaTools.register(run), run.name)
+
+  instant('playbook_cancel', '请求停止运行。以回执为准，已完成的候选仍可处理。', 'draft', { runId: text },
+    args => running(ctx.playbooks.cancel(brandString<RunId>(args.runId))))
+  instant('playbook_reconcile', '核对已有运行和文档回执。unknown 时保留疑点，勿再次派发。', 'draft', { runId: text },
+    args => running(ctx.playbooks.reconcile(brandString<RunId>(args.runId))))
+
+  instant('playbook_decide', '仅按作者明确指示采纳或拒绝待审候选，单独确认。', 'draft',
+    { ...edit, runId: text, action: { ...text, enum: ['adopt', 'reject'] } }, (args, scope) => {
+      const scriptId = brandString<ScriptId>(args.scriptId)
+      const runId = brandString<RunId>(args.runId)
+      scoped(scope, ctx.playbooks.read(scriptId))
+      const work = ctx.playbooks.decide({ scriptId, expectedRevision: args.expectedRevision }, runId, args.action)
+      const cp = work.checkpoints.find(item => item.kind === 'adopt' && item.runId === runId)
+      return {
+        status: args.action === 'adopt' ? 'adopted' : 'rejected', scriptId, runId, revision: work.revision,
+        position: { ...work.focus }, ...(cp && receipt(cp)),
+      }
+    }, args => `${args.action === 'adopt' ? '采纳' : '拒绝'}候选 ${args.runId}，作品 ${args.scriptId} r${args.expectedRevision}。`)
+
+  instant('playbook_amend', '仅按作者明确指示将手改稿的确切 DOC 版本确认为检查点。', 'draft',
+    { ...step, draft: basis }, (args, scope) => {
+      const scriptId = brandString<ScriptId>(args.scriptId)
+      const location = focus(args.position)
+      scoped(scope, ctx.playbooks.read(scriptId, location))
+      const work = ctx.playbooks.amend({ scriptId, expectedRevision: args.expectedRevision, ...location }, document(args.draft))
+      const cp = work.checkpoints.at(-1)
+      if (!cp) throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN')
+      return { status: 'amended', scriptId, revision: work.revision, position: { ...work.focus }, ...receipt(cp) }
+    }, args => `确认改稿 ${args.draft.documentId} v${args.draft.version}，作品 ${args.scriptId} r${args.expectedRevision}，${JSON.stringify(args.position)}。`)
+
 }
 
 /** @param ctx - 工具随 Host 工作台服务挂载和移除。 */

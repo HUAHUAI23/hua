@@ -3,3 +3,7 @@
 Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具，双向核对会话与画布并限定项目或独立画布。方法发布和作品创建由工作台校验引用、原文版本与集目录。
 
 `playbook_read` 的 `methods`、`scripts` 列表按 `next.before` 续页。指定 `id` 后，`method`、`episodes`、`history` 和 `changes` 按 `next.offset` 续页，每页默认 2 条，最多 20 条。`script` 返回当前或指定位置的动作、检查点和阻塞摘要。交接只返回有效 DOC 版本，过期时保留阻塞路径。卡片使用工具结果中的 `hua.playbook.v1`，不读取原文、方法指令或最新稿。
+
+`playbook_run` 是唯一的付费 job。agent-kit 与 huaPolicy 审核位置、预期修订、请求 ID、报价、目标和输入版本，派发前再次核对。运行回执包含可用的 job 和链 ID。`playbook_cancel` 与 `playbook_reconcile` 按运行 ID 请求取消和核对，未知结果不自动重试。`playbook_decide` 和 `playbook_amend` 每次单独请求作者确认，不继承花费许可。
+
+Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolAccess()?.scope` 校验域（包括按运行 ID 取消或核对），在 `origin` 中取该调用的 `author`，在 `approved` 中对报价调用其 `approved(quote)`。凭据仅在本次服务调用期间有效。工具不注册第二套工作台或持有 CHN 的写入凭据。

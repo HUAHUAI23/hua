@@ -81,8 +81,13 @@ export async function host() {
     },
   })
   const service = createFakePlaybooks({
-    documents, chains, playbookChains: playbooks, canAccess: () => true,
-    approved: () => true, origin: () => ({ author: 'agent', sessionId: agent.session.id, callId: ToolCallId('test') }),
+    documents, chains, playbookChains: playbooks,
+    canAccess: target => {
+      const access = tools.getPlaybookToolAccess()
+      return !access || (target.kind === access.scope.kind && target.id === access.scope.id)
+    },
+    approved: quote => tools.getPlaybookToolAccess()?.approved(quote) === true,
+    origin: () => tools.getPlaybookToolAccess()?.author ?? unused(),
   })
   ctx.provide('playbooks', service)
   const doc = documents.create(scope, { kind: 'text', title: '原文', content: 'PRIVATE-SOURCE', author: 'person' })

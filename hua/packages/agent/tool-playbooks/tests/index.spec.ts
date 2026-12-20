@@ -1,3 +1,6 @@
+import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
+import { getPlaybookToolAccess } from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
 
@@ -10,7 +13,7 @@ it('分页返回方法、集与位置，缺稿时交接只报告阻塞位置', a
   expect(JSON.stringify(detail)).not.toContain('PRIVATE')
   await invoke('publish', method)
   const list = await invoke('read', { view: 'methods', limit: 1 })
-  const { next } = JSON.parse(list.content[0]!.type === 'text' ? list.content[0].text : '{}')
+  const { next } = JSON.parse(list.content[0]?.type === 'text' ? list.content[0].text : '{}')
   expect(next).toMatchObject({ limit: 1, before: { id: expect.any(String) } })
   expect(await invoke('read', { view: 'methods', ...next })).toMatchObject({ value: { items: [{ id: methodId }] } })
   expect(await invoke('read', { view: 'episodes', id: scriptId, offset: 1 })).toMatchObject({ value: { items: [{ episode: 2 }] } })
@@ -32,4 +35,88 @@ it('拒绝伪造作用域、跨画布访问及步骤前向引用，底层错误�
   expect(JSON.stringify(failure)).not.toContain('PRIVATE')
   vi.spyOn(ctx.canvas, 'canvasForSession').mockReturnValue(ctx.canvas.create({ title: '其他' }).id)
   expect(await invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: true })
+})
+
+it('只对运行计费，拒批、超预算、调价和伪造许可均不派发', async () => {
+  const { invoke, ctx, agent, create, price, execute, service } = await host()
+  const { step } = await create()
+  const request = { ...step, requestId: 'one' }
+  expect(ctx.huaTools.list(agent).map(t => [t.name, t.hua.kind, t.hua.sideEffect]).sort()).toEqual([
+    ['playbook_amend', 'instant', 'draft'], ['playbook_cancel', 'instant', 'draft'],
+    ['playbook_create', 'instant', 'draft'], ['playbook_decide', 'instant', 'draft'],
+    ['playbook_handoff', 'instant', 'read'], ['playbook_publish', 'instant', 'draft'],
+    ['playbook_read', 'instant', 'read'], ['playbook_reconcile', 'instant', 'draft'], ['playbook_run', 'job', 'spend'],
+  ])
+  const run = vi.spyOn(service, 'run')
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
+  expect(await invoke('run', { ...request, approved: true })).toMatchObject({ isError: true })
+  expect(approval).not.toHaveBeenCalled()
+  expect(await invoke('run', request)).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_APPROVAL_DENIED' } } })
+  approval.mockImplementationOnce(async () => { price.amount = 3; return 'allowed-once' })
+  expect(await invoke('run', request)).toMatchObject({ isError: true })
+  price.amount = 51
+  expect(await invoke('run', request)).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+  expect(run).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it('采纳与手改分别确认，重读和交接不能把历史摘要替换成新稿', async () => {
+  const { ctx, service, invoke, create, documents, execute } = await host()
+  const { scriptId, step } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const started = await invoke('run', { ...step, requestId: 'first' })
+  expect(started).toMatchObject({ isError: false, meta: {
+    status: 'running', estimate: { amount: 2, currency: 'CNY' }, jobId: expect.any(String), chainRunId: expect.any(String),
+  } })
+  expect(getPlaybookToolAccess()).toBeUndefined()
+  const runId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('reconcile', { runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  const candidate = await invoke('read', { view: 'script', id: scriptId })
+  expect(candidate).toMatchObject({ meta: { status: 'awaiting_checkpoint', actions: ['adopt', 'reject'] } })
+  expect(estimateMessage(createToolResultMessage({
+    callId: ToolCallId('candidate'), content: candidate.content, isError: false,
+  }))).toBeLessThanOrEqual(200)
+  const decision = { scriptId, expectedRevision: 1, runId, action: 'adopt' }
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke('decide', decision)).toMatchObject({ isError: true })
+  expect(service.read(scriptId).checkpoints).toHaveLength(0)
+  const adopted = await invoke('decide', decision)
+  const original = service.handoff(scriptId, 1)
+  expect(adopted).toMatchObject({ meta: { status: 'adopted', document: original, revision: 2 } })
+  expect(JSON.stringify(adopted)).not.toContain('PRIVATE')
+  documents.save(original.documentId, 'PRIVATE-NEW-DRAFT', { author: 'person', expectedVersion: 1 })
+  const stale = await invoke('handoff', { scriptId, episode: 1 })
+  expect(stale).toMatchObject({ meta: { status: 'stale', changes: [{ version: 1, currentVersion: 2 }] } })
+  const draft = { documentId: original.documentId, version: 2 }
+  const amend = { ...step, expectedRevision: 2, draft }
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke('amend', amend)).toMatchObject({ isError: true })
+  expect(await invoke('amend', amend)).toMatchObject({ meta: { status: 'amended', revision: 3, document: draft } })
+  expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({ value: { document: draft } })
+  expect(adopted.meta).toMatchObject({ document: original })
+  expect(approval.mock.calls.map(([req]) => req.toolName)).toEqual([
+    'playbook_run', 'playbook_decide', 'playbook_decide', 'playbook_amend', 'playbook_amend',
+  ])
+  expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('取消不覆盖已完成候选，拒绝需作者确认且不推进', async () => {
+  const { ctx, service, invoke, create, execute } = await host()
+  const { scriptId, step } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  await invoke('run', { ...step, requestId: 'reject' })
+  const runId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('reconcile', { runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  expect(await invoke('cancel', { runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  const decision = { scriptId, runId, action: 'reject', expectedRevision: 1 }
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke('decide', decision)).toMatchObject({ isError: true })
+  expect(service.read(scriptId).activeRun?.id).toBe(runId)
+  expect(await invoke('decide', decision)).toMatchObject({ meta: { status: 'rejected', revision: 1 } })
+  expect(service.read(scriptId)).toMatchObject({ activeRun: null, checkpoints: [], progress: { completed: 0 } })
+  expect(execute).toHaveBeenCalledTimes(1)
 })
