@@ -15,3 +15,5 @@
 
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptListPage.tsx`：书本封面几何（`PlaybookBookCover`）、搜索空态与新建作品卡片引导。
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptMethodPicker.tsx`：方法选择器的防抖搜索、已选项置顶去重与分页加载更多逻辑。
+- `reference/mina/apps/web/src/features/screenwriting/components/method-editor-ui.tsx`：方法编辑弹窗保留标题和发布操作，正文独立滚动。
+- `reference/mina/apps/web/src/features/screenwriting/components/StepSequenceEditor.tsx`：步骤增删、上下移及首尾禁用。阶段也可拖动标题调序。第一个逐集步骤决定后续批次的起点。删除和调序保留失效引用，发布时聚焦首个问题。通过 Host 发布独立快照，已有作品继续绑定原快照。

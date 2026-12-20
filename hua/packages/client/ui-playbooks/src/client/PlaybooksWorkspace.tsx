@@ -385,6 +385,7 @@ function PlaybooksWorkspaceInner({
             />
           ) : view === 'methods' ? (
             <MethodLibraryView
+              key={activeScope.id}
               actions={actions}
               initialMethodId={focusedMethodId}
               onUseMethod={handleUseMethod}

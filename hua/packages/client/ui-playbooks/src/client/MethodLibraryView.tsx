@@ -1,7 +1,7 @@
 /** Method library browser showing published method summaries and snapshot details. */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
-import type { MethodId, MethodSummary } from '@hua/playbooks/types'
+import type { MethodId, MethodSnapshot, MethodSummary } from '@hua/playbooks/types'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import {
@@ -9,6 +9,7 @@ import {
   useMethodsPagesQuery,
   type PlaybooksActions,
 } from './queries.ts'
+import { MethodEditor } from './MethodEditor.tsx'
 import styles from './playbooks.module.css'
 
 /** Props for `MethodLibraryView`. */
@@ -35,6 +36,21 @@ export function MethodLibraryView({
   t,
 }: MethodLibraryViewProps) {
   const [selectedId, setSelectedId] = useState<MethodId | undefined>(initialMethodId)
+  const [editing, setEditing] = useState<MethodSnapshot | 'new'>()
+  const closeEditor = useCallback(() => { setEditing(undefined) }, [])
+  const selectPublished = useCallback((result: MethodSnapshot) => {
+    setSelectedId(result.id)
+    setEditing(undefined)
+  }, [])
+  const editor = editing && <MethodEditor
+    actions={actions}
+    scope={scope}
+    snapshot={editing === 'new' ? undefined : editing}
+    t={t}
+    onClose={closeEditor}
+    onPublished={selectPublished}
+  />
+  const create = <button type="button" className={styles.secondaryButton} onClick={() => void setEditing('new')}>{t('newMethod')}</button>
   const methodsQuery = useMethodsPagesQuery(actions, scope, true)
 
   useEffect(() => {
@@ -86,17 +102,21 @@ export function MethodLibraryView({
   if (allMethods.length === 0) {
     return (
       <div className={styles.stateBox} data-testid="methods-empty">
+        {editor}
         <p className={styles.stateTitle}>{t('methodsEmptyTitle')}</p>
         <p className={styles.stateDesc}>{t('methodsEmptyDescription')}</p>
+        {create}
       </div>
     )
   }
 
   return (
     <div className={styles.methodLibraryLayout} data-testid="method-library-view">
+      {editor}
       <div className={styles.methodListPane}>
         <div className={styles.sectionHeader}>
           <h2 className={styles.sectionTitle}>{t('methodsSectionTitle')}</h2>
+          {create}
           <span className={styles.countChip}>{visibleMethods.length}</span>
         </div>
         {visibleMethods.length === 0 ? (
@@ -161,6 +181,7 @@ export function MethodLibraryView({
                   {t('methodLanguage')}: {detailQuery.data.language} · {t('methodDelivery')}: {detailQuery.data.delivery.stageId} / {detailQuery.data.delivery.stepId}
                 </p>
               </div>
+              <button type="button" className={styles.secondaryButton} onClick={() => void setEditing(detailQuery.data)}>{t('editCopy')}</button>
               <button
                 className={styles.primaryButton}
                 data-testid="method-use-to-create"
