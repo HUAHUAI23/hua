@@ -178,9 +178,11 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     // Pan the empty canvas so the flow origin, where the Agent places its node, lies above and left of the view.
     const start = { x: canvasBox.x + canvasBox.width * 0.8, y: canvasBox.y + canvasBox.height * 0.8 }
     await page.mouse.move(start.x, start.y)
-    await page.mouse.down()
+    await page.mouse.down({ button: 'middle' })
     await page.mouse.move(start.x - 800, start.y - 600, { steps: 8 })
-    await page.mouse.up()
+    await page.mouse.up({ button: 'middle' })
+    const viewport = canvas.locator('.react-flow__viewport')
+    await expect.poll(async () => (await viewport.boundingBox())!.x).toBeLessThan(canvasBox.x - 700)
     let capturing = true
     let frameIndex = 0
     const capture = (async () => {
