@@ -107,7 +107,7 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(frames[135]).toBeGreaterThan(115)
     expect(frames[135]).toBeLessThan(140)
     expect(frames[150]).toBeGreaterThan(245)
-    expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
+    expect(await readdir(home)).not.toContain(execution.taskId)
   })
 
   it('硬切前后相邻帧无混色，非整帧裁剪按累计时间取整', async () => {
@@ -159,7 +159,7 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(levels.afterOffset).toBeGreaterThan(levels.beforeOffset * 1.5)
     expect(levels.overlappingTracks).toBeGreaterThan(levels.afterOffset * 0.7)
     expect(levels.tail).toBeGreaterThan(0.01)
-    expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
+    expect(await readdir(home)).not.toContain(execution.taskId)
   })
 
   it.each(['transcode', 'join'])('取消 %s 后等待子进程退出并删除临时目录', async stage => {
@@ -180,7 +180,7 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(spawn.mock.calls.at(-1)?.[0].argv).toContain(stage === 'transcode' ? '-ss' : '-an')
     expect(await child.value.waitForExit(AbortSignal.timeout(1000))).toBe(true)
     expect(finish).not.toHaveBeenCalled()
-    expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
+    expect(await readdir(home)).not.toContain(execution.taskId)
   })
 
   it('缺字体时字幕任务在预检拒绝，空字幕轨跳过烧录并封装有效 MP4', async () => {
@@ -205,7 +205,7 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(finish.mock.calls[0]![2].probe).toMatchObject({
       width: 1920, height: 1080, durationMs: 1000, videoCodec: 'h264', audioCodec: 'aac',
     })
-    expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
+    expect(await readdir(home)).not.toContain(execution.taskId)
   })
 
   it.runIf(Boolean(systemCaptionFont))('用随包中文字体烧录中文、显式换行和转义后的 ASS 指令，并封装探测 MP4', async () => {
@@ -256,6 +256,6 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(measured.twoLines.height).toBeGreaterThan(measured.singleLine.height * 1.6)
     expect(measured.escapedTag.lit).toBeGreaterThan(measured.singleLine.lit)
     expect(measured.escapedTag.height).toBeLessThan(measured.singleLine.height * 1.4)
-    expect((await readdir(home)).filter(file => file.startsWith('compose-'))).toEqual([])
+    expect(await readdir(home)).not.toContain(execution.taskId)
   })
 })

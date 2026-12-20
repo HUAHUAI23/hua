@@ -1,6 +1,7 @@
 /** 验证执行器复查、逐段进度、故障定位和临时文件生命周期。 */
-import { readdir, writeFile } from 'node:fs/promises'
-import { createComposeExecutor, preflightCompose } from '@hua/compose'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createComposeExecutor, createPersistentComposeExecutor, preflightCompose } from '@hua/compose'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { LocalTaskError } from '@hua/gen-tasks'
 import { newMediaObjectId } from '@hua/ids'
@@ -59,7 +60,58 @@ it('同一配方只生成一次，重复片段仍逐段报告，空字幕跳过�
     { stage: 'join', completed: 0, total: 1 }, { stage: 'join', completed: 1, total: 1 },
     { stage: 'mix', completed: 0, total: 1 }, { stage: 'mix', completed: 1, total: 1 },
     { stage: 'mux', completed: 0, total: 1 }, { stage: 'mux', completed: 1, total: 1 },
+    { stage: 'import', completed: 0, total: 1 }, { stage: 'import', completed: 1, total: 1 },
   ])
+  expect(await readdir(home)).toEqual([])
+})
+
+it('导入核验成片后才返回成功，并在导入失败时返回稳定错误并清理临时目录', async () => {
+  const { options, execution, edl, home, first } = await setup()
+  const outputMediaId = newMediaObjectId()
+  const importFile = vi.fn(async () => ({ ...first, id: outputMediaId }))
+  const ref = vi.fn()
+  const executor = createPersistentComposeExecutor(options, { importFile, ref })
+  expect(await executor.run(execution, edl)).toEqual({ status: 'succeeded', outputMediaId })
+  expect(importFile).toHaveBeenCalledWith(expect.stringMatching(/\/output\.mp4$/), {
+    purpose: 'compose_output', signal: execution.signal,
+  })
+  expect(execution.reportProgress.mock.calls.map(([progress]) => progress.stage)).toContain('import')
+  expect(await readdir(home)).toEqual([])
+
+  const failing = await setup()
+  const failed = createPersistentComposeExecutor(failing.options, {
+    importFile: vi.fn(async () => { throw new Error('private import detail') }),
+    ref: vi.fn(),
+  })
+  expect(await failed.run(failing.execution, failing.edl)).toEqual({
+    status: 'failed', error: { code: 'HUA_COMPOSE_IMPORT_FAILED', stage: 'import' },
+  })
+  expect(await readdir(failing.home)).toEqual([])
+})
+
+it('清理时保留同任务其他代次，拒绝复用已有工作目录', async () => {
+  const { options, execution, edl, home, finish } = await setup()
+  const parent = join(home, execution.taskId)
+  await mkdir(join(parent, '2'), { recursive: true })
+  const executor = createComposeExecutor(options, finish)
+  expect(await executor.run(execution, edl)).toMatchObject({ status: 'succeeded' })
+  expect(finish.mock.calls[0]![2].directory).toBe(join(parent, '1'))
+  expect(await readdir(parent)).toEqual(['2'])
+  expect(await executor.run({ ...execution, generation: 2 }, edl)).toMatchObject({ status: 'failed' })
+  expect(await readdir(parent)).toEqual(['2'])
+  expect(finish).toHaveBeenCalledTimes(1)
+})
+
+it('导入期间收到取消时不返回可发布的输出并等待临时目录清理', async () => {
+  const { options, execution, edl, controller, home } = await setup()
+  const executor = createPersistentComposeExecutor(options, {
+    async importFile() {
+      controller.abort()
+      throw new DOMException('cancelled', 'AbortError')
+    },
+    ref: vi.fn(),
+  })
+  expect(await executor.run(execution, edl)).toEqual({ status: 'cancelled' })
   expect(await readdir(home)).toEqual([])
 })
 

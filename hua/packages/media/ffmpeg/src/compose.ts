@@ -51,7 +51,7 @@ export async function checkComposeCapabilities(ffmpeg: Ffmpeg, needs: { dissolve
   } catch (cause) {
     signal.throwIfAborted()
     if (cause instanceof DOMException && (cause.name === 'TimeoutError' || cause.name === 'AbortError')) throw cause
-    if (cause instanceof Error && 'code' in cause && cause.code === 'ENOSPC') {
+    if (cause instanceof Error && 'code' in cause && (cause.code === 'ENOSPC' || cause.code === 'HUA_FFMPEG_NO_SPACE')) {
       throw new HarnessError('Insufficient space for FFmpeg sample', 'HUA_COMPOSE_NO_SPACE', { cause })
     }
     throw new HarnessError('FFmpeg compose capability check failed', 'HUA_COMPOSE_UNSUPPORTED', { cause })

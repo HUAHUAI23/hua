@@ -207,6 +207,13 @@ function registerPlaybooks(ctx: Context): void {
 
   const actions: PlaybooksActions = {
     compose: {
+      watch: (projectId, signal) => ctx.remote.compose.watch({ projectId }, signal),
+      onReset: listener => {
+        resetListeners.add(listener)
+        return () => { resetListeners.delete(listener) }
+      },
+      cancel: target => ctx.remote.compose.cancel(target).then(unwrap),
+      save: target => ctx.remote.compose.save(target).then(unwrap),
       plan: scope => ctx.remote.compose.plan(scope).then(unwrap),
       validate: input => ctx.remote.compose.validate(input).then(unwrap),
       create: (input, key) => ctx.remote.compose.create(input, key).then(unwrap),

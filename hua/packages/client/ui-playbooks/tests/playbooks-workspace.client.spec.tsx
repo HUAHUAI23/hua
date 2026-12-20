@@ -190,6 +190,11 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
     let reset: () => void
     const compose = {
+      watch: async function* (_id: string, signal: AbortSignal) {
+        yield []
+        await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+      },
+      onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
       plan: vi.fn().mockResolvedValue({ kind: 'planned', draft: {
         version: 1, tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },
         clips: [{ mediaId: newMediaObjectId(), inMs: 0, outMs: 4000, audio: 'keep', dissolveMs: 0 }],
