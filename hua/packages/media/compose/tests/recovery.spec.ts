@@ -235,7 +235,9 @@ it('卸载中止提交预检，迟到的预检结果和旧服务都不能入队'
   run.mockImplementationOnce(async (_args, options) => {
     const signal = options!.signal!
     started.resolve(signal)
-    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    await new Promise<void>(resolve => {
+      signal.addEventListener('abort', () => { resolve() }, { once: true })
+    })
     return ''
   })
   const request = expect(submit()).rejects.toMatchObject({ code: 'HUA_COMPOSE_INTERRUPTED' })
