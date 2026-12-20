@@ -16,6 +16,7 @@
     "lib/**/*.d.ts.map",
     "director-brief/SKILL.md",
     "director-look/SKILL.md",
+    "director-board/SKILL.md",
     "src"
   ],
   "peerDependencies": {

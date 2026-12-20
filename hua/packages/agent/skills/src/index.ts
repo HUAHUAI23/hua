@@ -23,7 +23,7 @@ function markdownGuide(guideName: string, description: string, revision: number)
 const guides = [
   markdownGuide('director-brief', '需要澄清创作目标、编写或修订剧本时使用。', 2),
   markdownGuide('director-look', '需要确定视觉风格、提取或绑定角色、场景和道具时使用。', 2),
-  { name: 'director-board', description: '需要制作、修改分镜或从现有分镜编译生成计划时使用。', load: () => import('./board.ts') },
+  markdownGuide('director-board', '需要制作、修改分镜或从现有分镜编译生成计划时使用。', 2),
   { name: 'director-finish', description: '已有素材，需要看片、逐镜复核或选片合成时使用。', load: () => import('./finish.ts') },
 ]
 

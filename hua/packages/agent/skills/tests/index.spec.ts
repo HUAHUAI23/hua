@@ -43,7 +43,7 @@ it('routes seven chains to versioned instructions and stops at the requested del
   for (const [name, revision, trigger, chains, evidence] of [
     ['director-brief', 2, '剧本', ['screenplay'], '剧本版本'],
     ['director-look', 2, '风格', ['style', 'assets_extract'], '@ref'],
-    ['director-board', 1, '分镜', ['storyboard', 'shots_compile'], 'PlanGraph'],
+    ['director-board', 2, '分镜', ['storyboard', 'shots_compile'], 'PlanGraph'],
     ['director-finish', 1, '看片', ['watch', 'review'], '成片媒体引用'],
   ] as const) {
     const guide = await get(name)
@@ -60,7 +60,7 @@ it('routes seven chains to versioned instructions and stops at the requested del
   }
 })
 
-it.each(['director-brief', 'director-look'])('publishes the packaged %s body with its catalog description', async (name) => {
+it.each(['director-brief', 'director-look', 'director-board'])('publishes the packaged %s body with its catalog description', async (name) => {
   const get = await directorGuides()
   const guide = await get(name)
   const file = await readFile(new URL(`../${name}/SKILL.md`, import.meta.url), 'utf8')
