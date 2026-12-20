@@ -462,6 +462,32 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: seedance20Model.key, mediaSlots }))
   })
 
+  it('keeps audio while filtering mini and restores both run buttons with a reference image or video', () => {
+    const mini = { ...seedance20Model, key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-mini-260615'),
+      displayName: 'Seedance 2.0 mini' }
+    const node = makeVideoNode({ model: mini.key, prompt: 'Waves', params: { durationSeconds: 6 } })
+    const audio = { referenceAudios: [mediaItem()] }
+    const onChangeNode = vi.fn()
+    const run = vi.fn()
+    function view(mediaSlots: NodeMediaSlots, models = [mini]) {
+      const props = { node: { ...node, data: { ...node.data, mediaSlots } }, id: node.id, t: translate,
+        models, urlFor: defaultMediaUrlFor, flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} onChangeNode={onChangeNode} /><VideoGenerationCard {...props} selected /></>
+    }
+    const { container, rerender } = render(view(audio))
+    expectBlocked('audioNeedsVisualReference')
+    expect(run).not.toHaveBeenCalled()
+    expect(onChangeNode).not.toHaveBeenCalled()
+    for (const slot of ['referenceImages', 'referenceVideos']) {
+      rerender(view({ ...audio, [slot]: [mediaItem()] }))
+      expect(screen.queryByText('audioNeedsVisualReference')).toBeNull()
+      for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+    }
+    rerender(view(audio, [mini, seedance20Model]))
+    expect(Array.from(container.querySelectorAll('[data-model-key]'), el => el.getAttribute('data-model-key'))).toEqual([seedance20Model.key])
+    expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: seedance20Model.key, mediaSlots: audio }))
+  })
+
   it.each([
     ['edit', 'needVideo', 'referenceVideos'],
     ['extend', 'needVideo', 'referenceVideos'],

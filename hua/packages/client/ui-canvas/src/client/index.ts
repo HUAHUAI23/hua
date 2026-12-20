@@ -380,6 +380,7 @@ const en = {
   flex: 'Flex', oneImage: 'Add exactly one input image.', needVideo: 'Add a reference video.',
   veoPersonGeneration: 'Set person generation to Auto in advanced parameters for the current inputs.',
   firstFrameRatio: 'Set the aspect ratio to Auto when using a first frame.',
+  audioNeedsVisualReference: 'Add a reference image or video to use reference audio with Seedance 2.0 mini.',
   referenceImageDuration: 'Set the duration to 8 seconds to use reference images.',
   needReference: 'Add a reference image, video or audio clip.',
 
@@ -601,6 +602,7 @@ const zh: Record<keyof typeof en, string> = {
   flex: '灵活', oneImage: '请添加一张输入图片', needVideo: '请添加参考视频',
   veoPersonGeneration: '当前素材与人物生成设置不匹配，请在高级参数中将人物生成设为自动',
   firstFrameRatio: '使用首帧时，请将画幅比例设为自动',
+  audioNeedsVisualReference: 'Seedance 2.0 mini 使用参考音频时，请同时添加参考图或参考视频',
   referenceImageDuration: '使用参考图时，请将时长设为 8 秒',
   needReference: '请添加参考图、视频或音频',
 

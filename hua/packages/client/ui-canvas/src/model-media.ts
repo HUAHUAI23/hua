@@ -4,16 +4,21 @@ import type { GenerationModelOption, ModelParamValue } from './types.ts'
 
 /** A continuation supplies the same first frame as an explicit image slot. */
 export function videoMediaRules(slots: NodeMediaSlots, key: GenerationModelOption['key'], continuation: boolean) {
-  const seedance = key === 'video/volcengine/doubao-seedance-2-5-260628'
+  const mini = key === 'video/volcengine/doubao-seedance-2-0-mini-260615'
+  const seedance = mini || key === 'video/volcengine/doubao-seedance-2-5-260628'
     || key === 'video/volcengine/doubao-seedance-2-5-flash-261115'
-    || key === 'video/volcengine/doubao-seedance-2-0-mini-260615'
   const veo = key === 'video/google/veo-3.1-generate-preview' || key === 'video/google/veo-3.1-fast-generate-preview'
   const first = continuation || !!slots.firstFrame?.length
-  const references = !!(slots.referenceImages?.length || slots.referenceVideos?.length || slots.referenceAudios?.length)
+  const visual = !!(slots.referenceImages?.length || slots.referenceVideos?.length)
+  const audio = !!slots.referenceAudios?.length
+  const references = visual || audio
+  const frameConflict = (seedance || veo) && (first ? references : !!slots.lastFrame?.length)
+  const audioNeedsVisualReference = mini && !frameConflict && audio && !visual
   const personGeneration = first || references || slots.lastFrame?.length ? 'allow_adult' : 'allow_all'
   return {
     personGeneration: veo ? personGeneration : undefined,
-    incompatible: (seedance || veo) && (first ? references : !!slots.lastFrame?.length),
+    incompatible: frameConflict || audioNeedsVisualReference,
+    audioNeedsVisualReference,
     adaptive: seedance && first,
     eightSeconds: veo && !!slots.referenceImages?.length,
   }

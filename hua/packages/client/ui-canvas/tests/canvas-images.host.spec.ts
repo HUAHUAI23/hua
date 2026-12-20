@@ -73,6 +73,23 @@ describe('ModelSpec parameter validation & reconciliation against real catalog s
     expect(() => target.prepareConfig({ params, media: [first, last] })).not.toThrow()
   })
 
+  it.each([volcengineSeedance20Spec, ...frameModels])('matches $displayName audio pairing rules', target => {
+    const audio = { ...reference, kind: 'audio', mediaObjectId: newMediaObjectId(), metadata: { durationSeconds: 6 } } as const
+    const video = { ...audio, kind: 'video', mediaObjectId: newMediaObjectId() } as const
+    const audioSlot = { ...item, source: { ...item.source, mediaObjectId: audio.mediaObjectId } }
+    const slots = { referenceAudios: [audioSlot] }
+    const params = { prompt, ...previous }
+    const prepareAudio = () => target.prepareConfig({ params, media: [audio] })
+    const mini = target === volcengineSeedance20MiniSpec
+    if (mini) expect(prepareAudio).toThrow(/require an image or video reference/)
+    else expect(prepareAudio).not.toThrow()
+    expect(videoMediaRules(slots, target.key, false).incompatible).toBe(mini)
+    for (const [slot, visual] of [['referenceImages', reference], ['referenceVideos', video]] as const) {
+      expect(() => target.prepareConfig({ params, media: [audio, visual] })).not.toThrow()
+      expect(videoMediaRules({ ...slots, [slot]: [item] }, target.key, false).incompatible).toBe(false)
+    }
+  })
+
   it.each([veo31Spec!, veo31FastSpec!])('defers incompatible person generation to $displayName on switch', target => {
     for (const { mediaSlots, media, allowed, rejected } of [
       { mediaSlots: {}, media: [], allowed: 'allow_all', rejected: 'allow_adult' },

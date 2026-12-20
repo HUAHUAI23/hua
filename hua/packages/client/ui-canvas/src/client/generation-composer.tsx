@@ -285,7 +285,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const compatibleModels = useMemo(() => data
     ? availableModels.filter(model => supportsNodeMedia(data, model, props.nodes ?? [], continuation))
     : availableModels, [availableModels, continuation, data, props.nodes])
-  const incompatible = readiness?.mediaIssue === 'connectionSlotUnsupported'
+  const incompatible = selectedModel && !compatibleModels.includes(selectedModel)
   const fallback = incompatible ? compatibleModels.find(model => model.hasConnection !== false) : undefined
   const attempted = useRef<string | undefined>(undefined)
   useEffect(() => {

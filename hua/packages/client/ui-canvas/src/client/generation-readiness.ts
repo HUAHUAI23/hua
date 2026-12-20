@@ -33,9 +33,10 @@ function mediaIssue(
   edges: readonly CanvasEdge[],
 ) {
   const continuation = edges.some(edge => edge.target === node.id && edge.kind === 'continuation')
-  if (!supportsNodeMedia(data, model, nodes, continuation)) return 'connectionSlotUnsupported'
   const { params, mediaSlots } = data
   const rules = videoMediaRules(mediaSlots, model.key, continuation)
+  if (rules.audioNeedsVisualReference) return 'audioNeedsVisualReference'
+  if (!supportsNodeMedia(data, model, nodes, continuation)) return 'connectionSlotUnsupported'
   if (rules.adaptive && (params.ratio ?? model.ui.defaults.ratio) !== 'adaptive') return 'firstFrameRatio'
   if (rules.personGeneration && params.personGeneration !== undefined && params.personGeneration !== rules.personGeneration) {
     return 'veoPersonGeneration'
