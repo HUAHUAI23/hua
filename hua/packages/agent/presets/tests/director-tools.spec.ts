@@ -1,7 +1,9 @@
+import { ReadableStream } from 'node:stream/web'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { openAIImageSpec } from '@hua/generation-openai-images'
+import { newProjectId } from '@hua/ids'
 import { assert, expect, it, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
 import { directorDefinition, directorId, presetId } from '../src/index.ts'
@@ -90,6 +92,77 @@ it('restricts read-only planning in the model request and at dispatch', async ()
   expect(ctx.canvas.read(id)).toEqual(before)
   expect(create).not.toHaveBeenCalled()
   expect(start).not.toHaveBeenCalled()
+})
+
+async function mediaSetup(autonomy: 'read_only' | 'ask_every_time') {
+  const { ctx, open } = await host({ director: true, autonomy })
+  const agent = await open('director-media', directorId)
+  const projectId = newProjectId()
+  const otherProjectId = newProjectId()
+  const other = ctx.canvas.create({ title: '乙', projectId: otherProjectId })
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'upload' })
+  const person = { author: 'person', clientId: 'media' } as const
+  const upload = (id: typeof other.id) => ctx.canvas.apply(id, [{
+    op: 'add_node', node: {
+      nodeType: 'local_upload', title: '图片', media: { mediaObjectId: mediaId, kind: 'image', mimeType: 'image/png' },
+    },
+  }], person)
+  upload(other.id)
+  expect(ctx.mediaStore.projectAccess(otherProjectId, mediaId)).toBe(true)
+  expect(ctx.mediaStore.projectAccess(projectId, mediaId)).toBe(false)
+  ctx.llm.registerAdapter([route.provider], new Playback({ prompt: '查看图片', replies: [], tools: [], errors: [] }))
+  const save = vi.spyOn(ctx.attachments, 'saveImages')
+  const invoke = (callId: string, name: string, args: object) => executeModelToolFixture(ctx, {
+    agent, name, callId: ToolCallId(callId), arguments: args, signal: new AbortController().signal,
+  })
+  const view = (callId: string) => invoke(callId, 'media_view', { mediaId })
+  const attach = (callId: string, ref: string) => invoke(callId, 'asset_attach_image', { mediaId, ref })
+  return { ctx, agent, projectId, mediaId, person, upload, save, view, attach }
+}
+
+const mediaDenied = { isError: true, error: { info: { code: 'HUA_DIRECTOR_MEDIA_DENIED' } } }
+
+it('checks live project access before a read-only director can save media attachments', async () => {
+  const { ctx, agent, projectId, person, upload, save, view } = await mediaSetup('read_only')
+  const canvas = ctx.canvas.create({ title: '甲', projectId })
+  ctx.canvas.bindSession(canvas.id, agent.session.id)
+  expect(await view('foreign')).toMatchObject(mediaDenied)
+  expect(save).not.toHaveBeenCalled()
+  const shared = ctx.canvas.create({ title: '甲的素材', projectId })
+  upload(shared.id)
+  expect((await view('shared')).isError).toBe(false)
+  ctx.canvas.undo(shared.id, person)
+  expect(await view('revoked')).toMatchObject(mediaDenied)
+  expect(save).toHaveBeenCalledOnce()
+})
+
+it('cannot grant project access by attaching a foreign image to a local asset', async () => {
+  const { ctx, agent, projectId, mediaId, upload, attach } = await mediaSetup('ask_every_time')
+  const canvas = ctx.canvas.create({ title: '甲', projectId })
+  ctx.canvas.bindSession(canvas.id, agent.session.id)
+  const asset = ctx.storyAssets.upsert({ kind: 'project', id: projectId }, { type: 'scene', name: '雨夜' }, { author: 'person' })
+  expect(await attach('foreign', asset.refKey)).toMatchObject(mediaDenied)
+  expect(ctx.storyAssets.get(asset.id).images).toEqual([])
+  expect(ctx.mediaStore.projectAccess(projectId, mediaId)).toBe(false)
+  upload(canvas.id)
+  expect((await attach('shared', asset.refKey)).isError).toBe(false)
+  expect(ctx.storyAssets.get(asset.id).images).toMatchObject([{ mediaId }])
+})
+
+it('requires a binding and accepts an explicit upload on the bound standalone canvas', async () => {
+  const { ctx, agent, person, upload, save, view, attach } = await mediaSetup('ask_every_time')
+  expect(await view('unbound')).toMatchObject(mediaDenied)
+  const canvas = ctx.canvas.create({ title: '独立画布' })
+  ctx.canvas.bindSession(canvas.id, agent.session.id)
+  expect(await view('foreign')).toMatchObject(mediaDenied)
+  expect(save).not.toHaveBeenCalled()
+  upload(canvas.id)
+  const asset = ctx.storyAssets.upsert({ kind: 'canvas', id: canvas.id }, { type: 'prop', name: '伞' }, { author: 'person' })
+  expect((await attach('local', asset.refKey)).isError).toBe(false)
+  ctx.canvas.undo(canvas.id, person)
+  expect((await view('asset')).isError).toBe(false)
+  expect(save).toHaveBeenCalledOnce()
 })
 
 it('quotes each single node, rejects batch arguments before approval and dispatches only the approved node', async () => {

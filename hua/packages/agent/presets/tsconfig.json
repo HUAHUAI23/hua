@@ -12,6 +12,10 @@
     { "path": "../../../../packages/interaction/user-approval" },
     { "path": "../../../../packages/preset/agent-preset" },
     { "path": "../../../../packages/preset/agent-preset-registry" },
-    { "path": "../agent-kit" }
+    { "path": "../agent-kit" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../content/story-assets" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../media/media-store" }
   ]
 }

@@ -1,12 +1,17 @@
 /** 导演预设的工具注册、模型发现和执行权限。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import Schema from '@deepseek-ai/schemastery'
 import type { HuaToolDefinition, HuaToolMetadata } from '@hua/agent-kit'
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import type {} from '@hua/canvas'
+import { MediaObjectIdSchema } from '@hua/contracts'
+import type {} from '@hua/media-store'
+import type {} from '@hua/story-assets'
 
 export const name = 'hua-director-tools'
-export const inject = ['tools', 'huaTools']
+export const inject = ['tools', 'huaTools', 'canvas', 'mediaStore', 'storyAssets']
 export const Config = Schema.object({
   autonomy: Schema.union(['read_only', 'ask_every_time']).required(),
 })
@@ -35,6 +40,29 @@ function matches(tool: Tool, rule: Rule): boolean {
   if (!('hua' in tool)) return native.has(tool.name)
   const { hua } = tool as HuaToolDefinition
   return hua.kind === rule.kind && hua.sideEffect === rule.sideEffect
+}
+
+function canUseMedia(ctx: Context, sessionId: SessionId | undefined, args: unknown): boolean {
+  if (!sessionId || !args || typeof args !== 'object' || !('mediaId' in args)) return false
+  const parsed = MediaObjectIdSchema.safeParse(args.mediaId)
+  if (!parsed.success) return false
+  const mediaId = parsed.data
+  const id = ctx.canvas.canvasForSession(sessionId)
+  if (!id) return false
+  const canvas = ctx.canvas.get(id)
+  if (canvas.sessionId !== sessionId || canvas.id !== id) return false
+  if (canvas.projectId) return ctx.mediaStore.projectAccess(canvas.projectId, mediaId)
+
+  // 独立画布没有项目归属，只接受本画布仍在使用的素材。
+  for (const { data } of ctx.canvas.read(id).nodes) {
+    if (data.nodeType === 'local_upload' && data.media?.mediaObjectId === mediaId) return true
+    if (data.nodeType !== 'image_generation' && data.nodeType !== 'video_generation') continue
+    if (data.mediaView.versions.some(version => version.mediaIds.includes(mediaId))) return true
+    if (Object.values(data.mediaSlots).some(items => items.some(({ source }) =>
+      source.type === 'media_object' && source.mediaObjectId === mediaId))) return true
+  }
+  return ctx.storyAssets.list({ kind: 'canvas', id }).some(asset =>
+    ctx.storyAssets.get(asset.id).images.some(image => image.mediaId === mediaId))
 }
 
 /** @param ctx - 预设版本独占的工具作用域。
@@ -127,6 +155,13 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   ctx.tools.guard(exec => {
     if (!exec.definition) return
     if (root.get(exec.name, exec.agent) !== exec.definition) return '导演工具不可用，请检查当前会话权限。'
+    if ((exec.name === 'media_view' || exec.name === 'asset_attach_image')
+      && !canUseMedia(ctx, exec.agent?.session.id, exec.arguments)) {
+      return {
+        reason: '当前作品无权使用该媒体。请选择已关联到当前作品的素材。',
+        info: { name: 'HuaDirectorError', code: 'HUA_DIRECTOR_MEDIA_DENIED' },
+      }
+    }
     if (rules.get(exec.name)?.sideEffect === 'spend' && !confirmed.has(exec)) return denied
   })
 }
