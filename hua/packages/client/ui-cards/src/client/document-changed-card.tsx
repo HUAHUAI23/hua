@@ -69,11 +69,11 @@ export function DocumentChangedCard({
     }
   }, [actions, meta.documentId])
 
-  const open = async () => {
+  const open = async (id = meta.documentId, version = meta.documentVersion) => {
     setOpening(true)
     setUnavailable(false)
     try {
-      const ok = await actions.openDocument(meta.documentId, meta.documentVersion)
+      const ok = await actions.openDocument(id, version)
       setUnavailable(!ok)
     } catch {
       setUnavailable(true)
@@ -125,6 +125,15 @@ export function DocumentChangedCard({
           {t(opening ? 'locating' : 'openInEditor')}
         </button>
       </div>
+      {basisLabel && <details>
+        <summary>{t('inspectBasis')}</summary>
+        <div className={css.playbookActions}>
+          {meta.basisRefs.map(({ documentId, version }) => <button type="button" key={documentId + ':' + String(version)}
+            disabled={opening} onClick={() => { void open(documentId, version) }}>
+            {documentId} · {t('documentVersion', { version: String(version) })}
+          </button>)}
+        </div>
+      </details>}
       {unavailable && <p role="status">{t('documentUnavailable')}</p>}
     </section>
   )

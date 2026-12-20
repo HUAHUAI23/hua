@@ -160,7 +160,12 @@ it('replays a recorded composition result without task or model services', async
     mediaDerive: write,
   })
   onTestFinished(() => runtime.dispose())
+  const open = vi.fn()
+  runtime.ctx.provide('huaMedia', { open, close: vi.fn(), isOpen: () => false })
   const card = await view.findByText('Final cut · Ready')
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.click(view.getByText('Preview final cut'))
+  expect(open).toHaveBeenCalledWith({ source: 'card', items: [{ kind: 'video', mediaId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b103' }] })
   const submitted = (await view.findByText('Final cut · Queued')).closest('section')
   expect(submitted?.textContent).toContain('2 shots · 1920x1080')
   expect(submitted?.textContent).toContain('Checking · 0/1 · 8.0s')
@@ -336,7 +341,7 @@ it('cold-recovers asset and document change cards from Session events without wr
       "Asset image attachedAgentLinCharacter@char_linImage @img_lin_1Locate in assets",
       "Story asset savedAgentOld KeyProp@prop_old_keyLocate in assetsThis story asset is unavailable or may have been deleted.",
       "Document createdAgentEpisode 1Scriptv1Open in editor",
-      "Document savedAgentEpisode 1Scriptv1 → v21 upstream refOpen in editor",
+      "Document savedAgentEpisode 1Scriptv1 → v21 upstream refOpen in editorView source versions01a28200-0000-7000-8000-000000000019 · v1",
       "Document savedAgentUntitled documentv2 → v3Open in editorThis document is unavailable or may have been deleted.",
     ]
   `)
@@ -393,6 +398,29 @@ it('replays durable hua/approval events as read-only conclusion cards without wr
       "Spend approvalBlocked by budgetAgentActionImage generationTargetShot 4 · FinaleModelGPT Image 1Estimated costUSD 12.00 (BYOK reference)Quota sourceBYOKBlocked because this call exceeds the session budget.",
     ]
   `)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps the unsent session draft when a director spend request is rejected', async () => {
+  stubDomApis()
+  const write = vi.fn()
+  const { runtime, view, approvalListener } = await mountReplay('approval.session.v4.jsonl', 'director-reject', {
+    canvas: { apply: write }, cardTasks: { retry: write }, genTasks: { create: write },
+  })
+  onTestFinished(() => runtime.dispose())
+  const scope = runtime.sessions.scope(SessionId('director-reject'))!
+  const input = runtime.ctx.conversation.input.for(scope)
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+  onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
+  const draft = 'Keep the storyboard and change shot 2'
+  act(() => { input.setDraft(draft) })
+  const result = approvalListener!.call(scope, {
+    toolName: 'generate_image', callId: 'director-shot-2',
+    reason: 'generate_image，目标 Shot 2，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
+  }, async () => 'unavailable')
+  const reject = await view.findByRole('button', { name: 'Reject' })
+  await act(async () => { fireEvent.click(reject); expect(await result).toBe('rejected') })
+  expect(input.state.getSnapshot().draft).toBe(draft)
   expect(write).not.toHaveBeenCalled()
 })
 
@@ -671,7 +699,7 @@ it('cold-recovers video generation and flow run cards from Session events and ct
     [
       "Video generation · Downloading result…AgentSeedance 1.0Est. CNY 2.50 · BYOKLocateQueuedSubmittingRenderingDownloadingReadyCancel",
       "Video generation · CompletedAgentSeedance 1.0Est. CNY 2.50 · Cloud creditsLocateQueuedSubmittingRenderingDownloadingReady▶",
-      "Flow run · FailedAgent1 done · 1 failed · 1 skipped3 nodes · Est. CNY 1.50Locate groupShot 1DoneLocateShot 2Failed · Generation task failed.LocateShot 3Skipped · Skipped after an upstream node failed.Locate",
+      "Flow run · FailedAgent1 done · 1 failed · 1 skipped3 nodes · Est. CNY 1.50Locate groupShow failed nodes onlyShot 1DoneLocateShot 2Failed · Generation task failed.LocateShot 3Skipped · Skipped after an upstream node failed.Locate",
       "Flow run · Running…Agent0 done · 0 failed · 0 skipped1 nodes · Est. CNY 0.50Hero ShotRunningLocateCancel flow",
     ]
   `)
@@ -731,7 +759,7 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
       method: { name: 'Episodic', stages: [{
         id: 'drafts', title: 'Drafts', steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
       }] },
-      stages: [], checkpoints: [], changes: [], waiting: [],
+      stages: [], checkpoints: [], changes: [], waiting: [], actions: [],
     },
   }))
   const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', second.sessionId, {

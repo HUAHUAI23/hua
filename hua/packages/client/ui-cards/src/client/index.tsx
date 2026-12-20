@@ -18,7 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { useEffect, useRef, useState } from 'react'
-import type { CanvasId, NodeId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type {
   AssetNavigateTarget,
   CardAssetTarget,
@@ -115,6 +115,21 @@ function readDocumentArgExpectedVersion(args: { value(key: string): unknown } | 
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : undefined
 }
 
+function PreviewCut({ id, actions, t }: { id: MediaObjectId; actions: Actions; t: Props['t'] }) {
+  const [failed, setFailed] = useState(false)
+  const open = () => {
+    try {
+      setFailed(!actions.openMedia?.({ source: 'card', items: [{ kind: 'video', mediaId: id }] }))
+    } catch {
+      setFailed(true)
+    }
+  }
+  return <footer>
+    <button type="button" onClick={open}>{t('previewCut')}</button>
+    {failed && <small role="alert">{t('previewFailed')}</small>}
+  </footer>
+}
+
 /**
  * Use the owner-supplied generic row for pending calls, errors and unsupported results.
  * @param props - tool call view props, locale binding, and injected Host actions.
@@ -161,6 +176,7 @@ export function Card(props: Props) {
           <code className={css.mediaId}>compose_status · {meta.taskId}</code>
           {meta.schema === 'hua.compose.final-cut.v1' && <small>{t('composeJob')} · {meta.jobId}</small>}
         </details>
+        {meta.outputMediaId && <PreviewCut key={meta.outputMediaId} id={meta.outputMediaId} actions={props.actions} t={t} />}
       </section>
     )
   }

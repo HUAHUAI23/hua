@@ -458,6 +458,9 @@ describe('FlowRunCard', () => {
     })
     expect(actions.locate).toHaveBeenCalledWith(canvasId, groupId)
 
+    fireEvent.click(view.getByLabelText(en.failedOnly))
+    expect(view.container.querySelectorAll('[data-node-status]')).toHaveLength(1)
+    expect(view.container.textContent).toContain('1 done · 1 failed · 1 skipped')
     const nodeBRow = view.container.querySelector(`[data-node-id="${nodeB}"]`) as HTMLElement
     await act(async () => {
       fireEvent.click(within(nodeBRow).getByRole('button', { name: en.locate }))
