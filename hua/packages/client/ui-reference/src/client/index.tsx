@@ -19,7 +19,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaReference: keyof typeof zh }
 }
 
-type Actions = { cancel: (jobId: string) => Promise<boolean> }
+type Actions = { cancel: (jobId: string) => Promise<'requested' | 'already-finished'> }
 type Props = ToolCallViewProps & PropsLocale<'huaReference'> & InjectFace<Actions>
 type Copy = Pick<Props, 't'>
 
@@ -37,12 +37,12 @@ function Preview({ mediaId, at, t }: Copy & { mediaId: MediaObjectId; at: number
 }
 
 function Stop({ jobId, cancel, t }: Copy & Actions & { jobId: string }) {
-  const [stage, set] = useState<'idle' | 'confirm' | 'pending' | 'sent' | 'failed'>('idle')
+  const [stage, set] = useState<'idle' | 'confirm' | 'pending' | 'sent' | 'finished' | 'failed'>('idle')
   const submit = async () => {
     set('pending')
-    try { set(await cancel(jobId) ? 'sent' : 'failed') } catch { set('failed') }
+    try { set(await cancel(jobId) === 'requested' ? 'sent' : 'finished') } catch { set('failed') }
   }
-  if (stage === 'sent') return <small role="status">{t('sent')}</small>
+  if (stage === 'sent' || stage === 'finished') return <small role="status">{t(stage)}</small>
   if (stage === 'failed') return <small role="alert">{t('cancelFailed')}</small>
   return stage === 'idle' ? <button type="button" onClick={() => set('confirm')}>{t('cancel')}</button>
     : <div className={css.row}>
@@ -121,7 +121,13 @@ export function apply(ctx: Context): void {
   for (const key of names) {
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
       name: 'tool.call.toolview', key, locale: 'huaReference',
-      inject: sessionId => ({ cancel: async (jobId: string) => (await ctx.jobs.kill(sessionId, brandString<JobId>(jobId))).ok }),
+      inject: sessionId => ({
+        async cancel(jobId: string) {
+          const result = await ctx.jobs.kill(sessionId, brandString<JobId>(jobId))
+          if (!result.ok) throw new Error(result.error.message)
+          return result.value.outcome
+        },
+      }),
     }, Card))
   }
 }
