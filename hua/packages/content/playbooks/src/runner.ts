@@ -141,6 +141,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function uncertain(run: StoredScriptRun, chainRunId: StoredScriptRun['chainRunId'] = run.chainRunId): StoredScriptRun {
+    // applying 是重启后区分写入未决与生成未决的持久标记。
+    if (run.state === 'applying') return run
     return updateRun(run, 'unknown', { chainRunId, errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
   }
 
@@ -191,6 +193,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
     const meta = { ...runMeta.get(run.id), jobId: chain.jobId, usage: outcome.usage }
     rememberMeta(run.id, meta)
+    // CHN 只列出已应用的回执。生成终态和空回执都不能排除正在进行的 DOC 写入。
+    if (run.state === 'applying' && (outcome.status !== 'succeeded' || outcome.receipts.length === 0)) {
+      return toRunView(run, meta)
+    }
     switch (outcome.status) {
       case 'cancelled':
         return toRunView(updateRun(run, 'cancelled', { chainRunId: chain.id, errorCode: null }), meta)
@@ -206,6 +212,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
     const expectedBasis = run.materials.map(({ documentId, version }) => ({ documentId, version }))
     if (outcome.candidate.chain !== 'screenplay' || !sameBasis(outcome.candidate.basisRefs, expectedBasis)) {
+      if (run.state === 'applying') return toRunView(run, meta)
       return toRunView(updateRun(run, 'failed', { chainRunId: chain.id, errorCode: 'HUA_PLY_CHAIN_FAILED' }), {
         ...meta, chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID',
       })

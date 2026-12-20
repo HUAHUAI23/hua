@@ -530,8 +530,32 @@ describe('持久单步写作运行与候选决策', () => {
     expect(runner.handoff(work.id, 1)).toEqual({ documentId: parent.documentId, version: 2 })
   })
 
-  it('重启后从 CHN 已应用回执补记检查点且不重复应用', async () => {
-    const { database, runner, makeRunner, work, chains, privileged } = setup()
+  it('applying 通知中同步对账和拒绝不能撤销采纳，文档回执与检查点各登记一次', async () => {
+    const { runner, work, chains, onRun, applySpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+
+    const reconcile = vi.fn(() => runner.reconcile(started.id))
+    const reject = vi.fn(() => runner.decide(step, started.id, 'reject'))
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state !== 'applying') return
+      reconcile()
+      reject()
+    })
+    const adopted = runner.decide(step, started.id, 'adopt')
+    expect(reconcile).toHaveReturnedWith(expect.objectContaining({ state: 'applying' }))
+    expect(reject.mock.results).toEqual([{ type: 'throw', value: plyError('HUA_PLY_BUSY') }])
+    expect(applySpy).toHaveBeenCalledTimes(1)
+    expect(chains.outcome(started.chainRunId)).toMatchObject({ receipts: [{ kind: 'document' }] })
+    expect(adopted).toMatchObject({ activeRun: null, checkpoints: [{ runId: started.id }] })
+    expect(runner.reconcile(started.id).state).toBe('adopted')
+  })
+
+  it('应用结果不明时重启和反复对账保持冻结，收到 CHN 回执后补记检查点且不重复应用', async () => {
+    const { runner, makeRunner, work, chains, privileged, applySpy } = setup()
     const step = stepOf(work)
     const quote = runner.estimate(step)
     const started = runner.run(step, quote.id, reqId())
@@ -539,10 +563,18 @@ describe('持久单步写作运行与候选决策', () => {
     await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
     runner.reconcile(started.id)
 
-    const receipt = privileged.apply(started.id, started.chainRunId, person)
-    database.transaction(db => { db.run("UPDATE script_runs SET state='applying' WHERE id=?", [started.id]) })
+    applySpy.mockImplementationOnce(() => { throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN') })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
     const resumed = makeRunner()
+    vi.spyOn(chains, 'get').mockImplementationOnce(() => { throw new ChainError('HUA_CHAIN_RUN_NOT_FOUND') })
+    expect(resumed.reconcile(started.id).state).toBe('applying')
+    expect(resumed.reconcile(started.id).state).toBe('applying')
+    expect(() => resumed.decide(step, started.id, 'reject')).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(() => resumed.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_BUSY'))
+
+    const receipt = privileged.apply(started.id, started.chainRunId, person)
     expect(resumed.reconcile(started.id)).toMatchObject({ state: 'adopted' })
+    expect(applySpy).toHaveBeenCalledTimes(1)
     expect(resumed.read(work.id, work.focus)).toMatchObject({
       revision: 2,
       checkpoints: [{ kind: 'adopt', runId: started.id, parentId: null, documentId: receipt.documentId, version: 1 }],
