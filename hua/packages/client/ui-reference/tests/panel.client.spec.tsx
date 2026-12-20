@@ -288,3 +288,42 @@ it('空分镜在第二批失败后仍可只读定位首批镜头，不能采纳'
   for (const text of [zh.empty, zh.candidate, zh.changes, zh.save]) expect(view.queryByText(text)).toBeNull()
   expect(view.queryByLabelText(zh.videoPrompt)).toBeNull()
 })
+
+it.each(['保存', '拆分'])('刷新同一绑定后旧%s返回，离开仍提示且取消丢弃可恢复最新手改', async operation => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  const shot = { ...base.shots[0]!, videoPrompt: '旧手改' }
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true).mockReturnValue(false)
+  onTestFinished(() => { confirm.mockRestore() })
+  const view = render(panel)
+  fireEvent.change(await view.findByLabelText(zh.videoPrompt), { target: { value: shot.videoPrompt } })
+  const late = Promise.withResolvers<number>()
+  if (operation === '保存') {
+    api.compare.mockResolvedValue({ shots: [shot], changes: [{ shotId: shot.shotId, after: shot }] })
+    api.save.mockReturnValue(late.promise)
+    fireEvent.click(view.getByText(zh.changes))
+    fireEvent.click(await view.findByText(zh.save))
+    expect(api.save).toHaveBeenCalledOnce()
+    api.readEditor.mockResolvedValue({ ...base, version: 4, shots: [shot] })
+  } else {
+    const right = { ...shot, shotId: ShotIdSchema.parse('R3'), startMs: 4775 }
+    api.compare.mockReturnValue(late.promise.then(() => ({
+      shots: [{ ...shot, endMs: right.startMs }, right], changes: [{ shotId: right.shotId, after: right }],
+    })))
+    fireEvent.click(view.getByText(zh.split))
+    expect(api.compare).toHaveBeenCalledOnce()
+  }
+  fireEvent.click(view.getByText(zh.refresh))
+  expect(confirm).toHaveBeenCalledWith(zh.discard)
+  await view.findByText(operation === '保存' ? '第 4 版' : '第 3 版')
+  fireEvent.change(view.getByLabelText(zh.videoPrompt), { target: { value: '最新手改' } })
+  await act(async () => { late.resolve(4) })
+  confirm.mockClear()
+  view.unmount()
+  expect(confirm).toHaveBeenCalledWith(zh.discard)
+  const reopened = render(panel)
+  await reopened.findByDisplayValue('最新手改')
+  expect(reopened.getAllByLabelText(zh.videoPrompt)).toHaveLength(1)
+  confirm.mockReturnValue(true)
+  reopened.unmount()
+})

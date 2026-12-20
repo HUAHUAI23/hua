@@ -55,6 +55,7 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
   const [epoch, reload] = useState(0)
   const [replacements, replace] = useState<Record<string, string>>({})
   const [cuts, setCuts] = useState<Record<string, string>>({})
+  useEffect(() => () => { generation.current++ }, [])
   useEffect(() => {
     let active = true
     if (!target.drafts?.has(id)) {
@@ -99,31 +100,34 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
   async function submit(op?: PanelEdit | 'save') {
     if (!draft || (op === 'save' && !preview)) return
     const request = generation.current
+    const cached = target.drafts?.get(id)
+    if (cached && cached !== draft) return
+    const ownsDraft = () => request === generation.current && target.drafts?.get(id) === cached
     pending(true)
     fail(false)
     try {
       if (op === 'save' && preview) {
         const version = await api.save(id, base.version, edits)
-        if (request !== generation.current) return
+        if (!ownsDraft()) return
         target.drafts?.delete(id)
         setDraft(initial({ source: 'document', version, documentId: base.documentId, shots: preview.shots }))
         compare(undefined)
       } else {
         const next = op && op !== 'save' ? [...edits, op] : edits
         const result = await api.compare(id, base.version, next)
-        if (request !== generation.current) return
+        if (!ownsDraft()) return
         const checked = op ? { base, shots: result.shots, edits: next } : draft
         if (op) change(checked)
         compare({ draft: checked, result })
       }
     } catch {
-      if (request !== generation.current) return
+      if (!ownsDraft()) return
       try {
         const current = await api.readEditor(id)
-        if (request !== generation.current) return
+        if (!ownsDraft()) return
         if (current.version !== base.version) conflict(current)
         else fail(true)
-      } catch { if (request === generation.current) fail(true) }
+      } catch { if (ownsDraft()) fail(true) }
     } finally { if (request === generation.current) pending(false) }
   }
   function summary(shot: Shot) {
