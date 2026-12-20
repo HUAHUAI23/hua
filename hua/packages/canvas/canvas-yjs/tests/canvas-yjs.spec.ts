@@ -206,6 +206,27 @@ describe('@hua/canvas-yjs', () => {
       remote.undo(target)
       expect(context.canvas.read(id).nodes).toHaveLength(5)
     }
+
+    const image = nodes.find(item => item.data.nodeType === 'image_generation')!
+    const downstream = {
+      op: 'add_node', node: { nodeType: 'video_generation', title: 'Video' }, x: 400, y: 20,
+      incoming: { kind: 'media', source: image.id, targetSlot: 'firstFrame' },
+    } as const
+    expect(() => remote.edit(target, { ...downstream, incoming: { ...downstream.incoming, source: newNodeId() } })).toThrow()
+    const beforeAdd = context.canvas.read(id).seq
+    const added = remote.edit(target, downstream)
+    if (typeof added !== 'object') throw new Error('Missing downstream receipt')
+    expect(added.seq).toBe(beforeAdd + 1)
+    const snapshot = context.canvas.read(id)
+    expect(snapshot.edges).toMatchObject([{ ...downstream.incoming, target: added.nodeId }])
+    expect(snapshot.nodes.find(item => item.id === added.nodeId)?.data).toMatchObject({
+      mediaSlots: { firstFrame: [{ source: { type: 'node_output', nodeId: image.id } }] },
+    })
+    remote.undo(target)
+    expect(context.canvas.read(id).nodes).toHaveLength(5)
+    expect(context.canvas.read(id).edges).toEqual([])
+    remote.redo(target)
+    expect(context.canvas.read(id).edges).toEqual(snapshot.edges)
   })
 
   it('registers the module migration and internal service through the plugin entry', () => {

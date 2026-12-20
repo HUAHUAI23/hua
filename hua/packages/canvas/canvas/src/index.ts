@@ -10,6 +10,7 @@ import type {
   CanvasEdge,
   CanvasNode,
   EdgeInit,
+  MediaSlotName,
   InsertPlanResult,
   NodeFrame,
   NodeInit,
@@ -61,12 +62,18 @@ export interface ReplaceTextRange {
   readonly insert: string
 }
 
+/** Connection to a node created earlier in the same batch. */
+export type CanvasIncomingEdge =
+  | { readonly kind: 'media'; readonly source: NodeId; readonly targetSlot: MediaSlotName }
+  | { readonly kind: 'continuation' | 'reference'; readonly source: NodeId }
+
 /** One validated Canvas Service operation. */
 export type CanvasOp =
   | { readonly op: 'add_node'; readonly node: NodeInit; readonly frame?: NodeFrame; readonly tempId?: string }
   | { readonly op: 'update_node'; readonly nodeId: NodeId; readonly patch: NodePatch }
   | { readonly op: 'remove_node'; readonly nodeId: NodeId }
   | { readonly op: 'connect'; readonly edge: EdgeInit }
+  | { readonly op: 'connect'; readonly incoming: CanvasIncomingEdge; readonly targetTempId: string }
   | { readonly op: 'disconnect'; readonly edgeId: EdgeId }
   | {
     readonly op: 'group'

@@ -6,6 +6,7 @@ export type {
   CanvasErrorCode,
   CanvasFilter,
   CanvasMeta,
+  CanvasIncomingEdge,
   CanvasOp,
   CanvasOrigin,
   CanvasSnapshot,

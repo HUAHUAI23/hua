@@ -151,7 +151,9 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         break
       }
       case 'connect': {
-        const parsed = EdgeInitSchema.safeParse(op.edge)
+        const parsed = EdgeInitSchema.safeParse('incoming' in op
+          ? { ...op.incoming, target: created.get(op.targetTempId) }
+          : op.edge)
         if (!parsed.success) throw invalidOperation('Canvas edge is invalid', parsed.error)
         const init = parsed.data
         if (!nodes.has(init.source) || !nodes.has(init.target)) throw invalidOperation('Canvas edge endpoint is missing')
