@@ -1,0 +1,43 @@
+# 开发机没有桌面钥匙串。浏览器登录使用底座的本地凭据服务。
+- id: credentials-keychain
+  disabled: true
+
+- id: credentials
+  disabled: false
+
+- id: authentication-token
+  disabled: false
+
+- id: remote-connection
+  disabled: false
+
+# 账号登录依赖 Electron IPC。底座的首次运行引导及官方账号服务也不适用于 Hua。
+- id: hua-account-platform
+  disabled: true
+
+- id: hua-account
+  disabled: true
+
+- id: hua-ui-account
+  disabled: true
+
+- id: ui-settings-models
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: llm-pi-ai
+  config:
+    providers: !!js "process.env.HUA_PREVIEW_OPENAI_KEY ? { openai: { apiKeyEnv: 'HUA_PREVIEW_OPENAI_KEY' } } : {}"
+
+# 无桌面环境的开发机没有 XDG 文档目录。
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js process.env.HUA_HOME
