@@ -2,7 +2,6 @@
 import { Worker } from 'node:worker_threads'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { JobId } from '@deepseek-ai/dsh-jobs'
 import {
   chainDefinitions, ChainError, ChainRegistry, createFakeChains, newChainRunId, screenplayChain,
   screenplayProtocols, type ChainCompletion, type ChainRequest, type ChainRun,
@@ -773,6 +772,28 @@ describe('持久单步写作运行与候选决策', () => {
     expect(() => runner.run(step, quote.id, brandString<RequestId>('  '))).toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
   })
 
+  it('queued 通知中同步对账保留启动占位，派发一次后候选可正常拒绝', async () => {
+    const { runner, work, chains, onRun, runSpy } = setup()
+    const step = stepOf(work)
+    const quote = runner.estimate(step)
+    const id = reqId()
+    const find = vi.spyOn(chains, 'findByKey')
+    const reconcile = vi.fn(runner.reconcile)
+    onRun.mockImplementationOnce(({ state, runId }) => {
+      if (state === 'queued') reconcile(runId)
+    })
+    const started = runner.run(step, quote.id, id)
+    expect(reconcile).toHaveReturnedWith(expect.objectContaining({ id: started.id, state: 'queued' }))
+    expect(find).not.toHaveBeenCalled()
+    expect(onRun.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'running'])
+    expect(runner.run(step, quote.id, id)).toEqual(started)
+    expect(runSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    expect(runner.reconcile(started.id).state).toBe('awaiting_checkpoint')
+    expect(runner.decide(step, started.id, 'reject').activeRun).toBeNull()
+    expect(runner.estimate(step).id).toBe(quote.id)
+  })
+
   it('同键同步重入仅派发一次，异参冲突、已有活动运行阻断新键且跨作品同键互不干扰', () => {
     const { runner, method, scope, sourceDoc, work, runSpy, execute } = setup()
     const step = stepOf(work)
@@ -819,7 +840,7 @@ describe('持久单步写作运行与候选决策', () => {
   })
 
   it('queued 通知后若原文变版或权限撤销则中止派发；派发结果不明或落库失败时冻结名额防重复派发', () => {
-    const { database, documents, policy, runner, work, sourceDoc, runSpy, onRun } = setup()
+    const { database, documents, policy, runner, work, sourceDoc, runSpy, onRun, chains, makeRunner } = setup()
     const step = stepOf(work)
 
     // 1. queued 同步监听器改动原文 -> 复核拦截，零派发，释放名额。
@@ -890,27 +911,20 @@ describe('持久单步写作运行与候选决策', () => {
     // 5. 派发成功但 UPDATE script_runs 失败 -> 仍占 queued 活动名额并报 OUTCOME_UNKNOWN。
     database.transaction(db => { db.run("UPDATE script_runs SET state='failed' WHERE id=?", [chainLost.id]) })
     const quote5 = runner.estimate(step)
-    runSpy.mockImplementationOnce((): ChainRun => {
-      database.transaction(db => {
-        db.exec("CREATE TRIGGER fail_run_update BEFORE UPDATE ON script_runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
-      })
-      return {
-        id: newChainRunId(),
-        jobId: brandString<JobId>('job-lost-save'),
-        chain: 'screenplay',
-        scope: work.scope,
-        application: 'playbook',
-        status: 'running',
-        seq: 2,
-        stage: 'running',
-        attempt: 1,
-        progress: { completed: 0, total: 1 },
-      }
+    database.transaction(db => {
+      db.exec("CREATE TRIGGER fail_run_update BEFORE UPDATE ON script_runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
     })
     expect(() => runner.run(step, quote5.id, reqId())).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
-    expect(runner.read(work.id).activeRun?.state).toBe('queued')
+    const queued = runner.read(work.id).activeRun
+    expect(queued?.state).toBe('queued')
     expect(() => runner.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
     database.transaction(db => { db.exec('DROP TRIGGER fail_run_update') })
+
+    const find = vi.spyOn(chains, 'findByKey')
+    const resumed = makeRunner().reconcile(queued!.id)
+    expect(find).toHaveBeenCalledExactlyOnceWith(work.scope, `ply:${queued!.id}`)
+    expect(resumed).toMatchObject({ id: queued!.id, state: 'running', chainRunId: expect.any(String) })
+    expect(runSpy).toHaveBeenCalledTimes(4)
   })
 
   it('多线程并发连接同键竞争只派发一次，异键竞争只允许一方占用活动名额', async () => {

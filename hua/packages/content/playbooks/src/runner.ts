@@ -51,6 +51,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   const { database } = options
   const quotes = new Map<QuoteId, Quote>()
   const runMeta = new Map<RunId, RunRuntimeMeta>()
+  const dispatching = new Set<RunId>()
 
   function rememberQuote(quote: Quote): void {
     quotes.delete(quote.id)
@@ -160,6 +161,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
 
   function reconcile(runId: RunId) {
     const { run, scope } = authorizedRun(runId)
+    // 同步派发尚未返回时，CHN 可能还没有登记幂等键。重启后仍按键找回运行。
+    if (run.state === 'queued' && dispatching.has(run.id)) return toRunView(run, runMeta.get(run.id))
     if (run.state === 'adopted' || run.state === 'rejected' || run.state === 'failed'
       || run.state === 'cancelled' || run.state === 'interrupted') return toRunView(run, runMeta.get(run.id))
     let chain: ChainRun | undefined
@@ -387,10 +390,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
 
       const { stored: queued, scope } = reservation
       rememberMeta(queued.id, { step: quote.step })
-      emitRun(queued)
-
       let chain: ChainRun
+      dispatching.add(queued.id)
       try {
+        emitRun(queued)
         const work = storage(() => database.read(db => script(db, step.scriptId)))
         if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
           throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
@@ -429,6 +432,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         rememberMeta(queued.id, { step: quote.step, ...(chainErrorCode ? { chainErrorCode } : {}) })
         emitRun(failed)
         throw error
+      } finally {
+        dispatching.delete(queued.id)
       }
 
       const validChain = chain.application === 'playbook'
