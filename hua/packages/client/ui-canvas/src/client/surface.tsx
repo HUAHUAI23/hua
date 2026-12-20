@@ -1,7 +1,7 @@
 import { IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { useMediaImport } from './media-import.ts'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ReactFlow,
   MiniMap,
@@ -9,6 +9,8 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
   getNodesBounds,
+  Position,
+  ViewportPortal,
   getViewportForBounds,
   type Connection,
   type EdgeChange,
@@ -24,7 +26,7 @@ import type { CanvasNode, EdgeInit, MediaSlotName, ModelKey, SelectedOutput } fr
 import { newNodeId } from '@hua/ids'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
-import { CanvasEdgeProvider, canvasEdgeTypes } from './canvas-edges.tsx'
+import { CanvasEdgeProvider, ConnectionPreview, canvasEdgeTypes } from './canvas-edges.tsx'
 import {
   downstreamEdge,
   isCanvasEdgeIncompatible,
@@ -105,7 +107,7 @@ export interface CanvasGenerationBridge {
   followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
 }
 
-const mapStyle = { width: 260, height: 160, bottom: 120, left: 12, margin: 0 }
+const mapStyle = { width: 260, height: 160, right: 'var(--viewport-right)', bottom: 'var(--map-bottom)', margin: 0 }
 
 function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
@@ -195,6 +197,7 @@ export const CANVAS_ADD_MENU_KINDS = ['image_generation', 'video_generation', 'l
 export type CanvasAddMenuKind = (typeof CANVAS_ADD_MENU_KINDS)[number]
 
 interface ConnectionDrop {
+  line: Pick<React.ComponentProps<typeof ConnectionPreview>, 'fromX' | 'fromY' | 'fromPosition' | 'toX' | 'toY'>
   sourceId: string
   sourceHandle: string | null
   previewId: NodeId
@@ -375,6 +378,7 @@ export function Surface({
   const [highlightStore] = useState(createHighlightStore)
   const [reveal, setReveal] = useState<{ readonly ids: readonly string[] }>()
   const [runtimeStore] = useState(createNodeRuntimeStore)
+  const [pendingWrites, setPendingWrites] = useState(0)
   const [pendingEdits] = useState(createPendingNodeEditStore)
   const [offline, setOffline] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -1024,6 +1028,7 @@ export function Surface({
     (id: NodeId, nextData: CanvasNode['data']) => {
       if (!generation) return
       setFailed(false)
+      setPendingWrites(count => count + 1)
       void pendingEdits.submit(
         id,
         nextData,
@@ -1032,7 +1037,7 @@ export function Surface({
         () => mirror?.seq ?? -1,
         () => { setFailed(true) },
         () => { setFailed(false) },
-      )
+      ).finally(() => { setPendingWrites(count => count - 1) })
     },
     [canvasId, generation, mirror, pendingEdits],
   )
@@ -1430,6 +1435,28 @@ export function Surface({
   const showSelectionBar = selectedNodes.length > 0 && Boolean(
     actions.referenceNodes || canGroupFlow || canGroupNode || singleSelectedGroup,
   )
+  useLayoutEffect(() => {
+    const surface = area.current
+    if (!surface || typeof ResizeObserver === 'undefined') return
+    const controls = surface.querySelector(`.${css.controls}`)
+    const selection = surface.querySelector(`.${css.selectionBar}`)
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const height = entry.borderBoxSize[0]?.blockSize
+        if (height !== undefined) {
+          surface.style.setProperty(entry.target === controls ? '--controls-height' : '--selection-height', `${height}px`)
+        }
+      }
+    })
+    if (controls) observer.observe(controls, { box: 'border-box' })
+    if (selection) observer.observe(selection, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      surface.style.removeProperty('--controls-height')
+      surface.style.removeProperty('--selection-height')
+    }
+  }, [showSelectionBar])
+
 
   const visibleProjectedNodes = useMemo(
     () => (projectedGraph ? projectedGraph.nodes.filter(node => !node.hidden) : []),
@@ -1531,7 +1558,7 @@ export function Surface({
     window.clearTimeout(dropTimer.current)
   }, [canvasId])
   const handleConnectEnd = useCallback<OnConnectEnd>((event, state) => {
-    if (disabled || !state.fromNode || state.fromHandle?.type !== 'source' || state.toNode || state.isValid) return
+    if (disabled || !state.from || !state.fromPosition || !state.fromNode || state.fromHandle?.type !== 'source' || state.toNode || state.isValid) return
     const client = 'changedTouches' in event ? event.changedTouches[0] : event
     const rect = area.current?.getBoundingClientRect()
     if (!client || !rect) return
@@ -1540,7 +1567,11 @@ export function Surface({
     if (!area.current?.contains(hit) || !isEmptyPaneTarget(hit)) return
     const point = flowPoint(clientX, clientY)
     if (!point) return
-    const drop = { sourceId: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, previewId: newNodeId() }
+    const line = {
+      fromX: state.from.x, fromY: state.from.y, fromPosition: state.fromPosition,
+      toX: point.x, toY: point.y,
+    }
+    const drop = { line, sourceId: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, previewId: newNodeId() }
     if (!CANVAS_ADD_MENU_KINDS.some(kind => edgeForDrop(drop, kind))) return
     const layout = addMenuLayout({ x: clientX - rect.left, y: clientY - rect.top }, rect)
     const anchorY = clientY - rect.top
@@ -1612,14 +1643,21 @@ export function Surface({
     event.preventDefault()
     items[next]?.focus()
   }
+  const focusedEdges = useMemo(() => {
+    const ids = new Set<string>(selectedNodes.map(node => node.id))
+    return new Set(projectedGraph?.edges.filter(edge => edge.selected || ids.has(edge.source) || ids.has(edge.target)).map(edge => edge.id))
+  }, [projectedGraph, selectedNodes])
   const edgeContext = useMemo(
     () => ({
       t,
       disabled,
+      focusedEdges,
       ...(hasDisconnectAction ? { onDisconnect: (edgeId: EdgeId) => { void handleDisconnectEdge(edgeId) } } : {}),
     }),
-    [disabled, handleDisconnectEdge, hasDisconnectAction, t],
+    [disabled, focusedEdges, handleDisconnectEdge, hasDisconnectAction, t],
   )
+  const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || pendingWrites > 0 || !ready ? 'syncing' : 'synced'
+  const focused = focus && selectedNodes.length === 1 && selectedNodes[0]?.id === focus.nodeId ? selectedNodes[0] : undefined
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   function ownsShortcut(target: EventTarget | null) {
     return target instanceof Element && area.current?.contains(target) &&
@@ -1689,6 +1727,8 @@ export function Surface({
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
         <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
+          connectionLineComponent={ConnectionPreview}
+          connectionRadius={46}
           nodeTypes={nodeTypes} edgeTypes={canvasEdgeTypes} minZoom={0.01} maxZoom={3} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements}
           nodesConnectable={!disabled && hasConnectAction}
           elevateNodesOnSelect={false}
@@ -1704,7 +1744,12 @@ export function Surface({
           onSelectionContextMenu={openSelectionMenu}
           onNodeDragStop={focusPane} onMoveStart={closeContextMenu}
           onPaneClick={onPaneClick}>
-          {mapOpen && !overview && <MiniMap style={mapStyle} position="bottom-left" pannable zoomable ariaLabel={t('miniMap')}
+          {addMenu?.drop && <ViewportPortal>
+            <svg aria-hidden="true" className={css.floatingLine}>
+              <ConnectionPreview {...addMenu.drop.line} toPosition={Position.Left} connectionStatus={null} />
+            </svg>
+          </ViewportPortal>}
+          {mapOpen && !overview && <MiniMap style={mapStyle} position="bottom-right" pannable zoomable ariaLabel={t('miniMap')}
             className={css.miniMap} nodeColor={miniMapColor}
             maskColor="color-mix(in srgb, var(--dsw-alias-bg-l2) 65%, transparent)" />}
           {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
@@ -1737,7 +1782,6 @@ export function Surface({
         role="toolbar"
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"
-        data-image-selected={selectedNode?.data.nodeType === 'image_generation'}
         data-audio-selected={selectedNode?.data.nodeType === 'local_upload' && selectedNode.data.media?.kind === 'audio'}
         data-selected-count={selectedNodes.length}
       >
@@ -1905,7 +1949,7 @@ export function Surface({
         <button type="button" onClick={() => { setReferenceFailed(false) }}>{t('close')}</button>
       </div>
     )}
-    {SelectedInspector && selectedNode && <div className={css.surfaceInspector}>
+    {SelectedInspector && selectedNode && <div className={css.surfaceInspector} data-canvas-inspector>
       <SelectedInspector
         key={selectedNode.id}
         id={selectedNode.id}
@@ -1932,10 +1976,16 @@ export function Surface({
     </svg>}
     <ViewportControls t={t} zoom={zoom} mapOpen={mapOpen} toggleMap={toggleMap}
       zoomIn={increaseZoom} zoomOut={decreaseZoom} zoomTo={setScale} fit={fit} focusPane={focusPane} />
+    {focused && <div className={css.breadcrumb}>
+      <button type="button" aria-label={t('exitFocus')} title={t('exitFocus')}
+        onClick={() => { selectNodes(new Set()); fit(); focusPane() }}>←</button>
+      <span>{t('focusRoot')}</span><span aria-hidden="true">›</span><strong>{focused.data.title}</strong>
+    </div>}
     <form className={css.entry} onSubmit={event => {
       event.preventDefault()
       if (!disabled && draft.trim()) void edit({ op: 'add', text: draft, title: t('title') })
     }}>
+      <span className={css.saveStatus} data-sync={syncStatus}>{t(syncStatus)}</span>
       {addition && <button type="button" disabled={disabled} onClick={() => {
         void edit({ op: 'undo_add_image', seq: addition.seq })
       }}>{t('undoImage')}</button>}

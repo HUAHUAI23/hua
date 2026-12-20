@@ -461,6 +461,32 @@ test('拖入 PNG、MP4 并下载原件，粘贴音频后可撤销', async () => 
   }, { mediaImport: true })
 })
 
+for (const kind of ['image_generation', 'video_generation']) {
+  test(`生图自连热区与相邻槽位命中 ${kind}`, async () => {
+    await withApp(async ({ openCanvas, page }) => {
+      await openCanvas()
+      await page.getByRole('button', { name: /New node|新建节点/ }).click()
+      await page.locator(`[data-node-kind="${kind}"]`).click()
+      await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
+      const inputs = page.locator('[data-side="target"]')
+      expect(await inputs.count()).toBeGreaterThanOrEqual(kind === 'video_generation' ? 2 : 1)
+      await page.locator('[data-handle-id="output"]').hover()
+      await page.mouse.down()
+      for (const input of await inputs.all()) {
+        const box = await input.boundingBox()
+        if (!box) throw new Error('Missing input handle')
+        for (const offset of [18, 30]) {
+          await page.mouse.move(box.x + box.width / 2 - offset, box.y + box.height / 2, { steps: 6 })
+          await expect(input).toHaveClass(/connectingto/)
+          await expect(page.locator('.react-flow__connection path[data-invalid]')).toHaveAttribute('data-invalid', 'true')
+        }
+      }
+      await page.mouse.up()
+      await expect(page.locator('.react-flow__edge')).toHaveCount(0)
+    })
+  })
+}
+
 test('从生图输出拖到空白处新建生视频，首帧连线与节点一起撤销', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
@@ -504,6 +530,86 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     await expect(video).toHaveCount(0)
     await expect(edge).toHaveCount(0)
     await expect(source).toBeVisible()
+  })
+})
+
+test('生视频选区工具条避开检查器和视口控件，按钮下沿可命中', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="video_generation"]').click()
+    const bar = page.locator('[data-canvas-selection-bar]')
+    const inspector = page.locator('[data-canvas-inspector]')
+    const toggle = page.getByRole('button', { name: /Minimap|小地图/ })
+    const controls = toggle.locator('..')
+    for (const [width, height, collapse] of [[1600, 900, false], [1050, 600, false], [810, 720, false], [1440, 900, true]] as const) {
+      await resizeWindow(width, height)
+      if (width === 810) {
+        const handle = page.getByRole('button', { name: /^(Resize conversation|调整对话宽度)$/ })
+        await handle.hover()
+        await page.mouse.down()
+        const box = await handle.boundingBox()
+        if (!box) throw new Error('Missing conversation divider')
+        await page.mouse.move(width - 10, box.y + box.height / 2, { steps: 6 })
+        await page.mouse.up()
+        await expect.poll(async () => (await controls.boundingBox())?.height).toBeGreaterThan(50)
+      }
+      if (collapse) await page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
+      await expect(inspector).toBeVisible()
+      const actions = await bar.boundingBox()
+      const panel = await inspector.boundingBox()
+      const viewport = await controls.boundingBox()
+      if (!actions || !panel || !viewport) throw new Error('Missing canvas controls')
+      expect(actions.y + actions.height).toBeLessThan(viewport.y)
+      expect(Math.max(actions.x + actions.width, viewport.x + viewport.width)).toBeLessThan(panel.x)
+      for (const button of [...await bar.getByRole('button').all(), inspector.getByTestId('node-run-button')]) {
+        expect(await button.evaluate(element => {
+          const rect = element.getBoundingClientRect()
+          return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.bottom - 4))
+        })).toBe(true)
+      }
+      await toggle.click()
+      const map = page.locator('.react-flow__minimap')
+      await expect(map).toBeVisible()
+      const bounds = await map.boundingBox()
+      if (!bounds) throw new Error('Missing minimap')
+      expect(bounds.y + bounds.height).toBeLessThan(actions.y)
+      await map.click({ trial: true })
+      await page.screenshot({ path: test.info().outputPath(`video-selection-${width}.png`) })
+      await toggle.click()
+    }
+  })
+})
+
+test('生图选中和取消选中时小地图与视口控件均可点击', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="image_generation"]').click()
+    const toggle = page.getByRole('button', { name: /Minimap|小地图/ })
+    const map = page.locator('.react-flow__minimap')
+    const inspector = page.locator('[data-canvas-inspector]')
+    for (const selected of [true, false]) {
+      if (!selected) await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
+      await expect(inspector).toHaveCount(selected ? 1 : 0)
+      for (const [width, height] of [[1440, 900], [1050, 720]] as const) {
+        await resizeWindow(width, height)
+        await toggle.click()
+        await expect(map).toBeVisible()
+        const bounds = await map.boundingBox()
+        const controls = await toggle.locator('..').boundingBox()
+        if (!bounds || !controls) throw new Error('Missing viewport controls')
+        expect(bounds.y + bounds.height).toBeLessThan(controls.y)
+        if (selected) {
+          const panel = await inspector.boundingBox()
+          if (!panel) throw new Error('Missing inspector')
+          expect(Math.max(bounds.x + bounds.width, controls.x + controls.width)).toBeLessThan(panel.x)
+        }
+        await map.click({ trial: true })
+        await page.screenshot({ path: test.info().outputPath(`map-${width}-${selected}.png`) })
+        await toggle.click()
+      }
+    }
   })
 })
 
@@ -581,7 +687,7 @@ test('视口导航支持框选、空格平移、小地图和键盘缩放', async
     }
     await page.getByRole('button', { name: /Keyboard shortcuts|快捷键说明/ }).click()
     const guide = page.getByRole('dialog', { name: /Shortcuts and canvas gestures|快捷键与画布操作/ })
-    await expect(guide.getByText(/Click the zoom percentage|点左下角百分比/)).toBeVisible()
+    await expect(guide.getByText(/Click the zoom percentage|点击缩放百分比/)).toBeVisible()
     await expect(guide.locator('h3')).toHaveCount(4)
     await expect(guide.locator('dt')).toHaveCount(23)
     await expect(guide.locator('kbd')).toHaveText([
