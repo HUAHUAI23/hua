@@ -434,6 +434,53 @@ describe('GenerationComposer & video run/cancel', () => {
     for (const button of buttons) expect(button.disabled).toBe(false)
   })
 
+  it.each([
+    ['video/google/veo-3.1-generate-preview', true],
+    ['video/google/veo-3.1-fast-generate-preview', false],
+  ] as const)('reconciles 720p references for %s and blocks manual changes to six seconds', async (key, remote) => {
+    const veo: GenerationModelOption = {
+      key: ModelKeySchema.parse(key), kind: 'video', displayName: 'Veo', hasConnection: true,
+      ui: {
+        defaults: { durationSeconds: 8, resolution: '720p' },
+        fields: [{ key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', min: 4, max: 8, step: 2 }],
+      },
+    }
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Waves',
+      params: { durationSeconds: 6, resolution: '720p' } })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const data = node.data
+    const mediaSlots = { referenceImages: [mediaItem()] }
+    const run = vi.fn(async () => ({ id: 'run' }))
+    const onChangeNode = vi.fn()
+    const reconcileParams = remote ? async () => ({ durationSeconds: 6, resolution: '720p' }) : undefined
+    function view(current: typeof data) {
+      const props = { node: { ...node, data: current }, id: node.id, t: translate, urlFor: defaultMediaUrlFor,
+        models: [seedance20Model, veo], flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} onChangeNode={onChangeNode} reconcileParams={reconcileParams} />
+        <VideoGenerationCard {...props} selected /></>
+    }
+    const { rerender } = render(view({ ...data, mediaSlots }))
+    const switched = { ...data, mediaSlots, model: veo.key, params: { durationSeconds: 8, resolution: '720p' } }
+    fireEvent.click(screen.getByText('Veo'))
+    await waitFor(() => expect(onChangeNode).toHaveBeenCalledWith(switched))
+    rerender(view(switched))
+    const buttons = ['node-run-button', 'video-card-run-button'].map(id => screen.getByTestId<HTMLButtonElement>(id))
+    for (const button of buttons) expect(button.disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('durationSeconds'), { target: { value: '6' } })
+    const manual = { ...switched, params: data.params }
+    expect(onChangeNode).toHaveBeenLastCalledWith(manual)
+    rerender(view(manual))
+    expect(screen.getAllByText('referenceImageDuration')).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.disabled).toBe(true)
+      fireEvent.click(button)
+    }
+    expect(run).not.toHaveBeenCalled()
+    rerender(view({ ...manual, mediaSlots: { firstFrame: [mediaItem()] } }))
+    expect(screen.queryByText('referenceImageDuration')).toBeNull()
+    for (const button of buttons) expect(button.disabled).toBe(false)
+  })
+
   it('switches to a compatible connected model without removing a first frame or losing the prompt', () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse', params: { durationSeconds: 15 } })
     if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')

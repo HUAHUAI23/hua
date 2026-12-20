@@ -9,7 +9,7 @@ import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
 import { ModelControls, ModelPicker } from './model-toolbar.tsx'
 import type { GenerationNodeParams } from './model-params-form.tsx'
-import { generationReadiness, supportsNodeMedia } from './generation-readiness.ts'
+import { generationReadiness, paramsForMedia, supportsNodeMedia } from './generation-readiness.ts'
 import { reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
 import { VersionGallery } from './version-gallery.tsx'
 import { useMediaSlots } from './media-slots.tsx'
@@ -248,7 +248,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
       onChangeNode?.({
         ...data,
         model,
-        params: reconciled,
+        params: paramsForMedia(data, nextModel, reconciled),
       })
       return
     }
@@ -263,7 +263,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
         onChangeNode?.({
           ...latestData,
           model,
-          params: reconciled,
+          params: paramsForMedia(latestData, nextModel, reconciled),
         })
       })
       .catch((error: unknown) => {

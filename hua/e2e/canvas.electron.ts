@@ -1289,6 +1289,43 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
     await expect(dock.getByTestId('node-run-button')).toBeDisabled()
     await duration.selectOption('8')
     await expect(dock.getByTestId('inspector-invalid-params')).toHaveCount(0)
+    await choose('Seedance 2.5')
+    const mode = dock.locator('[data-param-key=omniReferenceTaskType] select')
+    const cardRun = page.getByTestId('video-card-run-button')
+    const dockRun = dock.getByTestId('node-run-button')
+    // The replay provider connects only Seedance 2.0. Check the media-specific feedback independently.
+    for (const [task, hint] of [
+      ['edit', /Add a reference video|请添加参考视频/],
+      ['reference', /Add a reference image|请添加参考图/],
+    ] as const) {
+      await mode.selectOption(task)
+      await expect(dock.getByText(hint)).toBeVisible()
+      await expect(dockRun).toBeDisabled()
+      await expect(cardRun).toBeDisabled()
+    }
+    await mode.selectOption('auto')
+    await choose('Seedance 2.0')
+    await frame.click()
+    await dock.getByRole('button', { name: '720p', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await duration.selectOption('6')
+    await dock.locator('[data-slot="referenceImages"]').click()
+    const slot = dock.locator('[data-media-slot="referenceImages"]')
+    await slot.locator('input[type=file]').setInputFiles({
+      name: 'flower.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
+    })
+    await expect(slot.locator('img')).toBeVisible()
+    await expect(dockRun).toBeEnabled()
+    await choose('Veo 3.1')
+    await expect(frame).toContainText('720p')
+    await expect(duration).toHaveValue('8')
+    await duration.selectOption('6')
+    const warning = dock.getByText(/8 seconds|8 秒/)
+    await expect(warning).toBeVisible()
+    await expect(dockRun).toBeDisabled()
+    await expect(cardRun).toBeDisabled()
+    await duration.selectOption('8')
+    await expect(warning).toHaveCount(0)
     await resizeWindow(1080, 720)
     await model.click()
     await expect(dock.locator('[data-picker=models] [popover]')).toBeInViewport({ ratio: 1 })
@@ -1296,5 +1333,5 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
     await expect(dock.locator('[data-picker=models] [popover]')).toBeHidden()
     await expect(duration).toBeInViewport()
     await expect(dock.getByTestId('node-run-button')).toBeInViewport()
-  }, { asyncProviders: {} })
+  }, { mediaImport: true, asyncProviders: {} })
 })

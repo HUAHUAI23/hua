@@ -1,6 +1,6 @@
 /** Shared model and media checks for the generation composer and video card. */
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
-import type { GenerationModelOption, ModelParamValidationResult } from '../types.ts'
+import type { GenerationModelOption, ModelParamValidationResult, ModelParamValue } from '../types.ts'
 import { countNodeSlotEffectiveItems, mediaSlotsForNodeType, remainingMediaInputs } from './connection-policy.ts'
 import { evaluateGenerationRunReadiness } from './model-params.ts'
 
@@ -21,6 +21,22 @@ export function supportsNodeMedia(
     !data.mediaSlots[slot]?.length || (remaining.get(slot) ?? -1) >= 0)
 }
 
+// Veo's prepareConfig applies this limit to reference images even at 720p, independently of the parameter schema.
+function requiresEightSeconds(data: GenerationData, model: GenerationModelOption) {
+  return !!data.mediaSlots.referenceImages?.length && (
+    model.key === 'video/google/veo-3.1-generate-preview' || model.key === 'video/google/veo-3.1-fast-generate-preview'
+  )
+}
+
+/** Apply media constraints to the latest slots after local or Host model reconciliation. */
+export function paramsForMedia(
+  data: GenerationData,
+  model: GenerationModelOption,
+  params: Record<string, ModelParamValue>,
+) {
+  return requiresEightSeconds(data, model) ? { ...params, durationSeconds: 8 } : params
+}
+
 function mediaIssue(
   node: CanvasNode,
   data: GenerationData,
@@ -31,6 +47,9 @@ function mediaIssue(
   const continuation = edges.some(edge => edge.target === node.id && edge.kind === 'continuation')
   if (!supportsNodeMedia(data, model, nodes, continuation)) return 'connectionSlotUnsupported'
   const { params, mediaSlots } = data
+  if (requiresEightSeconds(data, model) && (params.durationSeconds ?? model.ui.defaults.durationSeconds) !== 8) {
+    return 'referenceImageDuration'
+  }
   const singleImage = params.layerDecomposition === true
     || (params.background === 'transparent' && model.ui.defaults.background === 'opaque')
   if (singleImage && countNodeSlotEffectiveItems(node, 'inputImages', nodes, edges) !== 1) return 'oneImage'
