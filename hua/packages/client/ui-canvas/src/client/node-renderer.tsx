@@ -96,12 +96,13 @@ export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasA
   if (node.data.nodeType !== 'text') return null
   const isAgent = node.createdBy === 'agent'
   return (
-    <article className={css.card} data-node-type="text" data-selected={selected ? 'true' : 'false'} data-agent={isAgent ? 'true' : 'false'}>
-      <header className={css.videoHeader}>
-        <strong>{node.data.title}</strong>
+    <article className={`${css.card} ${css.textCard}`} data-node-type="text" data-selected={selected ? 'true' : 'false'} data-agent={isAgent ? 'true' : 'false'}>
+      <header>
+        <strong title={node.data.title}>{node.data.title}</strong>
+        <span>{t('addText')}</span>
         {isAgent && !hasAttributionBadge && <span className={css.staticAgentBadge}>{t('agentBadge')}</span>}
       </header>
-      <p>{node.data.text}</p>
+      <p className="nowheel">{node.data.text || t('addTextHint')}</p>
     </article>
   )
 })
@@ -221,6 +222,7 @@ function moveOrb(event: React.PointerEvent<HTMLDivElement>) {
 
 function renderNodeHandles(
   connections: ReturnType<typeof useNodeConnections>,
+  height: number | undefined,
   handles: readonly HandleSpec[],
   node: CanvasNode,
   nodes: readonly CanvasNode[],
@@ -238,7 +240,7 @@ function renderNodeHandles(
       : link.target === node.id && link.targetHandle === spec.id)
     const style = {
       ...handleStyle(index, group.length),
-      '--hit-height': `${group.length === 1 ? 72 : Math.min(72, (node.frame.size?.height ?? 132) / (group.length + 1))}px`,
+      '--hit-height': `${group.length === 1 ? 72 : Math.min(72, (height ?? node.frame.size?.height ?? nodeSizes[node.data.nodeType].h) / (group.length + 1))}px`,
     }
     return (
       <Handle
@@ -282,7 +284,7 @@ function renderNodeHandles(
  * React Flow node wrapper that subscribes to the Y.Doc mirror at node-ID granularity
  * and uses React.memo to prevent unrelated nodes from re-rendering.
  */
-export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selected }: NodeProps<Card>) {
+export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selected, height }: NodeProps<Card>) {
   const ctx = useContext(CanvasNodeContext)
   const subscribeMirrorNode = useCallback(
     (listener: () => void) => (ctx ? ctx.mirror.subscribeNode(id, listener) : () => {}),
@@ -462,7 +464,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         data-run-status={displayRunStatus}
         data-stale={isStale ? 'true' : undefined}
       >
-        {renderNodeHandles(connections, resolvedHandles, node, handleNodes, allEdges, ctx.t)}
+        {renderNodeHandles(connections, height, resolvedHandles, node, handleNodes, allEdges, ctx.t)}
         {badge}
         {runOverlay}
         <article className={css.card} data-node-type={node.data.nodeType} data-selected={selected ? 'true' : 'false'}>
@@ -486,7 +488,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       data-run-status={displayRunStatus}
       data-stale={isStale ? 'true' : undefined}
     >
-      {renderNodeHandles(connections, resolvedHandles, node, handleNodes, allEdges, ctx.t)}
+      {renderNodeHandles(connections, height, resolvedHandles, node, handleNodes, allEdges, ctx.t)}
       {badge}
       {runOverlay}
       <Component
@@ -523,7 +525,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       </a>}
     </div>
   )
-}, (previous, next) => previous.id === next.id && previous.selected === next.selected && previous.type === next.type)
+}, (previous, next) => previous.id === next.id && previous.selected === next.selected && previous.type === next.type && previous.height === next.height)
 
 /** Build a React Flow nodeTypes map for all definitions currently in the registry. */
 export function buildNodeTypes(registry: NodeUiRegistry): NodeTypes {

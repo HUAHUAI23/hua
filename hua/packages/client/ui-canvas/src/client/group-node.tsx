@@ -324,7 +324,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
   return (
     <section
       ref={containerRef}
-      className={`${css.groupContainer} ${isFlowGroup ? css.flowGroupContainer : css.nodeGroupContainer} ${groupCollapsed ? css.groupCollapsed : ''}`}
+      className={`${css.groupContainer} ${isFlowGroup ? css.flowGroupContainer : ''} ${groupCollapsed ? css.groupCollapsed : ''}`}
       data-group-kind={node.data.nodeType}
       data-group-id={id}
       data-group-collapsed={groupCollapsed ? 'true' : 'false'}
@@ -346,8 +346,8 @@ const GroupContainerCard = memo(function GroupContainerCard({
           <span aria-hidden="true">{groupCollapsed ? '▸' : '▾'}</span>
         </button>
         <div className={css.groupTitleBlock}>
-          <strong className={css.groupTitle}>{node.data.title}</strong>
-          <span className={`${css.groupKindBadge} ${isFlowGroup ? css.flowGroupBadge : css.nodeGroupBadge}`}>
+          <strong className={css.groupTitle} title={node.data.title}>{node.data.title}</strong>
+          <span className={css.groupKindBadge}>
             {isFlowGroup ? t('flowGroupLabel') : t('nodeGroupLabel')}
           </span>
           <span className={css.groupMemberCount} data-group-member-count={groupMembers.length}>

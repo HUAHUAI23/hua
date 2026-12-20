@@ -71,7 +71,7 @@ describe('document_ref pure helpers', () => {
   it('declares documentRefNodeDefinition with right-side output handle', () => {
     const node = makeDocumentRefNode(newDocumentId())
     expect(documentRefNodeDefinition.type).toBe('document_ref')
-    expect(documentRefNodeDefinition.defaultSize).toEqual({ w: 300, h: 184 })
+    expect(documentRefNodeDefinition.defaultSize).toEqual({ w: 420, h: 180 })
     expect(documentRefNodeDefinition.handles(node)).toEqual([
       { id: 'output', type: 'source', position: 'right' },
     ])
