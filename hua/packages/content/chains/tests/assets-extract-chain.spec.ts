@@ -79,6 +79,8 @@ async function setupHost(options: {
     restore: () => { throw new Error('测试不恢复媒体') },
     urlFor: () => '',
     registerOwnerKind: () => () => {},
+    registerOwnerScope: () => () => {},
+    projectAccess: () => false,
   }
   const storyAssets = createStoryAssets(database, media)
   const documents = createFakeDocuments()
