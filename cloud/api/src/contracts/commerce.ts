@@ -26,11 +26,13 @@ const plan = z.discriminatedUnion('kind', [
 const order = z.object({
   order_id: z.uuid(), product_id: key, product_version: positive, method_id: key,
   amount_minor: positive, currency: z.literal('CNY'),
-  status: key, payment_status: key, grant_status: key,
+  status: z.enum(['pending', 'cancel_requested', 'paid', 'cancelled', 'closed']),
+  payment_status: z.enum(['unpaid', 'paid', 'closed']),
+  grant_status: z.enum(['pending', 'granted', 'failed']),
   expires_at: utc, checkout: z.object({ url: z.httpUrl() }).optional(),
 })
 
-export const orderQuery = pagination.extend({ status: key.optional() })
+export const orderQuery = pagination.extend({ status: order.shape.status.optional() })
 export const idempotencyKey = z.string().trim().min(1)
 
 export const commerceSchemas = {

@@ -1,6 +1,20 @@
 import { expect, it } from 'bun:test'
 import { accountSchemas } from './account.ts'
-import { commerceSchemas, type Plan } from './commerce.ts'
+import { commerceSchemas, orderQuery, type Plan } from './commerce.ts'
+
+it('restricts order filters and each response status to its own vocabulary', () => {
+  const { status, payment_status, grant_status } = commerceSchemas.Order.shape
+  for (const value of ['pending', 'cancel_requested', 'paid', 'cancelled', 'closed'] as const) {
+    expect(status.parse(value)).toBe(value)
+    expect(orderQuery.parse({ status: value }).status).toBe(value)
+  }
+  for (const value of ['unpaid', 'paid', 'closed'] as const) expect(payment_status.parse(value)).toBe(value)
+  for (const value of ['pending', 'granted', 'failed'] as const) expect(grant_status.parse(value)).toBe(value)
+  expect(status.safeParse('unpaid').success).toBe(false)
+  expect(orderQuery.safeParse({ status: 'unpaid' }).success).toBe(false)
+  expect(payment_status.safeParse('granted').success).toBe(false)
+  expect(grant_status.safeParse('paid').success).toBe(false)
+})
 
 it('keeps bigint versions and prices exact across JSON and rejects client-supplied prices', () => {
   const request = { product_id: 'yearly', method_id: 'alipay', product_version: '9007199254740993' }

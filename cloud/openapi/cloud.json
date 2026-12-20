@@ -822,7 +822,13 @@
             "required": false,
             "schema": {
               "type": "string",
-              "minLength": 1
+              "enum": [
+                "pending",
+                "cancel_requested",
+                "paid",
+                "cancelled",
+                "closed"
+              ]
             }
           }
         ],
@@ -2102,15 +2108,29 @@
           },
           "status": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "pending",
+              "cancel_requested",
+              "paid",
+              "cancelled",
+              "closed"
+            ]
           },
           "payment_status": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "unpaid",
+              "paid",
+              "closed"
+            ]
           },
           "grant_status": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "pending",
+              "granted",
+              "failed"
+            ]
           },
           "expires_at": {
             "type": "string",
@@ -2182,15 +2202,29 @@
                 },
                 "status": {
                   "type": "string",
-                  "minLength": 1
+                  "enum": [
+                    "pending",
+                    "cancel_requested",
+                    "paid",
+                    "cancelled",
+                    "closed"
+                  ]
                 },
                 "payment_status": {
                   "type": "string",
-                  "minLength": 1
+                  "enum": [
+                    "unpaid",
+                    "paid",
+                    "closed"
+                  ]
                 },
                 "grant_status": {
                   "type": "string",
-                  "minLength": 1
+                  "enum": [
+                    "pending",
+                    "granted",
+                    "failed"
+                  ]
                 },
                 "expires_at": {
                   "type": "string",

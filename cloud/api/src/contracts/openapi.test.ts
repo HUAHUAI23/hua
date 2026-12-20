@@ -9,6 +9,14 @@ it('keeps the published OpenAPI in sync and resolves every local reference', asy
     expect(document).toHaveProperty(ref!.split('/').join('.'))
   }
   const schemas = document.components.schemas
+  const order = schemas.Order.properties
+  expect(order.status.enum).toEqual(['pending', 'cancel_requested', 'paid', 'cancelled', 'closed'])
+  expect(order.payment_status.enum).toEqual(['unpaid', 'paid', 'closed'])
+  expect(order.grant_status.enum).toEqual(['pending', 'granted', 'failed'])
+  expect(schemas.Orders.properties.items.items.properties).toEqual(order)
+  expect(document.paths['/v1/orders'].get.parameters).toContainEqual(
+    expect.objectContaining({ name: 'status', schema: order.status }),
+  )
   expect(schemas.CreateOrder.additionalProperties).toBe(false)
   expect(schemas.ExchangeAuthorizationCodeRequest.properties.device_info.additionalProperties).toBe(false)
   expect(schemas.CurrentAccount.additionalProperties).toBeUndefined()
