@@ -12,7 +12,7 @@ afterEach(cleanup)
 const idleTasks = {
   async *watch(_id: string, signal: AbortSignal) {
     yield []
-    await new Promise<void>(resolve => signal.addEventListener('abort', () => { resolve() }, { once: true }))
+    await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
   },
   onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
 }
@@ -120,9 +120,9 @@ it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开�
         yield [running, success]
         yield [{ ...running, statusVersion: 2, completed: 0 }, success]
       } else {
-        yield [{ ...running, statusVersion: 4, status: 'failed', errorCode: 'HUA_COMPOSE_TIMEOUT' }, success]
+        yield [{ ...running, statusVersion: 4, status: 'failed', errorCode: 'HUA_COMPOSE_TIMEOUT' }]
       }
-      await new Promise<void>(resolve => signal.addEventListener('abort', () => { resolve() }, { once: true }))
+      await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
   }
   const view = render(<ComposeEditor actions={actions} scope={scope} t={key => zh[key]} />)
@@ -144,4 +144,22 @@ it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开�
   view.unmount()
   expect(signals[1]?.aborted).toBe(true)
   expect(cancel).toHaveBeenCalledTimes(1)
+})
+
+it('运行中关闭面板只释放订阅，不请求取消', async () => {
+  const cancel = vi.fn()
+  const closed = vi.fn()
+  const actions: ComposeActions = {
+    ...idleTasks, plan: vi.fn(), create: vi.fn(), validate: vi.fn(), cancel,
+    async *watch(_id, signal) {
+      signal.addEventListener('abort', closed, { once: true })
+      yield [{ taskId: 'running', statusVersion: 1, status: 'running', stage: 'mix', completed: 0, total: 1 }]
+      await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    },
+  }
+  const view = render(<ComposeEditor actions={actions} scope={scope} t={key => zh[key]} />)
+  await screen.findByText('混音 0/1')
+  view.unmount()
+  expect(closed).toHaveBeenCalledOnce()
+  expect(cancel).not.toHaveBeenCalled()
 })

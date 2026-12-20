@@ -192,7 +192,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const compose = {
       watch: async function* (_id: string, signal: AbortSignal) {
         yield []
-        await new Promise<void>(resolve => signal.addEventListener('abort', () => { resolve() }, { once: true }))
+        await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
       },
       onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
       plan: vi.fn().mockResolvedValue({ kind: 'planned', draft: {

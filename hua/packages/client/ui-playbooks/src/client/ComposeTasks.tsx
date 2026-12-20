@@ -88,10 +88,14 @@ export function ComposeTasks(props: Props) {
         for await (const batch of actions.watch(projectId, signal)) {
           if (signal.aborted) return
           setDisconnected(false)
-          setTasks(previous => batch.map(task => {
-            const old = previous.find(item => item.taskId === task.taskId)
-            return old && old.statusVersion >= task.statusVersion ? old : task
-          }))
+          setTasks(previous => {
+            const latest = batch.map(task => {
+              const old = previous.find(item => item.taskId === task.taskId)
+              return old && old.statusVersion >= task.statusVersion ? old : task
+            })
+            const preview = previous.find(task => task.previewUrl)
+            return preview && !latest.some(task => task.previewUrl) ? [...latest, preview] : latest
+          })
         }
       } catch {
         // Both transport failure and unexpected stream completion require a fresh snapshot.
